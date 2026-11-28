@@ -20,8 +20,18 @@ class AccountClient {
   final ValueNotifier<Traits> traits;
   final PostClient postsService;
 
-  Future<void> available() =>
-      dio.head('/posts.json', queryParameters: {'limit': 1});
+  Future<void> available() async {
+    if (isPhilomenaHost(identity.host)) {
+      // Philomena has no `/posts.json`; a minimal image search proves the
+      // host answers with the Philomena API.
+      await dio.get(
+        '/api/v1/json/search/images',
+        queryParameters: {'per_page': 1},
+      );
+      return;
+    }
+    await dio.head('/posts.json', queryParameters: {'limit': 1});
+  }
 
   Future<void> push({required Traits traits, CancelToken? cancelToken}) async {
     Traits previous = this.traits.value;

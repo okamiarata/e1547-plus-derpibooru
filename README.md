@@ -18,6 +18,14 @@
   </tr>
 </table>
 
+## Philomena (Derpibooru) support — fork notes
+
+This fork adds **read-only, anonymous** browsing of Derpibooru, Furbooru
+and Ponybooru. Add an account with host `https://derpibooru.org` and no
+username or API key. See [PHILOMENA.md](PHILOMENA.md) for the field
+mapping, query translation, what is out of scope (login, voting,
+server-side favourites, comments, pools) and how to build the APK.
+
 ## Features
 
 - Crossplatform (Android, iOS)

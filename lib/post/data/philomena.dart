@@ -1,0 +1,109 @@
+import 'package:deep_pick/deep_pick.dart';
+import 'package:e1547/post/post.dart';
+import 'package:e1547/shared/shared.dart';
+
+/// Parses Philomena (Derpibooru, Furbooru, Ponybooru) image JSON into the
+/// app's [Post] model.
+///
+/// Philomena image shape (verified against
+/// `GET /api/v1/json/search/images` on derpibooru.org):
+/// ```json
+/// {
+///   "id": 3939758,
+///   "tags": ["comic", "safe", "pinkie pie"],
+///   "representations": {
+///     "full": "https://derpicdn.net/.../3939758.png",
+///     "large": "https://derpicdn.net/.../large.png",
+///     "thumb": "https://derpicdn.net/.../thumb.png"
+///   },
+///   "score": -2, "faves": 0, "comment_count": 0,
+///   "uploader": "Lord You Know Who", "uploader_id": 454977,
+///   "width": 500, "height": 2319, "format": "png",
+///   "mime_type": "image/png", "size": 857000,
+///   "description": "...", "source_url": "", "source_urls": [],
+///   "created_at": "2026-11-28T19:54:50Z",
+///   "updated_at": "2026-11-28T19:57:50Z",
+///   "deletion_reason": null, "duplicate_of": null
+/// }
+/// ```
+///
+/// Mapping notes:
+/// - Philomena has no rating field; the rating is inferred from the tags
+///   (`explicit` -> [Rating.e], `questionable`/`suggestive` -> [Rating.q],
+///   otherwise [Rating.s]).
+/// - Philomena tags are a flat list with no categories, so they all go
+///   under the `general` category.
+/// - Philomena has no pools, favourites or votes for anonymous users, so
+///   those fields are empty/false/null.
+/// - Video: when `mime_type` starts with `video/` (or the format is a
+///   video format), the full-size URL is exposed as a variant, like the
+///   e621 parser does for video files.
+abstract final class PhilomenaPost {
+  static Post fromJson(dynamic json) => pick(json).letOrThrow((post) {
+    final List<String> tags = post(
+      'tags',
+    ).asListOrThrow((pick) => pick.asStringOrThrow());
+    final String? file = post('representations', 'full').asStringOrNull();
+    final int width = post('width').asIntOrNull() ?? 0;
+    final int height = post('height').asIntOrNull() ?? 0;
+    final String mimeType = post('mime_type').asStringOrNull() ?? '';
+    final String ext =
+        post('format').asStringOrNull() ??
+        (mimeType.contains('/') ? mimeType.split('/').last : 'jpg');
+    final bool isVideo =
+        mimeType.startsWith('video/') ||
+        const {'webm', 'mp4', 'mov'}.contains(ext);
+    final List<String> sourceUrls =
+        post(
+          'source_urls',
+        ).asListOrNull((pick) => pick.asStringOrNull())?.whereType<String>().toList() ??
+        const [];
+    final String? sourceUrl = post('source_url').asStringOrNull();
+
+    return Post(
+      id: post('id').asIntOrThrow(),
+      file: file,
+      sample: post('representations', 'large').asStringOrNull(),
+      preview: post('representations', 'thumb').asStringOrNull(),
+      width: width,
+      height: height,
+      ext: ext,
+      size:
+          post('size').asIntOrNull() ??
+          post('orig_size').asIntOrNull() ??
+          0,
+      variants: isVideo && file != null ? {'${width}x$height': file} : null,
+      tags: {'general': tags},
+      uploaderId: post('uploader_id').asIntOrNull() ?? 0,
+      uploaderName: post('uploader').asStringOrNull(),
+      createdAt: post('created_at').asDateTimeOrThrow(),
+      updatedAt: post('updated_at').asDateTimeOrNull(),
+      score: post('score').asIntOrNull() ?? 0,
+      vote: null,
+      isDeleted: post('deletion_reason').asStringOrNull() != null,
+      rating: _rating(tags),
+      favCount: post('faves').asIntOrNull() ?? 0,
+      isFavorited: false,
+      commentCount: post('comment_count').asIntOrNull() ?? 0,
+      description: post('description').asStringOrNull() ?? '',
+      sources: sourceUrls.isNotEmpty
+          ? sourceUrls
+          : (sourceUrl != null && sourceUrl.isNotEmpty ? [sourceUrl] : const []),
+      pools: const <int>[],
+      relationships: Relationships(
+        parentId: post('duplicate_of').asIntOrNull(),
+        hasChildren: false,
+        hasActiveChildren: false,
+        children: const <int>[],
+      ),
+    );
+  });
+
+  static Rating _rating(List<String> tags) {
+    if (tags.contains('explicit')) return Rating.e;
+    if (tags.contains('questionable') || tags.contains('suggestive')) {
+      return Rating.q;
+    }
+    return Rating.s;
+  }
+}

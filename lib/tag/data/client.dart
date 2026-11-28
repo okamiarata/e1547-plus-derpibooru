@@ -47,6 +47,9 @@ class TagClient {
     CancelToken? cancelToken,
   }) async {
     search ??= '';
+    if (isPhilomenaHost(dio.options.baseUrl)) {
+      return _autocompletePhilomena(search: search, cancelToken: cancelToken);
+    }
     if (search.contains(':')) return [];
     if (category == null) {
       if (search.length < 3) return [];
@@ -70,6 +73,31 @@ class TagClient {
           'search[order]': 'count',
         }.toQuery(),
       );
+    }
+  }
+
+  /// Philomena tag search: `GET /api/v1/json/search/tags?q=...`.
+  ///
+  /// Unlike the e621 path, a `:` in the search text is allowed (Philomena
+  /// tag searches accept it). If the endpoint fails or the response has an
+  /// unexpected shape, an empty list is returned instead of breaking the
+  /// post search that triggered the autocomplete.
+  Future<List<Tag>> _autocompletePhilomena({
+    required String search,
+    CancelToken? cancelToken,
+  }) async {
+    if (search.length < 3) return [];
+    try {
+      final Response response = await dio.get(
+        '/api/v1/json/search/tags',
+        queryParameters: {'q': search, 'page': 1}.toQuery(),
+        cancelToken: cancelToken,
+      );
+      final List<dynamic> tags =
+          (response.data as Map<String, dynamic>)['tags'] as List? ?? [];
+      return tags.map<Tag>(PhilomenaTag.fromJson).take(3).toList();
+    } catch (_) {
+      return [];
     }
   }
 

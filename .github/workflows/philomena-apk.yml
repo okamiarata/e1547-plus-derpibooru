@@ -1,0 +1,37 @@
+name: Build Philomena debug APK
+
+# Debug APK for the Philomena (Derpibooru) fork. Unlike deployment.yml,
+# this needs no Play Store signing secrets: it builds an unsigned debug
+# APK and uploads it as an artifact for sideloading.
+on:
+  workflow_dispatch:
+
+jobs:
+  debug-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: setup actions
+        uses: actions/checkout@v7
+
+      - name: parse flutter version
+        run: |
+          export FLUTTER_VERSION=$(./.github/workflows/get_flutter_version.sh)
+          echo "FLUTTER_VERSION=$FLUTTER_VERSION" >> $GITHUB_ENV
+
+      - name: setup flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: get flutter dependencies
+        run: flutter pub get
+
+      - name: build debug APK
+        run: flutter build apk --debug
+
+      - name: upload debug APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: e1547-philomena-debug-apk
+          path: build/app/outputs/flutter-apk/app-debug.apk

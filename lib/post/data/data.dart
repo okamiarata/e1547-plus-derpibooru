@@ -5,5 +5,6 @@ export 'filter.dart';
 export 'image.dart';
 export 'json.dart';
 export 'params.dart';
+export 'philomena.dart';
 export 'post.dart';
 export 'query.dart';

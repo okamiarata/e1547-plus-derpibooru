@@ -11,6 +11,7 @@ export 'ghost.dart';
 export 'hosts.dart';
 export 'listenable.dart';
 export 'map.dart';
+export 'philomena.dart';
 export 'provider.dart';
 export 'rails.dart';
 export 'share.dart';
