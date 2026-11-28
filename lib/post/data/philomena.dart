@@ -40,9 +40,8 @@ import 'package:e1547/shared/shared.dart';
 ///   e621 parser does for video files.
 abstract final class PhilomenaPost {
   static Post fromJson(dynamic json) => pick(json).letOrThrow((post) {
-    final List<String> tags = post(
-      'tags',
-    ).asListOrThrow((pick) => pick.asStringOrThrow());
+    final List<String> tags = post('tags')
+        .asListOrThrow((pick) => pick.asStringOrThrow());
     final String? file = post('representations', 'full').asStringOrNull();
     final int width = post('width').asIntOrNull() ?? 0;
     final int height = post('height').asIntOrNull() ?? 0;
@@ -54,9 +53,10 @@ abstract final class PhilomenaPost {
         mimeType.startsWith('video/') ||
         const {'webm', 'mp4', 'mov'}.contains(ext);
     final List<String> sourceUrls =
-        post(
-          'source_urls',
-        ).asListOrNull((pick) => pick.asStringOrNull())?.whereType<String>().toList() ??
+        post('source_urls')
+            .asListOrNull((pick) => pick.asStringOrNull())
+            ?.whereType<String>()
+            .toList() ??
         const [];
     final String? sourceUrl = post('source_url').asStringOrNull();
 
@@ -68,10 +68,7 @@ abstract final class PhilomenaPost {
       width: width,
       height: height,
       ext: ext,
-      size:
-          post('size').asIntOrNull() ??
-          post('orig_size').asIntOrNull() ??
-          0,
+      size: post('size').asIntOrNull() ?? post('orig_size').asIntOrNull() ?? 0,
       variants: isVideo && file != null ? {'${width}x$height': file} : null,
       tags: {'general': tags},
       uploaderId: post('uploader_id').asIntOrNull() ?? 0,
@@ -88,7 +85,9 @@ abstract final class PhilomenaPost {
       description: post('description').asStringOrNull() ?? '',
       sources: sourceUrls.isNotEmpty
           ? sourceUrls
-          : (sourceUrl != null && sourceUrl.isNotEmpty ? [sourceUrl] : const []),
+          : (sourceUrl != null && sourceUrl.isNotEmpty
+                ? [sourceUrl]
+                : const []),
       pools: const <int>[],
       relationships: Relationships(
         parentId: post('duplicate_of').asIntOrNull(),

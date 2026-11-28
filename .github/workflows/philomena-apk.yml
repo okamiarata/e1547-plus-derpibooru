@@ -13,6 +13,12 @@ jobs:
       - name: setup actions
         uses: actions/checkout@v7
 
+      - name: Setup Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
       - name: parse flutter version
         run: |
           export FLUTTER_VERSION=$(./.github/workflows/get_flutter_version.sh)
