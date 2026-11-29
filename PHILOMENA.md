@@ -123,6 +123,19 @@ denylist/traits. To go back to Derpibooru's default filter, set
 
 ## Known limitations
 
+- **Empty search returns nothing on Philomena** (`q=` -> total 0,
+  verified live 2026-11-29), while e621 returns everything. The
+  home screen of a Philomena identity has an empty query, so the
+  adapter sends `q=*` instead (total 3,514,659), and new Philomena
+  identities get the same default home tags as e621
+  (`score:>=20` -> `score.gte:20`). Accounts already created keep
+  their stored (empty) home tags, so the `*` fallback is what fixes
+  them.
+- **Deleted / hidden images come back sparse**: only `id`,
+  `created_at`, `updated_at`, `hidden_from_users` and
+  `deletion_reason` (verified live on image 3939758, taken down by
+  an editor's request). The parser tolerates missing `tags`,
+  `representations` and other fields instead of throwing.
 - e621 `order:` metatags are passed through and match nothing on
   Philomena (Philomena sorts with `sf`/`sd` parameters, which this
   adapter does not set yet).
@@ -145,6 +158,8 @@ denylist/traits. To go back to Derpibooru's default filter, set
   (fails soft to `[]`).
 - `lib/account/data/client.dart` — `available()` uses a Philomena
   search instead of `HEAD /posts.json` on Philomena hosts.
+- `lib/client/data/factory.dart` — new Philomena identities get
+  `homeTags: 'score:>=20'` like e621/e926.
 - `tool/philomena_mapping_check.py` (new) — verification script, see
   below.
 - `.github/workflows/philomena-apk.yml` (new) — debug APK build.

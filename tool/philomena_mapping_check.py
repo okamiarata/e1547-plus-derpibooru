@@ -97,7 +97,9 @@ def _rating(tags: list[str]) -> str:
 
 
 def philomena_post_from_json(data: dict) -> dict:
-    tags = data["tags"]
+    # Deleted / hidden images come back sparse (no tags, no
+    # representations); tolerate missing fields like the Dart parser.
+    tags = data.get("tags") or []
     file = (data.get("representations") or {}).get("full")
     width = data.get("width") or 0
     height = data.get("height") or 0
@@ -125,7 +127,8 @@ def philomena_post_from_json(data: dict) -> dict:
         "tags": {"general": tags},
         "uploaderId": data.get("uploader_id") or 0,
         "uploaderName": data.get("uploader"),
-        "createdAt": data["created_at"],
+        "createdAt": data.get("created_at") or data.get("updated_at")
+        or "1970-01-01T00:00:00Z",
         "updatedAt": data.get("updated_at"),
         "score": data.get("score") or 0,
         "vote": None,
@@ -240,23 +243,44 @@ def main() -> int:
         check_post(post, f"safe image {post['id']}",
                    expect_rating="s", expect_video=is_video)
 
-    # --- live: the documented example image by id ---
+    # --- live: empty q returns nothing, '*' returns everything ---
+    # (this is why the home screen was blank: Philomena identities
+    # have an empty home query, and `q=` matches 0 images).
+    data = get_json("/api/v1/json/search/images",
+                    {"q": "", "per_page": 3})
+    check("search q='' returns 0 (home bug)", data.get("total") == 0,
+          f"total={data.get('total')}")
+    data = get_json("/api/v1/json/search/images",
+                    {"q": "*", "per_page": 3})
+    check("search q='*' returns images", (data.get("total") or 0) > 0,
+          f"total={data.get('total')}")
+
+    # --- live: a deleted image comes back sparse and must not crash
+    # the parser (3939758 was taken down by an editor's request) ---
     single = get_json("/api/v1/json/images/3939758", {})
     post = philomena_post_from_json(single["image"])
-    check("get image 3939758: id matches", post["id"] == 3939758)
-    check("get image 3939758: format png", post["ext"] == "png")
-    check("get image 3939758: 500x2319",
-          post["width"] == 500 and post["height"] == 2319,
+    check("deleted image 3939758: parses without tags",
+          post["id"] == 3939758 and post["tags"]["general"] == []
+          and post["isDeleted"], f"tags={post['tags']}")
+
+    # --- live: the documented example image by id ---
+    # (3940129, live as of 2026-11-29; 3939758 was deleted since)
+    single = get_json("/api/v1/json/images/3940129", {})
+    post = philomena_post_from_json(single["image"])
+    check("get image 3940129: id matches", post["id"] == 3940129)
+    check("get image 3940129: format jpg", post["ext"] == "jpg")
+    check("get image 3940129: 1313x1371",
+          post["width"] == 1313 and post["height"] == 1371,
           f"{post['width']}x{post['height']}")
-    check_post(post, "image 3939758", expect_rating="s",
+    check_post(post, "image 3940129", expect_rating="s",
                expect_video=False)
 
     # --- live: byIds query form (id:a || id:b) ---
     data = get_json("/api/v1/json/search/images",
-                    {"q": "id:3939758 || id:3939543", "per_page": 5})
+                    {"q": "id:3940129 || id:3939543", "per_page": 5})
     found = {im["id"] for im in data["images"]}
     check("byIds query id:a || id:b finds both",
-          found == {3939758, 3939543}, str(sorted(found)))
+          found == {3940129, 3939543}, str(sorted(found)))
 
     # --- live: suggestive search exercises the 'q' rating branch ---
     try:

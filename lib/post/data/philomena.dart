@@ -40,8 +40,17 @@ import 'package:e1547/shared/shared.dart';
 ///   e621 parser does for video files.
 abstract final class PhilomenaPost {
   static Post fromJson(dynamic json) => pick(json).letOrThrow((post) {
-    final List<String> tags = post('tags')
-        .asListOrThrow((pick) => pick.asStringOrThrow());
+    // Deleted / hidden images come back as a sparse object (only id,
+    // created_at, updated_at, hidden_from_users and deletion_reason —
+    // verified live on image 3939758, taken down by an editor). Tags,
+    // representations and most other fields are absent, so nothing
+    // here may throw on a missing field.
+    final List<String> tags =
+        post('tags')
+            .asListOrNull((pick) => pick.asStringOrNull())
+            ?.whereType<String>()
+            .toList() ??
+        const [];
     final String? file = post('representations', 'full').asStringOrNull();
     final int width = post('width').asIntOrNull() ?? 0;
     final int height = post('height').asIntOrNull() ?? 0;
@@ -73,7 +82,10 @@ abstract final class PhilomenaPost {
       tags: {'general': tags},
       uploaderId: post('uploader_id').asIntOrNull() ?? 0,
       uploaderName: post('uploader').asStringOrNull(),
-      createdAt: post('created_at').asDateTimeOrThrow(),
+      createdAt:
+          post('created_at').asDateTimeOrNull() ??
+          post('updated_at').asDateTimeOrNull() ??
+          DateTime.fromMillisecondsSinceEpoch(0),
       updatedAt: post('updated_at').asDateTimeOrNull(),
       score: post('score').asIntOrNull() ?? 0,
       vote: null,

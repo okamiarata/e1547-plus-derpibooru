@@ -1,6 +1,7 @@
 import 'package:e1547/app/app.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/identity/identity.dart';
+import 'package:e1547/shared/shared.dart';
 import 'package:e1547/traits/traits.dart';
 import 'package:flutter/foundation.dart';
 
@@ -31,6 +32,13 @@ class ClientFactory {
   }
 
   TraitsRequest createDefaultTraits(Identity identity) {
+    // Philomena hosts get the same popular-posts home as e621
+    // (`score:>=20` -> `score.gte:20`, verified live). New accounts
+    // only: accounts already created keep their stored traits, so
+    // the search layer also turns an empty query into `*`.
+    if (isPhilomenaHost(identity.host)) {
+      return TraitsRequest(identity: identity.id, homeTags: 'score:>=20');
+    }
     return switch (normalizeHostUrl(identity.host)) {
       _e621Host || _e926Host => TraitsRequest(
         identity: identity.id,

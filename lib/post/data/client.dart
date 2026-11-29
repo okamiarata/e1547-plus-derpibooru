@@ -119,6 +119,15 @@ class PostClient {
     CancelToken? cancelToken,
   }) {
     final String tags = query?['tags'] ?? '';
+    // Philomena returns 0 results for an empty `q` (verified live:
+    // `q=` -> total 0), while e621 returns everything. The home page
+    // uses an empty query for Philomena identities (no default
+    // homeTags), so an empty query must become `*` ("everything",
+    // total 3,514,659) or the home screen stays blank.
+    final String translated = rawQuery
+        ? tags
+        : translateE621QueryToPhilomena(tags);
+    final String q = translated.trim().isEmpty ? '*' : translated;
     return dio
         .get(
           '/api/v1/json/search/images',
@@ -127,7 +136,7 @@ class PostClient {
             // e621 defaults to 75 posts per page; Philomena's own default
             // is smaller, so pass the same default explicitly.
             'per_page': limit ?? 75,
-            'q': rawQuery ? tags : translateE621QueryToPhilomena(tags),
+            'q': q,
             if (philomenaFilterId != null) 'filter_id': philomenaFilterId,
           }.toQuery(),
           cancelToken: cancelToken,

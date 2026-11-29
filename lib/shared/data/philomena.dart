@@ -88,9 +88,8 @@ String _translatePhilomenaToken(String token) {
   if (body == 'rating:s') return '${prefix}safe';
   if (body == 'rating:q') return '${prefix}questionable';
   if (body == 'rating:e') return '${prefix}explicit';
-  final RegExpMatch? score = RegExp(
-    r'^score:(>=|<=|>|<|=)?(-?\d+)$',
-  ).firstMatch(body);
+  final RegExpMatch? score = RegExp(r'^score:(>=|<=|>|<|=)?(-?\d+)$')
+      .firstMatch(body);
   if (score != null) {
     final String op = score.group(1) ?? '';
     final String value = score.group(2)!;
