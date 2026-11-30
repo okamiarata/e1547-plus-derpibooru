@@ -93,6 +93,9 @@ class PhilomenaWebSessionSection extends StatelessWidget {
                   title: Text('Sign in on $host'),
                   initialUrl: '${normalizeHostUrl(identity.host)}/sessions/new',
                   captureAllCookies: true,
+                  // Native browser agent: Anubis denies the app's
+                  // agent on HTML pages outright.
+                  useDefaultUserAgent: true,
                   instructions: Text(
                     'Sign in with your email and password (solve the '
                     'bot check if it appears) and tick "Remember me" '

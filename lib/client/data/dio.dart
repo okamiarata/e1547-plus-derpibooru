@@ -28,13 +28,24 @@ Dio createDefaultDio(
   // must not be sent as an HTTP header: Philomena only reads the `key`
   // query parameter, and a header would leak the key into logs. The key
   // travels only as `?key=...`, added by the Philomena client code, and
-  // the log interceptor redacts it there.
+  // the log interceptor redacts it there. The captured browser user
+  // agent is stored the same way: it is used as the request user
+  // agent below, never sent as a header of its own.
   headers.remove(philomenaApiKeyHeader);
+  headers.remove(philomenaBrowserUserAgentHeader);
   final dio = Dio(
     BaseOptions(
       baseUrl: normalizeHostUrl(identity.host),
       headers: {
-        HttpHeaders.userAgentHeader: AppInfo.instance.userAgent,
+        // Philomena hosts use the browser user agent captured from
+        // the WebView when a website session exists: Anubis denies
+        // the app's agent on HTML pages outright, and the challenge
+        // is bound to the agent it was solved under. Other hosts
+        // keep the app's agent, which identifies the app.
+        HttpHeaders.userAgentHeader: isPhilomenaHost(identity.host)
+            ? philomenaBrowserUserAgent(identity.headers) ??
+                  AppInfo.instance.userAgent
+            : AppInfo.instance.userAgent,
         ...headers,
       },
       sendTimeout: const Duration(seconds: 30),

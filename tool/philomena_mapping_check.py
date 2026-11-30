@@ -475,6 +475,26 @@ def main() -> int:
               "<html><title>Making sure you're not a bot!</title></html>")
           is None)
 
+    # --- browser user agent (offline, mirrors the Dart helpers) ---
+    # Anubis denies the app's agent on HTML pages outright, so the
+    # capture WebView keeps its native browser agent and Dio uses
+    # the same one (read back with navigator.userAgent when the
+    # session is captured). Stored under its own header name, like
+    # the API key, and never sent as a header.
+    def philomena_browser_user_agent(headers):
+        agent = ((headers or {}).get("X-Philomena-User-Agent") or "").strip()
+        return agent or None
+
+    check("session: browser UA read from its header",
+          philomena_browser_user_agent(
+              {"X-Philomena-User-Agent":
+               "Mozilla/5.0 (Linux; Android 14) Chrome/139.0"})
+          == "Mozilla/5.0 (Linux; Android 14) Chrome/139.0")
+    check("session: no browser UA without capture",
+          philomena_browser_user_agent({}) is None
+          and philomena_browser_user_agent(
+              {"X-Philomena-User-Agent": "  "}) is None)
+
     # --- source checks: the Dart code must use the website endpoints,
     # never the (non-existent) JSON API fave/vote routes ---
     from pathlib import Path
@@ -508,12 +528,44 @@ def main() -> int:
                         "user_totp_auth")))
     check("source: session section opens /sessions/new in WebView",
           "/sessions/new" in session_src
-          and "captureAllCookies: true" in session_src)
+          and "captureAllCookies: true" in session_src
+          and "useDefaultUserAgent: true" in session_src)
     check("source: session section wired into IdentityPage",
           "PhilomenaWebSessionSection" in identity_src)
     check("source: CookieCapturePage supports capture-all mode",
           "captureAllCookies" in cookie_src
-          and "initialUrl" in cookie_src)
+          and "initialUrl" in cookie_src
+          and "useDefaultUserAgent" in cookie_src
+          and "navigator.userAgent" in cookie_src
+          and "runJavaScriptReturningResult" in cookie_src)
+    check("source: Dio uses the captured browser UA on Philomena hosts",
+          "philomenaBrowserUserAgent(identity.headers)" in dio_src
+          and "philomenaBrowserUserAgentHeader" in dio_src
+          and "philomenaBrowserUserAgentHeader" in philomena_src)
+
+    # --- live: Anubis denies the app's user agent on HTML pages,
+    # while a generic browser-like agent gets the JS challenge.
+    # (This is why the capture WebView keeps its native agent.) ---
+    def http_body(path: str, ua: str) -> str:
+        import subprocess
+
+        out = subprocess.run(
+            ["curl", "-s", "--max-time", "30", "-A", ua, BASE + path],
+            capture_output=True, timeout=40, check=True,
+        )
+        return out.stdout.decode("utf-8", errors="replace")
+
+    app_ua_body = http_body("/sessions/new", "e1547/21.2.1 (clragon)")
+    check("live: app UA is denied by Anubis on /sessions/new",
+          "Oh noes" in app_ua_body
+          and "Making sure you're not a bot" not in app_ua_body,
+          app_ua_body[:80].replace("\n", " "))
+    generic_body = http_body(
+        "/sessions/new", "Mozilla/5.0 (Linux; Android 14) e1547-check")
+    check("live: generic browser-like UA gets the Anubis challenge",
+          "Making sure you're not a bot" in generic_body
+          and "Oh noes" not in generic_body,
+          generic_body[:80].replace("\n", " "))
 
     # --- live: safe search, 5 images ---
     data = get_json("/api/v1/json/search/images",

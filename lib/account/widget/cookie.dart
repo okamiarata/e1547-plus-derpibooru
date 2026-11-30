@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:e1547/client/client.dart';
@@ -15,6 +16,7 @@ class CookieCapturePage extends StatefulWidget {
     this.title,
     this.initialUrl,
     this.captureAllCookies = false,
+    this.useDefaultUserAgent = false,
     this.instructions,
   });
 
@@ -30,6 +32,14 @@ class CookieCapturePage extends StatefulWidget {
   /// When false (the default), only Cloudflare cookies are saved.
   final bool captureAllCookies;
 
+  /// When true, the WebView keeps its native default user agent
+  /// (real Chrome on the device) instead of the app's agent. Used
+  /// for Philomena website sessions: Anubis denies the app's agent
+  /// on HTML pages outright, while a real browser agent gets the
+  /// JavaScript challenge the WebView can solve. The agent is read
+  /// back from the WebView and stored, so Dio presents the same one.
+  final bool useDefaultUserAgent;
+
   /// Optional explanation shown above the WebView.
   final Widget? instructions;
 
@@ -42,15 +52,23 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
     'host': context.read<Client>().host,
   });
 
-  late final WebViewController controller = WebViewController()
-    ..setUserAgent(AppInfo.instance.userAgent)
-    ..setJavaScriptMode(JavaScriptMode.unrestricted)
-    ..setBackgroundColor(Theme.of(context).colorScheme.surface)
-    ..loadRequest(
+  late final WebViewController controller;
+
+  @override
+  void initState() {
+    super.initState();
+    controller = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setBackgroundColor(Theme.of(context).colorScheme.surface);
+    if (!widget.useDefaultUserAgent) {
+      controller.setUserAgent(AppInfo.instance.userAgent);
+    }
+    controller.loadRequest(
       Uri.parse(
         widget.initialUrl ?? normalizeHostUrl(context.read<Client>().host),
       ),
     );
+  }
 
   Future<void> setCookies(BuildContext context) async {
     IdentityClient client = context.read<IdentityClient>();
@@ -85,6 +103,24 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
     }
 
     if (jar.isEmpty) return;
+
+    if (widget.captureAllCookies) {
+      // The WebView's real browser user agent: Dio must present the
+      // same agent the Anubis challenge was solved under, or the
+      // HTML calls are denied too. Read back from the page; failure
+      // here is not fatal (the cookies are what matter most).
+      try {
+        final Object result = await controller.runJavaScriptReturningResult(
+          'navigator.userAgent',
+        );
+        final String? agent = _decodeJavaScriptString(result);
+        if (agent != null && agent.isNotEmpty) {
+          headers[philomenaBrowserUserAgentHeader] = agent;
+        }
+      } on Exception catch (e, stacktrace) {
+        logger.warn('Failed to read WebView user agent', null, e, stacktrace);
+      }
+    }
 
     headers[HttpHeaders.cookieHeader] = jar.entries
         .map((entry) => '${entry.key}=${entry.value}')
@@ -159,4 +195,21 @@ bool isCloudflareCookie(String name) {
   // Challenge state cookies are transient and pointless to persist.
   if (name.startsWith('cf_chl')) return false;
   return name.startsWith('cf_') || name.startsWith('__cf');
+}
+
+/// Decodes the result of `runJavaScriptReturningResult` for a string
+/// expression (`navigator.userAgent`): on Android the value comes back
+/// JSON-encoded (wrapped in quotes), on other platforms raw.
+String? _decodeJavaScriptString(Object? result) {
+  if (result is! String) return null;
+  String value = result.trim();
+  if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
+    try {
+      final Object? decoded = jsonDecode(value);
+      if (decoded is String) return decoded;
+    } on FormatException {
+      // Fall through: use the raw value.
+    }
+  }
+  return value.isEmpty ? null : value;
 }

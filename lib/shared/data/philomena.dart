@@ -34,6 +34,36 @@
 /// `my:faves` (also `my:upvotes`, `my:uploads`, `my:watched`) only works
 /// with a key — anonymous it is a 400 (verified live).
 
+/// Header name under which the browser user agent captured from the
+/// WebView is stored in an `Identity`'s headers map (same storage as
+/// the API key — no new identity fields). It is *not* sent as an HTTP
+/// header: `createDefaultDio` strips it and uses it as the request
+/// user agent for Philomena hosts instead.
+///
+/// Why: Derpibooru's HTML pages sit behind Anubis, and Anubis denies
+/// the app's user agent outright (`e1547/21.2.1 (clragon)` gets the
+/// "Oh noes! Access denied" page, verified live with curl), while a
+/// real browser user agent gets the JavaScript proof-of-work
+/// challenge instead. The capture WebView therefore uses its native
+/// default user agent (real Chrome on the device), and Dio must use
+/// the *same* agent for the HTML calls (CSRF page, fave/vote),
+/// because the Anubis challenge is bound to the agent it was solved
+/// under. The agent is read back from the WebView with
+/// `navigator.userAgent` when the session is captured, so it always
+/// matches the device's actual browser (a stale hardcoded Chrome
+/// agent is denied too — verified live: Chrome/131 via curl is
+/// denied). The JSON API does not go through Anubis and works with
+/// any agent.
+const String philomenaBrowserUserAgentHeader = 'X-Philomena-User-Agent';
+
+/// The browser user agent captured from the WebView for [headers], or
+/// `null` when no website session has been captured yet.
+String? philomenaBrowserUserAgent(Map<String, String>? headers) {
+  final String? agent = headers?[philomenaBrowserUserAgentHeader]?.trim();
+  if (agent == null || agent.isEmpty) return null;
+  return agent;
+}
+
 /// Header name under which a Philomena API key is stored in an
 /// `Identity`'s headers map (same storage e621 uses for its Basic Auth
 /// header — no new identity fields, so no database migration). It is

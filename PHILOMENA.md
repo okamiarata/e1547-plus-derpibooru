@@ -135,6 +135,18 @@ How it works, end to end:
    Cloudflare-only); the Philomena mode captures all cookies
    instead of only Cloudflare ones. The stored API key is kept:
    it lives under its own header name, not in the `Cookie` header.
+   **User agent:** the capture WebView keeps its native default
+   agent (real Chrome on the device) instead of the app's agent:
+   Anubis denies the app's agent outright on HTML pages — the
+   "Oh noes! Access denied" page (verified live with curl:
+   `e1547/21.2.1 (clragon)` is denied, a generic browser-like
+   agent gets the JavaScript challenge instead, which the WebView
+   solves). The agent is read back from the WebView
+   (`navigator.userAgent`) when the session is captured and
+   stored under `X-Philomena-User-Agent`, and Dio presents the
+   same agent for Philomena hosts, because the Anubis challenge
+   is bound to the agent it was solved under (a hardcoded Chrome
+   agent is denied too — verified live: Chrome/131 via curl).
 2. **Writes:** `PostClient` sends `POST /images/:id/fave`
    (DELETE to remove), `POST /images/:id/vote` with JSON
    `{"up": true|false}` (DELETE to remove), with the session
@@ -189,7 +201,7 @@ a `key` parameter.
 ## Field mapping (Derpibooru image → e1547 `Post`)
 
 Verified against the live API (`tool/philomena_mapping_check.py`,
-136/136 checks).
+141/141 checks).
 
 | e1547 `Post` | Philomena image |
 | --- | --- |
@@ -373,11 +385,13 @@ It checks the translation cases, a live `safe` search (5 images),
 `GET /api/v1/json/images/3939758`, the `id:a || id:b` lookup form, a
 `suggestive` search (rating `q`), the anonymous `explicit` search
 (0 results, default filter), a `webm` video (variants), and tag
-autocomplete. Result at the time of writing: **136/136 checks passed**
+autocomplete. Result at the time of writing: **141/141 checks passed**
 (includes the API-key auth and `interactions` checks added with the
-login support, and the website-session helpers and source checks
-added with the web-session support — including the live proof that
-the JSON API fave/vote routes are 404).
+login support, the website-session helpers and source checks added
+with the web-session support — including the live proof that the
+JSON API fave/vote routes are 404 — and the Anubis user-agent
+checks: the app's agent is denied on HTML pages, a generic
+browser-like agent gets the challenge).
 
 Before releasing, run `dart format`, `flutter analyze` and
 `flutter test` (the repo's validation workflow does all three), and
