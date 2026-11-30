@@ -52,12 +52,13 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
     'host': context.read<Client>().host,
   });
 
-  late final WebViewController controller;
+  late final WebViewController controller = _createController();
 
-  @override
-  void initState() {
-    super.initState();
-    controller = WebViewController()
+  // Built lazily on first use in build(): Theme.of() (an inherited
+  // widget lookup) is not allowed in initState(), and this keeps the
+  // controller creation exactly where the original code had it.
+  WebViewController _createController() {
+    final WebViewController controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setBackgroundColor(Theme.of(context).colorScheme.surface);
     if (!widget.useDefaultUserAgent) {
@@ -68,6 +69,7 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
         widget.initialUrl ?? normalizeHostUrl(context.read<Client>().host),
       ),
     );
+    return controller;
   }
 
   Future<void> setCookies(BuildContext context) async {
