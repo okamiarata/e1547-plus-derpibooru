@@ -399,8 +399,19 @@ def main() -> int:
                 result[name] = value
         return result
 
+    def _stored_cookie_header(headers):
+        # Mirror of the Dart helper: the header is stored under
+        # HttpHeaders.cookieHeader (lowercase `cookie`), and the
+        # lookup is case-insensitive.
+        if not headers:
+            return None
+        for key, value in headers.items():
+            if key.lower() == "cookie":
+                return value
+        return None
+
     def has_philomena_web_session(headers):
-        cookies = parse_cookie_header((headers or {}).get("Cookie"))
+        cookies = parse_cookie_header(_stored_cookie_header(headers))
         return any(n in cookies for n in session_cookie_names)
 
     def refresh_philomena_session_cookies(current, set_cookie_values):
@@ -444,6 +455,13 @@ def main() -> int:
     check("session: has session with remember-me cookie",
           has_philomena_web_session(
               {"Cookie": "user_remember_me=tok123"}))
+    check("session: stored lowercase cookie header is seen (regression)",
+          has_philomena_web_session(
+              {"cookie": "_philomena_key=XCP.abc; other=1"})
+          and has_philomena_web_session(
+              {"COOKIE": "_philomena_key=XCP.abc"})
+          and not has_philomena_web_session(
+              {"cookie": "other=1"}))
     check("session: no session without session cookies",
           not has_philomena_web_session(
               {"Cookie": "cf_clearance=x; anubis=y"})
@@ -608,6 +626,9 @@ def main() -> int:
     check("source: session refresh needs a stored session first",
           "philomenaSessionCookieNames.any(current.containsKey)"
           in philomena_src)
+    check("source: session lookup is case-insensitive on the header",
+          "_storedCookieHeader" in philomena_src
+          and "headers?['Cookie']" not in philomena_src)
 
     # --- live: Anubis denies the app's user agent on HTML pages,
     # while a generic browser-like agent gets the JS challenge.

@@ -144,17 +144,34 @@ Map<String, String> parseCookieHeader(String? header) {
   return result;
 }
 
+/// The stored `Cookie` header value in [headers], or `null` when
+/// there is none. The header is stored under `HttpHeaders.cookieHeader`
+/// (lowercase `cookie`, like everywhere else in the app), but the
+/// lookup is case-insensitive, so a differently-cased key can never
+/// hide the session again.
+String? _storedCookieHeader(Map<String, String>? headers) {
+  if (headers == null) return null;
+  for (final MapEntry<String, String> entry in headers.entries) {
+    if (entry.key.toLowerCase() == 'cookie') return entry.value;
+  }
+  return null;
+}
+
 /// Whether [headers] carry a Philomena website session (at least one
 /// of the session cookies).
 bool hasPhilomenaWebSession(Map<String, String>? headers) {
-  final Map<String, String> cookies = parseCookieHeader(headers?['Cookie']);
+  final Map<String, String> cookies = parseCookieHeader(
+    _storedCookieHeader(headers),
+  );
   return philomenaSessionCookieNames.any(cookies.containsKey);
 }
 
 /// The stored Philomena website session cookies for [headers], or an
 /// empty map when there is no session.
 Map<String, String> philomenaSessionCookies(Map<String, String>? headers) {
-  final Map<String, String> cookies = parseCookieHeader(headers?['Cookie']);
+  final Map<String, String> cookies = parseCookieHeader(
+    _storedCookieHeader(headers),
+  );
   return {
     for (final MapEntry<String, String> entry in cookies.entries)
       if (philomenaSessionCookieNames.contains(entry.key))
