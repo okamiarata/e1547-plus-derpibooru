@@ -46,20 +46,38 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
     String? apikey = widget.apikey;
     Map<String, String>? headers = Map.of(identity?.headers ?? {});
     if (username != null && apikey != null) {
-      if (apikey == OmittedPasswordTextInputFormatter.passwordOmitted) {
-        apikey = parseBasicAuth(headers[HttpHeaders.authorizationHeader])?.$2;
-        if (apikey == null) {
-          throw StateError(
-            'Login failed: API key was omitted but could not be recovered',
-          );
+      if (isPhilomenaHost(host)) {
+        // Philomena has no password login for its API: the "API key"
+        // field is Derpibooru's authentication token, stored under its
+        // own header name (never sent as an HTTP header — the clients
+        // send it as the `key` query parameter instead).
+        if (apikey == OmittedPasswordTextInputFormatter.passwordOmitted) {
+          apikey = headers[philomenaApiKeyHeader];
+          if (apikey == null) {
+            throw StateError(
+              'Login failed: API key was omitted but could not be recovered',
+            );
+          }
         }
+        headers[philomenaApiKeyHeader] = apikey;
+        headers.remove(HttpHeaders.authorizationHeader);
+      } else {
+        if (apikey == OmittedPasswordTextInputFormatter.passwordOmitted) {
+          apikey = parseBasicAuth(headers[HttpHeaders.authorizationHeader])?.$2;
+          if (apikey == null) {
+            throw StateError(
+              'Login failed: API key was omitted but could not be recovered',
+            );
+          }
+        }
+        headers[HttpHeaders.authorizationHeader] = encodeBasicAuth(
+          username,
+          apikey,
+        );
       }
-      headers[HttpHeaders.authorizationHeader] = encodeBasicAuth(
-        username,
-        apikey,
-      );
     } else {
       headers.remove(HttpHeaders.authorizationHeader);
+      headers.remove(philomenaApiKeyHeader);
     }
     try {
       if (identity != null) {

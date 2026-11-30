@@ -31,7 +31,9 @@ class _AccountFormState extends State<AccountForm> {
     text: widget.identity?.username,
   );
   late final TextEditingController apikeyController = TextEditingController(
-    text: widget.identity?.headers?[HttpHeaders.authorizationHeader] != null
+    text:
+        widget.identity?.headers?[HttpHeaders.authorizationHeader] != null ||
+            widget.identity?.headers?[philomenaApiKeyHeader] != null
         ? OmittedPasswordTextInputFormatter.passwordOmitted
         : null,
   );

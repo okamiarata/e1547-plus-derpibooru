@@ -3,7 +3,9 @@
 This fork of [e1547](https://github.com/clragon/e1547) (commit `a7e9c5d`)
 adds **read-only, anonymous** browsing of Philomena sites — Derpibooru,
 Furbooru and Ponybooru — alongside the existing e621/Danbooru hosts
-(e621, e926, blep.art, e6ai.net, …).
+(e621, e926, blep.art, e6ai.net, …). Since 2026-11-29 it also supports
+**signing in with a Derpibooru API key**, which syncs server-side
+favorites and votes (see "Login with an API key" below).
 
 Philomena exposes a different API (`/api/v1/json/...`), so it is **not**
 a matter of adding a host URL: the app has a separate code path for
@@ -19,6 +21,67 @@ Philomena hosts. The Danbooru path is untouched.
    favourites, downloads, denylist) keep working; anything that needs a
    server-side account does not (see below).
 
+## Login with an API key (2026-11-29)
+
+Philomena has **no password login for its API**: authentication is a
+token from the account settings on the website
+(`https://derpibooru.org/registrations/edit`), sent as the `key`
+query parameter on every request (`ApiTokenPlug` reads
+`conn.params["key"]`). The app's login form already asks for
+"username + API key" like e621, so for a Philomena host the key field
+is that token (the "Where do I find my API key?" link opens the
+account settings page; "Don't have an account?" opens
+`/registrations/new`).
+
+How it is stored and sent:
+
+- The key is stored in the identity's `headers` map under
+  `X-Philomena-Api-Key` (same storage e621 uses for its Basic Auth
+  header — no new identity fields, no database migration). Editing
+  the account keeps the stored key when the field is left as the
+  omitted-password placeholder, like e621.
+- `createDefaultDio` strips that header, so the key is **never sent
+  as an HTTP header** — Philomena would ignore it there. The post
+  and account clients add it as `?key=...` on Philomena requests.
+- Request paths are logged by `LoggingDioInterceptor`, so its
+  `describePath` redacts the key (`key=***`).
+
+What a signed-in identity gets (verified against Philomena's source,
+`lib/philomena/interactions.ex`, `image_votes.ex`,
+`image_faves.ex`, router and OpenAPI `Interaction` schema):
+
+- **Favorites page** searches `my:faves` (also `my:upvotes`,
+  `my:uploads`, `my:watched` work as search terms). Anonymous
+  `my:faves` is a 400 (verified live).
+- **Favorite / unfavorite** — `POST` / `DELETE
+  /api/v1/json/images/:id/fave` (idempotent server-side).
+- **Vote / unvote** — `POST /api/v1/json/images/:id/vote` with
+  `up=true`/`false`, `DELETE` to remove it (idempotent; the existing
+  direction is removed before inserting). e1547's `replace: false`
+  (remove the current vote) maps to DELETE, `replace: true` to POST.
+- **Fave/vote state on posts** — search and single-image responses
+  carry a top-level `interactions` array
+  (`{"image_id": 42, "interaction_type": "faved", "value": ""}` /
+  `{"interaction_type": "voted", "value": "up"|"down"}`), parsed by
+  `parsePhilomenaInteractions` and applied by
+  `PhilomenaPost.applyInteractions`. Anonymous responses carry `[]`.
+- **Availability check** — with a key, `available()` proves the key
+  itself with a `my:faves` search (a wrong key silently falls back
+  to anonymous on Philomena, so a plain search would pass with a
+  bad key).
+- The vote/favorite buttons enable automatically for a signed-in
+  identity (`Client.hasLogin` is username-based, unchanged).
+
+Still not synced: the account profile/avatar (`AccountClient.get`
+returns `null` on Philomena — profiles are looked up by numeric
+user id, not username) and the denylist is kept local only
+(`push()` skips the e621 `/users/:name.json` endpoint on Philomena
+hosts).
+
+Guest identities keep working exactly as before; favorite/vote
+actions without a key throw `UnsupportedError` with a message
+telling the user to sign in with an API key.
+
 ## What works
 
 - Post search and browsing (`GET /api/v1/json/search/images`)
@@ -31,7 +94,7 @@ Philomena hosts. The Danbooru path is untouched.
 ## Field mapping (Derpibooru image → e1547 `Post`)
 
 Verified against the live API (`tool/philomena_mapping_check.py`,
-94/94 checks).
+108/108 checks).
 
 | e1547 `Post` | Philomena image |
 | --- | --- |
@@ -110,14 +173,11 @@ denylist/traits. To go back to Derpibooru's default filter, set
 
 ## Explicitly out of scope
 
-- **Login / API key.** No key is stored or sent. Philomena auth uses a
-  `?key=...` query parameter, not the Basic Auth e621 uses, so wiring it
-  in would need an identity change, not just a client change.
-- **Voting, server-side favourites, editing, commenting, uploading,
-  pools, forums, wikis.** On a Philomena host these methods throw
-  `UnsupportedError` with a clear message instead of calling e621
-  endpoints that do not exist. Artist recommendations are disabled the
-  same way (the detail page hides that section on error).
+- **Editing, commenting, uploading, pools, forums, wikis.** On a
+  Philomena host these methods throw `UnsupportedError` with a clear
+  message instead of calling e621 endpoints that do not exist.
+  Artist recommendations are disabled the same way (the detail page
+  hides that section on error).
 - **Tag browsing pages** (`TagClient.page/preview/aliases`) still use
   e621 endpoints and are not adapted; only autocomplete is.
 
@@ -148,11 +208,28 @@ denylist/traits. To go back to Derpibooru's default filter, set
 ## Files changed
 
 - `lib/shared/data/philomena.dart` (new) — Philomena host list,
-  detection, `philomenaFilterId`, query translation.
-- `lib/post/data/philomena.dart` (new) — `PhilomenaPost.fromJson`.
+  detection, `philomenaFilterId`, query translation, API-key storage
+  helpers (`philomenaApiKeyHeader`, `philomenaApiKey`,
+  `philomenaAuthQuery`) and `parsePhilomenaInteractions`.
+- `lib/post/data/philomena.dart` (new) — `PhilomenaPost.fromJson`,
+  `PhilomenaPost.applyInteractions`.
 - `lib/post/data/client.dart` — Philomena branches in `get`, `_search`,
-  `byIds`; `UnsupportedError` guards in `update`, `vote`, `favorites`,
-  `addFavorite`, `removeFavorite`, `artistRecommendations`.
+  `byIds`; Philomena `favorites` (`my:faves`), `vote`, `addFavorite`,
+  `removeFavorite` with an API key; `UnsupportedError` guards in
+  `update`, `artistRecommendations`, and for anonymous Philomena
+  favorite/vote actions.
+- `lib/client/data/dio.dart` — strips the Philomena key header so
+  the key only travels as the `key` query parameter.
+- `lib/client/data/factory.dart` — Philomena `apiKeysUrl`
+  (`/registrations/edit`) and `registrationUrl`
+  (`/registrations/new`).
+- `lib/identity/widget/loading.dart`, `lib/identity/widget/form.dart`
+  — store/recover the Philomena API key on sign-in and on edit.
+- `lib/logs/data/interceptor.dart` — redacts the `key` query
+  parameter from logged request paths.
+- `lib/account/data/client.dart` — `available()` validates a stored
+  Philomena key with a `my:faves` search; `get()` returns `null` and
+  `push()` skips server sync on Philomena hosts.
 - `lib/tag/data/json.dart` — `PhilomenaTag.fromJson`.
 - `lib/tag/data/client.dart` — Philomena branch in `autocomplete`
   (fails soft to `[]`).
@@ -179,7 +256,9 @@ It checks the translation cases, a live `safe` search (5 images),
 `GET /api/v1/json/images/3939758`, the `id:a || id:b` lookup form, a
 `suggestive` search (rating `q`), the anonymous `explicit` search
 (0 results, default filter), a `webm` video (variants), and tag
-autocomplete. Result at the time of writing: **94/94 checks passed**.
+autocomplete. Result at the time of writing: **108/108 checks passed**
+(includes the API-key auth and `interactions` checks added with the
+login support).
 
 Before releasing, run `dart format`, `flutter analyze` and
 `flutter test` (the repo's validation workflow does all three), and

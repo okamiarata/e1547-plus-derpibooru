@@ -151,6 +151,60 @@ def philomena_post_from_json(data: dict) -> dict:
     }
 
 
+# ---------------------------------------------------------------------------
+# API-key auth + interactions (mirrors lib/shared/data/philomena.dart
+# and PhilomenaPost.applyInteractions in lib/post/data/philomena.dart)
+# ---------------------------------------------------------------------------
+
+
+def philomena_api_key(headers: dict | None) -> str | None:
+    key = (headers or {}).get("X-Philomena-Api-Key", "").strip()
+    return key or None
+
+
+def philomena_auth_query(headers: dict | None) -> dict:
+    key = philomena_api_key(headers)
+    return {"key": key} if key else {}
+
+
+def parse_philomena_interactions(data) -> dict:
+    """Mirrors parsePhilomenaInteractions: image id -> (faved, vote)."""
+    if not isinstance(data, list):
+        return {}
+    result: dict[int, tuple[bool, int | None]] = {}
+    for entry in data:
+        if not isinstance(entry, dict):
+            continue
+        image_id = entry.get("image_id")
+        if not isinstance(image_id, int):
+            continue
+        itype = entry.get("interaction_type")
+        value = entry.get("value") or ""
+        current = result.get(image_id, (False, None))
+        if itype == "faved":
+            result[image_id] = (True, current[1])
+        elif itype == "voted":
+            vote = {"up": 1, "down": -1}.get(value)
+            result[image_id] = (current[0], vote)
+    return result
+
+
+def apply_interactions(posts: list[dict], interactions: dict) -> list[dict]:
+    """Mirrors PhilomenaPost.applyInteractions."""
+    if not interactions:
+        return posts
+    out = []
+    for post in posts:
+        interaction = interactions.get(post["id"])
+        if interaction is None:
+            out.append(post)
+        else:
+            updated = dict(post)
+            updated["isFavorited"], updated["vote"] = interaction
+            out.append(updated)
+    return out
+
+
 def philomena_tag_from_json(data: dict) -> dict:
     category_ids = {
         "general": 0,
@@ -230,6 +284,50 @@ def main() -> int:
         got = translate_e621_query_to_philomena(raw)
         check(f"translate {raw!r} -> {expected!r}", got == expected, got)
 
+    # --- auth + interactions (offline, mirrors the Dart helpers) ---
+    check("auth query with key",
+          philomena_auth_query({"X-Philomena-Api-Key": "abc123"})
+          == {"key": "abc123"})
+    check("auth query without key is empty",
+          philomena_auth_query({}) == {}
+          and philomena_auth_query(None) == {})
+    check("auth query trims/ignores blank key",
+          philomena_api_key({"X-Philomena-Api-Key": "  "}) is None)
+    sample_interactions = [
+        {"image_id": 10, "user_id": 7, "interaction_type": "faved",
+         "value": ""},
+        {"image_id": 11, "user_id": 7, "interaction_type": "voted",
+         "value": "up"},
+        {"image_id": 12, "user_id": 7, "interaction_type": "voted",
+         "value": "down"},
+        {"image_id": 13, "user_id": 7, "interaction_type": "hidden",
+         "value": ""},
+        {"image_id": "bad", "interaction_type": "faved", "value": ""},
+    ]
+    parsed = parse_philomena_interactions(sample_interactions)
+    check("parse interactions: faved/voted up/voted down",
+          parsed.get(10) == (True, None)
+          and parsed.get(11) == (False, 1)
+          and parsed.get(12) == (False, -1),
+          str(parsed))
+    check("parse interactions: hidden + malformed ignored",
+          13 not in parsed and "bad" not in parsed, str(parsed))
+    check("parse interactions: non-list -> empty",
+          parse_philomena_interactions(None) == {})
+    posts = [
+        {"id": 10, "isFavorited": False, "vote": None},
+        {"id": 11, "isFavorited": False, "vote": None},
+        {"id": 99, "isFavorited": False, "vote": None},
+    ]
+    applied = apply_interactions(posts, parsed)
+    check("apply interactions: faved + vote set, others untouched",
+          applied[0]["isFavorited"] is True and applied[0]["vote"] is None
+          and applied[1]["vote"] == 1
+          and applied[2]["isFavorited"] is False
+          and applied[2]["vote"] is None, str(applied))
+    check("apply interactions: empty map returns posts unchanged",
+          apply_interactions(posts, {}) is posts)
+
     # --- live: safe search, 5 images ---
     data = get_json("/api/v1/json/search/images",
                     {"q": "safe", "per_page": 5, "page": 1})
@@ -242,6 +340,22 @@ def main() -> int:
         is_video = str(image.get("mime_type") or "").startswith("video/")
         check_post(post, f"safe image {post['id']}",
                    expect_rating="s", expect_video=is_video)
+
+    # --- live: anonymous responses carry no interactions ---
+    check("search safe: interactions empty anonymously",
+          data.get("interactions") == [], str(data.get("interactions")))
+    single = get_json("/api/v1/json/images/3940129", {})
+    check("get image 3940129: interactions empty anonymously",
+          single.get("interactions") == [], str(single.get("interactions")))
+
+    # --- live: my:faves needs a key (anonymous is a 400) ---
+    try:
+        get_json("/api/v1/json/search/images",
+                 {"q": "my:faves", "per_page": 1})
+        check("search my:faves anonymously is a 400", False, "no error")
+    except urllib.error.HTTPError as e:
+        check("search my:faves anonymously is a 400", e.code == 400,
+              f"HTTP {e.code}")
 
     # --- live: empty q returns nothing, '*' returns everything ---
     # (this is why the home screen was blank: Philomena identities

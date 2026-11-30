@@ -26,11 +26,32 @@ class PostClient {
   /// Ponybooru) instead of an e621/Danbooru host.
   bool get _isPhilomena => isPhilomenaHost(identity.host);
 
+  /// The stored Philomena API key for this identity, or `null` when
+  /// browsing anonymously. Sent as the `key` query parameter Philomena
+  /// reads — never as a header (see [philomenaApiKeyHeader]).
+  String? get _philomenaKey => philomenaApiKey(identity.headers);
+
+  /// Query parameters authenticating a Philomena request, or empty
+  /// when anonymous.
+  Map<String, String> get _philomenaAuth =>
+      philomenaAuthQuery(identity.headers);
+
   void _throwIfPhilomena(String action) {
     if (_isPhilomena) {
       throw UnsupportedError(
         '$action is not supported on Philomena hosts '
         '(Derpibooru, Furbooru, Ponybooru).',
+      );
+    }
+  }
+
+  /// Throws when a Philomena action needs a signed-in identity (an API
+  /// key), because the server has no such thing for anonymous users.
+  void _throwIfPhilomenaAnonymous(String action) {
+    if (_isPhilomena && _philomenaKey == null) {
+      throw UnsupportedError(
+        '$action requires signing in to Derpibooru with an API key. '
+        'Add the account (username + API key) instead of browsing as Guest.',
       );
     }
   }
@@ -41,15 +62,19 @@ class PostClient {
           .get(
             '/api/v1/json/images/$id',
             queryParameters: {
+              ..._philomenaAuth,
               if (philomenaFilterId != null) 'filter_id': philomenaFilterId,
             }.toQuery(),
             cancelToken: cancelToken,
           )
-          .then(
-            (response) => PhilomenaPost.fromJson(
-              (response.data as Map<String, dynamic>)['image'],
-            ),
-          );
+          .then((response) {
+            final Map<String, dynamic> data =
+                response.data as Map<String, dynamic>;
+            final Post post = PhilomenaPost.fromJson(data['image']);
+            return PhilomenaPost.applyInteractions([
+              post,
+            ], parsePhilomenaInteractions(data['interactions'])).first;
+          });
     }
     return dio
         .get(
@@ -137,16 +162,22 @@ class PostClient {
             // is smaller, so pass the same default explicitly.
             'per_page': limit ?? 75,
             'q': q,
+            ..._philomenaAuth,
             if (philomenaFilterId != null) 'filter_id': philomenaFilterId,
           }.toQuery(),
           cancelToken: cancelToken,
         )
-        .then(
-          (response) =>
-              ((response.data as Map<String, dynamic>)['images'] as List)
-                  .map<Post>(PhilomenaPost.fromJson)
-                  .toList(),
-        );
+        .then((response) {
+          final Map<String, dynamic> data =
+              response.data as Map<String, dynamic>;
+          final List<Post> posts = (data['images'] as List)
+              .map<Post>(PhilomenaPost.fromJson)
+              .toList();
+          return PhilomenaPost.applyInteractions(
+            posts,
+            parsePhilomenaInteractions(data['interactions']),
+          );
+        });
   }
 
   /// Filters out "broken" posts.
@@ -257,7 +288,25 @@ class PostClient {
     required bool upvote,
     required bool replace,
   }) {
-    _throwIfPhilomena('Voting');
+    if (_isPhilomena) {
+      // Philomena votes are idempotent server-side: POST (re)places
+      // the vote in either direction, DELETE removes it
+      // (`lib/philomena/image_votes.ex`: the existing direction is
+      // removed before the requested one is inserted). e1547 calls
+      // vote with `replace: false` to remove the current vote and
+      // `replace: true` to set it, so those map to DELETE and POST.
+      _throwIfPhilomenaAnonymous('Voting');
+      if (!replace) {
+        return dio.delete(
+          '/api/v1/json/images/$id/vote',
+          queryParameters: _philomenaAuth.toQuery(),
+        );
+      }
+      return dio.post(
+        '/api/v1/json/images/$id/vote',
+        queryParameters: {..._philomenaAuth, 'up': upvote}.toQuery(),
+      );
+    }
     return dio.post(
       '/posts/$id/votes.json',
       queryParameters: {'score': upvote ? 1 : -1, 'no_unvote': replace},
@@ -270,7 +319,17 @@ class PostClient {
     QueryMap? query,
     CancelToken? cancelToken,
   }) {
-    _throwIfPhilomena('Server-side favorites');
+    if (_isPhilomena) {
+      // Philomena's server-side favorites are the `my:faves` search,
+      // which only works with an API key (anonymous it is a 400).
+      _throwIfPhilomenaAnonymous('Server-side favorites');
+      return _searchPhilomena(
+        page: page,
+        limit: limit,
+        query: {'tags': 'my:faves'},
+        cancelToken: cancelToken,
+      ).then(_filter);
+    }
     return dio
         .get(
           '/favorites.json',
@@ -293,12 +352,26 @@ class PostClient {
   }
 
   Future<void> addFavorite(int postId) {
-    _throwIfPhilomena('Adding server-side favorites');
+    if (_isPhilomena) {
+      // `POST /api/v1/json/images/:id/fave`, idempotent server-side
+      // (any existing fave is removed before inserting).
+      _throwIfPhilomenaAnonymous('Adding server-side favorites');
+      return dio.post(
+        '/api/v1/json/images/$postId/fave',
+        queryParameters: _philomenaAuth.toQuery(),
+      );
+    }
     return dio.post('/favorites.json', queryParameters: {'post_id': postId});
   }
 
   Future<void> removeFavorite(int postId) {
-    _throwIfPhilomena('Removing server-side favorites');
+    if (_isPhilomena) {
+      _throwIfPhilomenaAnonymous('Removing server-side favorites');
+      return dio.delete(
+        '/api/v1/json/images/$postId/fave',
+        queryParameters: _philomenaAuth.toQuery(),
+      );
+    }
     return dio.delete('/favorites/$postId.json');
   }
 }

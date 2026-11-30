@@ -50,6 +50,10 @@ class ClientFactory {
   }
 
   String? registrationUrl(String host) {
+    if (isPhilomenaHost(host)) {
+      // Derpibooru sign-up; verified live (200).
+      return '${normalizeHostUrl(host)}/registrations/new';
+    }
     return switch (normalizeHostUrl(host)) {
       _e621Host || _e926Host => '$host/users/new',
       _ => null,
@@ -57,6 +61,11 @@ class ClientFactory {
   }
 
   String? apiKeysUrl(String host) {
+    if (isPhilomenaHost(host)) {
+      // The API key (authentication token) lives in the account
+      // settings on the website; verified live (200).
+      return '${normalizeHostUrl(host)}/registrations/edit';
+    }
     return switch (normalizeHostUrl(host)) {
       _e621Host || _e926Host => '$host/api_keys',
       _ => null,

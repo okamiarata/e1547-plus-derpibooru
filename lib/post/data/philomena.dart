@@ -34,7 +34,9 @@ import 'package:e1547/shared/shared.dart';
 /// - Philomena tags are a flat list with no categories, so they all go
 ///   under the `general` category.
 /// - Philomena has no pools, favourites or votes for anonymous users, so
-///   those fields are empty/false/null.
+///   those fields are empty/false/null. With an API key, [applyInteractions]
+///   fills them from the response's top-level `interactions` array
+///   (see [parsePhilomenaInteractions]).
 /// - Video: when `mime_type` starts with `video/` (or the format is a
 ///   video format), the full-size URL is exposed as a variant, like the
 ///   e621 parser does for video files.
@@ -116,5 +118,23 @@ abstract final class PhilomenaPost {
       return Rating.q;
     }
     return Rating.s;
+  }
+
+  /// Applies a parsed `interactions` map (see [parsePhilomenaInteractions])
+  /// to already-parsed posts, marking the user's faves and votes. Posts
+  /// with no interaction keep `isFavorited: false` and `vote: null`.
+  static List<Post> applyInteractions(
+    List<Post> posts,
+    Map<int, PhilomenaInteraction> interactions,
+  ) {
+    if (interactions.isEmpty) return posts;
+    return posts.map((post) {
+      final PhilomenaInteraction? interaction = interactions[post.id];
+      if (interaction == null) return post;
+      return post.copyWith(
+        isFavorited: interaction.isFavorited,
+        vote: interaction.vote,
+      );
+    }).toList();
   }
 }

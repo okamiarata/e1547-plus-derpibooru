@@ -8,6 +8,84 @@
 ///
 /// Anonymous, read-only use only: no API key is sent and no login is
 /// attempted on Philomena hosts.
+///
+/// With an API key (see below), the same hosts support server-side
+/// favorites and votes, synced with the website. The key is Derpibooru's
+/// authentication token, found in the account settings on the website
+/// (`/registrations/edit`); Philomena has no password login for its API,
+/// only this token, sent as the `key` query parameter on every request
+/// (`ApiTokenPlug` reads `conn.params["key"]`).
+///
+/// Interactions come back as a top-level `interactions` array on search
+/// and single-image responses:
+/// `{"image_id": 42, "user_id": 7, "interaction_type": "faved",
+/// "value": ""}` and `{"interaction_type": "voted", "value": "up"}` /
+/// `"down"` (verified in Philomena's `lib/philomena/interactions.ex` and
+/// its OpenAPI `Interaction` schema). Anonymous requests get `[]`.
+/// `my:faves` (also `my:upvotes`, `my:uploads`, `my:watched`) only works
+/// with a key — anonymous it is a 400 (verified live).
+
+/// Header name under which a Philomena API key is stored in an
+/// `Identity`'s headers map (same storage e621 uses for its Basic Auth
+/// header — no new identity fields, so no database migration). It is
+/// *not* sent as an HTTP header: `createDefaultDio` strips it, and the
+/// key only travels as the `key` query parameter Philomena reads.
+const String philomenaApiKeyHeader = 'X-Philomena-Api-Key';
+
+/// The stored Philomena API key for [headers], or `null` when the
+/// identity is anonymous / has no key.
+String? philomenaApiKey(Map<String, String>? headers) {
+  final String? key = headers?[philomenaApiKeyHeader]?.trim();
+  if (key == null || key.isEmpty) return null;
+  return key;
+}
+
+/// Query parameters that authenticate a Philomena request, or empty
+/// when there is no key (anonymous request).
+Map<String, String> philomenaAuthQuery(Map<String, String>? headers) {
+  final String? key = philomenaApiKey(headers);
+  if (key == null) return const {};
+  return {'key': key};
+}
+
+/// One user's interaction state with one image, parsed from Philomena's
+/// `interactions` array: whether it is faved, and the vote (`1` up,
+/// `-1` down, `null` no vote) — the same values e1547's `Post.vote`
+/// uses.
+typedef PhilomenaInteraction = ({bool isFavorited, int? vote});
+
+/// Parses the top-level `interactions` array of a Philomena search or
+/// single-image response into a map keyed by image id. Unknown entries
+/// and malformed values are ignored.
+Map<int, PhilomenaInteraction> parsePhilomenaInteractions(dynamic json) {
+  if (json is! List) return const {};
+  final Map<int, PhilomenaInteraction> result = {};
+  for (final dynamic entry in json) {
+    if (entry is! Map<String, dynamic>) continue;
+    final int? imageId = entry['image_id'] as int?;
+    if (imageId == null) continue;
+    final String? type = entry['interaction_type'] as String?;
+    final String value = entry['value'] as String? ?? '';
+    final PhilomenaInteraction current =
+        result[imageId] ?? (isFavorited: false, vote: null);
+    switch (type) {
+      case 'faved':
+        result[imageId] = (isFavorited: true, vote: current.vote);
+      case 'voted':
+        result[imageId] = (
+          isFavorited: current.isFavorited,
+          vote: value == 'up'
+              ? 1
+              : value == 'down'
+              ? -1
+              : null,
+        );
+      default:
+        continue;
+    }
+  }
+  return result;
+}
 
 /// Hosts that speak the Philomena API instead of the e621/Danbooru API.
 const Set<String> philomenaHosts = {
@@ -88,8 +166,9 @@ String _translatePhilomenaToken(String token) {
   if (body == 'rating:s') return '${prefix}safe';
   if (body == 'rating:q') return '${prefix}questionable';
   if (body == 'rating:e') return '${prefix}explicit';
-  final RegExpMatch? score = RegExp(r'^score:(>=|<=|>|<|=)?(-?\d+)$')
-      .firstMatch(body);
+  final RegExpMatch? score = RegExp(
+    r'^score:(>=|<=|>|<|=)?(-?\d+)$',
+  ).firstMatch(body);
   if (score != null) {
     final String op = score.group(1) ?? '';
     final String value = score.group(2)!;

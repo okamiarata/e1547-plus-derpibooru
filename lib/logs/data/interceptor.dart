@@ -26,7 +26,9 @@ class LoggingDioInterceptor extends Interceptor {
     final Map<String, String> query = uri.queryParameters;
     if (query.isEmpty) return uri.path;
     final String rendered = query.entries
-        .map((e) => '${e.key}=${e.value}')
+        // The Philomena API key travels as the `key` query parameter,
+        // and request paths are logged — never log its value.
+        .map((e) => e.key == 'key' ? 'key=***' : '${e.key}=${e.value}')
         .join('&');
     return '${uri.path}?$rendered';
   }
