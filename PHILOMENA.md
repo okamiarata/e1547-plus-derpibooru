@@ -147,37 +147,55 @@ How it works, end to end:
    same agent for Philomena hosts, because the Anubis challenge
    is bound to the agent it was solved under (a hardcoded Chrome
    agent is denied too — verified live: Chrome/131 via curl).
-2. **Writes:** `PostClient` sends `POST /images/:id/fave`
+2. **Writes (via a hidden WebView, not Dio):** Dio cannot pass
+   Anubis at all — it is a plain HTTP client, and Anubis exists to
+   tell real browsers from HTTP clients. Both adapters were tried
+   and each failed a different way: Cronet regenerates the `Cookie`
+   header from its own store, which for Derpibooru only ever
+   learned the anonymous `_philomena_key` mints the JSON API hands
+   out on every search, so the captured session never reached the
+   server; dart:io sends the right cookies but its TLS fingerprint
+   is not a browser's, so Anubis answers the deny page ("Oh noes!")
+   even with a valid session and the captured Chrome user agent
+   (verified in the app's own log: `CSRF fetch answered — bot deny
+   page`, with the correct agent and cookies). So the writes run
+   inside a hidden WebView mounted at the app root
+   (`PhilomenaWebViewHost`, offstage, only for Philomena hosts),
+   which is a real browser: it loads the site's home page once,
+   shares the capture WebView's cookies, and the fave/vote
+   `fetch` runs there exactly as the site's own JavaScript does
+   it (`PhilomenaWebExecutor.write` in
+   `lib/post/data/philomena_web.dart`): `POST /images/:id/fave`
    (DELETE to remove), `POST /images/:id/vote` with JSON
-   `{"up": true|false}` (DELETE to remove), with the session
-   cookie (already in Dio's headers), `Accept: */*` (the browser
-   pipeline's `:accepts, ["html"]` rejects Dio's default JSON
-   accept), `x-csrf-token` and `x-requested-with`. The CSRF token
-   is read from the home page's `<meta name="csrf-token">`
-   (rendered by `csrf_meta_tag()` in every page layout), cached
-   per client, and refetched once after a 403. Redirects are not
-   followed: a 302 means the session expired and the site is
-   sending us to the login page. The response is the interaction
-   data JSON (`Image.interaction_data`); the UI's optimistic
-   update handles the state, as on e621.
+   `{"up": true|false}` (DELETE to remove), CSRF token read fresh
+   from the page's own `<meta name="csrf-token">` on every write,
+   `x-csrf-token` and `x-requested-with` headers, `redirect:
+   'manual'` so a redirect (expired session → login page) is
+   reported instead of followed. The result comes back through a
+   JavaScript channel (`PhilomenaWebResult`). The response is the
+   interaction data JSON (`Image.interaction_data`); the UI's
+   optimistic update handles the state, as on e621.
 3. **Rotation:** the server rotates the session token when it is
    older than 7 days (`@session_reissue_age_in_days`) and sends
-   the new one as `Set-Cookie`. A Dio interceptor on Philomena
-   hosts folds rotated session cookies back into the stored
-   `Cookie` header — in memory immediately, and persisted by
-   updating the identity (which rebuilds the client with the new
-   headers). Without this, likes would stop working after the
-   first rotation. Two guards keep the interceptor from doing
-   harm: API responses are never used to refresh the session —
-   the API hands out a fresh anonymous `_philomena_key` on every
-   search (verified live: two searches mint two different values),
-   and persisting those rebuilt the whole client on every search,
-   which showed as the home grid flickering with framework errors
-   right after login — and a response can never bootstrap a
-   session the app does not already hold: when the stored header
-   has no session cookie, any incoming one is an anonymous mint
-   and is ignored. Rotations only arrive on browser-pipeline
-   responses, where the session is actually used.
+   the new one as `Set-Cookie`. The hidden WebView's shared
+   cookie jar picks the rotation up by itself, so writes keep
+   working; the stored `Cookie` header in the identity is only
+   the "session connected" indicator now, not what the writes
+   send. (A Dio interceptor on Philomena hosts still folds
+   rotated session cookies from any browser-pipeline Dio response
+   back into the stored header — in memory immediately, and
+   persisted by updating the identity.) Two guards keep the
+   interceptor from doing harm: API responses are never used to
+   refresh the session — the API hands out a fresh anonymous
+   `_philomena_key` on every search (verified live: two searches
+   mint two different values), and persisting those rebuilt the
+   whole client on every search, which showed as the home grid
+   flickering with framework errors right after login — and a
+   response can never bootstrap a session the app does not
+   already hold: when the stored header has no session cookie,
+   any incoming one is an anonymous mint and is ignored.
+   Rotations only arrive on browser-pipeline responses, where
+   the session is actually used.
 4. **Expiry:** if the session is gone (302/401 on a write, or no
    CSRF token on the home page), the action throws
    `UnsupportedError` telling the user to reconnect the session

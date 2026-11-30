@@ -1,10 +1,8 @@
-import 'dart:io';
 import 'dart:math';
 
 import 'package:collection/collection.dart';
 import 'package:dio/dio.dart';
 import 'package:e1547/identity/identity.dart';
-import 'package:e1547/logs/logs.dart';
 import 'package:e1547/pool/pool.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
@@ -23,8 +21,6 @@ class PostClient {
   final PoolClient pools;
   final ValueNotifier<Traits> traits;
   final Identity identity;
-
-  final Logger _logger = Logger('Philomena');
 
   /// Whether this client talks to a Philomena host (Derpibooru, Furbooru,
   /// Ponybooru) instead of an e621/Danbooru host.
@@ -60,12 +56,6 @@ class PostClient {
     }
   }
 
-  /// Cached CSRF token for Philomena's HTML endpoints, read from the
-  /// site's home page. Tokens are bound to the website session;
-  /// cleared when the server answers 403 so the next write fetches a
-  /// fresh one.
-  String? _philomenaCsrf;
-
   static const String _philomenaWebSessionHelp =
       'Connect the website session: open this account, tap Edit, then '
       '"Website session", and sign in on the website (tick "Remember me").';
@@ -82,106 +72,23 @@ class PostClient {
     }
   }
 
-  /// Fetches the CSRF token Philomena's HTML endpoints require
-  /// (`x-csrf-token` header), from the site's home page. A redirect
-  /// means the session expired and the site is sending us to the
-  /// login page.
-  Future<String> _philomenaCsrfToken() async {
-    if (_philomenaCsrf != null) return _philomenaCsrf!;
-    // Diagnostics: what Dio actually sends and what the site answers
-    // with. Cookie names only, never values; the user agent is a
-    // generic browser string, not a secret.
-    final String? sentCookies =
-        dio.options.headers[HttpHeaders.cookieHeader] as String?;
-    _logger.debug('Fetching CSRF token', {
-      'user_agent': dio.options.headers[HttpHeaders.userAgentHeader],
-      'cookie_names':
-          sentCookies
-              ?.split(';')
-              .map((part) => part.split('=').first.trim())
-              .where((name) => name.isNotEmpty)
-              .toList() ??
-          const [],
-    });
-    final Response<String> response = await dio.get<String>(
-      '/',
-      options: Options(
-        responseType: ResponseType.plain,
-        followRedirects: false,
-      ),
-    );
-    if (response.statusCode != 200) {
-      throw UnsupportedError(
-        'Your Derpibooru website session has expired. '
-        '$_philomenaWebSessionHelp',
-      );
-    }
-    final String body = response.data ?? '';
-    _logger.debug('CSRF fetch answered', {
-      'status': response.statusCode,
-      'page': body.contains('csrf-token')
-          ? 'real page'
-          : body.contains('Oh noes')
-          ? 'bot deny page'
-          : body.contains('Making sure')
-          ? 'bot challenge page'
-          : 'unknown page',
-    });
-    final String? token = parsePhilomenaCsrfToken(body);
-    if (token == null) {
-      throw UnsupportedError(
-        'Could not read the Derpibooru website session (the site '
-        'answered with a bot challenge instead of the page). '
-        '$_philomenaWebSessionHelp',
-      );
-    }
-    return _philomenaCsrf = token;
-  }
-
   /// Performs one Philomena website write (`fave` or `vote` on the
-  /// HTML endpoint), with the CSRF header the site's own JavaScript
-  /// sends (`assets/js/utils/requests.ts`). Redirects are not
-  /// followed: a 302 means the session expired and the site is
-  /// sending us to the login page.
+  /// HTML endpoint) inside the hidden WebView
+  /// ([PhilomenaWebExecutor]), which is a real browser and passes
+  /// Anubis, unlike Dio. The CSRF token is read fresh from the
+  /// WebView page's own meta tag on every write, so there is no
+  /// cached token to go stale.
   Future<void> _philomenaWrite({
     required int id,
     required String action,
     required String method,
     Map<String, dynamic>? data,
   }) async {
-    Future<void> call(String csrf) async {
-      await dio.request(
-        '/images/$id/$action',
-        data: data,
-        options: Options(
-          method: method,
-          followRedirects: false,
-          headers: {
-            HttpHeaders.acceptHeader: '*/*',
-            'x-csrf-token': csrf,
-            'x-requested-with': 'xmlhttprequest',
-          },
-        ),
-      );
-    }
-
-    try {
-      await call(await _philomenaCsrfToken());
-    } on DioException catch (e) {
-      final int? status = e.response?.statusCode;
-      if (status == 403) {
-        // Bad or expired CSRF token: fetch a fresh one and retry once.
-        _philomenaCsrf = null;
-        await call(await _philomenaCsrfToken());
-      } else if (status == 302 || status == 401) {
-        throw UnsupportedError(
-          'Your Derpibooru website session has expired. '
-          '$_philomenaWebSessionHelp',
-        );
-      } else {
-        rethrow;
-      }
-    }
+    await PhilomenaWebExecutor.write(
+      path: '/images/$id/$action',
+      method: method,
+      body: data,
+    );
   }
 
   Future<Post> get({required int id, CancelToken? cancelToken}) {

@@ -4,6 +4,7 @@ import 'package:e1547/app/widget/initialize.dart';
 import 'package:e1547/follow/follow.dart';
 import 'package:e1547/logs/logs.dart';
 import 'package:e1547/onboarding/onboarding.dart';
+import 'package:e1547/post/post.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/task/task.dart';
@@ -85,14 +86,16 @@ class App extends StatelessWidget {
                                                 navigatorKey: navigatorKey,
                                                 child: NotificationOpener(
                                                   navigatorKey: navigatorKey,
-                                                  child:
-                                                      FollowNotificationConnector(
-                                                        child: AppBubbleOverlay(
-                                                          navigatorKey:
-                                                              navigatorKey,
-                                                          child: child!,
-                                                        ),
-                                                      ),
+                                                  child: FollowNotificationConnector(
+                                                    child: AppBubbleOverlay(
+                                                      navigatorKey:
+                                                          navigatorKey,
+                                                      child:
+                                                          PhilomenaWebViewHost(
+                                                            child: child!,
+                                                          ),
+                                                    ),
+                                                  ),
                                                 ),
                                               ),
                                             ),

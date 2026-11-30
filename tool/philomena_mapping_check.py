@@ -583,19 +583,23 @@ def main() -> int:
     session_src = (root / "lib/identity/widget/session.dart").read_text()
     identity_src = (root / "lib/identity/widget/identity.dart").read_text()
     cookie_src = (root / "lib/account/widget/cookie.dart").read_text()
+    web_src = (root / "lib/post/data/philomena_web.dart").read_text()
+    webview_src = (root / "lib/post/widget/philomena_webview.dart").read_text()
+    app_src = (root / "lib/app/widget/app.dart").read_text()
     check("source: no JSON API fave route in PostClient",
           "/api/v1/json/images/$id/fave" not in post_client
           and "/api/v1/json/images/$id/vote" not in post_client)
     check("source: PostClient writes to /images/:id/:action",
-          "'/images/$id/$action'" in post_client)
-    check("source: PostClient sends x-csrf-token + x-requested-with",
-          "'x-csrf-token'" in post_client
-          and "'x-requested-with': 'xmlhttprequest'" in post_client)
+          "PhilomenaWebExecutor.write" in post_client
+          and "'/images/$id/$action'" in post_client)
+    check("source: website write sends x-csrf-token + x-requested-with",
+          "'x-csrf-token'" in web_src
+          and "'x-requested-with': 'xmlhttprequest'" in web_src)
     check("source: PostClient guards writes with web-session check",
           "hasPhilomenaWebSession(identity.headers)" in post_client
           and "_throwIfPhilomenaNoWebSession" in post_client)
-    check("source: PostClient does not follow redirects on writes",
-          "followRedirects: false" in post_client)
+    check("source: website write does not follow redirects",
+          "redirect: 'manual'" in web_src)
     check("source: Dio persists rotated Philomena session cookies",
           "refreshPhilomenaSessionCookies" in dio_src
           and "setCookieHeader" in dio_src
@@ -629,6 +633,18 @@ def main() -> int:
     check("source: session lookup is case-insensitive on the header",
           "_storedCookieHeader" in philomena_src
           and "headers?['Cookie']" not in philomena_src)
+    check("source: PostClient writes go through the hidden WebView",
+          "PhilomenaWebExecutor.write" in post_client
+          and "_philomenaCsrfToken" not in post_client)
+    check("source: hidden WebView executor uses fetch + JS channel",
+          "PhilomenaWebResult" in web_src
+          and "addJavaScriptChannel" in webview_src
+          and "redirect: 'manual'" in web_src
+          and "fetch(" in web_src)
+    check("source: hidden WebView mounted at app root for Philomena",
+          "PhilomenaWebViewHost" in app_src
+          and "Offstage" in webview_src
+          and "isPhilomenaHost" in webview_src)
     check("source: Dio uses dart:io adapter on Philomena hosts",
           "IOHttpClientAdapter()" in dio_src
           and "isPhilomenaHost(identity.host)" in dio_src
