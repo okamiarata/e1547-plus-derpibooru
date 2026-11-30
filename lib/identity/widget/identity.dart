@@ -14,6 +14,9 @@ class IdentityPage extends StatelessWidget {
         .read<ClientFactory>()
         .createDefaultIdentity()
         .host;
+    // Local copy: widget fields are not promoted by flow analysis,
+    // so the null check below would not apply to `identity` itself.
+    final Identity? editedIdentity = identity;
     return KeyboardDismisser(
       child: Scaffold(
         appBar: const DefaultAppBar(leading: CloseButton(), elevation: 0),
@@ -45,6 +48,13 @@ class IdentityPage extends StatelessWidget {
                     onSubmitted: () => Navigator.of(context).maybePop(),
                   ),
                 ),
+                if (editedIdentity != null &&
+                    isPhilomenaHost(editedIdentity.host) &&
+                    editedIdentity.username != null)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: PhilomenaWebSessionSection(identity: editedIdentity),
+                  ),
               ],
             ),
           ),

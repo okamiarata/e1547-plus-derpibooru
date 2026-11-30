@@ -231,10 +231,35 @@ def philomena_tag_from_json(data: dict) -> dict:
 
 
 def get_json(path: str, params: dict) -> dict:
+    # urllib consistently truncates Derpibooru's chunked responses
+    # mid-body (IncompleteRead ~9.7 KB in); curl reads them fine.
+    import subprocess
+
     url = BASE + path + "?" + urllib.parse.urlencode(params)
-    req = urllib.request.Request(url, headers=HEADERS)
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        return json.load(resp)
+    out = subprocess.run(
+        ["curl", "-s", "-w", "\n%{http_code}", "--max-time", "30",
+         "-A", HEADERS["User-Agent"], url],
+        capture_output=True, timeout=40, check=True,
+    )
+    body, _, code = out.stdout.decode("utf-8").rpartition("\n")
+    status = int(code)
+    if status >= 400:
+        raise urllib.error.HTTPError(url, status, body, {}, None)
+    return json.loads(body)
+
+
+def http_status(method: str, path: str) -> int:
+    """HTTP status of a request, via curl (urllib truncates the
+    chunked error bodies Derpibooru returns for these)."""
+    import subprocess
+
+    out = subprocess.run(
+        ["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}",
+         "-X", method, "--max-time", "30",
+         "-A", HEADERS["User-Agent"], BASE + path],
+        capture_output=True, timeout=40, check=True,
+    )
+    return int(out.stdout.decode("utf-8"))
 
 
 def check_post(post: dict, label: str, expect_rating: str | None = None,
@@ -351,6 +376,145 @@ def main() -> int:
     check("Philomena validator rejects a 24-char key",
           not bool(philomena_key_re.match("-" * 24)))
 
+    # --- website session helpers (offline, mirrors the Dart helpers
+    # in lib/shared/data/philomena.dart) ---
+    # The JSON API has no fave/vote endpoints (POST
+    # /api/v1/json/images/:id/fave is a 404, verified live below),
+    # so writes go to the website's HTML endpoints with a session
+    # cookie + CSRF token. Session cookie names come from
+    # Philomena's endpoint.ex / user_auth.ex.
+    session_cookie_names = {"_philomena_key", "user_remember_me",
+                            "user_totp_auth"}
+
+    def parse_cookie_header(header):
+        result = {}
+        if not header:
+            return result
+        for pair in header.split(";"):
+            if "=" not in pair:
+                continue
+            name, value = pair.split("=", 1)
+            name, value = name.strip(), value.strip()
+            if name:
+                result[name] = value
+        return result
+
+    def has_philomena_web_session(headers):
+        cookies = parse_cookie_header((headers or {}).get("Cookie"))
+        return any(n in cookies for n in session_cookie_names)
+
+    def refresh_philomena_session_cookies(current, set_cookie_values):
+        if not set_cookie_values:
+            return None
+        updated = {}
+        for raw in set_cookie_values:
+            if "=" not in raw:
+                continue
+            name, rest = raw.split("=", 1)
+            name = name.strip()
+            if name not in session_cookie_names:
+                continue
+            updated[name] = rest.split(";", 1)[0].strip()
+        if not updated:
+            return None
+        cookies = parse_cookie_header(current)
+        changed = False
+        for name, value in updated.items():
+            if cookies.get(name) != value:
+                cookies[name] = value
+                changed = True
+        if not changed:
+            return None
+        return "; ".join(f"{k}={v}" for k, v in cookies.items())
+
+    csrf_re = re.compile(r'<meta\s+name="csrf-token"\s+content="([^"]+)"')
+
+    def parse_philomena_csrf_token(html):
+        m = csrf_re.search(html)
+        return m.group(1) if m else None
+
+    check("session: cookie names are the Philomena ones",
+          session_cookie_names
+          == {"_philomena_key", "user_remember_me", "user_totp_auth"})
+    check("session: parse Cookie header",
+          parse_cookie_header("_philomena_key=abc; cf_clearance=x")
+          == {"_philomena_key": "abc", "cf_clearance": "x"})
+    check("session: parse ignores malformed pairs",
+          parse_cookie_header("nonsense; a=b") == {"a": "b"})
+    check("session: has session with remember-me cookie",
+          has_philomena_web_session(
+              {"Cookie": "user_remember_me=tok123"}))
+    check("session: no session without session cookies",
+          not has_philomena_web_session(
+              {"Cookie": "cf_clearance=x; anubis=y"})
+          and not has_philomena_web_session({}))
+    check("session: refresh replaces rotated remember-me, keeps CF",
+          refresh_philomena_session_cookies(
+              "_philomena_key=old; cf_clearance=x",
+              ["user_remember_me=newtok; Max-Age=31536000; Path=/; "
+               "SameSite=Lax"])
+          == "_philomena_key=old; cf_clearance=x; "
+             "user_remember_me=newtok")
+    check("session: refresh ignores non-session Set-Cookie",
+          refresh_philomena_session_cookies(
+              "_philomena_key=old", ["cf_clearance=x; Path=/"]) is None)
+    check("session: refresh returns None when nothing changed",
+          refresh_philomena_session_cookies(
+              "_philomena_key=same",
+              ["_philomena_key=same; Path=/"]) is None)
+    check("session: refresh returns None with no Set-Cookie",
+          refresh_philomena_session_cookies("_philomena_key=a", []) is None
+          and refresh_philomena_session_cookies("_philomena_key=a", None)
+          is None)
+    layout_html = ('<html><head><meta name="csrf-token" '
+                   'content="abc123TOKEN==" /></head></html>')
+    check("session: CSRF token parsed from layout meta",
+          parse_philomena_csrf_token(layout_html) == "abc123TOKEN==")
+    check("session: CSRF token missing on challenge page",
+          parse_philomena_csrf_token(
+              "<html><title>Making sure you're not a bot!</title></html>")
+          is None)
+
+    # --- source checks: the Dart code must use the website endpoints,
+    # never the (non-existent) JSON API fave/vote routes ---
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    post_client = (root / "lib/post/data/client.dart").read_text()
+    dio_src = (root / "lib/client/data/dio.dart").read_text()
+    philomena_src = (root / "lib/shared/data/philomena.dart").read_text()
+    session_src = (root / "lib/identity/widget/session.dart").read_text()
+    identity_src = (root / "lib/identity/widget/identity.dart").read_text()
+    cookie_src = (root / "lib/account/widget/cookie.dart").read_text()
+    check("source: no JSON API fave route in PostClient",
+          "/api/v1/json/images/$id/fave" not in post_client
+          and "/api/v1/json/images/$id/vote" not in post_client)
+    check("source: PostClient writes to /images/:id/:action",
+          "'/images/$id/$action'" in post_client)
+    check("source: PostClient sends x-csrf-token + x-requested-with",
+          "'x-csrf-token'" in post_client
+          and "'x-requested-with': 'xmlhttprequest'" in post_client)
+    check("source: PostClient guards writes with web-session check",
+          "hasPhilomenaWebSession(identity.headers)" in post_client
+          and "_throwIfPhilomenaNoWebSession" in post_client)
+    check("source: PostClient does not follow redirects on writes",
+          "followRedirects: false" in post_client)
+    check("source: Dio persists rotated Philomena session cookies",
+          "refreshPhilomenaSessionCookies" in dio_src
+          and "setCookieHeader" in dio_src
+          and "onHeadersChanged" in dio_src)
+    check("source: session cookie names in philomena.dart",
+          all(n in philomena_src
+              for n in ("_philomena_key", "user_remember_me",
+                        "user_totp_auth")))
+    check("source: session section opens /sessions/new in WebView",
+          "/sessions/new" in session_src
+          and "captureAllCookies: true" in session_src)
+    check("source: session section wired into IdentityPage",
+          "PhilomenaWebSessionSection" in identity_src)
+    check("source: CookieCapturePage supports capture-all mode",
+          "captureAllCookies" in cookie_src
+          and "initialUrl" in cookie_src)
+
     # --- live: safe search, 5 images ---
     data = get_json("/api/v1/json/search/images",
                     {"q": "safe", "per_page": 5, "page": 1})
@@ -380,7 +544,19 @@ def main() -> int:
         check("search my:faves anonymously is a 400", e.code == 400,
               f"HTTP {e.code}")
 
-    # --- live: empty q returns nothing, '*' returns everything ---
+    # --- live: the JSON API has no fave/vote routes (the 2026-11-30
+    # bug: the app called them and got "Failed to add to favorites").
+    # Writes must go to the website's HTML endpoints instead. ---
+    for method, path in (("POST", "/api/v1/json/images/3925394/fave"),
+                         ("POST", "/api/v1/json/images/3925394/vote"),
+                         ("GET", "/api/v1/json/images/3925394/fave")):
+        try:
+            status = http_status(method, path)
+        except Exception as e:
+            check(f"live {method} {path} is a 404", False, str(e))
+        else:
+            check(f"live {method} {path} is a 404", status == 404,
+                  f"HTTP {status}")
     # (this is why the home screen was blank: Philomena identities
     # have an empty home query, and `q=` matches 0 images).
     data = get_json("/api/v1/json/search/images",

@@ -1,0 +1,128 @@
+import 'dart:io';
+
+import 'package:e1547/account/account.dart';
+import 'package:e1547/identity/identity.dart';
+import 'package:e1547/shared/shared.dart';
+import 'package:flutter/material.dart';
+
+/// Website session for a signed-in Philomena identity (Derpibooru,
+/// Furbooru, Ponybooru), shown on its Edit account page.
+///
+/// Likes and votes on Philomena hosts do not go through the JSON API
+/// (it has no fave/vote endpoints); they use the website's HTML
+/// endpoints, which need a signed-in website session. The session is
+/// captured from an in-app WebView where the user signs in on the
+/// website for real — the only way past the site's Anubis bot
+/// challenge and the hCaptcha on the login form — and stored in the
+/// identity's headers as a `Cookie` header, next to the API key.
+///
+/// The capture page always works on the *active* identity, so the
+/// connect button is only offered when this identity is active.
+class PhilomenaWebSessionSection extends StatelessWidget {
+  const PhilomenaWebSessionSection({super.key, required this.identity});
+
+  final Identity identity;
+
+  Future<void> disconnect(BuildContext context) async {
+    final IdentityClient client = context.read<IdentityClient>();
+    final Map<String, String> headers = Map.of(identity.headers ?? {});
+    final String? cookie = headers[HttpHeaders.cookieHeader];
+    if (cookie == null) return;
+    final Map<String, String> cookies = parseCookieHeader(
+      cookie,
+    )..removeWhere((name, value) => philomenaSessionCookieNames.contains(name));
+    if (cookies.isEmpty) {
+      headers.remove(HttpHeaders.cookieHeader);
+    } else {
+      headers[HttpHeaders.cookieHeader] = cookies.entries
+          .map((entry) => '${entry.key}=${entry.value}')
+          .join('; ');
+    }
+    await client.replace(identity.copyWith(headers: headers));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Identity active = context.watch<IdentityClient>().identity;
+    final bool isActive = active.id == identity.id;
+    // Status follows the active identity's stored headers, which is
+    // what the capture page updates.
+    final Identity shown = isActive ? active : identity;
+    final bool connected = hasPhilomenaWebSession(shown.headers);
+    final String host = linkToDisplay(identity.host);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 24),
+        Text('Website session', style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 8),
+        Text(
+          'Likes and votes on $host need a website session, not just '
+          'an API key. Sign in on the website below and the app saves '
+          'the session, so the heart and vote buttons work like on e621.',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Icon(
+              connected ? Icons.check_circle : Icons.warning_amber,
+              size: 18,
+              color: connected
+                  ? Theme.of(context).colorScheme.primary
+                  : Theme.of(context).colorScheme.error,
+            ),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                connected
+                    ? 'Website session connected'
+                    : 'No website session connected',
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        if (isActive) ...[
+          OutlinedButton(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (context) => CookieCapturePage(
+                  title: Text('Sign in on $host'),
+                  initialUrl: '${normalizeHostUrl(identity.host)}/sessions/new',
+                  captureAllCookies: true,
+                  instructions: Text(
+                    'Sign in with your email and password (solve the '
+                    'bot check if it appears) and tick "Remember me" '
+                    'so the session lasts. Then tap the check button '
+                    'to save the session in the app.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+              ),
+            ),
+            child: Text(
+              connected
+                  ? 'Reconnect website session'
+                  : 'Sign in on the website',
+            ),
+          ),
+          if (connected) ...[
+            const SizedBox(height: 8),
+            OutlinedButton(
+              onPressed: () => disconnect(context),
+              child: const Text('Disconnect website session'),
+            ),
+          ],
+        ] else
+          Text(
+            'Activate this account first, then come back here to '
+            'connect its website session.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+      ],
+    );
+  }
+}

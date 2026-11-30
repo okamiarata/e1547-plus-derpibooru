@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:math';
 
 import 'package:collection/collection.dart';
@@ -53,6 +54,104 @@ class PostClient {
         '$action requires signing in to Derpibooru with an API key. '
         'Add the account (username + API key) instead of browsing as Guest.',
       );
+    }
+  }
+
+  /// Cached CSRF token for Philomena's HTML endpoints, read from the
+  /// site's home page. Tokens are bound to the website session;
+  /// cleared when the server answers 403 so the next write fetches a
+  /// fresh one.
+  String? _philomenaCsrf;
+
+  static const String _philomenaWebSessionHelp =
+      'Connect the website session: open this account, tap Edit, then '
+      '"Website session", and sign in on the website (tick "Remember me").';
+
+  /// Throws when a Philomena write needs a website session, because
+  /// the JSON API has no fave/vote endpoints and the website's HTML
+  /// endpoints only accept a signed-in session cookie.
+  void _throwIfPhilomenaNoWebSession(String action) {
+    if (_isPhilomena && !hasPhilomenaWebSession(identity.headers)) {
+      throw UnsupportedError(
+        '$action on Derpibooru needs a website session, not just an API '
+        'key. $_philomenaWebSessionHelp',
+      );
+    }
+  }
+
+  /// Fetches the CSRF token Philomena's HTML endpoints require
+  /// (`x-csrf-token` header), from the site's home page. A redirect
+  /// means the session expired and the site is sending us to the
+  /// login page.
+  Future<String> _philomenaCsrfToken() async {
+    if (_philomenaCsrf != null) return _philomenaCsrf!;
+    final Response<String> response = await dio.get<String>(
+      '/',
+      options: Options(
+        responseType: ResponseType.plain,
+        followRedirects: false,
+      ),
+    );
+    if (response.statusCode != 200) {
+      throw UnsupportedError(
+        'Your Derpibooru website session has expired. '
+        '$_philomenaWebSessionHelp',
+      );
+    }
+    final String? token = parsePhilomenaCsrfToken(response.data ?? '');
+    if (token == null) {
+      throw UnsupportedError(
+        'Could not read the Derpibooru website session (the site '
+        'answered with a bot challenge instead of the page). '
+        '$_philomenaWebSessionHelp',
+      );
+    }
+    return _philomenaCsrf = token;
+  }
+
+  /// Performs one Philomena website write (`fave` or `vote` on the
+  /// HTML endpoint), with the CSRF header the site's own JavaScript
+  /// sends (`assets/js/utils/requests.ts`). Redirects are not
+  /// followed: a 302 means the session expired and the site is
+  /// sending us to the login page.
+  Future<void> _philomenaWrite({
+    required int id,
+    required String action,
+    required String method,
+    Map<String, dynamic>? data,
+  }) async {
+    Future<void> call(String csrf) async {
+      await dio.request(
+        '/images/$id/$action',
+        data: data,
+        options: Options(
+          method: method,
+          followRedirects: false,
+          headers: {
+            HttpHeaders.acceptHeader: '*/*',
+            'x-csrf-token': csrf,
+            'x-requested-with': 'xmlhttprequest',
+          },
+        ),
+      );
+    }
+
+    try {
+      await call(await _philomenaCsrfToken());
+    } on DioException catch (e) {
+      final int? status = e.response?.statusCode;
+      if (status == 403) {
+        // Bad or expired CSRF token: fetch a fresh one and retry once.
+        _philomenaCsrf = null;
+        await call(await _philomenaCsrfToken());
+      } else if (status == 302 || status == 401) {
+        throw UnsupportedError(
+          'Your Derpibooru website session has expired. '
+          '$_philomenaWebSessionHelp',
+        );
+      } else {
+        rethrow;
+      }
     }
   }
 
@@ -289,22 +388,25 @@ class PostClient {
     required bool replace,
   }) {
     if (_isPhilomena) {
-      // Philomena votes are idempotent server-side: POST (re)places
-      // the vote in either direction, DELETE removes it
+      // Philomena votes live on the website, not in the JSON API
+      // (there is no vote route under /api/v1/json — verified live:
+      // POST /api/v1/json/images/:id/vote is a 404). They are
+      // idempotent server-side: POST (re)places the vote in either
+      // direction, DELETE removes it
       // (`lib/philomena/image_votes.ex`: the existing direction is
       // removed before the requested one is inserted). e1547 calls
       // vote with `replace: false` to remove the current vote and
       // `replace: true` to set it, so those map to DELETE and POST.
       _throwIfPhilomenaAnonymous('Voting');
+      _throwIfPhilomenaNoWebSession('Voting');
       if (!replace) {
-        return dio.delete(
-          '/api/v1/json/images/$id/vote',
-          queryParameters: _philomenaAuth.toQuery(),
-        );
+        return _philomenaWrite(id: id, action: 'vote', method: 'DELETE');
       }
-      return dio.post(
-        '/api/v1/json/images/$id/vote',
-        queryParameters: {..._philomenaAuth, 'up': upvote}.toQuery(),
+      return _philomenaWrite(
+        id: id,
+        action: 'vote',
+        method: 'POST',
+        data: {'up': upvote},
       );
     }
     return dio.post(
@@ -353,13 +455,13 @@ class PostClient {
 
   Future<void> addFavorite(int postId) {
     if (_isPhilomena) {
-      // `POST /api/v1/json/images/:id/fave`, idempotent server-side
-      // (any existing fave is removed before inserting).
+      // `POST /images/:id/fave` on the website — the JSON API has no
+      // fave route (verified live: POST /api/v1/json/images/:id/fave
+      // is a 404). Idempotent server-side (any existing fave is
+      // removed before inserting).
       _throwIfPhilomenaAnonymous('Adding server-side favorites');
-      return dio.post(
-        '/api/v1/json/images/$postId/fave',
-        queryParameters: _philomenaAuth.toQuery(),
-      );
+      _throwIfPhilomenaNoWebSession('Adding server-side favorites');
+      return _philomenaWrite(id: postId, action: 'fave', method: 'POST');
     }
     return dio.post('/favorites.json', queryParameters: {'post_id': postId});
   }
@@ -367,10 +469,8 @@ class PostClient {
   Future<void> removeFavorite(int postId) {
     if (_isPhilomena) {
       _throwIfPhilomenaAnonymous('Removing server-side favorites');
-      return dio.delete(
-        '/api/v1/json/images/$postId/fave',
-        queryParameters: _philomenaAuth.toQuery(),
-      );
+      _throwIfPhilomenaNoWebSession('Removing server-side favorites');
+      return _philomenaWrite(id: postId, action: 'fave', method: 'DELETE');
     }
     return dio.delete('/favorites/$postId.json');
   }

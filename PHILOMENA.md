@@ -4,8 +4,12 @@ This fork of [e1547](https://github.com/clragon/e1547) (commit `a7e9c5d`)
 adds **read-only, anonymous** browsing of Philomena sites — Derpibooru,
 Furbooru and Ponybooru — alongside the existing e621/Danbooru hosts
 (e621, e926, blep.art, e6ai.net, …). Since 2026-11-29 it also supports
-**signing in with a Derpibooru API key**, which syncs server-side
-favorites and votes (see "Login with an API key" below).
+**signing in with a Derpibooru API key**, which syncs the favorites
+list and the fave/vote state shown on posts. Since 2026-11-30, likes
+and votes themselves work too, through a **website session** captured
+from the Derpibooru website (see "Website session (likes & votes)"
+below) — the JSON API has no fave/vote endpoints, so the app uses
+the website's own endpoints, like a browser would.
 
 Philomena exposes a different API (`/api/v1/json/...`), so it is **not**
 a matter of adding a host URL: the app has a separate code path for
@@ -56,18 +60,12 @@ How it is stored and sent:
   `describePath` redacts the key (`key=***`).
 
 What a signed-in identity gets (verified against Philomena's source,
-`lib/philomena/interactions.ex`, `image_votes.ex`,
-`image_faves.ex`, router and OpenAPI `Interaction` schema):
+`lib/philomena/interactions.ex`, router and OpenAPI `Interaction`
+schema):
 
 - **Favorites page** searches `my:faves` (also `my:upvotes`,
   `my:uploads`, `my:watched` work as search terms). Anonymous
   `my:faves` is a 400 (verified live).
-- **Favorite / unfavorite** — `POST` / `DELETE
-  /api/v1/json/images/:id/fave` (idempotent server-side).
-- **Vote / unvote** — `POST /api/v1/json/images/:id/vote` with
-  `up=true`/`false`, `DELETE` to remove it (idempotent; the existing
-  direction is removed before inserting). e1547's `replace: false`
-  (remove the current vote) maps to DELETE, `replace: true` to POST.
 - **Fave/vote state on posts** — search and single-image responses
   carry a top-level `interactions` array
   (`{"image_id": 42, "interaction_type": "faved", "value": ""}` /
@@ -78,8 +76,21 @@ What a signed-in identity gets (verified against Philomena's source,
   itself with a `my:faves` search (a wrong key silently falls back
   to anonymous on Philomena, so a plain search would pass with a
   bad key).
-- The vote/favorite buttons enable automatically for a signed-in
-  identity (`Client.hasLogin` is username-based, unchanged).
+
+**Adding/removing favorites and voting go through the website, not
+the JSON API — and the first attempt got this wrong (2026-11-30,
+Okami's report "Failed to add Post #3925394 to favorites").** The
+fave/vote routes (`POST /images/:id/fave`, `POST /images/:id/vote`)
+live in Philomena's *browser* scope (`pipe_through [:browser,
+:ensure_totp, :require_authenticated_user]`), i.e. they need a
+website session (cookie), not an API key. The JSON API scope
+(`/api/v1/json`) has no fave/vote routes at all — verified in the
+router (`lib/philomena_web/router.ex`) and live: `POST
+/api/v1/json/images/3925394/fave` and `.../vote` both return 404,
+with or without a `key` parameter. The first implementation assumed
+the routes were under the JSON API scope because a grep showed them
+in the router; the scope was not checked. The fix is the website
+session below.
 
 Still not synced: the account profile/avatar (`AccountClient.get`
 returns `null` on Philomena — profiles are looked up by numeric
@@ -91,19 +102,94 @@ Guest identities keep working exactly as before; favorite/vote
 actions without a key throw `UnsupportedError` with a message
 telling the user to sign in with an API key.
 
+## Website session (likes & votes) (2026-11-30)
+
+Why a session is needed: the fave/vote endpoints run in Philomena's
+browser pipeline (`:protect_from_forgery`,
+`:require_authenticated_user`), so a request needs a signed-in
+website session (cookies) and a CSRF token — the same two things
+the site's own JavaScript sends (`assets/js/utils/requests.ts`:
+`x-csrf-token: window.booru.csrfToken`,
+`x-requested-with: xmlhttprequest`, cookies via `same-origin`).
+An API key cannot provide either.
+
+How it works, end to end:
+
+1. **Capture (once):** on the account's Edit page, "Website
+   session" → "Sign in on the website" opens an in-app WebView at
+   `/sessions/new`. The user signs in there for real — email +
+   password, the Anubis bot challenge and the hCaptcha on the login
+   form (`CheckCaptchaPlug` requires a valid
+   `h-captcha-response`, so a programmatic login with just a
+   password cannot work; the WebView is the only honest way).
+   Ticking "Remember me" is recommended: it sets the
+   `user_remember_me` cookie (signed, 365 days), which restores
+   the session when the session cookie is gone
+   (`PhilomenaWeb.UserAuth`). Tapping the check button saves every
+   cookie the WebView holds for the host into the identity's
+   headers as a `Cookie` header — the session cookie
+   `_philomena_key`, `user_remember_me`, `user_totp_auth` for
+   2FA accounts, and the bot-check cookies the WebView solved
+   (needed because the HTML endpoints sit behind Anubis too).
+   This reuses the app's existing `CookieCapturePage` (previously
+   Cloudflare-only); the Philomena mode captures all cookies
+   instead of only Cloudflare ones. The stored API key is kept:
+   it lives under its own header name, not in the `Cookie` header.
+2. **Writes:** `PostClient` sends `POST /images/:id/fave`
+   (DELETE to remove), `POST /images/:id/vote` with JSON
+   `{"up": true|false}` (DELETE to remove), with the session
+   cookie (already in Dio's headers), `Accept: */*` (the browser
+   pipeline's `:accepts, ["html"]` rejects Dio's default JSON
+   accept), `x-csrf-token` and `x-requested-with`. The CSRF token
+   is read from the home page's `<meta name="csrf-token">`
+   (rendered by `csrf_meta_tag()` in every page layout), cached
+   per client, and refetched once after a 403. Redirects are not
+   followed: a 302 means the session expired and the site is
+   sending us to the login page. The response is the interaction
+   data JSON (`Image.interaction_data`); the UI's optimistic
+   update handles the state, as on e621.
+3. **Rotation:** the server rotates the session token when it is
+   older than 7 days (`@session_reissue_age_in_days`) and sends
+   the new one as `Set-Cookie`. A Dio interceptor on Philomena
+   hosts folds rotated session cookies back into the stored
+   `Cookie` header — in memory immediately, and persisted by
+   updating the identity (which rebuilds the client with the new
+   headers). Without this, likes would stop working after the
+   first rotation.
+4. **Expiry:** if the session is gone (302/401 on a write, or no
+   CSRF token on the home page), the action throws
+   `UnsupportedError` telling the user to reconnect the session
+   from the account's Edit page. Reconnecting is one tap when the
+   WebView is still logged in.
+
+Verified against Philomena's source: router pipelines and scopes,
+`lib/philomena_web/endpoint.ex` (`Plug.Session`, key
+`_philomena_key`), `lib/philomena_web/user_auth.ex` (remember-me
+and TOTP cookies, 7-day reissue), `CheckCaptchaPlug`,
+`lib/philomena_web/controllers/session_controller.ex`
+(`POST /sessions` takes `user[email]` + `user[password]`),
+`lib/philomena_web/controllers/image/fave_controller.ex` and
+`vote_controller.ex`, and the layout's `csrf_meta_tag()`. Live:
+`GET /api/v1/json/images/3925394/fave` and `.../vote` are 404;
+`POST /api/v1/json/images/3925394/fave` is 404 with and without
+a `key` parameter.
+
 ## What works
 
 - Post search and browsing (`GET /api/v1/json/search/images`)
 - Opening a post by id (`GET /api/v1/json/images/{id}`)
 - Tag autocomplete (`GET /api/v1/json/search/tags`)
 - Images, GIFs and WebM video (exposed as a variant, like e621 video)
+- **Favorites and votes** — via the website session (see above):
+  `POST /images/:id/fave` and `POST /images/:id/vote`; the
+  favorites page reads `my:faves` with the API key.
 - The startup availability check (uses a Philomena search instead of
   e621's `HEAD /posts.json`)
 
 ## Field mapping (Derpibooru image → e1547 `Post`)
 
 Verified against the live API (`tool/philomena_mapping_check.py`,
-112/112 checks).
+136/136 checks).
 
 | e1547 `Post` | Philomena image |
 | --- | --- |
@@ -219,16 +305,35 @@ denylist/traits. To go back to Derpibooru's default filter, set
 - `lib/shared/data/philomena.dart` (new) — Philomena host list,
   detection, `philomenaFilterId`, query translation, API-key storage
   helpers (`philomenaApiKeyHeader`, `philomenaApiKey`,
-  `philomenaAuthQuery`) and `parsePhilomenaInteractions`.
+  `philomenaAuthQuery`), `parsePhilomenaInteractions`, and the
+  website-session helpers (`philomenaSessionCookieNames`,
+  `hasPhilomenaWebSession`, `parseCookieHeader`,
+  `refreshPhilomenaSessionCookies`, `parsePhilomenaCsrfToken`).
 - `lib/post/data/philomena.dart` (new) — `PhilomenaPost.fromJson`,
   `PhilomenaPost.applyInteractions`.
 - `lib/post/data/client.dart` — Philomena branches in `get`, `_search`,
-  `byIds`; Philomena `favorites` (`my:faves`), `vote`, `addFavorite`,
-  `removeFavorite` with an API key; `UnsupportedError` guards in
-  `update`, `artistRecommendations`, and for anonymous Philomena
-  favorite/vote actions.
+  `byIds`; Philomena `favorites` (`my:faves`); `vote`, `addFavorite`,
+  `removeFavorite` use the website's HTML endpoints with a captured
+  session + CSRF token (see "Website session"); they require an API-key
+  account and a website session, and fail with a clear
+  `UnsupportedError` when either is missing.
 - `lib/client/data/dio.dart` — strips the Philomena key header so
-  the key only travels as the `key` query parameter.
+  the key only travels as the `key` query parameter; on Philomena
+  hosts, an interceptor folds rotated session cookies from
+  `Set-Cookie` back into the stored `Cookie` header.
+- `lib/client/data/client.dart`, `lib/client/data/factory.dart`,
+  `lib/app/widget/provider.dart` — `ClientConfig.onHeadersChanged`
+  threads the rotated-cookie callback from the client provider
+  (which persists it by updating the identity) down to Dio.
+- `lib/account/widget/cookie.dart` — `CookieCapturePage` takes an
+  `initialUrl`, an optional `instructions` banner and a
+  `captureAllCookies` mode (Philomena website sessions) besides the
+  Cloudflare-only default.
+- `lib/identity/widget/session.dart` (new) — "Website session"
+  section on a Philomena account's Edit page (status, connect via
+  WebView, disconnect); wired in
+  `lib/identity/widget/identity.dart`, exported from
+  `lib/identity/widget/widget.dart`.
 - `lib/client/data/factory.dart` — Philomena `apiKeysUrl`
   (`/registrations/edit`) and `registrationUrl`
   (`/registrations/new`).
@@ -268,9 +373,11 @@ It checks the translation cases, a live `safe` search (5 images),
 `GET /api/v1/json/images/3939758`, the `id:a || id:b` lookup form, a
 `suggestive` search (rating `q`), the anonymous `explicit` search
 (0 results, default filter), a `webm` video (variants), and tag
-autocomplete. Result at the time of writing: **112/112 checks passed**
+autocomplete. Result at the time of writing: **136/136 checks passed**
 (includes the API-key auth and `interactions` checks added with the
-login support).
+login support, and the website-session helpers and source checks
+added with the web-session support — including the live proof that
+the JSON API fave/vote routes are 404).
 
 Before releasing, run `dart format`, `flutter analyze` and
 `flutter test` (the repo's validation workflow does all three), and

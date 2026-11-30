@@ -23,13 +23,25 @@ import 'package:flutter/foundation.dart';
 export 'package:dio/dio.dart' show CancelToken;
 
 class Client with Disposable {
-  Client({required this.identity, required this.traits, required this.storage})
-    : dio = createDefaultDio(identity, queryCache: storage.queryCache);
+  Client({
+    required this.identity,
+    required this.traits,
+    required this.storage,
+    this.onHeadersChanged,
+  }) : dio = createDefaultDio(
+         identity,
+         queryCache: storage.queryCache,
+         onHeadersChanged: onHeadersChanged,
+       );
 
   final Dio dio;
   final AppStorage storage;
   final Identity identity;
   final ValueNotifier<Traits> traits;
+
+  /// Persisted by the caller when a response rotates stored cookies
+  /// (Philomena website session); see [createDefaultDio].
+  final void Function(Map<String, String> headers)? onHeadersChanged;
 
   late final AccountClient accounts = AccountClient(
     dio: dio,

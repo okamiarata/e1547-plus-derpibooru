@@ -116,14 +116,28 @@ class ClientProvider
         > {
   ClientProvider({super.child, super.builder})
     : super(
-        create: (context, storage, identities, traits, factory) =>
-            factory.create(
-              ClientConfig(
-                identity: identities.identity,
-                traits: traits.notifier,
-                storage: storage,
-              ),
+        create: (context, storage, identities, traits, factory) {
+          // The identity this client is built for; the callback below
+          // must only persist cookies for it, never for an identity
+          // activated later.
+          final int identityId = identities.identity.id;
+          return factory.create(
+            ClientConfig(
+              identity: identities.identity,
+              traits: traits.notifier,
+              storage: storage,
+              // Persist a rotated Philomena website session: the
+              // identity changes, so this provider rebuilds the
+              // client with the new headers.
+              onHeadersChanged: (headers) {
+                if (identities.identity.id != identityId) return;
+                identities.replace(
+                  identities.identity.copyWith(headers: headers),
+                );
+              },
             ),
+          );
+        },
         keys: (context) => [
           context.watch<IdentityClient>().identity,
           context.watch<TraitsClient>(), // notifier is created per identity

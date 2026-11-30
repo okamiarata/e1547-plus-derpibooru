@@ -10,9 +10,28 @@ import 'package:webview_cookie_manager_plus/webview_cookie_manager_plus.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 class CookieCapturePage extends StatefulWidget {
-  const CookieCapturePage({super.key, this.title});
+  const CookieCapturePage({
+    super.key,
+    this.title,
+    this.initialUrl,
+    this.captureAllCookies = false,
+    this.instructions,
+  });
 
   final Widget? title;
+
+  /// URL the WebView opens. Defaults to the active host's root (the
+  /// Cloudflare challenge flow).
+  final String? initialUrl;
+
+  /// When true, every cookie the WebView holds for the host is saved
+  /// (used for Philomena website sessions, which need the session
+  /// cookies plus whatever bot-check cookies the WebView solved).
+  /// When false (the default), only Cloudflare cookies are saved.
+  final bool captureAllCookies;
+
+  /// Optional explanation shown above the WebView.
+  final Widget? instructions;
 
   @override
   State<CookieCapturePage> createState() => _CookieCapturePageState();
@@ -27,15 +46,24 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
     ..setUserAgent(AppInfo.instance.userAgent)
     ..setJavaScriptMode(JavaScriptMode.unrestricted)
     ..setBackgroundColor(Theme.of(context).colorScheme.surface)
-    ..loadRequest(Uri.parse(normalizeHostUrl(context.read<Client>().host)));
+    ..loadRequest(
+      Uri.parse(
+        widget.initialUrl ?? normalizeHostUrl(context.read<Client>().host),
+      ),
+    );
 
   Future<void> setCookies(BuildContext context) async {
     IdentityClient client = context.read<IdentityClient>();
     WebviewCookieManager cookieManager = WebviewCookieManager();
     List<Cookie> cookies = await cookieManager.getCookies(client.identity.host);
 
+    bool keep(String name) =>
+        widget.captureAllCookies || isCloudflareCookie(name);
+
     Map<String, String> headers = Map.of(client.identity.headers ?? {});
     // Drop cookies the old logic wrongly stored as top-level headers.
+    // (Only cookie names are dropped here — never other headers such
+    // as the stored API key.)
     Set<String> captured = cookies.map((cookie) => cookie.name).toSet();
     headers.removeWhere(
       (key, value) => isCloudflareCookie(key) || captured.contains(key),
@@ -48,12 +76,12 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
         int split = pair.indexOf('=');
         if (split <= 0) continue;
         String name = pair.substring(0, split);
-        if (isCloudflareCookie(name)) jar[name] = pair.substring(split + 1);
+        if (keep(name)) jar[name] = pair.substring(split + 1);
       }
     }
 
     for (final cookie in cookies) {
-      if (isCloudflareCookie(cookie.name)) jar[cookie.name] = cookie.value;
+      if (keep(cookie.name)) jar[cookie.name] = cookie.value;
     }
 
     if (jar.isEmpty) return;
@@ -68,7 +96,17 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(leading: const CloseButton(), title: widget.title),
-      body: WebViewWidget(controller: controller),
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (widget.instructions != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+              child: widget.instructions!,
+            ),
+          Expanded(child: WebViewWidget(controller: controller)),
+        ],
+      ),
       floatingActionButtonLocation: Handedness.of(
         context,
       ).floatingActionButtonLocation,

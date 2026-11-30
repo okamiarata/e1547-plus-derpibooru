@@ -6,15 +6,24 @@
 /// one. The Danbooru path is untouched: any host not listed here behaves
 /// exactly as before.
 ///
-/// Anonymous, read-only use only: no API key is sent and no login is
-/// attempted on Philomena hosts.
+/// With an API key (see below), the same hosts sync the favorites list
+/// (`my:faves`) and the fave/vote state shown on posts. The key is
+/// Derpibooru's authentication token, found in the account settings on
+/// the website (`/registrations/edit`); Philomena has no password login
+/// for its API, only this token, sent as the `key` query parameter on
+/// every request (`ApiTokenPlug` reads `conn.params["key"]`).
 ///
-/// With an API key (see below), the same hosts support server-side
-/// favorites and votes, synced with the website. The key is Derpibooru's
-/// authentication token, found in the account settings on the website
-/// (`/registrations/edit`); Philomena has no password login for its API,
-/// only this token, sent as the `key` query parameter on every request
-/// (`ApiTokenPlug` reads `conn.params["key"]`).
+/// Adding/removing favorites and voting do NOT go through the JSON API:
+/// there are no fave/vote routes under `/api/v1/json` (verified in
+/// Philomena's router and live — `POST /api/v1/json/images/:id/fave`
+/// is a 404). They live on the website instead
+/// (`POST /images/:id/fave`, `POST /images/:id/vote`), behind the
+/// browser pipeline, so they need a website session: the cookies the
+/// site sets when signing in on the website (`_philomena_key`,
+/// `user_remember_me`), captured from an in-app WebView where the
+/// user signs in for real (Anubis challenge, hCaptcha and password
+/// included), plus a CSRF token read from any HTML page
+/// (`<meta name="csrf-token">`). See "Website session" below.
 ///
 /// Interactions come back as a top-level `interactions` array on search
 /// and single-image responses:
@@ -46,6 +55,130 @@ Map<String, String> philomenaAuthQuery(Map<String, String>? headers) {
   final String? key = philomenaApiKey(headers);
   if (key == null) return const {};
   return {'key': key};
+}
+
+/// Website session (for favorites and votes on Philomena hosts).
+///
+/// The JSON API has no fave/vote endpoints, so writes go to the
+/// website's HTML endpoints (`POST /images/:id/fave`,
+/// `POST /images/:id/vote`), which run in Philomena's browser pipeline
+/// (`:protect_from_forgery`, `:require_authenticated_user`). They need
+/// two things a plain API key cannot provide:
+///
+/// - A signed-in website session, carried by the cookies the site sets
+///   at login: the session cookie `_philomena_key` (signed + encrypted,
+///   `Plug.Session` in `lib/philomena_web/endpoint.ex`) and, when the
+///   user ticks "Remember me", the `user_remember_me` cookie (signed,
+///   365 days, `PhilomenaWeb.UserAuth` — it restores the session token
+///   when the session cookie is gone). `user_totp_auth` is the same
+///   mechanism for accounts with two-factor auth. The cookies are
+///   captured from an in-app WebView where the user signs in on the
+///   website for real — that is the only way past the site's Anubis
+///   bot challenge and the hCaptcha on the login form
+///   (`CheckCaptchaPlug` requires a valid `h-captcha-response`, and
+///   the sign-in form takes an email + password, not a username).
+///   They are stored in the identity's headers map as a `Cookie`
+///   header, the same place e1547 already keeps Cloudflare cookies.
+/// - A CSRF token (`<meta name="csrf-token" content="...">`, rendered
+///   by `csrf_meta_tag()` in every page layout), sent as the
+///   `x-csrf-token` header, exactly like the site's own JavaScript
+///   (`assets/js/utils/requests.ts`).
+///
+/// The server rotates the session token when it is older than 7 days
+/// (`@session_reissue_age_in_days` in `UserAuth`): the old token is
+/// deleted and the new one comes back as a `Set-Cookie` on the next
+/// browser-pipeline response. [refreshPhilomenaSessionCookies] folds
+/// those back into the stored `Cookie` header so a session captured
+/// once keeps working; without it, likes would silently stop working
+/// after the first rotation.
+
+/// Cookie names that carry a Philomena website session.
+const Set<String> philomenaSessionCookieNames = {
+  '_philomena_key',
+  'user_remember_me',
+  'user_totp_auth',
+};
+
+/// Parses a `Cookie` header value (`name=value; name2=value2`) into a
+/// name -> value map. Malformed pairs are ignored.
+Map<String, String> parseCookieHeader(String? header) {
+  final Map<String, String> result = {};
+  if (header == null || header.isEmpty) return result;
+  for (final String pair in header.split(';')) {
+    final int split = pair.indexOf('=');
+    if (split <= 0) continue;
+    final String name = pair.substring(0, split).trim();
+    if (name.isEmpty) continue;
+    result[name] = pair.substring(split + 1).trim();
+  }
+  return result;
+}
+
+/// Whether [headers] carry a Philomena website session (at least one
+/// of the session cookies).
+bool hasPhilomenaWebSession(Map<String, String>? headers) {
+  final Map<String, String> cookies = parseCookieHeader(headers?['Cookie']);
+  return philomenaSessionCookieNames.any(cookies.containsKey);
+}
+
+/// The stored Philomena website session cookies for [headers], or an
+/// empty map when there is no session.
+Map<String, String> philomenaSessionCookies(Map<String, String>? headers) {
+  final Map<String, String> cookies = parseCookieHeader(headers?['Cookie']);
+  return {
+    for (final MapEntry<String, String> entry in cookies.entries)
+      if (philomenaSessionCookieNames.contains(entry.key))
+        entry.key: entry.value,
+  };
+}
+
+/// Merges the `Set-Cookie` values of a response into an existing
+/// `Cookie` header value, keeping only Philomena session cookies.
+///
+/// Returns the new `Cookie` header value, or `null` when no session
+/// cookie was set or nothing changed (so callers can skip persisting).
+/// Non-session cookies in the existing header (Cloudflare, Anubis)
+/// are preserved untouched.
+String? refreshPhilomenaSessionCookies(
+  String? currentCookieHeader,
+  List<String>? setCookieValues,
+) {
+  if (setCookieValues == null || setCookieValues.isEmpty) return null;
+  final Map<String, String> updated = {};
+  for (final String raw in setCookieValues) {
+    final int split = raw.indexOf('=');
+    if (split <= 0) continue;
+    final String name = raw.substring(0, split).trim();
+    if (!philomenaSessionCookieNames.contains(name)) continue;
+    // The value runs up to the first ';' (attributes follow it).
+    final String rest = raw.substring(split + 1);
+    final int end = rest.indexOf(';');
+    updated[name] = (end < 0 ? rest : rest.substring(0, end)).trim();
+  }
+  if (updated.isEmpty) return null;
+  final Map<String, String> cookies = parseCookieHeader(currentCookieHeader);
+  bool changed = false;
+  for (final MapEntry<String, String> entry in updated.entries) {
+    if (cookies[entry.key] != entry.value) {
+      cookies[entry.key] = entry.value;
+      changed = true;
+    }
+  }
+  if (!changed) return null;
+  return cookies.entries
+      .map((entry) => '${entry.key}=${entry.value}')
+      .join('; ');
+}
+
+/// Reads the CSRF token from a Philomena HTML page
+/// (`<meta name="csrf-token" content="...">`), or `null` when the page
+/// has none (e.g. an Anubis challenge page or the login page of an
+/// expired session).
+String? parsePhilomenaCsrfToken(String html) {
+  final RegExpMatch? match = RegExp(
+    r'<meta\s+name="csrf-token"\s+content="([^"]+)"',
+  ).firstMatch(html);
+  return match?.group(1);
 }
 
 /// One user's interaction state with one image, parsed from Philomena's

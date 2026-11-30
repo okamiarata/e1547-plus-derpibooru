@@ -10,11 +10,17 @@ class ClientConfig {
     required this.identity,
     required this.traits,
     required this.storage,
+    this.onHeadersChanged,
   });
 
   final Identity identity;
   final ValueNotifier<Traits> traits;
   final AppStorage storage;
+
+  /// Called with the identity's full new headers map when a response
+  /// rotates stored cookies (Philomena website session); the caller
+  /// persists them by updating the identity.
+  final void Function(Map<String, String> headers)? onHeadersChanged;
 }
 
 const String _e621Host = 'https://e621.net';
@@ -25,6 +31,7 @@ class ClientFactory {
     identity: config.identity,
     traits: config.traits,
     storage: config.storage,
+    onHeadersChanged: config.onHeadersChanged,
   );
 
   IdentityRequest createDefaultIdentity() {
