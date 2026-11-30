@@ -16,6 +16,9 @@ class UserGhost extends User with Ghost {
   int? get avatarId => null;
 
   @override
+  String? get avatarUrl => null;
+
+  @override
   bool get hasCroppedAvatar => false;
 
   @override

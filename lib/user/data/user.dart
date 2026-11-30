@@ -10,6 +10,11 @@ abstract class UserSummary {
   String get name;
   int? get avatarId;
   bool get hasCroppedAvatar;
+
+  /// Direct avatar image URL, when the host serves one (Philomena
+  /// profiles have `avatar_url`). Null on hosts whose avatars are
+  /// posts (e621), where [avatarId] identifies the avatar post.
+  String? get avatarUrl => null;
 }
 
 @freezed
@@ -21,6 +26,7 @@ abstract class User with _$User implements UserSummary {
     @Default(false) bool hasCroppedAvatar,
     required UserAbout? about,
     required UserStats? stats,
+    String? avatarUrl,
   }) = _User;
 
   const User._();
@@ -35,6 +41,7 @@ abstract class PartialUser with _$PartialUser implements UserSummary {
     required String name,
     required int? avatarId,
     @Default(false) bool hasCroppedAvatar,
+    String? avatarUrl,
   }) = _PartialUser;
 
   factory PartialUser.fromJson(dynamic json) => _$PartialUserFromJson(json);

@@ -49,7 +49,7 @@ class Client with Disposable {
     traits: traits,
     postsService: posts,
   );
-  late final UserClient users = UserClient(dio: dio);
+  late final UserClient users = UserClient(dio: dio, identity: identity);
 
   late final PostClient posts = PostClient(
     dio: dio,

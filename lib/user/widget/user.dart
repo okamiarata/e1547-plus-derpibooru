@@ -238,6 +238,7 @@ class UserSliverAppBar extends StatelessWidget {
                         id: header.avatarId,
                         userId: header.id,
                         hasCroppedAvatar: header.hasCroppedAvatar,
+                        avatarUrl: header.avatarUrl,
                       ),
                     ),
                   ),

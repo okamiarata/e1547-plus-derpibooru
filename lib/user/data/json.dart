@@ -46,3 +46,43 @@ abstract final class E621User {
     ),
   );
 }
+
+/// Maps a Philomena profile (`GET /api/v1/json/profiles/:id`,
+/// `PhilomenaWeb.Api.Json.ProfileView`, inner `user` object) to
+/// e1547's [User]. Philomena has no avatar post: the profile
+/// carries a direct `avatar_url`, which lands in [User.avatarUrl].
+/// Stats with no Philomena equivalent stay `null` (favorite count,
+/// post updates, pools, karma, feedback); the role string (user,
+/// moderator, admin) stands in for e621's level string.
+abstract final class PhilomenaUser {
+  static User fromJson(dynamic json) => pick(json).letOrThrow(
+    (pick) => User(
+      id: pick('id').asIntOrThrow(),
+      name: pick('name').asStringOrThrow(),
+      avatarId: null,
+      avatarUrl: pick('avatar_url').asStringOrNull(),
+      about: UserAbout(
+        bio: pick('description').asStringOrNull(),
+        comission: null,
+      ),
+      stats: UserStats(
+        createdAt: pick('created_at').asDateTimeOrNull(),
+        levelString: pick('role').asStringOrNull(),
+        favoriteCount: null,
+        postUpdateCount: null,
+        postUploadCount: pick('uploads_count').asIntOrNull(),
+        forumPostCount: pick('topics_count').asIntOrNull(),
+        commentCount: pick('comments_count').asIntOrNull(),
+        poolUpdateCount: null,
+        artistUpdateCount: null,
+        wikiUpdateCount: null,
+        noteUpdateCount: null,
+        uploadKarma: null,
+        uploadSlots: null,
+        positiveFeedbackCount: null,
+        neutralFeedbackCount: null,
+        negativeFeedbackCount: null,
+      ),
+    ),
+  );
+}

@@ -223,6 +223,9 @@ a `key` parameter.
 - **Favorites and votes** — via the website session (see above):
   `POST /images/:id/fave` and `POST /images/:id/vote`; the
   favorites page reads `my:faves` with the API key.
+- **User profiles and avatars** — `GET /api/v1/json/profiles/:id`
+  (see below); the account avatar in the drawer and accounts list
+  comes from the same profile.
 - The startup availability check (uses a Philomena search instead of
   e621's `HEAD /posts.json`)
 
@@ -306,6 +309,48 @@ hosts are empty). To hide specific things, use the app's per-identity
 denylist/traits. To go back to Derpibooru's default filter, set
 `philomenaFilterId` back to `null` and rebuild.
 
+## User profiles & avatars (2026-11-30)
+
+The user page (`User okamiarata`) used to fail with "Failed to load
+user", and the account avatar in the drawer/accounts list stayed the
+placeholder: `UserClient` called e621's `/users/:name.json`, which
+does not exist on Derpibooru.
+
+- `GET /api/v1/json/profiles/:id` returns the profile
+  (`PhilomenaWeb.Api.Json.ProfileView`): `id`, `name`, `slug`,
+  `role`, `description`, `avatar_url` (a direct derpicdn.net URL —
+  Philomena avatars are NOT posts, unlike e621), `created_at`,
+  `comments_count`, `uploads_count`, `posts_count`, `topics_count`,
+  plus `links` and `awards`. `PhilomenaUser.fromJson`
+  (`lib/user/data/json.dart`) maps it to e1547's `User`: bio from
+  `description`, upload count from `uploads_count`, comment count
+  from `comments_count`, topics from `topics_count`, and the role
+  string ("user", "moderator", "admin") in place of e621's level
+  string. Stats with no Philomena equivalent (favorites, post
+  updates, pools, karma, feedback) stay null.
+- The profile endpoint only takes a **numeric id**, and the JSON API
+  has **no user search**, so a name is resolved through the image
+  search: the first upload by that user carries its `uploader_id`
+  (`philomenaUserIdByName`, `lib/shared/data/philomena.dart`). A
+  user with no uploads cannot be resolved, and loading their profile
+  fails with a clear message.
+- The avatar URL rides on the `User` model itself: a new nullable
+  `avatarUrl` field on `User`/`PartialUser` (and a default `null`
+  getter on `UserSummary`; the generated `.freezed.dart`/`.g.dart`
+  were updated by hand to match, in the exact pattern the generator
+  produces — do NOT run `build_runner` on this repo, see the
+  formatting notes in `tool/philomena_mapping_check.py`).
+  `UserAvatar` shows a direct URL as-is, with no avatar post to load
+  or open.
+- `AccountClient.get` uses the same resolution for the signed-in
+  account and stores the avatar URL in the traits, which is what the
+  drawer and the accounts list display. The server-side denylist is
+  still not synced.
+- User lists (`UserClient.page/search/byIds`) throw a clear
+  `UnsupportedError` on Philomena hosts — there is no list/search
+  endpoint to call — so avatars next to comments stay the
+  placeholder for now.
+
 ## Explicitly out of scope
 
 - **Editing, commenting, uploading, pools, forums, wikis.** On a
@@ -345,10 +390,27 @@ denylist/traits. To go back to Derpibooru's default filter, set
 - `lib/shared/data/philomena.dart` (new) — Philomena host list,
   detection, `philomenaFilterId`, query translation, API-key storage
   helpers (`philomenaApiKeyHeader`, `philomenaApiKey`,
-  `philomenaAuthQuery`), `parsePhilomenaInteractions`, and the
+  `philomenaAuthQuery`), `parsePhilomenaInteractions`, the
+  username-to-id resolver (`philomenaUserIdByName`), and the
   website-session helpers (`philomenaSessionCookieNames`,
   `hasPhilomenaWebSession`, `parseCookieHeader`,
   `refreshPhilomenaSessionCookies`, `parsePhilomenaCsrfToken`).
+- `lib/user/data/json.dart` — `PhilomenaUser.fromJson` (profile →
+  `User`, with direct `avatar_url`).
+- `lib/user/data/user.dart`, `lib/user/data/user.freezed.dart`,
+  `lib/user/data/user.g.dart`, `lib/user/data/ghost.dart` — nullable
+  `avatarUrl` on `User`/`PartialUser` (generated files updated by
+  hand to match the generator's pattern; do not run `build_runner`).
+- `lib/user/data/client.dart` — Philomena branches in `get`/`getByName`
+  (profile endpoint + name resolution); `page`/`search`/`byIds`
+  throw a clear `UnsupportedError` (no user list endpoint).
+- `lib/user/widget/avatar.dart` — `UserAvatar` shows a direct
+  `avatarUrl` as-is; `UserSummaryAvatar` passes it through.
+- `lib/user/widget/user.dart` — the user page header passes
+  `header.avatarUrl` to `UserAvatar`.
+- `lib/account/data/client.dart` — `get()` pulls the Philomena
+  profile for the signed-in account and stores its avatar URL in
+  the traits (drawer/accounts list).
 - `lib/post/data/philomena.dart` (new) — `PhilomenaPost.fromJson`,
   `PhilomenaPost.applyInteractions`.
 - `lib/post/data/client.dart` — Philomena branches in `get`, `_search`,
@@ -413,7 +475,7 @@ It checks the translation cases, a live `safe` search (5 images),
 `GET /api/v1/json/images/3939758`, the `id:a || id:b` lookup form, a
 `suggestive` search (rating `q`), the anonymous `explicit` search
 (0 results, default filter), a `webm` video (variants), and tag
-autocomplete. Result at the time of writing: **149/149 checks passed**
+autocomplete. Result at the time of writing: **162/162 checks passed**
 (includes the API-key auth and `interactions` checks added with the
 login support, the website-session helpers and source checks added
 with the web-session support — including the live proof that the

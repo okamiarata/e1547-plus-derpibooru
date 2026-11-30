@@ -81,11 +81,39 @@ class AccountClient {
 
   Future<Account?> get({CancelToken? cancelToken}) async {
     if (identity.username == null) return null;
-    // Philomena profiles are looked up by numeric user id, not by
-    // username, and the app has no account page for them yet — so
-    // there is no profile/avatar to pull (and no e621 endpoint to
-    // call on a Philomena host).
-    if (isPhilomenaHost(identity.host)) return null;
+    if (isPhilomenaHost(identity.host)) {
+      // Philomena profiles are looked up by numeric user id, not by
+      // username, so the name is resolved through the image search
+      // (first upload by that user carries its id), then the profile
+      // is fetched for the avatar URL. The avatar is stored in the
+      // traits, which is what the drawer and the accounts list show.
+      // The server-side denylist is not synced (see PHILOMENA.md).
+      final int? id = await philomenaUserIdByName(
+        dio,
+        identity.headers,
+        identity.username!,
+      );
+      if (id == null) return null;
+      final Response response = await dio.get(
+        '/api/v1/json/profiles/$id',
+        queryParameters: philomenaAuthQuery(identity.headers),
+        cancelToken: cancelToken,
+      );
+      final Map<String, dynamic> profile =
+          (response.data as Map<String, dynamic>)['user']
+              as Map<String, dynamic>;
+      final String? avatarUrl = profile['avatar_url'] as String?;
+      if (avatarUrl != null) {
+        traits.value = traits.value.copyWith(avatar: avatarUrl);
+      }
+      return Account(
+        id: id,
+        name: identity.username!,
+        avatarId: null,
+        blacklistedTags: null,
+        perPage: null,
+      );
+    }
 
     Account result = await dio
         .get('/users/${identity.username}.json', cancelToken: cancelToken)

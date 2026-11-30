@@ -33,6 +33,7 @@ class UserAvatar extends StatelessWidget {
     required this.id,
     required this.userId,
     required this.hasCroppedAvatar,
+    this.avatarUrl,
     this.radius = 20,
     this.onTap,
   });
@@ -40,6 +41,11 @@ class UserAvatar extends StatelessWidget {
   final int? id;
   final int userId;
   final bool hasCroppedAvatar;
+
+  /// Direct avatar image URL, when the host serves one (Philomena
+  /// profiles have `avatar_url`). Shown as-is, with no avatar post
+  /// to load or open.
+  final String? avatarUrl;
   final double radius;
   final VoidCallback? onTap;
 
@@ -50,6 +56,10 @@ class UserAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final String? avatarUrl = this.avatarUrl;
+    if (avatarUrl != null) {
+      return Avatar(avatarUrl, radius: radius, onTap: onTap);
+    }
     final int? id = this.id;
     if (id == null) return Avatar(null, radius: radius, onTap: onTap);
     final VoidCallback open = onTap ?? () => pushPostLoadingPage(context, id);
@@ -98,6 +108,7 @@ class UserSummaryAvatar extends StatelessWidget {
         id: state.data?.avatarId,
         userId: userId,
         hasCroppedAvatar: state.data?.hasCroppedAvatar ?? false,
+        avatarUrl: state.data?.avatarUrl,
         radius: radius,
         onTap: onTap,
       ),

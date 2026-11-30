@@ -13,6 +13,7 @@ _User _$UserFromJson(Map<String, dynamic> json) => _User(
   hasCroppedAvatar: json['has_cropped_avatar'] as bool? ?? false,
   about: json['about'] == null ? null : UserAbout.fromJson(json['about']),
   stats: json['stats'] == null ? null : UserStats.fromJson(json['stats']),
+  avatarUrl: json['avatar_url'] as String?,
 );
 
 Map<String, dynamic> _$UserToJson(_User instance) => <String, dynamic>{
@@ -22,6 +23,7 @@ Map<String, dynamic> _$UserToJson(_User instance) => <String, dynamic>{
   'has_cropped_avatar': instance.hasCroppedAvatar,
   'about': instance.about,
   'stats': instance.stats,
+  'avatar_url': instance.avatarUrl,
 };
 
 _PartialUser _$PartialUserFromJson(Map<String, dynamic> json) => _PartialUser(
@@ -29,6 +31,7 @@ _PartialUser _$PartialUserFromJson(Map<String, dynamic> json) => _PartialUser(
   name: json['name'] as String,
   avatarId: (json['avatar_id'] as num?)?.toInt(),
   hasCroppedAvatar: json['has_cropped_avatar'] as bool? ?? false,
+  avatarUrl: json['avatar_url'] as String?,
 );
 
 Map<String, dynamic> _$PartialUserToJson(_PartialUser instance) =>
@@ -37,6 +40,7 @@ Map<String, dynamic> _$PartialUserToJson(_PartialUser instance) =>
       'name': instance.name,
       'avatar_id': instance.avatarId,
       'has_cropped_avatar': instance.hasCroppedAvatar,
+      'avatar_url': instance.avatarUrl,
     };
 
 _UserAbout _$UserAboutFromJson(Map<String, dynamic> json) => _UserAbout(

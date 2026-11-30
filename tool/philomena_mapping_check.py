@@ -10,6 +10,8 @@ mapping can be checked without Flutter installed:
   ``lib/post/data/philomena.dart``.
 - ``philomena_tag_from_json`` mirrors ``PhilomenaTag.fromJson`` in
   ``lib/tag/data/json.dart``.
+- ``philomena_user_from_json`` mirrors ``PhilomenaUser.fromJson``
+  in ``lib/user/data/json.dart``.
 
 Run from the repo root: ``python3 tool/philomena_mapping_check.py``.
 Exit code is 0 only if every check passes. Network access to
@@ -222,6 +224,24 @@ def philomena_tag_from_json(data: dict) -> dict:
         "name": data["name"],
         "count": data.get("images") or 0,
         "category": category_ids.get((data.get("category") or ""), 0),
+    }
+
+
+def philomena_user_from_json(data: dict) -> dict:
+    """Mirror of PhilomenaUser.fromJson in lib/user/data/json.dart:
+    a profile's inner `user` object -> e1547 User fields."""
+    return {
+        "id": data["id"],
+        "name": data["name"],
+        "avatar_url": data.get("avatar_url"),
+        "about": {"bio": data.get("description")},
+        "stats": {
+            "created_at": data.get("created_at"),
+            "level": data.get("role"),
+            "post_upload_count": data.get("uploads_count"),
+            "forum_post_count": data.get("topics_count"),
+            "comment_count": data.get("comments_count"),
+        },
     }
 
 
@@ -645,6 +665,25 @@ def main() -> int:
           "PhilomenaWebViewHost" in app_src
           and "Offstage" in webview_src
           and "isPhilomenaHost" in webview_src)
+    user_client = (root / "lib/user/data/client.dart").read_text()
+    user_json = (root / "lib/user/data/json.dart").read_text()
+    user_model = (root / "lib/user/data/user.dart").read_text()
+    account_client = (root / "lib/account/data/client.dart").read_text()
+    check("source: User model carries a direct avatar URL",
+          "avatarUrl" in user_model
+          and "String? get avatarUrl => null" in user_model)
+    check("source: PhilomenaUser maps profile to User",
+          "PhilomenaUser" in user_json
+          and "avatar_url" in user_json
+          and "uploads_count" in user_json)
+    check("source: UserClient loads Philomena profiles by id",
+          "/api/v1/json/profiles/$id" in user_client
+          and "PhilomenaUser.fromJson" in user_client
+          and "philomenaUserIdByName" in user_client)
+    check("source: AccountClient pulls the Philomena avatar",
+          "philomenaUserIdByName" in account_client
+          and "avatar_url" in account_client
+          and "traits.value.copyWith(avatar:" in account_client)
     check("source: Dio uses dart:io adapter on Philomena hosts",
           "IOHttpClientAdapter()" in dio_src
           and "isPhilomenaHost(identity.host)" in dio_src
@@ -835,6 +874,42 @@ def main() -> int:
               tag["name"] == "twilight sparkle"
               and tag["count"] > 0 and tag["category"] == 4,
               str(tag))
+
+    # --- live: user profiles (PhilomenaUser mapping) ---
+    # Profiles are looked up by numeric id only; a name is resolved
+    # through the image search (first upload carries uploader_id).
+    data = get_json("/api/v1/json/search/images",
+                    {"q": "uploader:okamiarata", "per_page": 1})
+    check("user: uploader search resolves okamiarata's id",
+          bool(data.get("images"))
+          and data["images"][0].get("uploader_id") == 392636
+          and data["images"][0].get("uploader") == "okamiarata",
+          str(data.get("total")))
+    profile = get_json("/api/v1/json/profiles/392636", {}).get("user") or {}
+    check("user: profile endpoint returns okamiarata",
+          profile.get("name") == "okamiarata"
+          and profile.get("id") == 392636,
+          str(profile.get("slug")))
+    check("user: profile has a direct avatar_url",
+          isinstance(profile.get("avatar_url"), str)
+          and profile["avatar_url"].startswith("https://derpicdn.net/"),
+          str(profile.get("avatar_url"))[:60])
+    check("user: profile has bio + counts",
+          "description" in profile
+          and isinstance(profile.get("uploads_count"), int)
+          and profile.get("uploads_count", 0) > 0
+          and isinstance(profile.get("comments_count"), int),
+          f"uploads={profile.get('uploads_count')} "
+          f"comments={profile.get('comments_count')}")
+    user = philomena_user_from_json(profile)
+    check("user: mapping keeps id/name/avatar_url/stats",
+          user["id"] == 392636 and user["name"] == "okamiarata"
+          and user["avatar_url"] == profile.get("avatar_url")
+          and user["stats"]["post_upload_count"]
+          == profile.get("uploads_count")
+          and user["stats"]["comment_count"]
+          == profile.get("comments_count"),
+          str(user["stats"]))
 
     print(f"\n{CHECKS - len(FAILURES)}/{CHECKS} checks passed.")
     if FAILURES:

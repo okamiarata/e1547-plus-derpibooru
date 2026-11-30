@@ -34,6 +34,8 @@
 /// `my:faves` (also `my:upvotes`, `my:uploads`, `my:watched`) only works
 /// with a key — anonymous it is a 400 (verified live).
 
+import 'package:dio/dio.dart';
+
 /// Header name under which the browser user agent captured from the
 /// WebView is stored in an `Identity`'s headers map (same storage as
 /// the API key — no new identity fields). It is *not* sent as an HTTP
@@ -85,6 +87,34 @@ Map<String, String> philomenaAuthQuery(Map<String, String>? headers) {
   final String? key = philomenaApiKey(headers);
   if (key == null) return const {};
   return {'key': key};
+}
+
+/// Resolves a Philomena username to its numeric user id.
+///
+/// The JSON API's profile endpoint (`GET /api/v1/json/profiles/:id`)
+/// only takes a numeric id, and there is no user search endpoint, so
+/// a name is resolved through the image search: the first upload by
+/// that user carries its `uploader_id`. Returns `null` when the user
+/// has no uploads (or the name does not exist) — profiles of such
+/// users cannot be loaded.
+Future<int?> philomenaUserIdByName(
+  Dio dio,
+  Map<String, String>? headers,
+  String name,
+) async {
+  final Response response = await dio.get(
+    '/api/v1/json/search/images',
+    queryParameters: {
+      ...philomenaAuthQuery(headers),
+      if (philomenaFilterId != null) 'filter_id': philomenaFilterId,
+      'q': 'uploader:$name',
+      'per_page': 1,
+    },
+  );
+  final Object? rawImages = (response.data as Map<String, dynamic>)['images'];
+  final List images = rawImages is List ? rawImages : [];
+  if (images.isEmpty) return null;
+  return (images.first as Map<String, dynamic>)['uploader_id'] as int?;
 }
 
 /// Website session (for favorites and votes on Philomena hosts).
