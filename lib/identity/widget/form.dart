@@ -148,9 +148,13 @@ class _AccountFormState extends State<AccountForm> {
                     children: [
                       const SizedBox(height: 12),
                       UsernameFormField(controller: usernameController),
-                      ApikeyFormField(
-                        controller: apikeyController,
-                        canOmit: isEditing,
+                      ListenableBuilder(
+                        listenable: hostController,
+                        builder: (context, _) => ApikeyFormField(
+                          controller: apikeyController,
+                          canOmit: isEditing,
+                          philomena: isPhilomenaHost(hostController.text),
+                        ),
                       ),
                       apiKeyLink(),
                     ],

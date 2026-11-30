@@ -149,10 +149,16 @@ class ApikeyFormField extends StatefulWidget {
     super.key,
     required this.controller,
     this.canOmit = false,
+    this.philomena = false,
   });
 
   final TextEditingController controller;
   final bool canOmit;
+
+  /// Whether the host is a Philomena host (Derpibooru, Furbooru,
+  /// Ponybooru). Their API keys have a different shape than e621's
+  /// (see the validator below), so they need their own check.
+  final bool philomena;
 
   @override
   State<ApikeyFormField> createState() => _ApikeyFormFieldState();
@@ -160,6 +166,9 @@ class ApikeyFormField extends StatefulWidget {
 
 class _ApikeyFormFieldState extends State<ApikeyFormField> {
   final String apiKeyExample = '1ca1d165e973d7f8d35b7deb7a2ae54c';
+  // Fake example, same shape as a real Derpibooru key: 20 characters
+  // of URL-safe Base64 (letters, digits, - and _).
+  final String philomenaApiKeyExample = 'Ab3dEf6hIj9kLm2nOp4q';
   bool obscurePassword = true;
 
   @override
@@ -205,6 +214,21 @@ class _ApikeyFormFieldState extends State<ApikeyFormField> {
 
           if (widget.canOmit &&
               value == OmittedPasswordTextInputFormatter.passwordOmitted) {
+            return null;
+          }
+
+          if (widget.philomena) {
+            // Derpibooru's API key is generated as 15 random bytes,
+            // Base64 URL-safe encoded (`put_api_key` in Philomena's
+            // `lib/philomena/users/user.ex`): exactly 20 characters
+            // of {A..z}, {0..9}, `-` and `_`. e621's 24-or-32
+            // alphanumeric check below rejects it, which is why a
+            // correct Derpibooru key could not be entered at all.
+            if (!RegExp(r'^[A-Za-z\d_-]{20}$').hasMatch(value)) {
+              return 'Derpibooru API key is a 20-character sequence of '
+                  '{A..z}, {0..9}, - and _\n'
+                  'e.g. $philomenaApiKeyExample';
+            }
             return null;
           }
 

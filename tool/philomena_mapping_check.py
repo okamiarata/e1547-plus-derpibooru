@@ -328,6 +328,29 @@ def main() -> int:
     check("apply interactions: empty map returns posts unchanged",
           apply_interactions(posts, {}) is posts)
 
+    # --- API-key shape (offline, mirrors the login form validator in
+    # lib/identity/widget/input.dart) ---
+    # Derpibooru keys are 15 random bytes, Base64 URL-safe encoded
+    # (Philomena `put_api_key`): exactly 20 chars of A-Za-z0-9_-.
+    # e621 keys are 24 or 32 alphanumerics. The old single validator
+    # rejected every real Derpibooru key, so the login form showed
+    # "API key is a 24 or 32-character sequence" for a correct key.
+    philomena_key_re = re.compile(r"^[A-Za-z0-9_-]{20}$")
+    e621_key_re = re.compile(r"^[A-Za-z0-9]{24,32}$")
+    derpibooru_key = "Ab3dEf6hIj9kLm2n_p-q"  # 20 chars, with - and _
+    e621_key = "1ca1d165e973d7f8d35b7deb7a2ae54c"  # 32 hex chars
+    check("Derpibooru key shape: 20 chars, URL-safe Base64",
+          len(derpibooru_key) == 20
+          and bool(philomena_key_re.match(derpibooru_key)),
+          derpibooru_key)
+    check("Derpibooru key fails the e621 validator (the reported bug)",
+          not bool(e621_key_re.match(derpibooru_key)),
+          "e621 validator wants 24-32 alphanumerics")
+    check("e621 key fails the Philomena validator",
+          not bool(philomena_key_re.match(e621_key)))
+    check("Philomena validator rejects a 24-char key",
+          not bool(philomena_key_re.match("-" * 24)))
+
     # --- live: safe search, 5 images ---
     data = get_json("/api/v1/json/search/images",
                     {"q": "safe", "per_page": 5, "page": 1})

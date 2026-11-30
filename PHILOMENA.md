@@ -40,6 +40,15 @@ How it is stored and sent:
   header — no new identity fields, no database migration). Editing
   the account keeps the stored key when the field is left as the
   omitted-password placeholder, like e621.
+- **Key shape:** Derpibooru keys are 15 random bytes, Base64
+  URL-safe encoded (`put_api_key` in Philomena's
+  `lib/philomena/users/user.ex`) — exactly 20 characters of
+  `{A..z}`, `{0..9}`, `-` and `_`. e1547's upstream API-key
+  validator only accepts 24–32 alphanumerics (e621's shape), so a
+  correct Derpibooru key was rejected by the login form with
+  "API key is a 24 or 32-character sequence". The form now uses a
+  Philomena validator for Philomena hosts
+  (`^[A-Za-z0-9_-]{20}$` in `lib/identity/widget/input.dart`).
 - `createDefaultDio` strips that header, so the key is **never sent
   as an HTTP header** — Philomena would ignore it there. The post
   and account clients add it as `?key=...` on Philomena requests.
@@ -94,7 +103,7 @@ telling the user to sign in with an API key.
 ## Field mapping (Derpibooru image → e1547 `Post`)
 
 Verified against the live API (`tool/philomena_mapping_check.py`,
-108/108 checks).
+112/112 checks).
 
 | e1547 `Post` | Philomena image |
 | --- | --- |
@@ -225,6 +234,9 @@ denylist/traits. To go back to Derpibooru's default filter, set
   (`/registrations/new`).
 - `lib/identity/widget/loading.dart`, `lib/identity/widget/form.dart`
   — store/recover the Philomena API key on sign-in and on edit.
+- `lib/identity/widget/input.dart` — Philomena API-key validator
+  (20-char URL-safe Base64) for Philomena hosts; e621's 24–32
+  alphanumeric validator is kept for e621 hosts.
 - `lib/logs/data/interceptor.dart` — redacts the `key` query
   parameter from logged request paths.
 - `lib/account/data/client.dart` — `available()` validates a stored
@@ -256,7 +268,7 @@ It checks the translation cases, a live `safe` search (5 images),
 `GET /api/v1/json/images/3939758`, the `id:a || id:b` lookup form, a
 `suggestive` search (rating `q`), the anonymous `explicit` search
 (0 results, default filter), a `webm` video (variants), and tag
-autocomplete. Result at the time of writing: **108/108 checks passed**
+autocomplete. Result at the time of writing: **112/112 checks passed**
 (includes the API-key auth and `interactions` checks added with the
 login support).
 
