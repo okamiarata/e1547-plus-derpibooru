@@ -167,7 +167,17 @@ How it works, end to end:
    `Cookie` header — in memory immediately, and persisted by
    updating the identity (which rebuilds the client with the new
    headers). Without this, likes would stop working after the
-   first rotation.
+   first rotation. Two guards keep the interceptor from doing
+   harm: API responses are never used to refresh the session —
+   the API hands out a fresh anonymous `_philomena_key` on every
+   search (verified live: two searches mint two different values),
+   and persisting those rebuilt the whole client on every search,
+   which showed as the home grid flickering with framework errors
+   right after login — and a response can never bootstrap a
+   session the app does not already hold: when the stored header
+   has no session cookie, any incoming one is an anonymous mint
+   and is ignored. Rotations only arrive on browser-pipeline
+   responses, where the session is actually used.
 4. **Expiry:** if the session is gone (302/401 on a write, or no
    CSRF token on the home page), the action throws
    `UnsupportedError` telling the user to reconnect the session
@@ -201,7 +211,7 @@ a `key` parameter.
 ## Field mapping (Derpibooru image → e1547 `Post`)
 
 Verified against the live API (`tool/philomena_mapping_check.py`,
-141/141 checks).
+147/147 checks).
 
 | e1547 `Post` | Philomena image |
 | --- | --- |
@@ -385,13 +395,15 @@ It checks the translation cases, a live `safe` search (5 images),
 `GET /api/v1/json/images/3939758`, the `id:a || id:b` lookup form, a
 `suggestive` search (rating `q`), the anonymous `explicit` search
 (0 results, default filter), a `webm` video (variants), and tag
-autocomplete. Result at the time of writing: **141/141 checks passed**
+autocomplete. Result at the time of writing: **147/147 checks passed**
 (includes the API-key auth and `interactions` checks added with the
 login support, the website-session helpers and source checks added
 with the web-session support — including the live proof that the
 JSON API fave/vote routes are 404 — and the Anubis user-agent
 checks: the app's agent is denied on HTML pages, a generic
-browser-like agent gets the challenge).
+browser-like agent gets the challenge — and the session-refresh
+guards: the API mints a fresh anonymous `_philomena_key` on every
+search, so API responses are never used to refresh the session).
 
 Before releasing, run `dart format`, `flutter analyze` and
 `flutter test` (the repo's validation workflow does all three), and

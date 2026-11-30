@@ -57,12 +57,21 @@ Dio createDefaultDio(
   dio.interceptors.add(LoggingDioInterceptor());
   if (isPhilomenaHost(identity.host)) {
     // Philomena rotates the website session token when it is older
-    // than 7 days and sends the new one back as Set-Cookie; fold it
-    // into the stored Cookie header, or the session captured once
-    // would stop working after the first rotation.
+    // than 7 days and sends the new one back as Set-Cookie on a
+    // browser-pipeline response; fold it into the stored Cookie
+    // header, or the session captured once would stop working after
+    // the first rotation. API responses are excluded: the API hands
+    // out a fresh anonymous `_philomena_key` on every search, even
+    // an anonymous one, and persisting it rebuilt the whole client
+    // on every search (visible as the home grid flickering with
+    // framework errors right after login).
     dio.interceptors.add(
       InterceptorsWrapper(
         onResponse: (response, handler) {
+          if (response.requestOptions.path.startsWith('/api/v1/json')) {
+            handler.next(response);
+            return;
+          }
           final String? refreshed = refreshPhilomenaSessionCookies(
             dio.options.headers[HttpHeaders.cookieHeader] as String?,
             response.headers[HttpHeaders.setCookieHeader],

@@ -495,6 +495,66 @@ def main() -> int:
           and philomena_browser_user_agent(
               {"X-Philomena-User-Agent": "  "}) is None)
 
+    # --- session refresh: the API mints an anonymous session on
+    # every search, so a response must never bootstrap a session
+    # the app does not already hold (that loop rebuilt the whole
+    # client on every search: home-grid flicker + framework errors
+    # right after login). Only a stored session may be refreshed. ---
+    def refresh_cookies(current, set_cookie_values):
+        # Mirror of refreshPhilomenaSessionCookies, with the guard.
+        session_names = {"_philomena_key", "user_remember_me",
+                         "user_totp_auth"}
+
+        def parse(header):
+            out = {}
+            if not header:
+                return out
+            for pair in header.split(";"):
+                if "=" not in pair:
+                    continue
+                name, value = pair.split("=", 1)
+                if name.strip():
+                    out[name.strip()] = value.strip()
+            return out
+
+        if not set_cookie_values:
+            return None
+        current_cookies = parse(current)
+        if not any(n in current_cookies for n in session_names):
+            return None
+        updated = {}
+        for raw in set_cookie_values:
+            if "=" not in raw:
+                continue
+            name, rest = raw.split("=", 1)
+            name = name.strip()
+            if name in session_names:
+                updated[name] = rest.split(";")[0].strip()
+        if not updated:
+            return None
+        cookies = dict(current_cookies)
+        changed = False
+        for name, value in updated.items():
+            if cookies.get(name) != value:
+                cookies[name] = value
+                changed = True
+        if not changed:
+            return None
+        return "; ".join(f"{k}={v}" for k, v in cookies.items())
+
+    check("session: anonymous API mint is ignored (no stored session)",
+          refresh_cookies(None, ["_philomena_key=XCP.abc; path=/;"])
+          is None
+          and refresh_cookies("", ["_philomena_key=XCP.abc; path=/;"])
+          is None)
+    check("session: stored session is refreshed on rotation",
+          refresh_cookies("_philomena_key=old; other=1",
+                          ["_philomena_key=new; path=/;"])
+          == "_philomena_key=new; other=1")
+    check("session: unchanged stored session is not rewritten",
+          refresh_cookies("_philomena_key=same",
+                          ["_philomena_key=same; path=/;"]) is None)
+
     # --- source checks: the Dart code must use the website endpoints,
     # never the (non-existent) JSON API fave/vote routes ---
     from pathlib import Path
@@ -542,6 +602,12 @@ def main() -> int:
           "philomenaBrowserUserAgent(identity.headers)" in dio_src
           and "philomenaBrowserUserAgentHeader" in dio_src
           and "philomenaBrowserUserAgentHeader" in philomena_src)
+    check("source: Dio ignores session cookies on API responses",
+          "'/api/v1/json'" in dio_src
+          and "startsWith('/api/v1/json')" in dio_src)
+    check("source: session refresh needs a stored session first",
+          "philomenaSessionCookieNames.any(current.containsKey)"
+          in philomena_src)
 
     # --- live: Anubis denies the app's user agent on HTML pages,
     # while a generic browser-like agent gets the JS challenge.
@@ -566,6 +632,25 @@ def main() -> int:
           "Making sure you're not a bot" in generic_body
           and "Oh noes" not in generic_body,
           generic_body[:80].replace("\n", " "))
+
+    # --- live: the API mints a fresh anonymous session cookie on
+    # every search (each response a different value), which is why
+    # the refresh guard above must exist. ---
+    def http_headers(path: str, ua: str) -> str:
+        import subprocess
+
+        out = subprocess.run(
+            ["curl", "-s", "-D", "-", "-o", "/dev/null",
+             "--max-time", "30", "-A", ua, BASE + path],
+            capture_output=True, timeout=40, check=True,
+        )
+        return out.stdout.decode("utf-8", errors="replace")
+
+    search_headers = http_headers(
+        "/api/v1/json/search/images?q=safe&per_page=1&page=1",
+        "e1547/21.2.1 (clragon)")
+    check("live: API search mints an anonymous session cookie",
+          "_philomena_key=" in search_headers)
 
     # --- live: safe search, 5 images ---
     data = get_json("/api/v1/json/search/images",

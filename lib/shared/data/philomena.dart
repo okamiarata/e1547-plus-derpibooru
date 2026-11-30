@@ -169,11 +169,22 @@ Map<String, String> philomenaSessionCookies(Map<String, String>? headers) {
 /// cookie was set or nothing changed (so callers can skip persisting).
 /// Non-session cookies in the existing header (Cloudflare, Anubis)
 /// are preserved untouched.
+///
+/// Only refreshes a session the app already holds: when the stored
+/// header has no session cookie at all, an incoming one is an
+/// anonymous session the server minted for this request, not a
+/// rotation of the user's session — persisting it would rebuild the
+/// whole client on every search for nothing (the API hands out a
+/// fresh `_philomena_key` on every search, even an anonymous one).
 String? refreshPhilomenaSessionCookies(
   String? currentCookieHeader,
   List<String>? setCookieValues,
 ) {
   if (setCookieValues == null || setCookieValues.isEmpty) return null;
+  final Map<String, String> current = parseCookieHeader(currentCookieHeader);
+  // No stored session: there is nothing to refresh, and the incoming
+  // cookie is an anonymous mint, never the user's session.
+  if (!philomenaSessionCookieNames.any(current.containsKey)) return null;
   final Map<String, String> updated = {};
   for (final String raw in setCookieValues) {
     final int split = raw.indexOf('=');
