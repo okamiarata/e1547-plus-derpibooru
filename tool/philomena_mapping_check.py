@@ -629,6 +629,10 @@ def main() -> int:
     check("source: session lookup is case-insensitive on the header",
           "_storedCookieHeader" in philomena_src
           and "headers?['Cookie']" not in philomena_src)
+    check("source: Dio uses dart:io adapter on Philomena hosts",
+          "IOHttpClientAdapter()" in dio_src
+          and "isPhilomenaHost(identity.host)" in dio_src
+          and "dio/io.dart" in dio_src)
 
     # --- live: Anubis denies the app's user agent on HTML pages,
     # while a generic browser-like agent gets the JS challenge.

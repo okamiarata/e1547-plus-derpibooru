@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:dio/io.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/logs/logs.dart';
@@ -52,7 +53,20 @@ Dio createDefaultDio(
       connectTimeout: const Duration(seconds: 30),
     ),
   );
-  dio.httpClientAdapter = NativeAdapter();
+  // Philomena hosts use dart:io's adapter instead of Cronet
+  // (NativeAdapter): Cronet regenerates the Cookie header from its
+  // own cookie store, which for Derpibooru only ever learned the
+  // anonymous `_philomena_key` mints the JSON API hands out on every
+  // search, so the captured website session and Anubis cookies never
+  // reached the server and every CSRF fetch came back as a bot
+  // challenge page (HTTP 200, no csrf meta) even right after a fresh
+  // reconnect. dart:io has no automatic cookie handling and sends
+  // the stored Cookie header verbatim. Other hosts keep Cronet.
+  if (isPhilomenaHost(identity.host)) {
+    dio.httpClientAdapter = IOHttpClientAdapter();
+  } else {
+    dio.httpClientAdapter = NativeAdapter();
+  }
   dio.interceptors.add(NewlineReplaceInterceptor());
   dio.interceptors.add(LoggingDioInterceptor());
   if (isPhilomenaHost(identity.host)) {

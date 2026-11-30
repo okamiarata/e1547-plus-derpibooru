@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:collection/collection.dart';
 import 'package:dio/dio.dart';
 import 'package:e1547/identity/identity.dart';
+import 'package:e1547/logs/logs.dart';
 import 'package:e1547/pool/pool.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
@@ -22,6 +23,8 @@ class PostClient {
   final PoolClient pools;
   final ValueNotifier<Traits> traits;
   final Identity identity;
+
+  final Logger _logger = Logger('Philomena');
 
   /// Whether this client talks to a Philomena host (Derpibooru, Furbooru,
   /// Ponybooru) instead of an e621/Danbooru host.
@@ -85,6 +88,21 @@ class PostClient {
   /// login page.
   Future<String> _philomenaCsrfToken() async {
     if (_philomenaCsrf != null) return _philomenaCsrf!;
+    // Diagnostics: what Dio actually sends and what the site answers
+    // with. Cookie names only, never values; the user agent is a
+    // generic browser string, not a secret.
+    final String? sentCookies =
+        dio.options.headers[HttpHeaders.cookieHeader] as String?;
+    _logger.debug('Fetching CSRF token', {
+      'user_agent': dio.options.headers[HttpHeaders.userAgentHeader],
+      'cookie_names':
+          sentCookies
+              ?.split(';')
+              .map((part) => part.split('=').first.trim())
+              .where((name) => name.isNotEmpty)
+              .toList() ??
+          const [],
+    });
     final Response<String> response = await dio.get<String>(
       '/',
       options: Options(
@@ -98,7 +116,18 @@ class PostClient {
         '$_philomenaWebSessionHelp',
       );
     }
-    final String? token = parsePhilomenaCsrfToken(response.data ?? '');
+    final String body = response.data ?? '';
+    _logger.debug('CSRF fetch answered', {
+      'status': response.statusCode,
+      'page': body.contains('csrf-token')
+          ? 'real page'
+          : body.contains('Oh noes')
+          ? 'bot deny page'
+          : body.contains('Making sure')
+          ? 'bot challenge page'
+          : 'unknown page',
+    });
+    final String? token = parsePhilomenaCsrfToken(body);
     if (token == null) {
       throw UnsupportedError(
         'Could not read the Derpibooru website session (the site '
