@@ -232,6 +232,10 @@ a `key` parameter.
 - **User profiles and avatars** — `GET /api/v1/json/profiles/:id`
   (see below); the account avatar in the drawer and accounts list
   comes from the same profile.
+- **Pools for comics and series** — Philomena has no pools, so a
+  `comic:<name>` or `series:<name>` tag on a post is shown as a
+  pool (see below); tapping it opens the comic's images oldest
+  first.
 - The startup availability check (uses a Philomena search instead of
   e621's `HEAD /posts.json`)
 
@@ -248,7 +252,7 @@ Verified against the live API (`tool/philomena_mapping_check.py`,
 | `width`, `height` | `width`, `height` |
 | `ext` | `format` (fallback: last part of `mime_type`) |
 | `size` | `size`, fallback `orig_size`, fallback `0` |
-| `tags` | `{"general": tags}` — Philomena tags are a flat list, no categories |
+| `tags` | grouped by namespace category (see "Tag categories") |
 | `uploaderId`, `uploaderName` | `uploader_id`, `uploader` |
 | `createdAt`, `updatedAt` | `created_at`, `updated_at` |
 | `score` | `score` |
@@ -256,7 +260,8 @@ Verified against the live API (`tool/philomena_mapping_check.py`,
 | `commentCount` | `comment_count` |
 | `description` | `description` (or `""`) |
 | `sources` | `source_urls` if non-empty, else `[source_url]`, else `[]` |
-| `pools` | `[]` — Philomena has no pools |
+| `pools` | `[]` — Philomena has no pools; the Pools section is built
+  from the post's `comic:`/`series:` tags instead (see "Pools") |
 | `relationships.parentId` | `duplicate_of` |
 | `isDeleted` | `deletion_reason != null` |
 | `isFavorited`, `vote` | `false`, `null` (anonymous) |
@@ -275,17 +280,28 @@ e1547 builds e621-style queries (space-separated tokens). They are
 translated to a Philomena `q` value in
 `lib/shared/data/philomena.dart`:
 
-- Tokens are joined with `,` — a space-separated `q` matches nothing on
-  Philomena (verified live).
+- Tokens are joined with `,` — Philomena separates tags with commas,
+  and spaces are part of a tag name (a multi-word tag like
+  `twilight sparkle` is one comma-term; `twilight sparkle safe` with
+  no comma is read as one tag name and matches nothing).
 - `rating:s` → `safe`, `rating:q` → `questionable`, `rating:e` →
   `explicit` (verified: `rating:s` returns nothing).
 - `score:>=N` → `score.gte:N`, `score:<=N` → `score.lte:N`,
   `score:>N` → `score.gt:N`, `score:<N` → `score.lt:N`
   (verified: `score:>=100` is a 400 error, `score.gte:100` works).
   Plain `score:N` is left as-is. A leading `-` is preserved.
+- e621 `order:` metatags are dropped from `q` and sent as Philomena
+  sort parameters (`sf`/`sd`): `order:id` → `sf=created_at&sd=asc`,
+  `order:id_desc` → `sf=created_at&sd=desc`, `order:score` →
+  `sf=score&sd=desc`, `order:favcount` → `sf=faves&sd=desc`,
+  `order:commentcount` → `sf=comment_count&sd=desc`, plus the
+  `_asc` variants (verified live).
 - Everything else passes through unchanged. Underscores in tag names
   work as-is (`twilight_sparkle` and `twilight sparkle` return the same
-  results).
+  results). Searches built from a tag chip or a suggestion use
+  underscores for the same reason: Philomena tag names hold spaces,
+  and the app's searches split on whitespace, so a raw name would be
+  split into separate tokens.
 - Post lookup by ids uses Philomena-native OR: `id:1 || id:2` (verified:
   the e621 form `id:1,2` matches nothing).
 
@@ -388,13 +404,40 @@ which returns that artist's works (verified live:
 species names stay under General, because their category is not
 in the image JSON.
 
+## Pools (comics & series) (2026-12-01)
+
+Philomena has no pools. A comic on Derpibooru is a set of images
+sharing a `comic:<name>` tag (a series, `series:<name>`), so the
+Pools section on a post's detail page is built from those tags
+(`philomenaPoolTags` in `lib/shared/data/philomena.dart`): each
+`comic:`/`series:` tag on the post gets a tile like an e621 pool,
+with its name, how many images it holds, and a preview of its
+first image. Tapping a tile opens the comic's images oldest
+first — the reading order — via a search for the tag with
+`order:id`, which the translator turns into
+`sf=created_at&sd=asc` (see "Query translation").
+
+The tile's count and preview come from one search
+(`PostClient.philomenaPool`, `per_page: 1`, sorted by creation
+date ascending), because the app's search never surfaces the
+`total`. Verified live: `comic:rogue diamond` -> 660 images,
+first 318553 (2013-05-07); `comic:friendship is dragons` ->
+1858 images. The default search order is newest first, so
+without the sort a comic would read backwards.
+
+Multi-word tag names need underscores in searches (see "Query
+translation"): the tile and the tag chips send
+`comic:friendship_is_dragons`, which Philomena reads the same as
+`comic:friendship is dragons`.
+
 ## Explicitly out of scope
 
-- **Editing, commenting, uploading, pools, forums, wikis.** On a
+- **Editing, commenting, uploading, forums, wikis.** On a
   Philomena host these methods throw `UnsupportedError` with a clear
   message instead of calling e621 endpoints that do not exist.
   Artist recommendations are disabled the same way (the detail page
-  hides that section on error).
+  hides that section on error). Pools are the exception: the detail
+  page shows `comic:`/`series:` tags as pools (see "Pools").
 - **Tag browsing pages** (`TagClient.page/preview/aliases`) still use
   e621 endpoints and are not adapted; only autocomplete is.
 
@@ -413,10 +456,10 @@ in the image JSON.
   `deletion_reason` (verified live on image 3939758, taken down by
   an editor's request). The parser tolerates missing `tags`,
   `representations` and other fields instead of throwing.
-- e621 `order:` metatags are passed through and match nothing on
-  Philomena (Philomena sorts with `sf`/`sd` parameters, which this
-  adapter does not set yet).
 - e621 `~tag` OR syntax is not translated (Philomena uses `||`).
+- Following a multi-word tag stores its name with spaces, so the
+  follow's search splits it the same way a raw tag tap used to;
+  only searches built from a tap or a suggestion use underscores.
 - Philomena tag categories do not map 1:1 to e621 categories; unknown
   ones show as `general`.
 - `PostFilter`/denylist tags written in e621 syntax go through the same
@@ -433,7 +476,9 @@ in the image JSON.
   `hasPhilomenaWebSession`, `parseCookieHeader`,
   `refreshPhilomenaSessionCookies`, `parsePhilomenaCsrfToken`), and
   the tag-category helpers (`philomenaCategoryIds`,
-  `philomenaCategoryId`, `philomenaTagCategoryName`).
+  `philomenaCategoryId`, `philomenaTagCategoryName`), the sort
+  helpers (`philomenaSortOrders`, `philomenaSortFromQuery`) and
+  `philomenaPoolTags`.
 - `lib/user/data/json.dart` — `PhilomenaUser.fromJson` (profile →
   `User`, with direct `avatar_url`).
 - `lib/user/data/user.dart`, `lib/user/data/user.freezed.dart`,
@@ -460,7 +505,10 @@ in the image JSON.
   `removeFavorite` use the website's HTML endpoints with a captured
   session + CSRF token (see "Website session"); they require an API-key
   account and a website session, and fail with a clear
-  `UnsupportedError` when either is missing.
+  `UnsupportedError` when either is missing. `_searchPhilomena`
+  sends `sf`/`sd` from `order:` metatags (see "Query translation"),
+  and `philomenaPool` serves the Pools section for comic/series
+  tags (see "Pools (comics & series)").
 - `lib/client/data/dio.dart` — strips the Philomena key header so
   the key only travels as the `key` query parameter; on Philomena
   hosts, an interceptor folds rotated session cookies from
@@ -494,6 +542,14 @@ in the image JSON.
   `push()` skips server sync on Philomena hosts.
 - `lib/tag/data/json.dart` — `PhilomenaTag.fromJson` (categories
   mapped with `philomenaCategoryId`, see "Tag categories").
+- `lib/post/widget/detail/widget/pools.dart` — `PoolDisplay` shows a
+  Pools section from a post's `comic:`/`series:` tags on Philomena
+  hosts (`PhilomenaPoolRelationTile`), and the e621 pool tiles
+  otherwise.
+- `lib/tag/widget/card.dart`, `lib/tag/widget/prompt.dart`,
+  `lib/tag/widget/input.dart` — searches built from a tag chip, a
+  tag prompt, or a suggestion use underscores in multi-word tag
+  names (see "Query translation").
 - `lib/tag/data/client.dart` — Philomena branch in `autocomplete`
   (fails soft to `[]`).
 - `lib/account/data/client.dart` — `available()` uses a Philomena
@@ -519,7 +575,7 @@ It checks the translation cases, a live `safe` search (5 images),
 `GET /api/v1/json/images/3939758`, the `id:a || id:b` lookup form, a
 `suggestive` search (rating `q`), the anonymous `explicit` search
 (0 results, default filter), a `webm` video (variants), and tag
-autocomplete. Result at the time of writing: **173/173 checks passed**
+autocomplete. Result at the time of writing: **185/185 checks passed**
 (includes the API-key auth and `interactions` checks added with the
 login support, the website-session helpers and source checks added
 with the web-session support — including the live proof that the

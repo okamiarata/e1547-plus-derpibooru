@@ -197,6 +197,10 @@ class PostClient {
             // is smaller, so pass the same default explicitly.
             'per_page': limit ?? 75,
             'q': q,
+            // e621 `order:` metatags in the query become `sf`/`sd`
+            // parameters (see [philomenaSortFromQuery]); the translator
+            // already dropped them from `q`.
+            ...philomenaSortFromQuery(tags),
             ..._philomenaAuth,
             if (philomenaFilterId != null) 'filter_id': philomenaFilterId,
           }.toQuery(),
@@ -213,6 +217,48 @@ class PostClient {
             parsePhilomenaInteractions(data['interactions']),
           );
         });
+  }
+
+  /// Philomena-only: the Pools section for a comic/series tag — the
+  /// total image count and the first image in oldest-first (reading)
+  /// order. The app's search never surfaces the `total`, so this reads
+  /// it straight from the search response (`per_page: 1`, sorted by
+  /// creation date ascending). The tag is sent with underscores:
+  /// Philomena reads a space-separated `q` as one tag name, so the
+  /// raw name (`comic:friendship is dragons`) would work here, but
+  /// the search page that opens the pool goes through the translator,
+  /// which splits on whitespace — underscores keep both paths equal.
+  Future<({int total, Post? first})> philomenaPool({
+    required String tag,
+    CancelToken? cancelToken,
+  }) async {
+    if (!_isPhilomena) {
+      throw UnsupportedError(
+        'Pools for comics and series are only supported on Philomena '
+        'hosts (Derpibooru, Furbooru, Ponybooru).',
+      );
+    }
+    final Response response = await dio.get(
+      '/api/v1/json/search/images',
+      queryParameters: {
+        'page': 1,
+        'per_page': 1,
+        'q': tag.replaceAll(' ', '_'),
+        'sf': 'created_at',
+        'sd': 'asc',
+        ..._philomenaAuth,
+        if (philomenaFilterId != null) 'filter_id': philomenaFilterId,
+      }.toQuery(),
+      cancelToken: cancelToken,
+    );
+    final Map<String, dynamic> data = response.data as Map<String, dynamic>;
+    final List<dynamic> images = data['images'] as List? ?? const [];
+    final Post? first = images.isEmpty
+        ? null
+        : PhilomenaPost.applyInteractions([
+            PhilomenaPost.fromJson(images.first),
+          ], parsePhilomenaInteractions(data['interactions'])).first;
+    return (total: data['total'] as int? ?? 0, first: first);
   }
 
   /// Filters out "broken" posts.

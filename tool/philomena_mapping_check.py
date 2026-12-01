@@ -14,6 +14,8 @@ mapping can be checked without Flutter installed:
   the tag-category helpers in ``lib/shared/data/philomena.dart``,
   and ``philomena_post_tags_by_category`` mirrors the tag grouping
   in ``PhilomenaPost.fromJson`` (``lib/post/data/philomena.dart``).
+- ``philomena_sort_from_query`` / ``philomena_pool_tags`` mirror
+  the sort and pool helpers in ``lib/shared/data/philomena.dart``.
 - ``philomena_user_from_json`` mirrors ``PhilomenaUser.fromJson``
   in ``lib/user/data/json.dart``.
 
@@ -79,12 +81,43 @@ def _translate_token(token: str) -> str:
             "<": f"score.lt:{value}",
         }.get(op, f"score:{value}")
         return prefix + translated
+    if body.startswith("order:") and body[len("order:"):] in PHILOMENA_SORT_ORDERS:
+        return ""
     return token
 
 
 def translate_e621_query_to_philomena(tags: str) -> str:
     tokens = [t for t in re.split(r"\s+", tags) if t]
-    return ",".join(_translate_token(t) for t in tokens)
+    return ",".join(t for t in (_translate_token(t) for t in tokens) if t)
+
+
+# e621 order: values -> Philomena sf/sd (mirrors philomenaSortOrders /
+# philomenaSortFromQuery in lib/shared/data/philomena.dart).
+PHILOMENA_SORT_ORDERS = {
+    "id": ("created_at", "asc"),
+    "id_desc": ("created_at", "desc"),
+    "score": ("score", "desc"),
+    "score_asc": ("score", "asc"),
+    "favcount": ("faves", "desc"),
+    "favcount_asc": ("faves", "asc"),
+    "commentcount": ("comment_count", "desc"),
+    "commentcount_asc": ("comment_count", "asc"),
+}
+
+
+def philomena_sort_from_query(tags: str) -> dict:
+    sort = {}
+    for token in re.split(r"\s+", tags):
+        body = token[1:] if token.startswith("-") else token
+        if body.startswith("order:"):
+            order = PHILOMENA_SORT_ORDERS.get(body[len("order:"):])
+            if order is not None:
+                sort = {"sf": order[0], "sd": order[1]}
+    return sort
+
+
+def philomena_pool_tags(tags) -> list:
+    return [t for t in tags if t.startswith("comic:") or t.startswith("series:")]
 
 
 # ---------------------------------------------------------------------------
@@ -733,6 +766,25 @@ def main() -> int:
           "philomenaCategoryIds" in shared_src
           and "'origin': 1" in shared_src
           and "philomenaCategoryId" in tag_json)
+    post_client = (root / "lib/post/data/client.dart").read_text()
+    pools_widget = (
+        root / "lib/post/widget/detail/widget/pools.dart"
+    ).read_text()
+    check("source: pools from comic:/series: tags + oldest-first",
+          "philomenaPoolTags" in shared_src
+          and "philomenaSortFromQuery" in shared_src
+          and "philomenaPool(" in post_client
+          and "sf': 'created_at'" in post_client
+          and "PhilomenaPoolRelationTile" in pools_widget
+          and "philomena_pool" in pools_widget
+          and "order:id" in pools_widget)
+    check("source: multi-word tag names search with underscores",
+          "replaceAll(' ', '_')" in
+          (root / "lib/tag/widget/card.dart").read_text()
+          and "replaceAll(' ', '_')" in
+          (root / "lib/tag/widget/prompt.dart").read_text()
+          and "replaceAll(' ', '_')" in
+          (root / "lib/tag/widget/input.dart").read_text())
     check("source: Dio uses dart:io adapter on Philomena hosts",
           "IOHttpClientAdapter()" in dio_src
           and "isPhilomenaHost(identity.host)" in dio_src
@@ -968,6 +1020,71 @@ def main() -> int:
           data.get("total", 0) > 0
           and data["images"][0].get("uploader") == "Hyflin",
           f"total={data.get('total')}")
+
+    # --- live: order: metatags become sf/sd, multi-word tags need
+    # underscores (Philomena reads a space-separated q as ONE tag
+    # name, so the raw name would work in q but not after the
+    # translator splits on whitespace) ---
+    check("order: dropped from q, sort extracted",
+          translate_e621_query_to_philomena("comic:rogue_diamond order:id")
+          == "comic:rogue_diamond"
+          and philomena_sort_from_query("comic:rogue_diamond order:id")
+          == {"sf": "created_at", "sd": "asc"},
+          translate_e621_query_to_philomena("comic:rogue_diamond order:id"))
+    check("order: unknown value left in q",
+          translate_e621_query_to_philomena("safe order:pool") == "safe,order:pool"
+          and philomena_sort_from_query("safe order:pool") == {})
+    check("order: last one wins",
+          philomena_sort_from_query("safe order:id order:score")
+          == {"sf": "score", "sd": "desc"})
+    data = get_json("/api/v1/json/search/images",
+                    {"q": "comic:rogue_diamond", "per_page": 1,
+                     "sf": "created_at", "sd": "asc",
+                     "filter_id": 56027})
+    check("pool search: oldest first, total matches tag count",
+          data.get("total") == 660
+          and data["images"][0].get("id") == 318553,
+          f"total={data.get('total')} first={data['images'][0].get('id')}")
+    data = get_json("/api/v1/json/search/images",
+                    {"q": "comic:rogue_diamond", "per_page": 1,
+                     "sf": "created_at", "sd": "desc",
+                     "filter_id": 56027})
+    check("pool search: order:id_desc gives newest first",
+          data["images"][0].get("id") == 3938620,
+          f"first={data['images'][0].get('id')}")
+    data = get_json("/api/v1/json/search/images",
+                    {"q": "comic:friendship_is_dragons", "per_page": 1,
+                     "filter_id": 56027})
+    check("multi-word comic tag works with underscores",
+          data.get("total") == 1858,
+          f"total={data.get('total')}")
+    data = get_json("/api/v1/json/search/images",
+                    {"q": "twilight_sparkle,safe", "per_page": 1,
+                     "filter_id": 56027})
+    check("multi-word tag + another tag with underscores",
+          data.get("total") == 315606,
+          f"total={data.get('total')}")
+
+    # --- live: pools from comic:/series: tags ---
+    data = get_json("/api/v1/json/search/images",
+                    {"q": "comic:rogue_diamond", "per_page": 1,
+                     "filter_id": 56027})
+    pool_tags = philomena_pool_tags(data["images"][0].get("tags") or [])
+    check("pool tags: comic: tag found on a comic image",
+          "comic:rogue diamond" in pool_tags, str(pool_tags))
+    data = get_json("/api/v1/json/search/tags",
+                    {"q": "series:*", "per_page": 1})
+    series_tag = data["tags"][0].get("name") if data.get("tags") else None
+    check("pool tags: series: tags exist",
+          series_tag is not None and series_tag.startswith("series:"),
+          str(series_tag))
+    if series_tag:
+        data = get_json("/api/v1/json/search/images",
+                        {"q": series_tag.replace(" ", "_"), "per_page": 1,
+                         "filter_id": 56027})
+        pool_tags = philomena_pool_tags(data["images"][0].get("tags") or [])
+        check("pool tags: series: tag found on a series image",
+              series_tag in pool_tags, str(pool_tags))
 
     # --- live: user profiles (PhilomenaUser mapping) ---
     # Profiles are looked up by numeric id only; a name is resolved

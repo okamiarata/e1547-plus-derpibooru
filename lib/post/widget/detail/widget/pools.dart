@@ -14,6 +14,24 @@ class PoolDisplay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final Client client = context.watch<Client>();
+    if (isPhilomenaHost(client.host)) {
+      // Philomena has no pools: a comic is a set of images sharing a
+      // `comic:<name>` tag (a series, `series:<name>`), so the Pools
+      // section is built from those tags instead.
+      final List<String> poolTags = philomenaPoolTags(
+        post.tags.values.expand((tags) => tags),
+      );
+      if (poolTags.isEmpty) return const SizedBox.shrink();
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const RelationHeader(title: 'Pools'),
+          ...poolTags.map((tag) => PhilomenaPoolRelationTile(tag: tag)),
+          const Divider(),
+        ],
+      );
+    }
     final List<int> pools = post.pools ?? const [];
     if (pools.isEmpty) return const SizedBox.shrink();
     return Column(
@@ -23,6 +41,93 @@ class PoolDisplay extends StatelessWidget {
         ...pools.map((id) => PoolRelationTile(id: id)),
         const Divider(),
       ],
+    );
+  }
+}
+
+/// A comic/series tag shown like an e621 pool: its name, how many
+/// images it holds, and a preview of its first image in reading
+/// (oldest-first) order. Tapping it opens the comic's images oldest
+/// first.
+class PhilomenaPoolRelationTile extends StatelessWidget {
+  const PhilomenaPoolRelationTile({super.key, required this.tag});
+
+  final String tag;
+
+  static const double previewSize = 56;
+
+  @override
+  Widget build(BuildContext context) {
+    final Client client = context.watch<Client>();
+    // The tag name holds spaces (`comic:friendship is dragons`);
+    // searches split on whitespace, so the query uses underscores,
+    // which Philomena reads as spaces in tag names.
+    final String queryTag = tag.replaceAll(' ', '_');
+    void open() => Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) =>
+            PostsPage(params: PostParams(tags: '$queryTag order:id')),
+      ),
+    );
+
+    return QueryBuilder(
+      query: Query(
+        cache: client.posts.queryCache,
+        key: [...client.posts.queryKey, 'philomena_pool', tag],
+        queryFn: () => client.posts.philomenaPool(tag: tag),
+      ),
+      builder: (context, state) {
+        final int? total = state.data?.total;
+        final Post? first = state.data?.first;
+        return InkWell(
+          onTap: open,
+          child: Row(
+            children: [
+              if (first != null)
+                PostRelationPreview(
+                  id: first.id,
+                  size: previewSize,
+                  onTap: open,
+                )
+              else
+                RelationPreviewCard(
+                  size: previewSize,
+                  onTap: open,
+                  child: RelationPreviewIcon(
+                    icon: state.error != null
+                        ? Icons.warning_amber_outlined
+                        : null,
+                  ),
+                ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      tagToName(tag),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                    CrossFade(
+                      showChild: total != null,
+                      child: total == null
+                          ? const SizedBox.shrink()
+                          : Text(
+                              '$total ${total == 1 ? 'post' : 'posts'}',
+                              style: TextStyle(color: dimTextColor(context)),
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+              const Icon(Icons.arrow_right),
+            ],
+          ),
+        );
+      },
     );
   }
 }

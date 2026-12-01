@@ -85,7 +85,12 @@ class TagInput extends StatelessWidget {
           onSelected: (suggestion) {
             List<String> tags = controller.text.split(' ');
             int selection = findTag(tags, controller.selection.extent.offset);
-            tags[selection] = suggestion.name;
+            // Philomena tag names hold spaces (`twilight sparkle`);
+            // searches split on whitespace, so the inserted name uses
+            // underscores, which Philomena reads as spaces in tag
+            // names. e621 names never hold spaces, so this is a no-op
+            // there.
+            tags[selection] = suggestion.name.replaceAll(' ', '_');
             final String text = tags.join(' ');
             controller.text = suggestion.complete ? '$text ' : text;
             controller.setFocusToEnd();

@@ -22,7 +22,13 @@ class TagCard extends StatelessWidget {
           Colors.grey,
       onTap: () => Navigator.of(context).push(
         MaterialPageRoute(
-          builder: (context) => PostsPage(params: PostParams(tags: tag)),
+          // Philomena tag names hold spaces (`twilight sparkle`);
+          // searches split on whitespace, so the query uses
+          // underscores, which Philomena reads as spaces in tag
+          // names. e621 names never hold spaces, so this is a no-op
+          // there.
+          builder: (context) =>
+              PostsPage(params: PostParams(tags: tag.replaceAll(' ', '_'))),
         ),
       ),
       onLongPress: () => showTagSearchPrompt(context: context, tag: tag),

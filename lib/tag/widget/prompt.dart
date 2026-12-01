@@ -34,7 +34,11 @@ Future<void> showTagSearchPrompt({
             Navigator.of(context).maybePop();
             Navigator.of(context).push(
               MaterialPageRoute(
-                builder: (context) => PostsPage(params: PostParams(tags: tag)),
+                // See TagCard: Philomena tag names hold spaces, and
+                // searches split on whitespace.
+                builder: (context) => PostsPage(
+                  params: PostParams(tags: tag.replaceAll(' ', '_')),
+                ),
               ),
             );
           },

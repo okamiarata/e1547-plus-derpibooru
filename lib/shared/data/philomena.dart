@@ -352,10 +352,13 @@ const int? philomenaFilterId = 56027;
 
 /// Translates an e621-style tag query to a Philomena `q` value.
 ///
-/// Philomena joins search terms with commas (a space-separated `q` matches
-/// nothing), so the whitespace-separated e621 tokens are joined with `,`.
-/// Only the constructs that are known to differ are rewritten; everything
-/// else passes through unchanged:
+/// Philomena separates tags with commas, and spaces are part of a tag
+/// name (a multi-word tag like `twilight sparkle` is one comma-term;
+/// `twilight sparkle safe` with no comma is read as one tag name and
+/// matches nothing). The whitespace-separated e621 tokens are each
+/// one tag (underscores stand for spaces, which Philomena accepts),
+/// so they are joined with `,`. Only the constructs that are known
+/// to differ are rewritten; everything else passes through unchanged:
 ///
 /// - `rating:s` -> `safe`, `rating:q` -> `questionable`,
 ///   `rating:e` -> `explicit` (verified: `rating:s` returns nothing).
@@ -364,16 +367,23 @@ const int? philomenaFilterId = 56027;
 ///   (verified: `score:>=100` is a 400 error, `score.gte:100` works).
 ///   Plain `score:N` is left as-is.
 /// - A leading `-` (exclusion) is preserved, e.g. `-rating:s` -> `-safe`.
+/// - e621 `order:` metatags are dropped from the `q` value and turned
+///   into Philomena sort parameters instead (see
+///   [philomenaSortFromQuery]): `order:id` -> `sf=created_at&sd=asc`,
+///   `order:score` -> `sf=score&sd=desc`, and so on. As a tag an
+///   `order:` value matches nothing, so leaving it in `q` would empty
+///   the search.
 ///
-/// Known limitations (see PHILOMENA.md): e621 `order:` metatags have no
-/// equivalent in `q` (Philomena sorts with the `sf`/`sd` parameters, which
-/// this adapter does not set), and e621 `~tag` OR syntax is not translated
-/// (Philomena uses `||` between whole terms).
+/// Known limitations (see PHILOMENA.md): e621 `~tag` OR syntax is not
+/// translated (Philomena uses `||` between whole terms).
 String translateE621QueryToPhilomena(String tags) {
   final Iterable<String> tokens = tags
       .split(RegExp(r'\s+'))
       .where((token) => token.isNotEmpty);
-  return tokens.map(_translatePhilomenaToken).join(',');
+  return tokens
+      .map(_translatePhilomenaToken)
+      .where((token) => token.isNotEmpty)
+      .join(',');
 }
 
 String _translatePhilomenaToken(String token) {
@@ -402,8 +412,54 @@ String _translatePhilomenaToken(String token) {
     };
     return '$prefix$translated';
   }
+  // An `order:` metatag is not a tag: it becomes `sf`/`sd` parameters
+  // (see [philomenaSortFromQuery]), so it must not reach `q` at all.
+  if (body.startsWith('order:') &&
+      philomenaSortOrders.containsKey(body.substring('order:'.length))) {
+    return '';
+  }
   return token;
 }
+
+/// e621 `order:` values mapped to Philomena sort parameters
+/// (`sf` = sort field, `sd` = direction). Verified live:
+/// `sf=created_at|score|faves|comment_count` with `sd=asc|desc`
+/// sort as named. `id` sorts by creation date, since ids increase
+/// with creation time.
+const Map<String, ({String sf, String sd})> philomenaSortOrders = {
+  'id': (sf: 'created_at', sd: 'asc'),
+  'id_desc': (sf: 'created_at', sd: 'desc'),
+  'score': (sf: 'score', sd: 'desc'),
+  'score_asc': (sf: 'score', sd: 'asc'),
+  'favcount': (sf: 'faves', sd: 'desc'),
+  'favcount_asc': (sf: 'faves', sd: 'asc'),
+  'commentcount': (sf: 'comment_count', sd: 'desc'),
+  'commentcount_asc': (sf: 'comment_count', sd: 'asc'),
+};
+
+/// Sort parameters for a Philomena image search, from the e621
+/// `order:` metatags in the query (last one wins), or empty when the
+/// query has none this adapter knows.
+Map<String, String> philomenaSortFromQuery(String tags) {
+  Map<String, String> sort = const {};
+  for (final String token in tags.split(RegExp(r'\s+'))) {
+    final String body = token.startsWith('-') ? token.substring(1) : token;
+    final ({String sf, String sd})? order = body.startsWith('order:')
+        ? philomenaSortOrders[body.substring('order:'.length)]
+        : null;
+    if (order != null) sort = {'sf': order.sf, 'sd': order.sd};
+  }
+  return sort;
+}
+
+/// Comic and series tags of a post, in order — Philomena's equivalent
+/// of e621 pools. A comic on Derpibooru is a set of images sharing a
+/// `comic:<name>` tag (a series, `series:<name>`); there is no pool
+/// object in the JSON API, so the Pools section is built from these
+/// tags instead (see `PhilomenaPoolRelationTile`).
+List<String> philomenaPoolTags(Iterable<String> tags) => tags
+    .where((tag) => tag.startsWith('comic:') || tag.startsWith('series:'))
+    .toList();
 
 /// Philomena tag categories, mapped to e621's category ids (the
 /// app's `TagCategory`: general 0, artist 1, contributor 2,
