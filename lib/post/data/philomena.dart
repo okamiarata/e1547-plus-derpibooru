@@ -31,8 +31,12 @@ import 'package:e1547/shared/shared.dart';
 /// - Philomena has no rating field; the rating is inferred from the tags
 ///   (`explicit` -> [Rating.e], `questionable`/`suggestive` -> [Rating.q],
 ///   otherwise [Rating.s]).
-/// - Philomena tags are a flat list with no categories, so they all go
-///   under the `general` category.
+/// - Philomena tags are a flat list of names with no categories, so
+///   they are grouped by namespace, the same rule Philomena itself
+///   applies (`philomenaTagCategoryName`): `artist:` tags land under
+///   `artist`, `oc:` under `character`, the rest under `general`.
+///   Plain character and species names cannot be told apart without
+///   a tag lookup, which the JSON API does not offer in bulk.
 /// - Philomena has no pools, favourites or votes for anonymous users, so
 ///   those fields are empty/false/null. With an API key, [applyInteractions]
 ///   fills them from the response's top-level `interactions` array
@@ -71,6 +75,11 @@ abstract final class PhilomenaPost {
         const [];
     final String? sourceUrl = post('source_url').asStringOrNull();
 
+    final Map<String, List<String>> tagsByCategory = {};
+    for (final String tag in tags) {
+      (tagsByCategory[philomenaTagCategoryName(tag)] ??= <String>[]).add(tag);
+    }
+
     return Post(
       id: post('id').asIntOrThrow(),
       file: file,
@@ -81,7 +90,7 @@ abstract final class PhilomenaPost {
       ext: ext,
       size: post('size').asIntOrNull() ?? post('orig_size').asIntOrNull() ?? 0,
       variants: isVideo && file != null ? {'${width}x$height': file} : null,
-      tags: {'general': tags},
+      tags: tagsByCategory,
       uploaderId: post('uploader_id').asIntOrNull() ?? 0,
       uploaderName: post('uploader').asStringOrNull(),
       createdAt:

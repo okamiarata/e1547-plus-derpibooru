@@ -357,6 +357,37 @@ does not exist on Derpibooru.
   endpoint to call — so avatars next to comments stay the
   placeholder for now.
 
+## Tag categories (2026-12-01)
+
+Philomena tags carry a `category` string of their own (`origin`,
+`oc`, `character`, `species`, `body-type`, `content-fanmade`,
+`content-official`, `spoiler`, `rating`, `error` — see
+`Philomena.Tags.Tag.categories/0`), and namespaced tags get theirs
+from the namespace (`@namespace_categories` in the same module).
+They are mapped to e621 categories (`philomenaCategoryId` in
+`lib/shared/data/philomena.dart`): `origin` -> artist, `oc` and
+`character` -> character, `species` -> species,
+`content-official` and `content-fanmade` -> copyright, `error` ->
+invalid, everything else -> general. The old code mapped the
+category string through `TagCategory.byName`, which only knows
+e621 names, so `artist:` tags ("origin") silently fell back to
+general.
+
+The image JSON only carries tag *names*, not their categories,
+and the tag search takes a single query (comma-separated names
+match nothing — verified live), so there is no bulk lookup. Post
+tags are therefore grouped by namespace, the same rule Philomena
+itself applies (`philomenaTagCategoryName`): `artist:`,
+`colorist:`, `editor:` and `photographer:` -> artist; `oc:` ->
+character; `series:`, `comic:`, `fanfic:`, `video:` and
+`art pack:` -> copyright; everything else -> general. The post
+detail page then shows an **Artist** section (yellow chips, like
+on e621) and tapping an artist tag searches `artist:<name>`,
+which returns that artist's works (verified live:
+`artist:hyflin` -> 22 images). Limitation: plain character and
+species names stay under General, because their category is not
+in the image JSON.
+
 ## Explicitly out of scope
 
 - **Editing, commenting, uploading, pools, forums, wikis.** On a
@@ -400,7 +431,9 @@ does not exist on Derpibooru.
   username-to-id resolver (`philomenaUserIdByName`), and the
   website-session helpers (`philomenaSessionCookieNames`,
   `hasPhilomenaWebSession`, `parseCookieHeader`,
-  `refreshPhilomenaSessionCookies`, `parsePhilomenaCsrfToken`).
+  `refreshPhilomenaSessionCookies`, `parsePhilomenaCsrfToken`), and
+  the tag-category helpers (`philomenaCategoryIds`,
+  `philomenaCategoryId`, `philomenaTagCategoryName`).
 - `lib/user/data/json.dart` — `PhilomenaUser.fromJson` (profile →
   `User`, with direct `avatar_url`).
 - `lib/user/data/user.dart`, `lib/user/data/user.freezed.dart`,
@@ -418,7 +451,10 @@ does not exist on Derpibooru.
   profile for the signed-in account and stores its avatar URL in
   the traits (drawer/accounts list).
 - `lib/post/data/philomena.dart` (new) — `PhilomenaPost.fromJson`,
-  `PhilomenaPost.applyInteractions`.
+  `PhilomenaPost.applyInteractions`; tags are grouped by namespace
+  category (see "Tag categories").
+- `lib/tag/data/json.dart` — `PhilomenaTag.fromJson` (categories
+  mapped with `philomenaCategoryId`, see "Tag categories").
 - `lib/post/data/client.dart` — Philomena branches in `get`, `_search`,
   `byIds`; Philomena `favorites` (`my:faves`); `vote`, `addFavorite`,
   `removeFavorite` use the website's HTML endpoints with a captured
@@ -456,7 +492,8 @@ does not exist on Derpibooru.
 - `lib/account/data/client.dart` — `available()` validates a stored
   Philomena key with a `my:faves` search; `get()` returns `null` and
   `push()` skips server sync on Philomena hosts.
-- `lib/tag/data/json.dart` — `PhilomenaTag.fromJson`.
+- `lib/tag/data/json.dart` — `PhilomenaTag.fromJson` (categories
+  mapped with `philomenaCategoryId`, see "Tag categories").
 - `lib/tag/data/client.dart` — Philomena branch in `autocomplete`
   (fails soft to `[]`).
 - `lib/account/data/client.dart` — `available()` uses a Philomena
@@ -482,7 +519,7 @@ It checks the translation cases, a live `safe` search (5 images),
 `GET /api/v1/json/images/3939758`, the `id:a || id:b` lookup form, a
 `suggestive` search (rating `q`), the anonymous `explicit` search
 (0 results, default filter), a `webm` video (variants), and tag
-autocomplete. Result at the time of writing: **163/163 checks passed**
+autocomplete. Result at the time of writing: **173/173 checks passed**
 (includes the API-key auth and `interactions` checks added with the
 login support, the website-session helpers and source checks added
 with the web-session support — including the live proof that the

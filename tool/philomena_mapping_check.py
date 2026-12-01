@@ -10,6 +10,10 @@ mapping can be checked without Flutter installed:
   ``lib/post/data/philomena.dart``.
 - ``philomena_tag_from_json`` mirrors ``PhilomenaTag.fromJson`` in
   ``lib/tag/data/json.dart``.
+- ``philomena_tag_category_name`` / ``philomena_category_id`` mirror
+  the tag-category helpers in ``lib/shared/data/philomena.dart``,
+  and ``philomena_post_tags_by_category`` mirrors the tag grouping
+  in ``PhilomenaPost.fromJson`` (``lib/post/data/philomena.dart``).
 - ``philomena_user_from_json`` mirrors ``PhilomenaUser.fromJson``
   in ``lib/user/data/json.dart``.
 
@@ -208,23 +212,49 @@ def apply_interactions(posts: list[dict], interactions: dict) -> list[dict]:
 
 
 def philomena_tag_from_json(data: dict) -> dict:
-    category_ids = {
-        "general": 0,
-        "artist": 1,
-        "contributor": 2,
-        "copyright": 3,
-        "character": 4,
-        "species": 5,
-        "invalid": 6,
-        "meta": 7,
-        "lore": 8,
-    }
     return {
         "id": data["id"],
         "name": data["name"],
         "count": data.get("images") or 0,
-        "category": category_ids.get((data.get("category") or ""), 0),
+        "category": philomena_category_id(data.get("category")),
     }
+
+
+# Mirror of philomenaCategoryId / philomenaTagCategoryName in
+# lib/shared/data/philomena.dart: Philomena's own category strings
+# (origin, oc, character, ...) -> e621 category ids, and tag names
+# -> e621 category names by namespace.
+def philomena_category_id(category) -> int:
+    return {
+        "origin": 1,  # artist
+        "oc": 4,  # character
+        "character": 4,
+        "species": 5,
+        "content-official": 3,  # copyright
+        "content-fanmade": 3,  # copyright
+        "error": 6,  # invalid
+    }.get((category or "").strip().lower(), 0)
+
+
+def philomena_tag_category_name(tag: str) -> str:
+    colon = tag.find(":")
+    if colon <= 0:
+        return "general"
+    namespace = tag[:colon].strip().lower()
+    if namespace in ("artist", "colorist", "editor", "photographer"):
+        return "artist"
+    if namespace == "oc":
+        return "character"
+    if namespace in ("series", "comic", "fanfic", "video", "art pack"):
+        return "copyright"
+    return "general"
+
+
+def philomena_post_tags_by_category(tags) -> dict:
+    grouped = {}
+    for tag in tags:
+        grouped.setdefault(philomena_tag_category_name(tag), []).append(tag)
+    return grouped
 
 
 def philomena_user_from_json(data: dict) -> dict:
@@ -692,6 +722,17 @@ def main() -> int:
           and "pushReplacement" in identity_page
           and "philomenaWebSessionCapturePage" in identity_page
           and "isPhilomenaHost(active.host)" in identity_page)
+    post_philomena = (root / "lib/post/data/philomena.dart").read_text()
+    tag_json = (root / "lib/tag/data/json.dart").read_text()
+    shared_src = (root / "lib/shared/data/philomena.dart").read_text()
+    check("source: post tags grouped by namespace category",
+          "philomenaTagCategoryName" in shared_src
+          and "tagsByCategory" in post_philomena
+          and "philomenaTagCategoryName(tag)" in post_philomena)
+    check("source: tag categories use Philomena's own strings",
+          "philomenaCategoryIds" in shared_src
+          and "'origin': 1" in shared_src
+          and "philomenaCategoryId" in tag_json)
     check("source: Dio uses dart:io adapter on Philomena hosts",
           "IOHttpClientAdapter()" in dio_src
           and "isPhilomenaHost(identity.host)" in dio_src
@@ -882,6 +923,51 @@ def main() -> int:
               tag["name"] == "twilight sparkle"
               and tag["count"] > 0 and tag["category"] == 4,
               str(tag))
+
+    # --- live: tag categories (Philomena strings -> e621 ids) ---
+    # The API's category strings are Philomena's own (origin, oc,
+    # character, ...), not e621 names: artist: tags are "origin".
+    for name, expected_category, expected_id in [
+        ("artist:hyflin", "origin", 1),
+        ("oc:trix", "oc", 4),
+        ("twilight sparkle", "character", 4),
+        ("ahegao", None, 0),
+    ]:
+        data = get_json("/api/v1/json/search/tags", {"q": name, "page": 1})
+        found = next(
+            (t for t in data.get("tags") or [] if t.get("name") == name),
+            None,
+        )
+        check(f"tag category: {name} -> {expected_id}",
+              found is not None
+              and found.get("category") == expected_category
+              and philomena_tag_from_json(found)["category"] == expected_id,
+              str(found.get("category") if found else None))
+
+    # --- live: post tags are grouped by namespace ---
+    # Image 3938207 (from the screenshot report): artist:hyflin is
+    # the artist, oc:trix / oc:hyd are characters, the rest general.
+    # Tapping the artist tag searches artist:hyflin, which returns
+    # that artist's works.
+    data = get_json("/api/v1/json/images/3938207", {})
+    grouped = philomena_post_tags_by_category(data["image"]["tags"])
+    check("post tags: artist:hyflin grouped as artist",
+          grouped.get("artist") == ["artist:hyflin"], str(grouped.get("artist")))
+    check("post tags: oc: tags grouped as character",
+          grouped.get("character") == ["oc:trix", "oc:hyd"],
+          str(grouped.get("character")))
+    check("post tags: un-namespaced tags stay general",
+          "ahegao" in grouped.get("general", [])
+          and "artist:hyflin" not in grouped.get("general", [])
+          and "oc:trix" not in grouped.get("general", [])
+          and len(grouped.get("general", [])) > 50,
+          f"general={len(grouped.get('general', []))}")
+    data = get_json("/api/v1/json/search/images",
+                    {"q": "artist:hyflin", "per_page": 1})
+    check("artist tag search returns the artist's works",
+          data.get("total", 0) > 0
+          and data["images"][0].get("uploader") == "Hyflin",
+          f"total={data.get('total')}")
 
     # --- live: user profiles (PhilomenaUser mapping) ---
     # Profiles are looked up by numeric id only; a name is resolved

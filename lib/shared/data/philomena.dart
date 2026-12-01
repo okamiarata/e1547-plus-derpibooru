@@ -404,3 +404,55 @@ String _translatePhilomenaToken(String token) {
   }
   return token;
 }
+
+/// Philomena tag categories, mapped to e621's category ids (the
+/// app's `TagCategory`: general 0, artist 1, contributor 2,
+/// copyright 3, character 4, species 5, invalid 6, meta 7, lore 8).
+///
+/// Philomena tags carry a `category` string (`origin`, `oc`,
+/// `character`, `species`, `body-type`, `content-fanmade`,
+/// `content-official`, `spoiler`, `rating`, `error` — see
+/// `Philomena.Tags.Tag.categories/0`). Namespaced tags get their
+/// category from their namespace instead (`put_namespace_category`,
+/// `@namespace_categories` in the same module): `artist:`,
+/// `colorist:`, `editor:` and `photographer:` are `origin`, `oc:`
+/// is `oc`, `series:`, `comic:`, `fanfic:`, `video:` and
+/// `art pack:` are `content-fanmade`, `spoiler:` is `spoiler`.
+/// e621 has no equivalent for most of these, so the mapping is:
+/// `origin` -> artist, `oc`/`character` -> character,
+/// `species` -> species, `content-official`/`content-fanmade` ->
+/// copyright, `error` -> invalid, everything else (`spoiler`,
+/// `body-type`, `rating`, unknown) -> general.
+const Map<String, int> philomenaCategoryIds = {
+  'origin': 1, // artist
+  'oc': 4, // character
+  'character': 4,
+  'species': 5,
+  'content-official': 3, // copyright
+  'content-fanmade': 3, // copyright
+  'error': 6, // invalid
+};
+
+/// e621 category id for a Philomena `category` string, or `general`
+/// (0) when the string is null or has no e621 equivalent.
+int philomenaCategoryId(String? category) =>
+    philomenaCategoryIds[category?.trim().toLowerCase()] ?? 0;
+
+/// e621 category name for a Philomena tag name, derived from its
+/// namespace — the same rule Philomena itself applies to namespaced
+/// tags. The image JSON only carries tag names, not their
+/// categories, and the JSON API has no bulk tag lookup (the tag
+/// search takes one query and comma-separated names match nothing),
+/// so tags without a namespace — plain character and species names
+/// included — stay `general`.
+String philomenaTagCategoryName(String tag) {
+  final int colon = tag.indexOf(':');
+  if (colon <= 0) return 'general';
+  final String namespace = tag.substring(0, colon).trim().toLowerCase();
+  return switch (namespace) {
+    'artist' || 'colorist' || 'editor' || 'photographer' => 'artist',
+    'oc' => 'character',
+    'series' || 'comic' || 'fanfic' || 'video' || 'art pack' => 'copyright',
+    _ => 'general',
+  };
+}

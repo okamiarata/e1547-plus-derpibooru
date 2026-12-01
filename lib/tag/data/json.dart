@@ -1,4 +1,5 @@
 import 'package:deep_pick/deep_pick.dart';
+import 'package:e1547/shared/shared.dart';
 import 'package:e1547/tag/tag.dart';
 
 abstract final class E621Tag {
@@ -16,19 +17,17 @@ abstract final class E621Tag {
 /// by `GET /api/v1/json/search/tags` (`{"total": ..., "tags": [...]}`).
 ///
 /// Philomena tags have no `post_count`: the image count is in `images`.
-/// Their `category` is a string (`"character"`, `"rating"`, ...) instead
-/// of an e621 category id, so it is mapped through [TagCategory.byName]
-/// and falls back to `general` for categories e621 does not know
-/// (e.g. `rating`).
+/// Their `category` is one of Philomena's own strings (`origin`,
+/// `oc`, `character`, `species`, `content-fanmade`,
+/// `content-official`, `spoiler`, `body-type`, `rating`, `error`),
+/// mapped to e621 category ids by [philomenaCategoryId].
 abstract final class PhilomenaTag {
   static Tag fromJson(dynamic json) => pick(json).letOrThrow(
     (pick) => Tag(
       id: pick('id').asIntOrThrow(),
       name: pick('name').asStringOrThrow(),
       count: pick('images').asIntOrNull() ?? 0,
-      category:
-          TagCategory.byName(pick('category').asStringOrNull() ?? '')?.id ??
-          TagCategory.general.id,
+      category: philomenaCategoryId(pick('category').asStringOrNull()),
     ),
   );
 }
