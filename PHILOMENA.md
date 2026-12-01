@@ -494,15 +494,19 @@ test the APK against a real Derpibooru identity.
 
 The repo's release workflow (`deployment.yml`) needs Play Store
 signing secrets. For a test APK, this fork adds
-`.github/workflows/philomena-apk.yml`, which builds an unsigned debug
-APK and uploads it as an artifact:
+`.github/workflows/philomena-apk.yml`, which builds a **profile** APK
+and uploads it as an artifact. Profile builds are signed with the
+debug key (no secrets needed) but AOT-compiled like a release build,
+so they run at near-release speed — the debug build felt noticeably
+slower than the original app (2026-11-30), which is why this is not
+`--debug` anymore:
 
 1. Create your own fork on GitHub and push this branch to it
    (see below).
-2. In your fork, go to **Actions → Build Philomena debug APK → Run
+2. In your fork, go to **Actions → Build Philomena profile APK → Run
    workflow**.
-3. When it finishes, download the `e1547-philomena-debug-apk`
-   artifact, unzip it and install `app-debug.apk` on your phone.
+3. When it finishes, download the `e1547-philomena-profile-apk`
+   artifact, unzip it and install `app-profile.apk` on your phone.
 
 ### Option B — local
 
@@ -510,8 +514,8 @@ APK and uploads it as an artifact:
 git clone <your-fork-url>
 cd e1547
 flutter pub get
-flutter build apk --debug
-# APK: build/app/outputs/flutter-apk/app-debug.apk
+flutter build apk --profile
+# APK: build/app/outputs/flutter-apk/app-profile.apk
 ```
 
 ## Push this to your own fork

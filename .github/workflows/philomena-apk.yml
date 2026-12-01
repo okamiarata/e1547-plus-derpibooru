@@ -1,13 +1,16 @@
-name: Build Philomena debug APK
+name: Build Philomena profile APK
 
-# Debug APK for the Philomena (Derpibooru) fork. Unlike deployment.yml,
-# this needs no Play Store signing secrets: it builds an unsigned debug
-# APK and uploads it as an artifact for sideloading.
+# Profile APK for the Philomena (Derpibooru) fork. Unlike deployment.yml,
+# this needs no Play Store signing secrets: it is signed with the debug
+# key like a debug build, but it is AOT-compiled like a release build
+# (no JIT, no asserts), so it runs at near-release speed. The old
+# debug build felt noticeably slower than the original app, which is
+# why this switched from --debug to --profile (2026-11-30).
 on:
   workflow_dispatch:
 
 jobs:
-  debug-apk:
+  profile-apk:
     runs-on: ubuntu-latest
     steps:
       - name: setup actions
@@ -33,11 +36,11 @@ jobs:
       - name: get flutter dependencies
         run: flutter pub get
 
-      - name: build debug APK
-        run: flutter build apk --debug
+      - name: build profile APK
+        run: flutter build apk --profile
 
-      - name: upload debug APK
+      - name: upload profile APK
         uses: actions/upload-artifact@v7
         with:
-          name: e1547-philomena-debug-apk
-          path: build/app/outputs/flutter-apk/app-debug.apk
+          name: e1547-philomena-profile-apk
+          path: build/app/outputs/flutter-apk/app-profile.apk
