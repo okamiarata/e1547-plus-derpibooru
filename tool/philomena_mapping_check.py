@@ -684,6 +684,14 @@ def main() -> int:
           "philomenaUserIdByName" in account_client
           and "avatar_url" in account_client
           and "traits.value.copyWith(avatar:" in account_client)
+    identity_page = (root / "lib/identity/widget/identity.dart").read_text()
+    session_src = (root / "lib/identity/widget/session.dart").read_text()
+    check("source: website session offered right after adding "
+          "a Philomena account",
+          "philomenaWebSessionCapturePage" in session_src
+          and "pushReplacement" in identity_page
+          and "philomenaWebSessionCapturePage" in identity_page
+          and "isPhilomenaHost(active.host)" in identity_page)
     check("source: Dio uses dart:io adapter on Philomena hosts",
           "IOHttpClientAdapter()" in dio_src
           and "isPhilomenaHost(identity.host)" in dio_src

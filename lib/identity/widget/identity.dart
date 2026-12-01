@@ -8,6 +8,31 @@ class IdentityPage extends StatelessWidget {
 
   final Identity? identity;
 
+  /// After the form is submitted, go back — except when a new
+  /// Philomena account with a username was just created: likes and
+  /// votes need a website session, and the option to connect one
+  /// otherwise only appears once the account is edited, so offer
+  /// the website sign-in right away instead. The capture page can
+  /// be closed without signing in; the account still works, and
+  /// the session can be connected later from Edit account. The
+  /// page replaces the Add page, so closing it lands back where
+  /// the Add page came from.
+  void _onSubmitted(BuildContext context) {
+    if (identity == null) {
+      final Identity active = context.read<IdentityClient>().identity;
+      if (isPhilomenaHost(active.host) && active.username != null) {
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(
+            builder: (context) =>
+                philomenaWebSessionCapturePage(context, active),
+          ),
+        );
+        return;
+      }
+    }
+    Navigator.of(context).maybePop();
+  }
+
   @override
   Widget build(BuildContext context) {
     String defaultHost = context
@@ -45,7 +70,7 @@ class IdentityPage extends StatelessWidget {
                   child: AccountForm(
                     identity: identity,
                     initialHost: identity == null ? defaultHost : null,
-                    onSubmitted: () => Navigator.of(context).maybePop(),
+                    onSubmitted: () => _onSubmitted(context),
                   ),
                 ),
                 if (editedIdentity != null &&

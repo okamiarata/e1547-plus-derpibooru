@@ -5,6 +5,35 @@ import 'package:e1547/identity/identity.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
 
+/// The WebView page that captures a Philomena website session
+/// (used both by [PhilomenaWebSessionSection] on the Edit account
+/// page and right after a new Philomena account is added, where the
+/// option would otherwise only appear once the account is edited).
+/// The user signs in on the website for real — the only way past
+/// the site's Anubis bot challenge and the hCaptcha on the login
+/// form — and tapping ✓ saves all of the site's cookies into the
+/// active identity's headers, next to the API key.
+CookieCapturePage philomenaWebSessionCapturePage(
+  BuildContext context,
+  Identity identity,
+) {
+  final String host = linkToDisplay(identity.host);
+  return CookieCapturePage(
+    title: Text('Sign in on $host'),
+    initialUrl: '${normalizeHostUrl(identity.host)}/sessions/new',
+    captureAllCookies: true,
+    // Native browser agent: Anubis denies the app's agent on HTML
+    // pages outright.
+    useDefaultUserAgent: true,
+    instructions: Text(
+      'Sign in with your email and password (solve the bot check if '
+      'it appears) and tick "Remember me" so the session lasts. '
+      'Then tap the check button to save the session in the app.',
+      style: Theme.of(context).textTheme.bodySmall,
+    ),
+  );
+}
+
 /// Website session for a signed-in Philomena identity (Derpibooru,
 /// Furbooru, Ponybooru), shown on its Edit account page.
 ///
@@ -89,21 +118,8 @@ class PhilomenaWebSessionSection extends StatelessWidget {
           OutlinedButton(
             onPressed: () => Navigator.of(context).push(
               MaterialPageRoute(
-                builder: (context) => CookieCapturePage(
-                  title: Text('Sign in on $host'),
-                  initialUrl: '${normalizeHostUrl(identity.host)}/sessions/new',
-                  captureAllCookies: true,
-                  // Native browser agent: Anubis denies the app's
-                  // agent on HTML pages outright.
-                  useDefaultUserAgent: true,
-                  instructions: Text(
-                    'Sign in with your email and password (solve the '
-                    'bot check if it appears) and tick "Remember me" '
-                    'so the session lasts. Then tap the check button '
-                    'to save the session in the app.',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ),
+                builder: (context) =>
+                    philomenaWebSessionCapturePage(context, identity),
               ),
             ),
             child: Text(

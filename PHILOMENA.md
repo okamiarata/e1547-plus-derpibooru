@@ -117,7 +117,13 @@ How it works, end to end:
 
 1. **Capture (once):** on the account's Edit page, "Website
    session" → "Sign in on the website" opens an in-app WebView at
-   `/sessions/new`. The user signs in there for real — email +
+   `/sessions/new`. The same sign-in is also offered right after a
+   new Philomena account is added (2026-11-30): the section used to
+   live only on the Edit page, so on first setup the option did not
+   appear at all — now adding a signed-in Philomena account opens
+   the website sign-in straight away (it can be closed without
+   signing in; the session can still be connected later from Edit
+   account). The user signs in there for real — email +
    password, the Anubis bot challenge and the hCaptcha on the login
    form (`CheckCaptchaPlug` requires a valid
    `h-captcha-response`, so a programmatic login with just a
@@ -433,8 +439,9 @@ does not exist on Derpibooru.
   Cloudflare-only default.
 - `lib/identity/widget/session.dart` (new) — "Website session"
   section on a Philomena account's Edit page (status, connect via
-  WebView, disconnect); wired in
-  `lib/identity/widget/identity.dart`, exported from
+  WebView, disconnect); the same capture page is offered right
+  after a new Philomena account is added (see "Website session").
+  Wired in `lib/identity/widget/identity.dart`, exported from
   `lib/identity/widget/widget.dart`.
 - `lib/client/data/factory.dart` — Philomena `apiKeysUrl`
   (`/registrations/edit`) and `registrationUrl`
@@ -475,7 +482,7 @@ It checks the translation cases, a live `safe` search (5 images),
 `GET /api/v1/json/images/3939758`, the `id:a || id:b` lookup form, a
 `suggestive` search (rating `q`), the anonymous `explicit` search
 (0 results, default filter), a `webm` video (variants), and tag
-autocomplete. Result at the time of writing: **162/162 checks passed**
+autocomplete. Result at the time of writing: **163/163 checks passed**
 (includes the API-key auth and `interactions` checks added with the
 login support, the website-session helpers and source checks added
 with the web-session support — including the live proof that the
