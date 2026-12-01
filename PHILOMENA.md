@@ -455,6 +455,18 @@ open on Philomena. A pool can also be loaded by its tag id
 (`PoolClient.get`, via the tag search `q=id:<id>`, verified live:
 `id:321850` -> `comic:rogue diamond`, 660 images).
 
+The page's Sort by menu works too, with one caveat: tags carry
+no dates — the tag JSON has no `created_at`/`updated_at` and the
+tag search ignores `sf=created_at` (both verified live) — so the
+**Updated** and **Created** orders come from the pools' images
+instead (`philomenaTagImageDate`): the newest image is when the
+pool was last updated, the oldest is when it started. That costs
+one small `per_page: 1` search per pool on the page (in batches
+of 10, and the page query itself is cached, so revisiting the
+page does not repeat them), so those two orders load slower than
+the default size order. **Name** sorts alphabetically with no
+extra cost, and **Default**/**Post count** keep the size order.
+
 ## Forums (2026-12-01)
 
 The drawer's Topics page on a Philomena host shows Derpibooru's
@@ -569,10 +581,15 @@ subscribing and moderation stay out of scope.
   tags (see "Pools (comics & series)").
 - `lib/pool/data/philomena.dart` (new) — `PhilomenaPool.fromTag`
   (tag -> `Pool`, see "Pools page").
+- `lib/shared/data/philomena.dart` — `philomenaTagImageDate`
+  (oldest/newest image date of a tag, for the Pools page date
+  orders).
 - `lib/pool/data/client.dart` — Philomena branches in `get` (tag
   search `q=id:<id>`), `page` (tag searches `comic:*` /
   `series:*`, merged by image count) and `byIds` (one lookup per
-  id); takes the `Identity` like `PostClient` does.
+  id); takes the `Identity` like `PostClient` does. The page's
+  `updated_at`/`created_at` orders fetch each pool's newest/oldest
+  image date (see "Pools page").
 - `lib/pool/widget/tile.dart` — `PhilomenaPoolCover` (a Philomena
   pool tile's cover is the tag's first image); `PoolTile` uses it
   when the pool carries no post ids on a Philomena host.
@@ -661,7 +678,7 @@ It checks the translation cases, a live `safe` search (5 images),
 `GET /api/v1/json/images/3939758`, the `id:a || id:b` lookup form, a
 `suggestive` search (rating `q`), the anonymous `explicit` search
 (0 results, default filter), a `webm` video (variants), and tag
-autocomplete. Result at the time of writing: **199/199 checks passed**
+autocomplete. Result at the time of writing: **203/203 checks passed**
 (includes the API-key auth and `interactions` checks added with the
 login support, the website-session helpers and source checks added
 with the web-session support — including the live proof that the
@@ -672,7 +689,8 @@ guards: the API mints a fresh anonymous `_philomena_key` on every
 search, so API responses are never used to refresh the session —
 and the Pools-page and forums checks: comic/series tag searches,
 the `id:` tag lookup, the forums/topics/posts endpoints with
-paging).
+paging, and the pool date orders (tags carry no dates, so the
+newest/oldest image dates bound each pool).
 Before releasing, run `dart format`, `flutter analyze` and
 `flutter test` (the repo's validation workflow does all three), and
 test the APK against a real Derpibooru identity.

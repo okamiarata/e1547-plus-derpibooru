@@ -83,7 +83,9 @@ class PoolClient {
   /// `series:` tags as pools (see `PhilomenaPool`). The tag search
   /// sorts by image count descending by default, which is the order
   /// the page shows; a name search matches inside the tag name
-  /// (`comic:*<name>*`).
+  /// (`comic:*<name>*`). The `updated_at` and `created_at` orders
+  /// come from the pools' images instead (see
+  /// `philomenaTagImageDate`): tags carry no dates.
   Future<Pool> _getPhilomena({
     required int id,
     CancelToken? cancelToken,
@@ -143,6 +145,46 @@ class PoolClient {
     tags.sort((a, b) => b.count.compareTo(a.count));
     if (order == 'name') {
       tags.sort((a, b) => a.name.compareTo(b.name));
+      return tags.map(PhilomenaPool.fromTag).toList();
+    }
+    if (order == 'updated_at' || order == 'created_at') {
+      // The tag search has no date order and tags carry no dates,
+      // so each pool's date comes from its images: the newest image
+      // is when the pool was last updated, the oldest is when it
+      // started. One small search per pool, in batches of 10, before
+      // the page can be ordered; the page query itself is cached, so
+      // revisiting the page does not repeat them.
+      final bool newest = order == 'updated_at';
+      final List<DateTime?> dates = [];
+      const int batchSize = 10;
+      for (int i = 0; i < tags.length; i += batchSize) {
+        final List<Tag> batch = tags.skip(i).take(batchSize).toList();
+        dates.addAll(
+          await Future.wait(
+            batch.map(
+              (tag) => philomenaTagImageDate(
+                dio,
+                identity.headers,
+                tag.name,
+                newest: newest,
+                cancelToken: cancelToken,
+              ),
+            ),
+          ),
+        );
+      }
+      final List<(Tag, DateTime?)> paired = [
+        for (int i = 0; i < tags.length; i++) (tags[i], dates[i]),
+      ];
+      paired.sort((a, b) {
+        final DateTime? dateA = a.$2;
+        final DateTime? dateB = b.$2;
+        if (dateA == null && dateB == null) return 0;
+        if (dateA == null) return 1;
+        if (dateB == null) return -1;
+        return dateB.compareTo(dateA);
+      });
+      return paired.map((e) => PhilomenaPool.fromTag(e.$1)).toList();
     }
     return tags.map(PhilomenaPool.fromTag).toList();
   }

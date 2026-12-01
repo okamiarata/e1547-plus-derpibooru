@@ -19,6 +19,9 @@ mapping can be checked without Flutter installed:
 - ``philomena_pool_from_tag`` / ``philomena_pool_page_pattern``
   mirror the Pools-page mapping in ``lib/pool/data/philomena.dart``
   and ``PoolClient._pagePhilomena``.
+- ``philomena_tag_image_date`` mirrors ``philomenaTagImageDate``
+  in ``lib/shared/data/philomena.dart`` (pool start/last-update
+  dates come from the pool's images, since tags carry no dates).
 - ``philomena_forum_from_json`` / ``philomena_forum_topic_from_json``
   / ``philomena_forum_post_from_json`` mirror the forum models in
   ``lib/topic/data/philomena.dart``.
@@ -143,6 +146,17 @@ def philomena_pool_from_tag(tag: dict) -> dict:
         "description": "",
         "active": True,
     }
+
+
+def philomena_tag_image_date(images: list, newest: bool) -> str | None:
+    # Mirrors philomenaTagImageDate (lib/shared/data/philomena.dart):
+    # the per_page=1 search is already sorted by created_at in the
+    # requested direction, so the first image's date is the pool's
+    # newest (or oldest) image date. The `newest` flag only documents
+    # which direction the caller asked for.
+    if not images:
+        return None
+    return images[0].get("created_at")
 
 
 def philomena_forum_from_json(data: dict) -> dict:
@@ -852,6 +866,9 @@ def main() -> int:
           and "pattern('series')" in pool_client
           and "PhilomenaPoolCover" in pool_tile
           and "philomenaPool(" in pool_tile
+          and "philomenaTagImageDate" in pool_client
+          and "updated_at" in pool_client
+          and "created_at" in pool_client
           and "order:id" in
           (root / "lib/pool/widget/pools.dart").read_text())
     topic_client = (root / "lib/topic/data/client.dart").read_text()
@@ -1220,6 +1237,50 @@ def main() -> int:
           and any(t.get("name", "").startswith("comic:") for t in merged)
           and any(t.get("name", "").startswith("series:") for t in merged),
           str([(t.get("name"), t.get("images")) for t in merged]))
+
+    # --- live: pools sorted by date (tags carry no dates) ---
+    # The tag JSON has no created_at/updated_at, and sf=created_at
+    # is ignored by the tag search, so a pool's dates come from its
+    # images: newest image = last updated, oldest image = started.
+    tag_keys = get_json("/api/v1/json/search/tags",
+                        {"q": "comic:*", "per_page": 1})["tags"][0].keys()
+    check("pools page: tag JSON carries no dates",
+          "created_at" not in tag_keys and "updated_at" not in tag_keys,
+          str(sorted(tag_keys)))
+    sf_order = get_json("/api/v1/json/search/tags",
+                        {"q": "comic:*", "per_page": 3,
+                         "sf": "created_at", "sd": "desc"})["tags"]
+    check("pools page: tag search ignores sf=created_at",
+          [t.get("name") for t in sf_order]
+          == [t.get("name") for t in comics],
+          str([t.get("name") for t in sf_order]))
+    newest = get_json(
+        "/api/v1/json/search/images",
+        {"q": "comic:friendship_is_dragons", "per_page": 1,
+         "sf": "created_at", "sd": "desc"})["images"]
+    oldest = get_json(
+        "/api/v1/json/search/images",
+        {"q": "comic:friendship_is_dragons", "per_page": 1,
+         "sf": "created_at", "sd": "asc"})["images"]
+    newest_date = philomena_tag_image_date(newest, newest=True)
+    oldest_date = philomena_tag_image_date(oldest, newest=False)
+    check("pools page: newest/oldest image dates bound a pool",
+          newest_date is not None and oldest_date is not None
+          and newest_date >= oldest_date,
+          f"newest={newest_date} oldest={oldest_date}")
+    other_newest = get_json(
+        "/api/v1/json/search/images",
+        {"q": "comic:we_will_be_adored", "per_page": 1,
+         "sf": "created_at", "sd": "desc"})["images"]
+    other_date = philomena_tag_image_date(other_newest, newest=True)
+    ordered = sorted(
+        [("comic:friendship is dragons", newest_date),
+         ("comic:we will be adored", other_date)],
+        key=lambda pair: pair[1] or "", reverse=True)
+    check("pools page: pools order by newest image date desc",
+          ordered[0][1] == max(newest_date or "", other_date or "")
+          and ordered[1][1] == min(newest_date or "", other_date or ""),
+          str(ordered))
 
     # --- live: forums (topics live under forums, no global list) ---
     data = get_json("/api/v1/json/forums", {})

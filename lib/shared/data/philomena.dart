@@ -117,6 +117,40 @@ Future<int?> philomenaUserIdByName(
   return (images.first as Map<String, dynamic>)['uploader_id'] as int?;
 }
 
+/// Returns the creation date of the oldest (or newest) image carrying
+/// [tag], or null when the tag has no images. Tags carry no dates of
+/// their own — the tag search ignores `sf=created_at` and the tag
+/// JSON has no `created_at` — so a pool's start date and its last
+/// update come from its images: the oldest image is when the comic
+/// started, the newest is when it was last updated.
+Future<DateTime?> philomenaTagImageDate(
+  Dio dio,
+  Map<String, String>? headers,
+  String tag, {
+  required bool newest,
+  CancelToken? cancelToken,
+}) async {
+  final Response response = await dio.get(
+    '/api/v1/json/search/images',
+    queryParameters: {
+      'page': 1,
+      'per_page': 1,
+      'q': tag.replaceAll(' ', '_'),
+      'sf': 'created_at',
+      'sd': newest ? 'desc' : 'asc',
+      ...philomenaAuthQuery(headers),
+      if (philomenaFilterId != null) 'filter_id': philomenaFilterId,
+    },
+    cancelToken: cancelToken,
+  );
+  final Object? rawImages = (response.data as Map<String, dynamic>)['images'];
+  final List images = rawImages is List ? rawImages : [];
+  if (images.isEmpty) return null;
+  final Object? createdAt =
+      (images.first as Map<String, dynamic>)['created_at'];
+  return createdAt is String ? DateTime.tryParse(createdAt) : null;
+}
+
 /// Website session (for favorites and votes on Philomena hosts).
 ///
 /// The JSON API has no fave/vote endpoints, so writes go to the
