@@ -4,6 +4,7 @@ export 'fab.dart';
 export 'list.dart';
 export 'loading.dart';
 export 'philomena.dart';
+export 'philomena_markup.dart';
 export 'prompt.dart';
 export 'query.dart';
 export 'search.dart';

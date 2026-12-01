@@ -339,6 +339,17 @@ class PhilomenaForumPostTile extends StatelessWidget {
 
   final PhilomenaForumPost post;
 
+  void _openUser(BuildContext context) {
+    final id = post.authorId;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => id != null
+            ? UserLoadingPage(id)
+            : UserLoadingPage.name(post.author),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Column(
@@ -348,7 +359,11 @@ class PhilomenaForumPostTile extends StatelessWidget {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Avatar(post.avatarUrl),
+              InkWell(
+                onTap: () => _openUser(context),
+                borderRadius: BorderRadius.circular(999),
+                child: Avatar(post.avatarUrl),
+              ),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -357,9 +372,12 @@ class PhilomenaForumPostTile extends StatelessWidget {
                     Row(
                       children: [
                         Expanded(
-                          child: Text(
-                            post.author,
-                            style: Theme.of(context).textTheme.titleSmall,
+                          child: InkWell(
+                            onTap: () => _openUser(context),
+                            child: Text(
+                              post.author,
+                              style: Theme.of(context).textTheme.titleSmall,
+                            ),
                           ),
                         ),
                         Dimmed(
@@ -371,7 +389,7 @@ class PhilomenaForumPostTile extends StatelessWidget {
                       ],
                     ),
                     const SizedBox(height: 4),
-                    Text(post.body),
+                    PhilomenaMarkup(body: post.body),
                   ],
                 ),
               ),

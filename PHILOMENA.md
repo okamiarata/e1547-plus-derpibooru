@@ -239,8 +239,8 @@ a `key` parameter.
 - **Pools page** — the drawer's Pools page lists `comic:` and
   `series:` tags as pools, biggest first, with covers (see below).
 - **Forums** — the drawer's Topics page shows Derpibooru's forums,
-  each forum's topics, and each topic's posts, read-only (see
-  below).
+  each forum's topics, and each topic's posts, read-only, rendered
+  like e621's forum posts (see below).
 - **Tag info** — tapping a tag shows its description, image count,
   linked user, associated links and aliases instead of e621's wiki
   entry (see below).
@@ -250,7 +250,7 @@ a `key` parameter.
 ## Field mapping (Derpibooru image → e1547 `Post`)
 
 Verified against the live API (`tool/philomena_mapping_check.py`,
-210/210 checks).
+221/221 checks).
 
 | e1547 `Post` | Philomena image |
 | --- | --- |
@@ -495,6 +495,37 @@ own paged queries (`usePhilomenaTopics`,
 `usePhilomenaTopicPosts`). Read-only: posting, replying,
 subscribing and moderation stay out of scope.
 
+Post bodies render like e621's DText rendering
+(`PhilomenaMarkup` in `lib/topic/widget/philomena_markup.dart`,
+since Philomena bodies are Markdown-flavoured, not DText):
+
+- **Links** — `[text](url)` and bare URLs render in the theme
+  link color (the same color DText uses). A mention
+  (`[@Name](/dis/topic/post/123#post_123)`) opens that topic,
+  `/images/<id>` opens the post in the app, `/profiles/<name>`
+  opens the user, everything else opens in the browser.
+- **Image references** — `>>123p` (and `t`/`s`) on its own line
+  previews the post as a thumbnail, like DText's `post #123`
+  thumb; inline it stays a link to the post. A markdown image
+  (`![alt](url)`) on its own line shows the image itself
+  (protocol-relative `//derpicdn.net/...` URLs get an `https:`
+  prefix); inline it stays a link.
+- **Quotes** — consecutive `> ` lines render in the bordered
+  quote block (`QuoteWrap`, the same one DText uses), with the
+  quoted mention link inside.
+- **Spoilers** — `||text||` renders hidden (transparent text on
+  an opaque block, like DText's spoiler) until tapped.
+- **Bold, italic, inline code and strikethrough** render inline.
+- **Authors** — the avatar and the name in a post open the
+  author's user page (by id when known, by name otherwise).
+
+Verified live against "Ask the mods anything" posts: the opener
+(2761095, plain paragraphs), the mention in 2761101, the quoted
+reply in 2761248, the trailing `>>68063p` embed in 2762118, the
+`||yay||` spoiler in 2762135, the mid-body `>>38134p` embed and
+quote in 2762251, the standalone giphy image in 2762340 and the
+inline derpicdn image in 2762367.
+
 ## Tag info (2026-12-01)
 
 Philomena has no wiki, so tapping a tag used to show "unable to
@@ -569,6 +600,13 @@ instead (`PhilomenaTagInfo`, `TagClient.philomenaTagInfo`):
   adapted.
 - Philomena tag categories do not map 1:1 to e621 categories; unknown
   ones show as `general`.
+- Forum rendering: a mention opens its topic from the first post
+  (no scroll to the mentioned post); the topic page shows the
+  topic slug as its title until the posts load; underline
+  (`==__x__==`) and superscript/subscript are not rendered; an
+  image reference inside a quote stays a link instead of a
+  thumbnail; nested formatting inside bold/italic/spoiler text is
+  not parsed.
 - `PostFilter`/denylist tags written in e621 syntax go through the same
   translator as searches.
 
@@ -643,6 +681,9 @@ instead (`PhilomenaTagInfo`, `TagClient.philomenaTagInfo`):
 - `lib/topic/widget/philomena.dart` (new) —
   `PhilomenaForumsPage`, `PhilomenaForumTopicsPage`,
   `PhilomenaForumTopicPage` and their tiles (see "Forums").
+- `lib/topic/widget/philomena_markup.dart` (new) —
+  `PhilomenaMarkup` (forum post bodies: links, quotes, image
+  embeds and previews, spoilers; see "Forums").
 - `lib/topic/widget/search.dart` — `TopicsPage` shows the forums
   page on a Philomena host.
 - `lib/tag/data/philomena.dart` (new) — `PhilomenaTagInfo`
@@ -728,7 +769,7 @@ It checks the translation cases, a live `safe` search (5 images),
 `GET /api/v1/json/images/3939758`, the `id:a || id:b` lookup form, a
 `suggestive` search (rating `q`), the anonymous `explicit` search
 (0 results, default filter), a `webm` video (variants), and tag
-autocomplete. Result at the time of writing: **203/203 checks passed**
+autocomplete. Result at the time of writing: **221/221 checks passed**
 (includes the API-key auth and `interactions` checks added with the
 login support, the website-session helpers and source checks added
 with the web-session support — including the live proof that the
@@ -744,8 +785,12 @@ newest/oldest image dates bound each pool), and the tag-info
 checks: `artist:vavacung` (2991 images, no description, linked
 user id 305457 whose profile links carry no URL), the tag show
 lookup by slug, prose descriptions (`safe`, `anthro`) and
-image-only descriptions displaying as empty. Result at the time
-of writing: **210/210 checks passed**
+image-only descriptions displaying as empty, and the forum
+markup checks: a synthetic body with every block and token kind,
+link targets (topic/image/profile/external), and the live "Ask
+the mods anything" posts (mention, quote, embeds, spoiler,
+standalone and inline images). Result at the time
+of writing: **221/221 checks passed**
 `flutter test` (the repo's validation workflow does all three), and
 test the APK against a real Derpibooru identity.
 

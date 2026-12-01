@@ -28,6 +28,9 @@ mapping can be checked without Flutter installed:
 - ``philomena_forum_from_json`` / ``philomena_forum_topic_from_json``
   / ``philomena_forum_post_from_json`` mirror the forum models in
   ``lib/topic/data/philomena.dart``.
+- ``philomena_markup_blocks`` / ``philomena_markup_inline`` /
+  ``philomena_link_target`` mirror the forum post rendering in
+  ``lib/topic/widget/philomena_markup.dart``.
 - ``philomena_user_from_json`` mirrors ``PhilomenaUser.fromJson``
   in ``lib/user/data/json.dart``.
 
@@ -233,6 +236,148 @@ def philomena_forum_post_from_json(data: dict) -> dict:
         "body": data.get("body") or "",
         "created_at": data["created_at"],
     }
+
+
+# ---------------------------------------------------------------------------
+# Forum post markup (mirrors lib/topic/widget/philomena_markup.dart)
+# ---------------------------------------------------------------------------
+
+MARKUP_EMBED_PATTERN = re.compile(r"^>>(\d+)([tsp])?$")
+MARKUP_IMAGE_PATTERN = re.compile(r"^!\[([^\]]*)\]\(([^)\s]+)\)$")
+MARKUP_INLINE_PATTERN = re.compile(
+    r"!\[([^\]]*)\]\(([^)\s]+)\)"
+    r"|\[([^\]]+)\]\(([^)\s]+)\)"
+    r"|>>(\d+)([tsp])?"
+    r"|\*\*([^*]+)\*\*"
+    r"|\*([^*]+)\*"
+    r"|\|\|([^|]+)\|\|"
+    r"|`([^`]+)`"
+    r"|~~~~([^~]+)~~~~"
+    r"|(https?://\S+)"
+)
+
+
+def philomena_markup_absolute_url(url: str) -> str:
+    if url.startswith("//"):
+        return "https:" + url
+    return url
+
+
+def philomena_markup_inline(text: str) -> list:
+    # Mirrors _PhilomenaMarkupState._parseInline: returns tokens as
+    # dicts {"kind": ..., "text": ..., "href": ...}.
+    tokens = []
+    cursor = 0
+    for m in MARKUP_INLINE_PATTERN.finditer(text):
+        if m.start() > cursor:
+            tokens.append({"kind": "text",
+                           "text": text[cursor:m.start()]})
+        cursor = m.end()
+        if m.group(1) is not None:
+            alt = m.group(1)
+            tokens.append({"kind": "link",
+                           "text": alt if alt else "image",
+                           "href": philomena_markup_absolute_url(m.group(2))})
+        elif m.group(3) is not None:
+            tokens.append({"kind": "link", "text": m.group(3),
+                           "href": m.group(4)})
+        elif m.group(5) is not None:
+            tokens.append({"kind": "link", "text": m.group(0),
+                           "href": "/images/" + m.group(5)})
+        elif m.group(7) is not None:
+            tokens.append({"kind": "bold", "text": m.group(7)})
+        elif m.group(8) is not None:
+            tokens.append({"kind": "italic", "text": m.group(8)})
+        elif m.group(9) is not None:
+            tokens.append({"kind": "spoiler", "text": m.group(9)})
+        elif m.group(10) is not None:
+            tokens.append({"kind": "code", "text": m.group(10)})
+        elif m.group(11) is not None:
+            tokens.append({"kind": "strike", "text": m.group(11)})
+        elif m.group(12) is not None:
+            tokens.append({"kind": "link", "text": m.group(12),
+                           "href": m.group(12)})
+    if cursor < len(text):
+        tokens.append({"kind": "text", "text": text[cursor:]})
+    return tokens
+
+
+def philomena_markup_blocks(body: str) -> list:
+    # Mirrors _PhilomenaMarkupState._parseBlocks.
+    lines = body.replace("\u00a0", " ").split("\n")
+    blocks = []
+    i = 0
+    while i < len(lines):
+        trimmed = lines[i].strip()
+        if not trimmed:
+            i += 1
+            continue
+        if trimmed == ">" or trimmed.startswith("> "):
+            quote_lines = []
+            while i < len(lines):
+                quote = lines[i].strip()
+                if quote == ">":
+                    quote_lines.append("")
+                    i += 1
+                elif quote.startswith("> "):
+                    quote_lines.append(quote[2:])
+                    i += 1
+                else:
+                    break
+            while quote_lines and quote_lines[-1] == "":
+                quote_lines.pop()
+            blocks.append({"type": "quote",
+                           "tokens": philomena_markup_inline(
+                               "\n".join(quote_lines))})
+            continue
+        embed = MARKUP_EMBED_PATTERN.match(trimmed)
+        if embed is not None:
+            blocks.append({"type": "embed", "id": int(embed.group(1))})
+            i += 1
+            continue
+        image = MARKUP_IMAGE_PATTERN.match(trimmed)
+        if image is not None:
+            blocks.append({"type": "image", "alt": image.group(1),
+                           "url": philomena_markup_absolute_url(
+                               image.group(2))})
+            i += 1
+            continue
+        paragraph_lines = []
+        while i < len(lines):
+            line = lines[i].strip()
+            if not line:
+                break
+            if line == ">" or line.startswith("> "):
+                break
+            if MARKUP_EMBED_PATTERN.match(line):
+                break
+            if MARKUP_IMAGE_PATTERN.match(line):
+                break
+            paragraph_lines.append(line)
+            i += 1
+        blocks.append({"type": "paragraph",
+                       "tokens": philomena_markup_inline(
+                           " ".join(paragraph_lines))})
+    return blocks
+
+
+def philomena_link_target(href: str, host: str = "derpibooru.org") -> tuple:
+    # Mirrors _PhilomenaMarkupState._openLink: returns
+    # ("topic", forum, slug), ("image", id), ("profile", name) or
+    # ("external", url).
+    uri = urllib.parse.urlparse(href)
+    is_local = href.startswith("/") or uri.hostname == host
+    if is_local:
+        m = re.search(r"/([^/]+)/([^/]+)/post/(\d+)", href)
+        if m is not None:
+            return ("topic", m.group(1), m.group(2))
+        m = re.search(r"/images/(\d+)", href)
+        if m is not None:
+            return ("image", int(m.group(1)))
+        m = re.search(r"/profiles/([^/?#]+)", href)
+        if m is not None:
+            return ("profile", urllib.parse.unquote(m.group(1)))
+    return ("external", philomena_markup_absolute_url(href))
 
 
 # ---------------------------------------------------------------------------
@@ -924,6 +1069,16 @@ def main() -> int:
           and "PhilomenaForumTopicPage" in topic_widget
           and "PhilomenaForumsPage" in
           (root / "lib/topic/widget/search.dart").read_text())
+    markup_widget = (root / "lib/topic/widget/philomena_markup.dart").read_text()
+    check("source: forum bodies render with Philomena markup",
+          "PhilomenaMarkup" in markup_widget
+          and "QuoteWrap" in markup_widget
+          and "PostThumbnail" in markup_widget
+          and "PhilomenaForumTopicPage" in markup_widget
+          and "UserLoadingPage" in markup_widget
+          and "colorScheme.secondary" in markup_widget
+          and "PhilomenaMarkup" in topic_widget
+          and "UserLoadingPage" in topic_widget)
     tag_client = (root / "lib/tag/data/client.dart").read_text()
     tag_widget = (root / "lib/tag/widget/philomena.dart").read_text()
     web_executor = (root / "lib/post/data/philomena_web.dart").read_text()
@@ -1450,6 +1605,128 @@ def main() -> int:
           [p.get("id") for p in data2.get("posts", [])]
           == [2761101, 2761103],
           str([p.get("id") for p in data2.get("posts", [])]))
+
+    # --- live: forum post markup (links, quotes, embeds, spoilers) ---
+    def forum_post(post_id):
+        data = get_json(
+            "/api/v1/json/forums/dis/topics/ask-the-mods-anything/posts/"
+            f"{post_id}", {})
+        return philomena_forum_post_from_json(data.get("post", data))
+
+    def tokens_of(blocks, block_type=None):
+        return [t for b in blocks
+                if block_type is None or b["type"] == block_type
+                for t in b.get("tokens", [])]
+
+    check("markup: synthetic body parses every block and token kind",
+          (lambda b: b[0]["type"] == "paragraph"
+           and any(t["kind"] == "bold" and t["text"] == "bold"
+                   for t in b[0]["tokens"])
+           and any(t["kind"] == "italic" and t["text"] == "italic"
+                   for t in b[0]["tokens"])
+           and b[1]["type"] == "quote"
+           and any(t["kind"] == "link" and t["text"] == "@User"
+                   for t in b[1]["tokens"])
+           and b[2] == {"type": "embed", "id": 123}
+           and b[3]["type"] == "image"
+           and b[3]["url"] == "https://derpicdn.net/img/x.png"
+           and any(t["kind"] == "spoiler" and t["text"] == "spoiler"
+                   for t in b[4]["tokens"])
+           and any(t["kind"] == "code" and t["text"] == "code"
+                   for t in b[4]["tokens"])
+           and any(t["kind"] == "strike" and t["text"] == "strike"
+                   for t in b[4]["tokens"])
+           and any(t["kind"] == "link"
+                   and t["href"] == "https://example.com/x"
+                   for t in b[4]["tokens"]))(
+              philomena_markup_blocks(
+                  "Hello **bold** and *italic* world\n"
+                  "\n"
+                  "> [@User](/dis/topic/post/1#post_1) \n"
+                  "> \n"
+                  "> quoted *words*\n"
+                  "\n"
+                  ">>123p\n"
+                  "\n"
+                  "![alt](//derpicdn.net/img/x.png)\n"
+                  "\n"
+                  "trailing ||spoiler|| and `code` and ~~~~strike~~~~ "
+                  "and https://example.com/x")))
+    check("markup: link targets resolve to topic/image/profile/external",
+          philomena_link_target(
+              "/dis/ask-the-mods-anything/post/2761099#post_2761099")
+          == ("topic", "dis", "ask-the-mods-anything")
+          and philomena_link_target(
+              "https://derpibooru.org/dis/ask-the-mods-anything/post/1")
+          == ("topic", "dis", "ask-the-mods-anything")
+          and philomena_link_target("/images/123") == ("image", 123)
+          and philomena_link_target("/profiles/vavacung")
+          == ("profile", "vavacung")
+          and philomena_link_target("https://example.com/x")
+          == ("external", "https://example.com/x")
+          and philomena_link_target("//derpicdn.net/img/x.png")
+          == ("external", "https://derpicdn.net/img/x.png"))
+    opener = forum_post(2761095)
+    blocks = philomena_markup_blocks(opener["body"])
+    check("markup: opener is plain paragraphs, no links or embeds",
+          all(b["type"] == "paragraph" for b in blocks)
+          and all(t["kind"] == "text" for t in tokens_of(blocks))
+          and blocks[0]["tokens"][0]["text"].startswith("Hey all,"),
+          str([b["type"] for b in blocks]))
+    mention = forum_post(2761101)
+    blocks = philomena_markup_blocks(mention["body"])
+    first_link = next(t for t in tokens_of(blocks) if t["kind"] == "link")
+    check("markup: mention is a link to the replied-to post",
+          blocks[0]["type"] == "paragraph"
+          and first_link["text"] == "@QuasarNova"
+          and first_link["href"]
+          == "/dis/ask-the-mods-anything/post/2761099#post_2761099"
+          and philomena_link_target(first_link["href"])
+          == ("topic", "dis", "ask-the-mods-anything"),
+          str(first_link))
+    quoted = forum_post(2761248)
+    blocks = philomena_markup_blocks(quoted["body"])
+    check("markup: quoted reply is a quote block with the mention link",
+          any(b["type"] == "quote" for b in blocks)
+          and any(t["kind"] == "link"
+                  and t["text"] == "@Princess♥Cadance"
+                  for t in tokens_of(blocks, "quote")),
+          str([b["type"] for b in blocks]))
+    embed_end = forum_post(2762118)
+    blocks = philomena_markup_blocks(embed_end["body"])
+    check("markup: trailing image reference is an embed block",
+          blocks[-1] == {"type": "embed", "id": 68063},
+          str(blocks[-1]))
+    embed_mid = forum_post(2762251)
+    blocks = philomena_markup_blocks(embed_mid["body"])
+    check("markup: mid-body image reference is an embed, quote kept",
+          any(b == {"type": "embed", "id": 38134} for b in blocks)
+          and any(b["type"] == "quote"
+                  and any(t["text"].strip() == "Are you still into it?"
+                          for t in b["tokens"])
+                  for b in blocks),
+          str([b["type"] for b in blocks]))
+    spoiler_post = forum_post(2762135)
+    blocks = philomena_markup_blocks(spoiler_post["body"])
+    check("markup: spoiler hides until tapped",
+          any(t["kind"] == "spoiler" and t["text"] == "yay"
+              for t in tokens_of(blocks)),
+          str(tokens_of(blocks)))
+    gif_post = forum_post(2762340)
+    blocks = philomena_markup_blocks(gif_post["body"])
+    check("markup: markdown image on its own line is an image block",
+          blocks[-1]["type"] == "image"
+          and blocks[-1]["url"]
+          == "http://media3.giphy.com/media/okSWjaytQ7Nm0/giphy.gif"
+          and any(b["type"] == "quote" for b in blocks),
+          str(blocks[-1]))
+    inline_image = forum_post(2762367)
+    blocks = philomena_markup_blocks(inline_image["body"])
+    check("markup: inline markdown image is a link, // becomes https:",
+          any(t["kind"] == "link" and t["href"]
+              == "https://derpicdn.net/img/view/2016/11/14/1295604.png"
+              for t in tokens_of(blocks)),
+          str(tokens_of(blocks)))
 
     # --- live: user profiles (PhilomenaUser mapping) ---
     # Profiles are looked up by numeric id only; a name is resolved
