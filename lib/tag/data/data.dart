@@ -7,6 +7,7 @@ export 'map.dart';
 export 'meta.dart';
 export 'node.dart';
 export 'parser.dart';
+export 'philomena.dart';
 export 'preview.dart';
 export 'regex.dart';
 export 'tag.dart';

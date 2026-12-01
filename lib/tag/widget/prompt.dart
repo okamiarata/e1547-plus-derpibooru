@@ -184,7 +184,7 @@ class SearchTagDisplay extends StatefulWidget {
 }
 
 class _SearchTagDisplayState extends State<SearchTagDisplay> {
-  late Future<Wiki?> wiki = retrieveWiki();
+  Future<Wiki?>? wiki;
 
   Future<Wiki?> retrieveWiki() async {
     final client = context.read<Client>();
@@ -197,9 +197,13 @@ class _SearchTagDisplayState extends State<SearchTagDisplay> {
   @override
   void initState() {
     super.initState();
-    // TODO: history connector?
     final client = context.read<Client>();
-    wiki.then((value) {
+    // Philomena has no wiki: the prompt shows the tag's own info
+    // instead (see PhilomenaTagInfoDisplay), so no wiki is fetched.
+    if (isPhilomenaHost(client.host)) return;
+    // TODO: history connector?
+    wiki = retrieveWiki();
+    wiki!.then((value) {
       if (value != null) {
         client.histories.add(WikiHistoryRequest.item(wiki: value));
       } else {
@@ -214,6 +218,9 @@ class _SearchTagDisplayState extends State<SearchTagDisplay> {
 
   @override
   Widget build(BuildContext context) {
+    if (isPhilomenaHost(context.read<Client>().host)) {
+      return PhilomenaTagInfoDisplay(tag: widget.tag);
+    }
     return FutureBuilder<Wiki?>(
       future: wiki,
       builder: (context, snapshot) => CrossFade.builder(

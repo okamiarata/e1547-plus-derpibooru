@@ -241,13 +241,16 @@ a `key` parameter.
 - **Forums** — the drawer's Topics page shows Derpibooru's forums,
   each forum's topics, and each topic's posts, read-only (see
   below).
+- **Tag info** — tapping a tag shows its description, image count,
+  linked user, associated links and aliases instead of e621's wiki
+  entry (see below).
 - The startup availability check (uses a Philomena search instead of
   e621's `HEAD /posts.json`)
 
 ## Field mapping (Derpibooru image → e1547 `Post`)
 
 Verified against the live API (`tool/philomena_mapping_check.py`,
-149/149 checks).
+210/210 checks).
 
 | e1547 `Post` | Philomena image |
 | --- | --- |
@@ -492,6 +495,40 @@ own paged queries (`usePhilomenaTopics`,
 `usePhilomenaTopicPosts`). Read-only: posting, replying,
 subscribing and moderation stay out of scope.
 
+## Tag info (2026-12-01)
+
+Philomena has no wiki, so tapping a tag used to show "unable to
+retrieve wiki entry". The tag prompt now shows the tag's own info
+instead (`PhilomenaTagInfo`, `TagClient.philomenaTagInfo`):
+
+- **Description** — the tag's `description` (verified live:
+  `safe` has a real prose description; `artist:vavacung` has
+  none). Descriptions that consist only of image references
+  (`>>1234s` embeds) display as empty, since the app has nowhere
+  to render them.
+- **Image count and namespace** ("2991 images • artist").
+- **Associated user** — for creator tags (`artist`, `colorist`,
+  `editor`, `photographer`, `commissioner`), the Derpibooru user
+  with the same name, resolved through their uploads (verified
+  live: `artist:vavacung` links to user `vavacung`, id 305457);
+  tapping the name opens their user page. A user with no uploads
+  cannot be linked.
+- **Associated links** — the artist's profile links (DeviantArt,
+  InkBunny...) that the website shows under "Associated links".
+  These are deliberately absent from the JSON API (the
+  `ArtistLinkView` renders no `uri` — verified live: the profile's
+  links carry only `user_id`, `tag_id`, `state` and `created_at`),
+  so they are read from the tag page HTML through the hidden
+  WebView (`PhilomenaWebExecutor.readTagPage`, which fetches
+  `/tags/<slug>` and extracts the links after the "Associated
+  links:" label and the users after "Associated users:"). That
+  section loads separately and fails silently — a missing WebView
+  or a failed page load simply hides it.
+- **Aliases, aliased-to and implications** — resolved from slugs
+  to names through the tag show endpoint (`GET
+  /api/v1/json/tags/<slug>`, which looks a tag up by its slug);
+  shown as tappable tag chips (implications capped at 8).
+
 ## Explicitly out of scope
 
 - **Editing, commenting, uploading, wikis, and posting or replying
@@ -608,6 +645,19 @@ subscribing and moderation stay out of scope.
   `PhilomenaForumTopicPage` and their tiles (see "Forums").
 - `lib/topic/widget/search.dart` — `TopicsPage` shows the forums
   page on a Philomena host.
+- `lib/tag/data/philomena.dart` (new) — `PhilomenaTagInfo`
+  (description, aliases, implications, linked user).
+- `lib/tag/data/client.dart` — `philomenaTagInfo` (tag search +
+  slug resolution + user resolution for creator tags).
+- `lib/tag/widget/philomena.dart` (new) —
+  `PhilomenaTagInfoDisplay` (description, count, linked user,
+  associated links from the tag page, alias/implication chips).
+- `lib/tag/widget/prompt.dart` — the tag prompt shows the
+  Philomena info on Philomena hosts instead of fetching the e621
+  wiki.
+- `lib/post/data/philomena_web.dart` —
+  `PhilomenaWebExecutor.readTagPage` (associated links and users
+  from the tag page HTML, via the hidden WebView).
 - `lib/client/data/client.dart` — `PoolClient` and `TopicClient`
   are built with the `Identity`.
 - `lib/client/data/dio.dart` — strips the Philomena key header so
@@ -690,8 +740,12 @@ search, so API responses are never used to refresh the session —
 and the Pools-page and forums checks: comic/series tag searches,
 the `id:` tag lookup, the forums/topics/posts endpoints with
 paging, and the pool date orders (tags carry no dates, so the
-newest/oldest image dates bound each pool).
-Before releasing, run `dart format`, `flutter analyze` and
+newest/oldest image dates bound each pool), and the tag-info
+checks: `artist:vavacung` (2991 images, no description, linked
+user id 305457 whose profile links carry no URL), the tag show
+lookup by slug, prose descriptions (`safe`, `anthro`) and
+image-only descriptions displaying as empty. Result at the time
+of writing: **210/210 checks passed**
 `flutter test` (the repo's validation workflow does all three), and
 test the APK against a real Derpibooru identity.
 

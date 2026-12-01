@@ -22,6 +22,9 @@ mapping can be checked without Flutter installed:
 - ``philomena_tag_image_date`` mirrors ``philomenaTagImageDate``
   in ``lib/shared/data/philomena.dart`` (pool start/last-update
   dates come from the pool's images, since tags carry no dates).
+- ``philomena_tag_info_from_json`` /
+  ``philomena_tag_display_description`` mirror
+  ``PhilomenaTagInfo`` in ``lib/tag/data/philomena.dart``.
 - ``philomena_forum_from_json`` / ``philomena_forum_topic_from_json``
   / ``philomena_forum_post_from_json`` mirror the forum models in
   ``lib/topic/data/philomena.dart``.
@@ -157,6 +160,40 @@ def philomena_tag_image_date(images: list, newest: bool) -> str | None:
     if not images:
         return None
     return images[0].get("created_at")
+
+
+def philomena_tag_info_from_json(tag: dict, aliases=(), implied_tags=(),
+                                implied_by_tags=(), aliased_tag=None,
+                                associated_user_id=None,
+                                associated_user_name=None) -> dict:
+    # Mirrors PhilomenaTagInfo.fromJson (lib/tag/data/philomena.dart).
+    # Aliases and implied tags arrive as slugs; the caller passes the
+    # resolved names in.
+    return {
+        "id": tag["id"],
+        "name": tag["name"],
+        "slug": tag["slug"],
+        "description": tag.get("description") or "",
+        "short_description": tag.get("short_description") or "",
+        "images": tag.get("images") or 0,
+        "category": tag.get("category"),
+        "namespace": tag.get("namespace"),
+        "name_in_namespace": tag.get("name_in_namespace"),
+        "aliased_tag": aliased_tag,
+        "aliases": list(aliases),
+        "implied_tags": list(implied_tags),
+        "implied_by_tags": list(implied_by_tags),
+        "associated_user_id": associated_user_id,
+        "associated_user_name": associated_user_name,
+    }
+
+
+def philomena_tag_display_description(description: str) -> str:
+    # Mirrors PhilomenaTagInfo.displayDescription: image references
+    # (>>1234s embeds) are dropped, since the app cannot render them.
+    import re as _re
+    return _re.sub(r"\s+", " ",
+                   _re.sub(r">>\d+s?", "", description)).strip()
 
 
 def philomena_forum_from_json(data: dict) -> dict:
@@ -887,6 +924,21 @@ def main() -> int:
           and "PhilomenaForumTopicPage" in topic_widget
           and "PhilomenaForumsPage" in
           (root / "lib/topic/widget/search.dart").read_text())
+    tag_client = (root / "lib/tag/data/client.dart").read_text()
+    tag_widget = (root / "lib/tag/widget/philomena.dart").read_text()
+    web_executor = (root / "lib/post/data/philomena_web.dart").read_text()
+    check("source: tag prompt shows Philomena tag info, not the wiki",
+          "philomenaTagInfo" in tag_client
+          and "PhilomenaTagInfo" in tag_client
+          and "/api/v1/json/search/tags" in tag_client
+          and "philomenaUserIdByName" in tag_client
+          and "PhilomenaTagInfoDisplay" in tag_widget
+          and "PhilomenaTagInfoDisplay" in
+          (root / "lib/tag/widget/prompt.dart").read_text()
+          and "readTagPage" in web_executor
+          and "Associated links:" in web_executor
+          and "Associated users:" in web_executor
+          and "DOMParser" in web_executor)
     check("source: multi-word tag names search with underscores",
           "replaceAll(' ', '_')" in
           (root / "lib/tag/widget/card.dart").read_text()
@@ -1281,6 +1333,65 @@ def main() -> int:
           ordered[0][1] == max(newest_date or "", other_date or "")
           and ordered[1][1] == min(newest_date or "", other_date or ""),
           str(ordered))
+
+    # --- live: tag info (replaces the e621 wiki entry) ---
+    data = get_json("/api/v1/json/search/tags",
+                    {"q": "artist:vavacung", "per_page": 1})
+    vavacung = philomena_tag_info_from_json(data["tags"][0])
+    check("tag info: artist tag has name, count and category",
+          vavacung["name"] == "artist:vavacung"
+          and vavacung["images"] == 2991
+          and vavacung["category"] == "origin"
+          and vavacung["namespace"] == "artist"
+          and vavacung["name_in_namespace"] == "vavacung"
+          and vavacung["description"] == ""
+          and vavacung["aliases"] == [],
+          str(vavacung))
+    data = get_json("/api/v1/json/search/images",
+                    {"q": "uploader:vavacung", "per_page": 1})
+    vavacung_id = data["images"][0]["uploader_id"]
+    data = get_json(f"/api/v1/json/profiles/{vavacung_id}", {})
+    check("tag info: artist resolves to a Derpibooru user",
+          data["user"]["name"] == "vavacung"
+          and len(data["user"].get("links") or []) == 2
+          and all(link.get("tag_id") == 77900
+                  for link in data["user"]["links"]),
+          str(data["user"].get("links")))
+    check("tag info: profile links carry no URL (JSON API omits uri)",
+          all("uri" not in link and "url" not in link
+              for link in data["user"]["links"]),
+          str(data["user"].get("links")))
+    data = get_json("/api/v1/json/tags/artist-colon-vavacung", {})
+    check("tag info: show endpoint looks a tag up by slug",
+          data["tag"]["name"] == "artist:vavacung"
+          and data["tag"]["id"] == 77900,
+          str(data["tag"]["name"]))
+    data = get_json("/api/v1/json/search/tags",
+                    {"q": "safe", "per_page": 1})
+    safe = philomena_tag_info_from_json(data["tags"][0])
+    check("tag info: prose descriptions survive the mapping",
+          safe["description"].startswith(
+              "Pieces of official MLP content")
+          and safe["short_description"]
+          == "Safe for work and children."
+          and philomena_tag_display_description(
+              safe["description"]).startswith(
+              "Pieces of official MLP content")
+          and "\n" not in philomena_tag_display_description(
+              safe["description"]),
+          repr(safe["description"][:60]))
+    data = get_json("/api/v1/json/search/tags",
+                    {"q": "twilight sparkle", "per_page": 1})
+    twilight = philomena_tag_info_from_json(
+        data["tags"][0],
+        aliases=["ts"],
+        implied_tags=["g4"])
+    check("tag info: image-only descriptions display as empty",
+          philomena_tag_display_description(
+              ">>9021s>>2503559s>>3028389s") == ""
+          and twilight["images"] > 300000
+          and "g4" in twilight["implied_tags"],
+          str(twilight["images"]))
 
     # --- live: forums (topics live under forums, no global list) ---
     data = get_json("/api/v1/json/forums", {})

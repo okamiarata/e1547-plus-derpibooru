@@ -127,6 +127,102 @@ class PhilomenaWebExecutor {
     }
   }
 
+  /// Reads a Philomena tag page (`/tags/<slug>`) from inside the
+  /// hidden WebView and extracts the tag's associated links and
+  /// users.
+  ///
+  /// The JSON API deliberately omits artist-link URLs (the
+  /// `ArtistLinkView` renders no `uri`), so the links the website
+  /// shows under "Associated links" exist only in the tag page
+  /// HTML — and Dio cannot fetch HTML pages (Anubis). The hidden
+  /// WebView is a real browser, so its `fetch` gets the page and
+  /// the extraction runs in the page itself; only the small result
+  /// crosses the JS channel.
+  ///
+  /// The page renders the sections as plain text labels followed by
+  /// plain anchors ("Associated links:" then the external links,
+  /// "Associated users:" then `/profiles/...` links), so the
+  /// extractor walks the page in document order from each label and
+  /// collects the anchors until the next label — or the first anchor
+  /// that does not match the section — appears.
+  static Future<
+    ({
+      List<({String text, String href})> links,
+      List<({String text, String href})> users,
+    })
+  >
+  readTagPage({required String slug}) async {
+    final String script =
+        '''
+      (async () => {
+        const post = (value) => $channelName.postMessage(value);
+        const sectionAnchors = (doc, label, stopLabels, filter) => {
+          const out = [];
+          const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+          let node, found = false;
+          while ((node = walker.nextNode())) {
+            if (!found) {
+              if (node.nodeType === 3 && node.textContent.trim() === label) found = true;
+              continue;
+            }
+            if (node.nodeType === 3) {
+              const t = node.textContent.trim();
+              if (stopLabels.some((s) => t.startsWith(s))) break;
+              continue;
+            }
+            if (node.tagName === 'A') {
+              const raw = node.getAttribute('href') || '';
+              if (!filter(raw)) break;
+              const href = raw.startsWith('/') ? location.origin + raw : raw;
+              out.push({text: (node.textContent || '').trim(), href});
+            }
+          }
+          return out;
+        };
+        try {
+          const res = await fetch('/tags/$slug');
+          if (!res.ok) { post('error:status:' + res.status); return; }
+          const html = await res.text();
+          const doc = new DOMParser().parseFromString(html, 'text/html');
+          const links = sectionAnchors(doc, 'Associated links:', ['Associated users:'], (href) => /^https?:\\/\\//.test(href) && !href.includes(location.host));
+          const users = sectionAnchors(doc, 'Associated users:', [], (href) => href.includes('/profiles/'));
+          post(JSON.stringify({links, users}));
+        } catch (e) {
+          post('error:' + e);
+        }
+      })();
+    ''';
+    String result;
+    try {
+      result = await run(script);
+    } on TimeoutException {
+      throw UnsupportedError(
+        'Derpibooru took too long to answer. '
+        'Check the connection and try again.',
+      );
+    }
+    _logger.debug('Website tag page answered', {'result': result});
+    if (result.startsWith('error:')) {
+      throw UnsupportedError(
+        'Derpibooru website tag page failed '
+        '(${result.substring('error:'.length)}).',
+      );
+    }
+    final Map<String, dynamic> data =
+        jsonDecode(result) as Map<String, dynamic>;
+    List<({String text, String href})> parse(String key) =>
+        ((data[key] as List? ?? []).whereType<Map>())
+            .map(
+              (e) => (
+                text: e['text'] as String? ?? '',
+                href: e['href'] as String? ?? '',
+              ),
+            )
+            .where((e) => e.href.isNotEmpty)
+            .toList();
+    return (links: parse('links'), users: parse('users'));
+  }
+
   /// Performs one Philomena website write (`fave` or `vote` on the
   /// HTML endpoint) from inside the hidden WebView, exactly the way
   /// the site's own JavaScript does it (`assets/js/utils/requests.ts`):

@@ -1,3 +1,4 @@
+import 'package:collection/collection.dart';
 import 'package:dio/dio.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/tag/tag.dart';
@@ -96,7 +97,7 @@ class TagClient {
       final List<dynamic> tags =
           (response.data as Map<String, dynamic>)['tags'] as List? ?? [];
       return tags.map<Tag>(PhilomenaTag.fromJson).take(3).toList();
-    } catch (_) {
+    } on Object catch (_) {
       return [];
     }
   }
@@ -120,4 +121,109 @@ class TagClient {
             .map((e) => e['consequent_name'] as String?)
             .firstOrNull;
       });
+
+  /// Philomena tag info: the tag's description, aliases and
+  /// implications, and — for creator tags — the linked Derpibooru
+  /// user. Returns null when no tag matches [name] exactly.
+  ///
+  /// Aliases and implied tags arrive as slugs and are resolved to
+  /// names through the tag show endpoint (which looks a tag up by
+  /// its slug); a slug that no longer resolves is skipped. The
+  /// associated user is resolved by name through their uploads, so
+  /// a user with no uploads cannot be linked.
+  Future<PhilomenaTagInfo?> philomenaTagInfo({
+    required String name,
+    CancelToken? cancelToken,
+  }) async {
+    if (!isPhilomenaHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Tag info is only supported on Philomena hosts.');
+    }
+    final Response response = await dio.get(
+      '/api/v1/json/search/tags',
+      queryParameters: {'q': name, 'per_page': 5}.toQuery(),
+      cancelToken: cancelToken,
+    );
+    final Object? rawTags = (response.data as Map<String, dynamic>)['tags'];
+    final List<dynamic> tags = rawTags is List ? rawTags : [];
+    final dynamic match = tags.firstWhereOrNull(
+      (e) =>
+          (e as Map<String, dynamic>)['name']?.toString().toLowerCase() ==
+          name.toLowerCase(),
+    );
+    if (match == null) return null;
+    final Map<String, dynamic> tag = match as Map<String, dynamic>;
+
+    Future<String?> resolveSlug(String slug) async {
+      try {
+        final Response res = await dio.get(
+          '/api/v1/json/tags/$slug',
+          cancelToken: cancelToken,
+        );
+        final Object? raw = (res.data as Map<String, dynamic>)['tag'];
+        if (raw is Map<String, dynamic>) return raw['name'] as String?;
+        return null;
+      } on Object catch (_) {
+        return null;
+      }
+    }
+
+    List<String> slugs(dynamic value) =>
+        (value as List? ?? []).whereType<String>().toList();
+
+    final String? aliasedSlug = tag['aliased_tag'] as String?;
+    final List<String> aliasSlugs = slugs(tag['aliases']);
+    final List<String> impliedSlugs = slugs(tag['implied_tags']);
+    final List<String> impliedBySlugs = slugs(tag['implied_by_tags']);
+    final List<String?> resolved = await Future.wait([
+      if (aliasedSlug != null) resolveSlug(aliasedSlug),
+      ...aliasSlugs.map(resolveSlug),
+      ...impliedSlugs.map(resolveSlug),
+      ...impliedBySlugs.map(resolveSlug),
+    ]);
+    int cursor = 0;
+    final String? aliasedTag = aliasedSlug == null ? null : resolved[cursor++];
+    List<String> take(int count) {
+      final List<String> names = resolved
+          .sublist(cursor, cursor + count)
+          .whereType<String>()
+          .toList();
+      cursor += count;
+      return names;
+    }
+
+    int? associatedUserId;
+    String? associatedUserName;
+    const Set<String> creatorNamespaces = {
+      'artist',
+      'colorist',
+      'editor',
+      'photographer',
+      'commissioner',
+    };
+    final String? namespace = tag['namespace'] as String?;
+    final String? nameInNamespace = tag['name_in_namespace'] as String?;
+    if (namespace != null &&
+        creatorNamespaces.contains(namespace) &&
+        nameInNamespace != null &&
+        nameInNamespace.isNotEmpty) {
+      associatedUserId = await philomenaUserIdByName(
+        dio,
+        null,
+        nameInNamespace,
+      );
+      if (associatedUserId != null) {
+        associatedUserName = nameInNamespace;
+      }
+    }
+
+    return PhilomenaTagInfo.fromJson(
+      tag,
+      aliasedTag: aliasedTag,
+      aliases: take(aliasSlugs.length),
+      impliedTags: take(impliedSlugs.length),
+      impliedByTags: take(impliedBySlugs.length),
+      associatedUserId: associatedUserId,
+      associatedUserName: associatedUserName,
+    );
+  }
 }
