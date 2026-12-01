@@ -20,11 +20,38 @@
 
 ## Philomena (Derpibooru) support — fork notes
 
-This fork adds **read-only, anonymous** browsing of Derpibooru, Furbooru
-and Ponybooru. Add an account with host `https://derpibooru.org` and no
-username or API key. See [PHILOMENA.md](PHILOMENA.md) for the field
-mapping, query translation, what is out of scope (login, voting,
-server-side favourites, comments, pools) and how to build the APK.
+This fork adds Derpibooru, Furbooru and Ponybooru support to e1547.
+See [PHILOMENA.md](PHILOMENA.md) for the field mapping, query
+translation, what is out of scope and how to build the APK.
+
+### Sign in with Derpibooru
+
+1. In the app, add an account with host `https://derpibooru.org`
+   (Furbooru: `https://furbooru.org`, Ponybooru:
+   `https://ponybooru.org`).
+2. Enter your Derpibooru **username** and your **API key**. Philomena
+   has no password login for its API: the key is a token from your
+   account settings on the website
+   (https://derpibooru.org/registrations/edit — the "Where do I find
+   my API key?" link in the app opens that page). A signed-in
+   account gets your Favorites page (`my:faves`) and the fave/vote
+   state on posts. Without a username and key the account still
+   works, but anonymous: no favorites, no voting.
+3. **To make likes and votes work**, connect the website session:
+   right after adding the account the app offers the website
+   sign-in — or later, from the account's Edit page, "Website
+   session" → "Sign in on the website". Sign in there with your
+   **email and password** (the website login takes an email, not
+   your username), solve the bot check if it appears, and tick
+   **"Remember me"** so the session lasts. Then tap the check
+   button to save it. The heart and vote buttons then work like on
+   e621; if the session ever expires, the app tells you to
+   reconnect it from the same place.
+
+The content filter is set to "Everything" (filter id 56027), so
+nothing is hidden by default; see PHILOMENA.md to change it. Still
+out of scope: posting, replying in forums (read-only), commenting,
+uploading, editing and wikis.
 
 ## Features
 
