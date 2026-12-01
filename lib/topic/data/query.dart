@@ -29,3 +29,31 @@ extension TopicQuerying on TopicClient {
             page(page: key, query: query).then(topicCache.savePage),
       );
 }
+
+extension PhilomenaForumQuerying on TopicClient {
+  Query<List<PhilomenaForum>> usePhilomenaForums() => Query(
+    cache: queryCache,
+    key: [...queryKey, 'philomena_forums'],
+    queryFn: () => philomenaForums(),
+  );
+
+  InfiniteQuery<List<PhilomenaForumTopic>, int> usePhilomenaTopics({
+    required String forum,
+  }) => InfiniteQuery<List<PhilomenaForumTopic>, int>(
+    cache: queryCache,
+    key: [...queryKey, 'philomena_topics', forum],
+    getNextArg: (state) => state.nextPage,
+    queryFn: (page) => philomenaTopics(forum: forum, page: page),
+  );
+
+  InfiniteQuery<List<PhilomenaForumPost>, int> usePhilomenaTopicPosts({
+    required String forum,
+    required String topic,
+  }) => InfiniteQuery<List<PhilomenaForumPost>, int>(
+    cache: queryCache,
+    key: [...queryKey, 'philomena_posts', forum, topic],
+    getNextArg: (state) => state.nextPage,
+    queryFn: (page) =>
+        philomenaTopicPosts(forum: forum, topic: topic, page: page),
+  );
+}

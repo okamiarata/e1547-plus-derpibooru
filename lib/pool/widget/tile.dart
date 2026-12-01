@@ -18,6 +18,11 @@ class PoolTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final TileLayoutData layout = TileLayout.of(context);
     final bool staggered = layout.stagger == GridQuilt.vertical;
+    final Client client = context.watch<Client>();
+    // Philomena pools are comic:/series: tags, so they carry no post
+    // ids; their cover is the first image of the tag instead.
+    final bool philomenaCover =
+        isPhilomenaHost(client.host) && pool.postIds.isEmpty;
     final Widget title = Text(
       tagToName(pool.name),
       maxLines: 2,
@@ -37,15 +42,26 @@ class PoolTile extends StatelessWidget {
                   AppStyle.of(context).smallRadius,
                 ),
                 child: staggered
-                    ? PoolCover(
-                        id: pool.postIds.firstOrNull,
-                        adaptive: true,
-                        emptyRatio: PostGhost
-                            .ratios[pool.id.abs() % PostGhost.ratios.length],
-                      )
+                    ? philomenaCover
+                          ? PhilomenaPoolCover(
+                              tag: pool.name,
+                              adaptive: true,
+                              emptyRatio:
+                                  PostGhost.ratios[pool.id.abs() %
+                                      PostGhost.ratios.length],
+                            )
+                          : PoolCover(
+                              id: pool.postIds.firstOrNull,
+                              adaptive: true,
+                              emptyRatio:
+                                  PostGhost.ratios[pool.id.abs() %
+                                      PostGhost.ratios.length],
+                            )
                     : AspectRatio(
                         aspectRatio: 1 / layout.tileHeightFactor,
-                        child: PoolCover(id: pool.postIds.firstOrNull),
+                        child: philomenaCover
+                            ? PhilomenaPoolCover(tag: pool.name)
+                            : PoolCover(id: pool.postIds.firstOrNull),
                       ),
               ),
               Padding(
@@ -123,6 +139,80 @@ class PoolCover extends StatelessWidget {
       query: client.posts.useGet(id: id, vendored: true),
       builder: (context, state) {
         final Post? post = state.data;
+        if (post == null) return shape(empty);
+        final FilterController<Post>? filter = context
+            .watch<FilterController<Post>?>();
+        if (filter != null && !filter.filter(post)) {
+          return shape(
+            Stack(
+              fit: StackFit.expand,
+              children: [
+                empty,
+                Center(child: Icon(Icons.block, color: dimTextColor(context))),
+              ],
+            ),
+          );
+        }
+        return shape(
+          Stack(
+            fit: StackFit.expand,
+            children: [
+              empty,
+              PostTileOverlay(
+                post: post,
+                child: PostImageWidget(
+                  post: post,
+                  size: PostImageSize.sample,
+                  fit: BoxFit.cover,
+                  showProgress: false,
+                  withLowRes: false,
+                ),
+              ),
+            ],
+          ),
+          post.file == null
+              ? emptyRatio
+              : (post.width / post.height).clamp(0.6, 1.4),
+        );
+      },
+    );
+  }
+}
+
+/// Cover for a Philomena pool tile: Philomena pools are `comic:` /
+/// `series:` tags, so the cover is the tag's first image (oldest),
+/// fetched with the same search the pool tile on a post detail uses.
+/// Renders like [PoolCover] once the image is known.
+class PhilomenaPoolCover extends StatelessWidget {
+  const PhilomenaPoolCover({
+    super.key,
+    required this.tag,
+    this.adaptive = false,
+    this.emptyRatio = 0.8,
+  });
+
+  final String tag;
+  final bool adaptive;
+  final double emptyRatio;
+
+  @override
+  Widget build(BuildContext context) {
+    final Client client = context.watch<Client>();
+    final Widget empty = ColoredBox(color: AppStyle.of(context).skeleton);
+    Widget shape(Widget child, [double? ratio]) => adaptive
+        ? AspectRatio(aspectRatio: ratio ?? emptyRatio, child: child)
+        : SizedBox.expand(child: child);
+    if (isSkeleton(context)) {
+      return shape(const Bone(width: double.infinity, height: double.infinity));
+    }
+    return QueryBuilder(
+      query: Query(
+        cache: client.posts.queryCache,
+        key: [...client.posts.queryKey, 'philomena_pool', tag],
+        queryFn: () => client.posts.philomenaPool(tag: tag),
+      ),
+      builder: (context, state) {
+        final Post? post = state.data?.first;
         if (post == null) return shape(empty);
         final FilterController<Post>? filter = context
             .watch<FilterController<Post>?>();

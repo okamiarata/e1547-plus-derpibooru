@@ -63,10 +63,10 @@ class Client with Disposable {
 
   late final CommentClient comments = CommentClient(dio: dio);
 
-  late final PoolClient pools = PoolClient(dio: dio);
+  late final PoolClient pools = PoolClient(dio: dio, identity: identity);
   // TODO: add Sets
 
-  late final TopicClient topics = TopicClient(dio: dio);
+  late final TopicClient topics = TopicClient(dio: dio, identity: identity);
   late final ReplyClient replies = ReplyClient(dio: dio);
 
   late final FlagClient flags = FlagClient(dio: dio);

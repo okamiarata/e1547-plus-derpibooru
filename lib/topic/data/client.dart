@@ -1,11 +1,18 @@
 import 'package:dio/dio.dart';
+import 'package:e1547/identity/identity.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/topic/topic.dart';
 
 class TopicClient {
-  TopicClient({required this.dio});
+  TopicClient({required this.dio, required this.identity});
 
   final Dio dio;
+  final Identity identity;
+
+  /// Query parameters authenticating a Philomena request, or empty
+  /// when anonymous.
+  Map<String, String> get _philomenaAuth =>
+      philomenaAuthQuery(identity.headers);
 
   Future<Topic> get({required int id, CancelToken? cancelToken}) => dio
       .get('/forum_topics/$id.json', cancelToken: cancelToken)
@@ -28,4 +35,67 @@ class TopicClient {
             .map<Topic>((e) => E621Topic.fromJson(e))
             .toList(),
       );
+
+  /// Philomena forums, from `GET /api/v1/json/forums`. There is no
+  /// global topic list on Philomena: topics live under a forum, so
+  /// the forums list is the entry point of the Topics page.
+  Future<List<PhilomenaForum>> philomenaForums({
+    CancelToken? cancelToken,
+  }) async {
+    final Response response = await dio.get(
+      '/api/v1/json/forums',
+      queryParameters: {..._philomenaAuth}.toQuery(),
+      cancelToken: cancelToken,
+    );
+    final List<dynamic> forums =
+        (response.data as Map<String, dynamic>)['forums'] as List? ?? [];
+    return forums.map<PhilomenaForum>(PhilomenaForum.fromJson).toList();
+  }
+
+  /// Topics of one Philomena forum, oldest stickies first, then by
+  /// last reply (the API's default order).
+  Future<List<PhilomenaForumTopic>> philomenaTopics({
+    required String forum,
+    int? page,
+    int? limit,
+    CancelToken? cancelToken,
+  }) async {
+    final Response response = await dio.get(
+      '/api/v1/json/forums/$forum/topics',
+      queryParameters: {
+        'page': page ?? 1,
+        'per_page': limit ?? 75,
+        ..._philomenaAuth,
+      }.toQuery(),
+      cancelToken: cancelToken,
+    );
+    final List<dynamic> topics =
+        (response.data as Map<String, dynamic>)['topics'] as List? ?? [];
+    return topics
+        .map<PhilomenaForumTopic>((e) => PhilomenaForumTopic.fromJson(forum, e))
+        .toList();
+  }
+
+  /// Posts of one Philomena forum topic, oldest first (the API's
+  /// default order, which is the reading order).
+  Future<List<PhilomenaForumPost>> philomenaTopicPosts({
+    required String forum,
+    required String topic,
+    int? page,
+    int? limit,
+    CancelToken? cancelToken,
+  }) async {
+    final Response response = await dio.get(
+      '/api/v1/json/forums/$forum/topics/$topic/posts',
+      queryParameters: {
+        'page': page ?? 1,
+        'per_page': limit ?? 75,
+        ..._philomenaAuth,
+      }.toQuery(),
+      cancelToken: cancelToken,
+    );
+    final List<dynamic> posts =
+        (response.data as Map<String, dynamic>)['posts'] as List? ?? [];
+    return posts.map<PhilomenaForumPost>(PhilomenaForumPost.fromJson).toList();
+  }
 }

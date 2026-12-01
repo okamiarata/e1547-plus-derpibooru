@@ -1,3 +1,4 @@
+import 'package:e1547/client/client.dart';
 import 'package:e1547/query/query.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/topic/topic.dart';
@@ -9,24 +10,32 @@ class TopicsPage extends StatelessWidget {
   final QueryMap? query;
 
   @override
-  Widget build(BuildContext context) => RouterDrawerEntry<TopicsPage>(
-    child: FilterControllerProvider(
-      create: (_) => TopicFilter(),
-      child: ChangeNotifierProvider(
-        create: (_) => TopicParamsController(TopicParams.fromQuery(query)),
-        child: const TopicsHistoryConnector(
-          child: AdaptiveScaffold(
-            appBar: DefaultAppBar(
-              title: Text('Topics'),
-              actions: [ContextDrawerButton()],
+  Widget build(BuildContext context) {
+    // Philomena nests topics under forums and has no topic search,
+    // so the page shows the forums list instead of e621's topic
+    // list (see PhilomenaForumsPage).
+    if (isPhilomenaHost(context.watch<Client>().host)) {
+      return const RouterDrawerEntry<TopicsPage>(child: PhilomenaForumsPage());
+    }
+    return RouterDrawerEntry<TopicsPage>(
+      child: FilterControllerProvider(
+        create: (_) => TopicFilter(),
+        child: ChangeNotifierProvider(
+          create: (_) => TopicParamsController(TopicParams.fromQuery(query)),
+          child: const TopicsHistoryConnector(
+            child: AdaptiveScaffold(
+              appBar: DefaultAppBar(
+                title: Text('Topics'),
+                actions: [ContextDrawerButton()],
+              ),
+              floatingActionButton: TopicSearchFab(),
+              drawer: RouterDrawer(),
+              endDrawer: TopicListDrawer(),
+              body: TopicList(),
             ),
-            floatingActionButton: TopicSearchFab(),
-            drawer: RouterDrawer(),
-            endDrawer: TopicListDrawer(),
-            body: TopicList(),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }

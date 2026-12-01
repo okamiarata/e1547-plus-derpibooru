@@ -16,6 +16,12 @@ mapping can be checked without Flutter installed:
   in ``PhilomenaPost.fromJson`` (``lib/post/data/philomena.dart``).
 - ``philomena_sort_from_query`` / ``philomena_pool_tags`` mirror
   the sort and pool helpers in ``lib/shared/data/philomena.dart``.
+- ``philomena_pool_from_tag`` / ``philomena_pool_page_pattern``
+  mirror the Pools-page mapping in ``lib/pool/data/philomena.dart``
+  and ``PoolClient._pagePhilomena``.
+- ``philomena_forum_from_json`` / ``philomena_forum_topic_from_json``
+  / ``philomena_forum_post_from_json`` mirror the forum models in
+  ``lib/topic/data/philomena.dart``.
 - ``philomena_user_from_json`` mirrors ``PhilomenaUser.fromJson``
   in ``lib/user/data/json.dart``.
 
@@ -118,6 +124,64 @@ def philomena_sort_from_query(tags: str) -> dict:
 
 def philomena_pool_tags(tags) -> list:
     return [t for t in tags if t.startswith("comic:") or t.startswith("series:")]
+
+
+def philomena_pool_page_pattern(name, namespace) -> str:
+    # Mirrors the pattern() helper in PoolClient._pagePhilomena.
+    if name is None or not name.strip():
+        return f"{namespace}:*"
+    return f"{namespace}:*{name.strip()}*"
+
+
+def philomena_pool_from_tag(tag: dict) -> dict:
+    # Mirrors PhilomenaPool.fromTag (lib/pool/data/philomena.dart).
+    return {
+        "id": tag["id"],
+        "name": tag["name"],
+        "post_count": tag.get("images") or 0,
+        "post_ids": [],
+        "description": "",
+        "active": True,
+    }
+
+
+def philomena_forum_from_json(data: dict) -> dict:
+    # Mirrors PhilomenaForum.fromJson (lib/topic/data/philomena.dart).
+    return {
+        "short_name": data["short_name"],
+        "name": data["name"],
+        "description": data.get("description") or "",
+        "topic_count": data.get("topic_count") or 0,
+        "post_count": data.get("post_count") or 0,
+    }
+
+
+def philomena_forum_topic_from_json(forum: str, data: dict) -> dict:
+    # Mirrors PhilomenaForumTopic.fromJson.
+    return {
+        "forum": forum,
+        "slug": data["slug"],
+        "title": data["title"],
+        "author": data.get("author") or "",
+        "post_count": data.get("post_count") or 0,
+        "view_count": data.get("view_count") or 0,
+        "sticky": bool(data.get("sticky")),
+        "locked": bool(data.get("locked")),
+        "last_replied_at": data.get("last_replied_to_at"),
+    }
+
+
+def philomena_forum_post_from_json(data: dict) -> dict:
+    # Mirrors PhilomenaForumPost.fromJson; the id arrives as a string.
+    raw_id = data["id"]
+    post_id = raw_id if isinstance(raw_id, int) else int(raw_id)
+    return {
+        "id": post_id,
+        "author": data.get("author") or "",
+        "avatar_url": data.get("avatar"),
+        "body": data.get("body") or "",
+        "created_at": data["created_at"],
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -778,6 +842,34 @@ def main() -> int:
           and "PhilomenaPoolRelationTile" in pools_widget
           and "philomena_pool" in pools_widget
           and "order:id" in pools_widget)
+    pool_client = (root / "lib/pool/data/client.dart").read_text()
+    pool_tile = (root / "lib/pool/widget/tile.dart").read_text()
+    check("source: Pools page lists comic:/series: tags as pools",
+          "PhilomenaPool.fromTag" in pool_client
+          and "_pagePhilomena" in pool_client
+          and "_getPhilomena" in pool_client
+          and "pattern('comic')" in pool_client
+          and "pattern('series')" in pool_client
+          and "PhilomenaPoolCover" in pool_tile
+          and "philomenaPool(" in pool_tile
+          and "order:id" in
+          (root / "lib/pool/widget/pools.dart").read_text())
+    topic_client = (root / "lib/topic/data/client.dart").read_text()
+    topic_query = (root / "lib/topic/data/query.dart").read_text()
+    topic_widget = (root / "lib/topic/widget/philomena.dart").read_text()
+    check("source: forums read from the JSON API, topics under forums",
+          "philomenaForums" in topic_client
+          and "/api/v1/json/forums" in topic_client
+          and "philomenaTopics" in topic_client
+          and "philomenaTopicPosts" in topic_client
+          and "usePhilomenaForums" in topic_query
+          and "usePhilomenaTopics" in topic_query
+          and "usePhilomenaTopicPosts" in topic_query
+          and "PhilomenaForumsPage" in topic_widget
+          and "PhilomenaForumTopicsPage" in topic_widget
+          and "PhilomenaForumTopicPage" in topic_widget
+          and "PhilomenaForumsPage" in
+          (root / "lib/topic/widget/search.dart").read_text())
     check("source: multi-word tag names search with underscores",
           "replaceAll(' ', '_')" in
           (root / "lib/tag/widget/card.dart").read_text()
@@ -1085,6 +1177,107 @@ def main() -> int:
         pool_tags = philomena_pool_tags(data["images"][0].get("tags") or [])
         check("pool tags: series: tag found on a series image",
               series_tag in pool_tags, str(pool_tags))
+
+    # --- live: Pools page lists comic:/series: tags as pools ---
+    data = get_json("/api/v1/json/search/tags",
+                    {"q": "comic:*", "per_page": 3})
+    check("pools page: comic:* sorted by image count desc",
+          [t.get("name") for t in data.get("tags", [])]
+          == ["comic:friendship is dragons",
+              "comic:adorkable twilight and friends",
+              "comic:we will be adored"]
+          and [t.get("images") for t in data.get("tags", [])]
+          == [1858, 1408, 1077],
+          str([(t.get("name"), t.get("images"))
+               for t in data.get("tags", [])]))
+    check("pools page: name search matches inside the tag name",
+          philomena_pool_page_pattern("rogue diamond", "comic")
+          == "comic:*rogue diamond*")
+    data = get_json("/api/v1/json/search/tags",
+                    {"q": "comic:*rogue diamond*", "per_page": 5})
+    check("pools page: name search finds the comic",
+          any(t.get("name") == "comic:rogue diamond"
+              and t.get("images") == 660 for t in data.get("tags", [])),
+          str([(t.get("name"), t.get("images"))
+               for t in data.get("tags", [])]))
+    data = get_json("/api/v1/json/search/tags",
+                    {"q": "id:321850", "per_page": 1})
+    pool = philomena_pool_from_tag(data["tags"][0])
+    check("pools page: tag looked up by id maps to a pool",
+          pool["id"] == 321850 and pool["name"] == "comic:rogue diamond"
+          and pool["post_count"] == 660 and pool["post_ids"] == [],
+          str(pool))
+    comics = get_json("/api/v1/json/search/tags",
+                      {"q": "comic:*", "per_page": 3})["tags"]
+    series = get_json("/api/v1/json/search/tags",
+                      {"q": "series:*", "per_page": 3})["tags"]
+    merged = sorted(comics + series,
+                    key=lambda t: t.get("images") or 0, reverse=True)
+    check("pools page: comic + series pages merge by count desc",
+          all((merged[i].get("images") or 0)
+              >= (merged[i + 1].get("images") or 0)
+              for i in range(len(merged) - 1))
+          and any(t.get("name", "").startswith("comic:") for t in merged)
+          and any(t.get("name", "").startswith("series:") for t in merged),
+          str([(t.get("name"), t.get("images")) for t in merged]))
+
+    # --- live: forums (topics live under forums, no global list) ---
+    data = get_json("/api/v1/json/forums", {})
+    forums = [philomena_forum_from_json(f) for f in data.get("forums", [])]
+    check("forums: list has 9 forums incl. General Discussion",
+          data.get("total") == 9
+          and any(f["short_name"] == "dis"
+                  and f["name"] == "General Discussion"
+                  and f["topic_count"] == 4561 for f in forums),
+          f"total={data.get('total')}")
+    data = get_json("/api/v1/json/forums/dis/topics",
+                    {"per_page": 2, "page": 1})
+    topics = [philomena_forum_topic_from_json("dis", t)
+              for t in data.get("topics", [])]
+    check("forums: topics page 1 starts with the sticky intro",
+          data.get("total") == 4561
+          and topics[0]["title"] == "Ask the mods anything"
+          and topics[0]["sticky"] is True
+          and topics[0]["post_count"] == 22835,
+          str([(t["title"], t["sticky"]) for t in topics]))
+    data2 = get_json("/api/v1/json/forums/dis/topics",
+                     {"per_page": 2, "page": 2})
+    check("forums: topics page 2 differs from page 1",
+          [t.get("title") for t in data2.get("topics", [])]
+          != [t.get("title") for t in data.get("topics", [])],
+          str([t.get("title") for t in data2.get("topics", [])]))
+    data = get_json("/api/v1/json/forums/dis/topics/ask-the-mods-anything",
+                    {})
+    topic = philomena_forum_topic_from_json("dis", data["topic"])
+    check("forums: topic show by slug has no numeric id",
+          topic["slug"] == "ask-the-mods-anything"
+          and topic["title"] == "Ask the mods anything"
+          and "id" not in data["topic"],
+          str(topic["title"]))
+    data = get_json(
+        "/api/v1/json/forums/dis/topics/ask-the-mods-anything/posts",
+        {"per_page": 2, "page": 1})
+    posts = [philomena_forum_post_from_json(p)
+             for p in data.get("posts", [])]
+    check("forums: posts page 1 starts with the topic opener",
+          data.get("total") == 22885
+          and posts[0]["id"] == 2761095
+          and posts[0]["author"] == "Princess♥Cadance"
+          and posts[0]["body"].startswith("Hey all,"),
+          str([(p["id"], p["author"]) for p in posts]))
+    check("forums: post ids parse to int (string ids handled too)",
+          posts[0]["id"] == 2761095
+          and isinstance(posts[0]["id"], int)
+          and philomena_forum_post_from_json({
+              "id": "2761095", "author": "x",
+              "created_at": "2016-12-14T00:06:17Z"})["id"] == 2761095)
+    data2 = get_json(
+        "/api/v1/json/forums/dis/topics/ask-the-mods-anything/posts",
+        {"per_page": 2, "page": 2})
+    check("forums: posts page 2 continues oldest-first",
+          [p.get("id") for p in data2.get("posts", [])]
+          == [2761101, 2761103],
+          str([p.get("id") for p in data2.get("posts", [])]))
 
     # --- live: user profiles (PhilomenaUser mapping) ---
     # Profiles are looked up by numeric id only; a name is resolved

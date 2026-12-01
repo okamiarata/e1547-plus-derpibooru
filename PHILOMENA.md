@@ -236,6 +236,11 @@ a `key` parameter.
   `comic:<name>` or `series:<name>` tag on a post is shown as a
   pool (see below); tapping it opens the comic's images oldest
   first.
+- **Pools page** — the drawer's Pools page lists `comic:` and
+  `series:` tags as pools, biggest first, with covers (see below).
+- **Forums** — the drawer's Topics page shows Derpibooru's forums,
+  each forum's topics, and each topic's posts, read-only (see
+  below).
 - The startup availability check (uses a Philomena search instead of
   e621's `HEAD /posts.json`)
 
@@ -430,14 +435,62 @@ translation"): the tile and the tag chips send
 `comic:friendship_is_dragons`, which Philomena reads the same as
 `comic:friendship is dragons`.
 
+## Pools page (2026-12-01)
+
+The drawer's Pools page also lists comics and series: `PoolClient`
+on a Philomena host searches tags instead of e621's `/pools.json`
+— one search per namespace (`comic:*` and `series:*`, or
+`comic:*<name>*` / `series:*<name>*` when the page's search box
+has text), merged by image count descending (the tag search
+already sorts that way). Each tag becomes a `Pool`
+(`PhilomenaPool.fromTag`: the tag's numeric id, its name, its
+image count; no post ids, no dates — tags carry none).
+
+A tile's cover is the tag's first image, fetched lazily per tile
+(`PhilomenaPoolCover`, one `per_page: 1` search per visible tile,
+cached), because a page of pools cannot afford a search per pool
+up front. Tapping a tile opens the tag's images oldest first
+(`PostsPage` with `<tag> order:id`); there is no pool page to
+open on Philomena. A pool can also be loaded by its tag id
+(`PoolClient.get`, via the tag search `q=id:<id>`, verified live:
+`id:321850` -> `comic:rogue diamond`, 660 images).
+
+## Forums (2026-12-01)
+
+The drawer's Topics page on a Philomena host shows Derpibooru's
+forums instead of e621's topic list (Philomena nests topics under
+forums and has no global topic list, and no topic search):
+
+- **Forums** — `GET /api/v1/json/forums` (9 forums, each with
+  topic and post counts; verified live: General Discussion has
+  4561 topics).
+- **Topics** — `GET /api/v1/json/forums/:forum/topics`, stickies
+  first, then by last reply (verified live: General Discussion
+  opens with "Ask the mods anything", 22835 posts).
+- **Posts** — `GET /api/v1/json/forums/:forum/topics/:topic/posts`,
+  oldest first, the reading order (verified live: the opener is
+  post 2761095 by Princess♥Cadance).
+
+Topics are identified by forum + slug, not by a numeric id, so
+they cannot reuse e621's `Topic`/`Reply` models (whose caches and
+replies are keyed by an int id): the reader uses its own small
+models (`PhilomenaForum`, `PhilomenaForumTopic`,
+`PhilomenaForumPost` in `lib/topic/data/philomena.dart`) and its
+own paged queries (`usePhilomenaTopics`,
+`usePhilomenaTopicPosts`). Read-only: posting, replying,
+subscribing and moderation stay out of scope.
+
 ## Explicitly out of scope
 
-- **Editing, commenting, uploading, forums, wikis.** On a
-  Philomena host these methods throw `UnsupportedError` with a clear
-  message instead of calling e621 endpoints that do not exist.
-  Artist recommendations are disabled the same way (the detail page
-  hides that section on error). Pools are the exception: the detail
-  page shows `comic:`/`series:` tags as pools (see "Pools").
+- **Editing, commenting, uploading, wikis, and posting or replying
+  in forums.** On a Philomena host these methods throw
+  `UnsupportedError` with a clear message instead of calling e621
+  endpoints that do not exist. Artist recommendations are disabled
+  the same way (the detail page hides that section on error).
+  Pools and forums are the exceptions: the detail page shows
+  `comic:`/`series:` tags as pools (see "Pools"), the Pools page
+  lists them (see "Pools page"), and the Topics page reads the
+  forums (see "Forums").
 - **Tag browsing pages** (`TagClient.page/preview/aliases`) still use
   e621 endpoints and are not adapted; only autocomplete is.
 
@@ -460,6 +513,11 @@ translation"): the tile and the tag chips send
 - Following a multi-word tag stores its name with spaces, so the
   follow's search splits it the same way a raw tag tap used to;
   only searches built from a tap or a suggestion use underscores.
+- The pool prompt (long-press on a Pools-page tile) still offers
+  e621's share link (`/pools/<id>`, which does not exist on
+  Philomena) and follow actions for `pool:<id>` (which matches
+  nothing on Philomena); only the tile itself and its tap are
+  adapted.
 - Philomena tag categories do not map 1:1 to e621 categories; unknown
   ones show as `general`.
 - `PostFilter`/denylist tags written in e621 syntax go through the same
@@ -509,6 +567,32 @@ translation"): the tile and the tag chips send
   sends `sf`/`sd` from `order:` metatags (see "Query translation"),
   and `philomenaPool` serves the Pools section for comic/series
   tags (see "Pools (comics & series)").
+- `lib/pool/data/philomena.dart` (new) — `PhilomenaPool.fromTag`
+  (tag -> `Pool`, see "Pools page").
+- `lib/pool/data/client.dart` — Philomena branches in `get` (tag
+  search `q=id:<id>`), `page` (tag searches `comic:*` /
+  `series:*`, merged by image count) and `byIds` (one lookup per
+  id); takes the `Identity` like `PostClient` does.
+- `lib/pool/widget/tile.dart` — `PhilomenaPoolCover` (a Philomena
+  pool tile's cover is the tag's first image); `PoolTile` uses it
+  when the pool carries no post ids on a Philomena host.
+- `lib/pool/widget/pools.dart` — tapping a tile on a Philomena
+  host opens the tag's images oldest first instead of a pool page.
+- `lib/topic/data/philomena.dart` (new) — `PhilomenaForum`,
+  `PhilomenaForumTopic`, `PhilomenaForumPost` (see "Forums").
+- `lib/topic/data/client.dart` — `philomenaForums`,
+  `philomenaTopics`, `philomenaTopicPosts` (see "Forums"); takes
+  the `Identity` like `PostClient` does.
+- `lib/topic/data/query.dart` — `PhilomenaForumQuerying`
+  (`usePhilomenaForums`, `usePhilomenaTopics`,
+  `usePhilomenaTopicPosts`, paged directly, no id bridge).
+- `lib/topic/widget/philomena.dart` (new) —
+  `PhilomenaForumsPage`, `PhilomenaForumTopicsPage`,
+  `PhilomenaForumTopicPage` and their tiles (see "Forums").
+- `lib/topic/widget/search.dart` — `TopicsPage` shows the forums
+  page on a Philomena host.
+- `lib/client/data/client.dart` — `PoolClient` and `TopicClient`
+  are built with the `Identity`.
 - `lib/client/data/dio.dart` — strips the Philomena key header so
   the key only travels as the `key` query parameter; on Philomena
   hosts, an interceptor folds rotated session cookies from
@@ -562,10 +646,12 @@ translation"): the tile and the tag chips send
 
 ## Verification
 
-No Flutter/Dart is available in the environment where this was written,
-so **the Dart code was not compiled** — it was reviewed line by line
-against the models, and the mapping logic was verified with a Python
-script that replicates the Dart parser and translator exactly:
+The Dart code is checked with the project's exact toolchain
+(Flutter 3.47.4 / Dart 3.13.3): `dart format` on the changed
+non-generated files and `flutter analyze` on the changed files
+must report no errors before pushing. The mapping logic is
+verified with a Python script that replicates the Dart parser and
+translator exactly:
 
 ```
 python3 tool/philomena_mapping_check.py
@@ -575,7 +661,7 @@ It checks the translation cases, a live `safe` search (5 images),
 `GET /api/v1/json/images/3939758`, the `id:a || id:b` lookup form, a
 `suggestive` search (rating `q`), the anonymous `explicit` search
 (0 results, default filter), a `webm` video (variants), and tag
-autocomplete. Result at the time of writing: **185/185 checks passed**
+autocomplete. Result at the time of writing: **199/199 checks passed**
 (includes the API-key auth and `interactions` checks added with the
 login support, the website-session helpers and source checks added
 with the web-session support — including the live proof that the
@@ -583,7 +669,10 @@ JSON API fave/vote routes are 404 — and the Anubis user-agent
 checks: the app's agent is denied on HTML pages, a generic
 browser-like agent gets the challenge — and the session-refresh
 guards: the API mints a fresh anonymous `_philomena_key` on every
-search, so API responses are never used to refresh the session).
+search, so API responses are never used to refresh the session —
+and the Pools-page and forums checks: comic/series tag searches,
+the `id:` tag lookup, the forums/topics/posts endpoints with
+paging).
 Before releasing, run `dart format`, `flutter analyze` and
 `flutter test` (the repo's validation workflow does all three), and
 test the APK against a real Derpibooru identity.
