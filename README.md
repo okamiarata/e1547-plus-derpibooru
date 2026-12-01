@@ -18,11 +18,25 @@
   </tr>
 </table>
 
-## Philomena (Derpibooru) support — fork notes
+## Derpibooru support — fork notes
 
-This fork adds Derpibooru, Furbooru and Ponybooru support to e1547.
-See [PHILOMENA.md](PHILOMENA.md) for the field mapping, query
-translation, what is out of scope and how to build the APK.
+This is a fork of [e1547](https://github.com/clynamic/e1547) by
+[clragon](https://github.com/clragon), made to support Derpibooru as
+a first-class source — so furries and bronies can enjoy their
+favorite artists in one place, next to e621. All credit for the app
+itself goes to the original e1547 project; this fork only adds the
+Derpibooru support described below. Download the APK from the
+[Releases page](https://github.com/okamiarata/e1547-plus-derpibooru/releases).
+
+Derpibooru (like Furbooru and Ponybooru) runs on Philomena, a
+different API from e621's, so the fork adapts Philomena to be read
+by the app: it translates e621 searches into Philomena queries,
+maps Philomena posts and tags onto e1547's models, reads comics and
+series as pools, reads the forums, and runs likes and votes through
+a signed-in website session — the same requests the site's own
+JavaScript makes. See [PHILOMENA.md](PHILOMENA.md) for the full
+field mapping, query translation, what is out of scope and how to
+build the APK.
 
 ### Sign in with Derpibooru
 

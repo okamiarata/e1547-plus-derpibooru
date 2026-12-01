@@ -814,6 +814,11 @@ slower than the original app (2026-11-30), which is why this is not
 3. When it finishes, download the `e1547-philomena-profile-apk`
    artifact, unzip it and install `app-profile.apk` on your phone.
 
+Tagged versions (`v*`, e.g. `v21.2.1-derpibooru.1`) publish a GitHub
+Release with the APK attached instead of an artifact
+(`.github/workflows/philomena-release.yml` — same profile build,
+triggered by pushing the tag).
+
 ### Option B — local
 
 ```sh
