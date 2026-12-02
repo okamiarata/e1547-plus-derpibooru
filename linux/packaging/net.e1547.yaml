@@ -58,7 +58,7 @@ modules:
     config-opts:
       - -Dlibmpv=true
       - -Dcplayer=false
-      - -Dman-pages=disabled
+      - -Dmanpage-build=disabled
       - -Dhtml-build=disabled
       - -Dwerror=false
     cleanup:
