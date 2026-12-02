@@ -172,7 +172,7 @@ jobs:
           cp -r build/linux/x64/release/bundle flatpak-build-src/bundle
           cp linux/packaging/net.e1547.desktop linux/packaging/e1547.png flatpak-build-src/
           flatpak-builder --user --force-clean --repo=repo flatpak-build flatpak-build-src/net.e1547.yaml
-          flatpak build-bundle repo e1547-philomena-linux.flatpak net.e1547
+          flatpak build-bundle repo e1547-philomena-linux.flatpak net.e1547.e1547
 
       - name: upload Flatpak to artifacts
         uses: actions/upload-artifact@v7

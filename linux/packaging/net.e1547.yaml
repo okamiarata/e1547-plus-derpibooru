@@ -1,4 +1,7 @@
-app-id: net.e1547
+# App ID is net.e1547.e1547: Flatpak requires at least two dots
+# in the ID, and net.e1547 has only one. The desktop file is
+# installed under the app ID; the icon keeps its short name.
+app-id: net.e1547.e1547
 runtime: org.gnome.Platform
 runtime-version: '48'
 sdk: org.gnome.Sdk
@@ -18,7 +21,7 @@ modules:
       - mkdir -p /app/e1547 /app/bin
       - cp -r bundle /app/e1547
       - ln -sf /app/e1547/e1547 /app/bin/e1547
-      - install -Dm644 net.e1547.desktop /app/share/applications/net.e1547.desktop
+      - install -Dm644 net.e1547.desktop /app/share/applications/net.e1547.e1547.desktop
       - install -Dm644 e1547.png /app/share/icons/hicolor/256x256/apps/e1547.png
     sources:
       - type: dir
