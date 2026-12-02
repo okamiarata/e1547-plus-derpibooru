@@ -93,7 +93,7 @@ class PhilomenaWebExecutor {
     final Completer<void>? waiter = _readyWaiter;
     if (waiter == null) {
       throw UnsupportedError(
-        'The Derpibooru website helper is not ready yet. '
+        'The website helper is not ready yet. '
         'Wait a moment and try the like again.',
       );
     }
@@ -109,12 +109,12 @@ class PhilomenaWebExecutor {
     final WebViewController? controller = _controller;
     if (controller == null) {
       throw UnsupportedError(
-        'The Derpibooru website helper is not running. '
+        'The website helper is not running. '
         'Restart the app and try the like again.',
       );
     }
     if (_pending != null) {
-      throw StateError('A Derpibooru website write is already running.');
+      throw StateError('A website write is already running.');
     }
     await _waitReady();
     final Completer<String> pending = Completer<String>();
@@ -197,14 +197,14 @@ class PhilomenaWebExecutor {
       result = await run(script);
     } on TimeoutException {
       throw UnsupportedError(
-        'Derpibooru took too long to answer. '
+        'The site took too long to answer. '
         'Check the connection and try again.',
       );
     }
     _logger.debug('Website tag page answered', {'result': result});
     if (result.startsWith('error:')) {
       throw UnsupportedError(
-        'Derpibooru website tag page failed '
+        'Website tag page failed '
         '(${result.substring('error:'.length)}).',
       );
     }
@@ -268,14 +268,14 @@ class PhilomenaWebExecutor {
       result = await run(script);
     } on TimeoutException {
       throw UnsupportedError(
-        'Derpibooru took too long to answer the like. '
+        'The site took too long to answer the like. '
         'Check the connection and try again.',
       );
     }
     _logger.debug('Website write answered', {'result': result});
     if (result == 'no-csrf') {
       throw UnsupportedError(
-        'Your Derpibooru website session has expired. '
+        'Your website session has expired. '
         'Connect the website session: open this account, tap Edit, '
         'then "Website session", and sign in on the website '
         '(tick "Remember me").',
@@ -283,7 +283,7 @@ class PhilomenaWebExecutor {
     }
     if (result == 'redirected') {
       throw UnsupportedError(
-        'Your Derpibooru website session has expired. '
+        'Your website session has expired. '
         'Connect the website session: open this account, tap Edit, '
         'then "Website session", and sign in on the website '
         '(tick "Remember me").',
@@ -292,10 +292,8 @@ class PhilomenaWebExecutor {
     if (result.startsWith('status:')) {
       final int status = int.parse(result.substring('status:'.length));
       if (status >= 200 && status < 300) return;
-      throw UnsupportedError(
-        'Derpibooru answered the like with status $status.',
-      );
+      throw UnsupportedError('The site answered the like with status $status.');
     }
-    throw UnsupportedError('Derpibooru website write failed ($result).');
+    throw UnsupportedError('Website write failed ($result).');
   }
 }

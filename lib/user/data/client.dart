@@ -10,7 +10,7 @@ class UserClient {
   final Identity identity;
 
   /// Whether this client talks to a Philomena host (Derpibooru,
-  /// Furbooru, Ponybooru) instead of an e621/Danbooru host.
+  /// Furbooru, Ponybooru, Tantabus) instead of an e621/Danbooru host.
   bool get _isPhilomena => isPhilomenaHost(identity.host);
 
   // Technically missing users()
@@ -42,7 +42,7 @@ class UserClient {
       final int? id = await philomenaUserIdByName(dio, identity.headers, name);
       if (id == null) {
         throw UnsupportedError(
-          'Could not load user $name on Derpibooru: the profile can '
+          'Could not load user $name on this host: the profile can '
           'only be found through an upload, and this user has none.',
         );
       }
@@ -61,8 +61,8 @@ class UserClient {
       // The JSON API has no user list or user search endpoint
       // (only `GET /profiles/:id`), so user lists cannot be loaded.
       throw UnsupportedError(
-        'User lists are not available on Derpibooru: its API has no '
-        'user search endpoint.',
+        'User lists are not available on Philomena hosts: the API has '
+        'no user search endpoint.',
       );
     }
     return dio

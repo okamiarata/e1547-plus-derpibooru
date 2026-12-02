@@ -6,7 +6,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 /// Mounts the hidden WebView Philomena website writes run in (see
 /// [PhilomenaWebExecutor]) whenever the active identity is a
-/// Philomena host (Derpibooru, Furbooru, Ponybooru). The WebView
+/// Philomena host (Derpibooru, Furbooru, Ponybooru, Tantabus). The WebView
 /// stays offstage: it never paints, it only loads the site's home
 /// page once so its cookies, session and CSRF token are live, and
 /// the fave/vote `fetch` calls run inside it as the real browser.

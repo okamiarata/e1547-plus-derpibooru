@@ -218,14 +218,14 @@ class _ApikeyFormFieldState extends State<ApikeyFormField> {
           }
 
           if (widget.philomena) {
-            // Derpibooru's API key is generated as 15 random bytes,
+            // Philomena's API key is generated as 15 random bytes,
             // Base64 URL-safe encoded (`put_api_key` in Philomena's
             // `lib/philomena/users/user.ex`): exactly 20 characters
             // of {A..z}, {0..9}, `-` and `_`. e621's 24-or-32
             // alphanumeric check below rejects it, which is why a
-            // correct Derpibooru key could not be entered at all.
+            // correct Philomena key could not be entered at all.
             if (!RegExp(r'^[A-Za-z\d_-]{20}$').hasMatch(value)) {
-              return 'Derpibooru API key is a 20-character sequence of '
+              return 'Philomena API key is a 20-character sequence of '
                   '{A..z}, {0..9}, - and _\n'
                   'e.g. $philomenaApiKeyExample';
             }

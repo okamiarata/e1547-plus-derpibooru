@@ -13,7 +13,7 @@ abstract final class E621Tag {
   );
 }
 
-/// Parses Philomena (Derpibooru, Furbooru, Ponybooru) tag JSON, as returned
+/// Parses Philomena (Derpibooru, Furbooru, Ponybooru, Tantabus) tag JSON, as returned
 /// by `GET /api/v1/json/search/tags` (`{"total": ..., "tags": [...]}`).
 ///
 /// Philomena tags have no `post_count`: the image count is in `images`.

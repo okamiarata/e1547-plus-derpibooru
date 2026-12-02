@@ -28,6 +28,7 @@ class AccountClient {
       // a 400), while a search with a wrong key silently falls back to
       // anonymous — so a plain search would pass with a bad key.
       final String? key = philomenaApiKey(identity.headers);
+      final int? filterId = philomenaFilterIdForHost(identity.host);
       if (key != null) {
         await dio.get(
           '/api/v1/json/search/images',
@@ -35,7 +36,7 @@ class AccountClient {
             'per_page': 1,
             'q': 'my:faves',
             'key': key,
-            if (philomenaFilterId != null) 'filter_id': philomenaFilterId,
+            if (filterId != null) 'filter_id': filterId,
           }.toQuery(),
         );
         return;

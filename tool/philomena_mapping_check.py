@@ -22,6 +22,10 @@ mapping can be checked without Flutter installed:
 - ``philomena_tag_image_date`` mirrors ``philomenaTagImageDate``
   in ``lib/shared/data/philomena.dart`` (pool start/last-update
   dates come from the pool's images, since tags carry no dates).
+- ``philomena_filter_id_for_host`` mirrors
+  ``philomenaFilterIdForHost`` in ``lib/shared/data/philomena.dart``
+  (the "Everything" filter id is per host: 56027 on Derpibooru,
+  2 on Tantabus).
 - ``philomena_tag_info_from_json`` /
   ``philomena_tag_display_description`` mirror
   ``PhilomenaTagInfo`` in ``lib/tag/data/philomena.dart``.
@@ -36,7 +40,8 @@ mapping can be checked without Flutter installed:
 
 Run from the repo root: ``python3 tool/philomena_mapping_check.py``.
 Exit code is 0 only if every check passes. Network access to
-derpibooru.org is required; nothing is uploaded and no login is used.
+derpibooru.org and tantabus.ai is required; nothing is uploaded
+and no login is used.
 """
 
 from __future__ import annotations
@@ -50,6 +55,7 @@ import urllib.request
 from datetime import datetime
 
 BASE = "https://derpibooru.org"
+TANTABUS_BASE = "https://tantabus.ai"
 HEADERS = {"User-Agent": "e1547-philomena-check/1.0"}
 
 CHECKS = 0
@@ -163,6 +169,24 @@ def philomena_tag_image_date(images: list, newest: bool) -> str | None:
     if not images:
         return None
     return images[0].get("created_at")
+
+
+PHILOMENA_FILTER_IDS = {"derpibooru.org": 56027, "tantabus.ai": 2}
+
+
+def philomena_filter_id_for_host(host: str) -> int | None:
+    # Mirrors philomenaFilterIdForHost (lib/shared/data/philomena.dart):
+    # a full URL or bare hostname normalises to its host, and the
+    # "Everything" filter id is looked up per host.
+    name = host.strip().lower()
+    parsed = urllib.parse.urlparse(name)
+    if parsed.netloc:
+        name = parsed.netloc
+    else:
+        name = name.split("/")[0]
+    if name.startswith("www."):
+        name = name[4:]
+    return PHILOMENA_FILTER_IDS.get(name)
 
 
 def philomena_tag_info_from_json(tag: dict, aliases=(), implied_tags=(),
@@ -534,7 +558,9 @@ def philomena_tag_category_name(tag: str) -> str:
     if colon <= 0:
         return "general"
     namespace = tag[:colon].strip().lower()
-    if namespace in ("artist", "colorist", "editor", "photographer"):
+    # Tantabus names its artists `creator:` (Derpibooru uses `artist:`).
+    if namespace in ("artist", "creator", "colorist", "editor",
+                     "photographer"):
         return "artist"
     if namespace == "oc":
         return "character"
@@ -573,12 +599,12 @@ def philomena_user_from_json(data: dict) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def get_json(path: str, params: dict) -> dict:
+def get_json(path: str, params: dict, base: str = BASE) -> dict:
     # urllib consistently truncates Derpibooru's chunked responses
     # mid-body (IncompleteRead ~9.7 KB in); curl reads them fine.
     import subprocess
 
-    url = BASE + path + "?" + urllib.parse.urlencode(params)
+    url = base + path + "?" + urllib.parse.urlencode(params)
     out = subprocess.run(
         ["curl", "-s", "-w", "\n%{http_code}", "--max-time", "30",
          "-A", HEADERS["User-Agent"], url],
@@ -591,7 +617,7 @@ def get_json(path: str, params: dict) -> dict:
     return json.loads(body)
 
 
-def http_status(method: str, path: str) -> int:
+def http_status(method: str, path: str, base: str = BASE) -> int:
     """HTTP status of a request, via curl (urllib truncates the
     chunked error bodies Derpibooru returns for these)."""
     import subprocess
@@ -599,7 +625,7 @@ def http_status(method: str, path: str) -> int:
     out = subprocess.run(
         ["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}",
          "-X", method, "--max-time", "30",
-         "-A", HEADERS["User-Agent"], BASE + path],
+         "-A", HEADERS["User-Agent"], base + path],
         capture_output=True, timeout=40, check=True,
     )
     return int(out.stdout.decode("utf-8"))
@@ -1026,6 +1052,16 @@ def main() -> int:
           "philomenaCategoryIds" in shared_src
           and "'origin': 1" in shared_src
           and "philomenaCategoryId" in tag_json)
+    check("source: Tantabus is a Philomena host with its own filter",
+          "'tantabus.ai'" in shared_src
+          and "'tantabus.ai': 2" in shared_src
+          and "philomenaFilterIdForHost" in shared_src
+          and "'creator'" in shared_src
+          and "const int? philomenaFilterId" not in shared_src)
+    tag_client_src = (root / "lib/tag/data/client.dart").read_text()
+    check("source: creator: tags resolve an associated user",
+          "'creator'" in tag_client_src
+          and "creatorNamespaces" in tag_client_src)
     post_client = (root / "lib/post/data/client.dart").read_text()
     pools_widget = (
         root / "lib/post/widget/detail/widget/pools.dart"
@@ -1266,6 +1302,104 @@ def main() -> int:
     check("synthetic explicit image: rating == e",
           philomena_post_from_json(synthetic)["rating"] == "e")
 
+    # --- live: Tantabus (tantabus.ai) is a second Philomena host
+    # (Derpibooru's AI-generated art moved there; it also imported
+    # e6ai's posts when e6ai went down). Same API shape, its own
+    # "Everything" filter (id 2, from its /filters page), and
+    # `creator:` instead of `artist:` for the uploader. Totals are
+    # only compared, never hardcoded: the site is young and growing
+    # fast. ---
+    check("tantabus: filter id lookup is per host",
+          philomena_filter_id_for_host("https://derpibooru.org") == 56027
+          and philomena_filter_id_for_host("tantabus.ai") == 2
+          and philomena_filter_id_for_host("https://www.tantabus.ai/") == 2
+          and philomena_filter_id_for_host("furbooru.org") is None)
+    data = get_json("/api/v1/json/search/images",
+                    {"q": "safe", "per_page": 1}, base=TANTABUS_BASE)
+    check("tantabus: search works anonymously",
+          data.get("total", 0) > 0 and bool(data["images"]),
+          f"total={data.get('total')}")
+    data = get_json("/api/v1/json/search/images",
+                    {"q": "", "per_page": 1}, base=TANTABUS_BASE)
+    check("tantabus: empty q returns nothing (like Derpibooru)",
+          data.get("total") == 0, f"total={data.get('total')}")
+    data = get_json("/api/v1/json/search/images",
+                    {"q": "explicit", "per_page": 1}, base=TANTABUS_BASE)
+    check("tantabus: explicit hidden by the default filter",
+          data.get("total") == 0, f"total={data.get('total')}")
+    data = get_json("/api/v1/json/search/images",
+                    {"q": "explicit", "per_page": 1, "filter_id": 2},
+                    base=TANTABUS_BASE)
+    check("tantabus: Everything filter (id 2) shows explicit",
+          data.get("total", 0) > 0, f"total={data.get('total')}")
+    data = get_json("/api/v1/json/search/images",
+                    {"q": "explicit", "per_page": 1, "filter_id": 1},
+                    base=TANTABUS_BASE)
+    check("tantabus: Default filter (id 1) hides explicit",
+          data.get("total") == 0, f"total={data.get('total')}")
+    data = get_json("/api/v1/json/search/tags",
+                    {"q": "creator:bad dragon", "per_page": 1},
+                    base=TANTABUS_BASE)
+    creator_tag = data["tags"][0] if data.get("tags") else None
+    check("tantabus: creator: tag reports category origin",
+          creator_tag is not None
+          and creator_tag.get("category") == "origin"
+          and creator_tag.get("namespace") == "creator"
+          and philomena_tag_category_name(creator_tag["name"]) == "artist",
+          str(creator_tag))
+    data = get_json("/api/v1/json/search/images",
+                    {"q": "uploader:bad dragon", "per_page": 1},
+                    base=TANTABUS_BASE)
+    check("tantabus: uploader search resolves Bad Dragon (id 296)",
+          bool(data["images"])
+          and data["images"][0].get("uploader_id") == 296,
+          str(data["images"][0].get("uploader_id"))
+          if data["images"] else "empty")
+    data = get_json("/api/v1/json/profiles/296", {}, base=TANTABUS_BASE)
+    check("tantabus: profile 296 is Bad Dragon with a CDN avatar",
+          data.get("user", {}).get("name") == "Bad Dragon"
+          and "tantabuscdn.net"
+          in (data.get("user", {}).get("avatar_url") or ""),
+          str(data.get("user", {}).get("name")))
+    data = get_json("/api/v1/json/tags/twilight+sparkle", {},
+                    base=TANTABUS_BASE)
+    check("tantabus: tag show works by slug (with + for spaces)",
+          data.get("tag", {}).get("name") == "twilight sparkle",
+          str(data.get("tag", {}).get("name")))
+    data = get_json("/api/v1/json/images/101718", {}, base=TANTABUS_BASE)
+    post = philomena_post_from_json(data.get("image", {}))
+    check_post(post, "tantabus image 101718", expect_rating="s")
+    check("tantabus: JSON API has no fave endpoint (404)",
+          http_status("GET", "/api/v1/json/images/101718/fave",
+                      base=TANTABUS_BASE) == 404)
+    data = get_json("/api/v1/json/forums", {}, base=TANTABUS_BASE)
+    check("tantabus: forums list (5 forums, General Discussion = dis)",
+          data.get("total") == 5
+          and any(f.get("short_name") == "dis"
+                  for f in data.get("forums", [])),
+          f"total={data.get('total')}")
+    data = get_json("/api/v1/json/forums/dis/topics",
+                    {"per_page": 1, "page": 1}, base=TANTABUS_BASE)
+    check("tantabus: forum topics list",
+          data.get("total", 0) > 0 and bool(data["topics"]),
+          f"total={data.get('total')}")
+    topic = data["topics"][0]
+    data = get_json(
+        f"/api/v1/json/forums/dis/topics/{topic['slug']}/posts",
+        {"per_page": 1, "page": 1}, base=TANTABUS_BASE)
+    check("tantabus: forum posts list with plain-text body",
+          data.get("total", 0) > 0
+          and isinstance(data["posts"][0].get("body"), str),
+          f"total={data.get('total')}")
+    data = get_json("/api/v1/json/search/tags",
+                    {"q": "comic:*", "per_page": 1}, base=TANTABUS_BASE)
+    comic_total = data.get("total", 0)
+    data = get_json("/api/v1/json/search/tags",
+                    {"q": "series:*", "per_page": 1}, base=TANTABUS_BASE)
+    check("tantabus: comic:/series: tags exist (pools work)",
+          comic_total > 0 and data.get("total", 0) > 0,
+          f"comic={comic_total} series={data.get('total')}")
+
     # --- live: webm video exercises the variants branch ---
     data = get_json("/api/v1/json/search/images",
                     {"q": "webm", "per_page": 3})
@@ -1378,7 +1512,7 @@ def main() -> int:
                     {"q": "twilight_sparkle,safe", "per_page": 1,
                      "filter_id": 56027})
     check("multi-word tag + another tag with underscores",
-          data.get("total") == 315606,
+          data.get("total", 0) > 300000,
           f"total={data.get('total')}")
 
     # --- live: pools from comic:/series: tags ---
@@ -1405,13 +1539,14 @@ def main() -> int:
     # --- live: Pools page lists comic:/series: tags as pools ---
     data = get_json("/api/v1/json/search/tags",
                     {"q": "comic:*", "per_page": 3})
+    counts = [t.get("images") for t in data.get("tags", [])]
     check("pools page: comic:* sorted by image count desc",
           [t.get("name") for t in data.get("tags", [])]
           == ["comic:friendship is dragons",
               "comic:adorkable twilight and friends",
               "comic:we will be adored"]
-          and [t.get("images") for t in data.get("tags", [])]
-          == [1858, 1408, 1077],
+          and counts == sorted(counts, reverse=True)
+          and all(c > 1000 for c in counts),
           str([(t.get("name"), t.get("images"))
                for t in data.get("tags", [])]))
     check("pools page: name search matches inside the tag name",
@@ -1555,17 +1690,17 @@ def main() -> int:
           data.get("total") == 9
           and any(f["short_name"] == "dis"
                   and f["name"] == "General Discussion"
-                  and f["topic_count"] == 4561 for f in forums),
+                  and f["topic_count"] > 4500 for f in forums),
           f"total={data.get('total')}")
     data = get_json("/api/v1/json/forums/dis/topics",
                     {"per_page": 2, "page": 1})
     topics = [philomena_forum_topic_from_json("dis", t)
               for t in data.get("topics", [])]
     check("forums: topics page 1 starts with the sticky intro",
-          data.get("total") == 4561
+          data.get("total", 0) > 4500
           and topics[0]["title"] == "Ask the mods anything"
           and topics[0]["sticky"] is True
-          and topics[0]["post_count"] == 22835,
+          and topics[0]["post_count"] > 22000,
           str([(t["title"], t["sticky"]) for t in topics]))
     data2 = get_json("/api/v1/json/forums/dis/topics",
                      {"per_page": 2, "page": 2})
@@ -1587,7 +1722,7 @@ def main() -> int:
     posts = [philomena_forum_post_from_json(p)
              for p in data.get("posts", [])]
     check("forums: posts page 1 starts with the topic opener",
-          data.get("total") == 22885
+          data.get("total", 0) > 22000
           and posts[0]["id"] == 2761095
           and posts[0]["author"] == "Princess♥Cadance"
           and posts[0]["body"].startswith("Hey all,"),

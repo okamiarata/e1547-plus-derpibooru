@@ -35,7 +35,7 @@ CookieCapturePage philomenaWebSessionCapturePage(
 }
 
 /// Website session for a signed-in Philomena identity (Derpibooru,
-/// Furbooru, Ponybooru), shown on its Edit account page.
+/// Furbooru, Ponybooru, Tantabus), shown on its Edit account page.
 ///
 /// Likes and votes on Philomena hosts do not go through the JSON API
 /// (it has no fave/vote endpoints); they use the website's HTML

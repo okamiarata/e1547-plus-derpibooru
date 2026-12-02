@@ -2,14 +2,16 @@
 
 This fork of [e1547](https://github.com/clragon/e1547) (commit `a7e9c5d`)
 adds **read-only, anonymous** browsing of Philomena sites — Derpibooru,
-Furbooru and Ponybooru — alongside the existing e621/Danbooru hosts
-(e621, e926, blep.art, e6ai.net, …). Since 2026-11-29 it also supports
-**signing in with a Derpibooru API key**, which syncs the favorites
-list and the fave/vote state shown on posts. Since 2026-11-30, likes
-and votes themselves work too, through a **website session** captured
-from the Derpibooru website (see "Website session (likes & votes)"
-below) — the JSON API has no fave/vote endpoints, so the app uses
-the website's own endpoints, like a browser would.
+Furbooru, Ponybooru and Tantabus — alongside the existing e621/Danbooru
+hosts (e621, e926, blep.art, e6ai.net, …). Since 2026-11-29 it also
+supports **signing in with a Derpibooru API key**, which syncs the
+favorites list and the fave/vote state shown on posts. Since 2026-11-30,
+likes and votes themselves work too, through a **website session**
+captured from the Derpibooru website (see "Website session (likes &
+votes)" below) — the JSON API has no fave/vote endpoints, so the app
+uses the website's own endpoints, like a browser would. Since
+2026-12-01 the same support covers **Tantabus** (tantabus.ai), where
+Derpibooru's AI-generated art moved — see "Tantabus" below.
 
 Philomena exposes a different API (`/api/v1/json/...`), so it is **not**
 a matter of adding a host URL: the app has a separate code path for
@@ -19,8 +21,9 @@ Philomena hosts. The Danbooru path is untouched.
 
 1. Build and install the APK (see below).
 2. In the app, add an account with host `https://derpibooru.org`
-   (or `https://furbooru.org` / `https://ponybooru.org`) and **no
-   username / API key** — Guest / anonymous.
+   (or `https://furbooru.org` / `https://ponybooru.org` /
+   `https://tantabus.ai`) and **no username / API key** — Guest /
+   anonymous.
 3. Browse and search as usual. Local features (history, local
    favourites, downloads, denylist) keep working; anything that needs a
    server-side account does not (see below).
@@ -238,7 +241,7 @@ a `key` parameter.
   first.
 - **Pools page** — the drawer's Pools page lists `comic:` and
   `series:` tags as pools, biggest first, with covers (see below).
-- **Forums** — the drawer's Topics page shows Derpibooru's forums,
+- **Forums** — the drawer's Topics page shows each site's forums,
   each forum's topics, and each topic's posts, read-only, rendered
   like e621's forum posts (see below).
 - **Tag info** — tapping a tag shows its description, image count,
@@ -250,7 +253,7 @@ a `key` parameter.
 ## Field mapping (Derpibooru image → e1547 `Post`)
 
 Verified against the live API (`tool/philomena_mapping_check.py`,
-221/221 checks).
+246/246 checks).
 
 | e1547 `Post` | Philomena image |
 | --- | --- |
@@ -316,28 +319,33 @@ translated to a Philomena `q` value in
 Pagination sends `page` and `per_page`; when no limit is given,
 `per_page` defaults to 75, like e621.
 
-## Content filter (`filter_id`) — "Everything" (56027) enabled
+## Content filter (`filter_id`) — "Everything", per host
 
-`philomenaFilterId = 56027` in `lib/shared/data/philomena.dart`, so
-every Philomena search and image request sends `filter_id=56027`.
-That is Derpibooru's system filter "Everything", verified via
-`GET /api/v1/json/filters/56027` — name "Everything", description
-"This filter won't filter anything out at all - that means NSFW
-content!", `hidden_tag_ids: []`, `spoilered_tag_ids: []`. Verified
-live, a search for `explicit` with `filter_id=56027` returns
-**558,746 results** (vs **0** with the default filter for anonymous
-users, id `100073`, "Default").
+Each Philomena site has its own filters, so the "Everything"
+filter id is looked up per host (`philomenaFilterIds` /
+`philomenaFilterIdForHost` in `lib/shared/data/philomena.dart`):
+Derpibooru's is `56027`, Tantabus's is `2`. Every search and
+image request sends that host's id. Verified live: a search for
+`explicit` with the right id returns **558,746 results** on
+Derpibooru and **45,766** on Tantabus (vs **0** with each site's
+default filter for anonymous users — Derpibooru's is id `100073`,
+"Default"; Tantabus's is id `1`, "Default"). Hosts with no
+verified filter id in the map (Furbooru, Ponybooru) send no
+`filter_id` and use the site default filter. "Everything" is
+each site's system filter of that name, verified on its /filters
+page — name "Everything", "This filter won't filter anything out
+at all", no hidden or spoilered tags.
 
-Enabled at the user's request (2026-11-28). This is not a bypass of
-Derpibooru: it is the same system filter you can pick on the website.
-Content deleted by moderation (`deletion_reason` set) or marked
+Enabled at the user's request (2026-11-28). This is not a bypass:
+it is the same system filter you can pick on the website. Content
+deleted by moderation (`deletion_reason` set) or marked
 `hidden_from_users` is still not returned.
 
 With "Everything", explicit content appears in searches with no
 denylist in front of it (the fork's default traits for Philomena
 hosts are empty). To hide specific things, use the app's per-identity
-denylist/traits. To go back to Derpibooru's default filter, set
-`philomenaFilterId` back to `null` and rebuild.
+denylist/traits. To go back to a site's default filter, remove its
+entry from `philomenaFilterIds` and rebuild.
 
 ## User profiles & avatars (2026-11-30)
 
@@ -538,12 +546,13 @@ instead (`PhilomenaTagInfo`, `TagClient.philomenaTagInfo`):
   (`>>1234s` embeds) display as empty, since the app has nowhere
   to render them.
 - **Image count and namespace** ("2991 images • artist").
-- **Associated user** — for creator tags (`artist`, `colorist`,
-  `editor`, `photographer`, `commissioner`), the Derpibooru user
-  with the same name, resolved through their uploads (verified
-  live: `artist:vavacung` links to user `vavacung`, id 305457);
-  tapping the name opens their user page. A user with no uploads
-  cannot be linked.
+- **Associated user** — for creator tags (`artist`, `creator`,
+  `colorist`, `editor`, `photographer`, `commissioner`), the user
+  with the same name on that site, resolved through their uploads
+  (verified live: `artist:vavacung` links to user `vavacung`, id
+  305457 on Derpibooru; `creator:bad dragon` links to user `Bad
+  Dragon`, id 296 on Tantabus); tapping the name opens their user
+  page. A user with no uploads cannot be linked.
 - **Associated links** — the artist's profile links (DeviantArt,
   InkBunny...) that the website shows under "Associated links".
   These are deliberately absent from the JSON API (the
@@ -559,6 +568,51 @@ instead (`PhilomenaTagInfo`, `TagClient.philomenaTagInfo`):
   to names through the tag show endpoint (`GET
   /api/v1/json/tags/<slug>`, which looks a tag up by its slug);
   shown as tappable tag chips (implications capped at 8).
+
+## Tantabus (2026-12-01)
+
+Derpibooru's AI-generated art moved to **Tantabus** (tantabus.ai),
+a separate Philomena site — it also imported e6ai's posts when e6ai
+went down. It runs the same Philomena code and the same JSON API,
+so the whole adapter works there with three small differences,
+all verified live (`tool/philomena_mapping_check.py`, 246/246
+checks):
+
+- **Host** — `tantabus.ai` was added to `philomenaHosts`, so adding
+  an account with host `https://tantabus.ai` takes the Philomena
+  path (search, login, website session, profiles, pools, forums,
+  tag info) exactly like Derpibooru. Its accounts are separate:
+  a Derpibooru API key does not work on Tantabus; each site needs
+  its own account (username + API key from that site's
+  `/registrations/edit`).
+- **Filter** — the "Everything" filter is id `2` on Tantabus, not
+  `56027` (see "Content filter" above). The filter id is now
+  looked up per host (`philomenaFilterIdForHost`), so Derpibooru
+  keeps `56027`, Tantabus uses `2`, and hosts with no verified id
+  send none. The old single `philomenaFilterId` constant is gone.
+- **`creator:` instead of `artist:`** — Tantabus names its artists
+  `creator:<name>` (e.g. `creator:bad dragon`, 960 images), while
+  the AI model is tagged `generator:<model>` (e.g.
+  `generator:gemini`). Both report category `origin` from the API,
+  and `philomenaTagCategoryName` now maps `creator:` to the Artist
+  section on the post page; the tag info links `creator:` tags to
+  their user the same way `artist:` tags do (verified live:
+  `creator:bad dragon` → user `Bad Dragon`, id 296, avatar on
+  tantabuscdn.net). `generator:` stays under General — it is a
+  tool, not a person.
+
+Everything else was verified identical on Tantabus: empty `q`
+returns nothing (so the `q='*'` fallback applies), the default
+anonymous filter hides explicit (0 results) while filter 2 shows
+it (45,766), the tag show endpoint works by slug (`twilight
+sparkle`, slug `twilight+sparkle`), the profile endpoint returns
+the same shape, the JSON API has no fave endpoint (404 — likes
+and votes need the website session there too), the forums list
+has 5 forums (General Discussion is `dis`, 40 topics), and
+`comic:` (31) and `series:` (160) tags exist, so pools work.
+Tantabus images are served from tantabuscdn.net, and its forum
+post bodies use plain text with `\r\n` breaks, which the markup
+renderer already handles.
 
 ## Explicitly out of scope
 
@@ -613,17 +667,19 @@ instead (`PhilomenaTagInfo`, `TagClient.philomenaTagInfo`):
 ## Files changed
 
 - `lib/shared/data/philomena.dart` (new) — Philomena host list,
-  detection, `philomenaFilterId`, query translation, API-key storage
-  helpers (`philomenaApiKeyHeader`, `philomenaApiKey`,
-  `philomenaAuthQuery`), `parsePhilomenaInteractions`, the
-  username-to-id resolver (`philomenaUserIdByName`), and the
-  website-session helpers (`philomenaSessionCookieNames`,
-  `hasPhilomenaWebSession`, `parseCookieHeader`,
-  `refreshPhilomenaSessionCookies`, `parsePhilomenaCsrfToken`), and
-  the tag-category helpers (`philomenaCategoryIds`,
-  `philomenaCategoryId`, `philomenaTagCategoryName`), the sort
-  helpers (`philomenaSortOrders`, `philomenaSortFromQuery`) and
-  `philomenaPoolTags`.
+  detection, the per-host "Everything" filter ids
+  (`philomenaFilterIds`, `philomenaFilterIdForHost`), query
+  translation, API-key storage helpers (`philomenaApiKeyHeader`,
+  `philomenaApiKey`, `philomenaAuthQuery`),
+  `parsePhilomenaInteractions`, the username-to-id resolver
+  (`philomenaUserIdByName`), and the website-session helpers
+  (`philomenaSessionCookieNames`, `hasPhilomenaWebSession`,
+  `parseCookieHeader`, `refreshPhilomenaSessionCookies`,
+  `parsePhilomenaCsrfToken`), and the tag-category helpers
+  (`philomenaCategoryIds`, `philomenaCategoryId`,
+  `philomenaTagCategoryName` — `creator:` counts as artist, for
+  Tantabus), the sort helpers (`philomenaSortOrders`,
+  `philomenaSortFromQuery`) and `philomenaPoolTags`.
 - `lib/user/data/json.dart` — `PhilomenaUser.fromJson` (profile →
   `User`, with direct `avatar_url`).
 - `lib/user/data/user.dart`, `lib/user/data/user.freezed.dart`,
@@ -701,6 +757,15 @@ instead (`PhilomenaTagInfo`, `TagClient.philomenaTagInfo`):
   from the tag page HTML, via the hidden WebView).
 - `lib/client/data/client.dart` — `PoolClient` and `TopicClient`
   are built with the `Identity`.
+- Tantabus (2026-12-01) — `tantabus.ai` in `philomenaHosts`; the
+  filter id is per host (`philomenaFilterIds`,
+  `philomenaFilterIdForHost`, used by `PostClient._philomenaFilterId`,
+  `AccountClient.available`, `philomenaUserIdByName` and
+  `philomenaTagImageDate`); `creator:` counts as artist in
+  `philomenaTagCategoryName` and resolves an associated user in
+  `TagClient.philomenaTagInfo`; user-facing "Derpibooru" strings
+  in the web executor, `UserClient` and the API-key validator are
+  now host-generic ("the site", "Philomena").
 - `lib/client/data/dio.dart` — strips the Philomena key header so
   the key only travels as the `key` query parameter; on Philomena
   hosts, an interceptor folds rotated session cookies from
@@ -769,7 +834,7 @@ It checks the translation cases, a live `safe` search (5 images),
 `GET /api/v1/json/images/3939758`, the `id:a || id:b` lookup form, a
 `suggestive` search (rating `q`), the anonymous `explicit` search
 (0 results, default filter), a `webm` video (variants), and tag
-autocomplete. Result at the time of writing: **221/221 checks passed**
+autocomplete. Result at the time of writing: **246/246 checks passed**
 (includes the API-key auth and `interactions` checks added with the
 login support, the website-session helpers and source checks added
 with the web-session support — including the live proof that the
@@ -789,8 +854,14 @@ image-only descriptions displaying as empty, and the forum
 markup checks: a synthetic body with every block and token kind,
 link targets (topic/image/profile/external), and the live "Ask
 the mods anything" posts (mention, quote, embeds, spoiler,
-standalone and inline images). Result at the time
-of writing: **221/221 checks passed**
+standalone and inline images), and the Tantabus checks: the
+per-host filter lookup (Derpibooru 56027, Tantabus 2, others
+none), the Tantabus anonymous search, the default filter hiding
+explicit and filter 2 showing it, the `creator:` tag category
+and user resolution (Bad Dragon, id 296), the tag show by slug,
+image 101718 mapped, the JSON fave endpoint 404, the 5 forums,
+and the comic:/series: tags. Result at the time
+of writing: **246/246 checks passed**
 `flutter test` (the repo's validation workflow does all three), and
 test the APK against a real Derpibooru identity.
 

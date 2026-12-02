@@ -1,4 +1,4 @@
-/// Philomena (Derpibooru, Furbooru, Ponybooru) support.
+/// Philomena (Derpibooru, Furbooru, Ponybooru, Tantabus) support.
 ///
 /// e1547 is written against the e621/Danbooru API. Philomena sites expose a
 /// different API (`/api/v1/json/...`), so hosts in [philomenaHosts] take a
@@ -102,11 +102,12 @@ Future<int?> philomenaUserIdByName(
   Map<String, String>? headers,
   String name,
 ) async {
+  final int? filterId = philomenaFilterIdForHost(dio.options.baseUrl);
   final Response response = await dio.get(
     '/api/v1/json/search/images',
     queryParameters: {
       ...philomenaAuthQuery(headers),
-      if (philomenaFilterId != null) 'filter_id': philomenaFilterId,
+      if (filterId != null) 'filter_id': filterId,
       'q': 'uploader:$name',
       'per_page': 1,
     },
@@ -130,6 +131,7 @@ Future<DateTime?> philomenaTagImageDate(
   required bool newest,
   CancelToken? cancelToken,
 }) async {
+  final int? filterId = philomenaFilterIdForHost(dio.options.baseUrl);
   final Response response = await dio.get(
     '/api/v1/json/search/images',
     queryParameters: {
@@ -139,7 +141,7 @@ Future<DateTime?> philomenaTagImageDate(
       'sf': 'created_at',
       'sd': newest ? 'desc' : 'asc',
       ...philomenaAuthQuery(headers),
-      if (philomenaFilterId != null) 'filter_id': philomenaFilterId,
+      if (filterId != null) 'filter_id': filterId,
     },
     cancelToken: cancelToken,
   );
@@ -347,11 +349,10 @@ const Set<String> philomenaHosts = {
   'derpibooru.org',
   'furbooru.org',
   'ponybooru.org',
+  'tantabus.ai',
 };
 
-/// Whether [host] (a full URL such as `https://derpibooru.org`, or a bare
-/// hostname) is a Philomena host.
-bool isPhilomenaHost(String host) {
+String _normalizedHostName(String host) {
   String name = host.trim().toLowerCase();
   final Uri? uri = Uri.tryParse(name);
   if (uri != null && uri.host.isNotEmpty) {
@@ -363,26 +364,40 @@ bool isPhilomenaHost(String host) {
   if (name.startsWith('www.')) {
     name = name.substring(4);
   }
-  return philomenaHosts.contains(name);
+  return name;
 }
 
-/// Optional Philomena content-filter id sent with every request.
+/// Whether [host] (a full URL such as `https://derpibooru.org`, or a bare
+/// hostname) is a Philomena host.
+bool isPhilomenaHost(String host) =>
+    philomenaHosts.contains(_normalizedHostName(host));
+
+/// Optional Philomena content-filter id sent with every request,
+/// per host.
 ///
-/// Leave this `null` (the default): requests then use Derpibooru's default
-/// filter for anonymous users, which hides some content (for example, an
-/// anonymous search for `explicit` returns no results).
+/// Each Philomena site has its own filters: the "Everything" filter
+/// (no hidden or spoilered tags) is id `56027` on Derpibooru and id
+/// `2` on Tantabus, both verified live (an anonymous search for
+/// `explicit` returns 558,746 results on Derpibooru and 45,766 on
+/// Tantabus with it, vs 0 with the site default filter — so this
+/// shows NSFW content). Hosts with no verified filter id here send
+/// no `filter_id` and use the site default filter.
 ///
-/// Verified: the "Everything" filter is id `56027`
-/// (`GET /api/v1/json/filters/56027`, no hidden/spoilered tags). With it,
-/// an anonymous search for `explicit` returns 558,746 results, vs 0 with
-/// the default filter — so this shows NSFW content.
 /// Enabled at the user's request (2026-11-28): explicit content appears
 /// in searches, with no denylist in front of it by default — use the
 /// app's per-identity denylist/traits to hide anything you don't want.
-/// To go back to Derpibooru's default filter, set this back to `null`;
-/// any other filter id can be taken from its URL (`/filters/<id>`) on
-/// derpibooru.org/filters.
-const int? philomenaFilterId = 56027;
+/// To go back to a site's default filter, remove its entry here; any
+/// other filter id can be taken from its URL (`/filters/<id>`) on the
+/// site's /filters page.
+const Map<String, int> philomenaFilterIds = {
+  'derpibooru.org': 56027,
+  'tantabus.ai': 2,
+};
+
+/// The "Everything" filter id for [host] (a full URL or bare
+/// hostname), or `null` when the host has no verified filter id.
+int? philomenaFilterIdForHost(String host) =>
+    philomenaFilterIds[_normalizedHostName(host)];
 
 /// Translates an e621-style tag query to a Philomena `q` value.
 ///
@@ -540,7 +555,13 @@ String philomenaTagCategoryName(String tag) {
   if (colon <= 0) return 'general';
   final String namespace = tag.substring(0, colon).trim().toLowerCase();
   return switch (namespace) {
-    'artist' || 'colorist' || 'editor' || 'photographer' => 'artist',
+    // Tantabus names its artists `creator:` (Derpibooru uses
+    // `artist:`); both report category `origin` from the API.
+    'artist' ||
+    'creator' ||
+    'colorist' ||
+    'editor' ||
+    'photographer' => 'artist',
     'oc' => 'character',
     'series' || 'comic' || 'fanfic' || 'video' || 'art pack' => 'copyright',
     _ => 'general',

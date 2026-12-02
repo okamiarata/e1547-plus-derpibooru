@@ -28,22 +28,24 @@ itself goes to the original e1547 project; this fork only adds the
 Derpibooru support described below. Download the APK from the
 [Releases page](https://github.com/okamiarata/e1547-plus-derpibooru/releases).
 
-Derpibooru (like Furbooru and Ponybooru) runs on Philomena, a
-different API from e621's, so the fork adapts Philomena to be read
-by the app: it translates e621 searches into Philomena queries,
-maps Philomena posts and tags onto e1547's models, reads comics and
-series as pools, reads the forums, and runs likes and votes through
-a signed-in website session — the same requests the site's own
-JavaScript makes. See [PHILOMENA.md](PHILOMENA.md) for the full
-field mapping, query translation, what is out of scope and how to
-build the APK.
+Derpibooru (like Furbooru, Ponybooru and Tantabus) runs on
+Philomena, a different API from e621's, so the fork adapts Philomena
+to be read by the app: it translates e621 searches into Philomena
+queries, maps Philomena posts and tags onto e1547's models, reads
+comics and series as pools, reads the forums, and runs likes and
+votes through a signed-in website session — the same requests the
+site's own JavaScript makes. See [PHILOMENA.md](PHILOMENA.md) for
+the full field mapping, query translation, what is out of scope
+and how to build the APK.
 
 ### Sign in with Derpibooru
 
 1. In the app, add an account with host `https://derpibooru.org`
    (Furbooru: `https://furbooru.org`, Ponybooru:
-   `https://ponybooru.org`).
-2. Enter your Derpibooru **username** and your **API key**. Philomena
+   `https://ponybooru.org`, Tantabus: `https://tantabus.ai` —
+   Tantabus is where Derpibooru's AI-generated art moved, and
+   needs its own account; a Derpibooru key does not work there).
+2. Enter your **username** and your **API key**. Philomena
    has no password login for its API: the key is a token from your
    account settings on the website
    (https://derpibooru.org/registrations/edit — the "Where do I find
@@ -62,10 +64,10 @@ build the APK.
    e621; if the session ever expires, the app tells you to
    reconnect it from the same place.
 
-The content filter is set to "Everything" (filter id 56027), so
-nothing is hidden by default; see PHILOMENA.md to change it. Still
-out of scope: posting, replying in forums (read-only), commenting,
-uploading, editing and wikis.
+The content filter is set to "Everything" (filter id 56027 on
+Derpibooru, 2 on Tantabus), so nothing is hidden by default; see
+PHILOMENA.md to change it. Still out of scope: posting, replying
+in forums (read-only), commenting, uploading, editing and wikis.
 
 ## Features
 

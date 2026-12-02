@@ -23,7 +23,7 @@ class PostClient {
   final Identity identity;
 
   /// Whether this client talks to a Philomena host (Derpibooru, Furbooru,
-  /// Ponybooru) instead of an e621/Danbooru host.
+  /// Ponybooru, Tantabus) instead of an e621/Danbooru host.
   bool get _isPhilomena => isPhilomenaHost(identity.host);
 
   /// The stored Philomena API key for this identity, or `null` when
@@ -36,11 +36,15 @@ class PostClient {
   Map<String, String> get _philomenaAuth =>
       philomenaAuthQuery(identity.headers);
 
+  /// This host's "Everything" filter id, or `null` when it has no
+  /// verified one (searches then use the site default filter).
+  int? get _philomenaFilterId => philomenaFilterIdForHost(identity.host);
+
   void _throwIfPhilomena(String action) {
     if (_isPhilomena) {
       throw UnsupportedError(
         '$action is not supported on Philomena hosts '
-        '(Derpibooru, Furbooru, Ponybooru).',
+        '(Derpibooru, Furbooru, Ponybooru, Tantabus).',
       );
     }
   }
@@ -50,7 +54,7 @@ class PostClient {
   void _throwIfPhilomenaAnonymous(String action) {
     if (_isPhilomena && _philomenaKey == null) {
       throw UnsupportedError(
-        '$action requires signing in to Derpibooru with an API key. '
+        '$action requires signing in with an API key. '
         'Add the account (username + API key) instead of browsing as Guest.',
       );
     }
@@ -66,7 +70,7 @@ class PostClient {
   void _throwIfPhilomenaNoWebSession(String action) {
     if (_isPhilomena && !hasPhilomenaWebSession(identity.headers)) {
       throw UnsupportedError(
-        '$action on Derpibooru needs a website session, not just an API '
+        '$action needs a website session, not just an API '
         'key. $_philomenaWebSessionHelp',
       );
     }
@@ -98,7 +102,7 @@ class PostClient {
             '/api/v1/json/images/$id',
             queryParameters: {
               ..._philomenaAuth,
-              if (philomenaFilterId != null) 'filter_id': philomenaFilterId,
+              if (_philomenaFilterId != null) 'filter_id': _philomenaFilterId,
             }.toQuery(),
             cancelToken: cancelToken,
           )
@@ -202,7 +206,7 @@ class PostClient {
             // already dropped them from `q`.
             ...philomenaSortFromQuery(tags),
             ..._philomenaAuth,
-            if (philomenaFilterId != null) 'filter_id': philomenaFilterId,
+            if (_philomenaFilterId != null) 'filter_id': _philomenaFilterId,
           }.toQuery(),
           cancelToken: cancelToken,
         )
@@ -235,7 +239,7 @@ class PostClient {
     if (!_isPhilomena) {
       throw UnsupportedError(
         'Pools for comics and series are only supported on Philomena '
-        'hosts (Derpibooru, Furbooru, Ponybooru).',
+        'hosts (Derpibooru, Furbooru, Ponybooru, Tantabus).',
       );
     }
     final Response response = await dio.get(
@@ -247,7 +251,7 @@ class PostClient {
         'sf': 'created_at',
         'sd': 'asc',
         ..._philomenaAuth,
-        if (philomenaFilterId != null) 'filter_id': philomenaFilterId,
+        if (_philomenaFilterId != null) 'filter_id': _philomenaFilterId,
       }.toQuery(),
       cancelToken: cancelToken,
     );

@@ -195,6 +195,8 @@ class TagClient {
     String? associatedUserName;
     const Set<String> creatorNamespaces = {
       'artist',
+      // Tantabus names its artists `creator:` (Derpibooru uses `artist:`).
+      'creator',
       'colorist',
       'editor',
       'photographer',
