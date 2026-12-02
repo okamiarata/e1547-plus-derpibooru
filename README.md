@@ -18,17 +18,21 @@
   </tr>
 </table>
 
-## Derpibooru support — fork notes
+## Derpibooru and Tantabus support — fork notes
 
 This is a fork of [e1547](https://github.com/clynamic/e1547) by
-[clragon](https://github.com/clragon), made to support Derpibooru as
-a first-class source — so furries and bronies can enjoy their
-favorite artists in one place, next to e621. All credit for the app
-itself goes to the original e1547 project; this fork only adds the
-Derpibooru support described below. Download the APK from the
+[clragon](https://github.com/clragon), adapted to support Derpibooru
+and Tantabus as first-class sources — so furries and bronies can
+enjoy their favorite artists in one place, next to e621. All credit
+for the app itself goes to the original e1547 project; this fork
+only adds the Philomena support described below. The goal is to
+enable the same functions e621 has (search, favorites, likes and
+votes, profiles, pools, forums, tag info) on Derpibooru and
+Tantabus, and to tune them for the best experience for bronies and
+furries alike. Download the APK from the
 [Releases page](https://github.com/okamiarata/e1547-plus-derpibooru/releases).
 
-Derpibooru (like Furbooru, Ponybooru and Tantabus) runs on
+Derpibooru and Tantabus (like Furbooru and Ponybooru) run on
 Philomena, a different API from e621's, so the fork adapts Philomena
 to be read by the app: it translates e621 searches into Philomena
 queries, maps Philomena posts and tags onto e1547's models, reads
@@ -38,31 +42,36 @@ site's own JavaScript makes. See [PHILOMENA.md](PHILOMENA.md) for
 the full field mapping, query translation, what is out of scope
 and how to build the APK.
 
-### Sign in with Derpibooru
+### Sign in with Derpibooru or Tantabus
 
-1. In the app, add an account with host `https://derpibooru.org`
-   (Furbooru: `https://furbooru.org`, Ponybooru:
-   `https://ponybooru.org`, Tantabus: `https://tantabus.ai` —
-   Tantabus is where Derpibooru's AI-generated art moved, and
-   needs its own account; a Derpibooru key does not work there).
-2. Enter your **username** and your **API key**. Philomena
-   has no password login for its API: the key is a token from your
-   account settings on the website
-   (https://derpibooru.org/registrations/edit — the "Where do I find
-   my API key?" link in the app opens that page). A signed-in
-   account gets your Favorites page (`my:faves`) and the fave/vote
-   state on posts. Without a username and key the account still
-   works, but anonymous: no favorites, no voting.
-3. **To make likes and votes work**, connect the website session:
-   right after adding the account the app offers the website
-   sign-in — or later, from the account's Edit page, "Website
-   session" → "Sign in on the website". Sign in there with your
-   **email and password** (the website login takes an email, not
-   your username), solve the bot check if it appears, and tick
+1. In the app, add an account with the site's host:
+   - Derpibooru: `https://derpibooru.org`
+   - Tantabus: `https://tantabus.ai`
+   - (Also Furbooru: `https://furbooru.org`, Ponybooru:
+     `https://ponybooru.org`.)
+2. Enter your **username** (not your email) and your **API key**.
+   Philomena has no password login for its API: the key is a token
+   from your account settings on the website (Derpibooru:
+   https://derpibooru.org/registrations/edit; Tantabus:
+   https://tantabus.ai/registrations/edit — the "Where do I find
+   my API key?" link in the app opens that page). The key syncs
+   your Favorites page (`my:faves`) and the fave/vote state on
+   posts. Without a username and key the account still works, but
+   anonymous: no favorites, no voting.
+3. **To make likes and votes actually work**, connect the website
+   session. This is an extra step, because the API alone cannot
+   like or vote: right after adding the account the app offers the
+   website sign-in — or later, from the account's Edit page,
+   "Website session" → "Sign in on the website". Sign in there
+   with your **email and password** (the website login takes an
+   email, not your username — the username is only for the app
+   account in step 2), solve the bot check if it appears, and tick
    **"Remember me"** so the session lasts. Then tap the check
    button to save it. The heart and vote buttons then work like on
    e621; if the session ever expires, the app tells you to
-   reconnect it from the same place.
+   reconnect it from the same place. Repeat this for each site:
+   Derpibooru and Tantabus each need their own account and their
+   own website session.
 
 The content filter is set to "Everything" (filter id 56027 on
 Derpibooru, 2 on Tantabus), so nothing is hidden by default; see

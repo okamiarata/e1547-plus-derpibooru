@@ -7,7 +7,7 @@ hosts (e621, e926, blep.art, e6ai.net, …). Since 2026-11-29 it also
 supports **signing in with a Derpibooru API key**, which syncs the
 favorites list and the fave/vote state shown on posts. Since 2026-11-30,
 likes and votes themselves work too, through a **website session**
-captured from the Derpibooru website (see "Website session (likes &
+captured from the site's website (see "Website session (likes &
 votes)" below) — the JSON API has no fave/vote endpoints, so the app
 uses the website's own endpoints, like a browser would. Since
 2026-12-01 the same support covers **Tantabus** (tantabus.ai), where
@@ -32,8 +32,9 @@ Philomena hosts. The Danbooru path is untouched.
 
 Philomena has **no password login for its API**: authentication is a
 token from the account settings on the website
-(`https://derpibooru.org/registrations/edit`), sent as the `key`
-query parameter on every request (`ApiTokenPlug` reads
+(`https://derpibooru.org/registrations/edit`, or
+`https://tantabus.ai/registrations/edit` for Tantabus), sent as the
+`key` query parameter on every request (`ApiTokenPlug` reads
 `conn.params["key"]`). The app's login form already asks for
 "username + API key" like e621, so for a Philomena host the key field
 is that token (the "Where do I find my API key?" link opens the
