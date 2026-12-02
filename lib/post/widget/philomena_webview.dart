@@ -12,12 +12,13 @@ import 'package:webview_flutter/webview_flutter.dart';
 /// while building the app and, in a profile/release build, the whole
 /// app goes blank the moment a Philomena identity becomes active
 /// (verified 2026-12-02: the AppImage went blank right after
-/// signing in with Derpibooru). On desktop the child is returned
-/// alone and the writes fail fast with a clear message instead (see
-/// [PhilomenaWebExecutor.run]). The WebView stays offstage: it never
-/// paints, it only loads the site's home page once so its cookies,
-/// session and CSRF token are live, and the fave/vote `fetch` calls
-/// run inside it as the real browser.
+/// signing in with Derpibooru). On desktop the writes run in a
+/// separate native browser window instead (see
+/// `PhilomenaDesktopWebExecutor`), which is not a widget, so the
+/// child is returned alone there. The WebView stays offstage: it
+/// never paints, it only loads the site's home page once so its
+/// cookies, session and CSRF token are live, and the fave/vote
+/// `fetch` calls run inside it as the real browser.
 class PhilomenaWebViewHost extends StatelessWidget {
   const PhilomenaWebViewHost({required this.child, super.key});
 
@@ -25,7 +26,7 @@ class PhilomenaWebViewHost extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!philomenaWebViewSupported) return child;
+    if (!philomenaWebViewSupported || philomenaDesktopWebView) return child;
     final String host = context.watch<Client>().host;
     final bool philomena = isPhilomenaHost(host);
     return Stack(

@@ -929,20 +929,46 @@ runtime, which ships GTK3 but NOT mpv, so video inside the
 Flatpak is a known gap until an mpv module is added (images and
 browsing work).
 
-Two desktop-only limits, both fixed 2026-12-02 after the first
-desktop release broke on them:
-- The hidden WebView — and with it likes/votes — is mobile-only.
+Two desktop-only limits, the first fixed 2026-12-02 after the
+first desktop release broke on them:
+- The hidden WebView was mobile-only, and with it likes/votes.
   `webview_flutter` ships no Windows or Linux implementation, so
   creating a `WebViewController` there throws `UnimplementedError`
   and, in a profile/release build, the whole app goes blank the
   moment a Philomena identity becomes active (the AppImage went
-  blank right after signing in with Derpibooru). The WebView host,
-  the website-session capture page (including the first-add offer)
-  and the website-session section are all gated on
-  `philomenaWebViewSupported` (Android/iOS/macOS); on desktop the
-  heart and vote buttons fail fast with a message pointing at the
-  mobile app, and the tag-links section hides silently. Desktop
-  keeps everything the JSON API offers.
+  blank right after signing in with Derpibooru). Fixed 2026-12-02
+  with a desktop twin of the mobile helper:
+  `PhilomenaDesktopWebExecutor` (`lib/post/data/philomena_desktop.dart`)
+  runs the same website writes in a hidden native browser window
+  from `desktop_webview_window` 0.4.3 (WebView2 on Windows,
+  WebKitGTK on Linux), created lazily on the first heart/vote tap
+  for a host; the website session is captured in a visible browser
+  window instead (`PhilomenaDesktopSessionCapturePage`, whose Save
+  button — or just closing the browser window — stores the
+  cookies). The mobile widget is no longer mounted on desktop
+  (`PhilomenaWebViewHost` returns the child alone when
+  `philomenaDesktopWebView`), and the session section and the
+  first-add offer open the desktop capture page there. Packaging:
+  the DEB and RPM now depend on WebKitGTK 4.1
+  (`libwebkit2gtk-4.1-0` / `libwebkit2gtk-4.1.so.0`), and both
+  workflows install `libwebkit2gtk-4.1-dev` + `libsoup-3.0-dev`
+  to build the plugin; the Flatpak needs nothing extra (the GNOME
+  48 runtime ships WebKitGTK 4.1), and on Windows the WebView2
+  profile is redirected into the app support directory (the
+  default, next to the exe, is read-only for an installed app).
+  What is proven and what is not: a PoC in GitHub Actions
+  (`okamiarata/dww-poc`) proved the engine mechanics — JavaScript
+  runs, the site's `fetch` answers 200, and all windows share one
+  cookie store — but in that CI environment Cloudflare's "Just a
+  moment..." challenge (the webview presents a `Version/60.5` user
+  agent from a datacenter IP with no GPU) never completes, so the
+  page never reaches Anubis or the site and no CSRF token ever
+  appears; the writes then fail fast with the reconnect message.
+  Whether the challenge completes on a real machine is only
+  proven by testing on one — that is the open test item for this
+  feature. If the WebKit web process misbehaves inside the
+  Flatpak sandbox, `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1`
+  is the first thing to try.
 - Video must not kill the app, and the Flatpak needs a stub to
   start at all. `VideoService.ensureInitialized()` runs at startup
   and media_kit rethrows when it cannot load libmpv; startup now

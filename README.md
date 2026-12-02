@@ -72,7 +72,9 @@ and how to build the APK.
    email, not your username — the username is only for the app
    account in step 2), solve the bot check if it appears, and tick
    **"Remember me"** so the session lasts. Then tap the check
-   button to save it. The heart and vote buttons then work like on
+   button to save it. On desktop the sign-in opens in a browser
+   window instead of inside the app: sign in there, then tap Save
+   in the app (or just close the browser window). The heart and vote buttons then work like on
    e621; if the session ever expires, the app tells you to
    reconnect it from the same place. Repeat this for each site:
    Derpibooru and Tantabus each need their own account and their
@@ -172,7 +174,7 @@ Pick the format for your system, all from the [latest release](https://github.co
 
 Linux needs system GTK3. The AppImage and the tarball also need libmpv2 installed for video playback. The Flatpak runs on the GNOME runtime, which has no mpv, so video inside the Flatpak is disabled — the app opens and everything else works.
 
-On desktop, likes and votes need the mobile app for now: they run through a website session in a hidden browser that only exists on Android and iOS. Browsing, your Favorites, profiles, pools, forums and tag info all work on desktop.
+On desktop, likes and votes work the same way, through a website session in a browser window: sign in from the account's Edit page ("Website session"), and the heart and vote buttons work like on e621. The sign-in opens in a separate browser window on desktop (WebView2 on Windows, WebKitGTK on Linux); the app needs the WebView2 runtime on Windows and libwebkit2gtk-4.1 on Linux for it. If the site's bot check does not complete in that window, the like fails with a message telling you to reconnect the session.
 
 ## Compilation
 

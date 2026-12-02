@@ -144,9 +144,11 @@ class _PhilomenaTagInfoBody extends StatelessWidget {
   }
 }
 
-/// The tag page's associated links and users, read through the hidden
-/// WebView (see `PhilomenaWebExecutor.readTagPage`). Best effort: a
-/// missing WebView or a failed page load simply hides this section.
+/// The tag page's associated links and users, read through the
+/// website helper (see `PhilomenaWebExecutor.readTagPage` on mobile,
+/// `PhilomenaDesktopWebExecutor.readTagPage` on desktop). Best
+/// effort: a missing helper or a failed page load simply hides this
+/// section.
 class _PhilomenaTagLinks extends StatelessWidget {
   const _PhilomenaTagLinks({required this.slug, required this.knownUsers});
 
@@ -160,7 +162,12 @@ class _PhilomenaTagLinks extends StatelessWidget {
       query: Query(
         cache: client.posts.queryCache,
         key: ['philomena_tag_links', client.host, slug],
-        queryFn: () => PhilomenaWebExecutor.readTagPage(slug: slug),
+        queryFn: () => philomenaDesktopWebView
+            ? PhilomenaDesktopWebExecutor.readTagPage(
+                host: client.host,
+                slug: slug,
+              )
+            : PhilomenaWebExecutor.readTagPage(slug: slug),
       ),
       builder: (context, state) {
         final data = state.data;

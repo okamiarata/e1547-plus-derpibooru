@@ -16,8 +16,9 @@ class IdentityPage extends StatelessWidget {
   /// be closed without signing in; the account still works, and
   /// the session can be connected later from Edit account. The
   /// page replaces the Add page, so closing it lands back where
-  /// the Add page came from. On desktop there is no WebView to
-  /// capture with (see philomenaWebViewSupported), so just go back.
+  /// the Add page came from. On desktop the sign-in opens in a
+  /// native browser window instead of the embedded WebView (see
+  /// [philomenaDesktopWebView]).
   void _onSubmitted(BuildContext context) {
     if (identity == null) {
       final Identity active = context.read<IdentityClient>().identity;
@@ -26,8 +27,9 @@ class IdentityPage extends StatelessWidget {
           active.username != null) {
         Navigator.of(context).pushReplacement(
           MaterialPageRoute(
-            builder: (context) =>
-                philomenaWebSessionCapturePage(context, active),
+            builder: (context) => philomenaDesktopWebView
+                ? PhilomenaDesktopSessionCapturePage(identity: active)
+                : philomenaWebSessionCapturePage(context, active),
           ),
         );
         return;

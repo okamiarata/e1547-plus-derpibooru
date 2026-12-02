@@ -37,18 +37,52 @@
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
-/// Whether the hidden WebView the Philomena website writes run in
-/// can exist on this device. `webview_flutter` only ships Android,
-/// iOS and macOS implementations; on Windows and Linux creating a
-/// `WebViewController` throws `UnimplementedError`, which in a
-/// profile/release build blanks the whole app — so the hidden
-/// WebView, the website-session capture page and the website-session
-/// section are all gated on this. Desktop keeps everything the JSON
-/// API offers (search, favorites list, profiles, pools, forums, tag
-/// info); likes and votes need the mobile app for now.
+/// Whether a WebView the Philomena website writes run in can exist
+/// on this device.
+///
+/// On mobile (Android, iOS, macOS) it is the embedded
+/// `webview_flutter` widget; on desktop (Windows, Linux) it is a
+/// native browser window from `desktop_webview_window` (WebView2 on
+/// Windows, WebKitGTK on Linux) — `webview_flutter` has no Windows
+/// or Linux implementation, so creating a `WebViewController` there
+/// throws `UnimplementedError`, which in a profile/release build
+/// blanks the whole app (verified 2026-12-02: the AppImage went
+/// blank right after signing in with Derpibooru). The desktop
+/// helper is a separate native window instead of a widget, so the
+/// two paths are selected with [philomenaDesktopWebView] below.
 bool get philomenaWebViewSupported =>
-    Platform.isAndroid || Platform.isIOS || Platform.isMacOS;
+    Platform.isAndroid ||
+    Platform.isIOS ||
+    Platform.isMacOS ||
+    Platform.isWindows ||
+    Platform.isLinux;
+
+/// Whether the Philomena website helper runs in a desktop native
+/// browser window (`desktop_webview_window`) instead of the embedded
+/// `webview_flutter` widget: Windows and Linux only. macOS keeps the
+/// embedded widget (webview_flutter supports it).
+bool get philomenaDesktopWebView => Platform.isWindows || Platform.isLinux;
+
+/// Writable folder for the WebView2 profile on Windows.
+///
+/// WebView2's default profile folder sits next to the executable,
+/// which is read-only for an installed app, so the desktop helper
+/// and the desktop session capture redirect it into the app support
+/// directory instead. On Linux the option is ignored (WebKitGTK
+/// keeps its own storage), so this is only ever read on Windows.
+/// Falls back to the plugin default when the support directory
+/// cannot be resolved.
+Future<String> philomenaDesktopWebView2UserDataFolder() async {
+  try {
+    final Directory support = await getApplicationSupportDirectory();
+    return p.join(support.path, 'webview_window_WebView2');
+  } on Object catch (_) {
+    return 'webview_window_WebView2';
+  }
+}
 
 /// Header name under which the browser user agent captured from the
 /// WebView is stored in an `Identity`'s headers map (same storage as

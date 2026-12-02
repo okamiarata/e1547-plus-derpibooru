@@ -1,3 +1,4 @@
+export 'desktop_session.dart';
 export 'form.dart';
 export 'identities.dart';
 export 'identity.dart';

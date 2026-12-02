@@ -66,20 +66,12 @@ class PostClient {
 
   /// Throws when a Philomena write needs a website session, because
   /// the JSON API has no fave/vote endpoints and the website's HTML
-  /// endpoints only accept a signed-in session cookie. On desktop
-  /// there is no WebView to capture a session with at all (see
-  /// philomenaWebViewSupported), so the message points at the
-  /// mobile app instead of at a session option that does not exist
-  /// there.
+  /// endpoints only accept a signed-in session cookie. Every
+  /// platform has a way to connect one now: the embedded WebView on
+  /// mobile, a native browser window on desktop (see
+  /// [philomenaDesktopWebView]).
   void _throwIfPhilomenaNoWebSession(String action) {
     if (_isPhilomena && !hasPhilomenaWebSession(identity.headers)) {
-      if (!philomenaWebViewSupported) {
-        throw UnsupportedError(
-          '$action needs the mobile app for now: likes and votes on '
-          'Philomena hosts run through a website session, and the '
-          'website helper only works on Android and iOS.',
-        );
-      }
       throw UnsupportedError(
         '$action needs a website session, not just an API '
         'key. $_philomenaWebSessionHelp',
@@ -88,17 +80,27 @@ class PostClient {
   }
 
   /// Performs one Philomena website write (`fave` or `vote` on the
-  /// HTML endpoint) inside the hidden WebView
-  /// ([PhilomenaWebExecutor]), which is a real browser and passes
-  /// Anubis, unlike Dio. The CSRF token is read fresh from the
-  /// WebView page's own meta tag on every write, so there is no
-  /// cached token to go stale.
+  /// HTML endpoint) inside a real browser — the hidden embedded
+  /// WebView on mobile ([PhilomenaWebExecutor]), the hidden native
+  /// browser window on desktop ([PhilomenaDesktopWebExecutor]) —
+  /// which passes Anubis, unlike Dio. The CSRF token is read fresh
+  /// from the browser page's own meta tag on every write, so there
+  /// is no cached token to go stale.
   Future<void> _philomenaWrite({
     required int id,
     required String action,
     required String method,
     Map<String, dynamic>? data,
   }) async {
+    if (philomenaDesktopWebView) {
+      await PhilomenaDesktopWebExecutor.write(
+        host: identity.host,
+        path: '/images/$id/$action',
+        method: method,
+        body: data,
+      );
+      return;
+    }
     await PhilomenaWebExecutor.write(
       path: '/images/$id/$action',
       method: method,

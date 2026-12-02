@@ -25,12 +25,14 @@ import 'package:webview_flutter/webview_flutter.dart';
 /// `PhilomenaWebViewHost` (see `lib/post/widget/philomena_webview.dart`)
 /// whenever the active identity is a Philomena host — on mobile only:
 /// `webview_flutter` has no Windows or Linux implementation (see
-/// [philomenaWebViewSupported]), so on desktop there is no WebView
-/// and [run] fails fast instead of hanging on a helper that can
-/// never become ready. It registers itself here; the data layer
-/// (`PostClient`) reaches it through this static registry because a
-/// WebView can only live in the widget tree, while the client is
-/// built by the factory below it.
+/// [philomenaWebViewSupported]). Desktop runs the same writes in a
+/// separate native browser window instead (see
+/// `PhilomenaDesktopWebExecutor`); [run] below refuses desktop
+/// outright so a mobile-only call site can never hang on a helper
+/// that does not exist there. It registers itself here; the data
+/// layer (`PostClient`) reaches it through this static registry
+/// because a WebView can only live in the widget tree, while the
+/// client is built by the factory below it.
 class PhilomenaWebExecutor {
   static WebViewController? _controller;
   static Completer<String>? _pending;
@@ -111,10 +113,11 @@ class PhilomenaWebExecutor {
     String script, {
     Duration timeout = const Duration(seconds: 30),
   }) async {
-    if (!philomenaWebViewSupported) {
+    if (!philomenaWebViewSupported || philomenaDesktopWebView) {
       throw UnsupportedError(
-        'The website helper only runs on Android and iOS, so this '
-        'does not work on desktop yet.',
+        'The mobile website helper does not run on desktop; the '
+        'desktop helper (a native browser window) is used there '
+        'instead.',
       );
     }
     final WebViewController? controller = _controller;

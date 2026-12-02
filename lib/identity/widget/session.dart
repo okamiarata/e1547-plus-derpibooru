@@ -72,12 +72,6 @@ class PhilomenaWebSessionSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // No WebView on desktop (see philomenaWebViewSupported): the
-    // capture page would crash the same way the hidden WebView did,
-    // so the section is hidden entirely instead of offering a
-    // sign-in that cannot work. Likes and votes then fail fast with
-    // a message pointing at the mobile app (see PostClient).
-    if (!philomenaWebViewSupported) return const SizedBox.shrink();
     final Identity active = context.watch<IdentityClient>().identity;
     final bool isActive = active.id == identity.id;
     // Status follows the active identity's stored headers, which is
@@ -93,9 +87,15 @@ class PhilomenaWebSessionSection extends StatelessWidget {
         Text('Website session', style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 8),
         Text(
-          'Likes and votes on $host need a website session, not just '
-          'an API key. Sign in on the website below and the app saves '
-          'the session, so the heart and vote buttons work like on e621.',
+          philomenaDesktopWebView
+              ? 'Likes and votes on $host need a website session, not '
+                    'just an API key. Tap the button below to sign in '
+                    'on the website in a browser window; the app saves '
+                    'the session, so the heart and vote buttons work '
+                    'like on e621.'
+              : 'Likes and votes on $host need a website session, not just '
+                    'an API key. Sign in on the website below and the app saves '
+                    'the session, so the heart and vote buttons work like on e621.',
           style: Theme.of(context).textTheme.bodySmall,
         ),
         const SizedBox(height: 8),
@@ -124,8 +124,9 @@ class PhilomenaWebSessionSection extends StatelessWidget {
           OutlinedButton(
             onPressed: () => Navigator.of(context).push(
               MaterialPageRoute(
-                builder: (context) =>
-                    philomenaWebSessionCapturePage(context, identity),
+                builder: (context) => philomenaDesktopWebView
+                    ? PhilomenaDesktopSessionCapturePage(identity: identity)
+                    : philomenaWebSessionCapturePage(context, identity),
               ),
             ),
             child: Text(

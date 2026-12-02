@@ -1014,6 +1014,74 @@ def main() -> int:
           "PhilomenaWebViewHost" in app_src
           and "Offstage" in webview_src
           and "isPhilomenaHost" in webview_src)
+    # --- desktop website helper: the same writes in a native
+    # browser window (desktop_webview_window), not the embedded
+    # widget, which has no Windows/Linux implementation ---
+    desktop_src = (root / "lib/post/data/philomena_desktop.dart").read_text()
+    desktop_capture = (
+        root / "lib/identity/widget/desktop_session.dart"
+    ).read_text()
+    pubspec_src = (root / "pubspec.yaml").read_text()
+    debian_control = (root / "linux/packaging/debian-control").read_text()
+    rpm_spec = (root / "linux/packaging/e1547.spec").read_text()
+    desktop_workflow = (
+        root / ".github/workflows/philomena-desktop.yml"
+    ).read_text()
+    release_workflow = (
+        root / ".github/workflows/philomena-release.yml"
+    ).read_text()
+    tag_widget = (root / "lib/tag/widget/philomena.dart").read_text()
+    check("source: desktop WebView dep + gate",
+          "desktop_webview_window:" in pubspec_src
+          and "philomenaDesktopWebView" in philomena_src
+          and "Platform.isWindows || Platform.isLinux" in philomena_src
+          and "Platform.isWindows" in philomena_src
+          and "Platform.isLinux" in philomena_src)
+    check("source: desktop executor uses a hidden native window",
+          "desktop_webview_window" in desktop_src
+          and "WebviewWindow.create" in desktop_src
+          and "openHidden: true" in desktop_src
+          and "isWebviewAvailable" in desktop_src
+          and "evaluateJavaScript" in desktop_src)
+    check("source: desktop executor posts results through the bridge",
+          "PhilomenaWebResult" in desktop_src
+          and "window.desktopWebview.postMessage" in desktop_src
+          and "addJavaScriptHandler" in desktop_src
+          and "redirect: 'manual'" in desktop_src
+          and "'x-csrf-token'" in desktop_src
+          and "fetch(" in desktop_src)
+    check("source: PostClient branches writes to the desktop executor",
+          "PhilomenaDesktopWebExecutor.write" in post_client
+          and "philomenaDesktopWebView" in post_client
+          and "PhilomenaWebExecutor.write" in post_client)
+    check("source: desktop session capture saves browser cookies",
+          "getAllCookies" in desktop_capture
+          and "savePhilomenaDesktopWebSession" in desktop_capture
+          and "/sessions/new" in desktop_capture
+          and "HttpHeaders.cookieHeader" in desktop_capture
+          and "philomenaBrowserUserAgentHeader" in desktop_capture)
+    check("source: session section + first add open the desktop "
+          "capture on desktop",
+          "PhilomenaDesktopSessionCapturePage" in session_src
+          and "PhilomenaDesktopSessionCapturePage" in identity_src
+          and "philomenaDesktopWebView" in session_src
+          and "philomenaDesktopWebView" in identity_src)
+    check("source: mobile hidden WebView not mounted on desktop",
+          "philomenaDesktopWebView" in webview_src
+          and "if (!philomenaWebViewSupported || philomenaDesktopWebView)"
+          in webview_src)
+    check("source: tag links read through the desktop executor "
+          "on desktop",
+          "PhilomenaDesktopWebExecutor.readTagPage" in tag_widget
+          and "philomenaDesktopWebView" in tag_widget)
+    check("source: Linux packaging pulls WebKitGTK for the desktop "
+          "WebView",
+          "libwebkit2gtk-4.1-0" in debian_control
+          and "libwebkit2gtk-4.1.so.0" in rpm_spec
+          and "libwebkit2gtk-4.1-dev" in desktop_workflow
+          and "libwebkit2gtk-4.1-dev" in release_workflow
+          and "libsoup-3.0-dev" in desktop_workflow
+          and "libsoup-3.0-dev" in release_workflow)
     user_client = (root / "lib/user/data/client.dart").read_text()
     user_json = (root / "lib/user/data/json.dart").read_text()
     user_model = (root / "lib/user/data/user.dart").read_text()

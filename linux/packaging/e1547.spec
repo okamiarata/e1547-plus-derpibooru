@@ -5,7 +5,7 @@ Summary: A sophisticated e621 browser
 License: GPL-3.0-only
 URL: https://github.com/okamiarata/e1547-plus-derpibooru
 BuildArch: x86_64
-Requires: libgtk-3.so.0()(64bit), libmpv.so.2()(64bit), libEGL.so.1()(64bit), libGLESv2.so.2()(64bit), hicolor-icon-theme
+Requires: libgtk-3.so.0()(64bit), libmpv.so.2()(64bit), libEGL.so.1()(64bit), libGLESv2.so.2()(64bit), libwebkit2gtk-4.1.so.0()(64bit), hicolor-icon-theme
 
 %description
 e1547 is a sophisticated e621 browser. This fork adapts it for

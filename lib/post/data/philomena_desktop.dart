@@ -1,0 +1,357 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:desktop_webview_window/desktop_webview_window.dart';
+import 'package:e1547/identity/identity.dart';
+import 'package:e1547/logs/logs.dart';
+import 'package:e1547/post/data/philomena_web.dart';
+import 'package:e1547/shared/shared.dart';
+
+/// Runs Philomena website writes (fave/vote) on desktop inside a
+/// hidden native browser window instead of Dio — the desktop twin of
+/// [PhilomenaWebExecutor] (mobile).
+///
+/// `webview_flutter` has no Windows or Linux implementation, so the
+/// mobile hidden widget cannot exist on desktop. This executor uses
+/// `desktop_webview_window` instead (WebView2 on Windows, WebKitGTK
+/// on Linux): a separate native window, created hidden
+/// (`openHidden: true`), which is a real browser just like the
+/// mobile WebView, so the site's own JavaScript `fetch` works there
+/// and Dio's Anubis problem does not apply. The window is created
+/// lazily on the first write for a host (nothing loads, and no data
+/// is used, until the first heart or vote tap), one per Philomena
+/// host, and it stays alive — idle — for the rest of the app run.
+///
+/// The result protocol is the same as the mobile executor's: scripts
+/// post `'status:<n>'`, `'no-csrf'`, `'redirected'` or `'error:...'`
+/// through the [channelName] bridge (`window.desktopWebview`
+/// instead of the mobile `JavaScriptChannel`), and [write] maps
+/// them to success or a clear `UnsupportedError`.
+///
+/// Two things the PoC (`okamiarata/dww-poc`, 2026-12-02) proved
+/// about this engine: the window runs JavaScript and the site's
+/// `fetch` (200), and all windows share one cookie store — so the
+/// hidden window loads already signed in once the website session
+/// was captured in the visible sign-in window. What the PoC could
+/// NOT prove: the bot challenge. In the CI test environment
+/// (datacenter IP, virtual display, no GPU) Cloudflare's "Just a
+/// moment..." challenge never completes, so the page never reaches
+/// Anubis or the site itself and no CSRF token ever appears — the
+/// writes then fail with the session message below. On a real
+/// machine (residential IP, real display) the challenge is expected
+/// to complete, but that is only proven by testing on one.
+class PhilomenaDesktopWebExecutor {
+  static final Map<String, _DesktopWebview> _webviews = {};
+
+  static final Logger _logger = Logger('PhilomenaDesktopWeb');
+
+  /// The name of the JavaScript bridge channel the hidden window
+  /// uses to post write results back. Must match the mobile
+  /// executor's channel ([PhilomenaWebExecutor.channelName]) — the
+  /// same result protocol, only the bridge differs
+  /// (`window.desktopWebview.postMessage` instead of the mobile
+  /// `JavaScriptChannel`).
+  static const String channelName = 'PhilomenaWebResult';
+
+  /// The hidden window for [host], creating it (and waiting for its
+  /// page to load and its bot challenge to clear) on first use.
+  static Future<_DesktopWebview> _ensureWebview(String host) async {
+    final _DesktopWebview? existing = _webviews[host];
+    if (existing != null) return existing;
+    // On Windows this checks the WebView2 runtime is installed at
+    // all; on Linux it always returns true (the plugin has no such
+    // check there — a missing WebKitGTK instead fails `create`
+    // below, which is caught and reworded there).
+    if (!await WebviewWindow.isWebviewAvailable()) {
+      throw UnsupportedError(
+        'The WebView2 runtime is not installed on this computer, so '
+        'the website helper cannot run. Install "Microsoft Edge '
+        'WebView2 Runtime" from Microsoft and try again.',
+      );
+    }
+    final String userDataFolder =
+        await philomenaDesktopWebView2UserDataFolder();
+    final Webview webview;
+    try {
+      webview = await WebviewWindow.create(
+        configuration: CreateConfiguration(
+          title: 'e1547 website helper',
+          openHidden: true,
+          windows: WindowsWebviewOptions(userDataFolder: userDataFolder),
+        ),
+      );
+    } on Object catch (e) {
+      throw UnsupportedError(
+        'The website helper could not open its browser window ($e). '
+        'On Linux this usually means WebKitGTK is missing: install '
+        'libwebkit2gtk-4.1-0 for your distribution and try again.',
+      );
+    }
+    final _DesktopWebview entry = _DesktopWebview(webview);
+    _webviews[host] = entry;
+    webview.addJavaScriptHandler(channelName, (Object? data, String origin) {
+      if (data is String) {
+        entry.deliverResult(data);
+      }
+    });
+    webview.onClose.then((_) {
+      _webviews.remove(host);
+      entry.failPending(StateError('Hidden Philomena browser window closed.'));
+    });
+    await webview.launch(normalizeHostUrl(host));
+    entry.ready = await _waitForCsrf(webview);
+    return entry;
+  }
+
+  /// Waits for the page to finish loading, then for the CSRF meta
+  /// tag to appear (a bot-challenge page has none). The challenge
+  /// takes a few seconds on a real machine; waits up to 30 s, then
+  /// gives up — the write then fails fast with the session message
+  /// instead of hanging on a helper that can never become ready.
+  static Future<bool> _waitForCsrf(Webview webview) async {
+    for (var i = 0; i < 60; i++) {
+      try {
+        if (!webview.navigationState.value.isLoading) break;
+      } on Object catch (_) {
+        break;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+    for (var i = 0; i < 15; i++) {
+      try {
+        final Object? result = await webview.evaluateJavaScript(
+          "document.querySelector('meta[name=\"csrf-token\"]') "
+          "? 'YES' : 'NO'",
+        );
+        if (result == 'YES') return true;
+      } on Object catch (_) {
+        // The page is still loading (or the window closed): keep
+        // waiting for the load to settle.
+      }
+      await Future<void>.delayed(const Duration(seconds: 2));
+    }
+    return false;
+  }
+
+  /// One quick check for the CSRF token, for a window that already
+  /// exists but was not ready yet (its challenge may have completed
+  /// since the last attempt).
+  static Future<bool> _hasCsrf(Webview webview) async {
+    try {
+      final Object? result = await webview.evaluateJavaScript(
+        "document.querySelector('meta[name=\"csrf-token\"]') "
+        "? 'YES' : 'NO'",
+      );
+      return result == 'YES';
+    } on Object catch (_) {
+      return false;
+    }
+  }
+
+  /// Runs [script] in the hidden window for [host] and returns the
+  /// string the script posts back through the [channelName] bridge.
+  static Future<String> run({
+    required String host,
+    required String script,
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
+    if (!philomenaDesktopWebView) {
+      throw UnsupportedError(
+        'The desktop website helper only runs on Windows and Linux.',
+      );
+    }
+    final _DesktopWebview entry = await _ensureWebview(host);
+    if (entry.pending != null) {
+      throw StateError('A website write is already running.');
+    }
+    if (!entry.ready) {
+      entry.ready = await _hasCsrf(entry.webview);
+    }
+    if (!entry.ready) {
+      throw UnsupportedError(
+        'The website helper could not load the site — the bot check '
+        'did not complete, so there is no page to run the like in. '
+        'Connect the website session: open this account, tap Edit, '
+        'then "Website session", and sign in on the website (tick '
+        '"Remember me"). If the check keeps failing, the like needs '
+        'the mobile app for now.',
+      );
+    }
+    final Completer<String> pending = Completer<String>();
+    entry.pending = pending;
+    try {
+      await entry.webview.evaluateJavaScript(script);
+      return await pending.future.timeout(timeout);
+    } finally {
+      if (entry.pending == pending) entry.pending = null;
+    }
+  }
+
+  /// Reads a Philomena tag page (`/tags/<slug>`) from inside the
+  /// hidden window and extracts the tag's associated links and
+  /// users — the same page the mobile executor reads, because the
+  /// JSON API deliberately omits artist-link URLs.
+  static Future<
+    ({
+      List<({String text, String href})> links,
+      List<({String text, String href})> users,
+    })
+  >
+  readTagPage({required String host, required String slug}) async {
+    final String script =
+        '''
+      (async () => {
+        const post = (value) => window.desktopWebview.postMessage('$channelName', value);
+        const sectionAnchors = (doc, label, stopLabels, filter) => {
+          const out = [];
+          const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+          let node, found = false;
+          while ((node = walker.nextNode())) {
+            if (!found) {
+              if (node.nodeType === 3 && node.textContent.trim() === label) found = true;
+              continue;
+            }
+            if (node.nodeType === 3) {
+              const t = node.textContent.trim();
+              if (stopLabels.some((s) => t.startsWith(s))) break;
+              continue;
+            }
+            if (node.tagName === 'A') {
+              const raw = node.getAttribute('href') || '';
+              if (!filter(raw)) break;
+              const href = raw.startsWith('/') ? location.origin + raw : raw;
+              out.push({text: (node.textContent || '').trim(), href});
+            }
+          }
+          return out;
+        };
+        try {
+          const res = await fetch('/tags/$slug');
+          if (!res.ok) { post('error:status:' + res.status); return; }
+          const html = await res.text();
+          const doc = new DOMParser().parseFromString(html, 'text/html');
+          const links = sectionAnchors(doc, 'Associated links:', ['Associated users:'], (href) => /^https?:\\/\\//.test(href) && !href.includes(location.host));
+          const users = sectionAnchors(doc, 'Associated users:', [], (href) => href.includes('/profiles/'));
+          post(JSON.stringify({links, users}));
+        } catch (e) {
+          post('error:' + e);
+        }
+      })();
+    ''';
+    String result;
+    try {
+      result = await run(host: host, script: script);
+    } on TimeoutException {
+      throw UnsupportedError(
+        'The site took too long to answer. '
+        'Check the connection and try again.',
+      );
+    }
+    _logger.debug('Website tag page answered', {'result': result});
+    if (result.startsWith('error:')) {
+      throw UnsupportedError(
+        'Website tag page failed '
+        '(${result.substring('error:'.length)}).',
+      );
+    }
+    final Map<String, dynamic> data =
+        jsonDecode(result) as Map<String, dynamic>;
+    List<({String text, String href})> parse(String key) =>
+        ((data[key] as List? ?? []).whereType<Map>())
+            .map(
+              (e) => (
+                text: e['text'] as String? ?? '',
+                href: e['href'] as String? ?? '',
+              ),
+            )
+            .where((e) => e.href.isNotEmpty)
+            .toList();
+    return (links: parse('links'), users: parse('users'));
+  }
+
+  /// Performs one Philomena website write (`fave` or `vote` on the
+  /// HTML endpoint) from inside the hidden window, exactly the way
+  /// the site's own JavaScript does it: the CSRF token is read from
+  /// the page's own meta tag and the request is a `fetch` with
+  /// `x-csrf-token` and `x-requested-with: xmlhttprequest`.
+  /// Redirects are not followed: a redirect means the session
+  /// expired and the site is sending us to the login page.
+  static Future<void> write({
+    required String host,
+    required String path,
+    required String method,
+    Map<String, dynamic>? body,
+  }) async {
+    final String script =
+        '''
+      (async () => {
+        const post = (value) => window.desktopWebview.postMessage('$channelName', value);
+        const token = document.querySelector('meta[name="csrf-token"]')?.content;
+        if (!token) { post('no-csrf'); return; }
+        try {
+          const res = await fetch('$path', {
+            method: '$method',
+            redirect: 'manual',
+            headers: {
+              'x-csrf-token': token,
+              'x-requested-with': 'xmlhttprequest',
+              'content-type': 'application/json',
+            },
+            body: ${body == null ? 'undefined' : jsonEncode(body)},
+          });
+          if (res.type === 'opaqueredirect' || res.status === 0) {
+            post('redirected');
+          } else {
+            post('status:' + res.status);
+          }
+        } catch (e) {
+          post('error:' + e);
+        }
+      })();
+    ''';
+    String result;
+    try {
+      result = await run(host: host, script: script);
+    } on TimeoutException {
+      throw UnsupportedError(
+        'The site took too long to answer the like. '
+        'Check the connection and try again.',
+      );
+    }
+    _logger.debug('Website write answered', {'result': result});
+    if (result == 'no-csrf' || result == 'redirected') {
+      throw UnsupportedError(
+        'Your website session has expired. '
+        'Connect the website session: open this account, tap Edit, '
+        'then "Website session", and sign in on the website '
+        '(tick "Remember me").',
+      );
+    }
+    if (result.startsWith('status:')) {
+      final int status = int.parse(result.substring('status:'.length));
+      if (status >= 200 && status < 300) return;
+      throw UnsupportedError('The site answered the like with status $status.');
+    }
+    throw UnsupportedError('Website write failed ($result).');
+  }
+}
+
+/// One hidden browser window for one Philomena host, with the
+/// write-in-flight state the mobile executor keeps in statics.
+class _DesktopWebview {
+  _DesktopWebview(this.webview);
+
+  final Webview webview;
+  Completer<String>? pending;
+  bool ready = false;
+
+  void deliverResult(String message) {
+    pending?.complete(message);
+    pending = null;
+  }
+
+  void failPending(Object error) {
+    pending?.completeError(error);
+    pending = null;
+  }
+}

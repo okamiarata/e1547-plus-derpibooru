@@ -4,5 +4,5 @@ Section: web
 Priority: optional
 Architecture: amd64
 Maintainer: clragon <clragon@clynamic.net>
-Depends: libgtk-3-0, libmpv2, libegl1, libgles2, hicolor-icon-theme
+Depends: libgtk-3-0, libmpv2, libegl1, libgles2, hicolor-icon-theme, libwebkit2gtk-4.1-0
 Description: A sophisticated e621 browser
