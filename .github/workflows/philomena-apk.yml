@@ -50,11 +50,16 @@ jobs:
         # No `if:` on the secret here: GitHub does not allow the
         # `secrets` context in `if` expressions, so the check lives
         # inside the script (an unset secret restores nothing and
-        # the build falls back to a generated debug key).
+        # the build falls back to a generated debug key). The
+        # fingerprint printed here is public certificate info, not
+        # a secret — it proves which key the build will sign with.
         run: |
           if [ -n "${{ secrets.FORK_DEBUG_KEYSTORE }}" ]; then
             mkdir -p ~/.android
             echo "${{ secrets.FORK_DEBUG_KEYSTORE }}" | base64 -d > ~/.android/debug.keystore
+            keytool -list -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey 2>/dev/null | grep SHA256 || echo "restored keystore unreadable"
+          else
+            echo "FORK_DEBUG_KEYSTORE is empty, using a generated debug key"
           fi
 
       - name: build profile APK
