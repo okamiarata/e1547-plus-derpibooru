@@ -65,6 +65,17 @@ jobs:
       - name: build profile APK
         run: flutter build apk --profile
 
+      - name: check which key signed the APK
+        # Diagnostic (2026-12-01): the restore step proved the file is
+        # our keystore, yet the APK came out signed with another key.
+        # Print the keystore fingerprint AFTER the build: if it
+        # changed, the build overwrote the file; if it is still ours,
+        # the build used a different file and the fix belongs in the
+        # Gradle signing config instead.
+        run: |
+          ls -la ~/.android/debug.keystore
+          keytool -list -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey 2>/dev/null | grep SHA256 || echo "keystore unreadable after build"
+
       - name: upload profile APK
         uses: actions/upload-artifact@v7
         with:
