@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:e1547/app/app.dart';
+import 'package:e1547/logs/logs.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/foundation.dart';
@@ -37,7 +38,22 @@ class AppInitState extends State<AppInit> {
     final storage = await initializeAppStorage();
     await backfillOnboardingSeen(storage);
     unawaited(initializeBackgroundTasks());
-    VideoService.ensureInitialized();
+    try {
+      VideoService.ensureInitialized();
+    } on Object catch (e, s) {
+      // Video needs the system libmpv, and media_kit rethrows when
+      // it cannot load it — without this catch the whole app dies
+      // before showing anything. The Flatpak's GNOME runtime has no
+      // mpv (verified 2026-12-02: the Flatpak never opened at all),
+      // and any Linux install without libmpv2 hits the same wall,
+      // so video just stays unavailable and everything else works.
+      Logger('AppInit').warn(
+        'Video playback unavailable: media_kit could not load libmpv',
+        null,
+        e,
+        s,
+      );
+    }
     return (
       logs: logs,
       storage: storage,

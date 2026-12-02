@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:e1547/logs/logs.dart';
+import 'package:e1547/shared/shared.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 /// Runs Philomena website writes (fave/vote) inside the app's hidden
@@ -22,10 +23,14 @@ import 'package:webview_flutter/webview_flutter.dart';
 ///
 /// The hidden WebView is mounted at the app root by
 /// `PhilomenaWebViewHost` (see `lib/post/widget/philomena_webview.dart`)
-/// whenever the active identity is a Philomena host. It registers
-/// itself here; the data layer (`PostClient`) reaches it through
-/// this static registry because a WebView can only live in the
-/// widget tree, while the client is built by the factory below it.
+/// whenever the active identity is a Philomena host — on mobile only:
+/// `webview_flutter` has no Windows or Linux implementation (see
+/// [philomenaWebViewSupported]), so on desktop there is no WebView
+/// and [run] fails fast instead of hanging on a helper that can
+/// never become ready. It registers itself here; the data layer
+/// (`PostClient`) reaches it through this static registry because a
+/// WebView can only live in the widget tree, while the client is
+/// built by the factory below it.
 class PhilomenaWebExecutor {
   static WebViewController? _controller;
   static Completer<String>? _pending;
@@ -106,6 +111,12 @@ class PhilomenaWebExecutor {
     String script, {
     Duration timeout = const Duration(seconds: 30),
   }) async {
+    if (!philomenaWebViewSupported) {
+      throw UnsupportedError(
+        'The website helper only runs on Android and iOS, so this '
+        'does not work on desktop yet.',
+      );
+    }
     final WebViewController? controller = _controller;
     if (controller == null) {
       throw UnsupportedError(

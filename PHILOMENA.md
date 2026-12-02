@@ -929,6 +929,31 @@ runtime, which ships GTK3 but NOT mpv, so video inside the
 Flatpak is a known gap until an mpv module is added (images and
 browsing work).
 
+Two desktop-only limits, both fixed 2026-12-02 after the first
+desktop release broke on them:
+- The hidden WebView — and with it likes/votes — is mobile-only.
+  `webview_flutter` ships no Windows or Linux implementation, so
+  creating a `WebViewController` there throws `UnimplementedError`
+  and, in a profile/release build, the whole app goes blank the
+  moment a Philomena identity becomes active (the AppImage went
+  blank right after signing in with Derpibooru). The WebView host,
+  the website-session capture page (including the first-add offer)
+  and the website-session section are all gated on
+  `philomenaWebViewSupported` (Android/iOS/macOS); on desktop the
+  heart and vote buttons fail fast with a message pointing at the
+  mobile app, and the tag-links section hides silently. Desktop
+  keeps everything the JSON API offers.
+- Video must not kill the app. `VideoService.ensureInitialized()`
+  runs at startup and media_kit rethrows when it cannot load
+  libmpv, so a system without it died before showing anything —
+  that is why the Flatpak never opened at all. Startup now catches
+  that failure and logs it, so the app opens and everything but
+  video works. Bundling mpv into the Flatpak was considered and
+  rejected: its shared-library closure on the Ubuntu builder is
+  227 libraries (SDL2, OpenCL, X11, codec libs and more), so the
+  real fix is building mpv from source in the manifest, which is
+  future work.
+
 **Signing — why an older install blocks the new one:** the fork
 keeps the original package name (`net.e1547`), so Android treats
 every build as an update of the same app and refuses the install

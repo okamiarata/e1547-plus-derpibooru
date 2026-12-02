@@ -34,7 +34,21 @@
 /// `my:faves` (also `my:upvotes`, `my:uploads`, `my:watched`) only works
 /// with a key — anonymous it is a 400 (verified live).
 
+import 'dart:io';
+
 import 'package:dio/dio.dart';
+
+/// Whether the hidden WebView the Philomena website writes run in
+/// can exist on this device. `webview_flutter` only ships Android,
+/// iOS and macOS implementations; on Windows and Linux creating a
+/// `WebViewController` throws `UnimplementedError`, which in a
+/// profile/release build blanks the whole app — so the hidden
+/// WebView, the website-session capture page and the website-session
+/// section are all gated on this. Desktop keeps everything the JSON
+/// API offers (search, favorites list, profiles, pools, forums, tag
+/// info); likes and votes need the mobile app for now.
+bool get philomenaWebViewSupported =>
+    Platform.isAndroid || Platform.isIOS || Platform.isMacOS;
 
 /// Header name under which the browser user agent captured from the
 /// WebView is stored in an `Identity`'s headers map (same storage as

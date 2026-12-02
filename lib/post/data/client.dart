@@ -66,9 +66,20 @@ class PostClient {
 
   /// Throws when a Philomena write needs a website session, because
   /// the JSON API has no fave/vote endpoints and the website's HTML
-  /// endpoints only accept a signed-in session cookie.
+  /// endpoints only accept a signed-in session cookie. On desktop
+  /// there is no WebView to capture a session with at all (see
+  /// philomenaWebViewSupported), so the message points at the
+  /// mobile app instead of at a session option that does not exist
+  /// there.
   void _throwIfPhilomenaNoWebSession(String action) {
     if (_isPhilomena && !hasPhilomenaWebSession(identity.headers)) {
+      if (!philomenaWebViewSupported) {
+        throw UnsupportedError(
+          '$action needs the mobile app for now: likes and votes on '
+          'Philomena hosts run through a website session, and the '
+          'website helper only works on Android and iOS.',
+        );
+      }
       throw UnsupportedError(
         '$action needs a website session, not just an API '
         'key. $_philomenaWebSessionHelp',

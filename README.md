@@ -172,6 +172,8 @@ Pick the format for your system, all from the [latest release](https://github.co
 
 Linux needs system GTK3. The AppImage and the tarball also need libmpv2 installed for video playback. The Flatpak runs on the GNOME runtime, which has no mpv, so video inside the Flatpak does not work yet.
 
+On desktop, likes and votes need the mobile app for now: they run through a website session in a hidden browser that only exists on Android and iOS. Browsing, your Favorites, profiles, pools, forums and tag info all work on desktop.
+
 ## Compilation
 
 You can compile the app from source:

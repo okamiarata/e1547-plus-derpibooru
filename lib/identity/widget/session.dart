@@ -72,6 +72,12 @@ class PhilomenaWebSessionSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // No WebView on desktop (see philomenaWebViewSupported): the
+    // capture page would crash the same way the hidden WebView did,
+    // so the section is hidden entirely instead of offering a
+    // sign-in that cannot work. Likes and votes then fail fast with
+    // a message pointing at the mobile app (see PostClient).
+    if (!philomenaWebViewSupported) return const SizedBox.shrink();
     final Identity active = context.watch<IdentityClient>().identity;
     final bool isActive = active.id == identity.id;
     // Status follows the active identity's stored headers, which is
