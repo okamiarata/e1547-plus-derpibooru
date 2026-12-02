@@ -60,6 +60,7 @@ jobs:
             - Sign in with your Derpibooru username and API key (from your account settings on the website); your Favorites page and the fave/vote state on posts.
             - Likes and votes via the website session (sign in on the website from Edit account, with "Remember me" ticked).
             - User profiles and avatars, artist tags, comics and series as pools, the forums reader, and tag info.
+            - Tantabus support (tantabus.ai) — the AI-generated art booru where Derpibooru's AI art moved, with its own Everything filter and creator: artist tags.
             - Profile build: near-release speed, signed with the debug key.
 
             Install the APK, add an account with host https://derpibooru.org, and see the README for the sign-in steps.
