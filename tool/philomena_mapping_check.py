@@ -1168,6 +1168,21 @@ def main() -> int:
           "on Object catch (_)" in pool_client
           and "?? 'updated_at'" in pool_client
           and "a pool whose date cannot be read sorts last" in pool_client)
+    check("source: Pools tag searches retry transient failures",
+          "attempt < 3" in pool_client
+          and "Retry a few times" in pool_client)
+    flatpak_manifest = (root / "linux/packaging/net.e1547.yaml").read_text()
+    check("source: Flatpak bundles mpv from source, no video stub",
+          "name: libplacebo" in flatpak_manifest
+          and "v7.387.0" in flatpak_manifest
+          and "name: mpv" in flatpak_manifest
+          and "v0.42.0" in flatpak_manifest
+          and "-Dlibmpv=true" in flatpak_manifest
+          and "-Dcplayer=false" in flatpak_manifest
+          and "path: libmedia_kit_video_plugin.so" not in flatpak_manifest
+          and "cp libmedia_kit_video_plugin.so" not in flatpak_manifest
+          and "flatpak-video-stub.c" not in desktop_workflow
+          and "flatpak-video-stub.c" not in release_workflow)
     video_widget = (root / "lib/post/widget/shared/video.dart").read_text()
     post_tile = (root / "lib/post/widget/search/widget/tile.dart").read_text()
     check("source: grid tiles show a paused video thumbnail when "

@@ -945,10 +945,10 @@ the same files, so don't "simplify" them away):
   proves nothing until the bundle is opened and checked.
 
 Runtime notes: Linux needs system GTK3; the AppImage and tarball
-also need libmpv2 for video. The Flatpak runs on the GNOME
-runtime, which ships GTK3 but NOT mpv, so video inside the
-Flatpak is a known gap until an mpv module is added (images and
-browsing work).
+also need libmpv2 for video. The Flatpak builds mpv from source
+against the GNOME runtime's ffmpeg (libplacebo + mpv modules in
+`linux/packaging/net.e1547.yaml`, library only), so video works
+there too — the earlier no-op video stub is retired.
 
 Two desktop-only limits, the first fixed 2026-12-02 after the
 first desktop release broke on them:
@@ -1002,28 +1002,30 @@ first desktop release broke on them:
   directly, so the throw escaped before the bridge answer was
   awaited. `run()` now swallows exactly that error and waits for
   the bridge answer; any other evaluate error is rethrown.
-- Video must not kill the app, and the Flatpak needs a stub to
-  start at all. `VideoService.ensureInitialized()` runs at startup
-  and media_kit rethrows when it cannot load libmpv; startup now
-  catches that failure and logs it. But the catch alone does not
-  save an install without libmpv: `libmedia_kit_video_plugin.so`
-  links `libmpv.so.2` at load time (its only NEEDED entry beyond
-  the Flutter/GTK libs), so the process dies in the dynamic loader
-  before any Dart code runs — verified 2026-12-02, exit 127 with
-  libmpv hidden. That is why the Flatpak never opened at all. The
-  Flatpak now ships a no-op stub for the video plugin
-  (`linux/packaging/flatpak-video-stub.c`, built by the workflow):
-  it exports the one symbol the Flutter registrant calls, so the
-  loader is satisfied, the app starts, and the startup catch
-  handles the missing libmpv — everything but video works.
-  Verified the same way: the release bundle with the stub, run
-  with libmpv hidden, opens to the onboarding screen and stays
-  alive. Bundling Ubuntu's libmpv was measured and rejected: its
-  closure is 92 libraries / 162 MB the runtime does not provide
-  (ffmpeg 6's `libavcodec.so.60` while the runtime ships `.61`,
-  plus libass, libplacebo, codec libs and speech-synthesis voices).
-  The real fix is building mpv from source against the runtime's
-  ffmpeg, which is future work.
+- Video must not kill the app, and the Flatpak used to need a
+  stub to start at all. `VideoService.ensureInitialized()` runs
+  at startup and media_kit rethrows when it cannot load libmpv;
+  startup now catches that failure and logs it. But the catch
+  alone does not save an install without libmpv:
+  `libmedia_kit_video_plugin.so` links `libmpv.so.2` at load time
+  (its only NEEDED entry beyond the Flutter/GTK libs), so the
+  process dies in the dynamic loader before any Dart code runs —
+  verified 2026-12-02, exit 127 with libmpv hidden. That is why
+  the Flatpak never opened at all. It first shipped a no-op stub
+  for the video plugin (`linux/packaging/flatpak-video-stub.c`,
+  built by the workflow): it exports the one symbol the Flutter
+  registrant calls, so the loader is satisfied, the app starts,
+  and the startup catch handles the missing libmpv — everything
+  but video works. Bundling Ubuntu's libmpv was measured and
+  rejected: its closure is 92 libraries / 162 MB the runtime
+  does not provide (ffmpeg 6's `libavcodec.so.60` while the
+  runtime ships `.61`, plus libass, libplacebo, codec libs and
+  speech-synthesis voices). Fixed 2026-12-02 by building mpv
+  from source against the runtime's ffmpeg instead (libplacebo
+  v7.387.0 + mpv v0.42.0, library only, as manifest modules):
+  the libraries land in `/app/lib`, next to the real video
+  plugin, so the loader finds them and video plays in the
+  Flatpak. The stub file stays in the repo, retired.
 
 **Signing — why an older install blocks the new one:** the fork
 keeps the original package name (`net.e1547`), so Android treats

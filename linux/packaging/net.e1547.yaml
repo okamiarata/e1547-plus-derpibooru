@@ -9,12 +9,16 @@
 # The icon must be named after the app ID or flatpak-builder will
 # not export it, so it is installed as net.e1547.e1547.png and the
 # desktop file's Icon= is rewritten to match.
-# Video is disabled in the Flatpak: the GNOME runtime has no libmpv
-# and the real video plugin links libmpv.so.2 at load time, so the
-# app cannot start with it. The workflow builds a no-op stub from
-# linux/packaging/flatpak-video-stub.c and this manifest overwrites
-# the real plugin with it (see the stub source for the full story);
-# the app then starts and everything but video works.
+# Video works in the Flatpak: the GNOME runtime has no libmpv and
+# the real video plugin links libmpv.so.2 at load time, so the app
+# cannot start with it — unless mpv is built from source against
+# the runtime's ffmpeg, which is what the libplacebo and mpv
+# modules below do (libmpv only, no player binary). The mpv
+# libraries land in /app/lib, next to the video plugin, so the
+# loader finds them. (An earlier no-op stub for the video plugin,
+# linux/packaging/flatpak-video-stub.c, is retired and no longer
+# used; the file stays in the repo because it cannot be deleted
+# through the push helper.)
 app-id: net.e1547.e1547
 runtime: org.gnome.Platform
 runtime-version: '48'
@@ -29,13 +33,50 @@ finish-args:
   - --share=network
   - --filesystem=home
 modules:
+  # libplacebo, for mpv's OpenGL render path (media_kit renders
+  # video through mpv_render). Versions follow Flathub's mpv
+  # (io.mpv.Mpv), which targets the same runtimes.
+  - name: libplacebo
+    buildsystem: meson
+    config-opts:
+      - -Dvulkan=enabled
+      - -Dshaderc=enabled
+    cleanup:
+      - /include
+      - /lib/pkgconfig
+    sources:
+      - type: git
+        url: https://code.videolan.org/videolan/libplacebo.git
+        tag: v7.387.0
+        commit: 275f7dea27924cdd34ab2e6c20e448b6bc4fab65
+  # mpv, library only: media_kit loads libmpv.so.2, it never runs
+  # the mpv player, so cplayer and the docs are off. Anything not
+  # listed stays on meson's auto default: a missing SDK library
+  # turns its feature off instead of failing the build.
+  - name: mpv
+    buildsystem: meson
+    config-opts:
+      - -Dlibmpv=true
+      - -Dcplayer=false
+      - -Dman-pages=disabled
+      - -Dhtml-build=disabled
+      - -Dwerror=false
+    cleanup:
+      - /include
+      - /lib/pkgconfig
+      - /share/man
+      - /share/doc
+    sources:
+      - type: git
+        url: https://github.com/mpv-player/mpv.git
+        tag: v0.42.0
+        commit: b0841e8c4d156b8403dc1876c4cbd9011eb583f3
   - name: e1547
     buildsystem: simple
     build-commands:
       - mkdir -p /app/bin
       - cp -r e1547 lib data /app/
       - ln -sf /app/e1547 /app/bin/e1547
-      - cp libmedia_kit_video_plugin.so /app/lib/libmedia_kit_video_plugin.so
       - install -Dm644 net.e1547.desktop /app/share/applications/net.e1547.e1547.desktop
       - install -Dm644 e1547.png /app/share/icons/hicolor/256x256/apps/net.e1547.e1547.png
       - sed -i 's/^Icon=e1547$/Icon=net.e1547.e1547/' /app/share/applications/net.e1547.e1547.desktop
@@ -46,5 +87,3 @@ modules:
         path: net.e1547.desktop
       - type: file
         path: e1547.png
-      - type: file
-        path: libmedia_kit_video_plugin.so

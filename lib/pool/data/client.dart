@@ -123,19 +123,35 @@ class PoolClient {
         ? '$namespace:*'
         : '$namespace:*${name.trim()}*';
     Future<List<Tag>> search(String q) async {
-      final Response response = await dio.get(
-        '/api/v1/json/search/tags',
-        queryParameters: {
-          'q': q,
-          'page': page ?? 1,
-          'per_page': perPage,
-          ..._philomenaAuth,
-        }.toQuery(),
-        cancelToken: cancelToken,
-      );
-      final Object? rawTags = (response.data as Map<String, dynamic>)['tags'];
-      final List<dynamic> tags = rawTags is List ? rawTags : [];
-      return tags.map<Tag>(PhilomenaTag.fromJson).toList();
+      // The tag searches are the only unprotected network calls in
+      // a page load: if either throws, the whole page fails, and on
+      // a mobile connection a transient failure is a matter of time
+      // (the page then loads fine on "Try again"). Retry a few times
+      // instead of making the user tap.
+      for (int attempt = 0; attempt < 3; attempt++) {
+        try {
+          final Response response = await dio.get(
+            '/api/v1/json/search/tags',
+            queryParameters: {
+              'q': q,
+              'page': page ?? 1,
+              'per_page': perPage,
+              ..._philomenaAuth,
+            }.toQuery(),
+            cancelToken: cancelToken,
+          );
+          final Object? rawTags =
+              (response.data as Map<String, dynamic>)['tags'];
+          final List<dynamic> tags = rawTags is List ? rawTags : [];
+          return tags.map<Tag>(PhilomenaTag.fromJson).toList();
+        } on Object catch (_) {
+          if (attempt == 2) rethrow;
+          await Future<void>.delayed(
+            Duration(milliseconds: 500 * (attempt + 1)),
+          );
+        }
+      }
+      throw StateError('unreachable');
     }
 
     final List<List<Tag>> results = await Future.wait([
