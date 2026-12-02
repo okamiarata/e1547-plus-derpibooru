@@ -6,14 +6,10 @@
     <td width="80%">
       <h1>e1547</h1>
       <h4>A sophisticated e621 browser</h4>
-      <a href="https://github.com/clynamic/e1547/commits/master"><img src="https://img.shields.io/github/commit-activity/m/clynamic/e1547"></a>
-      <a href="https://github.com/clynamic/e1547/commits/master"><img src="https://img.shields.io/github/last-commit/clynamic/e1547"></a>
-      <a href="blob/master/LICENSE"><img src="https://img.shields.io/github/license/clynamic/e1547"></a>
-      <a href="https://discord.gg/MRwKGqfmUz"><img src="https://img.shields.io/discord/763321712766877727.svg?label=&logo=discord&logoColor=ffffff&color=7389D8&labelColor=6A7EC2"></a>
-      <a href="https://e1547.clynamic.net"><img src="https://img.shields.io/badge/website-clynamic-FDB245"></a>
-      <a href="https://f-droid.org/packages/net.e1547"><img src="https://img.shields.io/f-droid/v/net.e1547"></a>
-      <a href="https://play.google.com/store/apps/details?id=net.e1547"><img src="https://img.shields.io/endpoint?color=green&logo=google-play&logoColor=green&url=https%3A%2F%2Fplay.cuzi.workers.dev%2Fplay%3Fi%3Dnet.e1547%26gl%3DUS%26hl%3Den%26l%3DGoogle%2520Play%26m%3D%24version"></a>
-      <a href="https://github.com/clynamic/e1547/releases/latest"><img src="https://img.shields.io/github/downloads/clynamic/e1547/total"></a>
+      <a href="https://github.com/okamiarata/e1547-plus-derpibooru/commits/master"><img src="https://img.shields.io/github/commit-activity/m/okamiarata/e1547-plus-derpibooru"></a>
+      <a href="https://github.com/okamiarata/e1547-plus-derpibooru/commits/master"><img src="https://img.shields.io/github/last-commit/okamiarata/e1547-plus-derpibooru"></a>
+      <a href="blob/master/LICENSE"><img src="https://img.shields.io/github/license/okamiarata/e1547-plus-derpibooru"></a>
+      <a href="https://github.com/okamiarata/e1547-plus-derpibooru/releases/latest"><img src="https://img.shields.io/github/downloads/okamiarata/e1547-plus-derpibooru/total"></a>
     </td>
   </tr>
 </table>
@@ -112,23 +108,21 @@ in forums (read-only), commenting, uploading, editing and wikis.
 
 ## Download
 
-APK and IPA files can be found over at
-the [releases](https://github.com/clynamic/e1547/releases/latest).
+APK files can be found over at
+the [releases](https://github.com/okamiarata/e1547-plus-derpibooru/releases).
 
 A great tool for managing updates for this app is [obtainium](https://github.com/ImranR98/Obtainium) (see [Using Obtainium](#Using-Obtainium) for a more detailed guide).
 
-You can also find the app on the Google PlayStore:
-
-<a href="https://play.google.com/store/apps/details?id=net.e1547">
-    <img src="https://github.com/steverichey/google-play-badge-svg/blob/266d2b2df26f10d3c00b8129a0bd9f6da6b19f00/img/en_get.svg" width="30%"/>
-</a>
+This fork is not on the Google Play Store or F-Droid — install it from the releases above.
 
 ### Certificate Fingerprints
 
 To verify the authenticity of downloaded APK files, you can check the signing certificate fingerprints:
 
-- **SHA1:** `8B:4B:8C:D7:FF:D6:04:DB:36:69:1B:D2:1A:BD:0E:54:0A:95:C8:28`
-- **SHA256:** `8D:32:4E:43:4B:97:5A:A3:38:A7:A9:C7:F3:07:7E:1F:C0:DB:F1:30:3E:C5:D9:B9:63:4F:E8:3E:9D:DB:63:80`
+- **SHA1:** `C8:B3:1B:E3:54:D7:A4:F9:6E:74:67:05:27:B5:00:1A:2E:51:38:00`
+- **SHA256:** `03:F4:54:55:4B:D4:6B:4B:FC:BF:37:C1:0E:81:F6:81:7F:D4:9A:AC:AD:78:C7:01:26:FB:29:C1:4F:22:D2:7D`
+
+These are the fork's stable signing key, used from release v21.2.1-derpibooru.3 on. Releases .1 and .2 were signed with one-off keys, and the original app's fingerprints (listed in the [upstream README](https://github.com/clynamic/e1547#certificate-fingerprints)) are different.
 
 via a tool like [AppVerifier](https://github.com/soupslurpr/AppVerifier).
 
@@ -136,37 +130,27 @@ via a tool like [AppVerifier](https://github.com/soupslurpr/AppVerifier).
 
 ### Installing on Android
 
-- Install through the [Google PlayStore](https://play.google.com/store/apps/details?id=net.e1547)
-
-or
-
-1. Download the [latest APK](https://github.com/clynamic/e1547/releases/latest)
+1. Download the [latest APK](https://github.com/okamiarata/e1547-plus-derpibooru/releases/latest)
 2. Open it on your Android device with a file manager
 3. Click install
+
+If you have the original e1547 or fork release .1/.2 installed, uninstall it first — this build uses a different signing key, so Android will not install it over them (see the note in the fork notes above).
 
 #### Using Obtainium
 
 1. Install and open obtainium from [F-Droid](https://f-droid.org/en/packages/dev.imranr.obtainium.fdroid/) or from their [Github](https://github.com/ImranR98/Obtainium)
 2. Click on "Add app" on the bottom app drawer
-3. Paste https://github.com/clynamic/e1547/releases/ into the "App source URL*" field
+3. Paste https://github.com/okamiarata/e1547-plus-derpibooru/releases/ into the "App source URL*" field
 4. Hit the add button, next to the App source URL field
 5. Hit the install button in the following menu
 
 #### Which APK should I download?
 
-- New phone (2019+) -> `e1547-arm64.apk`
-- Old phone -> `e1547-armv7.apk`
-- Doesn't work? -> `e1547-universal.apk`
+The fork publishes a single APK per release (`e1547-v<version>.apk`) that works on any Android phone.
 
 ### Installing on iOS
 
-The app is not available in the AppStore.
-
-- Follow the instructions on [Sideloadly](https://sideloadly.io/)
-
-or
-
-- Jailbreak your device and install the [IPA](https://github.com/clynamic/e1547/releases/latest) directly
+The app is not available in the AppStore, and this fork does not publish IPA files. You can compile the app yourself — see [Compilation](#Compilation) below.
 
 ## Compilation
 
@@ -178,28 +162,19 @@ You can compile the app from source:
 
 ## Status
 
-Is the app currently under development?
+This fork tracks upstream e1547 21.2.1 and adds the Derpibooru and Tantabus support described above. Issues about the fork go to this repository's [issue tracker](https://github.com/okamiarata/e1547-plus-derpibooru/issues); the original project's status is described in the [upstream README](https://github.com/clynamic/e1547#status).
 
-The project is currently under limited support. I no longer have as much time to develop this project as I used to.  
-If you would like to help out, drop by in [#167](https://github.com/clynamic/e1547/issues/167) or shoot us a message!
-
-<a href="https://github.com/clynamic/e1547/commits/master"><img src="https://img.shields.io/github/last-commit/clynamic/e1547"></a>
+<a href="https://github.com/okamiarata/e1547-plus-derpibooru/commits/master"><img src="https://img.shields.io/github/last-commit/okamiarata/e1547-plus-derpibooru"></a>
 
 ## Community
 
 Places to talk about this thing.
 
-Discord:
+Github issues (for this fork):
 
-[![Discord](https://img.shields.io/discord/763321712766877727.svg?label=&logo=discord&logoColor=ffffff&color=7389D8&labelColor=6A7EC2)](https://discord.gg/MRwKGqfmUz)
+[![GitHub issues](https://img.shields.io/github/issues/okamiarata/e1547-plus-derpibooru)](https://github.com/okamiarata/e1547-plus-derpibooru/issues)
 
-Forum thread:
-
-[![Forum](https://img.shields.io/badge/e621-forum-00549f)](https://e926.net/forum_topics/25854)
-
-Github issues:
-
-[![GitHub issues](https://img.shields.io/github/issues/clynamic/e1547)](https://github.com/clynamic/e1547/issues)
+The original app's community (Discord, forum thread) lives on the [upstream repository](https://github.com/clynamic/e1547#community).
 
 ## Credit
 
