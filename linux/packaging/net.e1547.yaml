@@ -1,0 +1,29 @@
+app-id: net.e1547
+runtime: org.gnome.Platform
+runtime-version: '48'
+sdk: org.gnome.Sdk
+command: e1547
+finish-args:
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --socket=pulseaudio
+  - --device=dri
+  - --share=network
+  - --filesystem=home
+modules:
+  - name: e1547
+    buildsystem: simple
+    build-commands:
+      - mkdir -p /app/e1547 /app/bin
+      - cp -r bundle /app/e1547
+      - ln -sf /app/e1547/e1547 /app/bin/e1547
+      - install -Dm644 net.e1547.desktop /app/share/applications/net.e1547.desktop
+      - install -Dm644 e1547.png /app/share/icons/hicolor/256x256/apps/e1547.png
+    sources:
+      - type: dir
+        path: bundle
+      - type: file
+        path: net.e1547.desktop
+      - type: file
+        path: e1547.png
