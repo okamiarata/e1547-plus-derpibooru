@@ -1022,7 +1022,8 @@ first desktop release broke on them:
   runtime ships `.61`, plus libass, libplacebo, codec libs and
   speech-synthesis voices). Fixed 2026-12-02 by building mpv
   from source against the runtime's ffmpeg instead (libplacebo
-  v7.387.0 + mpv v0.42.0, library only, as manifest modules):
+  v7.387.0 + libass 0.17.5 + mpv v0.42.0, library only, as manifest
+  modules):
   the libraries land in `/app/lib`, next to the real video
   plugin, so the loader finds them and video plays in the
   Flatpak. The stub file stays in the repo, retired.

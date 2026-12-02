@@ -12,8 +12,8 @@
 # Video works in the Flatpak: the GNOME runtime has no libmpv and
 # the real video plugin links libmpv.so.2 at load time, so the app
 # cannot start with it — unless mpv is built from source against
-# the runtime's ffmpeg, which is what the libplacebo and mpv
-# modules below do (libmpv only, no player binary). The mpv
+# the runtime's ffmpeg, which is what the libplacebo, libass and
+# mpv modules below do (libmpv only, no player binary). The mpv
 # libraries land in /app/lib, next to the video plugin, so the
 # loader finds them. (An earlier no-op stub for the video plugin,
 # linux/packaging/flatpak-video-stub.c, is retired and no longer
@@ -49,6 +49,23 @@ modules:
         url: https://code.videolan.org/videolan/libplacebo.git
         tag: v7.387.0
         commit: 275f7dea27924cdd34ab2e6c20e448b6bc4fab65
+  # libass: mpv 0.42.0 links it unconditionally (its meson.build
+  # calls dependency('libass') with no feature gate), so it has to
+  # be built even though the app never shows subtitles.
+  - name: libass
+    cleanup:
+      - /include
+      - /lib/pkgconfig
+    config-opts:
+      - --disable-static
+      - --enable-asm
+      - --enable-harfbuzz
+      - --enable-fontconfig
+    sources:
+      - type: git
+        url: https://github.com/libass/libass.git
+        tag: 0.17.5
+        commit: 4a05d8127f525943ebf45fdc6497c9e665947f0d
   # mpv, library only: media_kit loads libmpv.so.2, it never runs
   # the mpv player, so cplayer and the docs are off. Anything not
   # listed stays on meson's auto default: a missing SDK library

@@ -1180,6 +1180,8 @@ def main() -> int:
           and "-Dlibmpv=true" in flatpak_manifest
           and "-Dcplayer=false" in flatpak_manifest
           and "-Dmanpage-build=disabled" in flatpak_manifest
+          and "name: libass" in flatpak_manifest
+          and "0.17.5" in flatpak_manifest
           and "path: libmedia_kit_video_plugin.so" not in flatpak_manifest
           and "cp libmedia_kit_video_plugin.so" not in flatpak_manifest
           and "flatpak-video-stub.c" not in desktop_workflow
