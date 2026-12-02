@@ -208,8 +208,12 @@ class PostClient {
     // A search is a single request, so on a mobile connection a
     // transient failure fails the whole page ("Failed to load
     // posts" on the first tap into a pool, fixed only by "Try
-    // again"). Retry a few times instead of making the user tap.
-    for (int attempt = 0; attempt < 3; attempt++) {
+    // again"). Retry with a growing backoff instead of making the
+    // user tap: the failure can outlast a short retry (a burst of
+    // requests, or a bad stretch of connection, can fail requests
+    // for half a minute — one pool tap needed six manual retries),
+    // so the waits grow 1s, 2s, 4s, 8s and one tap rides it out.
+    for (int attempt = 0; attempt < 5; attempt++) {
       try {
         final Response response = await dio.get(
           '/api/v1/json/search/images',
@@ -237,8 +241,10 @@ class PostClient {
           parsePhilomenaInteractions(data['interactions']),
         );
       } on Object catch (_) {
-        if (attempt == 2) rethrow;
-        await Future<void>.delayed(Duration(milliseconds: 500 * (attempt + 1)));
+        if (attempt == 4) rethrow;
+        await Future<void>.delayed(
+          Duration(milliseconds: 1000 * (1 << attempt)),
+        );
       }
     }
     throw StateError('unreachable');
@@ -265,9 +271,10 @@ class PostClient {
     }
     // A pool cover is one search per visible tile, so on a mobile
     // connection a transient failure leaves the tile black for good
-    // (the query errors and nothing re-runs it). Retry a few times
-    // instead.
-    for (int attempt = 0; attempt < 3; attempt++) {
+    // (the query errors and nothing re-runs it). Retry with a
+    // growing backoff instead: the failure can outlast a short
+    // retry, so the waits grow 1s, 2s, 4s, 8s.
+    for (int attempt = 0; attempt < 5; attempt++) {
       try {
         final Response response = await dio.get(
           '/api/v1/json/search/images',
@@ -291,8 +298,10 @@ class PostClient {
               ], parsePhilomenaInteractions(data['interactions'])).first;
         return (total: data['total'] as int? ?? 0, first: first);
       } on Object catch (_) {
-        if (attempt == 2) rethrow;
-        await Future<void>.delayed(Duration(milliseconds: 500 * (attempt + 1)));
+        if (attempt == 4) rethrow;
+        await Future<void>.delayed(
+          Duration(milliseconds: 1000 * (1 << attempt)),
+        );
       }
     }
     throw StateError('unreachable');

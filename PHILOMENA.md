@@ -259,7 +259,7 @@ Verified against the live API (`tool/philomena_mapping_check.py`,
 | e1547 `Post` | Philomena image |
 | --- | --- |
 | `file` | `representations.full` |
-| `sample` | `representations.large` |
+| `sample` | `representations.medium` (fallback `representations.large`) |
 | `preview` | `representations.thumb` |
 | `width`, `height` | `width`, `height` |
 | `ext` | `format` (fallback: last part of `mime_type`) |
@@ -496,10 +496,19 @@ one is bound to fail eventually) sorts last instead of failing
 the whole page; that fragility broke both date orders outright
 until 2026-12-02. The tag searches that open the page, the
 post searches, and the per-tile cover fetches all retry a failed
-request up to 3 times: without that, a single transient failure
-on a mobile connection failed the page ("Failed to load pools"),
-failed the first tap into a pool ("Failed to load posts"), or
-left a tile's cover black for good. **Name** sorts alphabetically with no
+request: the tag searches up to 3 times, the post searches and
+cover fetches up to 5 times with a growing backoff (1s, 2s, 4s,
+8s), so one tap rides out a failure that lasts half a minute
+instead of needing six manual "Try again" taps. **Covers load
+the sample, not the original:** Derpibooru's `large`
+representation is the original at full resolution (for a jpg it
+is literally the `full.jpg` file), so with `sample` mapped to
+`large` every pool cover downloaded megabytes — the cover of
+series:nnaly's daily luna is a 2000x2090 PNG whose `large` is
+1.4 MB while its `medium` is 574x600 and 462 KB, and eight such
+covers on LTE never arrived. The sample is therefore `medium`
+(fallback `large` when a medium is missing), which also makes
+the image view lighter when a post is opened. **Name** sorts alphabetically with no
 extra cost. **Default** is the most recently updated order on
 Philomena hosts, not the size order — pools should surface what
 is active, not just what is biggest; **Post count** keeps the

@@ -80,10 +80,22 @@ abstract final class PhilomenaPost {
       (tagsByCategory[philomenaTagCategoryName(tag)] ??= <String>[]).add(tag);
     }
 
+    // Derpibooru's `large` representation is the original at full
+    // resolution (for a jpg it is literally the `full.jpg` file), so
+    // using it as the app's sample made every image view — and every
+    // pool cover, which loads the sample — download megabytes: the
+    // cover of series:nnaly's daily luna is a 2000x2090 PNG whose
+    // `large` is 1.4 MB while its `medium` is 574x600 and 462 KB.
+    // The sample is the downscaled view, so use `medium` and only
+    // fall back to `large` when a medium is missing.
+    final String? sample =
+        post('representations', 'medium').asStringOrNull() ??
+        post('representations', 'large').asStringOrNull();
+
     return Post(
       id: post('id').asIntOrThrow(),
       file: file,
-      sample: post('representations', 'large').asStringOrNull(),
+      sample: sample,
       preview: post('representations', 'thumb').asStringOrNull(),
       width: width,
       height: height,

@@ -438,7 +438,8 @@ def philomena_post_from_json(data: dict) -> dict:
     return {
         "id": data["id"],
         "file": file,
-        "sample": (data.get("representations") or {}).get("large"),
+        "sample": (data.get("representations") or {}).get("medium")
+        or (data.get("representations") or {}).get("large"),
         "preview": (data.get("representations") or {}).get("thumb"),
         "width": width,
         "height": height,
@@ -1122,6 +1123,11 @@ def main() -> int:
           "philomenaTagCategoryName" in shared_src
           and "tagsByCategory" in post_philomena
           and "philomenaTagCategoryName(tag)" in post_philomena)
+    check("source: Philomena sample is the medium representation, "
+          "not the full-res large",
+          "post('representations', 'medium')" in post_philomena
+          and "Derpibooru's `large` representation is the original" in post_philomena
+          and "sample: sample," in post_philomena)
     check("source: tag categories use Philomena's own strings",
           "philomenaCategoryIds" in shared_src
           and "'origin': 1" in shared_src
@@ -1174,10 +1180,11 @@ def main() -> int:
           and "const int batchSize = 25" in pool_client)
     post_client = (root / "lib/post/data/client.dart").read_text()
     check("source: Philomena post searches and pool covers retry "
-          "transient failures",
+          "transient failures with a growing backoff",
           "A search is a single request" in post_client
           and "A pool cover is one search per visible tile" in post_client
-          and post_client.count("attempt < 3") >= 2)
+          and post_client.count("attempt < 5") >= 2
+          and post_client.count("1 << attempt") >= 2)
     pool_tile = (root / "lib/pool/widget/tile.dart").read_text()
     check("source: Philomena pool tiles show the tag name as-is, "
           "not comma-split",
