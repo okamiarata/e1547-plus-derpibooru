@@ -42,11 +42,13 @@ class AppInitState extends State<AppInit> {
       VideoService.ensureInitialized();
     } on Object catch (e, s) {
       // Video needs the system libmpv, and media_kit rethrows when
-      // it cannot load it — without this catch the whole app dies
-      // before showing anything. The Flatpak's GNOME runtime has no
-      // mpv (verified 2026-12-02: the Flatpak never opened at all),
-      // and any Linux install without libmpv2 hits the same wall,
-      // so video just stays unavailable and everything else works.
+      // it cannot load it. On its own this catch does NOT save an
+      // install without libmpv: the video plugin links libmpv.so.2
+      // at load time, so the process dies in the loader before any
+      // Dart runs (the Flatpak ships a stub plugin instead — see
+      // linux/packaging/flatpak-video-stub.c). With the loader
+      // satisfied, this is what keeps the failed init from killing
+      // startup: the app opens and everything but video works.
       Logger('AppInit').warn(
         'Video playback unavailable: media_kit could not load libmpv',
         null,

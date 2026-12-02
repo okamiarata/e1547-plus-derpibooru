@@ -170,7 +170,7 @@ Pick the format for your system, all from the [latest release](https://github.co
 - Any distro: make the `.AppImage` executable and run it, or extract the `.tar.gz` and run the `e1547` binary inside
 - Flatpak: `flatpak install e1547-v<version>-linux.flatpak` (needs the GNOME 48 runtime; the app ID is `net.e1547.e1547`)
 
-Linux needs system GTK3. The AppImage and the tarball also need libmpv2 installed for video playback. The Flatpak runs on the GNOME runtime, which has no mpv, so video inside the Flatpak does not work yet.
+Linux needs system GTK3. The AppImage and the tarball also need libmpv2 installed for video playback. The Flatpak runs on the GNOME runtime, which has no mpv, so video inside the Flatpak is disabled — the app opens and everything else works.
 
 On desktop, likes and votes need the mobile app for now: they run through a website session in a hidden browser that only exists on Android and iOS. Browsing, your Favorites, profiles, pools, forums and tag info all work on desktop.
 

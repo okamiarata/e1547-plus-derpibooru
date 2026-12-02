@@ -175,10 +175,12 @@ jobs:
 
       - name: build Flatpak
         run: |
+          gcc -shared -fPIC -o libmedia_kit_video_plugin.so linux/packaging/flatpak-video-stub.c
           mkdir -p flatpak-build-src
           cp linux/packaging/net.e1547.yaml flatpak-build-src/
           cp e1547-philomena-linux.tar.gz flatpak-build-src/
           cp linux/packaging/net.e1547.desktop linux/packaging/e1547.png flatpak-build-src/
+          cp libmedia_kit_video_plugin.so flatpak-build-src/
           flatpak-builder --user --force-clean --repo=repo flatpak-build flatpak-build-src/net.e1547.yaml
           flatpak build-bundle repo e1547-philomena-linux.flatpak net.e1547.e1547
 
@@ -310,7 +312,7 @@ jobs:
             - User profiles and avatars, artist tags, comics and series as pools, the forums reader, and tag info.
             - Tantabus support (tantabus.ai) — the AI-generated art booru where Derpibooru's AI art moved, with its own Everything filter and creator: artist tags.
             - Profile build: near-release speed, signed with the debug key.
-            - Desktop builds: Windows installer (e1547-${{ github.ref_name }}-windows-setup.exe) and Linux DEB, RPM, AppImage, tarball and Flatpak (e1547-${{ github.ref_name }}-linux.*). Linux needs system GTK3; the AppImage and tarball also need libmpv2 for video. The Flatpak runs on the GNOME runtime, which has no mpv, so video inside the Flatpak does not work yet.
+            - Desktop builds: Windows installer (e1547-${{ github.ref_name }}-windows-setup.exe) and Linux DEB, RPM, AppImage, tarball and Flatpak (e1547-${{ github.ref_name }}-linux.*). Linux needs system GTK3; the AppImage and tarball also need libmpv2 for video. The Flatpak runs on the GNOME runtime, which has no mpv, so video inside the Flatpak is disabled (the app opens and everything else works); building mpv for it is future work.
 
             Install the APK, add an account with host https://derpibooru.org, and see the README for the sign-in steps.
 

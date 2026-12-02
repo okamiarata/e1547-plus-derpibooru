@@ -943,16 +943,28 @@ desktop release broke on them:
   heart and vote buttons fail fast with a message pointing at the
   mobile app, and the tag-links section hides silently. Desktop
   keeps everything the JSON API offers.
-- Video must not kill the app. `VideoService.ensureInitialized()`
-  runs at startup and media_kit rethrows when it cannot load
-  libmpv, so a system without it died before showing anything —
-  that is why the Flatpak never opened at all. Startup now catches
-  that failure and logs it, so the app opens and everything but
-  video works. Bundling mpv into the Flatpak was considered and
-  rejected: its shared-library closure on the Ubuntu builder is
-  227 libraries (SDL2, OpenCL, X11, codec libs and more), so the
-  real fix is building mpv from source in the manifest, which is
-  future work.
+- Video must not kill the app, and the Flatpak needs a stub to
+  start at all. `VideoService.ensureInitialized()` runs at startup
+  and media_kit rethrows when it cannot load libmpv; startup now
+  catches that failure and logs it. But the catch alone does not
+  save an install without libmpv: `libmedia_kit_video_plugin.so`
+  links `libmpv.so.2` at load time (its only NEEDED entry beyond
+  the Flutter/GTK libs), so the process dies in the dynamic loader
+  before any Dart code runs — verified 2026-12-02, exit 127 with
+  libmpv hidden. That is why the Flatpak never opened at all. The
+  Flatpak now ships a no-op stub for the video plugin
+  (`linux/packaging/flatpak-video-stub.c`, built by the workflow):
+  it exports the one symbol the Flutter registrant calls, so the
+  loader is satisfied, the app starts, and the startup catch
+  handles the missing libmpv — everything but video works.
+  Verified the same way: the release bundle with the stub, run
+  with libmpv hidden, opens to the onboarding screen and stays
+  alive. Bundling Ubuntu's libmpv was measured and rejected: its
+  closure is 92 libraries / 162 MB the runtime does not provide
+  (ffmpeg 6's `libavcodec.so.60` while the runtime ships `.61`,
+  plus libass, libplacebo, codec libs and speech-synthesis voices).
+  The real fix is building mpv from source against the runtime's
+  ffmpeg, which is future work.
 
 **Signing — why an older install blocks the new one:** the fork
 keeps the original package name (`net.e1547`), so Android treats

@@ -13,8 +13,11 @@ name: Build Philomena desktop apps
 # Runtime notes: like the tarball, the AppImage needs system GTK3
 # and libmpv2 for video; the RPM declares them as Requires; the
 # Flatpak runs on the GNOME runtime, which ships GTK3 but NOT mpv,
-# so video inside the Flatpak is a known gap until an mpv module
-# is added (images and browsing work).
+# so video inside the Flatpak is disabled with a no-op stub for the
+# video plugin (linux/packaging/flatpak-video-stub.c) — the app
+# opens and everything but video works. Bundling Ubuntu's libmpv
+# was measured and rejected (92 missing libs, 162 MB); building
+# mpv from source against the runtime's ffmpeg is future work.
 # Run it manually from Actions; the release workflow (tag push)
 # builds the same jobs and attaches the files to the Release.
 on:
@@ -167,10 +170,12 @@ jobs:
 
       - name: build Flatpak
         run: |
+          gcc -shared -fPIC -o libmedia_kit_video_plugin.so linux/packaging/flatpak-video-stub.c
           mkdir -p flatpak-build-src
           cp linux/packaging/net.e1547.yaml flatpak-build-src/
           cp e1547-philomena-linux.tar.gz flatpak-build-src/
           cp linux/packaging/net.e1547.desktop linux/packaging/e1547.png flatpak-build-src/
+          cp libmedia_kit_video_plugin.so flatpak-build-src/
           flatpak-builder --user --force-clean --repo=repo flatpak-build flatpak-build-src/net.e1547.yaml
           flatpak build-bundle repo e1547-philomena-linux.flatpak net.e1547.e1547
 
