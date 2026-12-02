@@ -6,6 +6,16 @@ name: Build Philomena profile APK
 # (no JIT, no asserts), so it runs at near-release speed. The old
 # debug build felt noticeably slower than the original app, which is
 # why this switched from --debug to --profile (2026-11-30).
+#
+# The debug key is a single stable keystore kept as the
+# FORK_DEBUG_KEYSTORE repo secret and restored below: without it,
+# every CI run generates a fresh debug key, so each build has a
+# different signature and Android refuses to install it over the
+# previous one (INSTALL_FAILED_UPDATE_INCOMPATIBLE). With it, all
+# fork builds share one signature and install over each other. The
+# original Play Store app still cannot be updated over — it is
+# signed with the upstream release key, so it must be uninstalled
+# first (see the README).
 on:
   workflow_dispatch:
 
@@ -35,6 +45,12 @@ jobs:
 
       - name: get flutter dependencies
         run: flutter pub get
+
+      - name: restore stable debug keystore
+        if: ${{ secrets.FORK_DEBUG_KEYSTORE != '' }}
+        run: |
+          mkdir -p ~/.android
+          echo "${{ secrets.FORK_DEBUG_KEYSTORE }}" | base64 -d > ~/.android/debug.keystore
 
       - name: build profile APK
         run: flutter build apk --profile

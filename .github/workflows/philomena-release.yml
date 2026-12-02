@@ -5,6 +5,15 @@ name: Release Derpibooru APK
 # as philomena-apk.yml: AOT-compiled like a release build but signed
 # with the debug key, so no signing secrets are needed. This is a
 # fork build, not an official e1547 release.
+#
+# The debug key is a single stable keystore kept as the
+# FORK_DEBUG_KEYSTORE repo secret and restored below (see
+# philomena-apk.yml): without it, every CI run generates a fresh
+# debug key, so each build has a different signature and Android
+# refuses to install it over the previous one. With it, all fork
+# builds share one signature and install over each other — except
+# releases .1 and .2, which were built before the keystore existed
+# and must be uninstalled once.
 on:
   push:
     tags:
@@ -40,6 +49,12 @@ jobs:
       - name: get flutter dependencies
         run: flutter pub get
 
+      - name: restore stable debug keystore
+        if: ${{ secrets.FORK_DEBUG_KEYSTORE != '' }}
+        run: |
+          mkdir -p ~/.android
+          echo "${{ secrets.FORK_DEBUG_KEYSTORE }}" | base64 -d > ~/.android/debug.keystore
+
       - name: build profile APK
         run: flutter build apk --profile
 
@@ -64,6 +79,8 @@ jobs:
             - Profile build: near-release speed, signed with the debug key.
 
             Install the APK, add an account with host https://derpibooru.org, and see the README for the sign-in steps.
+
+            Install note: this build uses the same package name as the original e1547 (net.e1547) but a different signing key, so uninstall the original app first — Android will not install this over it. If you have fork release .1 or .2 installed, uninstall it once too (they were signed with a one-off key); from this release on, fork builds share one key and install over each other.
 
             Notes:
             - Unofficial fork build, based on upstream e1547 21.2.1+109. Not an official e1547 release.

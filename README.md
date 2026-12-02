@@ -32,6 +32,15 @@ Tantabus, and to tune them for the best experience for bronies and
 furries alike. Download the APK from the
 [Releases page](https://github.com/okamiarata/e1547-plus-derpibooru/releases).
 
+**Installing:** this build uses the same package name as the
+original e1547 (`net.e1547`) but a different signing key, so if
+you have the original app installed, uninstall it first — Android
+will not install this build over it. The same applies once to
+fork releases v21.2.1-derpibooru.1 and .2, which were signed with
+a one-off debug key: uninstall them before installing a newer
+release; from v21.2.1-derpibooru.3 on, all fork builds share one
+signing key and install over each other.
+
 Derpibooru and Tantabus (like Furbooru and Ponybooru) run on
 Philomena, a different API from e621's, so the fork adapts Philomena
 to be read by the app: it translates e621 searches into Philomena

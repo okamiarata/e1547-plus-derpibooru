@@ -891,6 +891,24 @@ Release with the APK attached instead of an artifact
 (`.github/workflows/philomena-release.yml` — same profile build,
 triggered by pushing the tag).
 
+**Signing — why an older install blocks the new one:** the fork
+keeps the original package name (`net.e1547`), so Android treats
+every build as an update of the same app and refuses the install
+when the signing key differs (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`).
+Two cases: the original Play Store app is signed with the upstream
+release key, which this fork cannot match — uninstall the original
+first, there is no fix for that. And releases `.1` and `.2` were
+signed with a debug key generated fresh on each CI run, so they
+cannot update over each other either. Since 2026-12-01 both
+workflows restore one stable debug keystore from the
+`FORK_DEBUG_KEYSTORE` repo secret (`~/.android/debug.keystore`,
+the standard debug alias/passwords) before building, so all fork
+builds from `.3` on share one signature and install over each
+other — with one last uninstall of `.1`/`.2` needed. The keystore
+itself lives outside the repo (goal `hidden_files/`) and as a
+secret; never commit it — anyone holding it could sign an update
+impersonating the fork.
+
 ### Option B — local
 
 ```sh
