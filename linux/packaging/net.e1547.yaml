@@ -2,9 +2,13 @@
 # in the ID, and net.e1547 has only one. The desktop file is
 # installed under the app ID; the icon keeps its short name.
 # The app ships as a tarball of the release bundle (the same file
-# as the Linux tarball artifact): a `dir` source does not land
-# where the build commands expect it, an `archive` source extracts
-# cleanly into the build directory as e1547/.
+# as the Linux tarball artifact). flatpak-builder strips the tarball's
+# single top-level directory on extraction, so the build directory
+# holds the bundle contents directly (e1547, lib/, data/) and the
+# build commands copy those, not an e1547/ folder.
+# The icon must be named after the app ID or flatpak-builder will
+# not export it, so it is installed as net.e1547.e1547.png and the
+# desktop file's Icon= is rewritten to match.
 app-id: net.e1547.e1547
 runtime: org.gnome.Platform
 runtime-version: '48'
@@ -23,10 +27,11 @@ modules:
     buildsystem: simple
     build-commands:
       - mkdir -p /app/bin
-      - cp -r e1547 /app/e1547
-      - ln -sf /app/e1547/e1547 /app/bin/e1547
+      - cp -r e1547 lib data /app/
+      - ln -sf /app/e1547 /app/bin/e1547
       - install -Dm644 net.e1547.desktop /app/share/applications/net.e1547.e1547.desktop
-      - install -Dm644 e1547.png /app/share/icons/hicolor/256x256/apps/e1547.png
+      - install -Dm644 e1547.png /app/share/icons/hicolor/256x256/apps/net.e1547.e1547.png
+      - sed -i 's/^Icon=e1547$/Icon=net.e1547.e1547/' /app/share/applications/net.e1547.e1547.desktop
     sources:
       - type: archive
         path: e1547-philomena-linux.tar.gz
