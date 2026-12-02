@@ -108,8 +108,12 @@ in forums (read-only), commenting, uploading, editing and wikis.
 
 ## Download
 
-APK files can be found over at
+APK, Windows and Linux files can be found over at
 the [releases](https://github.com/okamiarata/e1547-plus-derpibooru/releases).
+
+- Android: `e1547-v<version>.apk`
+- Windows: `e1547-v<version>-windows-setup.exe` (installer)
+- Linux: `e1547-v<version>-linux.deb`, `-linux.rpm`, `-linux.AppImage`, `-linux.tar.gz` and `-linux.flatpak`
 
 A great tool for managing updates for this app is [obtainium](https://github.com/ImranR98/Obtainium) (see [Using Obtainium](#Using-Obtainium) for a more detailed guide).
 
@@ -151,6 +155,22 @@ The fork publishes a single APK per release (`e1547-v<version>.apk`) that works 
 ### Installing on iOS
 
 The app is not available in the AppStore, and this fork does not publish IPA files. You can compile the app yourself — see [Compilation](#Compilation) below.
+
+### Installing on Windows
+
+1. Download the [latest Windows installer](https://github.com/okamiarata/e1547-plus-derpibooru/releases/latest) (`e1547-v<version>-windows-setup.exe`)
+2. Run it and follow the installer
+
+### Installing on Linux
+
+Pick the format for your system, all from the [latest release](https://github.com/okamiarata/e1547-plus-derpibooru/releases/latest):
+
+- Debian/Ubuntu and derivatives: install the `.deb` (`sudo dpkg -i e1547-v<version>-linux.deb`)
+- Fedora/openSUSE and derivatives: install the `.rpm`
+- Any distro: make the `.AppImage` executable and run it, or extract the `.tar.gz` and run the `e1547` binary inside
+- Flatpak: `flatpak install e1547-v<version>-linux.flatpak` (needs the GNOME 48 runtime; the app ID is `net.e1547.e1547`)
+
+Linux needs system GTK3. The AppImage and the tarball also need libmpv2 installed for video playback. The Flatpak runs on the GNOME runtime, which has no mpv, so video inside the Flatpak does not work yet.
 
 ## Compilation
 

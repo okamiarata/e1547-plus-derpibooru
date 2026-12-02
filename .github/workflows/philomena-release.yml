@@ -1,10 +1,15 @@
-name: Release Derpibooru APK
+name: Release Derpibooru builds
 
-# Publishes a GitHub Release with the Derpibooru APK when a version
-# tag (v*) is pushed, e.g. v21.2.1-derpibooru.1. Same profile build
-# as philomena-apk.yml: AOT-compiled like a release build but signed
-# with the debug key, so no signing secrets are needed. This is a
-# fork build, not an official e1547 release.
+# Publishes a GitHub Release with the Derpibooru builds when a version
+# tag (v*) is pushed, e.g. v21.2.1-derpibooru.1: the Android profile
+# APK plus the Windows installer and the Linux DEB, RPM, AppImage,
+# tarball and Flatpak. The desktop jobs are the same builds as
+# philomena-desktop.yml, copied here so a tag push builds everything
+# the release ships.
+#
+# The Android build is a profile build: AOT-compiled like a release
+# build but signed with the debug key, so no signing secrets are
+# needed. This is a fork build, not an official e1547 release.
 #
 # The debug key is a single stable keystore kept as the
 # FORK_DEBUG_KEYSTORE repo secret and restored below to
@@ -24,7 +29,167 @@ permissions:
   contents: write
 
 jobs:
-  release-apk:
+  windows-build:
+    runs-on: windows-latest
+    steps:
+      - name: setup actions
+        uses: actions/checkout@v7
+
+      - name: parse flutter version
+        shell: bash
+        run: |
+          export FLUTTER_VERSION=$(./.github/workflows/get_flutter_version.sh)
+          echo "FLUTTER_VERSION=$FLUTTER_VERSION" >> $GITHUB_ENV
+
+      - name: setup flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: get flutter dependencies
+        run: flutter pub get
+
+      - name: setup ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+          bundler-cache: true
+
+      - name: install InnoSetup
+        run: bundle exec fastlane windows bootstrap
+
+      - name: build EXE
+        run: bundle exec fastlane windows build
+
+      - name: package release
+        shell: bash
+        run: mv "$(find dist -name '*.exe' | head -1)" e1547-philomena-windows-setup.exe
+
+      - name: upload EXE to artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: e1547-philomena-windows-exe
+          path: e1547-philomena-windows-setup.exe
+
+  linux-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: setup actions
+        uses: actions/checkout@v7
+
+      - name: install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config \
+            libgtk-3-dev liblzma-dev libmpv-dev mpv rpm flatpak flatpak-builder
+
+      - name: parse flutter version
+        run: |
+          export FLUTTER_VERSION=$(./.github/workflows/get_flutter_version.sh)
+          echo "FLUTTER_VERSION=$FLUTTER_VERSION" >> $GITHUB_ENV
+
+      - name: setup flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: get flutter dependencies
+        run: flutter pub get
+
+      - name: setup ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+          bundler-cache: true
+
+      - name: build bundle
+        run: bundle exec fastlane linux build
+
+      - name: build DEB
+        env:
+          DESTDIR: dist/linux/root
+        run: |
+          bundle exec fastlane linux install
+          bundle exec fastlane linux pkgdeb
+
+      - name: package release
+        run: |
+          mv dist/linux/*.deb e1547-philomena-linux.deb
+          cp -r build/linux/x64/release/bundle e1547
+          tar czf e1547-philomena-linux.tar.gz e1547
+
+      - name: upload DEB to artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: e1547-philomena-linux-deb
+          path: e1547-philomena-linux.deb
+
+      - name: upload tarball to artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: e1547-philomena-linux-tar
+          path: e1547-philomena-linux.tar.gz
+
+      - name: build AppImage
+        run: |
+          mkdir -p e1547.AppDir/usr
+          cp -r build/linux/x64/release/bundle/* e1547.AppDir/usr/
+          printf '#!/bin/sh\nexec "$APPDIR/usr/e1547" "$@"\n' > e1547.AppDir/AppRun
+          chmod +x e1547.AppDir/AppRun
+          cp linux/packaging/e1547.png e1547.AppDir/e1547.png
+          cp linux/packaging/net.e1547.desktop e1547.AppDir/net.e1547.desktop
+          curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x appimagetool
+          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool e1547.AppDir e1547-philomena-linux.AppImage
+
+      - name: upload AppImage to artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: e1547-philomena-linux-appimage
+          path: e1547-philomena-linux.AppImage
+
+      - name: build RPM
+        run: |
+          APPVER=$(grep '^version:' pubspec.yaml | sed 's/version: //')
+          RPMVER=${APPVER%%+*}
+          RPMREL=${APPVER##*+}
+          mkdir -p rpmbuild/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
+          rpmbuild -bb --define "_topdir $PWD/rpmbuild" \
+            --define "version $RPMVER" --define "release $RPMREL" \
+            --define "root $PWD/dist/linux/root" \
+            linux/packaging/e1547.spec
+          mv rpmbuild/RPMS/x86_64/*.rpm e1547-philomena-linux.rpm
+
+      - name: upload RPM to artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: e1547-philomena-linux-rpm
+          path: e1547-philomena-linux.rpm
+
+      - name: install GNOME runtime and SDK
+        run: |
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y flathub org.gnome.Platform//48 org.gnome.Sdk//48
+
+      - name: build Flatpak
+        run: |
+          mkdir -p flatpak-build-src
+          cp linux/packaging/net.e1547.yaml flatpak-build-src/
+          cp e1547-philomena-linux.tar.gz flatpak-build-src/
+          cp linux/packaging/net.e1547.desktop linux/packaging/e1547.png flatpak-build-src/
+          flatpak-builder --user --force-clean --repo=repo flatpak-build flatpak-build-src/net.e1547.yaml
+          flatpak build-bundle repo e1547-philomena-linux.flatpak net.e1547.e1547
+
+      - name: upload Flatpak to artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: e1547-philomena-linux-flatpak
+          path: e1547-philomena-linux.flatpak
+
+  release:
+    needs: [windows-build, linux-build]
     runs-on: ubuntu-latest
     steps:
       - name: setup actions
@@ -76,11 +241,64 @@ jobs:
       - name: rename APK
         run: cp build/app/outputs/flutter-apk/app-profile.apk e1547-${{ github.ref_name }}.apk
 
+      - name: download Windows installer
+        uses: actions/download-artifact@v8
+        with:
+          name: e1547-philomena-windows-exe
+          path: desktop
+
+      - name: download Linux DEB
+        uses: actions/download-artifact@v8
+        with:
+          name: e1547-philomena-linux-deb
+          path: desktop
+
+      - name: download Linux RPM
+        uses: actions/download-artifact@v8
+        with:
+          name: e1547-philomena-linux-rpm
+          path: desktop
+
+      - name: download Linux AppImage
+        uses: actions/download-artifact@v8
+        with:
+          name: e1547-philomena-linux-appimage
+          path: desktop
+
+      - name: download Linux tarball
+        uses: actions/download-artifact@v8
+        with:
+          name: e1547-philomena-linux-tar
+          path: desktop
+
+      - name: download Linux Flatpak
+        uses: actions/download-artifact@v8
+        with:
+          name: e1547-philomena-linux-flatpak
+          path: desktop
+
+      - name: rename desktop files
+        run: |
+          mv desktop/e1547-philomena-windows-setup.exe e1547-${{ github.ref_name }}-windows-setup.exe
+          mv desktop/e1547-philomena-linux.deb e1547-${{ github.ref_name }}-linux.deb
+          mv desktop/e1547-philomena-linux.rpm e1547-${{ github.ref_name }}-linux.rpm
+          mv desktop/e1547-philomena-linux.AppImage e1547-${{ github.ref_name }}-linux.AppImage
+          mv desktop/e1547-philomena-linux.tar.gz e1547-${{ github.ref_name }}-linux.tar.gz
+          mv desktop/e1547-philomena-linux.flatpak e1547-${{ github.ref_name }}-linux.flatpak
+          ls -la e1547-${{ github.ref_name }}*
+
       - name: publish release
         uses: softprops/action-gh-release@v2
         with:
           name: Derpibooru support ${{ github.ref_name }}
-          files: e1547-${{ github.ref_name }}.apk
+          files: |
+            e1547-${{ github.ref_name }}.apk
+            e1547-${{ github.ref_name }}-windows-setup.exe
+            e1547-${{ github.ref_name }}-linux.deb
+            e1547-${{ github.ref_name }}-linux.rpm
+            e1547-${{ github.ref_name }}-linux.AppImage
+            e1547-${{ github.ref_name }}-linux.tar.gz
+            e1547-${{ github.ref_name }}-linux.flatpak
           body: |
             e1547 with Derpibooru support — a fork of e1547 (by clragon / clynamic) so furries and bronies can enjoy their favorite artists in one place, next to e621. All credit for the app goes to the original e1547 project; this fork only adds the Derpibooru support below.
 
@@ -92,6 +310,7 @@ jobs:
             - User profiles and avatars, artist tags, comics and series as pools, the forums reader, and tag info.
             - Tantabus support (tantabus.ai) — the AI-generated art booru where Derpibooru's AI art moved, with its own Everything filter and creator: artist tags.
             - Profile build: near-release speed, signed with the debug key.
+            - Desktop builds: Windows installer (e1547-${{ github.ref_name }}-windows-setup.exe) and Linux DEB, RPM, AppImage, tarball and Flatpak (e1547-${{ github.ref_name }}-linux.*). Linux needs system GTK3; the AppImage and tarball also need libmpv2 for video. The Flatpak runs on the GNOME runtime, which has no mpv, so video inside the Flatpak does not work yet.
 
             Install the APK, add an account with host https://derpibooru.org, and see the README for the sign-in steps.
 

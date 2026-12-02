@@ -866,7 +866,7 @@ of writing: **246/246 checks passed**
 `flutter test` (the repo's validation workflow does all three), and
 test the APK against a real Derpibooru identity.
 
-## Build the APK
+## Build the APK — and the desktop apps
 
 ### Option A — GitHub Actions (no signing secrets needed)
 
@@ -890,6 +890,44 @@ Tagged versions (`v*`, e.g. `v21.2.1-derpibooru.1`) publish a GitHub
 Release with the APK attached instead of an artifact
 (`.github/workflows/philomena-release.yml` — same profile build,
 triggered by pushing the tag).
+
+### Desktop builds (Windows and Linux)
+
+The adapter is pure Dart, so the desktop builds reuse upstream's
+fastlane lanes unchanged (`.github/workflows/philomena-desktop.yml`,
+manual run; the release workflow builds the same jobs on tag push):
+Windows gets an InnoSetup EXE installer via fastforge, Linux gets a
+DEB, an RPM (`linux/packaging/e1547.spec`), an AppImage
+(appimagetool over the release bundle), a tarball of the bundle, and
+a Flatpak bundle (`linux/packaging/net.e1547.yaml`, GNOME 48
+runtime, prebuilt-bundle module). All build in release mode —
+desktop release builds need no signing secrets, so there is no
+profile workaround like Android's. Verified 2026-12-01 (run
+46818422646): all six artifacts build, and the Flatpak was opened
+and checked file by file (engine, data, desktop file, icon).
+
+Three things the desktop builds taught (2026-12-01, all fixed in
+the same files, so don't "simplify" them away):
+- The RPM spec must copy only `opt/` and `usr/` from the staged
+  root — copying the whole root pulls in `DEBIAN/control` from the
+  pkgdeb lane and rpmbuild fails on it as an unpackaged file — and
+  the `/usr/bin/e1547` symlink must be relative, not absolute.
+- Flatpak app IDs need at least two dots: `net.e1547` is rejected,
+  so the Flatpak ID is `net.e1547.e1547` (desktop file installed
+  under that name); the icon must be named after the app ID or
+  flatpak-builder will not export it.
+- flatpak-builder strips the tarball's single top-level directory
+  on extraction, so the build commands copy `e1547`, `lib/` and
+  `data/` from the build directory root — a first version copied
+  only the 24 KB runner binary and the bundle went green while
+  holding an app that could never start. A green Flatpak build
+  proves nothing until the bundle is opened and checked.
+
+Runtime notes: Linux needs system GTK3; the AppImage and tarball
+also need libmpv2 for video. The Flatpak runs on the GNOME
+runtime, which ships GTK3 but NOT mpv, so video inside the
+Flatpak is a known gap until an mpv module is added (images and
+browsing work).
 
 **Signing — why an older install blocks the new one:** the fork
 keeps the original package name (`net.e1547`), so Android treats
