@@ -7,13 +7,14 @@ name: Release Derpibooru APK
 # fork build, not an official e1547 release.
 #
 # The debug key is a single stable keystore kept as the
-# FORK_DEBUG_KEYSTORE repo secret and restored below (see
-# philomena-apk.yml): without it, every CI run generates a fresh
-# debug key, so each build has a different signature and Android
-# refuses to install it over the previous one. With it, all fork
-# builds share one signature and install over each other — except
-# releases .1 and .2, which were built before the keystore existed
-# and must be uninstalled once.
+# FORK_DEBUG_KEYSTORE repo secret and restored below to
+# android/keys/fork-debug.keystore, where android/app/build.gradle.kts
+# points the profile build at it (see philomena-apk.yml): without it,
+# every CI run generates a fresh debug key, so each build has a
+# different signature and Android refuses to install it over the
+# previous one. With it, all fork builds share one signature and
+# install over each other — except releases .1 and .2, which were
+# built before the keystore existed and must be uninstalled once.
 on:
   push:
     tags:
@@ -56,11 +57,15 @@ jobs:
         # the build falls back to a generated debug key). The
         # fingerprint printed here is public certificate info, not
         # a secret — it proves which key the build will sign with.
+        # The keystore goes to android/keys/ (gitignored) because
+        # the Gradle config points the profile build at it
+        # explicitly: ~/.android/debug.keystore is ignored by this
+        # build even when it holds our key (verified 2026-12-01).
         run: |
           if [ -n "${{ secrets.FORK_DEBUG_KEYSTORE }}" ]; then
-            mkdir -p ~/.android
-            echo "${{ secrets.FORK_DEBUG_KEYSTORE }}" | base64 -d > ~/.android/debug.keystore
-            keytool -list -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey 2>/dev/null | grep SHA256 || echo "restored keystore unreadable"
+            mkdir -p android/keys
+            echo "${{ secrets.FORK_DEBUG_KEYSTORE }}" | base64 -d > android/keys/fork-debug.keystore
+            keytool -list -v -keystore android/keys/fork-debug.keystore -storepass android -alias androiddebugkey 2>/dev/null | grep SHA256 || echo "restored keystore unreadable"
           else
             echo "FORK_DEBUG_KEYSTORE is empty, using a generated debug key"
           fi

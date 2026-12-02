@@ -901,13 +901,17 @@ first, there is no fix for that. And releases `.1` and `.2` were
 signed with a debug key generated fresh on each CI run, so they
 cannot update over each other either. Since 2026-12-01 both
 workflows restore one stable debug keystore from the
-`FORK_DEBUG_KEYSTORE` repo secret (`~/.android/debug.keystore`,
-the standard debug alias/passwords) before building, so all fork
-builds from `.3` on share one signature and install over each
-other — with one last uninstall of `.1`/`.2` needed. The keystore
-itself lives outside the repo (goal `hidden_files/`) and as a
-secret; never commit it — anyone holding it could sign an update
-impersonating the fork.
+`FORK_DEBUG_KEYSTORE` repo secret to `android/keys/fork-debug.keystore`
+(gitignored), and `android/app/build.gradle.kts` points the profile
+build at it with a dedicated `fork` signing config — the profile
+build ignores `~/.android/debug.keystore` even when it holds our
+key (verified 2026-12-01: the file was ours before and after the
+build, yet the APK came out signed with a fresh key), so the key
+has to be wired in explicitly. All fork builds from `.3` on share
+one signature and install over each other — with one last uninstall
+of `.1`/`.2` needed. The keystore itself lives outside the repo
+(goal `hidden_files/`) and as a secret; never commit it — anyone
+holding it could sign an update impersonating the fork.
 
 ### Option B — local
 
