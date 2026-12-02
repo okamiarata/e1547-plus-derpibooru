@@ -194,7 +194,7 @@ class PostClient {
     QueryMap? query,
     bool rawQuery = false,
     CancelToken? cancelToken,
-  }) {
+  }) async {
     final String tags = query?['tags'] ?? '';
     // Philomena returns 0 results for an empty `q` (verified live:
     // `q=` -> total 0), while e621 returns everything. The home page
@@ -205,8 +205,13 @@ class PostClient {
         ? tags
         : translateE621QueryToPhilomena(tags);
     final String q = translated.trim().isEmpty ? '*' : translated;
-    return dio
-        .get(
+    // A search is a single request, so on a mobile connection a
+    // transient failure fails the whole page ("Failed to load
+    // posts" on the first tap into a pool, fixed only by "Try
+    // again"). Retry a few times instead of making the user tap.
+    for (int attempt = 0; attempt < 3; attempt++) {
+      try {
+        final Response response = await dio.get(
           '/api/v1/json/search/images',
           queryParameters: {
             'page': page,
@@ -222,18 +227,21 @@ class PostClient {
             if (_philomenaFilterId != null) 'filter_id': _philomenaFilterId,
           }.toQuery(),
           cancelToken: cancelToken,
-        )
-        .then((response) {
-          final Map<String, dynamic> data =
-              response.data as Map<String, dynamic>;
-          final List<Post> posts = (data['images'] as List)
-              .map<Post>(PhilomenaPost.fromJson)
-              .toList();
-          return PhilomenaPost.applyInteractions(
-            posts,
-            parsePhilomenaInteractions(data['interactions']),
-          );
-        });
+        );
+        final Map<String, dynamic> data = response.data as Map<String, dynamic>;
+        final List<Post> posts = (data['images'] as List)
+            .map<Post>(PhilomenaPost.fromJson)
+            .toList();
+        return PhilomenaPost.applyInteractions(
+          posts,
+          parsePhilomenaInteractions(data['interactions']),
+        );
+      } on Object catch (_) {
+        if (attempt == 2) rethrow;
+        await Future<void>.delayed(Duration(milliseconds: 500 * (attempt + 1)));
+      }
+    }
+    throw StateError('unreachable');
   }
 
   /// Philomena-only: the Pools section for a comic/series tag — the
@@ -255,27 +263,39 @@ class PostClient {
         'hosts (Derpibooru, Furbooru, Ponybooru, Tantabus).',
       );
     }
-    final Response response = await dio.get(
-      '/api/v1/json/search/images',
-      queryParameters: {
-        'page': 1,
-        'per_page': 1,
-        'q': tag.replaceAll(' ', '_'),
-        'sf': 'created_at',
-        'sd': 'asc',
-        ..._philomenaAuth,
-        if (_philomenaFilterId != null) 'filter_id': _philomenaFilterId,
-      }.toQuery(),
-      cancelToken: cancelToken,
-    );
-    final Map<String, dynamic> data = response.data as Map<String, dynamic>;
-    final List<dynamic> images = data['images'] as List? ?? const [];
-    final Post? first = images.isEmpty
-        ? null
-        : PhilomenaPost.applyInteractions([
-            PhilomenaPost.fromJson(images.first),
-          ], parsePhilomenaInteractions(data['interactions'])).first;
-    return (total: data['total'] as int? ?? 0, first: first);
+    // A pool cover is one search per visible tile, so on a mobile
+    // connection a transient failure leaves the tile black for good
+    // (the query errors and nothing re-runs it). Retry a few times
+    // instead.
+    for (int attempt = 0; attempt < 3; attempt++) {
+      try {
+        final Response response = await dio.get(
+          '/api/v1/json/search/images',
+          queryParameters: {
+            'page': 1,
+            'per_page': 1,
+            'q': tag.replaceAll(' ', '_'),
+            'sf': 'created_at',
+            'sd': 'asc',
+            ..._philomenaAuth,
+            if (_philomenaFilterId != null) 'filter_id': _philomenaFilterId,
+          }.toQuery(),
+          cancelToken: cancelToken,
+        );
+        final Map<String, dynamic> data = response.data as Map<String, dynamic>;
+        final List<dynamic> images = data['images'] as List? ?? const [];
+        final Post? first = images.isEmpty
+            ? null
+            : PhilomenaPost.applyInteractions([
+                PhilomenaPost.fromJson(images.first),
+              ], parsePhilomenaInteractions(data['interactions'])).first;
+        return (total: data['total'] as int? ?? 0, first: first);
+      } on Object catch (_) {
+        if (attempt == 2) rethrow;
+        await Future<void>.delayed(Duration(milliseconds: 500 * (attempt + 1)));
+      }
+    }
+    throw StateError('unreachable');
   }
 
   /// Filters out "broken" posts.

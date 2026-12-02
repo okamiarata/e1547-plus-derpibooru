@@ -23,8 +23,14 @@ class PoolTile extends StatelessWidget {
     // ids; their cover is the first image of the tag instead.
     final bool philomenaCover =
         isPhilomenaHost(client.host) && pool.postIds.isEmpty;
+    // A Philomena pool name is one multi-word tag
+    // ("comic:adorkable twilight and friends"); tagToName would split
+    // it on spaces and join it with commas, so show the name as-is.
+    final String titleText = isPhilomenaHost(client.host)
+        ? pool.name.replaceAll('_', ' ')
+        : tagToName(pool.name);
     final Widget title = Text(
-      tagToName(pool.name),
+      titleText,
       maxLines: 2,
       overflow: TextOverflow.ellipsis,
       style: const TextStyle(fontSize: 14, height: titleLineHeight / 14),

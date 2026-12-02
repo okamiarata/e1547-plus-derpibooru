@@ -1170,7 +1170,19 @@ def main() -> int:
           and "a pool whose date cannot be read sorts last" in pool_client)
     check("source: Pools tag searches retry transient failures",
           "attempt < 3" in pool_client
-          and "Retry a few times" in pool_client)
+          and "Retry a few times" in pool_client
+          and "const int batchSize = 25" in pool_client)
+    post_client = (root / "lib/post/data/client.dart").read_text()
+    check("source: Philomena post searches and pool covers retry "
+          "transient failures",
+          "A search is a single request" in post_client
+          and "A pool cover is one search per visible tile" in post_client
+          and post_client.count("attempt < 3") >= 2)
+    pool_tile = (root / "lib/pool/widget/tile.dart").read_text()
+    check("source: Philomena pool tiles show the tag name as-is, "
+          "not comma-split",
+          "tagToName would split" in pool_tile
+          and "pool.name.replaceAll('_', ' ')" in pool_tile)
     flatpak_manifest = (root / "linux/packaging/net.e1547.yaml").read_text()
     check("source: Flatpak bundles mpv from source, no video stub",
           "name: libplacebo" in flatpak_manifest

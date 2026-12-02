@@ -170,7 +170,7 @@ class PoolClient {
       // The tag search has no date order and tags carry no dates,
       // so each pool's date comes from its images: the newest image
       // is when the pool was last updated, the oldest is when it
-      // started. One small search per pool, in batches of 10, before
+      // started. One small search per pool, in batches of 25, before
       // the page can be ordered; the page query itself is cached, so
       // revisiting the page does not repeat them. A single lookup
       // must never fail the whole page (a page costs ~100 lookups,
@@ -179,7 +179,7 @@ class PoolClient {
       // instead, like a pool with no images.
       final bool newest = order == 'updated_at';
       final List<DateTime?> dates = [];
-      const int batchSize = 10;
+      const int batchSize = 25;
       for (int i = 0; i < tags.length; i += batchSize) {
         final List<Tag> batch = tags.skip(i).take(batchSize).toList();
         dates.addAll(

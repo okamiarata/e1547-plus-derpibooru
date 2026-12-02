@@ -488,17 +488,26 @@ tag search ignores `sf=created_at` (both verified live) — so the
 instead (`philomenaTagImageDate`): the newest image is when the
 pool was last updated, the oldest is when it started. That costs
 one small `per_page: 1` search per pool on the page (in batches
-of 10, and the page query itself is cached, so revisiting the
+of 25, and the page query itself is cached, so revisiting the
 page does not repeat them), so those two orders load slower than
 the size order. A pool whose date cannot be read (a failed
 lookup — a page costs ~100 of them, so on a mobile connection
 one is bound to fail eventually) sorts last instead of failing
 the whole page; that fragility broke both date orders outright
-until 2026-12-02. **Name** sorts alphabetically with no extra
-cost. **Default** is the most recently updated order on
+until 2026-12-02. The tag searches that open the page, the
+post searches, and the per-tile cover fetches all retry a failed
+request up to 3 times: without that, a single transient failure
+on a mobile connection failed the page ("Failed to load pools"),
+failed the first tap into a pool ("Failed to load posts"), or
+left a tile's cover black for good. **Name** sorts alphabetically with no
+extra cost. **Default** is the most recently updated order on
 Philomena hosts, not the size order — pools should surface what
 is active, not just what is biggest; **Post count** keeps the
-size order for when that is what is wanted.
+size order for when that is what is wanted. A Philomena pool
+tile shows its tag name as-is ("comic:adorkable twilight and
+friends"); the shared `tagToName` helper would split it on
+spaces and join it with commas, which is only right for a list
+of tags.
 
 ## Forums (2026-12-01)
 
