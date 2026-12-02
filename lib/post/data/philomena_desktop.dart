@@ -6,6 +6,7 @@ import 'package:e1547/identity/identity.dart';
 import 'package:e1547/logs/logs.dart';
 import 'package:e1547/post/data/philomena_web.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:flutter/services.dart';
 
 /// Runs Philomena website writes (fave/vote) on desktop inside a
 /// hidden native browser window instead of Dio — the desktop twin of
@@ -150,6 +151,15 @@ class PhilomenaDesktopWebExecutor {
 
   /// Runs [script] in the hidden window for [host] and returns the
   /// string the script posts back through the [channelName] bridge.
+  ///
+  /// `evaluateJavaScript` throws for async scripts: the script
+  /// returns a Promise, and the plugin cannot serialize that result
+  /// (`PlatformException(javascript_error, Unsupported result type)`,
+  /// verified in the dww-poc on Linux, 2026-12-02) — even though the
+  /// script keeps running in the page and its answer still arrives
+  /// through the bridge. So that specific error is swallowed here
+  /// and the bridge answer below is awaited; any other error (the
+  /// window closed, a bad script) is real and is rethrown.
   static Future<String> run({
     required String host,
     required String script,
@@ -180,7 +190,18 @@ class PhilomenaDesktopWebExecutor {
     final Completer<String> pending = Completer<String>();
     entry.pending = pending;
     try {
-      await entry.webview.evaluateJavaScript(script);
+      try {
+        await entry.webview.evaluateJavaScript(script);
+      } on PlatformException catch (e) {
+        if (e.code != 'javascript_error' ||
+            !(e.message ?? '').contains('Unsupported result type')) {
+          rethrow;
+        }
+        _logger.debug(
+          'evaluateJavaScript threw for the async script result; '
+          'waiting for the bridge answer instead',
+        );
+      }
       return await pending.future.timeout(timeout);
     } finally {
       if (entry.pending == pending) entry.pending = null;

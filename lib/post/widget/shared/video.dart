@@ -546,3 +546,50 @@ class PostVideoWidget extends StatelessWidget {
     );
   }
 }
+
+/// A still thumbnail for a video post whose preview itself is a
+/// video file: Derpibooru serves every representation of a video,
+/// including the thumbnails, as `.webm`, so the image widget cannot
+/// decode it and the grid tile stays black. A paused player shows
+/// the video's first frame instead — the same still the website
+/// shows — using the small thumbnail file, not the full video.
+/// Only used when the preview URL is a video file; posts with a
+/// static preview (like e621's) keep the image path.
+class PostVideoThumbnail extends StatelessWidget {
+  const PostVideoThumbnail({super.key, required this.post, this.fit});
+
+  final Post post;
+  final BoxFit? fit;
+
+  @override
+  Widget build(BuildContext context) {
+    final String? url = post.preview;
+    if (url == null) return const SizedBox.shrink();
+    final VideoPlayer player = context.watch<VideoService>().getVideo(url);
+
+    return SubStream<bool>(
+      create: () => player.initialized,
+      keys: [player],
+      builder: (context, snapshot) {
+        final bool initialized = snapshot.data ?? player.isInitialized;
+        if (!initialized) {
+          return PostImageWidget(
+            post: post,
+            size: PostImageSize.preview,
+            fit: fit ?? BoxFit.cover,
+            showProgress: false,
+            withLowRes: false,
+          );
+        }
+        return AspectRatio(
+          aspectRatio: post.width / post.height,
+          child: Video(
+            controller: player.controller,
+            fill: Colors.transparent,
+            controls: null,
+          ),
+        );
+      },
+    );
+  }
+}

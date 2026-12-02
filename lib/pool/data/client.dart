@@ -115,7 +115,10 @@ class PoolClient {
   }) async {
     final int perPage = limit ?? 75;
     final String? name = query?['search[name_matches]'];
-    final String order = query?['search[order]'] ?? 'post_count';
+    // Philomena pools default to most recently updated, not biggest:
+    // the site has no pool dates, and ordering by image count buries
+    // the series that are actually active.
+    final String order = query?['search[order]'] ?? 'updated_at';
     String pattern(String namespace) => name == null || name.trim().isEmpty
         ? '$namespace:*'
         : '$namespace:*${name.trim()}*';
@@ -153,7 +156,11 @@ class PoolClient {
       // is when the pool was last updated, the oldest is when it
       // started. One small search per pool, in batches of 10, before
       // the page can be ordered; the page query itself is cached, so
-      // revisiting the page does not repeat them.
+      // revisiting the page does not repeat them. A single lookup
+      // must never fail the whole page (a page costs ~100 lookups,
+      // so on a mobile connection one of them is bound to fail
+      // eventually): a pool whose date cannot be read sorts last
+      // instead, like a pool with no images.
       final bool newest = order == 'updated_at';
       final List<DateTime?> dates = [];
       const int batchSize = 10;
@@ -161,15 +168,19 @@ class PoolClient {
         final List<Tag> batch = tags.skip(i).take(batchSize).toList();
         dates.addAll(
           await Future.wait(
-            batch.map(
-              (tag) => philomenaTagImageDate(
-                dio,
-                identity.headers,
-                tag.name,
-                newest: newest,
-                cancelToken: cancelToken,
-              ),
-            ),
+            batch.map((tag) async {
+              try {
+                return await philomenaTagImageDate(
+                  dio,
+                  identity.headers,
+                  tag.name,
+                  newest: newest,
+                  cancelToken: cancelToken,
+                );
+              } on Object catch (_) {
+                return null;
+              }
+            }),
           ),
         );
       }

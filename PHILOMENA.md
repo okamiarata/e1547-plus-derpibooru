@@ -278,6 +278,20 @@ Verified against the live API (`tool/philomena_mapping_check.py`,
 | `isDeleted` | `deletion_reason != null` |
 | `isFavorited`, `vote` | `false`, `null` (anonymous) |
 | `variants` | `{"WxH": full}` only for video (`mime_type` starting with `video/` or format `webm`/`mp4`/`mov`) |
+
+Videos need one extra step in the grid: Derpibooru serves
+*every* representation of a video as `.webm`, including the
+thumbnails (`thumb.webm` is a small looping video — the site
+shows it as a `<video>` element), so there is no static poster
+frame anywhere in the API response. The image widget cannot
+decode a `.webm`, so video tiles in the grid stayed black (the
+detail page was fine: it plays the file). Grid tiles now show a
+paused video player on the small thumbnail file instead
+(`PostVideoThumbnail`): a paused player shows the first frame,
+the same still the website shows, without streaming the full
+video. It only applies when the preview URL itself is a video
+file, so posts with a static preview (e621's) keep the image
+path.
 | `rating` | inferred from tags: `explicit` → `e`, `questionable`/`suggestive` → `q`, otherwise `s` (Philomena has no rating field) |
 
 Tag autocomplete maps Philomena tags as: `id` → `id`, `name` → `name`,
@@ -476,8 +490,15 @@ pool was last updated, the oldest is when it started. That costs
 one small `per_page: 1` search per pool on the page (in batches
 of 10, and the page query itself is cached, so revisiting the
 page does not repeat them), so those two orders load slower than
-the default size order. **Name** sorts alphabetically with no
-extra cost, and **Default**/**Post count** keep the size order.
+the size order. A pool whose date cannot be read (a failed
+lookup — a page costs ~100 of them, so on a mobile connection
+one is bound to fail eventually) sorts last instead of failing
+the whole page; that fragility broke both date orders outright
+until 2026-12-02. **Name** sorts alphabetically with no extra
+cost. **Default** is the most recently updated order on
+Philomena hosts, not the size order — pools should surface what
+is active, not just what is biggest; **Post count** keeps the
+size order for when that is what is wanted.
 
 ## Forums (2026-12-01)
 
@@ -969,6 +990,18 @@ first desktop release broke on them:
   feature. If the WebKit web process misbehaves inside the
   Flatpak sandbox, `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1`
   is the first thing to try.
+  Quirk found 2026-12-02 by testing build #9 on a real machine:
+  the like saved server-side but the app reported "Failed".
+  `evaluateJavaScript` throws `PlatformException(javascript_error,
+  Unsupported result type)` for any async script — the script
+  returns a Promise and the plugin cannot serialize it — even
+  though the script keeps running in the page: the `fetch`
+  executes and the answer still arrives through the bridge
+  (reproduced in the dww-poc: the eval threw, the handler still
+  got `status:200`). The executor used to `await` that call
+  directly, so the throw escaped before the bridge answer was
+  awaited. `run()` now swallows exactly that error and waits for
+  the bridge answer; any other evaluate error is rethrown.
 - Video must not kill the app, and the Flatpak needs a stub to
   start at all. `VideoService.ensureInitialized()` runs at startup
   and media_kit rethrows when it cannot load libmpv; startup now

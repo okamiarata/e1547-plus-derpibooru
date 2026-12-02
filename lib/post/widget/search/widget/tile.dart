@@ -66,14 +66,19 @@ class PostImageTile extends StatelessWidget {
                         fit: fit ?? BoxFit.cover,
                         aspectRatio: post.width / post.height,
                       ),
-                      child: PostImageWidget(
-                        post: post,
-                        size: size ?? PostImageSize.sample,
-                        fit: fit ?? BoxFit.cover,
-                        showProgress: showProgress ?? false,
-                        withLowRes: withLowRes ?? false,
-                        cacheSize: context.watch<ImageCacheSize?>()?.size,
-                      ),
+                      child: _videoPreview(post)
+                          ? PostVideoThumbnail(
+                              post: post,
+                              fit: fit ?? BoxFit.cover,
+                            )
+                          : PostImageWidget(
+                              post: post,
+                              size: size ?? PostImageSize.sample,
+                              fit: fit ?? BoxFit.cover,
+                              showProgress: showProgress ?? false,
+                              withLowRes: withLowRes ?? false,
+                              cacheSize: context.watch<ImageCacheSize?>()?.size,
+                            ),
                     ),
                   ),
                 ),
@@ -211,6 +216,18 @@ class PostInfoBar extends StatelessWidget {
       ),
     );
   }
+}
+
+/// True when the post is a video whose preview is itself a video
+/// file (Derpibooru serves video thumbnails as `.webm`): the image
+/// widget cannot decode those, so the tile shows a paused video
+/// thumbnail instead. Posts with a static preview keep the image
+/// path.
+bool _videoPreview(PostSummary post) {
+  final String? preview = post.preview;
+  return post.type == PostType.video &&
+      preview != null &&
+      (preview.endsWith('.webm') || preview.endsWith('.mp4'));
 }
 
 void defaultPushPostDetail(BuildContext context, Post post) {

@@ -1074,6 +1074,12 @@ def main() -> int:
           "on desktop",
           "PhilomenaDesktopWebExecutor.readTagPage" in tag_widget
           and "philomenaDesktopWebView" in tag_widget)
+    check("source: desktop executor swallows the async-script "
+          "evaluate error and waits for the bridge answer",
+          "PlatformException" in desktop_src
+          and "Unsupported result type" in desktop_src
+          and "waiting for the bridge answer instead" in desktop_src
+          and "pending.future.timeout" in desktop_src)
     check("source: Linux packaging pulls WebKitGTK for the desktop "
           "WebView",
           "libwebkit2gtk-4.1-0" in debian_control
@@ -1157,6 +1163,22 @@ def main() -> int:
           and "created_at" in pool_client
           and "order:id" in
           (root / "lib/pool/widget/pools.dart").read_text())
+    check("source: Pools date sorts tolerate a failed date lookup "
+          "and default to most recently updated",
+          "on Object catch (_)" in pool_client
+          and "?? 'updated_at'" in pool_client
+          and "a pool whose date cannot be read sorts last" in pool_client)
+    video_widget = (root / "lib/post/widget/shared/video.dart").read_text()
+    post_tile = (root / "lib/post/widget/search/widget/tile.dart").read_text()
+    check("source: grid tiles show a paused video thumbnail when "
+          "the preview is itself a video file",
+          "PostVideoThumbnail" in video_widget
+          and "post.preview" in video_widget
+          and "getVideo(url)" in video_widget
+          and "PostVideoThumbnail" in post_tile
+          and "_videoPreview(post)" in post_tile
+          and ".webm" in post_tile
+          and ".mp4" in post_tile)
     topic_client = (root / "lib/topic/data/client.dart").read_text()
     topic_query = (root / "lib/topic/data/query.dart").read_text()
     topic_widget = (root / "lib/topic/widget/philomena.dart").read_text()
