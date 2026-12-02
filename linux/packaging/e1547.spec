@@ -14,8 +14,14 @@ Derpibooru and Tantabus (Philomena) as first-class sources.
 %install
 # The bundle is already staged by the fastlane linux install lane
 # (dist/linux/root): /opt/e1547, /usr/bin/e1547, desktop file, icon.
+# Copy only opt/ and usr/: the staging root also holds DEBIAN/control
+# (written by the pkgdeb lane), which must NOT ship in the RPM —
+# rpmbuild fails on it as an unpackaged file.
+# The /usr/bin/e1547 symlink is absolute in the staging root; make
+# it relative here (rpmbuild flags absolute symlinks).
 mkdir -p %{buildroot}
-cp -a %{root}/* %{buildroot}/
+cp -a %{root}/opt %{root}/usr %{buildroot}/
+ln -sf ../../opt/e1547/e1547 %{buildroot}/usr/bin/e1547
 
 %files
 /opt/e1547
