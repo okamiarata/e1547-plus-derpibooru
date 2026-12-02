@@ -1,0 +1,117 @@
+name: Build Philomena desktop apps
+
+# Windows and Linux builds for the Philomena (Derpibooru) fork.
+# The adapter is pure Dart — no new dependencies, no native code —
+# so the desktop builds reuse upstream's fastlane lanes unchanged:
+# Windows gets an InnoSetup EXE installer (fastforge), Linux gets
+# a DEB and a tarball of the release bundle. Both build in release
+# mode: unlike the Android profile APK, desktop release builds need
+# no signing secrets at all, so there is no profile workaround here.
+# Run it manually from Actions; the release workflow (tag push)
+# builds the same jobs and attaches the files to the Release.
+on:
+  workflow_dispatch:
+
+jobs:
+  windows-build:
+    runs-on: windows-latest
+    steps:
+      - name: setup actions
+        uses: actions/checkout@v7
+
+      - name: parse flutter version
+        shell: bash
+        run: |
+          export FLUTTER_VERSION=$(./.github/workflows/get_flutter_version.sh)
+          echo "FLUTTER_VERSION=$FLUTTER_VERSION" >> $GITHUB_ENV
+
+      - name: setup flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: get flutter dependencies
+        run: flutter pub get
+
+      - name: setup ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+          bundler-cache: true
+
+      - name: install InnoSetup
+        run: bundle exec fastlane windows bootstrap
+
+      - name: build EXE
+        run: bundle exec fastlane windows build
+
+      - name: package release
+        shell: bash
+        run: mv "$(find dist -name '*.exe' | head -1)" e1547-philomena-windows-setup.exe
+
+      - name: upload EXE to artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: e1547-philomena-windows-exe
+          path: e1547-philomena-windows-setup.exe
+
+  linux-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: setup actions
+        uses: actions/checkout@v7
+
+      - name: install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config \
+            libgtk-3-dev liblzma-dev libmpv-dev mpv
+
+      - name: parse flutter version
+        run: |
+          export FLUTTER_VERSION=$(./.github/workflows/get_flutter_version.sh)
+          echo "FLUTTER_VERSION=$FLUTTER_VERSION" >> $GITHUB_ENV
+
+      - name: setup flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: get flutter dependencies
+        run: flutter pub get
+
+      - name: setup ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+          bundler-cache: true
+
+      - name: build bundle
+        run: bundle exec fastlane linux build
+
+      - name: build DEB
+        env:
+          DESTDIR: dist/linux/root
+        run: |
+          bundle exec fastlane linux install
+          bundle exec fastlane linux pkgdeb
+
+      - name: package release
+        run: |
+          mv dist/linux/*.deb e1547-philomena-linux.deb
+          cp -r build/linux/x64/release/bundle e1547
+          tar czf e1547-philomena-linux.tar.gz e1547
+
+      - name: upload DEB to artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: e1547-philomena-linux-deb
+          path: e1547-philomena-linux.deb
+
+      - name: upload tarball to artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: e1547-philomena-linux-tar
+          path: e1547-philomena-linux.tar.gz
