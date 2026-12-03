@@ -296,8 +296,23 @@ class PoolClient {
   /// Philomena galleries: `GET /api/v1/json/search/galleries`. The
   /// search matches inside the title (`title:*<name>*`); the default
   /// order is creation date descending and `sf`/`sd` are ignored.
+  /// Searches Philomena galleries, mirroring the website's
+  /// "Search Galleries" form. The JSON search takes one `q`
+  /// string; the field names come from
+  /// `Philomena.Galleries.Query` (verified live): `title:` takes a
+  /// `*...*` wildcard, `description:` is a plain phrase, the
+  /// creator field is `user:` (the `creator:` name does not exist
+  /// in the query language) and is matched lowercase and exact,
+  /// and the included image is `image_ids:`. Clauses are joined
+  /// with commas (AND). The search hardcodes its server sort to
+  /// creation date, newest first, so [order] is applied to the
+  /// loaded page instead (see [GalleryOrder]).
   Future<List<PhilomenaGallery>> searchGalleries({
     String? title,
+    String? description,
+    String? creator,
+    int? imageId,
+    GalleryOrder? order,
     int? page,
     CancelToken? cancelToken,
   }) async {
@@ -307,9 +322,20 @@ class PoolClient {
         '(Derpibooru, Furbooru, Ponybooru, Tantabus).',
       );
     }
-    final String q = title == null || title.trim().isEmpty
-        ? '*'
-        : 'title:*${title.trim()}*';
+    final List<String> clauses = [];
+    if (title != null && title.trim().isNotEmpty) {
+      clauses.add('title:*${title.trim()}*');
+    }
+    if (description != null && description.trim().isNotEmpty) {
+      clauses.add('description:${description.trim()}');
+    }
+    if (creator != null && creator.trim().isNotEmpty) {
+      clauses.add('user:${creator.trim().toLowerCase()}');
+    }
+    if (imageId != null) {
+      clauses.add('image_ids:$imageId');
+    }
+    final String q = clauses.isEmpty ? '*' : clauses.join(',');
     // The gallery search is the only unprotected network call in a
     // galleries page load: retry a few times instead of failing the
     // whole page on a transient failure.
@@ -330,11 +356,28 @@ class PoolClient {
         final List<dynamic> galleries = rawGalleries is List
             ? rawGalleries
             : [];
-        return galleries
+        final List<PhilomenaGallery> result = galleries
             .map<PhilomenaGallery>(
               (e) => PhilomenaGallery.fromJson(e as Map<String, dynamic>),
             )
             .toList();
+        switch (order) {
+          case GalleryOrder.createdAsc:
+            // The server always answers newest first; reverse
+            // the page for oldest first.
+            return result.reversed.toList();
+          case GalleryOrder.nameAsc:
+            result.sort(
+              (a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
+            );
+          case GalleryOrder.nameDesc:
+            result.sort(
+              (a, b) => b.title.toLowerCase().compareTo(a.title.toLowerCase()),
+            );
+          case null:
+            break;
+        }
+        return result;
       } on Object catch (error) {
         if (attempt == 2) rethrow;
         await Future<void>.delayed(philomenaRetryDelay(attempt, error));

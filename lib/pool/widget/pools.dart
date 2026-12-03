@@ -24,6 +24,7 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
   Widget _scaffold({
     required String title,
     required Widget body,
+    required bool galleries,
     List<Post> thumbnails = const [],
     Object? error,
   }) {
@@ -32,7 +33,9 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
         title: Text(title),
         actions: const [ContextDrawerButton()],
       ),
-      floatingActionButton: const PoolsPageFab(),
+      floatingActionButton: galleries
+          ? const GalleriesPageFab()
+          : const PoolsPageFab(),
       drawer: const RouterDrawer(),
       endDrawer: ContextDrawer(
         title: Text(title),
@@ -50,62 +53,71 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
     final client = context.watch<Client>();
     return ChangeNotifierProvider(
       create: (_) => PoolParamsController(widget.search),
-      child: FilterControllerProvider<PostFilter, Post>(
-        create: (_) => PostFilter(client),
-        keys: (_) => [client],
-        child: PoolsHistoryConnector(
-          child: _galleries
-              ? GalleryPageQueryBuilder(
-                  builder: (context, state, query) {
-                    final thumbnails =
-                        (state.data?.pages.expand((p) => p) ??
-                                const <PhilomenaGallery>[])
-                            .map(
-                              (g) => g.thumbnailId == null
-                                  ? null
-                                  : client.posts.postCache.get(g.thumbnailId!),
-                            )
-                            .whereType<Post>()
-                            .toList();
-                    return _scaffold(
-                      title: 'Galleries',
-                      thumbnails: thumbnails,
-                      error: state.error,
-                      body: GalleryGrid(
-                        state: state,
-                        query: query,
-                        galleries: _galleries,
-                        onGalleriesChanged: (value) =>
-                            setState(() => _galleries = value),
-                      ),
-                    );
-                  },
-                )
-              : PoolPageQueryBuilder(
-                  builder: (context, state, query) {
-                    final thumbnails =
-                        (state.data?.pages.expand((p) => p) ?? const <Pool>[])
-                            .map(
-                              (p) => p.postIds.isEmpty
-                                  ? null
-                                  : client.posts.postCache.get(p.postIds.first),
-                            )
-                            .whereType<Post>()
-                            .toList();
-                    return _scaffold(
-                      title: 'Pools',
-                      thumbnails: thumbnails,
-                      error: state.error,
-                      body: PoolGrid(
-                        state: state,
-                        query: query,
-                        galleries: _galleries,
-                        onGalleriesChanged: (value) =>
-                            setState(() => _galleries = value),
-                      ),
-                    );
-                  },
-                ),
+      child: ChangeNotifierProvider(
+        create: (_) => GalleryParamsController(),
+        child: FilterControllerProvider<PostFilter, Post>(
+          create: (_) => PostFilter(client),
+          keys: (_) => [client],
+          child: PoolsHistoryConnector(
+            child: _galleries
+                ? GalleryPageQueryBuilder(
+                    builder: (context, state, query) {
+                      final thumbnails =
+                          (state.data?.pages.expand((p) => p) ??
+                                  const <PhilomenaGallery>[])
+                              .map(
+                                (g) => g.thumbnailId == null
+                                    ? null
+                                    : client.posts.postCache.get(
+                                        g.thumbnailId!,
+                                      ),
+                              )
+                              .whereType<Post>()
+                              .toList();
+                      return _scaffold(
+                        title: 'Galleries',
+                        galleries: true,
+                        thumbnails: thumbnails,
+                        error: state.error,
+                        body: GalleryGrid(
+                          state: state,
+                          query: query,
+                          galleries: _galleries,
+                          onGalleriesChanged: (value) =>
+                              setState(() => _galleries = value),
+                        ),
+                      );
+                    },
+                  )
+                : PoolPageQueryBuilder(
+                    builder: (context, state, query) {
+                      final thumbnails =
+                          (state.data?.pages.expand((p) => p) ?? const <Pool>[])
+                              .map(
+                                (p) => p.postIds.isEmpty
+                                    ? null
+                                    : client.posts.postCache.get(
+                                        p.postIds.first,
+                                      ),
+                              )
+                              .whereType<Post>()
+                              .toList();
+                      return _scaffold(
+                        title: 'Pools',
+                        galleries: false,
+                        thumbnails: thumbnails,
+                        error: state.error,
+                        body: PoolGrid(
+                          state: state,
+                          query: query,
+                          galleries: _galleries,
+                          onGalleriesChanged: (value) =>
+                              setState(() => _galleries = value),
+                        ),
+                      );
+                    },
+                  ),
+          ),
         ),
       ),
     );

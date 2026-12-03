@@ -107,10 +107,8 @@ class _GalleryPageQueryBuilderState extends State<GalleryPageQueryBuilder> {
   @override
   Widget build(BuildContext context) {
     final client = context.watch<Client>();
-    final controller = context.watch<PoolParamsController>();
-    // The pools search sheet's name field doubles as the gallery
-    // title search; the other filters do not apply to galleries.
-    final query = client.pools.useGalleriesPage(title: controller.value.name);
+    final controller = context.watch<GalleryParamsController>();
+    final query = client.pools.useGalleriesPage(params: controller.value);
     return PagedQueryBuilder(
       query: query,
       getItem: (id) => client.pools.useGallery(id: id, vendored: true),

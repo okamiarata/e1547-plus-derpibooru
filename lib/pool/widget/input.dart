@@ -80,6 +80,76 @@ class PoolsPageFab extends StatelessWidget {
   }
 }
 
+/// The Galleries tab's search sheet: the same fields as
+/// Derpibooru's "Search Galleries" form, not the e621 pool
+/// filters. Title takes a `*` wildcard (the site's placeholder
+/// says so); description is a phrase; creator is an exact match;
+/// include image is an image id. Sort by offers only what the
+/// JSON search can do (see [GalleryOrder]): the website's
+/// Modification date, Image count, Subscriber count and Relevance
+/// sorts are not available through the API.
+class GalleriesPageFab extends StatelessWidget {
+  const GalleriesPageFab({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = context.watch<GalleryParamsController>();
+    return SearchPromptFab(
+      tags: controller.value.toQuery(),
+      onSubmit: (value) => controller.value = GalleryParams.fromQuery(value),
+      filters: [
+        WrapperFilterConfig(
+          wrapper: (value) => 'gallery[$value]',
+          unwrapper: (value) => value.substring(8, value.length - 1),
+          filters: [
+            PrimaryFilterConfig(
+              filter: const TextFilterTag(
+                tag: 'title',
+                name: 'Title',
+                icon: Icon(Icons.title),
+              ),
+              filters: const [
+                TextFilterTag(
+                  tag: 'description',
+                  name: 'Description',
+                  icon: Icon(Icons.description),
+                ),
+                TextFilterTag(
+                  tag: 'creator',
+                  name: 'Creator',
+                  icon: Icon(Icons.person),
+                ),
+                NumberFilterTag(
+                  tag: 'image_id',
+                  name: 'Include image',
+                  icon: Icon(Icons.image),
+                ),
+                ChoiceFilterTag(
+                  tag: 'order',
+                  name: 'Sort by',
+                  icon: Icon(Icons.sort),
+                  options: [
+                    ChoiceFilterTagValue(value: null, name: 'Creation date'),
+                    ChoiceFilterTagValue(
+                      value: 'created_asc',
+                      name: 'Creation date, oldest first',
+                    ),
+                    ChoiceFilterTagValue(value: 'name_asc', name: 'Name (A–Z)'),
+                    ChoiceFilterTagValue(
+                      value: 'name_desc',
+                      name: 'Name (Z–A)',
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
 class _PoolSearchResult {
   const _PoolSearchResult({
     required this.time,

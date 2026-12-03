@@ -61,14 +61,18 @@ extension PoolQuerying on PoolClient {
             page(page: key, query: query).then(poolCache.savePage),
       );
 
-  InfiniteQuery<List<int>, int> useGalleriesPage({String? title}) =>
+  InfiniteQuery<List<int>, int> useGalleriesPage({GalleryParams? params}) =>
       InfiniteQuery<List<int>, int>(
         cache: queryCache,
-        key: [...galleryQueryKey, title],
+        key: [...galleryQueryKey, params ?? const GalleryParams()],
         getNextArg: (state) => state.nextPage,
         config: pagedIdConfig(),
         queryFn: (key) => searchGalleries(
-          title: title,
+          title: params?.title,
+          description: params?.description,
+          creator: params?.creator,
+          imageId: params?.imageId,
+          order: params?.order,
           page: key,
         ).then(galleryCache.savePage),
       );

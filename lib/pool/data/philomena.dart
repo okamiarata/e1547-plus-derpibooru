@@ -41,11 +41,14 @@ class PhilomenaGallery {
 
   factory PhilomenaGallery.fromJson(dynamic json) {
     final Map<String, dynamic> data = json is Map<String, dynamic> ? json : {};
+    // Tantabus runs an older Philomena (before the June 2025
+    // creator rename) and still answers `user`/`user_id` where
+    // Derpibooru answers `creator`/`creator_id`.
     return PhilomenaGallery(
       id: data['id'] as int? ?? 0,
       title: data['title'] as String? ?? '',
-      creator: data['creator'] as String? ?? '',
-      creatorId: data['creator_id'] as int? ?? 0,
+      creator: data['creator'] as String? ?? data['user'] as String? ?? '',
+      creatorId: data['creator_id'] as int? ?? data['user_id'] as int? ?? 0,
       description: data['description'] as String? ?? '',
       thumbnailId: data['thumbnail_id'] as int?,
     );

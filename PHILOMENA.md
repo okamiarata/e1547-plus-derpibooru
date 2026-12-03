@@ -574,10 +574,9 @@ post searches, cover fetches, gallery searches and the OR
 search all use it.
 
 **Galleries** live on the same page now (Philomena hosts only):
-a Pools/Galleries switch above the grid, and the page's search
-box doubles as the gallery title search
-(`GET /api/v1/json/search/galleries`, `title:*<name>*`, default
-order creation date descending — `sf`/`sd` are ignored there).
+a Pools/Galleries switch above the grid, and the Galleries tab
+has its own search sheet with the website's fields (see
+"Round 7" below — it no longer reuses the pools search box).
 A gallery tile shows its thumbnail image (or a skeleton while
 it loads), its title and its creator; tapping it opens the
 gallery's images oldest first (`PostsPage` with
@@ -604,6 +603,57 @@ website sign-in (`PhilomenaWebSessionWarning`, in the drawer
 header; hidden on other hosts, for Guest identities, and once
 the session is connected). It reuses the existing session check
 (`hasPhilomenaWebSession`) and capture pages.
+
+### Round 7 — Galleries search sheet mirrors the site (2026-12-02)
+
+The Galleries tab used to show the e621 pool filters (Pool
+title, Is active, Category, Sort by with pool values) — only
+the title field did anything. It now has its own search sheet
+(`GalleriesPageFab`) with the same fields as Derpibooru's
+"Search Galleries" form: Title, Description, Creator, Include
+image, Sort by. The Pools tab keeps the pool sheet; the FAB
+switches with the tab.
+
+The field syntax comes from `Philomena.Galleries.Query` in the
+Philomena source, verified live against the JSON search
+(`GET /api/v1/json/search/galleries`, one `q` string, clauses
+joined with commas):
+
+- **Title** — `title:*<name>*`, a wildcard, spaces included
+  (verified: `title:*princess luna*` finds "Princess Luna 🌑").
+- **Description** — `description:<text>`, a plain phrase, no
+  wildcards: the wildcard form fails on multi-word text
+  (`description:*moon butt*` finds nothing, `description:moon
+  butt` finds gallery 31571).
+- **Creator** — `user:<name>`, lowercase, exact match. The
+  field is `user:`, not `creator:` — that name does not exist
+  in the query language (`creator:the_k_man` finds nothing,
+  `user:the_k_man` finds 11 galleries). A name with a space
+  works unquoted (`user:red ranger3142` finds that creator's
+  galleries); quotes do NOT work (`user:"red ranger3142"`
+  finds nothing).
+- **Include image** — `image_ids:<id>` (verified: `image_ids:435`
+  finds gallery 29595, whose thumbnail is image 435).
+- **Sort by** — only Creation date (newest first, the server
+  default) and Name work. The JSON search hardcodes its sort
+  to creation date descending in `query_galleries` — the `sf`
+  and `sd` parameters the website form sends are ignored
+  there (verified live: the same ten titles come back for
+  `sf=title`, `sf=created_at` and either direction), and the
+  response carries no dates and no counts. So the sheet offers
+  Creation date, Creation date oldest first, and Name (A–Z /
+  Z–A); the last three are applied to the loaded page in
+  `searchGalleries` (per page, like the pools re-sort). The
+  website's Modification date, Image count, Subscriber count
+  and Relevance sorts cannot be offered through the JSON API.
+
+**Tantabus galleries:** Tantabus runs an older Philomena
+(before the June 2025 creator rename) and still answers
+`user`/`user_id` where Derpibooru answers
+`creator`/`creator_id` — its galleries showed a blank creator
+in the app. `PhilomenaGallery.fromJson` now falls back to the
+old keys (verified live on Tantabus gallery 495, "Luna" by
+MeMeMe).
 
 ## Forums (2026-12-01)
 
@@ -961,6 +1011,21 @@ renderer already handles.
   Pools/Galleries switch) + `GalleryGrid`; `lib/identity/widget/
   session.dart`: `PhilomenaWebSessionWarning`; `lib/user/widget/
   drawer.dart`: the warning under the drawer header.
+- Round 7 (2026-12-02) — `lib/pool/data/params.dart`:
+  `GalleryParams` + `GalleryOrder` + `GalleryParamsController`
+  (plain class, not freezed); `lib/pool/data/client.dart`:
+  `searchGalleries` takes title/description/creator/image id/
+  order and builds the website's `q` clauses (`user:` for the
+  creator, `image_ids:` for the included image) with a
+  client-side sort; `lib/pool/data/philomena.dart`:
+  `PhilomenaGallery.fromJson` falls back to `user`/`user_id`;
+  `lib/pool/data/query.dart`: `useGalleriesPage(params:)`; `lib/
+  pool/widget/input.dart`: `GalleriesPageFab` (Title,
+  Description, Creator, Include image, Sort by); `lib/pool/
+  widget/query.dart`: the galleries query builder watches the
+  gallery params; `lib/pool/widget/pools.dart`: the page provides
+  the gallery params controller and picks the search sheet by
+  tab.
 
 ## Verification
 
@@ -979,7 +1044,7 @@ It checks the translation cases, a live `safe` search (5 images),
 `GET /api/v1/json/images/3939758`, the `id:a || id:b` lookup form, a
 `suggestive` search (rating `q`), the anonymous `explicit` search
 (0 results, default filter), a `webm` video (variants), and tag
-autocomplete. Result at the time of writing: **276/276 checks passed**
+autocomplete. Result at the time of writing: **292/292 checks passed**
 (includes the API-key auth and `interactions` checks added with the
 login support, the website-session helpers and source checks added
 with the web-session support — including the live proof that the
@@ -1010,7 +1075,14 @@ search dates a pool exactly (its date equals the per-tag lookup),
 the galleries search by title, the `gallery_id:29595` search (224
 images), and source checks for the search throttle, the 501
 backoff, the two-phase pool dates, the thumbnail covers, the
-galleries tab, the sort chips and the web-session warning).
+galleries tab, the sort chips and the web-session warning — plus
+the round-7 checks: the gallery `q` builder (title wildcard,
+description phrase, `user:` creator, `image_ids:`), the
+client-side gallery sort, the live title+creator / description /
+include-image searches, the proof that the JSON search ignores
+`sf`/`sd`, the Tantabus `user`/`user_id` fallback, and source
+checks for the gallery params, the gallery search sheet and its
+fields).
 
 ## Build the APK — and the desktop apps
 

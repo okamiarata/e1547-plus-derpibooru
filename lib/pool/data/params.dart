@@ -68,3 +68,103 @@ class PoolParamsController extends ValueNotifier<PoolParams> {
   void update(PoolParams Function(PoolParams) updater) =>
       value = updater(value);
 }
+
+/// Sort orders for the Philomena gallery search.
+///
+/// The JSON gallery search hardcodes its server sort to creation
+/// date, newest first — the `sf`/`sd` parameters the website form
+/// sends are ignored there (verified live: the same ten titles come
+/// back for `sf=title`, `sf=created_at` and either direction).
+/// So only the default order comes from the server; the rest are
+/// applied to the loaded page by the gallery search: oldest first
+/// reverses the server order, name sorts by title.
+/// Modification date, image count, subscriber count and relevance
+/// cannot be offered at all: the search response carries no dates
+/// and no counts.
+enum GalleryOrder {
+  createdAsc('created_asc'),
+  nameAsc('name_asc'),
+  nameDesc('name_desc');
+
+  const GalleryOrder(this.value);
+
+  final String value;
+}
+
+/// Search parameters for the Philomena gallery search, mirroring
+/// Derpibooru's "Search Galleries" form: title, description,
+/// creator (exact match) and included image id, plus the sort
+/// order. A plain class (not freezed): the generated file is
+/// hand-maintained, so no new freezed class can be added here.
+@immutable
+class GalleryParams {
+  const GalleryParams({
+    this.title,
+    this.description,
+    this.creator,
+    this.imageId,
+    this.order,
+  });
+
+  factory GalleryParams.fromQuery(QueryMap? query) {
+    if (query == null) return const GalleryParams();
+    final imageIdStr = query['gallery[image_id]'];
+    return GalleryParams(
+      title: query['gallery[title]'],
+      description: query['gallery[description]'],
+      creator: query['gallery[creator]'],
+      imageId: imageIdStr == null ? null : int.tryParse(imageIdStr),
+      order: GalleryOrder.values
+          .where((o) => o.value == query['gallery[order]'])
+          .firstOrNull,
+    );
+  }
+
+  final String? title;
+  final String? description;
+  final String? creator;
+  final int? imageId;
+  final GalleryOrder? order;
+
+  GalleryParams copyWith({
+    String? title,
+    String? description,
+    String? creator,
+    int? imageId,
+    GalleryOrder? order,
+  }) => GalleryParams(
+    title: title ?? this.title,
+    description: description ?? this.description,
+    creator: creator ?? this.creator,
+    imageId: imageId ?? this.imageId,
+    order: order ?? this.order,
+  );
+
+  QueryMap toQuery() => <String, Object?>{
+    'gallery[title]': title,
+    'gallery[description]': description,
+    'gallery[creator]': creator,
+    'gallery[image_id]': imageId?.toString(),
+    'gallery[order]': order?.value,
+  }.toQuery();
+
+  @override
+  bool operator ==(Object other) =>
+      other is GalleryParams &&
+      other.title == title &&
+      other.description == description &&
+      other.creator == creator &&
+      other.imageId == imageId &&
+      other.order == order;
+
+  @override
+  int get hashCode => Object.hash(title, description, creator, imageId, order);
+}
+
+class GalleryParamsController extends ValueNotifier<GalleryParams> {
+  GalleryParamsController([GalleryParams? initial])
+    : super(initial ?? const GalleryParams());
+
+  void update(GalleryParams Function(GalleryParams) updater) =>
+      value = updater(value);
+}
