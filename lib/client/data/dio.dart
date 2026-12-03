@@ -77,6 +77,21 @@ Dio createDefaultDio(
   dio.interceptors.add(NewlineReplaceInterceptor());
   dio.interceptors.add(LoggingDioInterceptor());
   if (isPhilomenaHost(identity.host)) {
+    // Philomena's search API is limited to 20 requests per 10 seconds:
+    // pace every search request to one per 500 ms (see
+    // [philomenaSearchSlot]) so a burst of lookups can never trip it.
+    // Non-search requests (single images, tag show) are not limited
+    // and go through unpaced.
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) async {
+          if (options.path.startsWith('/api/v1/json/search')) {
+            await philomenaSearchSlot();
+          }
+          handler.next(options);
+        },
+      ),
+    );
     // Philomena rotates the website session token when it is older
     // than 7 days and sends the new one back as Set-Cookie on a
     // browser-pipeline response; fold it into the stored Cookie

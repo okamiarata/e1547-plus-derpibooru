@@ -201,6 +201,112 @@ Future<DateTime?> philomenaTagImageDate(
   return createdAt is String ? DateTime.tryParse(createdAt) : null;
 }
 
+/// Paces Philomena search requests so the app never exceeds the API's
+/// documented limit (20 searches per 10 seconds): at most one search
+/// every 500 ms, across all Philomena hosts. The Dio interceptor in
+/// [createDefaultDio] awaits a slot before sending any
+/// `/api/v1/json/search*` request. The first slot is immediate; each
+/// later slot waits until 500 ms after the previous search was sent,
+/// so a burst of lookups (the Pools page used to fire ~100 at once)
+/// spreads out instead of tripping the limit.
+DateTime _lastPhilomenaSearch = DateTime.fromMillisecondsSinceEpoch(0);
+Future<void> _philomenaSearchChain = Future.value();
+
+Future<void> philomenaSearchSlot() {
+  final Future<void> slot = _philomenaSearchChain.then((_) async {
+    final Duration wait = _lastPhilomenaSearch
+        .add(const Duration(milliseconds: 500))
+        .difference(DateTime.now());
+    if (wait > Duration.zero) {
+      await Future<void>.delayed(wait);
+    }
+    _lastPhilomenaSearch = DateTime.now();
+  });
+  _philomenaSearchChain = slot;
+  return slot;
+}
+
+/// Delay before retrying a failed Philomena request.
+///
+/// A 501 from the API is the site's anti-bot challenge (see the API
+/// docs): the client must back off at least 5 seconds and send nothing
+/// from that IP, or the IP is blocked for 15 minutes — so a 501 waits
+/// 10 seconds instead of retrying immediately. Any other failure uses
+/// the usual growing backoff (1s, 2s, 4s, 8s).
+Duration philomenaRetryDelay(int attempt, Object? error) {
+  if (error is DioException && error.response?.statusCode == 501) {
+    return const Duration(seconds: 10);
+  }
+  return Duration(milliseconds: 1000 * (1 << attempt));
+}
+
+/// Dates a set of comic:/series: tags with ONE image search: `||`
+/// mixes the tags in global creation order, so the first image
+/// carrying a tag IS that tag's newest (or oldest, with `sd: asc`)
+/// image. Only tags that appear in the first page (50 images) get a
+/// date — the rest are absent from the result and need a per-tag
+/// lookup ([philomenaTagImageDate]). The result is keyed by the
+/// original tag name (with spaces).
+Future<Map<String, DateTime>> philomenaTagDatesOr(
+  Dio dio,
+  Map<String, String>? headers,
+  List<String> tags, {
+  required bool newest,
+  CancelToken? cancelToken,
+}) async {
+  if (tags.isEmpty) return {};
+  final Set<String> wanted = tags.toSet();
+  final Map<String, DateTime> dates = {};
+  for (int attempt = 0; attempt < 5; attempt++) {
+    try {
+      final int? filterId = philomenaFilterIdForHost(dio.options.baseUrl);
+      final Response response = await dio.get(
+        '/api/v1/json/search/images',
+        queryParameters: {
+          'page': 1,
+          'per_page': 50,
+          // Underscores in the query: Philomena reads them as spaces
+          // in tag names (the same convention the query translator
+          // uses). The images come back with their tags in the
+          // original spaced form, so the match below uses the
+          // original names, not the underscored ones.
+          'q': tags.map((tag) => tag.replaceAll(' ', '_')).join(' || '),
+          'sf': 'created_at',
+          'sd': newest ? 'desc' : 'asc',
+          ...philomenaAuthQuery(headers),
+          if (filterId != null) 'filter_id': filterId,
+        },
+        cancelToken: cancelToken,
+      );
+      final Object? rawImages =
+          (response.data as Map<String, dynamic>)['images'];
+      final List images = rawImages is List ? rawImages : [];
+      for (final dynamic rawImage in images) {
+        if (rawImage is! Map<String, dynamic>) continue;
+        final Object? createdAt = rawImage['created_at'];
+        final DateTime? date = createdAt is String
+            ? DateTime.tryParse(createdAt)
+            : null;
+        if (date == null) continue;
+        final Object? rawTags = rawImage['tags'];
+        if (rawTags is! List) continue;
+        for (final dynamic rawTag in rawTags) {
+          if (rawTag is! String) continue;
+          if (wanted.contains(rawTag) && !dates.containsKey(rawTag)) {
+            dates[rawTag] = date;
+          }
+        }
+        if (dates.length == wanted.length) break;
+      }
+      return dates;
+    } on Object catch (error) {
+      if (attempt == 4) rethrow;
+      await Future<void>.delayed(philomenaRetryDelay(attempt, error));
+    }
+  }
+  throw StateError('unreachable');
+}
+
 /// Website session (for favorites and votes on Philomena hosts).
 ///
 /// The JSON API has no fave/vote endpoints, so writes go to the

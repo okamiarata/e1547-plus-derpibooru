@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/pool/pool.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/tag/tag.dart';
+import 'package:flutter/foundation.dart';
 
 class PoolClient {
   PoolClient({required this.dio, required this.identity});
@@ -16,6 +19,19 @@ class PoolClient {
   /// when anonymous.
   Map<String, String> get _philomenaAuth =>
       philomenaAuthQuery(identity.headers);
+
+  /// Dates of Philomena pools (comic:/series: tags) by tag name: the
+  /// newest (or oldest) image date of each pool. Filled by the Pools
+  /// page — the OR search dates the most active pools exactly, the
+  /// background fill dates the rest — so a revisit re-sorts from the
+  /// cache without new lookups. Only dates that were actually read
+  /// are stored: a failed lookup stays missing and is retried on the
+  /// next page load.
+  final Map<String, DateTime> philomenaPoolDates = {};
+
+  /// Bumps whenever the background fill adds new pool dates; the
+  /// Pools page re-sorts when it changes.
+  final ValueNotifier<int> philomenaPoolDatesVersion = ValueNotifier(0);
 
   Future<Pool> get({required int id, CancelToken? cancelToken}) {
     if (_isPhilomena) {
@@ -127,7 +143,9 @@ class PoolClient {
       // a page load: if either throws, the whole page fails, and on
       // a mobile connection a transient failure is a matter of time
       // (the page then loads fine on "Try again"). Retry a few times
-      // instead of making the user tap.
+      // instead of making the user tap. A 501 is the site's anti-bot
+      // challenge: wait 10 seconds instead of retrying immediately
+      // (see [philomenaRetryDelay]).
       for (int attempt = 0; attempt < 3; attempt++) {
         try {
           final Response response = await dio.get(
@@ -144,11 +162,9 @@ class PoolClient {
               (response.data as Map<String, dynamic>)['tags'];
           final List<dynamic> tags = rawTags is List ? rawTags : [];
           return tags.map<Tag>(PhilomenaTag.fromJson).toList();
-        } on Object catch (_) {
+        } on Object catch (error) {
           if (attempt == 2) rethrow;
-          await Future<void>.delayed(
-            Duration(milliseconds: 500 * (attempt + 1)),
-          );
+          await Future<void>.delayed(philomenaRetryDelay(attempt, error));
         }
       }
       throw StateError('unreachable');
@@ -167,41 +183,52 @@ class PoolClient {
       return tags.map(PhilomenaPool.fromTag).toList();
     }
     if (order == 'updated_at' || order == 'created_at') {
-      // The tag search has no date order and tags carry no dates,
-      // so each pool's date comes from its images: the newest image
-      // is when the pool was last updated, the oldest is when it
-      // started. One small search per pool, in batches of 25, before
-      // the page can be ordered; the page query itself is cached, so
-      // revisiting the page does not repeat them. A single lookup
-      // must never fail the whole page (a page costs ~100 lookups,
-      // so on a mobile connection one of them is bound to fail
-      // eventually): a pool whose date cannot be read sorts last
-      // instead, like a pool with no images.
+      // The tag search has no date order and tags carry no dates, so
+      // each pool's date comes from its images: the newest image is
+      // when the pool was last updated, the oldest is when it
+      // started. Two phases, so the page opens fast:
+      //
+      // Phase 1 — exact dates for the most active pools, from ONE
+      // search (see [philomenaTagDatesOr]): `||` mixes the tags in
+      // global creation order, so the first image carrying a tag IS
+      // that tag's newest (or oldest) image. Pools the search does
+      // not cover keep their size order for now and are dated in
+      // phase 2. If the OR search itself fails, the page still opens
+      // in size order and phase 2 dates everything.
       final bool newest = order == 'updated_at';
-      final List<DateTime?> dates = [];
-      const int batchSize = 25;
-      for (int i = 0; i < tags.length; i += batchSize) {
-        final List<Tag> batch = tags.skip(i).take(batchSize).toList();
-        dates.addAll(
-          await Future.wait(
-            batch.map((tag) async {
-              try {
-                return await philomenaTagImageDate(
-                  dio,
-                  identity.headers,
-                  tag.name,
-                  newest: newest,
-                  cancelToken: cancelToken,
-                );
-              } on Object catch (_) {
-                return null;
-              }
-            }),
+      try {
+        final Map<String, DateTime> orDates = await philomenaTagDatesOr(
+          dio,
+          identity.headers,
+          tags.map((tag) => tag.name).toList(),
+          newest: newest,
+          cancelToken: cancelToken,
+        );
+        philomenaPoolDates.addAll(orDates);
+      } on Object catch (_) {
+        // The OR search is an optimization, not a requirement.
+      }
+      // Phase 2 — date the pools the OR search did not cover, in the
+      // background: one small search per pool. The searches are
+      // paced by the search throttle (see [philomenaSearchSlot]), so
+      // the burst can never trip the API's rate limit, and when the
+      // fill finishes the page re-sorts from the cache (see
+      // [philomenaPoolDatesVersion]).
+      final List<String> missing = tags
+          .map((tag) => tag.name)
+          .where((name) => !philomenaPoolDates.containsKey(name))
+          .toList();
+      if (missing.isNotEmpty) {
+        unawaited(
+          _fillPhilomenaPoolDates(
+            missing,
+            newest: newest,
+            cancelToken: cancelToken,
           ),
         );
       }
       final List<(Tag, DateTime?)> paired = [
-        for (int i = 0; i < tags.length; i++) (tags[i], dates[i]),
+        for (final Tag tag in tags) (tag, philomenaPoolDates[tag.name]),
       ];
       paired.sort((a, b) {
         final DateTime? dateA = a.$2;
@@ -214,5 +241,105 @@ class PoolClient {
       return paired.map((e) => PhilomenaPool.fromTag(e.$1)).toList();
     }
     return tags.map(PhilomenaPool.fromTag).toList();
+  }
+
+  /// Dates the Philomena pools in [names] that the OR search did not
+  /// cover, one small search per pool, in batches of 10. Never
+  /// throws: a cancelled fill (the page went away) or a failed
+  /// lookup leaves those pools undated, and the next page load
+  /// retries them. When new dates arrive, the Pools page re-sorts
+  /// (see [philomenaPoolDatesVersion]).
+  Future<void> _fillPhilomenaPoolDates(
+    List<String> names, {
+    required bool newest,
+    CancelToken? cancelToken,
+  }) async {
+    bool added = false;
+    try {
+      const int batchSize = 10;
+      for (int i = 0; i < names.length; i += batchSize) {
+        final List<String> batch = names.skip(i).take(batchSize).toList();
+        final List<DateTime?> dates = await Future.wait(
+          batch.map((name) async {
+            try {
+              return await philomenaTagImageDate(
+                dio,
+                identity.headers,
+                name,
+                newest: newest,
+                cancelToken: cancelToken,
+              );
+            } on DioException catch (error) {
+              // A cancelled fill stops here; any other failure
+              // leaves this pool undated for the next load.
+              if (error.type == DioExceptionType.cancel) rethrow;
+              return null;
+            } on Object catch (_) {
+              return null;
+            }
+          }),
+        );
+        for (int j = 0; j < batch.length; j++) {
+          final DateTime? date = dates[j];
+          if (date != null && !philomenaPoolDates.containsKey(batch[j])) {
+            philomenaPoolDates[batch[j]] = date;
+            added = true;
+          }
+        }
+      }
+    } on Object catch (_) {
+      return;
+    }
+    if (added) philomenaPoolDatesVersion.value++;
+  }
+
+  /// Philomena galleries: `GET /api/v1/json/search/galleries`. The
+  /// search matches inside the title (`title:*<name>*`); the default
+  /// order is creation date descending and `sf`/`sd` are ignored.
+  Future<List<PhilomenaGallery>> searchGalleries({
+    String? title,
+    int? page,
+    CancelToken? cancelToken,
+  }) async {
+    if (!_isPhilomena) {
+      throw UnsupportedError(
+        'Galleries are only supported on Philomena hosts '
+        '(Derpibooru, Furbooru, Ponybooru, Tantabus).',
+      );
+    }
+    final String q = title == null || title.trim().isEmpty
+        ? '*'
+        : 'title:*${title.trim()}*';
+    // The gallery search is the only unprotected network call in a
+    // galleries page load: retry a few times instead of failing the
+    // whole page on a transient failure.
+    for (int attempt = 0; attempt < 3; attempt++) {
+      try {
+        final Response response = await dio.get(
+          '/api/v1/json/search/galleries',
+          queryParameters: {
+            'q': q,
+            'page': page ?? 1,
+            'per_page': 50,
+            ..._philomenaAuth,
+          }.toQuery(),
+          cancelToken: cancelToken,
+        );
+        final Object? rawGalleries =
+            (response.data as Map<String, dynamic>)['galleries'];
+        final List<dynamic> galleries = rawGalleries is List
+            ? rawGalleries
+            : [];
+        return galleries
+            .map<PhilomenaGallery>(
+              (e) => PhilomenaGallery.fromJson(e as Map<String, dynamic>),
+            )
+            .toList();
+      } on Object catch (error) {
+        if (attempt == 2) rethrow;
+        await Future<void>.delayed(philomenaRetryDelay(attempt, error));
+      }
+    }
+    throw StateError('unreachable');
   }
 }

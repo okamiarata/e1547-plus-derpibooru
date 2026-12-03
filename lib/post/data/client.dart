@@ -240,11 +240,12 @@ class PostClient {
           posts,
           parsePhilomenaInteractions(data['interactions']),
         );
-      } on Object catch (_) {
+      } on Object catch (error) {
         if (attempt == 4) rethrow;
-        await Future<void>.delayed(
-          Duration(milliseconds: 1000 * (1 << attempt)),
-        );
+        // A 501 is the site's anti-bot challenge: wait 10 seconds
+        // instead of retrying immediately (see
+        // [philomenaRetryDelay]).
+        await Future<void>.delayed(philomenaRetryDelay(attempt, error));
       }
     }
     throw StateError('unreachable');
@@ -297,11 +298,12 @@ class PostClient {
                 PhilomenaPost.fromJson(images.first),
               ], parsePhilomenaInteractions(data['interactions'])).first;
         return (total: data['total'] as int? ?? 0, first: first);
-      } on Object catch (_) {
+      } on Object catch (error) {
         if (attempt == 4) rethrow;
-        await Future<void>.delayed(
-          Duration(milliseconds: 1000 * (1 << attempt)),
-        );
+        // A 501 is the site's anti-bot challenge: wait 10 seconds
+        // instead of retrying immediately (see
+        // [philomenaRetryDelay]).
+        await Future<void>.delayed(philomenaRetryDelay(attempt, error));
       }
     }
     throw StateError('unreachable');

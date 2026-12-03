@@ -152,3 +152,50 @@ class PhilomenaWebSessionSection extends StatelessWidget {
     );
   }
 }
+
+/// Amber warning shown under the profile in the drawer when the
+/// active Philomena identity has no website session: likes and votes
+/// cannot sync without one. Tapping it opens the website sign-in.
+/// Hidden on other hosts, for anonymous (Guest) identities (which
+/// need an API key first), and once the session is connected.
+class PhilomenaWebSessionWarning extends StatelessWidget {
+  const PhilomenaWebSessionWarning({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final Identity identity = context.watch<IdentityClient>().identity;
+    if (!isPhilomenaHost(identity.host)) return const SizedBox.shrink();
+    if (philomenaApiKey(identity.headers) == null) {
+      return const SizedBox.shrink();
+    }
+    if (hasPhilomenaWebSession(identity.headers)) {
+      return const SizedBox.shrink();
+    }
+    final String host = linkToDisplay(identity.host);
+    return InkWell(
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (context) => philomenaDesktopWebView
+              ? PhilomenaDesktopSessionCapturePage(identity: identity)
+              : philomenaWebSessionCapturePage(context, identity),
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Row(
+          children: [
+            Icon(Icons.warning_amber, size: 20, color: Colors.amber[700]),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                'No website session — likes won\'t sync. '
+                'Tap to sign in on $host.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

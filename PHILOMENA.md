@@ -486,15 +486,12 @@ no dates — the tag JSON has no `created_at`/`updated_at` and the
 tag search ignores `sf=created_at` (both verified live) — so the
 **Updated** and **Created** orders come from the pools' images
 instead (`philomenaTagImageDate`): the newest image is when the
-pool was last updated, the oldest is when it started. That costs
-one small `per_page: 1` search per pool on the page (in batches
-of 25, and the page query itself is cached, so revisiting the
-page does not repeat them), so those two orders load slower than
-the size order. A pool whose date cannot be read (a failed
-lookup — a page costs ~100 of them, so on a mobile connection
-one is bound to fail eventually) sorts last instead of failing
-the whole page; that fragility broke both date orders outright
-until 2026-12-02. The tag searches that open the page, the
+pool was last updated, the oldest is when it started. That used
+to cost one small `per_page: 1` search per pool on the page (in
+batches of 25) before the page could be ordered at all — with
+~100 pools that burst also tripped the API's rate limit and
+stalled searches (see round 6 below). A pool whose date cannot
+be read sorts last instead of failing the whole page. The tag searches that open the page, the
 post searches, and the per-tile cover fetches all retry a failed
 request: the tag searches up to 3 times, the post searches and
 cover fetches up to 5 times with a growing backoff (1s, 2s, 4s,
@@ -507,16 +504,20 @@ pool covers' searches stalled in the page's burst of ~100 date
 lookups and their tiles stayed black until opening a pool and
 coming back rebuilt them. `createDefaultDio` now sets a 30s
 receive timeout too, so a stalled search errors and the retries
-can run. **Covers load
-the sample, not the original:** Derpibooru's `large`
-representation is the original at full resolution (for a jpg it
-is literally the `full.jpg` file), so with `sample` mapped to
-`large` every pool cover downloaded megabytes — the cover of
-series:nnaly's daily luna is a 2000x2090 PNG whose `large` is
-1.4 MB while its `medium` is 574x600 and 462 KB, and eight such
-covers on LTE never arrived. The sample is therefore `medium`
-(fallback `large` when a medium is missing), which also makes
-the image view lighter when a post is opened. **Name** sorts alphabetically with no
+can run. **Covers load the thumbnail, not the sample:**
+Derpibooru's `large` representation is the original at full
+resolution (for a jpg it is literally the `full.jpg` file), so
+with `sample` mapped to `large` every pool cover downloaded
+megabytes — the cover of series:nnaly's daily luna is a 2000x2090
+PNG whose `large` is 1.4 MB while its `medium` is 574x600 and
+462 KB, and eight such covers on LTE never arrived. The sample is
+therefore `medium` (fallback `large` when a medium is missing),
+which also makes the image view lighter when a post is opened;
+pool covers themselves now use `preview` (the `thumb`
+representation, ~16 KB) instead of `sample`, and a video cover
+shows the paused player's first frame instead of a black tile (a
+video's thumbnail is a webm, which the image widget cannot
+decode). **Name** sorts alphabetically with no
 extra cost. **Default** is the most recently updated order on
 Philomena hosts, not the size order — pools should surface what
 is active, not just what is biggest; **Post count** keeps the
@@ -525,6 +526,84 @@ tile shows its tag name as-is ("comic:adorkable twilight and
 friends"); the shared `tagToName` helper would split it on
 spaces and join it with commas, which is only right for a list
 of tags.
+
+### Round 6 — two-phase dates, pacing, galleries (2026-12-02)
+
+The date orders used to fire ~100 lookups before the page could
+open at all — 5x the API's documented limit (20 searches per
+10 seconds), which is why covers never loaded on first open and
+pools needed repeated "Try again" taps. The page now opens in
+two phases:
+
+- **Phase 1 — instant, by size.** The page opens after the two
+  tag searches only, in image-count order, and the covers load
+  right away. One extra search (`philomenaTagDatesOr`) dates the
+  most active pools exactly: `||` mixes the tags in global
+  creation order, so the first image carrying a tag IS that
+  tag's newest (or oldest, with `sd: asc`) image (verified live:
+  one OR search over `comic:friendship is dragons` and
+  `series:springshadowdrops diary` returned the comic's newest
+  image, 2023-10-02T23:54:50Z, exactly matching its per-tag
+  lookup). Pools the OR search does not cover (their newest
+  image is not in the first 50) keep their size order for now.
+- **Phase 2 — background fill.** The pools the OR search missed
+  are dated one small search each (`_fillPhilomenaPoolDates`,
+  batches of 10, only dates that were actually read are cached —
+  a failed lookup stays missing and is retried on the next load).
+  When new dates arrive, the page re-sorts in place
+  (`philomenaPoolDatesVersion` notifies, the pools query builder
+  invalidates the loaded pages; the sort is per loaded page, so
+  the global date order is approximate across pages). The page
+  query itself is cached, so revisiting the page re-sorts from
+  the cache without new lookups.
+
+Two more guards keep the burst from ever coming back. **Pacing:**
+every Philomena search request waits for a slot
+(`philomenaSearchSlot`, in `createDefaultDio`'s interceptor), at
+most one search every 500 ms across all Philomena hosts — the
+first slot is immediate, later ones wait until 500 ms after the
+previous search was sent — so the app can never exceed 20
+searches per 10 seconds no matter how many lookups queue up.
+**501 backoff:** a 501 from the API is the site's anti-bot
+challenge (the docs: back off at least 5 seconds and send
+nothing from that IP, or the IP is blocked for 15 minutes), so
+every retry loop now waits 10 seconds on a 501 instead of
+retrying immediately (`philomenaRetryDelay`: 10s for a 501, the
+usual 1s/2s/4s/8s growing backoff otherwise). The tag searches,
+post searches, cover fetches, gallery searches and the OR
+search all use it.
+
+**Galleries** live on the same page now (Philomena hosts only):
+a Pools/Galleries switch above the grid, and the page's search
+box doubles as the gallery title search
+(`GET /api/v1/json/search/galleries`, `title:*<name>*`, default
+order creation date descending — `sf`/`sd` are ignored there).
+A gallery tile shows its thumbnail image (or a skeleton while
+it loads), its title and its creator; tapping it opens the
+gallery's images oldest first (`PostsPage` with
+`gallery_id:<id> order:id`). The gallery search returns no image
+count and no dates, and there is no fetch-by-id endpoint (a show
+request is a 404), so a gallery's images are listed with the
+`gallery_id:<id>` search field (verified live: gallery 29595
+has 224 images). Galleries are cached like pools
+(`PhilomenaGallery` + `galleryCache`, same ID-list query
+pattern); the per-id loader never runs, since tiles only ever
+read galleries the page already saved.
+
+**Sort chips:** the order is no longer buried in the filter
+sheet ("Sort by") — a row of chips sits above the grid
+(Updated / Created / Size / Name), driven by the same
+`PoolParamsController`. Updated is the default (an explicit
+"updated" and no order selected are the same).
+
+**Web-session warning:** when the active Philomena identity has
+an API key but no website session, an amber row appears under
+the profile in the drawer — "No website session — likes won't
+sync. Tap to sign in on <host>." — and tapping it opens the
+website sign-in (`PhilomenaWebSessionWarning`, in the drawer
+header; hidden on other hosts, for Guest identities, and once
+the session is connected). It reuses the existing session check
+(`hasPhilomenaWebSession`) and capture pages.
 
 ## Forums (2026-12-01)
 
@@ -864,6 +943,24 @@ renderer already handles.
 - `tool/philomena_mapping_check.py` (new) — verification script, see
   below.
 - `.github/workflows/philomena-apk.yml` (new) — debug APK build.
+- Round 6 (2026-12-02) — `lib/shared/data/philomena.dart`:
+  `philomenaSearchSlot` (search pacing), `philomenaRetryDelay`
+  (501 backoff), `philomenaTagDatesOr` (one OR search dates several
+  pools); `lib/client/data/dio.dart`: the search throttle
+  interceptor; `lib/post/data/client.dart`: both Philomena retry
+  loops use the 501-aware delay; `lib/pool/data/client.dart`:
+  two-phase pool dates (`philomenaPoolDates`,
+  `philomenaPoolDatesVersion`, `_fillPhilomenaPoolDates`) and
+  `searchGalleries`; `lib/pool/data/philomena.dart`:
+  `PhilomenaGallery` + `PhilomenaGalleryGhost`;
+  `lib/pool/data/query.dart`: `galleryCache` / `useGalleriesPage` /
+  `useGallery`; `lib/pool/widget/query.dart`: re-sort on new pool
+  dates + `GalleryPageQueryBuilder`; `lib/pool/widget/tile.dart`:
+  covers use `preview` + video first frame, `GalleryTile`;
+  `lib/pool/widget/pools.dart`: `PoolsPageHeader` (sort chips,
+  Pools/Galleries switch) + `GalleryGrid`; `lib/identity/widget/
+  session.dart`: `PhilomenaWebSessionWarning`; `lib/user/widget/
+  drawer.dart`: the warning under the drawer header.
 
 ## Verification
 
@@ -882,7 +979,7 @@ It checks the translation cases, a live `safe` search (5 images),
 `GET /api/v1/json/images/3939758`, the `id:a || id:b` lookup form, a
 `suggestive` search (rating `q`), the anonymous `explicit` search
 (0 results, default filter), a `webm` video (variants), and tag
-autocomplete. Result at the time of writing: **246/246 checks passed**
+autocomplete. Result at the time of writing: **276/276 checks passed**
 (includes the API-key auth and `interactions` checks added with the
 login support, the website-session helpers and source checks added
 with the web-session support — including the live proof that the
@@ -908,10 +1005,12 @@ none), the Tantabus anonymous search, the default filter hiding
 explicit and filter 2 showing it, the `creator:` tag category
 and user resolution (Bad Dragon, id 296), the tag show by slug,
 image 101718 mapped, the JSON fave endpoint 404, the 5 forums,
-and the comic:/series: tags. Result at the time
-of writing: **246/246 checks passed**
-`flutter test` (the repo's validation workflow does all three), and
-test the APK against a real Derpibooru identity.
+and the comic:/series: tags — plus the round-6 checks: one OR
+search dates a pool exactly (its date equals the per-tag lookup),
+the galleries search by title, the `gallery_id:29595` search (224
+images), and source checks for the search throttle, the 501
+backoff, the two-phase pool dates, the thumbnail covers, the
+galleries tab, the sort chips and the web-session warning).
 
 ## Build the APK — and the desktop apps
 

@@ -1,4 +1,5 @@
 import 'package:e1547/pool/data/pool.dart';
+import 'package:e1547/shared/shared.dart';
 import 'package:e1547/tag/tag.dart';
 
 /// Philomena has no pools. A comic on Derpibooru is a set of images
@@ -19,4 +20,58 @@ abstract final class PhilomenaPool {
     postCount: tag.count,
     active: true,
   );
+}
+
+/// A Philomena gallery (a user-curated collection).
+///
+/// The gallery search (`GET /api/v1/json/search/galleries`) returns
+/// no image count and no dates, and there is no fetch-by-id endpoint
+/// (a show request is a 404) — a gallery's images are listed with
+/// the `gallery_id:<id>` image search field instead, and its cover
+/// is the image with id [thumbnailId].
+class PhilomenaGallery {
+  const PhilomenaGallery({
+    required this.id,
+    required this.title,
+    required this.creator,
+    required this.creatorId,
+    required this.description,
+    required this.thumbnailId,
+  });
+
+  factory PhilomenaGallery.fromJson(dynamic json) {
+    final Map<String, dynamic> data = json is Map<String, dynamic> ? json : {};
+    return PhilomenaGallery(
+      id: data['id'] as int? ?? 0,
+      title: data['title'] as String? ?? '',
+      creator: data['creator'] as String? ?? '',
+      creatorId: data['creator_id'] as int? ?? 0,
+      description: data['description'] as String? ?? '',
+      thumbnailId: data['thumbnail_id'] as int?,
+    );
+  }
+
+  final int id;
+  final String title;
+  final String creator;
+  final int creatorId;
+  final String description;
+  final int? thumbnailId;
+}
+
+/// Skeleton placeholder for a gallery tile while the page loads
+/// (see [PoolGhost]).
+class PhilomenaGalleryGhost extends PhilomenaGallery with Ghost {
+  PhilomenaGalleryGhost([this.index = 0])
+    : super(
+        id: -1 - index,
+        title: '',
+        creator: '',
+        creatorId: 0,
+        description: '',
+        thumbnailId: null,
+      );
+
+  @override
+  final int index;
 }

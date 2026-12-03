@@ -17,6 +17,34 @@ class PoolsPage extends StatefulWidget {
 }
 
 class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
+  // Whether the page shows galleries instead of pools (Philomena
+  // hosts only: e621 has no galleries).
+  bool _galleries = false;
+
+  Widget _scaffold({
+    required String title,
+    required Widget body,
+    List<Post> thumbnails = const [],
+    Object? error,
+  }) {
+    return AdaptiveScaffold(
+      appBar: DefaultAppBar(
+        title: Text(title),
+        actions: const [ContextDrawerButton()],
+      ),
+      floatingActionButton: const PoolsPageFab(),
+      drawer: const RouterDrawer(),
+      endDrawer: ContextDrawer(
+        title: Text(title),
+        children: [
+          const DrawerDenySwitch(),
+          DrawerTagCounter(posts: thumbnails, error: error),
+        ],
+      ),
+      body: LimitedWidthLayout(child: TileLayout(child: body)),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final client = context.watch<Client>();
@@ -26,50 +54,137 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
         create: (_) => PostFilter(client),
         keys: (_) => [client],
         child: PoolsHistoryConnector(
-          child: PoolPageQueryBuilder(
-            builder: (context, state, query) {
-              final thumbnails =
-                  (state.data?.pages.expand((p) => p) ?? const <Pool>[])
-                      .map(
-                        (p) => p.postIds.isEmpty
-                            ? null
-                            : client.posts.postCache.get(p.postIds.first),
-                      )
-                      .whereType<Post>()
-                      .toList();
-              return AdaptiveScaffold(
-                appBar: const DefaultAppBar(
-                  title: Text('Pools'),
-                  actions: [ContextDrawerButton()],
+          child: _galleries
+              ? GalleryPageQueryBuilder(
+                  builder: (context, state, query) {
+                    final thumbnails =
+                        (state.data?.pages.expand((p) => p) ??
+                                const <PhilomenaGallery>[])
+                            .map(
+                              (g) => g.thumbnailId == null
+                                  ? null
+                                  : client.posts.postCache.get(g.thumbnailId!),
+                            )
+                            .whereType<Post>()
+                            .toList();
+                    return _scaffold(
+                      title: 'Galleries',
+                      thumbnails: thumbnails,
+                      error: state.error,
+                      body: GalleryGrid(
+                        state: state,
+                        query: query,
+                        galleries: _galleries,
+                        onGalleriesChanged: (value) =>
+                            setState(() => _galleries = value),
+                      ),
+                    );
+                  },
+                )
+              : PoolPageQueryBuilder(
+                  builder: (context, state, query) {
+                    final thumbnails =
+                        (state.data?.pages.expand((p) => p) ?? const <Pool>[])
+                            .map(
+                              (p) => p.postIds.isEmpty
+                                  ? null
+                                  : client.posts.postCache.get(p.postIds.first),
+                            )
+                            .whereType<Post>()
+                            .toList();
+                    return _scaffold(
+                      title: 'Pools',
+                      thumbnails: thumbnails,
+                      error: state.error,
+                      body: PoolGrid(
+                        state: state,
+                        query: query,
+                        galleries: _galleries,
+                        onGalleriesChanged: (value) =>
+                            setState(() => _galleries = value),
+                      ),
+                    );
+                  },
                 ),
-                floatingActionButton: const PoolsPageFab(),
-                drawer: const RouterDrawer(),
-                endDrawer: ContextDrawer(
-                  title: const Text('Pools'),
-                  children: [
-                    const DrawerDenySwitch(),
-                    DrawerTagCounter(posts: thumbnails, error: state.error),
-                  ],
-                ),
-                body: LimitedWidthLayout(
-                  child: TileLayout(
-                    child: PoolGrid(state: state, query: query),
-                  ),
-                ),
-              );
-            },
-          ),
         ),
       ),
     );
   }
 }
 
+/// Header above the pools grid: the Pools/Galleries switch (Philomena
+/// hosts only) and the sort order as visible chips, instead of buried
+/// in the filter sheet ("Sort by").
+class PoolsPageHeader extends StatelessWidget {
+  const PoolsPageHeader({
+    super.key,
+    required this.galleries,
+    required this.onGalleriesChanged,
+  });
+
+  final bool galleries;
+  final ValueChanged<bool> onGalleriesChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = context.watch<PoolParamsController>();
+    final bool isPhilomena = isPhilomenaHost(context.watch<Client>().host);
+    final PoolOrder? order = controller.value.order;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 8,
+      children: [
+        if (isPhilomena)
+          SegmentedButton<bool>(
+            segments: const [
+              ButtonSegment(value: false, label: Text('Pools')),
+              ButtonSegment(value: true, label: Text('Galleries')),
+            ],
+            selected: {galleries},
+            onSelectionChanged: (selected) =>
+                onGalleriesChanged(selected.first),
+          ),
+        if (!galleries)
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final (String, PoolOrder?) option in <(String, PoolOrder?)>[
+                ('Updated', null),
+                ('Created', PoolOrder.createdAt),
+                ('Size', PoolOrder.postCount),
+                ('Name', PoolOrder.name),
+              ])
+                ChoiceChip(
+                  label: Text(option.$1),
+                  // The default order is "most recently updated",
+                  // so an explicit "updated" and no order selected
+                  // are the same.
+                  selected: option.$2 == null
+                      ? order == null || order == PoolOrder.updatedAt
+                      : order == option.$2,
+                  onSelected: (_) =>
+                      controller.update((p) => p.copyWith(order: option.$2)),
+                ),
+            ],
+          ),
+      ],
+    );
+  }
+}
+
 class PoolGrid extends StatelessWidget {
-  const PoolGrid({super.key, required this.state, required this.query});
+  const PoolGrid({
+    super.key,
+    required this.state,
+    required this.query,
+    required this.galleries,
+    required this.onGalleriesChanged,
+  });
 
   final InfiniteQueryStatus<List<Pool>, int> state;
   final InfiniteQuery<List<int>, int> query;
+  final bool galleries;
+  final ValueChanged<bool> onGalleriesChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -79,7 +194,16 @@ class PoolGrid extends StatelessWidget {
         primary: true,
         slivers: [
           SliverPadding(
-            padding: defaultListPadding,
+            padding: defaultListPadding.copyWith(bottom: 8),
+            sliver: SliverToBoxAdapter(
+              child: PoolsPageHeader(
+                galleries: galleries,
+                onGalleriesChanged: onGalleriesChanged,
+              ),
+            ),
+          ),
+          SliverPadding(
+            padding: defaultListPadding.copyWith(top: 0),
             sliver: SliverSkeletonPaging<Pool>(
               state: state.paging,
               fetchNextPage: query.getNextPage,
@@ -124,6 +248,90 @@ class PoolGrid extends StatelessWidget {
                       onEmpty: const Text('No pools'),
                       onError: const Text('Failed to load pools'),
                     ),
+                  ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class GalleryGrid extends StatelessWidget {
+  const GalleryGrid({
+    super.key,
+    required this.state,
+    required this.query,
+    required this.galleries,
+    required this.onGalleriesChanged,
+  });
+
+  final InfiniteQueryStatus<List<PhilomenaGallery>, int> state;
+  final InfiniteQuery<List<int>, int> query;
+  final bool galleries;
+  final ValueChanged<bool> onGalleriesChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return PullToRefresh(
+      onRefresh: query.invalidate,
+      child: CustomScrollView(
+        primary: true,
+        slivers: [
+          SliverPadding(
+            padding: defaultListPadding.copyWith(bottom: 8),
+            sliver: SliverToBoxAdapter(
+              child: PoolsPageHeader(
+                galleries: galleries,
+                onGalleriesChanged: onGalleriesChanged,
+              ),
+            ),
+          ),
+          SliverPadding(
+            padding: defaultListPadding.copyWith(top: 0),
+            sliver: SliverSkeletonPaging<PhilomenaGallery>(
+              state: state.paging,
+              fetchNextPage: query.getNextPage,
+              ghost: PhilomenaGalleryGhost.new,
+              builder: (context, paging, fetchNextPage) =>
+                  PagedSliverMasonryGrid<int, PhilomenaGallery>.count(
+                    showNewPageProgressIndicatorAsGridChild: false,
+                    showNewPageErrorIndicatorAsGridChild: false,
+                    showNoMoreItemsIndicatorAsGridChild: false,
+                    state: paging,
+                    fetchNextPage: fetchNextPage,
+                    crossAxisCount:
+                        (TileLayout.of(context).crossAxisCount * 0.5)
+                            .round()
+                            .clamp(2, 8),
+                    crossAxisSpacing: 8,
+                    builderDelegate:
+                        defaultPagedChildBuilderDelegate<PhilomenaGallery>(
+                          onRetry: query.getNextPage,
+                          itemBuilder: (context, item, index) =>
+                              ImageCacheSizeProvider(
+                                size: TileLayout.of(context).tileSize * 2,
+                                child: GalleryTile(
+                                  gallery: item,
+                                  onPressed: () => Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      // Philomena has no gallery
+                                      // page to open: open the
+                                      // gallery's images oldest
+                                      // first, the reading order.
+                                      builder: (context) => PostsPage(
+                                        params: PostParams(
+                                          tags:
+                                              'gallery_id:${item.id} order:id',
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          onEmpty: const Text('No galleries'),
+                          onError: const Text('Failed to load galleries'),
+                        ),
                   ),
             ),
           ),

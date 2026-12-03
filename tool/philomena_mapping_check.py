@@ -160,6 +160,37 @@ def philomena_pool_from_tag(tag: dict) -> dict:
     }
 
 
+def philomena_gallery_from_json(data: dict) -> dict:
+    # Mirrors PhilomenaGallery.fromJson (lib/pool/data/philomena.dart).
+    return {
+        "id": data.get("id") or 0,
+        "title": data.get("title") or "",
+        "creator": data.get("creator") or "",
+        "creator_id": data.get("creator_id") or 0,
+        "description": data.get("description") or "",
+        "thumbnail_id": data.get("thumbnail_id"),
+    }
+
+
+def philomena_tag_dates_or(images: list, tags: list) -> dict:
+    # Mirrors philomenaTagDatesOr (lib/shared/data/philomena.dart):
+    # `||` mixes the tags in global creation order, so the first image
+    # carrying a tag IS that tag's newest (or oldest) image. Image
+    # tags come back in their original spaced form.
+    wanted = set(tags)
+    dates = {}
+    for image in images:
+        created = image.get("created_at")
+        if not created:
+            continue
+        for tag in image.get("tags") or []:
+            if tag in wanted and tag not in dates:
+                dates[tag] = created
+        if len(dates) == len(wanted):
+            break
+    return dates
+
+
 def philomena_tag_image_date(images: list, newest: bool) -> str | None:
     # Mirrors philomenaTagImageDate (lib/shared/data/philomena.dart):
     # the per_page=1 search is already sorted by created_at in the
@@ -1128,6 +1159,41 @@ def main() -> int:
           "post('representations', 'medium')" in post_philomena
           and "Derpibooru's `large` representation is the original" in post_philomena
           and "sample: sample," in post_philomena)
+    # --- round 6: two-phase pools, pacing, 501 backoff, galleries,
+    # web-session warning, sort chips ---
+    pool_client = (root / "lib/pool/data/client.dart").read_text()
+    pool_tile = (root / "lib/pool/widget/tile.dart").read_text()
+    pools_widget = (root / "lib/pool/widget/pools.dart").read_text()
+    drawer_src = (root / "lib/user/widget/drawer.dart").read_text()
+    check("source: Dio paces Philomena searches (500 ms slot)",
+          "philomenaSearchSlot" in dio_src
+          and "startsWith('/api/v1/json/search')" in dio_src)
+    check("source: search throttle + 501 backoff + OR dates live in "
+          "philomena.dart",
+          "philomenaSearchSlot" in shared_src
+          and "philomenaRetryDelay" in shared_src
+          and "philomenaTagDatesOr" in shared_src
+          and "statusCode == 501" in shared_src)
+    check("source: PostClient retries use the 501-aware delay",
+          "philomenaRetryDelay(attempt, error)" in post_client)
+    check("source: pools page dates in two phases (OR + background fill)",
+          "philomenaTagDatesOr" in pool_client
+          and "_fillPhilomenaPoolDates" in pool_client
+          and "philomenaPoolDatesVersion" in pool_client)
+    check("source: pool covers use the small thumbnail",
+          "PostImageSize.preview" in pool_tile)
+    check("source: galleries search + tile + Pools page tab",
+          "searchGalleries" in pool_client
+          and "PhilomenaGallery" in pool_client
+          and "GalleryTile" in pool_tile
+          and "GalleryGrid" in pools_widget)
+    check("source: web-session warning under the profile in the drawer",
+          "PhilomenaWebSessionWarning" in session_src
+          and "PhilomenaWebSessionWarning" in drawer_src)
+    check("source: Pools page shows the sort order as visible chips",
+          "PoolsPageHeader" in pools_widget
+          and "ChoiceChip" in pools_widget
+          and "SegmentedButton" in pools_widget)
     check("source: tag categories use Philomena's own strings",
           "philomenaCategoryIds" in shared_src
           and "'origin': 1" in shared_src
@@ -1171,20 +1237,22 @@ def main() -> int:
           (root / "lib/pool/widget/pools.dart").read_text())
     check("source: Pools date sorts tolerate a failed date lookup "
           "and default to most recently updated",
-          "on Object catch (_)" in pool_client
+          "philomenaTagImageDate" in pool_client
           and "?? 'updated_at'" in pool_client
-          and "a pool whose date cannot be read sorts last" in pool_client)
+          and "_fillPhilomenaPoolDates" in pool_client
+          and "return null;" in pool_client)
     check("source: Pools tag searches retry transient failures",
           "attempt < 3" in pool_client
           and "Retry a few times" in pool_client
-          and "const int batchSize = 25" in pool_client)
+          and "philomenaRetryDelay(attempt, error)" in pool_client)
     post_client = (root / "lib/post/data/client.dart").read_text()
     check("source: Philomena post searches and pool covers retry "
           "transient failures with a growing backoff",
           "A search is a single request" in post_client
           and "A pool cover is one search per visible tile" in post_client
           and post_client.count("attempt < 5") >= 2
-          and post_client.count("1 << attempt") >= 2)
+          and post_client.count("philomenaRetryDelay(attempt, error)") >= 2
+          and "1 << attempt" in shared_src)
     check("source: Dio has a receive timeout, so a stalled search "
           "errors instead of hanging forever",
           "receiveTimeout: const Duration(seconds: 30)" in dio_src
@@ -2029,6 +2097,46 @@ def main() -> int:
           and user["stats"]["comment_count"]
           == profile.get("comments_count"),
           str(user["stats"]))
+
+    # --- live: round 6 — one OR search dates several pools at once ---
+    # The first image carrying a tag in global creation order IS that
+    # tag's newest image: the OR date must equal the per-tag lookup.
+    or_tags = ["comic:friendship is dragons",
+               "series:springshadowdrops diary"]
+    data = get_json("/api/v1/json/search/images",
+                    {"q": " || ".join(t.replace(" ", "_") for t in or_tags),
+                     "sf": "created_at", "sd": "desc", "per_page": 50})
+    or_dates = philomena_tag_dates_or(data.get("images") or [], or_tags)
+    direct = get_json("/api/v1/json/search/images",
+                      {"q": "comic:friendship_is_dragons",
+                       "sf": "created_at", "sd": "desc", "per_page": 1})
+    direct_date = philomena_tag_image_date(direct.get("images") or [],
+                                           newest=True)
+    check("OR search dates the active pool exactly (== per-tag lookup)",
+          or_dates.get("comic:friendship is dragons") == direct_date
+          and direct_date is not None,
+          f"or={or_dates} direct={direct_date}")
+
+    # --- live: round 6 — galleries search + gallery_id image search ---
+    data = get_json("/api/v1/json/search/galleries",
+                    {"q": "title:*luna*", "per_page": 2})
+    galleries = data.get("galleries") or []
+    check("gallery search by title returns galleries",
+          (data.get("total") or 0) > 0 and len(galleries) > 0,
+          f"total={data.get('total')}")
+    if galleries:
+        raw = galleries[0]
+        gallery = philomena_gallery_from_json(raw)
+        check("gallery: id/title/creator/thumbnail mapped",
+              gallery["id"] == raw.get("id")
+              and gallery["title"] == raw.get("title")
+              and gallery["creator"] == raw.get("creator")
+              and gallery["thumbnail_id"] == raw.get("thumbnail_id"),
+              str(gallery))
+    data = get_json("/api/v1/json/search/images",
+                    {"q": "gallery_id:29595", "per_page": 1})
+    check("gallery_id search lists the gallery's images (224)",
+          data.get("total") == 224, f"total={data.get('total')}")
 
     print(f"\n{CHECKS - len(FAILURES)}/{CHECKS} checks passed.")
     if FAILURES:

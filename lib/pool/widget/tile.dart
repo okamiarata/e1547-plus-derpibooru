@@ -185,6 +185,120 @@ class PoolCover extends StatelessWidget {
   }
 }
 
+/// Tile for a Philomena gallery: its thumbnail image (or a skeleton
+/// while it loads), the title, and the creator's name. Tapping it
+/// opens the gallery's images oldest first, the reading order.
+class GalleryTile extends StatelessWidget {
+  const GalleryTile({super.key, required this.gallery, this.onPressed});
+
+  final PhilomenaGallery gallery;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final TileLayoutData layout = TileLayout.of(context);
+    final bool staggered = layout.stagger == GridQuilt.vertical;
+    final Client client = context.watch<Client>();
+    final Widget empty = ColoredBox(color: AppStyle.of(context).skeleton);
+    if (isSkeleton(context)) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 14),
+        child: AspectRatio(
+          aspectRatio: staggered
+              ? PostGhost.ratios[gallery.id.abs() % PostGhost.ratios.length]
+              : 1 / layout.tileHeightFactor,
+          child: const Bone(width: double.infinity, height: double.infinity),
+        ),
+      );
+    }
+    final int? thumbnailId = gallery.thumbnailId;
+    Widget cover = thumbnailId == null
+        ? empty
+        : QueryBuilder(
+            query: client.posts.useGet(id: thumbnailId, vendored: true),
+            builder: (context, state) {
+              final Post? post = state.data;
+              if (post == null) return empty;
+              return PostTileOverlay(
+                post: post,
+                child: _philomenaCoverIsVideo(post)
+                    ? PostVideoThumbnail(post: post, fit: BoxFit.cover)
+                    : PostImageWidget(
+                        post: post,
+                        size: PostImageSize.preview,
+                        fit: BoxFit.cover,
+                        showProgress: false,
+                        withLowRes: false,
+                      ),
+              );
+            },
+          );
+    if (staggered) {
+      cover = AspectRatio(
+        aspectRatio:
+            PostGhost.ratios[gallery.id.abs() % PostGhost.ratios.length],
+        child: cover,
+      );
+    } else {
+      cover = AspectRatio(
+        aspectRatio: 1 / layout.tileHeightFactor,
+        child: cover,
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Stack(
+        children: [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 6,
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(
+                  AppStyle.of(context).smallRadius,
+                ),
+                child: cover,
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      gallery.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 14, height: 20 / 14),
+                    ),
+                    Text(
+                      gallery.creator,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: dimTextColor(context),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          Positioned.fill(
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                onTap: onPressed,
+                borderRadius: BorderRadius.circular(
+                  AppStyle.of(context).smallRadius,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Cover for a Philomena pool tile: Philomena pools are `comic:` /
 /// `series:` tags, so the cover is the tag's first image (oldest),
 /// fetched with the same search the pool tile on a post detail uses.
@@ -240,13 +354,21 @@ class PhilomenaPoolCover extends StatelessWidget {
               empty,
               PostTileOverlay(
                 post: post,
-                child: PostImageWidget(
-                  post: post,
-                  size: PostImageSize.sample,
-                  fit: BoxFit.cover,
-                  showProgress: false,
-                  withLowRes: false,
-                ),
+                // Covers use the small thumbnail, not the sample: the
+                // sample of a large image is the full-resolution file,
+                // which made every cover slow and heavy. A video cover
+                // shows the paused player's first frame instead of a
+                // black tile (its thumbnail is a webm, which the
+                // image widget cannot decode).
+                child: _philomenaCoverIsVideo(post)
+                    ? PostVideoThumbnail(post: post, fit: BoxFit.cover)
+                    : PostImageWidget(
+                        post: post,
+                        size: PostImageSize.preview,
+                        fit: BoxFit.cover,
+                        showProgress: false,
+                        withLowRes: false,
+                      ),
               ),
             ],
           ),
@@ -257,4 +379,11 @@ class PhilomenaPoolCover extends StatelessWidget {
       },
     );
   }
+}
+
+bool _philomenaCoverIsVideo(Post post) {
+  final String? preview = post.preview;
+  return post.type == PostType.video &&
+      preview != null &&
+      (preview.endsWith('.webm') || preview.endsWith('.mp4'));
 }

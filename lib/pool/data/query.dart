@@ -3,19 +3,38 @@ import 'package:e1547/query/query.dart';
 import 'package:e1547/shared/shared.dart';
 
 final Expando<QueryLoader<int, Pool>> _poolLoaders = Expando();
+final Expando<QueryLoader<int, PhilomenaGallery>> _galleryLoaders = Expando();
 
 extension PoolQuerying on PoolClient {
   static const queryDomain = 'pools';
+  static const galleryQueryDomain = 'galleries';
 
   List<Object> get queryKey => dio.identityQueryKey(queryDomain);
+
+  List<Object> get galleryQueryKey => dio.identityQueryKey(galleryQueryDomain);
 
   CachedQuery get queryCache => dio.queryCache!;
 
   QueryBridge<Pool, int> get poolCache =>
       queryCache.bridge(queryKey, fromJson: Pool.fromJson);
 
+  QueryBridge<PhilomenaGallery, int> get galleryCache =>
+      queryCache.bridge(galleryQueryKey, fromJson: PhilomenaGallery.fromJson);
+
   QueryLoader<int, Pool> get poolLoader => _poolLoaders[this] ??= poolCache
       .loader((ids) => byIds(ids: ids), limit: maxPageLimit);
+
+  /// Galleries have no fetch-by-id endpoint (a show request is a
+  /// 404), so this loader never runs: gallery tiles only ever read
+  /// galleries the page already saved into [galleryCache].
+  QueryLoader<int, PhilomenaGallery> get galleryLoader =>
+      _galleryLoaders[this] ??= galleryCache.loader(
+        (ids) async => throw UnsupportedError(
+          'Galleries cannot be loaded by id: Philomena has no '
+          'fetch-by-id endpoint.',
+        ),
+        limit: maxPageLimit,
+      );
 
   Query<Pool> useGet({required int id, bool? vendored}) => Query(
     cache: queryCache,
@@ -23,6 +42,14 @@ extension PoolQuerying on PoolClient {
     queryFn: () => poolLoader.require(id),
     config: poolCache.getConfig(vendored: vendored),
   );
+
+  Query<PhilomenaGallery> useGallery({required int id, bool? vendored}) =>
+      Query(
+        cache: queryCache,
+        key: [...galleryQueryKey, id],
+        queryFn: () => galleryLoader.require(id),
+        config: galleryCache.getConfig(vendored: vendored),
+      );
 
   InfiniteQuery<List<int>, int> usePage({required QueryMap? query}) =>
       InfiniteQuery<List<int>, int>(
@@ -32,5 +59,17 @@ extension PoolQuerying on PoolClient {
         config: pagedIdConfig(),
         queryFn: (key) =>
             page(page: key, query: query).then(poolCache.savePage),
+      );
+
+  InfiniteQuery<List<int>, int> useGalleriesPage({String? title}) =>
+      InfiniteQuery<List<int>, int>(
+        cache: queryCache,
+        key: [...galleryQueryKey, title],
+        getNextArg: (state) => state.nextPage,
+        config: pagedIdConfig(),
+        queryFn: (key) => searchGalleries(
+          title: title,
+          page: key,
+        ).then(galleryCache.savePage),
       );
 }
