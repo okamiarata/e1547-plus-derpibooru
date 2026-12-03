@@ -41,42 +41,44 @@ class ThemeStep extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     Settings settings = context.watch<Settings>();
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 24),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Text(
-            'Pick a look',
-            style: Theme.of(context).textTheme.headlineSmall,
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 12),
-          Text(
-            'Try one on. You can always change your mind later.',
-            style: Theme.of(context).textTheme.bodyLarge,
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 32),
-          ValueListenableBuilder(
-            valueListenable: settings.theme,
-            builder: (context, current, child) => Wrap(
-              spacing: 16,
-              runSpacing: 16,
-              alignment: WrapAlignment.center,
-              children: AppTheme.values
-                  .map(
-                    (theme) => _ThemeSwatch(
-                      theme: theme,
-                      selected: theme == current,
-                      onTap: () => settings.theme.value = theme,
-                    ),
-                  )
-                  .toList(),
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(
+              'Pick a look',
+              style: Theme.of(context).textTheme.headlineSmall,
+              textAlign: TextAlign.center,
             ),
-          ),
-        ],
+            const SizedBox(height: 12),
+            Text(
+              'Try one on. You can always change your mind later.',
+              style: Theme.of(context).textTheme.bodyLarge,
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 32),
+            ValueListenableBuilder(
+              valueListenable: settings.theme,
+              builder: (context, current, child) => Wrap(
+                spacing: 16,
+                runSpacing: 16,
+                alignment: WrapAlignment.center,
+                children: AppTheme.values
+                    .map(
+                      (theme) => _ThemeSwatch(
+                        theme: theme,
+                        selected: theme == current,
+                        onTap: () => settings.theme.value = theme,
+                      ),
+                    )
+                    .toList(),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -122,7 +124,7 @@ class _ThemeSwatch extends StatelessWidget {
                   : null,
             ),
             const SizedBox(height: 8),
-            Text(theme.name),
+            Text(theme.label),
           ],
         ),
       ),

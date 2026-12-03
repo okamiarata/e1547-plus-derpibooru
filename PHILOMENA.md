@@ -841,6 +841,36 @@ project, whose links stay inside the "Original Project" section
 code — the push helper cannot delete files — and the bundled
 `assets/static/donations.json` stays too.
 
+### Round 12 — theme palettes (2026-12-03)
+
+Settings → Theme now offers 39 palettes in 11 sections, next to
+the four built-in ones (dark, amoled, light, blue — unchanged):
+Sites (e621, Derpibooru, DeviantArt, FurAffinity), Mane 6
+(Twilight Sparkle, Rainbow Dash, Pinkie Pie, Applejack, Rarity,
+Fluttershy), Eeveelutions (Eevee, Vaporeon, Jolteon, Flareon,
+Espeon, Umbreon, Leafeon, Glaceon, Sylveon), Cult of the Lamb
+(The Lamb, Narinder), Beastars (Legoshi, Haru, Louis, Juno,
+Jack), Zootopia (Judy Hopps, Nick Wilde), Helluva Boss (Loona),
+The Amazing Digital Circus (Jax), Undertale (Toriel) and More
+ponies (Derpy Hooves, Sunset Shimmer, Starlight Glimmer,
+Discord). Jack (sandy tan on dark gothic purple-black) and Juno
+(warm grey, paired with Jack) are the app's own mascots.
+
+How it works: every palette is one `AppTheme` enum value in
+`lib/app/data/theme.dart`, with a display `label`, a picker
+`category` and a `palette` record (primary swatch, card and
+background colors, brightness). The swatch is built from the
+primary color; the four built-in themes keep the original gold
+swatch and colors exactly. The picker
+(`lib/settings/widget/settings.dart`) lists them grouped by
+category (SimpleDialog scrolls), and the onboarding theme step
+shows the same labels in a scrollable wrap. Themes are stored by
+enum name, so adding values never moves a saved theme. To add a
+palette: one enum value + one line in each of `label`,
+`category` and `palette`. Community members' original
+characters are deliberately not included — add them the same
+way when Okami names them.
+
 ## Forums (2026-12-01)
 
 The drawer's Topics page on a Philomena host shows Derpibooru's
@@ -1266,6 +1296,11 @@ renderer already handles.
   page: `lib/settings/widget/about.dart` (no `AboutDonations`
   card), `lib/settings/data/query.dart` (no donor hooks),
   `lib/settings/data/client.dart` (no donor fetchers).
+- Round 12 (2026-12-03) — 35 theme palettes added (39 total):
+  `lib/app/data/theme.dart` (`AppTheme` values + `label` /
+  `category` / `palette` / `grouped`), `lib/settings/widget/
+  settings.dart` (grouped picker), `lib/onboarding/widget/
+  steps.dart` (labels + scrollable theme step).
 
 ## Verification
 
@@ -1284,7 +1319,7 @@ It checks the translation cases, a live `safe` search (5 images),
 `GET /api/v1/json/images/3939758`, the `id:a || id:b` lookup form, a
 `suggestive` search (rating `q`), the anonymous `explicit` search
 (0 results, default filter), a `webm` video (variants), and tag
-autocomplete. Result at the time of writing: **318/318 checks passed**
+autocomplete. Result at the time of writing: **320/320 checks passed**
 (includes the API-key auth and `interactions` checks added with the
 login support, the website-session helpers and source checks added
 with the web-session support — including the live proof that the

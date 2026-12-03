@@ -1564,6 +1564,22 @@ def main() -> int:
           and "Donor" not in about_src
           and "useDonors" not in settings_query_src
           and "getDonors" not in settings_client_src)
+    # --- round 12: theme palettes ---
+    theme_src = (root / "lib/app/data/theme.dart").read_text()
+    check("source: theme palettes cover sites, Mane 6, Eeveelutions, "
+          "Cult of the Lamb, Beastars, Zootopia and more",
+          "'Jack'" in theme_src
+          and "'Juno'" in theme_src
+          and "'Twilight Sparkle'" in theme_src
+          and "'Sylveon'" in theme_src
+          and "'Derpibooru'" in theme_src
+          and "'The Lamb'" in theme_src
+          and "get grouped" in theme_src)
+    settings_widget_src = (root / "lib/settings/widget/settings.dart").read_text()
+    check("source: theme picker shows palette labels grouped by "
+          "category",
+          "theme.label" in settings_widget_src
+          and "AppTheme.grouped" in settings_widget_src)
     check("source: tag categories use Philomena's own strings",
           "philomenaCategoryIds" in shared_src
           and "'origin': 1" in shared_src

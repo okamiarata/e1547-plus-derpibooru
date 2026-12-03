@@ -125,7 +125,7 @@ class SettingsPage extends StatelessWidget {
                 valueListenable: settings.theme,
                 builder: (context, value, child) => ListTile(
                   title: const Text('Theme'),
-                  subtitle: Text(value.name),
+                  subtitle: Text(value.label),
                   leading: const Icon(Icons.brightness_6),
                   onTap: () {
                     showDialog(
@@ -133,33 +133,45 @@ class SettingsPage extends StatelessWidget {
                       builder: (context) => SimpleDialog(
                         title: const Text('Theme'),
                         children: [
-                          Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: AppTheme.values
-                                .map(
-                                  (theme) => ListTile(
-                                    title: Text(theme.name),
-                                    trailing: Container(
-                                      height: 28,
-                                      width: 28,
-                                      decoration: BoxDecoration(
-                                        shape: BoxShape.circle,
-                                        color: theme.data.cardColor,
-                                        border: Border.all(
-                                          color: Theme.of(
-                                            context,
-                                          ).iconTheme.color!,
-                                        ),
-                                      ),
+                          for (final (category, themes)
+                              in AppTheme.grouped) ...[
+                            Padding(
+                              padding: const EdgeInsets.only(
+                                left: 24,
+                                right: 24,
+                                top: 16,
+                                bottom: 4,
+                              ),
+                              child: Text(
+                                category.toUpperCase(),
+                                style: TextStyle(
+                                  color: Theme.of(context).colorScheme.primary,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                  letterSpacing: 1,
+                                ),
+                              ),
+                            ),
+                            for (final theme in themes)
+                              ListTile(
+                                title: Text(theme.label),
+                                trailing: Container(
+                                  height: 28,
+                                  width: 28,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: theme.data.cardColor,
+                                    border: Border.all(
+                                      color: Theme.of(context).iconTheme.color!,
                                     ),
-                                    onTap: () {
-                                      settings.theme.value = theme;
-                                      Navigator.of(context).maybePop();
-                                    },
                                   ),
-                                )
-                                .toList(),
-                          ),
+                                ),
+                                onTap: () {
+                                  settings.theme.value = theme;
+                                  Navigator.of(context).maybePop();
+                                },
+                              ),
+                          ],
                         ],
                       ),
                     );
