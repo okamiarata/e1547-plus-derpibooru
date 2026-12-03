@@ -50,6 +50,12 @@ class RouterDrawerController extends ChangeNotifier {
 
   String? get drawerSelection => _drawerSelection;
 
+  /// Rebuilds the drawer. Destinations decide their visibility from
+  /// settings (see [NamedRouterDrawerDestination.visible]), and the
+  /// controller itself does not watch those settings — so whoever
+  /// changes such a setting calls this to refresh the menu.
+  void refresh() => notifyListeners();
+
   void setDrawerSelection<T extends Widget>() {
     NamedRouterDrawerDestination? target = destinations
         .whereType<NamedRouterDrawerDestination<T>>()

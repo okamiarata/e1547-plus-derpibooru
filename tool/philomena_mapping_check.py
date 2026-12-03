@@ -2155,6 +2155,94 @@ def main() -> int:
           (root / "test/upload/data/client_test.dart").read_text()
           and "PhilomenaUploadException" in
           (root / "test/upload/data/client_test.dart").read_text())
+    unavailable_src = (root / "lib/account/widget/unavailable.dart").read_text()
+    availability_src = (root / "lib/account/widget/availability.dart").read_text()
+    check("source: Resolve opens the host session capture page, not "
+          "the generic Cloudflare-only page",
+          "hostSessionCapturePage" in availability_src
+          and "resolvePage" in availability_src
+          and "resolvePage" in unavailable_src
+          and "hostSessionCapturePage" in session_src)
+    check("source: Resolve picks the FA/Philomena capture pages "
+          "(mobile + desktop), default otherwise",
+          "return furAffinityWebSessionCapturePage(context, identity)"
+          in session_src
+          and "return philomenaWebSessionCapturePage(context, identity)"
+          in session_src
+          and "return FurAffinityDesktopSessionCapturePage(identity: identity)"
+          in session_src
+          and "return PhilomenaDesktopSessionCapturePage(identity: identity)"
+          in session_src
+          and "return const CookieCapturePage();" in session_src)
+    check("source: Resolve no longer replaces the page and leaves it "
+          "once the host works again",
+          "pushReplacement" not in unavailable_src
+          and "maybePop" in unavailable_src
+          and "_isResolved" in unavailable_src
+          and "available()" in unavailable_src)
+    check("source: FA Resolve re-checks the stored a + b session, "
+          "not available() (which passes signed out)",
+          "hasFurAffinitySession(client.identity.headers)"
+          in unavailable_src
+          and "isFurAffinityHost(client.identity.host)"
+          in unavailable_src)
+
+    # --- round 16: three-mode drawer shell (viewer / creator /
+    # characters) ---
+    # The mode is a persisted enum setting (stored by name, so
+    # adding modes later never moves a saved value); the drawer
+    # shows one mode's menu at a time; creator sections with no
+    # implementation yet are placeholder pages, except Submit,
+    # which is the real Upload page on route /upload.
+    mode_src = (root / "lib/app/data/drawer_mode.dart").read_text()
+    settings_src = (root / "lib/settings/data/settings.dart").read_text()
+    drawer_src = (root / "lib/user/widget/drawer.dart").read_text()
+    studio_src = (root / "lib/studio/widget/placeholder.dart").read_text()
+    shared_nav_src = (root / "lib/shared/widget/navigation.dart").read_text()
+    check("source: DrawerMode has viewer/creator/characters",
+          all(f"  {m}," in mode_src
+              for m in ("viewer", "creator", "characters")))
+    check("source: drawerMode is a persisted enum setting defaulting "
+          "to viewer",
+          "createEnumSetting" in settings_src
+          and "key: 'drawerMode'" in settings_src
+          and "initialValue: DrawerMode.viewer" in settings_src
+          and "values: DrawerMode.values" in settings_src)
+    check("source: mode switcher has image/brush/paw icons under the "
+          "profile and refreshes the drawer on tap",
+          "DrawerModeSwitcher" in drawer_src
+          and "Icons.image" in drawer_src
+          and "Icons.brush" in drawer_src
+          and "Icons.pets" in drawer_src
+          and "drawerMode.value = value" in drawer_src
+          and ".refresh()" in drawer_src)
+    check("source: viewer menu is the current drawer (6 viewer-only, "
+          "2 viewer-or-creator entries)",
+          nav_src.count("visible: _visibleInViewer,") == 6
+          and nav_src.count("visible: _visibleInViewerOrCreator,") == 2)
+    check("source: creator menu has 8 creator-only entries and "
+          "characters has 1",
+          nav_src.count("visible: _visibleInCreator,") == 8
+          and nav_src.count("visible: _visibleInCharacters,") == 1)
+    check("source: creator entries are placeholders except Submit, "
+          "which is the real Upload page",
+          all(p in nav_src for p in (
+              "'/commissions'", "'/artworks'", "'/requests'",
+              "'/projects'", "'/references'", "'/finished'",
+              "'/journal'", "'/characters'"))
+          and "StudioPlaceholderPage" in nav_src
+          and "name: 'Submit'" in nav_src
+          and "'/upload'" in nav_src
+          and "UploadPage" in nav_src)
+    check("source: placeholder page renders a title and a "
+          "description under an app bar",
+          "class StudioPlaceholderPage" in studio_src
+          and "DefaultAppBar" in studio_src
+          and "title" in studio_src
+          and "description" in studio_src)
+    check("source: drawer controller can be refreshed after a mode "
+          "change",
+          "void refresh() => notifyListeners();" in shared_nav_src)
 
     # --- live: Anubis denies the app's user agent on HTML pages,
     # while a generic browser-like agent gets the JS challenge.

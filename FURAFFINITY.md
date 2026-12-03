@@ -165,6 +165,26 @@ the only path for writes.
   a stale high count tells the edge how many passive challenges
   failed, so stale Cloudflare cookies are dropped before a
   challenge navigation (see `dropCloudflareCookies`).
+- Resolve flow ("Host unavailable" page): the availability check
+  pushes `HostUnavailablePage` when Dio is challenged, and its
+  Resolve button opens the host's full-session capture page via
+  `hostSessionCapturePage` — `furAffinityWebSessionCapturePage`
+  (mobile) / `FurAffinityDesktopSessionCapturePage` (desktop) for
+  FurAffinity, the Philomena equivalents for Philomena hosts, the
+  generic Cloudflare-only `CookieCapturePage` for other hosts. The
+  generic page was the bug (reported by Okami 2026-12-03: sign in,
+  tap ✓, still unavailable): it only saves Cloudflare cookies, so
+  no `a` + `b` were ever stored. After the sign-in page returns,
+  the page re-checks — the stored `a` + `b` for FurAffinity
+  (`available()` answers 200 even signed out, so it cannot prove a
+  login there) — and closes itself when the host works again,
+  landing the user back in the app.
+- Cookie domain: FA's `a`/`b` are domain cookies
+  (`.furaffinity.net`, verified against Ceylo's `faAuthCookies`
+  domain filter and the cookie-manager implementations on both
+  platforms), so reading them under the stored bare host
+  (`https://furaffinity.net`) works on Android and iOS — no
+  host/www fix was needed.
 
 ## robots.txt stance
 
@@ -286,3 +306,8 @@ phone (and, for desktop, his computer):
    drawer warning must point back to the sign-in.
 8. Desktop (if he tries it): sign-in window, then a fav toggle in
    the AppImage/EXE.
+9. Resolve flow: sign out on the website (or wait for a Cloudflare
+   challenge), reopen the app → "Host unavailable" with Resolve →
+   tap it, sign in with "Remember me", tap ✓ → the page closes
+   itself and FA loads. If the page stays after ✓, or FA still
+   does not load, that is the bug to report back.

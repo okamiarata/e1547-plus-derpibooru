@@ -6,9 +6,53 @@ import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
 
 class HostUnavailablePage extends StatelessWidget {
-  const HostUnavailablePage({super.key, this.offerResolve = false});
+  const HostUnavailablePage({
+    super.key,
+    this.offerResolve = false,
+    this.resolvePage,
+  });
 
   final bool offerResolve;
+
+  /// The sign-in page Resolve opens. When null, the generic
+  /// Cloudflare-only capture page is used — fine for plain Danbooru
+  /// hosts, but not a login on FurAffinity or Philomena (see
+  /// `hostSessionCapturePage`, which the availability check passes).
+  final WidgetBuilder? resolvePage;
+
+  /// Opens the sign-in page and, when it returns, leaves this page
+  /// when the host is usable now — so a successful Resolve lands the
+  /// user back in the app instead of on this page.
+  Future<void> _resolve(BuildContext context) async {
+    final NavigatorState navigator = Navigator.of(context);
+    await navigator.push(
+      MaterialPageRoute(
+        builder: (context) =>
+            resolvePage?.call(context) ?? const CookieCapturePage(),
+      ),
+    );
+    if (!context.mounted) return;
+    if (await _isResolved(context)) {
+      await navigator.maybePop();
+    }
+  }
+
+  /// Whether the host is usable now. FurAffinity's session IS its
+  /// `a` + `b` cookies — the home page answers 200 even signed out,
+  /// so `available()` cannot prove a login there; the stored headers
+  /// are the check. Other hosts re-run the availability check.
+  Future<bool> _isResolved(BuildContext context) async {
+    final Client client = context.read<Client>();
+    if (isFurAffinityHost(client.identity.host)) {
+      return hasFurAffinitySession(client.identity.headers);
+    }
+    try {
+      await client.accounts.available();
+      return true;
+    } on Object catch (_) {
+      return false;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -38,11 +82,7 @@ class HostUnavailablePage extends StatelessWidget {
                 ),
                 const SizedBox(height: 16),
                 TextButton(
-                  onPressed: () => Navigator.of(context).pushReplacement(
-                    MaterialPageRoute(
-                      builder: (context) => const CookieCapturePage(),
-                    ),
-                  ),
+                  onPressed: () => _resolve(context),
                   child: const Text('Resolve'),
                 ),
               ] else

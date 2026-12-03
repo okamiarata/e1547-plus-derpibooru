@@ -1007,6 +1007,50 @@ e621/blep, then FurAffinity, then DeviantArt).
   not 404, on Derpibooru and Tantabus); a real upload still
   needs a real-device check with a real account.
 
+### Round 16 — three-mode drawer shell: viewer / creator / characters (2026-12-03)
+
+Phase 1 of the three modes Okami approved ("por ahora esta bien"):
+the drawer now has three modes, switched by three icons under the
+profile image — image (viewer, the current functions), brush
+(creator) and paw (characters). Only one mode's menu shows at a
+time; the active mode's icon is highlighted. The mode is stored
+as a setting (`Settings.drawerMode`, `createEnumSetting` with
+key `'drawerMode'`, default viewer) — it is saved by enum name,
+so adding modes later never moves a saved value, and it survives
+restarts. Modes only change the drawer menu: the source switcher
+and its status dots are untouched, and the active source never
+changes with the mode.
+
+- **Viewer** — the drawer exactly as it was: Home, Hot, Search,
+  Favorites, Timeline, Subscriptions, Bookmarks, Pools, Forum,
+  plus the shared bottom block (History, Tasks, Settings,
+  About). No viewer behavior changed.
+- **Creator** — Home, Search, Timeline, Commissions, Artworks,
+  Requests, Projects, References, Finished, Submit, Journal /
+  Notes, plus the shared bottom block. Submit is the real Upload
+  page (route `/upload`, round 15) — the round-15 drawer entry
+  "Upload" is now "Submit" and only shows in creator mode; the
+  other creator entries are placeholder pages for now (title +
+  one line saying what the section will do), each on its own
+  route (`/commissions`, `/artworks`, `/requests`, `/projects`,
+  `/references`, `/finished`, `/journal`), to be replaced by
+  real implementations in later phases.
+- **Characters** — a Characters entry (`/characters`, placeholder
+  gallery page for now: the OC / fursona / ponysona gallery
+  comes in the next phase) plus the shared bottom block.
+- Mechanics: destinations carry a `visible` callback
+  (`NamedRouterDrawerDestination.visible`) that reads the mode
+  from settings; the switcher sets the setting and calls the new
+  `RouterDrawerController.refresh()` so the menu rebuilds
+  (the controller itself does not watch settings). Routes are
+  registered for every destination regardless of visibility, so
+  a hidden route still opens by URL. A placeholder page does not
+  update the drawer's selected highlight (it has no typed drawer
+  entry) — acceptable for phase 1.
+- Untested live: the mode switching itself needs a real-device
+  check (open the drawer, tap each icon, confirm the menu
+  changes and the mode survives an app restart).
+
 ## Forums (2026-12-01)
 
 The drawer's Topics page on a Philomena host shows Derpibooru's
@@ -1259,7 +1303,21 @@ renderer already handles.
   `lib/upload/widget/widget.dart` (new) — barrels.
 - `lib/client/data/client.dart` — `late final UploadClient uploads`.
 - `lib/app/data/navigation.dart` — drawer destination `Upload`
-  (`/upload`, own `create` group).
+  (`/upload`, own `create` group); round 16 renamed it `Submit`
+  (creator mode only, creator group) and added the mode-gated
+  creator/characters destinations (see "Round 16").
+- Round 16 (2026-12-03) — `lib/app/data/drawer_mode.dart` (new):
+  `DrawerMode` (viewer/creator/characters);
+  `lib/app/data/data.dart`: exports it;
+  `lib/settings/data/settings.dart`: `drawerMode` persisted enum
+  setting; `lib/studio/studio.dart`, `lib/studio/widget/widget.dart`,
+  `lib/studio/widget/placeholder.dart` (new):
+  `StudioPlaceholderPage`; `lib/shared/widget/navigation.dart`:
+  `RouterDrawerController.refresh()`; `lib/app/data/navigation.dart`:
+  `visible` callbacks per mode, creator group, characters group,
+  Submit rename; `lib/user/widget/drawer.dart`:
+  `DrawerModeSwitcher` (image/brush/paw icons under the profile);
+  `tool/philomena_mapping_check.py`: round-16 source checks.
 - `test/upload/data/client_test.dart` (new) — 9 tests (tag parsing,
   rating append, file/tag validation, source parsing, error
   messages, posted multipart fields, validation-error surfacing,
@@ -1278,6 +1336,15 @@ renderer already handles.
   Edit/Report menu items hidden.
 - `lib/client/data/client.dart` — `CommentClient` now takes the
   `identity` (needed for the Philomena branch).
+- `lib/identity/widget/session.dart` — `hostSessionCapturePage`
+  (Resolve opens the host's full-session capture page: FA /
+  Philomena, mobile + desktop, generic page otherwise).
+- `lib/account/widget/availability.dart` — passes the resolver
+  into `HostUnavailablePage`.
+- `lib/account/widget/unavailable.dart` — Resolve opens the
+  resolver page (no longer `pushReplacement` of the generic
+  capture page) and leaves the page when the host works again
+  (stored `a` + `b` for FA; `available()` otherwise).
 - `test/comment/data/client_test.dart` — the client now gets an
   identity, plus `PhilomenaComment.fromJson` unit tests (the
   recorded 3942193 comment and an anonymous hidden one).

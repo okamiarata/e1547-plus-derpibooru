@@ -183,6 +183,36 @@ CookieCapturePage furAffinityWebSessionCapturePage(
   );
 }
 
+/// The website sign-in page for an identity's host, used by the
+/// "Host unavailable" Resolve flow (see [HostUnavailablePage]).
+///
+/// FurAffinity and Philomena need their full-session capture pages:
+/// the generic page only saves Cloudflare cookies, which is not a
+/// login on those hosts — FurAffinity's login IS its `a` + `b`
+/// cookies, and Philomena likes/votes need the website session
+/// (the generic page was what Resolve opened before, so signing in
+/// and tapping ✓ saved nothing usable and the host stayed
+/// unavailable). Other hosts keep the generic Cloudflare-only page.
+/// On desktop the capture runs in a separate native browser window
+/// instead of a WebView, which has no desktop implementation.
+Widget hostSessionCapturePage(BuildContext context, Identity identity) {
+  if (philomenaDesktopWebView) {
+    if (isFurAffinityHost(identity.host)) {
+      return FurAffinityDesktopSessionCapturePage(identity: identity);
+    }
+    if (isPhilomenaHost(identity.host)) {
+      return PhilomenaDesktopSessionCapturePage(identity: identity);
+    }
+  }
+  if (isFurAffinityHost(identity.host)) {
+    return furAffinityWebSessionCapturePage(context, identity);
+  }
+  if (isPhilomenaHost(identity.host)) {
+    return philomenaWebSessionCapturePage(context, identity);
+  }
+  return const CookieCapturePage();
+}
+
 /// Website session for a signed-in FurAffinity identity, shown on
 /// its Edit account page.
 ///

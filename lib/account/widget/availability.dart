@@ -79,7 +79,11 @@ class _AvailabilityCheckState extends State<AvailabilityCheck> {
     if (offerResolve case final bool offerResolve) {
       widget.navigatorKey.currentState?.push(
         MaterialPageRoute(
-          builder: (context) => HostUnavailablePage(offerResolve: offerResolve),
+          builder: (context) => HostUnavailablePage(
+            offerResolve: offerResolve,
+            resolvePage: (context) =>
+                hostSessionCapturePage(context, identities.identity),
+          ),
         ),
       );
     }

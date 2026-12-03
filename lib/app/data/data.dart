@@ -1,5 +1,6 @@
 export 'background.dart';
 export 'capabilities.dart';
+export 'drawer_mode.dart';
 export 'initialize.dart';
 export 'link.dart';
 export 'navigation.dart';
