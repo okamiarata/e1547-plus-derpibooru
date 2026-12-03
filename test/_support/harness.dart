@@ -23,6 +23,7 @@ Future<void> initializeTestApp() async {
   await AppInfo.initializePlatform(
     developer: 'test',
     github: null,
+    forkGithub: null,
     discord: null,
     website: null,
     kofi: null,

@@ -78,6 +78,7 @@ const Set<String> faviconHosts = {
   'e-hentai.org',
   'fluffy-community.com',
   'furbooru.org',
+  'blep.art',
   'gelbooru.com',
   'ponybooru.org',
   'tantabus.ai',

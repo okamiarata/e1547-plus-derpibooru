@@ -10,6 +10,7 @@ final class AppInfo extends PackageInfo {
   AppInfo._({
     required this.developer,
     required this.github,
+    required this.forkGithub,
     required this.discord,
     required this.website,
     required this.kofi,
@@ -27,6 +28,7 @@ final class AppInfo extends PackageInfo {
   static Future<void> initializePlatform({
     required String developer,
     required String? github,
+    required String? forkGithub,
     required String? discord,
     required String? website,
     required String? kofi,
@@ -43,6 +45,7 @@ final class AppInfo extends PackageInfo {
     _instance = AppInfo._(
       developer: developer,
       github: github,
+      forkGithub: forkGithub,
       discord: discord,
       website: website,
       kofi: kofi,
@@ -60,6 +63,7 @@ final class AppInfo extends PackageInfo {
   static Future<void> initializeMock({
     required String developer,
     required String? github,
+    required String? forkGithub,
     required String? discord,
     required String? website,
     required String? kofi,
@@ -74,6 +78,7 @@ final class AppInfo extends PackageInfo {
   }) async => _instance = AppInfo._(
     developer: developer,
     github: github,
+    forkGithub: forkGithub,
     discord: discord,
     website: website,
     kofi: kofi,
@@ -100,6 +105,12 @@ final class AppInfo extends PackageInfo {
 
   /// Name of the app github (developer/repo).
   final String? github;
+
+  /// Name of the fork's github (owner/repo), used for the update
+  /// check and the fork link on the About page. The [github] above
+  /// stays the original project's repo (it feeds the "Original
+  /// Project" section on the About page).
+  final String? forkGithub;
 
   /// Discord server invite link ID (id only).
   final String? discord;

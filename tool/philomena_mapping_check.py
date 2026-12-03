@@ -1357,7 +1357,7 @@ def main() -> int:
     identity_presets_src = (
         root / "lib/identity/data/presets.dart"
     ).read_text()
-    check("source: source presets are the six compatible sites",
+    check("source: source presets are the seven compatible sites",
           "class SourcePreset" in identity_presets_src
           and "const List<SourcePreset> sourcePresets" in identity_presets_src
           and "SourcePreset(name: 'e621', host: 'https://e621.net')"
@@ -1371,6 +1371,8 @@ def main() -> int:
           and "SourcePreset(name: 'Furbooru', host: 'https://furbooru.org')"
           in identity_presets_src
           and "SourcePreset(name: 'Ponybooru', host: 'https://ponybooru.org')"
+          in identity_presets_src
+          and "SourcePreset(name: 'blep.art', host: 'https://blep.art')"
           in identity_presets_src
           and "sourcePresetForHost" in identity_presets_src
           and "bool get isPhilomena => isPhilomenaHost(host);"
@@ -1388,7 +1390,7 @@ def main() -> int:
               (root / f"assets/icon/favicons/{host}.png").exists()
               and f"'{host}'" in hosts_src
               for host in ("e621.net", "derpibooru.org", "tantabus.ai",
-                           "furbooru.org", "ponybooru.org"))
+                           "furbooru.org", "ponybooru.org", "blep.art"))
           # e926 has no favicon of its own: it reuses e621's.
           and "'e926.net': 'e621.net'" in hosts_src)
     favicon_src = (root / "lib/shared/widget/favicon.dart").read_text()
@@ -1427,6 +1429,117 @@ def main() -> int:
           and "sourcePresetForHost" in identity_form_src
           and "'Two steps to connect'" in identity_form_src
           and "likes and votes need it" in identity_form_src)
+    # --- round 9: FluffyHoof rename, About page, fork version check ---
+    def semver_key(version: str) -> tuple:
+        # Mirror of pub_semver's comparison for the fork's tags:
+        # major/minor/patch numerically, then prerelease identifiers
+        # (numeric identifiers numerically, alphanumeric lexically,
+        # numeric < alphanumeric, a shorter list is lower when it is
+        # a prefix of the longer one, and a stable version is higher
+        # than its own prerelease). Build metadata is ignored.
+        base, _, _ = version.partition("+")
+        core, _, pre = base.partition("-")
+        parts = tuple(int(p) for p in core.split("."))
+        if not pre:
+            return (parts, 1, ())
+        identifiers = tuple(
+            (0, int(p), "") if p.isdigit() else (1, 0, p)
+            for p in pre.split(".")
+        )
+        return (parts, 0, identifiers)
+
+    def fork_version_offered(installed: str, tag: str) -> bool:
+        # Mirror of getForkNewVersions' first filter: a candidate is
+        # offered only when it compares above the installed version.
+        # Tags carry a leading 'v', which Version.parse rejects.
+        tag = tag[1:] if tag.startswith("v") else tag
+        return semver_key(tag) > semver_key(installed)
+
+    check("python mirror: fork version check offers newer fluffyhoof "
+          "tags only",
+          fork_version_offered("21.2.1-fluffyhoof.1+109",
+                               "v21.2.1-fluffyhoof.2")
+          and fork_version_offered("21.2.1-fluffyhoof.1+109",
+                                   "v21.2.1-fluffyhoof.10")
+          and not fork_version_offered("21.2.1-fluffyhoof.1+109",
+                                       "v21.2.1-fluffyhoof.1")
+          and not fork_version_offered("21.2.1-fluffyhoof.1+109",
+                                       "v21.2.1-derpibooru.5")
+          and not fork_version_offered("21.2.1-fluffyhoof.10+109",
+                                       "v21.2.1-fluffyhoof.9")
+          and fork_version_offered("21.2.1-fluffyhoof.1+109",
+                                   "21.2.1-fluffyhoof.2")
+          and fork_version_offered("21.2.1-fluffyhoof.1+109", "v21.2.1"))
+    pubspec_src = (root / "pubspec.yaml").read_text()
+    check("source: fork version is the fluffyhoof prerelease series",
+          "version: 21.2.1-fluffyhoof.1+109" in pubspec_src
+          and "name: e1547" in pubspec_src)
+    manifest_src = (
+        root / "android/app/src/main/AndroidManifest.xml"
+    ).read_text()
+    gradle_src = (root / "android/app/build.gradle.kts").read_text()
+    check("source: Android label is FluffyHoof, package unchanged",
+          'android:label="FluffyHoof"' in manifest_src
+          and 'namespace = "net.e1547"' in gradle_src
+          and 'applicationId = "net.e1547"' in gradle_src)
+    desktop_src = (root / "linux/packaging/net.e1547.desktop").read_text()
+    check("source: Linux desktop entry is FluffyHoof, binary unchanged",
+          "Name=FluffyHoof" in desktop_src
+          and "Exec=e1547" in desktop_src)
+    windows_main_src = (root / "windows/runner/main.cpp").read_text()
+    windows_rc_src = (root / "windows/runner/Runner.rc").read_text()
+    check("source: Windows title and version info are FluffyHoof",
+          'window.Create(L"FluffyHoof"' in windows_main_src
+          and 'VALUE "FileDescription", "FluffyHoof"' in windows_rc_src
+          and 'VALUE "ProductName", "FluffyHoof"' in windows_rc_src
+          and 'VALUE "OriginalFilename", "e1547.exe"' in windows_rc_src)
+    about_src = (root / "lib/settings/widget/about.dart").read_text()
+    check("source: About page has the fork subtitle, the fork GitHub "
+          "tile and the Original Project section",
+          "'Fork of e1547 project with more fun, enjoy it and support "
+          "the original project'" in about_src
+          and "class AboutForkLinks" in about_src
+          and "class AboutOriginalProject" in about_src
+          and "ExpansionTile(" in about_src
+          and "'Original Project'" in about_src
+          and "useNewForkVersions()" in about_src
+          and "latestForkReleaseUrl()" in about_src
+          and "AboutLinks" not in about_src)
+    info_src = (root / "lib/settings/data/info.dart").read_text()
+    init_src = (root / "lib/app/data/initialize.dart").read_text()
+    check("source: AppInfo carries the fork repo",
+          "final String? forkGithub;" in info_src
+          and "required this.forkGithub" in info_src
+          and "forkGithub: 'okamiarata/e1547-plus-derpibooru'" in init_src)
+    settings_client_src = (root / "lib/settings/data/client.dart").read_text()
+    check("source: version check reads the fork's releases and "
+          "strips the leading v from tags",
+          "getForkVersions()" in settings_client_src
+          and "getForkNewVersions(" in settings_client_src
+          and "latestForkReleaseUrl()" in settings_client_src
+          and "normalizeReleaseTag" in settings_client_src
+          and "tag.startsWith('v') ? tag.substring(1) : tag"
+          in settings_client_src
+          and "info.forkGithub" in settings_client_src
+          and "https://api.github.com/repos/$repo/releases"
+          in settings_client_src)
+    settings_query_src = (root / "lib/settings/data/query.dart").read_text()
+    check("source: fork version query watches the fork releases",
+          "useNewForkVersions(" in settings_query_src
+          and "getForkNewVersions(beta: beta)" in settings_query_src
+          and "'forkVersions'" in settings_query_src)
+    for workflow in ("philomena-release.yml", "philomena-desktop.yml"):
+        workflow_src = (root / ".github/workflows" / workflow).read_text()
+        check(f"source: {workflow} keeps RPM versions hyphen-free",
+              "RPMVER=${BASE%%-*}" in workflow_src
+              and 'if [ "$PRE" != "$BASE" ]; then RPMREL="$RPMREL.$PRE"; fi'
+              in workflow_src
+              and "RPMVER=${APPVER%%+*}" not in workflow_src)
+    readme_src = (root / "README.md").read_text()
+    check("source: README is branded FluffyHoof, credit kept",
+          "<h1>FluffyHoof</h1>" in readme_src
+          and "This is a fork of [e1547]" in readme_src
+          and "This fork — FluffyHoof — tracks upstream e1547" in readme_src)
     check("source: tag categories use Philomena's own strings",
           "philomenaCategoryIds" in shared_src
           and "'origin': 1" in shared_src

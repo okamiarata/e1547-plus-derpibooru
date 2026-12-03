@@ -234,29 +234,30 @@ class PoolGrid extends StatelessWidget {
                     crossAxisSpacing: 8,
                     builderDelegate: defaultPagedChildBuilderDelegate<Pool>(
                       onRetry: query.getNextPage,
-                      itemBuilder: (context, item, index) => ImageCacheSizeProvider(
-                        size: TileLayout.of(context).tileSize * 2,
-                        child: PoolTile(
-                          pool: item,
-                          onPressed: () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                              // Philomena pools are comic:/series:
-                              // tags, so there is no pool page to
-                              // open: open the tag's images oldest
-                              // first, the reading order.
-                              builder: (context) =>
-                                  isPhilomenaHost(context.read<Client>().host)
-                                  ? PostsPage(
-                                      params: PostParams(
-                                        tags:
-                                            '${item.name.replaceAll(' ', '_')} order:id',
-                                      ),
-                                    )
-                                  : PoolPage(pool: item),
+                      itemBuilder: (context, item, index) =>
+                          ImageCacheSizeProvider(
+                            size: TileLayout.of(context).tileSize * 2,
+                            child: PoolTile(
+                              pool: item,
+                              onPressed: () => Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  // Philomena pools are comic:/series:
+                                  // tags, so there is no pool object:
+                                  // open the tag's images in the pool
+                                  // reader page, oldest first.
+                                  builder: (context) =>
+                                      isPhilomenaHost(
+                                        context.read<Client>().host,
+                                      )
+                                      ? PhilomenaPoolPage(
+                                          tag: item.name.replaceAll(' ', '_'),
+                                          title: item.name,
+                                        )
+                                      : PoolPage(pool: item),
+                                ),
+                              ),
                             ),
                           ),
-                        ),
-                      ),
                       onEmpty: const Text('No pools'),
                       onError: const Text('Failed to load pools'),
                     ),

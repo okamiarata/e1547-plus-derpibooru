@@ -22,6 +22,7 @@ export 'package:window_manager/window_manager.dart' show WindowManager;
 Future<void> initializeAppInfo() => AppInfo.initializePlatform(
   developer: 'binaryfloof',
   github: 'clragon/e1547',
+  forkGithub: 'okamiarata/e1547-plus-derpibooru',
   discord: 'MRwKGqfmUz',
   website: 'e1547.clynamic.net',
   kofi: 'binaryfloof',

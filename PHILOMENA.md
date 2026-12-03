@@ -708,7 +708,7 @@ switcher now lives in the app bar itself:
   when an asset is missing instead of showing a broken image.
 - **Presets.** The add-account form starts with a Source picker
   instead of a bare URL field: e621, e926, Derpibooru, Tantabus,
-  Furbooru, Ponybooru, plus "Custom host..." for any other URL.
+  Furbooru, Ponybooru, blep.art, plus "Custom host..." for any other URL.
   Picking a preset fills the host field (the picker also follows
   a host typed by hand when it matches a preset), so the form
   knows from the start whether the site needs an API key and a
@@ -718,6 +718,92 @@ switcher now lives in the app bar itself:
   sign-in itself is the existing post-submit step, this only
   makes it visible while adding instead of discovering it later
   while editing.
+
+### Round 9 — FluffyHoof rename, About page, fork version check (2026-12-03)
+
+The project outgrew the "Derpibooru fork" name (more sources are
+planned, all furry and brony), so it is now **FluffyHoof** —
+fluffy + hoof, both fandoms in one word, verified free as a
+project name (no app, repo or page with that name; the discarded
+names and why are in the project's notes: Omnibooru too general,
+Furmark is the GPU benchmark, Rainbooru was a real pony booru,
+Hoofur a registered phone-case trademark, Molestia621 reads as
+"molest" outside the fandom joke, Clopiffy carries the NSFW
+"clop" slang, PawPal sounds like PayPal, Pawrfect Gallery is a
+live pet-photo gallery, and Tails+ drowns in the crowded "Tails"
+app name).
+
+- **Visible rename.** The app label is FluffyHoof (Android
+  `android:label`, the Linux desktop file `Name=`, the Windows
+  window title and the FileDescription/ProductName in
+  `Runner.rc`). There is no macOS target in this repo, so no
+  macOS name to change. Deliberately unchanged: the Dart package
+  name (`pubspec.yaml` `name: e1547` — every import is
+  `package:e1547/...`), the Android package and Linux application
+  id (`net.e1547`), the Linux binary name (`e1547`) and the
+  Windows `OriginalFilename` (`e1547.exe`) — changing any of
+  those would force everyone to uninstall and reinstall. The
+  launcher icon files are unchanged too; the new icon is a
+  separate step. The README is retitled FluffyHoof with the
+  credit to the original e1547 project kept, and the release
+  workflow's release name and notes say FluffyHoof.
+- **Version and tags.** The fork's version is now the prerelease
+  series `21.2.1-fluffyhoof.1`, and release tags follow it:
+  `v21.2.1-fluffyhoof.N` from N=1 (replacing
+  `v21.2.1-derpibooru.N`). The pubspec version keeps its build
+  number (`21.2.1-fluffyhoof.1+109`): dropping the `+109` would
+  crash the Windows fastlane build (`split("+")[1]` on a version
+  with no `+`) and drop Android's version code, so the new APK
+  would not install over the previous releases. The build number
+  is ignored for version precedence, so the installed version and
+  the tags still compare in the same series. One packaging
+  consequence: RPM versions and releases may not contain `-`, so
+  both workflows now derive the RPM version as `21.2.1` with
+  release `109.fluffyhoof.1` instead of passing the pubspec
+  version straight through (which rpmbuild would reject).
+- **About page.** Under the title it now says, in Okami's words:
+  "Fork of e1547 project with more fun, enjoy it and support the
+  original project". The original project's links (GitHub,
+  Discord, forum thread, website, Ko-fi, email, Play Store) moved
+  into an expandable "Original Project" section, unchanged
+  otherwise. Above it, a GitHub tile for the fork itself
+  (`okamiarata/e1547-plus-derpibooru`) opens the fork repo and
+  carries the same red dot as the Version tile when a newer fork
+  release is available.
+- **Fork version check.** The Version tile and the drawer's
+  update icon used to check upstream's releases — which the fork
+  never matches — so they now check the fork's releases
+  (`AppInfo.forkGithub`, set in `initializeAppInfo`;
+  `getForkVersions` / `getForkNewVersions` /
+  `latestForkReleaseUrl` on `AppInfoClient`, `useNewForkVersions`
+  in the query extension). Two traps, both handled: release tags
+  carry a leading `v`, which `Version.parse` rejects, so tags are
+  normalized first (`normalizeReleaseTag`); and the tags are
+  semver prereleases, which sort below a stable `21.2.1` — that
+  is exactly why the installed version moved into the same
+  prerelease series, so `.2` compares above `.1`, numeric
+  prerelease identifiers order numerically (`.10` > `.9`), and
+  the old `-derpibooru.N` tags sort below the `-fluffyhoof.N`
+  series and are never offered. The binary filter is unchanged
+  (APK on Android, nothing filtered on Linux/macOS, the Windows
+  `.exe` filter still commented out), and the donors section
+  still reads upstream's donors.
+- **blep.art preset.** blep.art joined the source presets — it
+  answers the e621 v2 API exactly like e621
+  (`GET /posts.json?v2=true&mode=extended` returns a bare list
+  whose posts carry `files` (meta/original/preview/sample),
+  `stats` (score/fav count/is_favorited/vote/comment count),
+  `tags` as a category map, `flags`, `relationships`, `has` and
+  `pools`: the identical shape to e621's v2 response, which
+  `E621Post.fromJson` already parses), so no adapter is needed.
+  It is a Danbooru-family host: `isPhilomena` is false for it
+  automatically, the login is the existing Danbooru Basic Auth
+  with username + API key, and its favicon is bundled
+  (`assets/icon/favicons/blep.art.png`). Verified live
+  2026-12-03: Okami's own blep.art account loads the home feed
+  in the current build. Favorites, votes and tag autocomplete on
+  blep.art are untested so far and will be checked by Okami with
+  his own account after the build.
 
 ## Forums (2026-12-01)
 
@@ -1108,6 +1194,33 @@ renderer already handles.
   connect" card; `lib/shared/data/hosts.dart` + `assets/icon/
   favicons/tantabus.ai.png` + `ponybooru.org.png`; `lib/shared/
   widget/favicon.dart`: `errorBuilder` globe fallback.
+- Round 9 (2026-12-03) — `pubspec.yaml`: version
+  `21.2.1-fluffyhoof.1+109`; `android/app/src/main/
+  AndroidManifest.xml`: label FluffyHoof;
+  `linux/packaging/net.e1547.desktop`: `Name=FluffyHoof`;
+  `windows/runner/main.cpp` + `Runner.rc`: window title and
+  version info FluffyHoof (`OriginalFilename` stays
+  `e1547.exe`); `README.md`: retitled FluffyHoof;
+  `.github/workflows/philomena-release.yml`: release name and
+  notes say FluffyHoof; both desktop/release workflows derive
+  the RPM version without the prerelease hyphen;
+  `lib/settings/data/info.dart`: `AppInfo.forkGithub`;
+  `lib/app/data/initialize.dart`: fork repo
+  `okamiarata/e1547-plus-derpibooru`; `lib/settings/data/
+  client.dart`: `normalizeReleaseTag` + `getForkVersions` /
+  `getForkNewVersions` / `latestForkReleaseUrl` (shared fetch and
+  filter with the upstream methods); `lib/settings/data/
+  query.dart`: `useNewForkVersions`; `lib/settings/widget/
+  about.dart`: fork subtitle, `AboutForkLinks` (fork GitHub tile
+  with the red dot), `AboutOriginalProject` (the original links
+  in an `ExpansionTile`), Version tile and `DrawerUpdateIcon`
+  on the fork query; `test/settings/data/client_test.dart`:
+  fork version tests (tag strip, newer fluffyhoof offered,
+  old derpibooru series never offered, numeric prerelease
+  order); `lib/identity/data/presets.dart`: blep.art preset
+  (Danbooru family, no adapter); `assets/icon/favicons/
+  blep.art.png` + `lib/shared/data/hosts.dart`: bundled
+  blep.art favicon.
 
 ## Verification
 
@@ -1126,7 +1239,7 @@ It checks the translation cases, a live `safe` search (5 images),
 `GET /api/v1/json/images/3939758`, the `id:a || id:b` lookup form, a
 `suggestive` search (rating `q`), the anonymous `explicit` search
 (0 results, default filter), a `webm` video (variants), and tag
-autocomplete. Result at the time of writing: **303/303 checks passed**
+autocomplete. Result at the time of writing: **315/315 checks passed**
 (includes the API-key auth and `interactions` checks added with the
 login support, the website-session helpers and source checks added
 with the web-session support — including the live proof that the
@@ -1171,7 +1284,18 @@ checks for the six presets, the status helper, the pins setting,
 a bundled favicon for every preset host, the `SiteFavicon`
 fallback, the switcher button and sheet, the app-bar wiring with
 its opt-outs, the Home title, and the preset picker with the
-Philomena step card).
+Philomena step card — plus the round-9 checks: a Python mirror
+of the fork version comparison (a newer `v21.2.1-fluffyhoof.N`
+tag is offered, the same tag and the old `-derpibooru.N` tags
+are not, `.10` orders above `.9`), and source checks for the
+fluffyhoof pubspec version, the Android label with the package
+unchanged, the Linux desktop name with the binary unchanged,
+the Windows title and version info, the About subtitle, the
+fork GitHub tile and the Original Project section, the
+`forkGithub` field, the fork version methods with the `v` strip,
+the fork version query, the hyphen-free RPM derivation in both
+workflows, and the FluffyHoof README branding — plus the blep.art
+preset and its bundled favicon).
 
 ## Build the APK — and the desktop apps
 

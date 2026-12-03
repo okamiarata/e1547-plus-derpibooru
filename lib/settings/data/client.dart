@@ -23,33 +23,53 @@ class AppInfoClient {
     BaseOptions(headers: {HttpHeaders.userAgentHeader: info.userAgent}),
   );
 
+  /// Normalizes a GitHub release tag for semver parsing.
+  ///
+  /// Release tags carry a leading 'v' (e.g. 'v21.2.1-fluffyhoof.1'),
+  /// which pub_semver's [Version.parse] rejects.
+  static String normalizeReleaseTag(String tag) =>
+      tag.startsWith('v') ? tag.substring(1) : tag;
+
   Future<List<AppVersion>> getVersions() async {
     if (kDebugMode) return []; // Do not check for updates in debug mode
-    return _dio
-        .get('https://api.github.com/repos/${info.github}/releases')
-        .then((response) {
-          try {
-            return pick(response.data).asListOrEmpty(
-              (e) => pick(e.asMapOrThrow()).letOrThrow(
-                (e) => AppVersion(
-                  version: Version.parse(e('tag_name').asStringOrThrow()),
-                  name: e('name').asStringOrThrow(),
-                  description: e('body').asStringOrThrow(),
-                  date: e('published_at').asDateTimeOrThrow(),
-                  binaries: e('assets').asListOrEmpty(
-                    (e) => e('name').asStringOrThrow().split('.').last,
-                  ),
-                ),
+    return _fetchVersions(info.github);
+  }
+
+  /// Returns the fork's releases from its GitHub repository.
+  Future<List<AppVersion>> getForkVersions() async {
+    if (kDebugMode) return []; // Do not check for updates in debug mode
+    return _fetchVersions(info.forkGithub);
+  }
+
+  Future<List<AppVersion>> _fetchVersions(String? repo) async {
+    if (repo == null) return [];
+    return _dio.get('https://api.github.com/repos/$repo/releases').then((
+      response,
+    ) {
+      try {
+        return pick(response.data).asListOrEmpty(
+          (e) => pick(e.asMapOrThrow()).letOrThrow(
+            (e) => AppVersion(
+              version: Version.parse(
+                normalizeReleaseTag(e('tag_name').asStringOrThrow()),
               ),
-            );
-          } on PickException catch (e) {
-            throw AppUpdaterException(
-              requestOptions: response.requestOptions,
-              response: response,
-              error: e,
-            );
-          }
-        });
+              name: e('name').asStringOrThrow(),
+              description: e('body').asStringOrThrow(),
+              date: e('published_at').asDateTimeOrThrow(),
+              binaries: e('assets').asListOrEmpty(
+                (e) => e('name').asStringOrThrow().split('.').last,
+              ),
+            ),
+          ),
+        );
+      } on PickException catch (e) {
+        throw AppUpdaterException(
+          requestOptions: response.requestOptions,
+          response: response,
+          error: e,
+        );
+      }
+    });
   }
 
   /// Retrieves versions which are newer than the currently installed one.
@@ -58,8 +78,26 @@ class AppInfoClient {
   /// versions newer than 7 days will be ignored.
   ///
   /// This is because we give the store a chance to automatically update the app.
-  Future<List<AppVersion>> getNewVersions({bool beta = false}) async {
-    List<AppVersion> versions = await getVersions();
+  Future<List<AppVersion>> getNewVersions({bool beta = false}) async =>
+      _filterNewVersions(await getVersions(), beta: beta);
+
+  /// Retrieves fork versions which are newer than the currently installed
+  /// one. Same rules as [getNewVersions], but against the fork's releases.
+  ///
+  /// The fork's tags are prereleases of the installed version's series
+  /// (e.g. installed `21.2.1-fluffyhoof.1`, tag `v21.2.1-fluffyhoof.2`),
+  /// so the prerelease comparison below is what decides: when both
+  /// versions are prereleases, `Version.prioritize` falls back to a
+  /// plain comparison, and numeric prerelease identifiers order
+  /// numerically (`.10` > `.9`). Tags from the old `-derpibooru.N`
+  /// series sort below the `-fluffyhoof.N` series and are never offered.
+  Future<List<AppVersion>> getForkNewVersions({bool beta = false}) async =>
+      _filterNewVersions(await getForkVersions(), beta: beta);
+
+  List<AppVersion> _filterNewVersions(
+    List<AppVersion> versions, {
+    bool beta = false,
+  }) {
     AppVersion current = AppVersion(
       version: Version.parse('${info.version}+${info.buildNumber}'),
     );
@@ -102,6 +140,10 @@ class AppInfoClient {
   /// Returns the latest release URL.
   String latestReleaseUrl() =>
       'https://github.com/${AppInfo.instance.github!}/releases/latest';
+
+  /// Returns the fork's latest release URL.
+  String latestForkReleaseUrl() =>
+      'https://github.com/${AppInfo.instance.forkGithub!}/releases/latest';
 
   /// Returns donors bundled statically with the app.
   ///

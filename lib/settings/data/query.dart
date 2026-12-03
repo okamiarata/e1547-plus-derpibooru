@@ -10,6 +10,14 @@ extension AppInfoQuerying on AppInfoClient {
     queryFn: () => getNewVersions(beta: beta),
   );
 
+  /// New fork versions, from the fork's GitHub releases. This is what
+  /// the About page and the drawer update icon watch.
+  Query<List<AppVersion>> useNewForkVersions({bool beta = false}) => Query(
+    cache: queryCache,
+    key: [queryKey, 'forkVersions', beta],
+    queryFn: () => getForkNewVersions(beta: beta),
+  );
+
   Query<List<Donor>> useBundledDonors() => Query(
     cache: queryCache,
     key: [queryKey, 'donors', 'bundled'],

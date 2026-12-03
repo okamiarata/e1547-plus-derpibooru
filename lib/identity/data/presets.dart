@@ -29,6 +29,10 @@ const List<SourcePreset> sourcePresets = [
   SourcePreset(name: 'Tantabus', host: 'https://tantabus.ai'),
   SourcePreset(name: 'Furbooru', host: 'https://furbooru.org'),
   SourcePreset(name: 'Ponybooru', host: 'https://ponybooru.org'),
+  // Danbooru family, not Philomena: blep.art answers the e621 v2
+  // API exactly like e621, so no adapter is needed and
+  // isPhilomena is false for it automatically.
+  SourcePreset(name: 'blep.art', host: 'https://blep.art'),
 ];
 
 /// The preset for [host] (a full URL or a bare hostname), or `null`

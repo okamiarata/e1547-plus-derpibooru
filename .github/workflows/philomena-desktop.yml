@@ -144,10 +144,16 @@ jobs:
           path: e1547-philomena-linux.AppImage
 
       - name: build RPM
+        # RPM versions and releases may not contain '-', but the
+        # fork's pubspec version is a prerelease (21.2.1-fluffyhoof.1),
+        # so the prerelease part moves into the release number.
         run: |
           APPVER=$(grep '^version:' pubspec.yaml | sed 's/version: //')
-          RPMVER=${APPVER%%+*}
+          BASE=${APPVER%%+*}
+          RPMVER=${BASE%%-*}
           RPMREL=${APPVER##*+}
+          PRE=${BASE#*-}
+          if [ "$PRE" != "$BASE" ]; then RPMREL="$RPMREL.$PRE"; fi
           mkdir -p rpmbuild/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
           rpmbuild -bb --define "_topdir $PWD/rpmbuild" \
             --define "version $RPMVER" --define "release $RPMREL" \

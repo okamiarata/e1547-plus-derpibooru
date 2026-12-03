@@ -15,7 +15,7 @@ class AboutPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final client = context.watch<AppInfoClient?>();
-    final versions = client?.useNewVersions();
+    final versions = client?.useNewForkVersions();
     final bundledDonors = client?.useBundledDonors();
     final donors = client?.useDonors();
 
@@ -46,7 +46,8 @@ class AboutPage extends StatelessWidget {
                       if (PlatformCapabilities.isExperimental)
                         const AboutExperimental(),
                       AboutVersion(newVersions: versions),
-                      const AboutLinks(),
+                      AboutForkLinks(newVersions: versions),
+                      const AboutOriginalProject(),
                     ],
                   ),
                 ),
@@ -118,7 +119,7 @@ class AboutLogo extends StatelessWidget {
   Widget build(BuildContext context) {
     AppInfo appInfo = AppInfo.instance;
     return SizedBox(
-      height: 300,
+      height: 320,
       child: Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -132,6 +133,17 @@ class AboutLogo extends StatelessWidget {
               ),
             ),
             Text(appInfo.version, style: const TextStyle(fontSize: 16)),
+            Padding(
+              padding: const EdgeInsets.only(top: 12, left: 32, right: 32),
+              child: Text(
+                'Fork of e1547 project with more fun, enjoy it and support the original project',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 14,
+                  color: dimTextColor(context, 0.5),
+                ),
+              ),
+            ),
           ],
         ),
       ),
@@ -173,7 +185,7 @@ class AboutVersion extends StatelessWidget {
     void openGithub() {
       AppInfoClient? updater = context.read<AppInfoClient?>();
       if (updater == null) return;
-      launch(updater.latestReleaseUrl());
+      launch(updater.latestForkReleaseUrl());
     }
 
     Widget changesDialog(List<AppVersion> versions) {
@@ -279,8 +291,62 @@ class AboutVersion extends StatelessWidget {
   }
 }
 
-class AboutLinks extends StatelessWidget {
-  const AboutLinks({super.key});
+/// The fork's own GitHub tile: opens the fork repository, and shows
+/// the same red dot as the Version tile when a newer fork release
+/// is available.
+class AboutForkLinks extends StatelessWidget {
+  const AboutForkLinks({super.key, required this.newVersions});
+
+  final Query<List<AppVersion>>? newVersions;
+
+  @override
+  Widget build(BuildContext context) {
+    final String? fork = AppInfo.instance.forkGithub;
+    if (fork == null) return const SizedBox();
+
+    Widget tile(QueryState<List<AppVersion>>? state) {
+      final List<AppVersion>? data = state?.data;
+      return Column(
+        children: [
+          Stack(
+            fit: StackFit.passthrough,
+            children: [
+              ListTile(
+                leading: const FaIcon(FontAwesomeIcons.github),
+                title: const Text('GitHub'),
+                subtitle: Text(fork),
+                onTap: () => launch('https://github.com/$fork'),
+              ),
+              if (data?.isNotEmpty ?? false)
+                Positioned(
+                  top: 12,
+                  right: 12,
+                  child: Container(
+                    height: 10,
+                    width: 10,
+                    decoration: const BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: Colors.red,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const Divider(),
+        ],
+      );
+    }
+
+    final query = newVersions;
+    if (query == null) return tile(null);
+    return QueryBuilder(query: query, builder: (context, state) => tile(state));
+  }
+}
+
+/// The original e1547 project's links, kept as they were, inside an
+/// expandable section so the fork's own links come first.
+class AboutOriginalProject extends StatelessWidget {
+  const AboutOriginalProject({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -300,7 +366,9 @@ class AboutLinks extends StatelessWidget {
       );
     }
 
-    return Column(
+    return ExpansionTile(
+      leading: const FaIcon(FontAwesomeIcons.codeBranch),
+      title: const Text('Original Project'),
       children: [
         linkListTile(
           leading: const FaIcon(FontAwesomeIcons.github),
@@ -437,7 +505,7 @@ class DrawerUpdateIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final query = context.watch<AppInfoClient?>()?.useNewVersions();
+    final query = context.watch<AppInfoClient?>()?.useNewForkVersions();
     if (query == null) return const Icon(Icons.info);
     return QueryBuilder(
       query: query,

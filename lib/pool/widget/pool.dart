@@ -87,6 +87,99 @@ class PoolPage extends StatelessWidget {
   }
 }
 
+/// Derpibooru (Philomena) pools are `comic:`/`series:` tags, so there
+/// is no pool object to open — but they still get the pool reader
+/// page: the same reader/grid switch, pool order and tag counter as
+/// e621 pools, with the pool's display name as the title instead of
+/// the raw search query.
+class PhilomenaPoolPage extends StatelessWidget {
+  const PhilomenaPoolPage({super.key, required this.tag, required this.title});
+
+  /// Full tag, e.g. `series:nnaly's_daily_luna`.
+  final String tag;
+
+  /// Display name, e.g. `series:nnaly's daily luna`.
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    final client = context.watch<Client>();
+    return FilterControllerProvider(
+      create: (_) => PostFilter(client),
+      keys: (_) => [client],
+      child: ChangeNotifierProvider(
+        create: (_) => PostParamsController(
+          initial: PostParams(tags: '$tag order:id'),
+          canSearch: false,
+        ),
+        child: ChangeNotifierProvider(
+          create: (_) => PostDisplayController(PostDisplayType.comic),
+          child: PostPageQueryBuilder(
+            builder: (context, state, query) => SelectionLayout<Post>(
+              items: state.data?.pages.expand((p) => p).toList(),
+              keyOf: (post) => post.id,
+              child: AdaptiveScaffold(
+                appBar: PostSelectionAppBar(
+                  child: DefaultAppBar(
+                    title: Text(tagToName(title)),
+                    actions: const [ContextDrawerButton()],
+                  ),
+                ),
+                endDrawer: ContextDrawer(
+                  title: const Text('Pool'),
+                  children: [
+                    const PoolReaderSwitch(),
+                    const PhilomenaPoolOrderSwitch(),
+                    const DrawerDenySwitch(),
+                    DrawerTagCounter(
+                      posts: state.data?.pages.expand((p) => p).toList(),
+                      error: state.error,
+                    ),
+                  ],
+                ),
+                body: LimitedWidthLayout(
+                  child: ListenableBuilder(
+                    listenable: context.watch<Settings>().tileSize,
+                    builder: (context, child) => TileLayout(
+                      tileSize: context.watch<Settings>().tileSize.value,
+                      child: const PostList(),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Pool order for Philomena pools: `order:id` reads oldest first
+/// (ids increase with creation time), `order:id_desc` newest first.
+/// e621's `order:pool` / `order:newest` tokens do not exist on
+/// Philomena (see [philomenaSortOrders]).
+class PhilomenaPoolOrderSwitch extends StatelessWidget {
+  const PhilomenaPoolOrderSwitch({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = context.watch<PostParamsController>();
+    final oldestFirst = TagMap(controller.value.tags)['order'] == 'id';
+    return SwitchListTile(
+      secondary: const Icon(Icons.sort),
+      title: const Text('Pool order'),
+      subtitle: Text(oldestFirst ? 'oldest first' : 'newest first'),
+      value: oldestFirst,
+      onChanged: (value) {
+        final next = TagMap(controller.value.tags);
+        next['order'] = value ? 'id' : 'id_desc';
+        controller.update((p) => p.copyWith(tags: next.toString()));
+      },
+    );
+  }
+}
+
 class PoolOrderSwitch extends StatelessWidget {
   const PoolOrderSwitch({super.key});
 

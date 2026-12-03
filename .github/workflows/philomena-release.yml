@@ -1,7 +1,7 @@
 name: Release Derpibooru builds
 
-# Publishes a GitHub Release with the Derpibooru builds when a version
-# tag (v*) is pushed, e.g. v21.2.1-derpibooru.1: the Android profile
+# Publishes a GitHub Release with the FluffyHoof builds when a version
+# tag (v*) is pushed, e.g. v21.2.1-fluffyhoof.1: the Android profile
 # APK plus the Windows installer and the Linux DEB, RPM, AppImage,
 # tarball and Flatpak. The desktop jobs are the same builds as
 # philomena-desktop.yml, copied here so a tag push builds everything
@@ -152,10 +152,16 @@ jobs:
           path: e1547-philomena-linux.AppImage
 
       - name: build RPM
+        # RPM versions and releases may not contain '-', but the
+        # fork's pubspec version is a prerelease (21.2.1-fluffyhoof.1),
+        # so the prerelease part moves into the release number.
         run: |
           APPVER=$(grep '^version:' pubspec.yaml | sed 's/version: //')
-          RPMVER=${APPVER%%+*}
+          BASE=${APPVER%%+*}
+          RPMVER=${BASE%%-*}
           RPMREL=${APPVER##*+}
+          PRE=${BASE#*-}
+          if [ "$PRE" != "$BASE" ]; then RPMREL="$RPMREL.$PRE"; fi
           mkdir -p rpmbuild/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
           rpmbuild -bb --define "_topdir $PWD/rpmbuild" \
             --define "version $RPMVER" --define "release $RPMREL" \
@@ -291,7 +297,7 @@ jobs:
       - name: publish release
         uses: softprops/action-gh-release@v2
         with:
-          name: Derpibooru support ${{ github.ref_name }}
+          name: FluffyHoof ${{ github.ref_name }}
           files: |
             e1547-${{ github.ref_name }}.apk
             e1547-${{ github.ref_name }}-windows-setup.exe
@@ -301,7 +307,7 @@ jobs:
             e1547-${{ github.ref_name }}-linux.tar.gz
             e1547-${{ github.ref_name }}-linux.flatpak
           body: |
-            e1547 with Derpibooru support — a fork of e1547 (by clragon / clynamic) so furries and bronies can enjoy their favorite artists in one place, next to e621. All credit for the app goes to the original e1547 project; this fork only adds the Derpibooru support below.
+            FluffyHoof — e1547 with Derpibooru and Tantabus support, a fork of e1547 (by clragon / clynamic) so furries and bronies can enjoy their favorite artists in one place, next to e621. All credit for the app goes to the original e1547 project; this fork only adds the Derpibooru and Tantabus support below.
 
             How it works: Derpibooru runs on Philomena, a different API from e621's, so the fork adapts it to be read by the app — it translates e621 searches into Philomena queries, maps Philomena posts and tags onto e1547's models, reads comics and series as pools, reads the forums, and runs likes and votes through a signed-in website session, the same requests the site's own JavaScript makes. Full details in PHILOMENA.md.
 
