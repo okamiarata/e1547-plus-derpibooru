@@ -1253,7 +1253,14 @@ def main() -> int:
           and "GalleryOrder.nameAsc" in pool_client)
     check("source: galleries page query takes the gallery params",
           "useGalleriesPage({GalleryParams? params})" in pool_query
-          and "params ?? const GalleryParams()" in pool_query)
+          and "params?.toQuery()" in pool_query)
+    # Regression (2026-12-02): the query key held the GalleryParams
+    # object itself, and cached_query stringifies keys with
+    # jsonEncode — a plain class with no toJson throws synchronously
+    # in build and blanked the whole Galleries page. The key must
+    # carry the sorted query map instead.
+    check("source: galleries query key is JSON-encodable (no raw params)",
+          "params ?? const GalleryParams()" not in pool_query)
     check("source: galleries query builder watches the gallery params",
           "GalleryParamsController" in pool_query_widget
           and "useGalleriesPage(params: controller.value)"

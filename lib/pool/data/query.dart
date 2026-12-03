@@ -64,7 +64,15 @@ extension PoolQuerying on PoolClient {
   InfiniteQuery<List<int>, int> useGalleriesPage({GalleryParams? params}) =>
       InfiniteQuery<List<int>, int>(
         cache: queryCache,
-        key: [...galleryQueryKey, params ?? const GalleryParams()],
+        // The key must stay JSON-encodable: cached_query stringifies
+        // it with jsonEncode, and a GalleryParams object has no
+        // toJson — putting the object itself here threw synchronously
+        // in build and blanked the whole Galleries page (2026-12-02).
+        // The sorted query map carries the same values.
+        key: [
+          ...galleryQueryKey,
+          params?.toQuery() ?? const <String, String>{},
+        ],
         getNextArg: (state) => state.nextPage,
         config: pagedIdConfig(),
         queryFn: (key) => searchGalleries(

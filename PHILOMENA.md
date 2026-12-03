@@ -655,6 +655,19 @@ in the app. `PhilomenaGallery.fromJson` now falls back to the
 old keys (verified live on Tantabus gallery 495, "Luna" by
 MeMeMe).
 
+**Blank Galleries page (found 2026-12-02, fixed same night):**
+the first round-7 build went completely blank the moment the
+Galleries tab was selected. The cause was the galleries query
+key: it held the `GalleryParams` object itself, and
+cached_query stringifies keys with `jsonEncode` — a plain
+class with no `toJson` throws synchronously inside
+`InfiniteQuery`'s factory, during the page's build, so the
+whole route went grey. The key now carries the sorted query
+map (`params?.toQuery()`), which holds the same values and is
+JSON-encodable; every other query key in the app already used
+strings, ints or query maps. There is a regression check for
+it in the mapping script.
+
 ### Round 8 — source switcher, status dots, pins, presets (2026-12-02)
 
 Switching sources used to mean opening the drawer, tapping the
@@ -1113,7 +1126,7 @@ It checks the translation cases, a live `safe` search (5 images),
 `GET /api/v1/json/images/3939758`, the `id:a || id:b` lookup form, a
 `suggestive` search (rating `q`), the anonymous `explicit` search
 (0 results, default filter), a `webm` video (variants), and tag
-autocomplete. Result at the time of writing: **302/302 checks passed**
+autocomplete. Result at the time of writing: **303/303 checks passed**
 (includes the API-key auth and `interactions` checks added with the
 login support, the website-session helpers and source checks added
 with the web-session support — including the live proof that the
