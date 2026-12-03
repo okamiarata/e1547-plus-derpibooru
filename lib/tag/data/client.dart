@@ -23,6 +23,14 @@ class TagClient {
         'exist on submission pages.',
       );
     }
+    if (isTwitterHost(dio.options.baseUrl)) {
+      // Twitter has no tag system at all (only `#hashtags` in
+      // tweet text), so tag lists cannot be loaded.
+      throw UnsupportedError(
+        'Tag lists are not available on Twitter / X: Twitter has '
+        'no tag system.',
+      );
+    }
     return dio
         .get(
           '/tags.json',
@@ -39,6 +47,9 @@ class TagClient {
   }) {
     if (isFurAffinityHost(dio.options.baseUrl)) {
       throw UnsupportedError('Tag previews are not available on FurAffinity.');
+    }
+    if (isTwitterHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Tag previews are not available on Twitter / X.');
     }
     return dio
         .post(
@@ -69,6 +80,11 @@ class TagClient {
     if (isFurAffinityHost(dio.options.baseUrl)) {
       // FurAffinity has no tag autocomplete endpoint: the search
       // form suggests nothing, so neither does the app.
+      return [];
+    }
+    if (isTwitterHost(dio.options.baseUrl)) {
+      // Twitter has no tag autocomplete either: search is free
+      // text (`/2/typeahead` is out of v1).
       return [];
     }
     if (search.contains(':')) return [];
@@ -130,6 +146,9 @@ class TagClient {
   }) {
     if (isFurAffinityHost(dio.options.baseUrl)) {
       throw UnsupportedError('Tag aliases are not available on FurAffinity.');
+    }
+    if (isTwitterHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Tag aliases are not available on Twitter / X.');
     }
     return dio
         .get(

@@ -11,7 +11,8 @@ import 'package:e1547/shared/shared.dart';
 /// must not do every time it opens.
 enum IdentityStatus {
   /// Fully set up: signed in, and (on a Philomena host) the website
-  /// session for likes and votes is connected.
+  /// session for likes and votes is connected. Twitter is
+  /// guest-only, so a Twitter identity is always fully set up.
   ok,
 
   /// Works, but a step is missing: a guest identity (no sign-in), or
@@ -27,6 +28,11 @@ enum IdentityStatus {
 
 /// The setup state of [identity], from its stored headers only.
 IdentityStatus identityStatus(Identity identity) {
+  if (isTwitterHost(identity.host)) {
+    // Twitter is guest-only: there is no sign-in, so a guest
+    // identity is fully set up.
+    return IdentityStatus.ok;
+  }
   if (identity.username == null) return IdentityStatus.warning;
   if (isPhilomenaHost(identity.host)) {
     if (philomenaApiKey(identity.headers) == null) {

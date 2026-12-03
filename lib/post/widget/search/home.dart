@@ -15,6 +15,11 @@ class HomePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final client = context.watch<Client>();
+    // Twitter has no home feed and no "everything" search: the
+    // home page is the trends list (tapping one searches it).
+    if (isTwitterHost(client.identity.host)) {
+      return const TwitterTrendsPage();
+    }
     return RouterDrawerEntry<HomePage>(
       child: FilterControllerProvider(
         create: (_) => PostFilter(client),

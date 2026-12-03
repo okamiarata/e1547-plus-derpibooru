@@ -12,6 +12,10 @@ class CommentDisplay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Twitter replies are threads, not a comments section: the
+    // detail page shows no comments button (and no section below).
+    final client = context.watch<Client>();
+    if (isTwitterHost(client.identity.host)) return const SizedBox();
     if (post.commentCount <= 0) return const SizedBox();
     return Column(
       children: [
@@ -54,6 +58,10 @@ class SliverPostCommentSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final client = context.watch<Client>();
+    // Twitter replies are threads, not a comments section.
+    if (isTwitterHost(client.identity.host)) {
+      return const SliverToBoxAdapter(child: SizedBox.shrink());
+    }
     return FilterControllerProvider(
       create: (_) => CommentFilter(client),
       keys: (_) => [client],

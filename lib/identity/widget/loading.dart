@@ -13,6 +13,7 @@ class LoginLoadingDialog extends StatefulWidget {
     required this.host,
     required this.username,
     required this.apikey,
+    this.extraHeaders,
     this.activate = false,
     this.onError,
     this.onDone,
@@ -22,6 +23,12 @@ class LoginLoadingDialog extends StatefulWidget {
   final String host;
   final String? username;
   final String? apikey;
+
+  /// Extra per-identity config stored in the headers map, merged
+  /// over the existing headers (never sent as HTTP headers — see
+  /// `createDefaultDio`). Used for the Twitter Nitter instance.
+  /// When `null`, existing extra headers are left untouched.
+  final Map<String, String>? extraHeaders;
   final bool activate;
   final ValueSetter<String?>? onError;
   final VoidCallback? onDone;
@@ -78,6 +85,9 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
     } else {
       headers.remove(HttpHeaders.authorizationHeader);
       headers.remove(philomenaApiKeyHeader);
+    }
+    if (widget.extraHeaders != null) {
+      headers.addAll(widget.extraHeaders!);
     }
     try {
       if (identity != null) {

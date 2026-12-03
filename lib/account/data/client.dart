@@ -66,6 +66,13 @@ class AccountClient {
       }
       return;
     }
+    if (isTwitterHost(identity.host)) {
+      // Twitter is guest-only and has no account: the FxTwitter
+      // proxy answers the probe instead of x.com itself (the app
+      // never contacts x.com).
+      await dio.get('$fxTwitterApiBase/2/trends');
+      return;
+    }
     await dio.head('/posts.json', queryParameters: {'limit': 1});
   }
 
@@ -78,6 +85,8 @@ class AccountClient {
     if (isPhilomenaHost(identity.host)) return;
     // FurAffinity has no per-account settings the app manages.
     if (isFurAffinityHost(identity.host)) return;
+    // Twitter has no account at all: there is nothing to push.
+    if (isTwitterHost(identity.host)) return;
     try {
       if (!listEquals(previous.denylist, traits.denylist)) {
         Map<String, dynamic> body = {

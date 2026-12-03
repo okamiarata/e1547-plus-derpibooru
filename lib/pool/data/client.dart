@@ -19,6 +19,10 @@ class PoolClient {
   /// e621/Danbooru host. FurAffinity has no pools.
   bool get _isFurAffinity => isFurAffinityHost(identity.host);
 
+  /// Whether this client talks to Twitter / X instead of an
+  /// e621/Danbooru host. Twitter has no pools.
+  bool get _isTwitter => isTwitterHost(identity.host);
+
   /// Query parameters authenticating a Philomena request, or empty
   /// when anonymous.
   Map<String, String> get _philomenaAuth =>
@@ -38,6 +42,10 @@ class PoolClient {
   final ValueNotifier<int> philomenaPoolDatesVersion = ValueNotifier(0);
 
   Future<Pool> get({required int id, CancelToken? cancelToken}) {
+    if (_isTwitter) {
+      // Twitter has no pools.
+      throw UnsupportedError('Pools are not available on Twitter / X.');
+    }
     if (_isFurAffinity) {
       // FurAffinity has no pools (its folders are not pools).
       throw UnsupportedError('Pools are not available on FurAffinity.');
@@ -56,6 +64,9 @@ class PoolClient {
     QueryMap? query,
     CancelToken? cancelToken,
   }) {
+    if (_isTwitter) {
+      throw UnsupportedError('Pools are not available on Twitter / X.');
+    }
     if (_isFurAffinity) {
       throw UnsupportedError('Pools are not available on FurAffinity.');
     }

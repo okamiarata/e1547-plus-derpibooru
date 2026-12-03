@@ -37,6 +37,15 @@ class _AccountFormState extends State<AccountForm> {
         ? OmittedPasswordTextInputFormatter.passwordOmitted
         : null,
   );
+  // The Nitter instance Twitter searches run through (per-identity
+  // config, stored in the headers map — never sent as a header).
+  // A stored value is shown when editing; a new Twitter source
+  // starts on the default instance.
+  late final TextEditingController nitterController = TextEditingController(
+    text:
+        widget.identity?.headers?[twitterNitterInstanceHeader] ??
+        twitterDefaultNitterInstance,
+  );
 
   late bool? withAuth = isEditing ? widget.identity!.username != null : null;
   String? error;
@@ -75,12 +84,17 @@ class _AccountFormState extends State<AccountForm> {
 
   /// FurAffinity is login-only: there is no guest mode, so the form
   /// switches to sign-in mode (and hides Guest) as soon as its host
-  /// is typed or picked.
+  /// is typed or picked. Twitter is the opposite — guest-only, no
+  /// sign-in — so the form switches to Guest (and hides Sign in)
+  /// as soon as its host is typed or picked.
   void _onHostChanged() {
     if (!isEditing &&
         isFurAffinityHost(hostController.text) &&
         withAuth != true) {
       setState(() => withAuth = true);
+    }
+    if (!isEditing && isTwitterHost(hostController.text) && withAuth != false) {
+      setState(() => withAuth = false);
     }
   }
 
@@ -90,6 +104,7 @@ class _AccountFormState extends State<AccountForm> {
     hostController.dispose();
     usernameController.dispose();
     apikeyController.dispose();
+    nitterController.dispose();
     super.dispose();
   }
 
@@ -101,6 +116,10 @@ class _AccountFormState extends State<AccountForm> {
     // here would instead store a Basic header with an empty
     // password.
     final bool furAffinity = isFurAffinityHost(hostController.text);
+    // Twitter search runs through a Nitter instance, stored as
+    // per-identity config in the headers map (never sent as a
+    // header). An empty field falls back to the default instance.
+    final bool twitter = isTwitterHost(hostController.text);
     showDialog(
       context: context,
       barrierDismissible: false,
@@ -109,6 +128,13 @@ class _AccountFormState extends State<AccountForm> {
         host: hostController.text,
         username: withAuth! ? usernameController.text : null,
         apikey: withAuth! && !furAffinity ? apikeyController.text : null,
+        extraHeaders: twitter
+            ? {
+                twitterNitterInstanceHeader: normalizeTwitterNitterInstance(
+                  nitterController.text,
+                ),
+              }
+            : null,
         activate: !isEditing,
         onError: (value) => setState(() {
           value ??= 'Check your network connection and login details';
@@ -187,9 +213,70 @@ class _AccountFormState extends State<AccountForm> {
                 if (isFurAffinityHost(hostController.text)) {
                   return const _FurAffinityAddInfoCard();
                 }
+                if (isTwitterHost(hostController.text)) {
+                  return const _TwitterAddInfoCard();
+                }
                 return const SizedBox.shrink();
               },
             ),
+          ListenableBuilder(
+            listenable: hostController,
+            builder: (context, _) {
+              if (!isTwitterHost(hostController.text)) {
+                return const SizedBox.shrink();
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: nitterController,
+                    keyboardType: TextInputType.url,
+                    decoration: const InputDecoration(
+                      labelText: 'Nitter instance',
+                      border: OutlineInputBorder(),
+                      prefixIcon: Icon(Icons.search),
+                      helperText:
+                          'Searches run through this Nitter instance. '
+                          'Instances go down and challenge often — if '
+                          'search stops working, try another one below.',
+                      helperMaxLines: 3,
+                    ),
+                    validator: (value) {
+                      final String trimmed = value?.trim() ?? '';
+                      if (trimmed.isEmpty) return null;
+                      final String withScheme = trimmed.contains('://')
+                          ? trimmed
+                          : 'https://$trimmed';
+                      final Uri? uri = Uri.tryParse(withScheme);
+                      if (uri == null ||
+                          uri.host.isEmpty ||
+                          !uri.host.contains('.')) {
+                        return 'Enter a valid instance URL, e.g. '
+                            'https://nitter.jaydenha.uk';
+                      }
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      for (final String suggestion
+                          in twitterNitterInstanceSuggestions.take(5))
+                        ActionChip(
+                          label: Text(
+                            Uri.parse(suggestion).host,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                          onPressed: () => nitterController.text = suggestion,
+                        ),
+                    ],
+                  ),
+                ],
+              );
+            },
+          ),
           const SizedBox(height: 16),
           ListenableBuilder(
             listenable: hostController,
@@ -197,6 +284,8 @@ class _AccountFormState extends State<AccountForm> {
               withAuth: withAuth,
               // FurAffinity is login-only: there is no guest mode.
               showGuest: !isFurAffinityHost(hostController.text),
+              // Twitter is guest-only: there is no sign-in.
+              showSignIn: !isTwitterHost(hostController.text),
               onChanged: (value) => setState(() {
                 withAuth = value;
                 error = null;
@@ -450,11 +539,57 @@ class _FurAffinityAddInfoCard extends StatelessWidget {
   }
 }
 
+/// Tells the user, before submitting, that a Twitter / X source is
+/// read-only and guest-only: there is no account, search runs
+/// through the Nitter instance below (which can go down or start
+/// challenging, and can be changed later in the source's settings),
+/// and profiles and tweets come from the FxTwitter proxy.
+class _TwitterAddInfoCard extends StatelessWidget {
+  const _TwitterAddInfoCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Icon(Icons.info_outline, size: 20),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Read-only, no account',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Twitter has no free API: searches run through '
+                    'the Nitter instance below, and profiles, tweets '
+                    'and trends through the FxTwitter proxy. There is '
+                    'no sign-in, no likes and no posting.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _AuthModeSelector extends StatelessWidget {
   const _AuthModeSelector({
     required this.withAuth,
     required this.onChanged,
     this.showGuest = true,
+    this.showSignIn = true,
   });
 
   final bool? withAuth;
@@ -463,6 +598,10 @@ class _AuthModeSelector extends StatelessWidget {
   /// Whether the Guest segment is shown. FurAffinity is login-only,
   /// so its form hides it.
   final bool showGuest;
+
+  /// Whether the Sign in segment is shown. Twitter is guest-only,
+  /// so its form hides it.
+  final bool showSignIn;
 
   @override
   Widget build(BuildContext context) {
@@ -504,7 +643,8 @@ class _AuthModeSelector extends StatelessWidget {
       ),
       child: Row(
         children: [
-          segment('Sign in', withAuth == true, () => onChanged(true)),
+          if (showSignIn)
+            segment('Sign in', withAuth == true, () => onChanged(true)),
           if (showGuest)
             segment('Guest', withAuth == false, () => onChanged(false)),
         ],

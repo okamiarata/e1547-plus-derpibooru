@@ -1,8 +1,10 @@
 import 'dart:io';
 
+import 'package:e1547/identity/data/data.dart';
 import 'package:e1547/pool/pool.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/reply/reply.dart';
+import 'package:e1547/shared/shared.dart';
 import 'package:e1547/topic/topic.dart';
 import 'package:e1547/user/user.dart';
 import 'package:e1547/wiki/wiki.dart';
@@ -34,11 +36,18 @@ const String _showEnding = r':_(s|/show)';
 enum LinkType { post, pool, user, wiki, topic, reply }
 
 class Link {
-  const Link({required this.type, this.id, this.query});
+  const Link({required this.type, this.id, this.query, this.host});
 
   final LinkType type;
   final Object? id;
   final Map<String, String>? query;
+
+  /// The origin host of a cross-source link (`https://x.com` for a
+  /// Twitter link). Navigation only resolves it in-app when the
+  /// current identity is on that host; on another source the link
+  /// opens in the browser instead (the detail page loads through
+  /// the current identity's clients, so it would fail there).
+  final String? host;
 }
 
 @immutable
@@ -203,13 +212,52 @@ class E621LinkParser extends BranchLinkParser {
       path: r'/forum_posts',
       transformer: (args, query) => Link(type: LinkType.reply, query: query),
     ),
+    // Twitter / X links (x.com, twitter.com, fxtwitter.com and
+    // friends): a status resolves to the tweet, a profile to the
+    // user. Host-aware: the parser only matches Twitter hosts (see
+    // [parseTwitterLink]), and [Link.host] marks the link so
+    // navigation only resolves it on a Twitter identity.
+    const TwitterLinkParser(),
   ];
+}
+
+/// Twitter / X links, parsed with [parseTwitterLink] (hosts
+/// x.com, twitter.com, fxtwitter.com, vxtwitter.com, fixupx.com;
+/// `/<user>/status/<id>`, `/i/status/<id>`, `/<user>`).
+class TwitterLinkParser extends LinkParser {
+  const TwitterLinkParser();
+
+  @override
+  Link? parse(String link) {
+    final TwitterLink? parsed = parseTwitterLink(link);
+    if (parsed == null) return null;
+    return switch (parsed.kind) {
+      'status' when parsed.statusId != null => Link(
+        type: LinkType.post,
+        id: parsed.statusId,
+        host: 'https://x.com',
+      ),
+      'profile' when parsed.handle != null => Link(
+        type: LinkType.user,
+        id: parsed.handle,
+        host: 'https://x.com',
+      ),
+      _ => null,
+    };
+  }
 }
 
 extension LinkOnTapExtension on LinkParser {
   VoidCallback? parseOnTap(BuildContext context, String link) {
     final Link? result = this.parse(link);
     if (result == null) return null;
+    // A cross-source link (a Twitter link, for now) only resolves
+    // in-app on its own source: the detail page loads through the
+    // current identity's clients, so on another source it would
+    // fail — let it open in the browser instead.
+    if (result.host != null && !_isCurrentHost(context, result.host!)) {
+      return null;
+    }
 
     VoidCallback navWrapper(WidgetBuilder builder, [bool root = false]) {
       return () {
@@ -280,5 +328,20 @@ extension LinkOnTapExtension on LinkParser {
       return true;
     }
     return false;
+  }
+
+  /// Whether the current identity is on [host] (a cross-source
+  /// link only resolves in-app on its own source). `false` when
+  /// the identity cannot be read — the link then opens in the
+  /// browser instead of failing in-app.
+  bool _isCurrentHost(BuildContext context, String host) {
+    try {
+      final IdentityClient? identities = context.read<IdentityClient?>();
+      final String? current = identities?.identity.host;
+      if (current == null) return false;
+      return normalizeHostUrl(current) == normalizeHostUrl(host);
+    } on Object catch (_) {
+      return false;
+    }
   }
 }

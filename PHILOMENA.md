@@ -23,6 +23,10 @@ with a website session — and is documented separately in
 infrastructure below (hidden WebView / desktop hidden window) for
 its fav toggle.
 
+Twitter / X is a fourth family — read-only and guest-only, search
+through a Nitter instance and profiles/tweets through the FxTwitter
+proxy — documented separately in [TWITTER.md](TWITTER.md).
+
 ## How to use it
 
 1. Build and install the APK (see below).

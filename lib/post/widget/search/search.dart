@@ -5,4 +5,5 @@ export 'hot.dart';
 export 'list.dart';
 export 'page.dart';
 export 'query.dart';
+export 'twitter.dart';
 export 'widget/widget.dart';

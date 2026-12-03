@@ -39,6 +39,13 @@ mapping can be checked without Flutter installed:
   in ``lib/user/data/json.dart``.
 - ``philomena_comment_from_json`` mirrors
   ``PhilomenaComment.fromJson`` in ``lib/comment/data/json.dart``.
+- ``twitter_search_query`` mirrors ``twitterSearchQuery`` in
+  ``lib/shared/data/twitter.dart`` (Twitter/X read-only source:
+  Nitter search + FxTwitter profiles/tweets/trends, see
+  ``TWITTER.md``). Live FxTwitter checks run at the end; the Nitter
+  live check asserts the VM-expected bot challenge (403), the same
+  pattern as the FurAffinity ``/submit/`` check — search itself is
+  only provable on a real device.
 
 Run from the repo root: ``python3 tool/philomena_mapping_check.py``.
 Exit code is 0 only if every check passes. Network access to
@@ -200,6 +207,52 @@ def fur_affinity_search_params(tags: str) -> dict:
     for rating in sorted(ratings):
         params[f"rating-{rating}"] = "1"
     return params
+
+
+def twitter_search_query(tags: str) -> tuple[str, str]:
+    """Python mirror of `twitterSearchQuery` in
+    lib/shared/data/twitter.dart: e621-style tag query -> Nitter
+    search (`q`, `f`). No live checks are possible for Nitter
+    search (every instance challenges this machine's datacenter
+    IP), so the Dart fixture tests are the parser's ground truth
+    and this mirror only pins the translation."""
+    f = "tweets"
+    terms: list[str] = []
+    or_terms: list[str] = []
+    for token in tags.split():
+        body = token
+        negated = False
+        orred = False
+        if body.startswith("-"):
+            negated, body = True, body[1:]
+        elif body.startswith("~"):
+            orred, body = True, body[1:]
+        if not body:
+            continue
+        if body.startswith("user:"):
+            handle = body[len("user:"):]
+            if handle:
+                terms.append(("-" if negated else "") + f"from:{handle}")
+            continue
+        if body.startswith("order:"):
+            if body[len("order:"):] in ("score", "favcount", "rank"):
+                f = "top"
+            continue
+        if ":" in body:
+            continue
+        term = ("-" + body) if negated else body
+        if orred:
+            or_terms.append(term)
+        else:
+            terms.append(term)
+    if or_terms:
+        terms.append("(" + " OR ".join(or_terms) + ")")
+    q = " ".join(terms)
+    if len(q) > 500:
+        raise ValueError(
+            "That search is too long for Nitter (over 500 characters).",
+        )
+    return q, f
 
 
 def philomena_pool_tags(tags) -> list:
@@ -2137,6 +2190,188 @@ def main() -> int:
           (root / "FURAFFINITY.md").exists()
           and "robots.txt" in (root / "FURAFFINITY.md").read_text()
           and "Cloudflare" in (root / "FURAFFINITY.md").read_text())
+
+    # --- round 23: Twitter / X read-only source (Nitter search +
+    # FxTwitter profiles/tweets/trends) ---
+    # No live Nitter checks are possible from this machine: every
+    # instance challenges the datacenter IP (403), so the search
+    # parser's ground truth is the Dart fixture tests
+    # (test/post/data/twitter_test.dart, hand-built Nitter HTML from
+    # tweet.nim plus real captured FxTwitter JSON) and this mirror
+    # only pins the search translation. FxTwitter IS reachable from
+    # here — the live checks at the end prove it.
+    twitter_cases = [
+        ("furry art", ("furry art", "tweets")),
+        ("user:NASA furry", ("from:NASA furry", "tweets")),
+        ("furry order:score", ("furry", "top")),
+        ("furry order:rank", ("furry", "top")),
+        ("furry order:id", ("furry", "tweets")),
+        ("furry -cat", ("furry -cat", "tweets")),
+        ("cat ~dog ~bird", ("cat (dog OR bird)", "tweets")),
+        ("furry rating:s score:>=20", ("furry", "tweets")),
+        ("#furry @NASA", ("#furry @NASA", "tweets")),
+        ("order:rank", ("", "top")),
+    ]
+    for raw, expected in twitter_cases:
+        got = twitter_search_query(raw)
+        check(f"twitter translate {raw!r} -> {expected!r}",
+              got == expected, str(got))
+    twitter_shared = (root / "lib/shared/data/twitter.dart").read_text()
+    check("source: Twitter host check, Nitter instance config, "
+          "challenge detection, link parser and search translation",
+          "isTwitterHost" in twitter_shared
+          and "twitterNitterInstanceHeader" in twitter_shared
+          and "twitterDefaultNitterInstance" in twitter_shared
+          and "twitterNitterInstanceSuggestions" in twitter_shared
+          and "isNitterChallengeHtml" in twitter_shared
+          and "twitterNitterInstanceHelp" in twitter_shared
+          and "parseTwitterLink" in twitter_shared
+          and "twitterSearchQuery" in twitter_shared
+          and "twitterStatusUrl" in twitter_shared
+          and "fxTwitterApiBase" in twitter_shared
+          and "twitterLinkHosts" in twitter_shared)
+    twitter_parser = (root / "lib/post/data/twitter.dart").read_text()
+    check("source: Twitter parser maps FxTwitter statuses/profiles/"
+          "trends/threads and Nitter search pages",
+          "twitterPostFromStatus" in twitter_parser
+          and "twitterUserFromProfile" in twitter_parser
+          and "twitterTrendsFromJson" in twitter_parser
+          and "twitterThreadFromJson" in twitter_parser
+          and "twitterSearchPageFromHtml" in twitter_parser
+          and "twitterPostFromNitterItem" in twitter_parser
+          and "twitterPreviewVariantUrl" in twitter_parser
+          and "resolveTwitterStatusLink" in twitter_parser
+          and "div.timeline-item" in twitter_parser
+          and "tweet-date" in twitter_parser
+          and "still-image" in twitter_parser
+          and "video-download" in twitter_parser
+          and "show-more" in twitter_parser)
+    nitter_ref = Path.home() / "workspace" / "nitter-ref"
+    nitter_tweet = nitter_ref / "src" / "views" / "tweet.nim"
+    if nitter_tweet.exists():
+        nitter_src = nitter_tweet.read_text()
+        check("source: Nitter search selectors match the instance's "
+              "own markup (tweet.nim)",
+              "timeline-item" in nitter_src
+              and "tweet-date" in nitter_src
+              and "tweet-content" in nitter_src
+              and "still-image" in nitter_src
+              and "video-download" in nitter_src
+              and "tweet-stats" in nitter_src)
+    else:
+        print(f"[skip] nitter-ref clone not found at {nitter_ref} — "
+              "selector check skipped")
+    twitter_post_client = (root / "lib/post/data/client.dart").read_text()
+    check("source: PostClient branches for Twitter (Nitter search "
+          "with cursor, FxTwitter get/trends/thread, no votes/favs)",
+          "_isTwitter" in twitter_post_client
+          and "_searchTwitter" in twitter_post_client
+          and "_fetchTwitterSearchPage" in twitter_post_client
+          and "_twitterSearchCursors" in twitter_post_client
+          and "trends({" in twitter_post_client
+          and "twitterThread(" in twitter_post_client
+          and "_filterTwitter" in twitter_post_client
+          and "_throwIfTwitter('Voting')" in twitter_post_client
+          and "fxTwitterApiBase" in twitter_post_client)
+    twitter_account = (root / "lib/account/data/client.dart").read_text()
+    check("source: account client probes FxTwitter trends for "
+          "Twitter availability",
+          "isTwitterHost(identity.host)" in twitter_account
+          and "fxTwitterApiBase" in twitter_account)
+    twitter_user_client = (root / "lib/user/data/client.dart").read_text()
+    check("source: users are looked up by handle on Twitter, never "
+          "by numeric id",
+          "isTwitterHost(identity.host)" in twitter_user_client
+          and "twitterUserFromProfile" in twitter_user_client
+          and "Twitter users cannot be looked up by numeric id"
+          in twitter_user_client)
+    twitter_tag_client = (root / "lib/tag/data/client.dart").read_text()
+    check("source: tag lists/previews/aliases are unavailable on "
+          "Twitter, autocomplete is empty",
+          "isTwitterHost(dio.options.baseUrl)" in twitter_tag_client
+          and "Tag lists are not available on Twitter / X"
+          in twitter_tag_client)
+    twitter_pool_client = (root / "lib/pool/data/client.dart").read_text()
+    check("source: pools are unavailable on Twitter",
+          "Pools are not available on Twitter / X" in twitter_pool_client)
+    twitter_comment_client = (
+        root / "lib/comment/data/client.dart"
+    ).read_text()
+    check("source: comments are unavailable on Twitter",
+          "Comments are not available on Twitter / X"
+          in twitter_comment_client)
+    twitter_presets = (root / "lib/identity/data/presets.dart").read_text()
+    check("source: Twitter preset exists and is not Philomena",
+          "SourcePreset(name: 'Twitter / X'" in twitter_presets
+          and "https://x.com" in twitter_presets
+          and "isTwitter" in twitter_presets)
+    twitter_status = (root / "lib/identity/data/status.dart").read_text()
+    check("source: Twitter guest identity is green (no sign-in "
+          "exists)",
+          "isTwitterHost(identity.host)" in twitter_status
+          and "return IdentityStatus.ok" in twitter_status)
+    check("source: Dio strips the Nitter instance header (config, "
+          "never sent)",
+          "twitterNitterInstanceHeader" in dio_src)
+    twitter_form = (root / "lib/identity/widget/form.dart").read_text()
+    check("source: add form hides Sign in for Twitter, shows the "
+          "Nitter instance field and its own info card",
+          "_TwitterAddInfoCard" in twitter_form
+          and "twitterNitterInstanceHeader" in twitter_form
+          and "Nitter instance" in twitter_form
+          and "showSignIn" in twitter_form
+          and "isTwitterHost(hostController.text)" in twitter_form)
+    twitter_loading = (
+        root / "lib/identity/widget/loading.dart"
+    ).read_text()
+    check("source: login dialog merges extra headers (Nitter "
+          "instance) over the stored ones",
+          "extraHeaders" in twitter_loading)
+    twitter_home = (
+        root / "lib/post/widget/search/home.dart"
+    ).read_text()
+    check("source: Twitter home is the trends page",
+          "TwitterTrendsPage" in twitter_home
+          and "isTwitterHost(client.identity.host)" in twitter_home)
+    twitter_trends = (
+        root / "lib/post/widget/search/twitter.dart"
+    ).read_text()
+    check("source: trends page loads FxTwitter trends and opens a "
+          "search per trend",
+          "client.posts.trends()" in twitter_trends
+          and "PostsPage(" in twitter_trends)
+    twitter_link = (root / "lib/app/data/link.dart").read_text()
+    check("source: Twitter links resolve in-app on a Twitter "
+          "identity only",
+          "TwitterLinkParser" in twitter_link
+          and "parseTwitterLink" in twitter_link
+          and "https://x.com" in twitter_link)
+    twitter_tag_sync = (root / "lib/studio/data/tag_sync.dart").read_text()
+    check("source: character tag sync resolves Twitter status "
+          "links to hashtags",
+          "'twitter'" in twitter_tag_sync
+          and "resolveTwitterStatusLink" in twitter_tag_sync)
+    twitter_detail = (
+        root / "lib/post/widget/detail/widget/comments.dart"
+    ).read_text()
+    check("source: detail page hides the comments section on "
+          "Twitter",
+          "isTwitterHost(client.identity.host)" in twitter_detail)
+    twitter_fixtures = sorted(
+        (root / "test/post/data/fixtures/twitter").glob("*"),
+    )
+    check("source: Twitter fixtures are real captured FxTwitter "
+          "JSON (6 files) plus hand-built Nitter HTML, with a Dart "
+          "test",
+          len(twitter_fixtures) >= 6
+          and (root / "test/post/data/twitter_test.dart").exists()
+          and "twitterPostFromStatus" in
+          (root / "test/post/data/twitter_test.dart").read_text())
+    check("source: TWITTER.md documents the source",
+          (root / "TWITTER.md").exists()
+          and "Nitter" in (root / "TWITTER.md").read_text()
+          and "FxTwitter" in (root / "TWITTER.md").read_text()
+          and "503" in (root / "TWITTER.md").read_text())
 
     # --- round 15: manual upload to Philomena sites ---
     # The upload endpoint is POST /api/v1/json/images (multipart),
@@ -4324,21 +4559,31 @@ def main() -> int:
     # the test list in PHILOMENA.md.
     def fa_submit_probe() -> tuple[int, str]:
         import subprocess
+        import time
 
         # -D - dumps response headers to stdout ahead of the body:
         # Cloudflare sometimes answers the challenge with a token
         # payload instead of the "Just a moment..." HTML page, so
         # the check below accepts either the page text or the
         # `cf-mitigated: challenge` header as proof of the challenge.
-        out = subprocess.run(
-            ["curl", "-s", "-D", "-", "-w", "\n%{http_code}", "--max-time", "30",
-             "-A", HEADERS["User-Agent"],
-             "https://furaffinity.net/submit/"],
-            capture_output=True, timeout=40, check=False,
-        )
-        text = out.stdout.decode("utf-8", errors="replace")
-        head_and_body, _, code = text.rpartition("\n")
-        return int(code.strip() or 0), head_and_body
+        # Cloudflare also drops the connection outright from this VM
+        # sometimes (curl rc 52, empty reply -> code 0): retry those
+        # instead of failing the whole run on a dead draw.
+        last: tuple[int, str] = (0, "")
+        for _ in range(3):
+            out = subprocess.run(
+                ["curl", "-s", "-D", "-", "-w", "\n%{http_code}", "--max-time", "30",
+                 "-A", HEADERS["User-Agent"],
+                 "https://furaffinity.net/submit/"],
+                capture_output=True, timeout=40, check=False,
+            )
+            text = out.stdout.decode("utf-8", errors="replace")
+            head_and_body, _, code = text.rpartition("\n")
+            last = (int(code.strip() or 0), head_and_body)
+            if last[0] != 0:
+                return last
+            time.sleep(2)
+        return last
 
     fa_status, fa_body = fa_submit_probe()
     check("upload: FurAffinity /submit/ answers 403 with the "
@@ -4347,6 +4592,91 @@ def main() -> int:
           fa_status == 403 and ("Just a moment" in fa_body
                                 or "cf-mitigated: challenge" in fa_body.lower()),
           f"HTTP {fa_status}")
+
+    # --- live: round 23 — Twitter / X via FxTwitter (reachable from
+    # this VM, no auth) and Nitter (challenged from this VM) ---
+    # FxTwitter v2 answers from here, so the profile/statuses/status/
+    # trends endpoints are proven live. Nitter is the opposite: the
+    # instance challenges this VM's datacenter IP (HTTP 403, shield
+    # page), so search itself can only be proven on a real device —
+    # the check asserts exactly that 403, the same pattern as the
+    # FurAffinity /submit/ check above.
+    def fx_json(path: str) -> dict:
+        req = urllib.request.Request(
+            f"https://api.fxtwitter.com{path}",
+            headers=HEADERS,
+        )
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    def fx_json_retry(path: str, ok, attempts: int = 6) -> dict:
+        # The profile endpoints are flaky (verified live: the same
+        # request 404s, then 200s), so retry until the response is
+        # usable instead of failing the whole run on one bad draw.
+        import time
+
+        last: dict = {}
+        for _ in range(attempts):
+            try:
+                last = fx_json(path)
+            except Exception:
+                last = {}
+            if ok(last):
+                return last
+            time.sleep(2)
+        return last
+
+    fx_profile = fx_json_retry(
+        "/2/profile/NASA",
+        lambda d: (d.get("user") or {}).get("screen_name") == "NASA",
+    )
+    check("twitter live: FxTwitter profile answers 200 with the "
+          "NASA user",
+          (fx_profile.get("user") or {}).get("screen_name") == "NASA",
+          f"screen_name={(fx_profile.get('user') or {}).get('screen_name')}")
+    fx_statuses = fx_json_retry(
+        "/2/profile/NASA/statuses",
+        lambda d: isinstance(d.get("results"), list)
+        and len(d["results"]) > 0,
+    )
+    check("twitter live: FxTwitter statuses answer 200 with results",
+          isinstance(fx_statuses.get("results"), list)
+          and len(fx_statuses["results"]) > 0,
+          f"{len(fx_statuses.get('results') or [])} results")
+    fx_status = fx_json("/2/status/2128238571848884457")
+    check("twitter live: FxTwitter status answers 200 with the "
+          "photo tweet",
+          (fx_status.get("status") or {}).get("id")
+          == "2128238571848884457",
+          f"id={(fx_status.get('status') or {}).get('id')}")
+    fx_trends = fx_json("/2/trends")
+    check("twitter live: FxTwitter trends answer 200 with trends",
+          isinstance(fx_trends.get("trends"), list)
+          and len(fx_trends["trends"]) > 0,
+          f"{len(fx_trends.get('trends') or [])} trends")
+
+    def nitter_search_probe() -> tuple[int, str]:
+        import subprocess
+
+        out = subprocess.run(
+            ["curl", "-s", "-D", "-", "-w", "\\n%{http_code}", "--max-time",
+             "30", "-A", HEADERS["User-Agent"],
+             "https://nitter.jaydenha.uk/search/?q=furry&f=tweets"],
+            capture_output=True, timeout=40, check=False,
+        )
+        text = out.stdout.decode("utf-8", errors="replace")
+        head_and_body, _, code = text.rpartition("\n")
+        return int(code.strip() or 0), head_and_body
+
+    nitter_status, nitter_body = nitter_search_probe()
+    check("twitter live: Nitter answers 403 with the bot challenge "
+          "from this VM (search only provable on a real device)",
+          nitter_status == 403
+          and ("Checking your browser" in nitter_body
+               or "/__shield" in nitter_body
+               or "Anubis" in nitter_body
+               or "Prove You're Human" in nitter_body),
+          f"HTTP {nitter_status}")
 
     # --- live: round 17 — the tag sync's Philomena path reads a
     # real image's tags (image 3942193, the one Okami reported the

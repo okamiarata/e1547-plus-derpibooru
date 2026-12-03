@@ -125,6 +125,32 @@ void main() {
       );
     });
 
+    test('Twitter status links', () {
+      // Tweet ids are 64-bit snowflakes: parse them instead of
+      // writing integer literals (which the `avoid_js_rounded_ints`
+      // lint flags).
+      final int photoTweetId = int.parse('2128238571848884457');
+      expect(
+        parseCharacterPublicationLink(
+          'https://x.com/NASA/status/2128238571848884457',
+        ),
+        (host: 'x.com', kind: 'twitter', id: photoTweetId),
+      );
+      expect(
+        parseCharacterPublicationLink(
+          'https://twitter.com/NASA/status/2128238571848884457/photo/1',
+        ),
+        (host: 'x.com', kind: 'twitter', id: photoTweetId),
+      );
+      expect(parseCharacterPublicationLink('https://x.com/i/status/123'), (
+        host: 'x.com',
+        kind: 'twitter',
+        id: 123,
+      ));
+      // A profile link is not a publication.
+      expect(parseCharacterPublicationLink('https://x.com/NASA'), isNull);
+    });
+
     test('unsupported links return null', () {
       expect(parseCharacterPublicationLink(''), isNull);
       expect(parseCharacterPublicationLink('not a link'), isNull);
@@ -138,10 +164,6 @@ void main() {
       );
       expect(
         parseCharacterPublicationLink('https://example.com/view/123'),
-        isNull,
-      );
-      expect(
-        parseCharacterPublicationLink('https://twitter.com/user/status/1'),
         isNull,
       );
     });

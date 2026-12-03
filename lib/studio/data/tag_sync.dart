@@ -41,6 +41,8 @@ Future<String?> furAffinitySessionCookie(BuildContext context) async {
 ///   session cookies as `furAffinityCookie` when the account has
 ///   them — public submissions usually load without, but
 ///   Cloudflare may still demand the session).
+/// - Twitter / X: `…/status/<id>` → the tweet's `#hashtags`, via
+///   the FxTwitter proxy (see [resolveTwitterStatusLink]).
 ///
 /// The fetch uses a plain browser-like Dio (no identity attached):
 /// the link's host may differ from the active source, and the
@@ -58,12 +60,19 @@ class CharacterTagSyncException implements Exception {
 typedef CharacterPublicationLink = ({String host, String kind, int id});
 
 /// Parses a publication link into its host, site kind
-/// (`philomena`, `e621` or `furaffinity`) and post id, or `null`
-/// when the link is not a supported publication.
+/// (`philomena`, `e621`, `furaffinity` or `twitter`) and post id,
+/// or `null` when the link is not a supported publication.
 CharacterPublicationLink? parseCharacterPublicationLink(String link) {
   final Uri? uri = Uri.tryParse(link.trim());
   if (uri == null || uri.host.isEmpty) return null;
   final String host = _hostName(uri.host);
+  // Twitter status links have three path segments (`/<user>/status/
+  // <id>`, or `/i/status/<id>`), so they are checked before the
+  // two-segment parse below.
+  final TwitterLink? twitter = parseTwitterLink(link);
+  if (twitter != null && twitter.kind == 'status' && twitter.statusId != null) {
+    return (host: 'x.com', kind: 'twitter', id: twitter.statusId!);
+  }
   final List<String> segments = uri.pathSegments
       .where((segment) => segment.isNotEmpty)
       .toList();
@@ -106,7 +115,8 @@ Future<CharacterTagSyncResult> syncCharacterTagsFromLink(
   final CharacterPublicationLink? parsed = parseCharacterPublicationLink(link);
   if (parsed == null) {
     throw const CharacterTagSyncException(
-      'That link is not a Derpibooru, e621, blep.art or FurAffinity post.',
+      'That link is not a Derpibooru, e621, blep.art, FurAffinity '
+      'or Twitter post.',
     );
   }
   final Dio dio = Dio(
@@ -164,6 +174,25 @@ Future<CharacterTagSyncResult> syncCharacterTagsFromLink(
         }
         return CharacterTagSyncResult(
           tags: tags,
+          source: parsed.host,
+          link: link,
+        );
+      case 'twitter':
+        final resolved = await resolveTwitterStatusLink(dio, link);
+        if (resolved == null) {
+          throw const CharacterTagSyncException(
+            'That tweet is unavailable (deleted, protected, or the '
+            'FxTwitter proxy could not read it).',
+          );
+        }
+        if (resolved.tags.isEmpty) {
+          throw const CharacterTagSyncException(
+            'No hashtags found on that tweet — the tweet has no tags '
+            'to sync.',
+          );
+        }
+        return CharacterTagSyncResult(
+          tags: resolved.tags,
           source: parsed.host,
           link: link,
         );

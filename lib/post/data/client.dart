@@ -32,6 +32,23 @@ class PostClient {
   /// pages parsed back into posts (see `furaffinity.dart`).
   bool get _isFurAffinity => isFurAffinityHost(identity.host);
 
+  /// Whether this client talks to Twitter / X instead of an
+  /// e621/Danbooru host. Twitter has no free API: search goes
+  /// through a Nitter instance (HTML), profiles, tweets, threads
+  /// and trends through FxTwitter v2 (see `twitter.dart`).
+  bool get _isTwitter => isTwitterHost(identity.host);
+
+  /// The Nitter instance this identity searches Twitter through.
+  String get _twitterNitterInstance => twitterNitterInstance(identity.headers);
+
+  /// Next-page cursors for Twitter searches: search text -> page
+  /// number -> `cursor` that fetches that page. Page 1 has no
+  /// cursor (`null`); each fetched page stores the next page's
+  /// cursor when the "Load more" link has one. The infinite scroll
+  /// fetches pages in order, so a walk is normally a single hop —
+  /// the same pattern as [_faNextPages].
+  final Map<String, Map<int, String?>> _twitterSearchCursors = {};
+
   /// The site's base URL, used to absolutize relative links scraped
   /// from its pages (fav links, next-page forms).
   String get _faBaseUrl => normalizeHostUrl(identity.host);
@@ -76,6 +93,15 @@ class PostClient {
   void _throwIfFurAffinity(String action) {
     if (_isFurAffinity) {
       throw UnsupportedError('$action is not supported on FurAffinity.');
+    }
+  }
+
+  void _throwIfTwitter(String action) {
+    if (_isTwitter) {
+      throw UnsupportedError(
+        '$action is not supported on Twitter / X: the source is '
+        'read-only and has no account.',
+      );
     }
   }
 
@@ -366,6 +392,27 @@ class PostClient {
   }
 
   Future<Post> get({required int id, CancelToken? cancelToken}) async {
+    if (_isTwitter) {
+      // A single tweet, via FxTwitter v2.
+      try {
+        final Response response = await dio.get(
+          '$fxTwitterApiBase/2/status/$id',
+          cancelToken: cancelToken,
+        );
+        final Map<String, dynamic> data = response.data as Map<String, dynamic>;
+        final Map<String, dynamic>? status =
+            data['status'] as Map<String, dynamic>?;
+        if (status == null) {
+          throw UnsupportedError(
+            'That tweet is unavailable (deleted, protected, or the '
+            'FxTwitter proxy could not read it).',
+          );
+        }
+        return twitterPostFromStatus(status);
+      } on DioException catch (e) {
+        throw UnsupportedError(_twitterFxError(e, 'tweet'));
+      }
+    }
     if (_isFurAffinity) {
       final Document doc = await _faGetDocument(
         '/view/$id',
@@ -409,6 +456,18 @@ class PostClient {
     QueryMap? query,
     CancelToken? cancelToken,
   }) {
+    if (_isTwitter) {
+      // Text-only tweets have no file (the tile shows the
+      // unavailable icon and the detail page shows the text), so
+      // the file-null filter would drop them: only Flash posts
+      // are filtered out here.
+      return _search(
+        page: page,
+        limit: limit,
+        query: query,
+        cancelToken: cancelToken,
+      ).then(_filterTwitter);
+    }
     if (_isFurAffinity) {
       // FurAffinity list items have no file URL (the thumb stands
       // in for it), so the file-null filter would drop the whole
@@ -434,6 +493,14 @@ class PostClient {
     QueryMap? query,
     CancelToken? cancelToken,
   }) {
+    if (_isTwitter) {
+      return _searchTwitter(
+        page: page,
+        limit: limit,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
     if (_isPhilomena) {
       return _searchPhilomena(
         page: page,
@@ -610,12 +677,31 @@ class PostClient {
   List<Post> _filterFurAffinity(List<Post> posts) =>
       posts.whereNot((post) => post.ext == 'swf').toList();
 
+  /// Twitter pages keep text-only tweets (no file): only Flash
+  /// posts are filtered out, like [_filterFurAffinity].
+  List<Post> _filterTwitter(List<Post> posts) =>
+      posts.whereNot((post) => post.ext == 'swf').toList();
+
   Future<List<Post>> byIds({
     required List<int> ids,
     bool hidden = false,
     CancelToken? cancelToken,
   }) async {
     if (ids.isEmpty) return [];
+    if (_isTwitter) {
+      // FxTwitter has no bulk lookup: one status fetch per id,
+      // skipping unavailable ones instead of failing the whole
+      // batch. `hidden` has no Twitter equivalent and is ignored.
+      final List<Post> found = [];
+      for (final int id in ids) {
+        try {
+          found.add(await get(id: id, cancelToken: cancelToken));
+        } on Object catch (_) {
+          continue;
+        }
+      }
+      return found;
+    }
     if (_isFurAffinity) {
       // FurAffinity has no bulk lookup: one submission fetch per
       // id, skipping deleted ones instead of failing the whole
@@ -664,6 +750,7 @@ class PostClient {
   }) {
     _throwIfPhilomena('Artist recommendations');
     _throwIfFurAffinity('Artist recommendations');
+    _throwIfTwitter('Artist recommendations');
     return dio
         .get(
           '/posts/$id/similar/artist.json',
@@ -719,6 +806,7 @@ class PostClient {
   Future<void> update({required int id, required Map<String, String?> data}) {
     _throwIfPhilomena('Editing posts');
     _throwIfFurAffinity('Editing posts');
+    _throwIfTwitter('Editing posts');
     return dio.put('/posts/$id.json', data: FormData.fromMap(data));
   }
 
@@ -729,6 +817,7 @@ class PostClient {
   }) {
     // FurAffinity has no votes at all (no up/down on submissions).
     _throwIfFurAffinity('Voting');
+    _throwIfTwitter('Voting');
     if (_isPhilomena) {
       // Philomena votes live on the website, not in the JSON API
       // (there is no vote route under /api/v1/json — verified live:
@@ -763,6 +852,9 @@ class PostClient {
     QueryMap? query,
     CancelToken? cancelToken,
   }) async {
+    // Twitter is guest-only and read-only: there is no account,
+    // so there are no server-side favorites.
+    _throwIfTwitter('Server-side favorites');
     if (_isPhilomena) {
       // Philomena's server-side favorites are the `my:faves` search,
       // which only works with an API key (anonymous it is a 400).
@@ -808,6 +900,7 @@ class PostClient {
   }
 
   Future<void> addFavorite(int postId) {
+    _throwIfTwitter('Adding server-side favorites');
     if (_isPhilomena) {
       // `POST /images/:id/fave` on the website — the JSON API has no
       // fave route (verified live: POST /api/v1/json/images/:id/fave
@@ -826,6 +919,7 @@ class PostClient {
   }
 
   Future<void> removeFavorite(int postId) {
+    _throwIfTwitter('Removing server-side favorites');
     if (_isPhilomena) {
       _throwIfPhilomenaAnonymous('Removing server-side favorites');
       _throwIfPhilomenaNoWebSession('Removing server-side favorites');
@@ -835,5 +929,156 @@ class PostClient {
       return _faToggleFavorite(id: postId, favorite: false);
     }
     return dio.delete('/favorites/$postId.json');
+  }
+
+  // ----------------------------------------------------------------
+  // Twitter / X
+  // ----------------------------------------------------------------
+
+  /// Twitter search: `GET {instance}/search?f=tweets&q=...`, the
+  /// Nitter instance's HTML parsed back into posts (see
+  /// `twitter.dart`). Pages are keyed by the translated query and
+  /// walked forward with the instance's `cursor` (the "Load more"
+  /// link), like [_faNextPages].
+  Future<List<Post>> _searchTwitter({
+    int? page,
+    int? limit,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final String tags = query?['tags'] ?? '';
+    final TwitterSearchQuery translated = twitterSearchQuery(tags);
+    // An empty query matches nothing on Twitter (there is no
+    // "everything" search), and the Search page opens empty — so
+    // it returns no posts instead of erroring. The Trends home is
+    // the discovery surface for this source.
+    if (translated.q.trim().isEmpty) return [];
+    final int pageNumber = page ?? 1;
+    final String key = '${translated.f}|${translated.q}';
+    final Map<int, String?> pages = _twitterSearchCursors.putIfAbsent(
+      key,
+      () => {1: null},
+    );
+    int start = 1;
+    for (final int p in pages.keys) {
+      if (p <= pageNumber && p > start) start = p;
+    }
+    List<Post> result = const [];
+    for (int p = start; p <= pageNumber; p++) {
+      if (!pages.containsKey(p)) return [];
+      final ({List<Post> posts, String? nextCursor}) parsed =
+          await _fetchTwitterSearchPage(
+            q: translated.q,
+            f: translated.f,
+            cursor: pages[p],
+            cancelToken: cancelToken,
+          );
+      if (parsed.nextCursor != null) pages[p + 1] = parsed.nextCursor;
+      if (p == pageNumber) result = parsed.posts;
+    }
+    return result;
+  }
+
+  /// Fetches one Nitter search page and parses it. A bot-challenge
+  /// page, a refusal, or a server error becomes a readable error
+  /// telling the user the instance did not answer and can be
+  /// changed in the source's settings.
+  Future<({List<Post> posts, String? nextCursor})> _fetchTwitterSearchPage({
+    required String q,
+    required String f,
+    String? cursor,
+    CancelToken? cancelToken,
+  }) async {
+    final String instance = _twitterNitterInstance;
+    try {
+      final Response response = await dio.get(
+        '$instance/search',
+        queryParameters: {'f': f, 'q': q, if (cursor != null) 'cursor': cursor},
+        options: Options(responseType: ResponseType.plain),
+        cancelToken: cancelToken,
+      );
+      final String html = response.data as String? ?? '';
+      if (isNitterChallengeHtml(html)) {
+        throw UnsupportedError(twitterNitterInstanceHelp);
+      }
+      return twitterSearchPageFromHtml(html);
+    } on DioException catch (e) {
+      throw UnsupportedError(_twitterSearchError(e, instance));
+    }
+  }
+
+  /// A readable error for a Nitter search that did not answer:
+  /// the instance is down, rate-limited, or challenging, and the
+  /// user can switch instances in the source's settings.
+  String _twitterSearchError(DioException e, String instance) {
+    final int? status = e.response?.statusCode;
+    if (status == 403 || status == 429) {
+      return 'The Nitter instance refused the search (HTTP $status, '
+          'bot check). $twitterNitterInstanceHelp';
+    }
+    if (status != null) {
+      return 'The Nitter instance answered with HTTP $status. '
+          '$twitterNitterInstanceHelp';
+    }
+    return 'Could not reach the Nitter instance $instance: '
+        '${e.message ?? e.type.name}. $twitterNitterInstanceHelp';
+  }
+
+  /// A readable error for an FxTwitter read that did not answer.
+  String _twitterFxError(DioException e, String what) {
+    final int? status = e.response?.statusCode;
+    if (status == 404) {
+      return 'That $what is unavailable on Twitter (deleted or '
+          'protected).';
+    }
+    if (status == 503) {
+      return 'FxTwitter cannot read Twitter right now (HTTP 503). '
+          'Try again later.';
+    }
+    if (status != null) {
+      return 'FxTwitter answered with HTTP $status while loading '
+          'that $what. Try again later.';
+    }
+    return 'Could not reach FxTwitter: ${e.message ?? e.type.name}. '
+        'Check your connection and try again.';
+  }
+
+  /// Twitter trends, via FxTwitter v2 (`/2/trends`). The home page
+  /// of a Twitter identity shows these; tapping one runs a Nitter
+  /// search for it.
+  Future<List<TwitterTrend>> trends({CancelToken? cancelToken}) async {
+    if (!_isTwitter) {
+      throw UnsupportedError('Trends are only available on Twitter / X.');
+    }
+    try {
+      final Response response = await dio.get(
+        '$fxTwitterApiBase/2/trends',
+        cancelToken: cancelToken,
+      );
+      return twitterTrendsFromJson(response.data as Map<String, dynamic>);
+    } on DioException catch (e) {
+      throw UnsupportedError(_twitterFxError(e, 'trends list'));
+    }
+  }
+
+  /// A tweet's thread, via FxTwitter v2 (`/2/thread/{id}`) — the
+  /// list includes the tweet itself. Implemented for tests and
+  /// callers; the detail page does not show it in v1.
+  Future<List<Post>> twitterThread({
+    required int id,
+    CancelToken? cancelToken,
+  }) async {
+    if (!_isTwitter) {
+      throw UnsupportedError('Threads are only available on Twitter / X.');
+    }
+    try {
+      final Response response = await dio.get(
+        '$fxTwitterApiBase/2/thread/$id',
+        cancelToken: cancelToken,
+      );
+      return twitterThreadFromJson(response.data as Map<String, dynamic>);
+    } on DioException catch (e) {
+      throw UnsupportedError(_twitterFxError(e, 'thread'));
+    }
   }
 }

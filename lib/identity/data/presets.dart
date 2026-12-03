@@ -23,6 +23,11 @@ class SourcePreset {
   /// Whether the site is FurAffinity (HTML scraping, no API — the
   /// login is the `a` + `b` website session cookies).
   bool get isFurAffinity => isFurAffinityHost(host);
+
+  /// Whether the site is Twitter / X (read-only, guest-only: search
+  /// through a Nitter instance, profiles/tweets through FxTwitter
+  /// v2 — no account, no sign-in).
+  bool get isTwitter => isTwitterHost(host);
 }
 
 /// The sites the app supports, in picker order.
@@ -41,6 +46,11 @@ const List<SourcePreset> sourcePresets = [
   // HTML with the `a` + `b` website session cookies, so
   // isFurAffinity is true for it and isPhilomena false.
   SourcePreset(name: 'FurAffinity', host: 'https://furaffinity.net'),
+  // Twitter / X is read-only and guest-only: search goes through a
+  // Nitter instance (configurable in the source's settings) and
+  // profiles, tweets, threads and trends through FxTwitter v2, so
+  // isTwitter is true for it and there is no sign-in.
+  SourcePreset(name: 'Twitter / X', host: 'https://x.com'),
 ];
 
 /// The preset for [host] (a full URL or a bare hostname), or `null`

@@ -31,9 +31,12 @@ Dio createDefaultDio(
   // travels only as `?key=...`, added by the Philomena client code, and
   // the log interceptor redacts it there. The captured browser user
   // agent is stored the same way: it is used as the request user
-  // agent below, never sent as a header of its own.
+  // agent below, never sent as a header of its own. The Twitter
+  // Nitter instance is stored the same way again: it is per-identity
+  // config the search code reads back, never a header.
   headers.remove(philomenaApiKeyHeader);
   headers.remove(philomenaBrowserUserAgentHeader);
+  headers.remove(twitterNitterInstanceHeader);
   final dio = Dio(
     BaseOptions(
       baseUrl: normalizeHostUrl(identity.host),

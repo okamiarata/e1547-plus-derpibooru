@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<!-- Hand-built Nitter search page, from the instance's own markup
+     (src/views/tweet.nim renderTweet/renderVideoAttachment/renderStats
+     in the archived zedeus/nitter). The tweet is NASA's real video
+     tweet 2127855687975747659 (see the FxTwitter fixture
+     status-video.json). This is the last page: no "Load more" link,
+     so the parser must report no next cursor. -->
+<html>
+<head><title>furry - Nitter</title></head>
+<body>
+<div class="timeline">
+  <div class="timeline-item" data-username="NASA">
+    <div class="tweet-body">
+      <div class="tweet-header">
+        <a class="tweet-avatar" href="/NASA">
+          <img src="https://pbs.twimg.com/profile_images/1321163587679784960/0ZxKlEKB_bigger.jpg" alt="">
+        </a>
+        <div class="tweet-name-row">
+          <div class="fullname-and-username">
+            <a class="fullname" href="/NASA">NASA</a>
+            <a class="username" href="/NASA">@NASA</a>
+          </div>
+          <span class="tweet-date">
+            <a href="/NASA/status/2127855687975747659#m" title="Dec 1, 2026 · 8:01 PM UTC">Dec 1</a>
+          </span>
+        </div>
+      </div>
+      <div class="tweet-content media-body" dir="auto">As December arrives, 2026 comes to a close. Here’s what’s up in the sky as we wrap up the year.</div>
+      <div class="attachments">
+        <div class="attachment">
+          <video poster="https://pbs.twimg.com/media/HYepeBHWsAAgYHz.jpg" controls="" muted="">
+            <source src="https://video.twimg.com/amplify_video/2127855498821042176/vid/avc1/1920x1080/NdNoHtQ3V_XAcFUf.mp4?tag=16" type="video/mp4">
+          </video>
+          <a class="video-download" href="https://video.twimg.com/amplify_video/2127855498821042176/vid/avc1/1920x1080/NdNoHtQ3V_XAcFUf.mp4?tag=16" download="" title="Download video">Download</a>
+        </div>
+      </div>
+      <div class="tweet-stats">
+        <span class="tweet-stat"><svg class="icon"></svg>170</span>
+        <span class="tweet-stat"><svg class="icon"></svg>415</span>
+        <span class="tweet-stat"><svg class="icon"></svg>2,481</span>
+        <span class="tweet-stat"><svg class="icon"></svg>921,781</span>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

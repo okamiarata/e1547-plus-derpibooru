@@ -1,0 +1,286 @@
+/// Twitter / X (x.com) support.
+///
+/// Twitter has no free official API for the app to use (the X API
+/// v2 is pay-per-use with prepaid credits since February 2026, and
+/// there is no free tier for new developers), so the adapter reads
+/// Twitter through two community proxies instead — see TWITTER.md:
+///
+/// - **Search** goes through a **Nitter instance** (the archived
+///   zedeus/nitter, or a Teapot/Teapawt fork): `GET
+///   {instance}/search?f=tweets&q=...`, parsed back into e1547
+///   posts from the instance's HTML (`div.timeline-item`, the exact
+///   markup in `src/views/tweet.nim`). The instance is
+///   user-configurable per identity (stored in the identity's
+///   headers, like the Philomena API key — never sent as a header),
+///   because instances die, get rate-limited and answer bot
+///   challenges all the time.
+/// - **Profiles, single tweets, threads and trends** go through
+///   **FxTwitter v2** (`https://api.fxtwitter.com`, no auth):
+///   `/2/profile/{handle}`, `/2/profile/{handle}/statuses`,
+///   `/2/status/{id}`, `/2/thread/{id}`, `/2/trends`.
+///
+/// The source is read-only and guest-only: there is no account, no
+/// likes, no posting, no DMs, no follows. The identity's status
+/// dot is always green — a guest Twitter identity is fully set up.
+
+/// Whether [host] (a full URL such as `https://x.com`, or a bare
+/// hostname) is a Twitter/X host.
+bool isTwitterHost(String host) {
+  final String name = _normalizedHostName(host);
+  return name == 'x.com' || name == 'twitter.com';
+}
+
+String _normalizedHostName(String host) {
+  String name = host.trim().toLowerCase();
+  final Uri? uri = Uri.tryParse(name);
+  if (uri != null && uri.host.isNotEmpty) {
+    name = uri.host;
+  } else {
+    // Bare hostname without a scheme: Uri puts it in the path.
+    name = name.split('/').first;
+  }
+  if (name.startsWith('www.')) {
+    name = name.substring(4);
+  }
+  return name;
+}
+
+/// Hosts whose status/profile links resolve inside the app.
+const Set<String> twitterLinkHosts = {
+  'x.com',
+  'twitter.com',
+  'mobile.twitter.com',
+  'fxtwitter.com',
+  'vxtwitter.com',
+  'fixupx.com',
+};
+
+/// FxTwitter v2 API base URL (no auth, no account).
+const String fxTwitterApiBase = 'https://api.fxtwitter.com';
+
+/// The Nitter instance search runs against, stored in the
+/// identity's headers map under this key. It is per-identity
+/// config, not a credential: it is never sent as an HTTP header
+/// (stripped in `createDefaultDio`, like the Philomena API key),
+/// and the client reads it back through [twitterNitterInstance].
+const String twitterNitterInstanceHeader = 'X-Twitter-Nitter-Instance';
+
+/// The default Nitter instance: the only one of 18 probed instances
+/// that rendered a timeline to a plain HTTP client in twitterapi.io's
+/// 2026 check. It still answers 403 to this VM's datacenter IP —
+/// instances are only provable on a real device.
+const String twitterDefaultNitterInstance = 'https://nitter.jaydenha.uk';
+
+/// Nitter/Teapot instances to suggest when the user picks one, from
+/// the community list (gist by cmj, via @errant253) plus the
+/// twitterapi.io probe. The default is first; the rest are
+/// fallbacks for when one dies or challenges.
+const List<String> twitterNitterInstanceSuggestions = [
+  'https://nitter.jaydenha.uk',
+  'https://xnologin.com',
+  'https://nitter.meowing.monster',
+  'https://nitter.xitter.cc',
+  'https://shi.meowing.de',
+  'https://nitter.mie.foundation',
+  'https://nitter.tiekoetter.com',
+  'https://teapaw.org',
+  'https://teapawt.org',
+  'https://goyimx.com',
+  'https://xitter.gq',
+  'https://nitter.gq',
+  'https://xitter.cf',
+  'https://teapawt.net',
+];
+
+/// The Nitter instance for [headers] (the stored value, or the
+/// default when none is stored or the stored value is unusable).
+String twitterNitterInstance(Map<String, String>? headers) =>
+    normalizeTwitterNitterInstance(headers?[twitterNitterInstanceHeader]);
+
+/// Normalizes a user-typed Nitter instance into a base URL
+/// (`https://<host>`, no trailing slash), or the default when the
+/// value is empty or has no usable host. Bare hostnames get
+/// `https://` added; `http://` instances are kept as typed.
+String normalizeTwitterNitterInstance(String? value) {
+  final String trimmed = (value ?? '').trim();
+  if (trimmed.isEmpty) return twitterDefaultNitterInstance;
+  String withScheme = trimmed;
+  if (!withScheme.contains('://')) {
+    withScheme = 'https://$withScheme';
+  }
+  final Uri? uri = Uri.tryParse(withScheme);
+  if (uri == null || uri.host.isEmpty) return twitterDefaultNitterInstance;
+  // A host without a dot is not a real instance: a typo like
+  // "not a url" parses with the spaces percent-encoded, so it must
+  // be rejected instead of stored. (localhost is the exception —
+  // the tests run a local Nitter stand-in on it.)
+  if (!uri.host.contains('.') && uri.host != 'localhost') {
+    return twitterDefaultNitterInstance;
+  }
+  String normalized = '${uri.scheme}://${uri.host}';
+  if (uri.hasPort) normalized += ':${uri.port}';
+  return normalized;
+}
+
+/// Whether an HTML page body is a Nitter bot-challenge page.
+///
+/// Instances challenge datacenter IPs and scrapers with a shield
+/// page (`Checking your browser`, `/__shield/`), Anubis, or DogWAF
+/// (`Prove You're Human`). A real browser with JavaScript passes
+/// these after a few seconds of proof-of-work, which is why the
+/// Nitter path can only be proven on a real device.
+bool isNitterChallengeHtml(String html) => const [
+  'Checking your browser',
+  '/__shield',
+  'Anubis',
+  "Prove You're Human",
+].any(html.contains);
+
+/// Message shown when a Nitter instance does not answer a search:
+/// the instance is down, rate-limited, or challenging — the fix is
+/// to try another instance in the source's settings.
+const String twitterNitterInstanceHelp =
+    'The Nitter instance did not answer the search. Instances go '
+    'down and challenge often — try another one: open this source, '
+    'tap Edit, and change the "Nitter instance" to one from the '
+    'suggested list.';
+
+/// A parsed Twitter link: a status or a profile.
+typedef TwitterLink = ({String kind, int? statusId, String? handle});
+
+/// Parses a Twitter/X link into a status id or a profile handle, or
+/// `null` when the link is not a Twitter status/profile link.
+///
+/// Hosts: x.com, twitter.com (incl. mobile.), fxtwitter.com,
+/// vxtwitter.com, fixupx.com. Paths: `/<user>/status/<id>` (also
+/// `/i/status/<id>`), `/<user>`. Query strings and fragments are
+/// ignored.
+TwitterLink? parseTwitterLink(String link) {
+  final Uri? uri = Uri.tryParse(link.trim());
+  if (uri == null || uri.host.isEmpty) return null;
+  if (!twitterLinkHosts.contains(_normalizedHostName(uri.host))) {
+    return null;
+  }
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  if (segments.isEmpty) return null;
+  // `/i/status/<id>` (the share URL form; `/i/status` alone has
+  // no id — the length check below would read past the end).
+  if (segments.length == 2 && segments[0] == 'i' && segments[1] == 'status') {
+    return null;
+  }
+  if (segments.length >= 3 && segments[0] == 'i' && segments[1] == 'status') {
+    final int? id = int.tryParse(segments[2]);
+    if (id == null) return null;
+    return (kind: 'status', statusId: id, handle: null);
+  }
+  // `/<user>/status/<id>` (extra segments, e.g. `/photo/1`, are
+  // ignored — the id is what matters).
+  if (segments.length >= 3 && segments[1] == 'status') {
+    final int? id = int.tryParse(segments[2]);
+    if (id == null) return null;
+    return (kind: 'status', statusId: id, handle: segments[0]);
+  }
+  if (segments.length == 1) {
+    // A bare username — but not the site's own sections.
+    const Set<String> reserved = {
+      'home',
+      'explore',
+      'notifications',
+      'messages',
+      'search',
+      'settings',
+      'i',
+      'intent',
+      'hashtag',
+    };
+    if (reserved.contains(segments[0].toLowerCase())) return null;
+    return (kind: 'profile', statusId: null, handle: segments[0]);
+  }
+  return null;
+}
+
+/// The canonical x.com URL of a status.
+String twitterStatusUrl(String handle, int id) =>
+    'https://x.com/$handle/status/$id';
+
+/// The canonical x.com URL of a profile.
+String twitterProfileUrl(String handle) => 'https://x.com/$handle';
+
+/// A translated Twitter search: the Nitter `q` value and the `f`
+/// tab (`tweets` = Latest, `top` = Top).
+typedef TwitterSearchQuery = ({String q, String f});
+
+/// Translates an e621-style tag query into a Nitter search.
+///
+/// Nitter passes `q` to X's search, so X's operators apply:
+///
+/// - `user:<handle>` -> `from:<handle>` (the author scope).
+/// - `order:score`/`order:favcount`/`order:rank` -> the Top tab
+///   (`f=top`); any other `order:` -> Latest (`f=tweets`).
+/// - A leading `-` stays a `-` (X's exclusion).
+/// - Leading `~` tokens become an OR group: `~a ~b` -> `(a OR b)`,
+///   kept together with parentheses so `cat ~a ~b` means
+///   `cat (a OR b)` and not `(cat a) OR b`.
+/// - Any other `name:value` metatag (`rating:`, `score:`, `id:`,
+///   `pool:`, `fav:`, ...) is dropped: it matches nothing on X,
+///   and leaving it in `q` would empty the search.
+/// - Anything else (words, `#hashtags`, `@mentions`, quoted
+///   phrases) passes through as free text.
+///
+/// Throws [UnsupportedError] when the translated query is longer
+/// than Nitter's 500-character limit.
+TwitterSearchQuery twitterSearchQuery(String tags) {
+  String f = 'tweets';
+  final List<String> terms = [];
+  final List<String> orTerms = [];
+  for (final String token in tags.split(RegExp(r'\s+'))) {
+    if (token.isEmpty) continue;
+    String body = token;
+    bool negated = false;
+    bool orred = false;
+    if (body.startsWith('-')) {
+      negated = true;
+      body = body.substring(1);
+    } else if (body.startsWith('~')) {
+      orred = true;
+      body = body.substring(1);
+    }
+    if (body.isEmpty) continue;
+    if (body.startsWith('user:')) {
+      final String handle = body.substring('user:'.length);
+      if (handle.isNotEmpty) {
+        terms.add('${negated ? '-' : ''}from:$handle');
+      }
+      continue;
+    }
+    if (body.startsWith('order:')) {
+      switch (body.substring('order:'.length)) {
+        case 'score':
+        case 'favcount':
+        case 'rank':
+          f = 'top';
+      }
+      continue;
+    }
+    if (body.contains(':')) continue;
+    final String term = negated ? '-$body' : body;
+    if (orred) {
+      orTerms.add(term);
+    } else {
+      terms.add(term);
+    }
+  }
+  if (orTerms.isNotEmpty) {
+    terms.add('(${orTerms.join(' OR ')})');
+  }
+  final String q = terms.join(' ');
+  if (q.length > 500) {
+    throw UnsupportedError(
+      'That search is too long for Nitter (over 500 characters). '
+      'Shorten it and try again.',
+    );
+  }
+  return (q: q, f: f);
+}

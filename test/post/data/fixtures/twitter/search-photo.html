@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<!-- Hand-built Nitter search page, from the instance's own markup
+     (src/views/tweet.nim renderTweet/renderPhotoAttachment/renderStats
+     and src/views/timeline.nim renderMore in the archived zedeus/nitter).
+     The tweet is NASA's real photo tweet 2128238571848884457 (see the
+     FxTwitter fixture status-photo.json); a #Hubble hashtag was added
+     to its text to exercise hashtag extraction. The second item is an
+     unavailable tweet (tweet.nim:382), which the parser must skip. -->
+<html>
+<head><title>furry - Nitter</title></head>
+<body>
+<div class="timeline">
+  <div class="timeline-item" data-username="NASA">
+    <div class="tweet-body">
+      <div class="tweet-header">
+        <a class="tweet-avatar" href="/NASA">
+          <img src="https://pbs.twimg.com/profile_images/1321163587679784960/0ZxKlEKB_bigger.jpg" alt="">
+        </a>
+        <div class="tweet-name-row">
+          <div class="fullname-and-username">
+            <a class="fullname" href="/NASA">NASA</a>
+            <a class="username" href="/NASA">@NASA</a>
+          </div>
+          <span class="tweet-date">
+            <a href="/NASA/status/2128238571848884457#m" title="Dec 2, 2026 · 9:23 PM UTC">Dec 2</a>
+          </span>
+        </div>
+      </div>
+      <div class="tweet-content media-body" dir="auto">Our @NASAHubble telescope is gazing into the universe 24 hours a day, 7 days a week.
+
+What did Hubble see on your birthday — or another date that's dear to you? Take a look: go.nasa.gov/3X5ccG6 #Hubble</div>
+      <div class="attachments">
+        <div class="attachment">
+          <a href="https://pbs.twimg.com/media/HYkFs7FXIAA3AU5.jpg?name=orig" class="still-image" target="_blank">
+            <img src="https://pbs.twimg.com/media/HYkFs7FXIAA3AU5.jpg?name=small" alt="A bright, swirling galaxy as seen from above. Red and gray dusty spirals spring out from the center.">
+          </a>
+          <p class="alt-text">ALT  A bright, swirling galaxy as seen from above. Red and gray dusty spirals spring out from the center.</p>
+        </div>
+      </div>
+      <div class="tweet-stats">
+        <span class="tweet-stat"><svg class="icon"></svg>187</span>
+        <span class="tweet-stat"><svg class="icon"></svg>800</span>
+        <span class="tweet-stat"><svg class="icon"></svg>6,118</span>
+        <span class="tweet-stat"><svg class="icon"></svg>1,055,877</span>
+      </div>
+    </div>
+  </div>
+  <div class="timeline-item unavailable" data-username="NASA">
+    <a class="unavailable-box" href="/NASA/status/2127702304719565160">
+      <div>This tweet is unavailable</div>
+    </a>
+  </div>
+  <div class="show-more">
+    <a href="?f=tweets&amp;q=furry&amp;cursor=DAAHCgABHYonIhQ__-sLAAIAAAATMjEyNTM0OTkwNTQwOTQzODEzNggAAwAAAAIAAA">Load more</a>
+  </div>
+</div>
+</body>
+</html>
