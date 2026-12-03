@@ -486,4 +486,322 @@ void main() {
       throwsA(isA<DanbooruUploadException>()),
     );
   });
+
+  UploadClient furAffinityClient(Dio dio) => UploadClient(
+    dio: dio,
+    identity: const Identity(
+      id: 6,
+      host: 'https://furaffinity.net',
+      username: 'okamiarata',
+      headers: {HttpHeaders.cookieHeader: 'a=aaa; b=bbb'},
+    ),
+  );
+
+  test('maps the rating picker to FurAffinity rating values', () {
+    // Note the non-obvious order: 0 general, 2 mature, 1 adult.
+    expect(furAffinityRatingValue('safe'), '0');
+    expect(furAffinityRatingValue('suggestive'), '2');
+    expect(furAffinityRatingValue('questionable'), '2');
+    expect(furAffinityRatingValue('explicit'), '1');
+    expect(furAffinityRatingValue('anything-else'), '0');
+  });
+
+  test('parses FurAffinity keywords keeping underscores', () {
+    expect(parseFurAffinityUploadKeywords('pinkie_pie Safe  sunset'), [
+      'pinkie_pie',
+      'safe',
+      'sunset',
+    ]);
+    expect(parseFurAffinityUploadKeywords(''), <String>[]);
+    expect(
+      furAffinityKeywordsLength(['oc', 'artist:me']),
+      'oc artist:me'.length,
+    );
+  });
+
+  test('validates FurAffinity files by type and size', () {
+    expect(
+      validateFurAffinityUploadFile(fileName: 'art.svg', fileSize: 100),
+      contains('does not accept'),
+    );
+    expect(
+      validateFurAffinityUploadFile(fileName: 'art.webp', fileSize: 100),
+      contains('does not accept'),
+    );
+    expect(
+      validateFurAffinityUploadFile(
+        fileName: 'art.png',
+        fileSize: 11 * 1024 * 1024,
+      ),
+      contains('10 MB'),
+    );
+    expect(
+      validateFurAffinityUploadFile(fileName: 'art.gif', fileSize: 100),
+      isNull,
+    );
+  });
+
+  test('validates FurAffinity titles and keywords', () {
+    expect(validateFurAffinityUploadTitle(''), contains('needs a title'));
+    expect(
+      validateFurAffinityUploadTitle('x' * 61),
+      contains('longer than 60'),
+    );
+    expect(validateFurAffinityUploadTitle('My art'), isNull);
+    expect(
+      validateFurAffinityUploadKeywords(['oc', 'safe']),
+      contains('at least 3'),
+    );
+    expect(
+      validateFurAffinityUploadKeywords(List.generate(200, (i) => 'keyword$i')),
+      contains('500'),
+    );
+    expect(
+      validateFurAffinityUploadKeywords(['oc', 'artist:me', 'sunset']),
+      isNull,
+    );
+  });
+
+  test('scrapes the FurAffinity submit key from both forms', () {
+    const String uploadHtml = '''
+<html><body>
+<form id="upload_form" action="/submit/upload" method="post">
+<input type="hidden" name="key" value="key-one">
+</form>
+</body></html>
+''';
+    expect(furAffinityUploadKeyFromHtml(uploadHtml), 'key-one');
+    const String myformHtml = '''
+<html><body>
+<form id="myform" action="/submit/finalize" method="post">
+<input type="hidden" name="key" value="key-two">
+</form>
+</body></html>
+''';
+    // PostyBirb's fallback for the upload page, and the only form
+    // on the finalize page.
+    expect(furAffinityUploadKeyFromHtml(myformHtml), 'key-two');
+    expect(furAffinityUploadKeyFromHtml(myformHtml, finalize: true), 'key-two');
+    expect(furAffinityUploadKeyFromHtml('<html></html>'), isNull);
+  });
+
+  test('reads FurAffinity flood and error pages', () {
+    expect(
+      furAffinityUploadFloodSeconds(
+        'Flood protection. Please wait 42 seconds before trying to '
+        'upload another submission.',
+      ),
+      42,
+    );
+    expect(furAffinityUploadFloodSeconds('<html></html>'), isNull);
+    expect(
+      furAffinityUploadPageError(
+        '<div class="redirect-message">Something went wrong.</div>',
+      ),
+      'Something went wrong.',
+    );
+    expect(
+      furAffinityUploadPageError(
+        '<div class="redirect-message">Please solve the CAPTCHA.</div>',
+      ),
+      contains('11 posts'),
+    );
+    expect(furAffinityUploadPageError('<html></html>'), isNull);
+  });
+
+  test('parses FurAffinity folders from the submissions page', () {
+    const String html = '''
+<html><body>
+<select name="assign_folder_id">
+<option value="0">Root</option>
+<option value="42">Sketches</option>
+<optgroup label="Comics">
+<option value="7">Chapter 1</option>
+</optgroup>
+</select>
+</body></html>
+''';
+    expect(furAffinityFoldersFromHtml(html), [
+      (value: '42', label: 'Sketches', group: null),
+      (value: '7', label: 'Chapter 1', group: 'Comics'),
+    ]);
+    expect(furAffinityFoldersFromHtml('<html></html>'), <FurAffinityFolder>[]);
+  });
+
+  test('runs the FurAffinity three-step upload', () async {
+    const String submitHtml = '''
+<html><body>
+<form id="upload_form" action="/submit/upload" method="post">
+<input type="hidden" name="key" value="key-one">
+</form>
+</body></html>
+''';
+    const String finalizeHtml = '''
+<html><body>
+<form id="myform" action="/submit/finalize" method="post">
+<input type="hidden" name="key" value="key-two">
+</form>
+</body></html>
+''';
+    final Map<String, String> uploadFields = {};
+    final Map<String, String> finalizeFields = {};
+    final Dio dio = Dio(BaseOptions(baseUrl: 'https://www.furaffinity.net'));
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          if (options.method == 'GET' && options.path == '/submit/') {
+            handler.resolve(
+              Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: submitHtml,
+              ),
+            );
+          } else if (options.method == 'POST' &&
+              options.path == '/submit/upload') {
+            final FormData data = options.data as FormData;
+            uploadFields.addAll(Map.fromEntries(data.fields));
+            handler.resolve(
+              Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: finalizeHtml,
+              ),
+            );
+          } else if (options.method == 'POST' &&
+              options.path == '/submit/finalize') {
+            // The finalize body is a hand-built urlencoded string
+            // so folder ids go out as repeated `folder_ids[]`.
+            finalizeFields.addAll(Uri.splitQueryString(options.data as String));
+            handler.resolve(
+              Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: '',
+                // The finalize answer redirects to the new
+                // submission: Dio exposes that as `realUri`.
+                redirects: [
+                  RedirectRecord(
+                    302,
+                    'GET',
+                    Uri.parse(
+                      'https://www.furaffinity.net/view/4483888/'
+                      '?upload-successful',
+                    ),
+                  ),
+                ],
+              ),
+            );
+          } else {
+            handler.reject(
+              DioException(
+                requestOptions: options,
+                error: 'unexpected ${options.method} ${options.path}',
+              ),
+            );
+          }
+        },
+      ),
+    );
+    final FurAffinityUploadResult result = await furAffinityClient(dio)
+        .uploadFurAffinity(
+          file: MultipartFile.fromBytes([1, 2, 3], filename: 'art.png'),
+          title: 'My art',
+          keywords: ['oc', 'artist:me', 'sunset'],
+          rating: '0',
+          description: 'my art',
+          folderIds: ['42'],
+        );
+    expect(result.submissionId, 4483888);
+    expect(result.url.toString(), 'https://furaffinity.net/view/4483888/');
+    expect(uploadFields['key'], 'key-one');
+    expect(uploadFields['submission_type'], 'submission');
+    expect(finalizeFields['key'], 'key-two');
+    expect(finalizeFields['title'], 'My art');
+    expect(finalizeFields['message'], 'my art');
+    expect(finalizeFields['keywords'], 'oc artist:me sunset');
+    expect(finalizeFields['rating'], '0');
+    expect(finalizeFields['cat'], '1');
+    // `atype` carries the theme, not the content type (PostyBirb
+    // sets it from `options.theme`); the content type travels in
+    // the upload step as `submission_type`.
+    expect(finalizeFields['atype'], '1');
+    expect(finalizeFields['species'], '1');
+    expect(finalizeFields['gender'], '0');
+    expect(finalizeFields['folder_ids[]'], '42');
+    expect(finalizeFields.containsKey('scrap'), isFalse);
+    expect(finalizeFields.containsKey('lock_comments'), isFalse);
+  });
+
+  test('surfaces a FurAffinity flood answer with its wait time', () async {
+    final Dio dio = Dio(BaseOptions(baseUrl: 'https://www.furaffinity.net'));
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) => handler.resolve(
+          Response(
+            requestOptions: options,
+            statusCode: 200,
+            data:
+                'Flood protection. Please wait 42 seconds before trying to '
+                'upload another submission.',
+          ),
+        ),
+      ),
+    );
+    expect(
+      () => furAffinityClient(dio).uploadFurAffinity(
+        file: MultipartFile.fromBytes([1], filename: 'art.png'),
+        title: 'My art',
+        keywords: ['oc', 'artist:me', 'sunset'],
+        rating: '0',
+      ),
+      throwsA(
+        isA<FurAffinityUploadException>().having(
+          (e) => e.message,
+          'message',
+          contains('42 seconds'),
+        ),
+      ),
+    );
+  });
+
+  test('refuses non-FurAffinity hosts and missing sessions', () async {
+    final Dio dio = Dio(BaseOptions(baseUrl: 'https://derpibooru.org'));
+    final UploadClient derpibooru = UploadClient(
+      dio: dio,
+      identity: const Identity(
+        id: 7,
+        host: 'https://derpibooru.org',
+        username: 'someone',
+        headers: {'X-Philomena-Api-Key': 'test-api-key-123456'},
+      ),
+    );
+    expect(
+      () => derpibooru.uploadFurAffinity(
+        file: MultipartFile.fromBytes([1], filename: 'art.png'),
+        title: 'My art',
+        keywords: ['oc', 'artist:me', 'sunset'],
+        rating: '0',
+      ),
+      throwsUnsupportedError,
+    );
+    final UploadClient noSession = UploadClient(
+      dio: dio,
+      identity: const Identity(
+        id: 8,
+        host: 'https://furaffinity.net',
+        username: 'someone',
+        headers: null,
+      ),
+    );
+    expect(
+      () => noSession.uploadFurAffinity(
+        file: MultipartFile.fromBytes([1], filename: 'art.png'),
+        title: 'My art',
+        keywords: ['oc', 'artist:me', 'sunset'],
+        rating: '0',
+      ),
+      throwsA(isA<FurAffinityUploadException>()),
+    );
+  });
 }

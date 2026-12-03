@@ -1288,6 +1288,83 @@ runs e621's API, so one implementation covers all three.
   each site's own `/help/api` page instead). A real upload
   still needs a real-device check with a real account.
 
+### Round 21 — manual upload to FurAffinity (2026-12-03)
+
+Round 3 of the publish feature: the same Upload page now posts
+to FurAffinity. FA has no upload API, so it is a three-step
+scraped web form, re-verified against PostyBirb's
+fur-affinity implementation (every field and selector below
+matches its code):
+
+- Step 1: `GET /submit/` → scrape the form `key` from
+  `#upload_form input[name="key"]` (fallback `#myform`, as
+  PostyBirb does). Step 2: `POST /submit/upload` (multipart:
+  `key`, `submission_type` = `submission`, `submission` = the
+  file; a thumbnail is only sent when the file has a generated
+  one — plain image uploads do not send it) → scrape the
+  second `key` from `#myform input[name="key"]`. Step 3:
+  `POST /submit/finalize` (urlencoded, built by hand so the
+  folder ids go out as repeated `folder_ids[]` params, which
+  Dio's map encoder does not do): `key`, `title` (max 60),
+  `message` (the description — sent as plain text; FA's field
+  takes BBCode and plain text is valid BBCode, the app has no
+  Markdown-to-BBCode converter), `keywords` (space-joined,
+  max 500 chars total), `rating` (`0` general / `2` mature /
+  `1` adult — note the non-obvious order), `atype` = the theme
+  (PostyBirb sets it from `options.theme`, default `1` — it is
+  NOT the content type; that travels in step 2 as
+  `submission_type`), `species`, `gender`, `cat` (the category,
+  always sent here because FA uploads are images only),
+  `folder_ids[]`, `scrap` (`1`), `lock_comments` (`on`).
+  Success is a redirect URL containing `?upload-successful`;
+  the new id is parsed from the `/view/<id>/` path. All three
+  requests send `Referer: https://www.furaffinity.net/submit/`
+  (PostyBirb's exact value).
+- Auth: the `a` + `b` session cookies, same as the read
+  adapter; only FA accounts with a stored session are offered
+  as targets. A redirect to `/login` at any step means the
+  session expired, and the error points at Edit account →
+  Website session.
+- Form (shown only when an FA target is selected): a title
+  field (required, max 60 chars, prefilled from the file name
+  when empty), category/theme/species/gender dropdowns (full
+  lists from PostyBirb, except species — a curated subset of
+  ~95 of ~400, default `1` Unspecified/Any plus the common
+  species and every `(Other)` catch-all), scrap and
+  lock-comments switches, and a folder picker
+  (`MultiSelectFormField`) fed by `GET /controls/submissions`
+  (`select[name=assign_folder_id]`, optgroups kept; best
+  effort — any failure leaves the list empty and the upload
+  goes to the root gallery). Keywords are the shared tag input
+  converted like Danbooru's (underscores kept, Philomena
+  rating words stripped — the rating travels separately),
+  at least 3, at most 500 chars total. File: JPG/PNG/GIF
+  only, max 10 MB (the tightest cap of all the sites).
+- Dio only, no hidden-WebView fallback — deliberately. A file
+  cannot cross the JS bridge (it would have to travel as a
+  ~13 MB base64 script string for a 10 MB file), and a file
+  input cannot be filled from JavaScript at all. This is a
+  deviation from the fav toggle's "Dio is never the only path
+  for writes" rule (FURAFFINITY.md, Fav toggle) — that rule is
+  about the fav toggle; for uploads there is no second path.
+  When a step is challenged, the error surfaces
+  `furAffinityChallengeHelp` (re-run the website sign-in).
+- Pacing: FA uploads are at least 70 seconds apart
+  (PostyBirb's minimum post wait interval), tracked with its
+  own timestamp in the page loop, cancellable like the 5 s
+  wait. The site's flood answer ("Please wait N seconds…") is
+  parsed and surfaced with the wait time when it still
+  triggers.
+- Errors: the `.redirect-message` error pages are parsed like
+  PostyBirb's `processForError`; a CAPTCHA answer means the
+  account has fewer than 11 gallery submissions, and the
+  message says so plainly.
+- Untested live: no FA path is reachable from this VM
+  (Cloudflare 403s `/submit/` — the mapping script checks
+  exactly that), and no file was ever uploaded from here. A
+  real upload still needs a real-device check with a real
+  session (see FURAFFINITY.md, "What Okami must test").
+
 ## Forums (2026-12-01)
 
 The drawer's Topics page on a Philomena host shows Derpibooru's
@@ -1804,6 +1881,22 @@ renderer already handles.
   `category` / `palette` / `grouped`), `lib/settings/widget/
   settings.dart` (grouped picker), `lib/onboarding/widget/
   steps.dart` (labels + scrollable theme step).
+- Round 21 (2026-12-03) — manual upload to FurAffinity:
+  `lib/upload/data/furaffinity.dart` (new: option lists,
+  caps, validation, key/flood/error/folder parsers);
+  `lib/upload/data/client.dart`: `uploadFurAffinity`
+  (three-step scraped form over Dio, `FurAffinityUploadResult`,
+  `FurAffinityUploadException`) + `fetchFurAffinityFolders`;
+  `lib/upload/widget/page.dart`: FA targets with a stored
+  session, FA form section (title, category/theme/species/
+  gender, scrap/lock switches, folder picker, lazy folder
+  load), 70-second FA pacing, title prefill on file pick;
+  `test/upload/data/client_test.dart`: 10 FA tests (rating
+  map, keyword parse, file/title/keyword validation, key
+  scraping, flood/error pages, folder parsing, scripted
+  three-step flow, flood surfacing, host/session refusal);
+  `tool/philomena_mapping_check.py`: round-21 source + live
+  checks (426/426).
 
 ## Verification
 

@@ -2634,6 +2634,100 @@ def main() -> int:
           and "danbooruRatingLetter" in
           (root / "test/upload/data/client_test.dart").read_text())
 
+    # --- round 21: manual upload to FurAffinity ---
+    # FA has no upload API: it is a three-step scraped web form
+    # (PostyBirb's fur-affinity implementation, re-verified):
+    # GET /submit/ -> key from #upload_form (fallback #myform);
+    # POST /submit/upload multipart (key, submission_type
+    # 'submission', submission file); scrape the second key from
+    # #myform; POST /submit/finalize urlencoded (key, title max 60,
+    # message, keywords space-joined max 500, rating 0 general /
+    # 2 mature / 1 adult, atype = theme, species, gender, cat,
+    # folder_ids[], scrap '1', lock_comments 'on'). Success is a
+    # redirect URL containing ?upload-successful. Auth is the a+b
+    # session cookies; the account needs 11+ gallery submissions
+    # or the form answers CAPTCHA. Max file 10 MB, images only.
+    # Dio only, no hidden-WebView fallback (a file cannot cross
+    # the JS bridge as base64, and a file input cannot be filled
+    # from JavaScript) — when a step is challenged, the error
+    # points at re-running the website sign-in. Policy: manual
+    # uploads only, one file at a time — no scheduling, no queue
+    # and no auto-posting anywhere.
+    fa_upload_src = (root / "lib/upload/data/furaffinity.dart").read_text()
+    check("source: FurAffinity upload data has the option lists, "
+          "caps and parsers from PostyBirb's model",
+          "furAffinityUploadCategories" in fa_upload_src
+          and "furAffinityUploadThemes" in fa_upload_src
+          and "furAffinityUploadSpecies" in fa_upload_src
+          and "furAffinityUploadGenders" in fa_upload_src
+          and "furAffinityUploadMaxFileSizeBytes = 10 * 1024 * 1024"
+          in fa_upload_src
+          and "furAffinityUploadMaxTitleLength = 60" in fa_upload_src
+          and "furAffinityUploadMaxKeywordsLength = 500" in fa_upload_src
+          and "furAffinityUploadMinKeywords = 3" in fa_upload_src
+          and "furAffinityRatingValue" in fa_upload_src
+          and "validateFurAffinityUploadFile" in fa_upload_src
+          and "validateFurAffinityUploadTitle" in fa_upload_src
+          and "validateFurAffinityUploadKeywords" in fa_upload_src
+          and "furAffinityUploadKeyFromHtml" in fa_upload_src
+          and "furAffinityUploadFloodSeconds" in fa_upload_src
+          and "furAffinityUploadPageError" in fa_upload_src
+          and "furAffinityFoldersFromHtml" in fa_upload_src)
+    check("source: FurAffinity upload runs PostyBirb's three "
+          "steps over Dio with the session cookies",
+          "'/submit/'" in upload_client_src
+          and "'/submit/upload'" in upload_client_src
+          and "'submission_type': 'submission'" in upload_client_src
+          and "'/submit/finalize'" in upload_client_src
+          and "'?upload-successful'" in upload_client_src
+          and "'atype': theme" in upload_client_src
+          and "'cat': category" in upload_client_src
+          and "'folder_ids%5B%5D=$" in upload_client_src
+          and "hasFurAffinitySession" in upload_client_src
+          and "isCloudflareChallenge" in upload_client_src
+          and "isFurAffinityChallengeHtml" in upload_client_src
+          and "furAffinityChallengeHelp" in upload_client_src
+          and "FurAffinityUploadResult" in upload_client_src
+          and "FurAffinityUploadException" in upload_client_src
+          and "fetchFurAffinityFolders" in upload_client_src
+          and "'/controls/submissions'" in upload_client_src)
+    check("source: FurAffinity upload has no hidden-WebView "
+          "fallback (a file cannot cross the JS bridge)",
+          "FurAffinityWebExecutor" not in upload_client_src
+          and "FurAffinityWebExecutor" not in upload_page_src)
+    check("source: upload page offers FurAffinity accounts with "
+          "a session, shows the FA form, and paces FA uploads "
+          "70 seconds apart, with no scheduling or queue code",
+          "hasFurAffinitySession" in upload_page_src
+          and "uploadFurAffinity" in upload_page_src
+          and "FurAffinityUploadException" in upload_page_src
+          and "Duration(seconds: 70)" in upload_page_src
+          and "FurAffinity details" in upload_page_src
+          and "furAffinityUploadMaxTitleLength" in upload_page_src
+          and "furAffinityUploadCategories" in upload_page_src
+          and "furAffinityUploadThemes" in upload_page_src
+          and "furAffinityUploadSpecies" in upload_page_src
+          and "furAffinityUploadGenders" in upload_page_src
+          and "Upload to scraps" in upload_page_src
+          and "Lock comments" in upload_page_src
+          and "MultiSelectFormField<FurAffinityFolder>" in upload_page_src
+          and "_loadFurAffinityFolders" in upload_page_src
+          and "scheduleUpload" not in upload_page_src
+          and "UploadQueue" not in upload_page_src
+          and "enqueue" not in upload_page_src)
+    check("source: FurAffinity upload tests cover the three-step "
+          "flow, validation and errors",
+          "runs the FurAffinity three-step upload" in
+          (root / "test/upload/data/client_test.dart").read_text()
+          and "furAffinityRatingValue" in
+          (root / "test/upload/data/client_test.dart").read_text()
+          and "furAffinityUploadKeyFromHtml" in
+          (root / "test/upload/data/client_test.dart").read_text()
+          and "furAffinityFoldersFromHtml" in
+          (root / "test/upload/data/client_test.dart").read_text()
+          and "FurAffinityUploadException" in
+          (root / "test/upload/data/client_test.dart").read_text())
+
     # --- live: Anubis denies the app's user agent on HTML pages,
     # while a generic browser-like agent gets the JS challenge.
     # (This is why the capture WebView keeps its native agent.) ---
@@ -3588,6 +3682,31 @@ def main() -> int:
               and "upload[file]" in help_body
               and "upload[source]" in help_body,
               f"{len(help_body)} bytes")
+
+    # --- live: round 21 — FurAffinity's /submit/ route exists but
+    # Cloudflare challenges this VM (HTTP 403 "Just a moment...").
+    # No FA path is reachable from here; the three-step flow can
+    # only be proven on a real device, with a real session — see
+    # the test list in PHILOMENA.md.
+    def fa_submit_probe() -> tuple[int, str]:
+        import subprocess
+
+        out = subprocess.run(
+            ["curl", "-s", "-w", "\n%{http_code}", "--max-time", "30",
+             "-A", HEADERS["User-Agent"],
+             "https://furaffinity.net/submit/"],
+            capture_output=True, timeout=40, check=False,
+        )
+        text = out.stdout.decode("utf-8", errors="replace")
+        body, _, code = text.rpartition("\n")
+        return int(code.strip() or 0), body
+
+    fa_status, fa_body = fa_submit_probe()
+    check("upload: FurAffinity /submit/ answers 403 with the "
+          "Cloudflare challenge from this VM (route exists, only "
+          "provable on a real device)",
+          fa_status == 403 and "Just a moment" in fa_body,
+          f"HTTP {fa_status}")
 
     # --- live: round 17 — the tag sync's Philomena path reads a
     # real image's tags (image 3942193, the one Okami reported the

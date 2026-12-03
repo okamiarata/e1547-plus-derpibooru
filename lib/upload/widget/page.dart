@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -30,8 +31,8 @@ class _TargetUpload {
 }
 
 /// Uploads one image to Philomena sites (Derpibooru, Tantabus,
-/// Furbooru, Ponybooru) and Danbooru sites (e621, e926, blep.art),
-/// by hand.
+/// Furbooru, Ponybooru), Danbooru sites (e621, e926, blep.art) and
+/// FurAffinity, by hand.
 ///
 /// Manual uploads only, one file at a time: pick a file, fill in the
 /// tags, description and sources, choose which of your accounts to
@@ -51,9 +52,24 @@ class _UploadPageState extends State<UploadPage> {
   bool _anonymous = false;
   bool _uploading = false;
 
+  // FurAffinity-only fields (shown when an FA target is selected):
+  // FA has a title (max 60 chars) and a metadata form the other
+  // sites do not.
+  String _faCategory = '1';
+  String _faTheme = '1';
+  String _faSpecies = '1';
+  String _faGender = '0';
+  bool _faScrap = false;
+  bool _faLockComments = false;
+  final Set<String> _faFolderIds = {};
+  List<FurAffinityFolder> _faFolders = [];
+  bool _faFoldersLoading = false;
+  int? _faFoldersIdentityId;
+
   final TextEditingController _tagsController = TextEditingController();
   final TextEditingController _descriptionController = TextEditingController();
   final TextEditingController _sourcesController = TextEditingController();
+  final TextEditingController _titleController = TextEditingController();
 
   final Set<int> _selectedTargets = {};
   final Map<int, _TargetUpload> _targets = {};
@@ -68,8 +84,13 @@ class _UploadPageState extends State<UploadPage> {
     _tagsController.dispose();
     _descriptionController.dispose();
     _sourcesController.dispose();
+    _titleController.dispose();
     super.dispose();
   }
+
+  /// Whether any of [targets] is a FurAffinity account.
+  bool _hasFurAffinityTarget(List<Identity> targets) =>
+      targets.any((target) => isFurAffinityHost(target.host));
 
   List<Identity> _eligibleTargets(List<Identity> identities) => identities
       .where(
@@ -80,9 +101,30 @@ class _UploadPageState extends State<UploadPage> {
                 parseBasicAuth(
                       identity.headers?[HttpHeaders.authorizationHeader],
                     ) !=
-                    null),
+                    null) ||
+            (isFurAffinityHost(identity.host) &&
+                hasFurAffinitySession(identity.headers)),
       )
       .toList();
+
+  /// Loads the selected FurAffinity account's folders for the
+  /// form, once per account. A failed fetch just leaves the folder
+  /// list empty (root gallery) — see `fetchFurAffinityFolders`.
+  Future<void> _loadFurAffinityFolders(Identity identity) async {
+    if (_faFoldersLoading || _faFoldersIdentityId == identity.id) return;
+    setState(() {
+      _faFoldersLoading = true;
+      _faFoldersIdentityId = identity.id;
+    });
+    final List<FurAffinityFolder> folders = await UploadClient.forIdentity(
+      identity,
+    ).fetchFurAffinityFolders();
+    if (!mounted) return;
+    setState(() {
+      _faFolders = folders;
+      _faFoldersLoading = false;
+    });
+  }
 
   Future<void> _pickFile() async {
     final FilePickerResult? result = await FilePicker.platform.pickFiles(
@@ -102,6 +144,14 @@ class _UploadPageState extends State<UploadPage> {
     setState(() {
       _file = file;
       _formErrors = [];
+      // FurAffinity needs a title: prefill it from the file name
+      // (without the extension) when the field is still empty.
+      if (_titleController.text.isEmpty) {
+        final String name = file.name.split('.').first;
+        _titleController.text = name.length > furAffinityUploadMaxTitleLength
+            ? name.substring(0, furAffinityUploadMaxTitleLength)
+            : name;
+      }
     });
   }
 
@@ -127,6 +177,7 @@ class _UploadPageState extends State<UploadPage> {
     final bool hasDanbooru = targets.any(
       (target) => isDanbooruUploadHost(target.host),
     );
+    final bool hasFurAffinity = _hasFurAffinityTarget(targets);
     if (file == null) {
       errors.add('Pick a file first.');
     } else {
@@ -143,9 +194,28 @@ class _UploadPageState extends State<UploadPage> {
       final String? danbooruFileError = hasDanbooru
           ? validateDanbooruUploadFile(fileName: file.name, fileSize: file.size)
           : null;
-      if (philomenaFileError != null && danbooruFileError != null) {
-        errors.add(philomenaFileError);
-        errors.add(danbooruFileError);
+      final String? furAffinityFileError = hasFurAffinity
+          ? validateFurAffinityUploadFile(
+              fileName: file.name,
+              fileSize: file.size,
+            )
+          : null;
+      // The file is blocked at the form only when every selected
+      // family rejects it; each target re-validates it before its
+      // own upload, so a file one site rejects (say, an MP4 for
+      // Derpibooru) still reaches the sites that accept it.
+      final List<String> fileErrors = [
+        if (philomenaFileError != null) philomenaFileError,
+        if (danbooruFileError != null) danbooruFileError,
+        if (furAffinityFileError != null) furAffinityFileError,
+      ];
+      final int selectedFamilies = [
+        hasPhilomena,
+        hasDanbooru,
+        hasFurAffinity,
+      ].where((selected) => selected).length;
+      if (selectedFamilies > 0 && fileErrors.length == selectedFamilies) {
+        errors.addAll(fileErrors);
       }
     }
     if (targets.isEmpty) {
@@ -160,10 +230,21 @@ class _UploadPageState extends State<UploadPage> {
     if (hasPhilomena) {
       final String? tagsError = validatePhilomenaUploadTags(tags);
       if (tagsError != null) errors.add(tagsError);
-    } else if (hasDanbooru) {
+    }
+    if (hasDanbooru) {
       final List<String> danbooruTags = _danbooruTags();
       final String? tagsError = validateDanbooruUploadTags(danbooruTags);
       if (tagsError != null) errors.add(tagsError);
+    }
+    if (hasFurAffinity) {
+      final String? titleError = validateFurAffinityUploadTitle(
+        _titleController.text,
+      );
+      if (titleError != null) errors.add(titleError);
+      final String? keywordsError = validateFurAffinityUploadKeywords(
+        _faKeywords(),
+      );
+      if (keywordsError != null) errors.add(keywordsError);
     }
     if (errors.isNotEmpty) {
       setState(() => _formErrors = errors);
@@ -188,8 +269,11 @@ class _UploadPageState extends State<UploadPage> {
     // keeps both happy. (e621 allows new uploaders only one post
     // per minute until their first post is approved — that one is
     // not waited out here; the site's 422 answer says so when it
-    // happens.)
+    // happens.) FurAffinity additionally flood-protects uploads,
+    // so FA targets are at least 70 seconds apart (PostyBirb's
+    // minimum post wait interval for the site).
     DateTime? lastUploadStarted;
+    DateTime? lastFurAffinityUploadStarted;
     for (final Identity target in targets) {
       if (_cancellingAll || !mounted) break;
       final _TargetUpload state = _targets[target.id]!;
@@ -204,7 +288,21 @@ class _UploadPageState extends State<UploadPage> {
         if (_cancellingAll || !mounted) break;
         if (state.status == _TargetStatus.cancelled) continue;
       }
+      if (isFurAffinityHost(target.host) &&
+          lastFurAffinityUploadStarted != null) {
+        final Duration sinceFa = DateTime.now().difference(
+          lastFurAffinityUploadStarted,
+        );
+        if (sinceFa < const Duration(seconds: 70)) {
+          await Future.delayed(const Duration(seconds: 70) - sinceFa);
+        }
+        if (_cancellingAll || !mounted) break;
+        if (state.status == _TargetStatus.cancelled) continue;
+      }
       lastUploadStarted = DateTime.now();
+      if (isFurAffinityHost(target.host)) {
+        lastFurAffinityUploadStarted = lastUploadStarted;
+      }
       final CancelToken token = CancelToken();
       setState(() {
         state.status = _TargetStatus.uploading;
@@ -232,7 +330,7 @@ class _UploadPageState extends State<UploadPage> {
             state.progress = 1;
             state.resultUrl = result.url;
           });
-        } else {
+        } else if (isDanbooruUploadHost(target.host)) {
           // Danbooru-family target: re-validate the file for this
           // site (a file valid for another selected target may not
           // be valid here) instead of failing the whole batch.
@@ -266,6 +364,50 @@ class _UploadPageState extends State<UploadPage> {
             state.progress = 1;
             state.resultUrl = result.url;
           });
+        } else if (isFurAffinityHost(target.host)) {
+          // FurAffinity target: re-validate the file for this site
+          // (10 MB, images only) instead of failing the batch.
+          final String? fileError = validateFurAffinityUploadFile(
+            fileName: file!.name,
+            fileSize: file.size,
+          );
+          if (fileError != null) {
+            setState(() {
+              state.status = _TargetStatus.failed;
+              state.error = fileError;
+            });
+            continue;
+          }
+          final FurAffinityUploadResult result =
+              await UploadClient.forIdentity(target).uploadFurAffinity(
+                file: await _multipartFile(),
+                title: _titleController.text,
+                keywords: _faKeywords(),
+                rating: furAffinityRatingValue(_rating),
+                description: description,
+                category: _faCategory,
+                theme: _faTheme,
+                species: _faSpecies,
+                gender: _faGender,
+                folderIds: _faFolderIds.toList(),
+                scrap: _faScrap,
+                lockComments: _faLockComments,
+                onSendProgress: (int sent, int total) {
+                  if (!mounted || total <= 0) return;
+                  setState(() => state.progress = sent / total);
+                },
+                cancelToken: token,
+              );
+          if (!mounted) return;
+          setState(() {
+            state.status = _TargetStatus.done;
+            state.progress = 1;
+            state.resultUrl = result.url;
+          });
+        } else {
+          throw UnsupportedError(
+            'Uploads are not supported on ${target.host}.',
+          );
         }
       } on DioException catch (e) {
         if (!mounted) return;
@@ -288,6 +430,12 @@ class _UploadPageState extends State<UploadPage> {
           state.error = e.message;
           state.duplicateUrl = e.duplicateUrl;
         });
+      } on FurAffinityUploadException catch (e) {
+        if (!mounted) return;
+        setState(() {
+          state.status = _TargetStatus.failed;
+          state.error = e.message;
+        });
       } on Object catch (e) {
         // Anything else (including the client's UnsupportedError for a
         // host that stopped being an upload target) fails this target
@@ -306,6 +454,13 @@ class _UploadPageState extends State<UploadPage> {
   /// rating words stripped (the rating travels separately).
   List<String> _danbooruTags() => danbooruUploadTagsWithoutRating(
     parseDanbooruUploadTags(_tagsController.text),
+  );
+
+  /// The form's tags as FurAffinity keywords: underscores kept,
+  /// Philomena rating words stripped (the rating travels
+  /// separately as the finalize `rating` value).
+  List<String> _faKeywords() => danbooruUploadTagsWithoutRating(
+    parseFurAffinityUploadKeywords(_tagsController.text),
   );
 
   void _cancelTarget(Identity target) {
@@ -340,7 +495,7 @@ class _UploadPageState extends State<UploadPage> {
           subtitle: const Text(
             'JPG, PNG, GIF, APNG, SVG, WebP, WebM or MP4. Size limits '
             'depend on the site (100 MB, 20 MB for GIF/APNG on '
-            'e621/blep.art).',
+            'e621/blep.art, 10 MB and images only on FurAffinity).',
           ),
           trailing: FilledButton.tonalIcon(
             onPressed: _uploading ? null : _pickFile,
@@ -402,13 +557,20 @@ class _UploadPageState extends State<UploadPage> {
           value: selected,
           onChanged: _uploading
               ? null
-              : (bool? value) => setState(() {
-                  if (value ?? false) {
-                    _selectedTargets.add(identity.id);
-                  } else {
-                    _selectedTargets.remove(identity.id);
+              : (bool? value) {
+                  setState(() {
+                    if (value ?? false) {
+                      _selectedTargets.add(identity.id);
+                    } else {
+                      _selectedTargets.remove(identity.id);
+                    }
+                  });
+                  // Load the account's FA folders the first time it
+                  // is selected, so the folder picker is ready.
+                  if ((value ?? false) && isFurAffinityHost(identity.host)) {
+                    unawaited(_loadFurAffinityFolders(identity));
                   }
-                }),
+                },
           title: Text(
             identity.username ?? identity.host,
             overflow: TextOverflow.ellipsis,
@@ -524,6 +686,9 @@ class _UploadPageState extends State<UploadPage> {
             final List<Identity> eligible = identities == null
                 ? []
                 : _eligibleTargets(identities);
+            final List<Identity> selected = eligible
+                .where((identity) => _selectedTargets.contains(identity.id))
+                .toList();
             return ListView(
               padding: LimitedWidthLayout.of(
                 context,
@@ -552,15 +717,169 @@ class _UploadPageState extends State<UploadPage> {
                       : (Set<String> value) =>
                             setState(() => _rating = value.single),
                 ),
+                // FurAffinity details, shown only when an FA target
+                // is selected: FA has a title (required, max 60
+                // chars) and a submit-form metadata set the other
+                // sites do not. The description is sent as plain
+                // text in the `message` field — FA's field takes
+                // BBCode, and plain text is valid BBCode.
+                if (_hasFurAffinityTarget(selected)) ...[
+                  const SizedBox(height: 16),
+                  const Text(
+                    'FurAffinity details',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _titleController,
+                    decoration: const InputDecoration(
+                      labelText: 'Title',
+                      hintText: 'Submission title',
+                      border: OutlineInputBorder(),
+                    ),
+                    maxLength: furAffinityUploadMaxTitleLength,
+                    enabled: !_uploading,
+                  ),
+                  const SizedBox(height: 8),
+                  DropdownMenu<String>(
+                    initialSelection: _faCategory,
+                    onSelected: (String? value) {
+                      if (value == null || _uploading) return;
+                      setState(() => _faCategory = value);
+                    },
+                    label: const Text('Category'),
+                    expandedInsets: EdgeInsets.zero,
+                    menuHeight: 300,
+                    dropdownMenuEntries: [
+                      for (final FurAffinityUploadOption option
+                          in furAffinityUploadCategories)
+                        DropdownMenuEntry<String>(
+                          value: option.value,
+                          label: option.label,
+                          enabled: option.value.isNotEmpty,
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  DropdownMenu<String>(
+                    initialSelection: _faTheme,
+                    onSelected: (String? value) {
+                      if (value == null || _uploading) return;
+                      setState(() => _faTheme = value);
+                    },
+                    label: const Text('Theme'),
+                    expandedInsets: EdgeInsets.zero,
+                    menuHeight: 300,
+                    dropdownMenuEntries: [
+                      for (final FurAffinityUploadOption option
+                          in furAffinityUploadThemes)
+                        DropdownMenuEntry<String>(
+                          value: option.value,
+                          label: option.label,
+                          enabled: option.value.isNotEmpty,
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  DropdownMenu<String>(
+                    initialSelection: _faSpecies,
+                    enableFilter: true,
+                    onSelected: (String? value) {
+                      if (value == null || _uploading) return;
+                      setState(() => _faSpecies = value);
+                    },
+                    label: const Text('Species'),
+                    expandedInsets: EdgeInsets.zero,
+                    menuHeight: 300,
+                    dropdownMenuEntries: [
+                      for (final FurAffinityUploadOption option
+                          in furAffinityUploadSpecies)
+                        DropdownMenuEntry<String>(
+                          value: option.value,
+                          label: option.label,
+                          enabled: option.value.isNotEmpty,
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  DropdownMenu<String>(
+                    initialSelection: _faGender,
+                    onSelected: (String? value) {
+                      if (value == null || _uploading) return;
+                      setState(() => _faGender = value);
+                    },
+                    label: const Text('Gender'),
+                    expandedInsets: EdgeInsets.zero,
+                    menuHeight: 300,
+                    dropdownMenuEntries: [
+                      for (final FurAffinityUploadOption option
+                          in furAffinityUploadGenders)
+                        DropdownMenuEntry<String>(
+                          value: option.value,
+                          label: option.label,
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    title: const Text('Upload to scraps'),
+                    value: _faScrap,
+                    onChanged: _uploading
+                        ? null
+                        : (bool value) => setState(() => _faScrap = value),
+                  ),
+                  SwitchListTile(
+                    title: const Text('Lock comments'),
+                    value: _faLockComments,
+                    onChanged: _uploading
+                        ? null
+                        : (bool value) =>
+                              setState(() => _faLockComments = value),
+                  ),
+                  if (_faFoldersLoading)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 8),
+                      child: LinearProgressIndicator(),
+                    )
+                  else if (_faFolders.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: MultiSelectFormField<FurAffinityFolder>(
+                        options: _faFolders,
+                        valueMapper: (FurAffinityFolder folder) => folder.value,
+                        titleMapper: (FurAffinityFolder folder) => folder.label,
+                        value: _faFolders
+                            .where(
+                              (FurAffinityFolder folder) =>
+                                  _faFolderIds.contains(folder.value),
+                            )
+                            .toSet(),
+                        onChanged: (Set<FurAffinityFolder> selectedFolders) =>
+                            setState(
+                              () => _faFolderIds
+                                ..clear()
+                                ..addAll(
+                                  selectedFolders.map(
+                                    (FurAffinityFolder folder) => folder.value,
+                                  ),
+                                ),
+                            ),
+                        decoration: const InputDecoration(
+                          labelText: 'Folders',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                ],
                 const SizedBox(height: 16),
                 TagInput(controller: _tagsController, labelText: 'Tags'),
                 const Padding(
                   padding: EdgeInsets.only(top: 4),
                   child: Text(
-                    'At least 3 tags for Derpibooru (1 for e621 and '
-                    'blep.art). Separate tags with spaces; use _ '
-                    'inside a tag name (pinkie_pie). The rating picker '
-                    'sets the rating on each site.',
+                    'At least 3 tags for Derpibooru and FurAffinity (1 '
+                    'for e621 and blep.art). Separate tags with spaces; '
+                    'use _ inside a tag name (pinkie_pie). The rating '
+                    'picker sets the rating on each site.',
                   ),
                 ),
                 const SizedBox(height: 16),
@@ -630,7 +949,8 @@ class _UploadPageState extends State<UploadPage> {
                           const Text(
                             'No account can upload yet. Add a Derpibooru, '
                             'Tantabus, Furbooru, Ponybooru, e621, e926 or '
-                            'blep.art account with an API key first.',
+                            'blep.art account with an API key first, or a '
+                            'FurAffinity account with a website session.',
                           ),
                           const SizedBox(height: 12),
                           FilledButton(

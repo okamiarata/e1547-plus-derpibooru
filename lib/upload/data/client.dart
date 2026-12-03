@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/upload/data/furaffinity.dart';
 
 /// Manual upload to Philomena sites (Derpibooru, Furbooru, Ponybooru,
 /// Tantabus).
@@ -383,6 +384,245 @@ class UploadClient {
       );
     }
   }
+
+  /// Uploads one file to this client's FurAffinity host.
+  ///
+  /// The 3-step scraped web form (see the header of
+  /// `lib/upload/data/furaffinity.dart`): `GET /submit/` for the
+  /// form `key`, `POST /submit/upload` with the file, then
+  /// `POST /submit/finalize` with the metadata. [keywords] are
+  /// space-joined; [rating] is the finalize value (`0` general,
+  /// `2` mature, `1` adult — see [furAffinityRatingValue]);
+  /// [category]/[theme]/[species]/[gender] are the form values
+  /// from the option lists; [folderIds] are the account's folder
+  /// ids (empty means the root gallery). The upload reports
+  /// progress through [onSendProgress] and can be cancelled
+  /// through [cancelToken].
+  ///
+  /// Auth is the `a` + `b` website session cookies the account
+  /// already stores (same as the read adapter). The requests run
+  /// through the shared Dio instance, so they get the captured
+  /// browser user agent, the dart:io adapter (which sends the
+  /// stored `Cookie` header verbatim) and the 1-request-per-second
+  /// pacing.
+  ///
+  /// There is deliberately NO hidden-WebView fallback for this
+  /// upload, unlike the fav toggle: the file itself would have to
+  /// cross into the WebView as a base64 script string (up to
+  /// ~13 MB for a 10 MB file), and a file input cannot be filled
+  /// from JavaScript at all. When a step is challenged, the error
+  /// says to re-run the website sign-in instead.
+  Future<FurAffinityUploadResult> uploadFurAffinity({
+    required MultipartFile file,
+    required String title,
+    required List<String> keywords,
+    required String rating,
+    String description = '',
+    String category = '1',
+    String theme = '1',
+    String species = '1',
+    String gender = '0',
+    List<String> folderIds = const [],
+    bool scrap = false,
+    bool lockComments = false,
+    void Function(int sent, int total)? onSendProgress,
+    CancelToken? cancelToken,
+  }) async {
+    if (!isFurAffinityHost(identity.host)) {
+      throw UnsupportedError(
+        'FurAffinity uploads are only supported on furaffinity.net.',
+      );
+    }
+    if (!hasFurAffinitySession(identity.headers)) {
+      throw const FurAffinityUploadException(
+        'Uploading to FurAffinity needs a website session. Connect '
+        'the website session: open this account, tap Edit, then '
+        '"Website session", and sign in on the website (tick '
+        '"Remember me").',
+      );
+    }
+    // Reads a step's answer and throws the specific failure it
+    // carries (challenge, flood protection, or the site's error
+    // page); returns normally when the page is usable.
+    void checkPage(String html, Response<dynamic> response) {
+      if (isCloudflareChallenge(response) || isFurAffinityChallengeHtml(html)) {
+        throw const FurAffinityUploadException(furAffinityChallengeHelp);
+      }
+      final int? wait = furAffinityUploadFloodSeconds(html);
+      if (wait != null) {
+        throw FurAffinityUploadException(
+          'FurAffinity flood protection: please wait $wait seconds '
+          'before uploading another submission.',
+        );
+      }
+      final String? error = furAffinityUploadPageError(html);
+      if (error != null) throw FurAffinityUploadException(error);
+    }
+
+    // PostyBirb sends the site's own submit-page URL as the
+    // referer on the form posts; the upload form lives on www.
+    const String referer = 'https://www.furaffinity.net/submit/';
+    try {
+      // Step 1: the upload form's key.
+      final Response<dynamic> formResponse = await dio.get(
+        '/submit/',
+        options: Options(
+          responseType: ResponseType.plain,
+          headers: {'Referer': referer},
+        ),
+        cancelToken: cancelToken,
+      );
+      if (formResponse.realUri.path.startsWith('/login')) {
+        throw const FurAffinityUploadException(
+          'Your FurAffinity session has expired. Connect the website '
+          'session again: open this account, tap Edit, then "Website '
+          'session", and sign in on the website (tick "Remember me").',
+        );
+      }
+      final String formHtml = formResponse.data as String? ?? '';
+      checkPage(formHtml, formResponse);
+      final String? key = furAffinityUploadKeyFromHtml(formHtml);
+      if (key == null) {
+        throw const FurAffinityUploadException(
+          'FurAffinity did not return an upload form key. The site '
+          'may have changed its submit page — try again, and if it '
+          'keeps failing, re-run the website sign-in.',
+        );
+      }
+
+      // Step 2: the file itself. A large file on a slow connection
+      // needs longer than the default 30 second send timeout to
+      // leave the device.
+      final Response<dynamic> uploadResponse = await dio.post(
+        '/submit/upload',
+        data: FormData.fromMap({
+          'key': key,
+          'submission_type': 'submission',
+          'submission': file,
+        }),
+        options: Options(
+          responseType: ResponseType.plain,
+          headers: {'Referer': referer},
+          sendTimeout: const Duration(minutes: 10),
+          receiveTimeout: const Duration(minutes: 2),
+        ),
+        onSendProgress: onSendProgress,
+        cancelToken: cancelToken,
+      );
+      final String uploadHtml = uploadResponse.data as String? ?? '';
+      checkPage(uploadHtml, uploadResponse);
+      final String? finalizeKey = furAffinityUploadKeyFromHtml(
+        uploadHtml,
+        finalize: true,
+      );
+      if (finalizeKey == null) {
+        throw const FurAffinityUploadException(
+          'FurAffinity did not return a finalize key after the file '
+          'upload. The site may have changed its submit page.',
+        );
+      }
+
+      // Step 3: the metadata, as a urlencoded body (built by hand
+      // so the folder ids go out as the `folder_ids[]` array the
+      // PHP form expects, which Dio's map encoder does not do).
+      final Map<String, String> fields = {
+        'key': finalizeKey,
+        'title': title.trim(),
+        'message': description,
+        'keywords': keywords.join(' '),
+        'rating': rating,
+        'atype': theme,
+        'species': species,
+        'gender': gender,
+        'cat': category,
+      };
+      if (scrap) fields['scrap'] = '1';
+      if (lockComments) fields['lock_comments'] = 'on';
+      final String body = [
+        for (final MapEntry<String, String> entry in fields.entries)
+          '${Uri.encodeQueryComponent(entry.key)}=${Uri.encodeQueryComponent(entry.value)}',
+        for (final String folderId in folderIds)
+          'folder_ids%5B%5D=${Uri.encodeQueryComponent(folderId)}',
+      ].join('&');
+      final Response<dynamic> finalizeResponse = await dio.post(
+        '/submit/finalize',
+        data: body,
+        options: Options(
+          responseType: ResponseType.plain,
+          headers: {'Referer': referer},
+          contentType: Headers.formUrlEncodedContentType,
+        ),
+        cancelToken: cancelToken,
+      );
+      final String finalizeHtml = finalizeResponse.data as String? ?? '';
+      checkPage(finalizeHtml, finalizeResponse);
+      final Uri finalUri = finalizeResponse.realUri;
+      if (!finalUri.toString().contains('?upload-successful')) {
+        throw const FurAffinityUploadException(
+          'FurAffinity did not confirm the upload. The submission '
+          'may still have posted — check the account\'s gallery.',
+        );
+      }
+      final List<String> segments = finalUri.pathSegments;
+      final int? id = segments.length >= 2 && segments[0] == 'view'
+          ? int.tryParse(segments[1])
+          : null;
+      if (id == null) {
+        throw const FurAffinityUploadException(
+          'FurAffinity confirmed the upload but the new '
+          'submission\'s link could not be read.',
+        );
+      }
+      return FurAffinityUploadResult(
+        submissionId: id,
+        url: Uri.parse('${normalizeHostUrl(identity.host)}/view/$id/'),
+      );
+    } on DioException catch (e) {
+      if (CancelToken.isCancel(e)) rethrow;
+      if (e.response != null) {
+        // A challenge or flood answer arrives as a non-2xx
+        // response: surface its specific message first.
+        checkPage(e.response?.data as String? ?? '', e.response!);
+      }
+      throw FurAffinityUploadException(
+        'FurAffinity upload failed'
+        '${e.response?.statusCode != null ? ' with HTTP ${e.response!.statusCode}' : ''}.',
+      );
+    }
+  }
+
+  /// The account's folders for the upload form, from
+  /// `GET /controls/submissions` (PostyBirb's login flow parses
+  /// the same `select[name=assign_folder_id]`).
+  ///
+  /// Best-effort: any failure (no session, challenge, network)
+  /// just returns an empty list, and the upload goes to the root
+  /// gallery — folders are optional, so a failed fetch must never
+  /// block the form.
+  Future<List<FurAffinityFolder>> fetchFurAffinityFolders({
+    CancelToken? cancelToken,
+  }) async {
+    if (!isFurAffinityHost(identity.host)) {
+      throw UnsupportedError(
+        'FurAffinity folders are only available on furaffinity.net.',
+      );
+    }
+    try {
+      final Response<dynamic> response = await dio.get(
+        '/controls/submissions',
+        options: Options(responseType: ResponseType.plain),
+        cancelToken: cancelToken,
+      );
+      final String html = response.data as String? ?? '';
+      if (isCloudflareChallenge(response) || isFurAffinityChallengeHtml(html)) {
+        return const [];
+      }
+      return furAffinityFoldersFromHtml(html);
+    } on DioException catch (e) {
+      if (CancelToken.isCancel(e)) rethrow;
+      return const [];
+    }
+  }
 }
 
 /// Manual upload to Danbooru-family sites (e621, e926, blep.art).
@@ -615,4 +855,58 @@ String? _danbooruReason(Map<dynamic, dynamic> body) {
     if (messages.isNotEmpty) return messages.join('; ');
   }
   return null;
+}
+
+/// Manual upload to FurAffinity (furaffinity.net).
+///
+/// The upload is a 3-step scraped web form, verified against
+/// PostyBirb's FurAffinity implementation
+/// (`fur-affinity.website.ts`, `onPostFileSubmission`): `GET
+/// /submit/` for the form `key`, `POST /submit/upload`
+/// (multipart: `key`, `submission_type`, `submission` file), then
+/// `POST /submit/finalize` (urlencoded: `key`, `title`, `message`,
+/// `keywords`, `rating`, `atype`, `species`, `gender`, `cat`,
+/// `folder_ids`, `scrap`, `lock_comments`). Success is a redirect
+/// whose URL contains `?upload-successful`. Auth is the `a` + `b`
+/// website session cookies the account already stores, plus the
+/// scraped form keys.
+///
+/// Limits (PostyBirb's model + metadata): one file, 10 MB max,
+/// title up to 60 characters, keywords space-joined up to 500
+/// characters total. The site flood-protects uploads ("Please wait
+/// N seconds..."; PostyBirb enforces a 70 second minimum interval
+/// between posts), and accounts with fewer than 11 gallery
+/// submissions get a CAPTCHA answer instead of an upload form.
+/// The description is sent as the `message` as plain text: FA's
+/// field takes BBCode, and plain text is valid BBCode (the app
+/// has no Markdown-to-BBCode converter).
+///
+/// Policy: same as the other uploads — only ever when the user
+/// taps Upload on the upload page, one file at a time,
+/// immediately. There is no scheduling, no queue and no
+/// auto-posting anywhere in this feature.
+
+/// The created submission of a successful FurAffinity upload.
+class FurAffinityUploadResult {
+  const FurAffinityUploadResult({
+    required this.submissionId,
+    required this.url,
+  });
+
+  /// The new submission's id on FurAffinity.
+  final int submissionId;
+
+  /// Direct link to the new submission
+  /// (e.g. `https://furaffinity.net/view/…/`).
+  final Uri url;
+}
+
+/// An upload failure, with a message safe to show to the user.
+class FurAffinityUploadException implements Exception {
+  const FurAffinityUploadException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
 }

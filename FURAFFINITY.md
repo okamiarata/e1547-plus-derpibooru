@@ -149,6 +149,58 @@ probe, since FurAffinity pages have no csrf-token meta tag), and
 the state is confirmed with a fresh submission fetch. Dio is never
 the only path for writes.
 
+## Upload
+
+Manual upload from the app (round 21, third publish target
+after Derpibooru and e621/blep): the same `UploadPage`, with an
+FA-only form section (title, category, theme, species, gender,
+scrap, lock comments, folders). The flow is PostyBirb's
+three-step scraped form, re-verified against its
+`fur-affinity.website.ts` (every field below matches its code):
+
+1. `GET /submit/` → key from `#upload_form input[name="key"]`
+   (fallback `#myform`).
+2. `POST /submit/upload` multipart: `key`, `submission_type`
+   `submission`, `submission` (the file). No `thumbnail` is
+   sent — PostyBirb only sends one when the file has a
+   generated thumbnail, and plain image uploads do not.
+3. Scrape the second key from `#myform input[name="key"]`,
+   then `POST /submit/finalize` urlencoded (built by hand so
+   folder ids go out as repeated `folder_ids[]`, which Dio's
+   map encoder does not do): `key`, `title`, `message`,
+   `keywords`, `rating`, `atype` (= theme, default `1` — NOT
+   the content type), `species`, `gender`, `cat` (always sent:
+   FA uploads here are images only), `folder_ids[]`, `scrap`
+   (`1`), `lock_comments` (`on`). Success is a redirect URL
+   containing `?upload-successful`; the id comes from
+   `/view/<id>/`. All three requests send
+   `Referer: https://www.furaffinity.net/submit/`.
+
+Auth is the `a` + `b` session cookies (a redirect to `/login`
+at any step means the session expired). Caps: images only
+(JPG/PNG/GIF), 10 MB max; title max 60 chars; keywords
+space-joined, at least 3, max 500 chars total; rating
+`0` general / `2` mature / `1` adult. Folders come from
+`GET /controls/submissions` (`select[name=assign_folder_id]`,
+optgroups kept); a failed fetch just means the root gallery.
+Flood protection: FA uploads are at least 70 seconds apart
+(PostyBirb's minimum interval), and the site's "Please wait N
+seconds" answer is parsed and surfaced. A CAPTCHA answer means
+the account has fewer than 11 gallery submissions.
+
+**Dio only — no hidden-WebView fallback, deliberately.** This
+deviates from the fav toggle's "Dio is never the only path for
+writes" rule above: a file cannot cross the JS bridge (it would
+have to travel as a ~13 MB base64 script string for a 10 MB
+file), and a file input cannot be filled from JavaScript at
+all. When a step is challenged, the error tells the user to
+re-run the website sign-in (`furAffinityChallengeHelp`). The
+three steps are covered by a scripted Dio-interceptor test
+(`test/upload/data/client_test.dart`, faked redirect with
+`?upload-successful`); no FA path is reachable from this VM
+(Cloudflare 403s `/submit/`), so a real upload is only
+provable on a real device.
+
 ## Cloudflare
 
 - Detection: the `cf-mitigated: challenge` response header
@@ -311,3 +363,18 @@ phone (and, for desktop, his computer):
    tap it, sign in with "Remember me", tap ✓ → the page closes
    itself and FA loads. If the page stays after ✓, or FA still
    does not load, that is the bug to report back.
+10. Upload (round 21): creator mode → Submit → pick a real image
+    with an FA account selected → the "FurAffinity details"
+    section appears (title prefilled from the file name; category,
+    theme, species, gender; scrap and lock-comments switches;
+    folders if the account has any) → upload with a title,
+    keywords and a rating → success card → View opens the new
+    submission on the site, with the right title, keywords,
+    rating, category and description. Then the caps: keywords
+    over 500 chars total → form error; a file over 10 MB, or a
+    WebP/SVG → file error; fewer than 3 keywords → form error.
+    Mixed targets in one tap (Derpibooru + e621 + FA) → all three
+    post in sequence, FA last if it is not first (70 s spacing
+    after the previous FA upload). Cancel mid-upload and Retry
+    on a failed target. If a flood or CAPTCHA error shows up,
+    report its exact wording.
