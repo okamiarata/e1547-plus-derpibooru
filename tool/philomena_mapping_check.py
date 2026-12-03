@@ -786,6 +786,27 @@ def http_status(method: str, path: str, base: str = BASE) -> int:
     return int(out.stdout.decode("utf-8"))
 
 
+def post_upload_status(base: str = BASE) -> int:
+    """HTTP status of an upload POST with a bogus API key, via curl.
+
+    No file is sent and nothing is uploaded: the request must fail
+    at authentication (401) or at the bot wall (403). Any 404 would
+    mean the upload route does not exist on that host.
+    """
+    import subprocess
+
+    out = subprocess.run(
+        ["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}",
+         "-X", "POST", "--max-time", "30",
+         "-A", HEADERS["User-Agent"],
+         "-F", "key=bogus-api-key-for-check",
+         "-F", "image[tag_input]=safe, test",
+         base + "/api/v1/json/images"],
+        capture_output=True, timeout=40, check=True,
+    )
+    return int(out.stdout.decode("utf-8"))
+
+
 def check_post(post: dict, label: str, expect_rating: str | None = None,
                expect_video: bool | None = None) -> None:
     for field in ("file", "sample", "preview"):
@@ -2067,6 +2088,74 @@ def main() -> int:
           and "robots.txt" in (root / "FURAFFINITY.md").read_text()
           and "Cloudflare" in (root / "FURAFFINITY.md").read_text())
 
+    # --- round 15: manual upload to Philomena sites ---
+    # The upload endpoint is POST /api/v1/json/images (multipart),
+    # verified against PostyBirb's Philomena implementation and
+    # Philomena's router (resources "/images", only: [:show, :create]
+    # under /api/v1/json). Policy: manual uploads only, one file at a
+    # time — no scheduling, no queue, no auto-posting anywhere.
+    upload_client_src = (root / "lib/upload/data/client.dart").read_text()
+    upload_page_src = (root / "lib/upload/widget/page.dart").read_text()
+    nav_src = (root / "lib/app/data/navigation.dart").read_text()
+    check("source: upload posts to the Philomena JSON endpoint with "
+          "the PostyBirb fields",
+          "'/api/v1/json/images'" in upload_client_src
+          and "'key': key" in upload_client_src
+          and "'image[tag_input]': tags.join(', ')" in upload_client_src
+          and "'image[image]': file" in upload_client_src
+          and "'image[description]': description" in upload_client_src
+          and "'image[sources][$index][source]': source"
+          in upload_client_src
+          and "'image[anonymous]'" in upload_client_src
+          and "isPhilomenaHost(identity.host)" in upload_client_src
+          and "philomenaApiKey(identity.headers)" in upload_client_src)
+    check("source: upload validates file type/size and tags, and "
+          "appends a rating tag when missing",
+          "philomenaUploadAllowedExtensions" in upload_client_src
+          and "philomenaUploadMaxFileSizeBytes" in upload_client_src
+          and "100 * 1024 * 1024" in upload_client_src
+          and "philomenaUploadMinTags" in upload_client_src
+          and "philomenaRatingTags" in upload_client_src
+          and "philomenaUploadTagsWithRating" in upload_client_src
+          and "validatePhilomenaUploadFile" in upload_client_src
+          and "validatePhilomenaUploadTags" in upload_client_src)
+    check("source: upload errors are parsed like PostyBirb's "
+          "getApiError (401/403/429, errors map)",
+          "philomenaUploadErrorMessage" in upload_client_src
+          and "statusCode == 401" in upload_client_src
+          and "statusCode == 403" in upload_client_src
+          and "statusCode == 429" in upload_client_src
+          and "body['errors']" in upload_client_src)
+    check("source: large uploads get a long send timeout, and the "
+          "client has no scheduling or queue code",
+          "sendTimeout: const Duration(minutes: 10)" in upload_client_src
+          and "scheduleUpload" not in upload_client_src
+          and "UploadQueue" not in upload_client_src
+          and "enqueue" not in upload_client_src)
+    check("source: upload page is manual-only, picks a file, offers "
+          "a rating, targets and per-site progress",
+          "UploadPage" in upload_page_src
+          and "FilePicker.platform.pickFiles" in upload_page_src
+          and "philomenaUploadRatings" in upload_page_src
+          and "TagInput(" in upload_page_src
+          and "UploadClient.forIdentity" in upload_page_src
+          and "onSendProgress" in upload_page_src
+          and "CancelToken" in upload_page_src
+          and "PhilomenaUploadResult" in upload_page_src
+          and "manual" in upload_page_src.lower())
+    check("source: upload is a drawer destination and a Client field",
+          "'/upload'" in nav_src
+          and "UploadPage" in nav_src
+          and "UploadClient uploads" in client_src
+          and "UploadClient(" in client_src)
+    check("source: upload tests cover the fields, validation and "
+          "errors",
+          (root / "test/upload/data/client_test.dart").exists()
+          and "image[tag_input]" in
+          (root / "test/upload/data/client_test.dart").read_text()
+          and "PhilomenaUploadException" in
+          (root / "test/upload/data/client_test.dart").read_text())
+
     # --- live: Anubis denies the app's user agent on HTML pages,
     # while a generic browser-like agent gets the JS challenge.
     # (This is why the capture WebView keeps its native agent.) ---
@@ -2978,6 +3067,19 @@ def main() -> int:
     except urllib.error.HTTPError as e:
         check("comments: per-image path is not an API endpoint",
               e.code == 404, f"HTTP {e.code}")
+
+    # --- live: round 15 — the upload route exists and enforces auth.
+    # No file is sent and nothing is uploaded: a POST with a bogus
+    # key must fail at authentication (401) or at the bot wall (403).
+    # A 404 here would mean the route does not exist on that host.
+    # (A real upload can only be proven on a real device, with a
+    # real API key — see the test list in PHILOMENA.md.)
+    for host_base, host_label in ((BASE, "Derpibooru"),
+                                  (TANTABUS_BASE, "Tantabus")):
+        status = post_upload_status(host_base)
+        check(f"upload: {host_label} upload route enforces auth "
+              f"(401/403, not 404)",
+              status in (401, 403), f"HTTP {status}")
 
     print(f"\n{CHECKS - len(FAILURES)}/{CHECKS} checks passed.")
     if FAILURES:

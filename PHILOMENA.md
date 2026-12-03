@@ -946,6 +946,67 @@ Philomena. They now read from the JSON API:
   or Markdown-style formatting (`**bold**`, `*italic*`,
   `> quote`, `||spoiler||`) by hand.
 
+### Round 15 — manual upload to Philomena sites (2026-12-03)
+
+The app can now publish an image to Derpibooru, Tantabus,
+Furbooru and Ponybooru, by hand, one file at a time. This is
+round 1 of the publish feature (Derpibooru family first, then
+e621/blep, then FurAffinity, then DeviantArt).
+
+- Endpoint: `POST {host}/api/v1/json/images` (multipart),
+  verified against PostyBirb's Philomena implementation and
+  Philomena's own router (`resources "/images", ImageController,
+  only: [:show, :create]` under `/api/v1/json`, with
+  `ApiRequireAuthorizationPlug` on `create`): the API key travels
+  as a multipart `key` field, the file as `image[image]`, tags
+  comma-joined as `image[tag_input]`, description as
+  `image[description]`, sources as `image[sources][i][source]`
+  (max 15) and `image[anonymous]`. Success renders `show.json`,
+  so the created image id comes back as
+  `{"image": {"id": ...}}`; validation failures are HTTP 400
+  with `{"errors": {"field": ["message"]}}`, and uploads are
+  rate-limited to one every 5 seconds (HTTP 429). Tantabus
+  runs an older Philomena, but the upload endpoint is the same
+  shared controller, so the same code covers it.
+- Auth: the API key the account already stores (no website
+  session needed — uploads go through the JSON API, not the
+  browser pipeline).
+- Form validation, before anything is sent: file type
+  (JPG/PNG/GIF/SVG/WebP/WebM) and size (100 MB cap, following
+  PostyBirb); at least 3 tags including a rating tag
+  (`safe`/`suggestive`/`questionable`/`explicit`, offered as a
+  picker and appended automatically when the tags lack one).
+  Tags reuse the app's tag input, so they arrive
+  space-separated with underscores for multi-word names
+  (`pinkie_pie` → `pinkie pie`). Philomena has no title field,
+  so the form has description only.
+- Page (`UploadPage`, drawer entry \"Upload\" in its own
+  group): pick a file (preview for raster images), rating,
+  tags with autocomplete, description, sources (one URL per
+  line, up to 15), anonymous switch, then choose which of
+  your Philomena accounts to post to — only accounts with an
+  API key are offered; with none, the page explains and links
+  to Manage accounts. Uploads run one target after another
+  (not in parallel — Philomena allows one upload every 5
+  seconds), each with its own progress bar (Dio
+  `onSendProgress`), cancel button and result card: success
+  links to the new image, failure shows the site's error
+  with a retry. A large file on a slow connection gets a
+  10-minute send timeout (the default 30 seconds would cut
+  it off mid-send).
+- Policy (Philomena API docs): automated tools must NOT use
+  this endpoint — a person must review and submit each
+  upload. The feature only ever uploads when the user taps
+  Upload on this page, one file at a time, immediately.
+  There is no scheduling, no queue and no auto-posting
+  anywhere in the code (pinned by a mapping-script check).
+- Untested live: no real image has been uploaded from this
+  machine (no API key here, and the endpoint challenges
+  automated requests). The mapping script proves the route
+  exists and enforces auth (a bogus-key POST answers 401/403,
+  not 404, on Derpibooru and Tantabus); a real upload still
+  needs a real-device check with a real account.
+
 ## Forums (2026-12-01)
 
 The drawer's Topics page on a Philomena host shows Derpibooru's
@@ -1138,6 +1199,11 @@ renderer already handles.
   the order is approximate across pages; and the comment
   editor's toolbar and preview are DText-only, so Philomena
   formatting has to be typed by hand (see "Round 13").
+- Manual upload to Philomena sites has not been proven with a
+  real image yet: the mapping script only proves the route
+  exists and enforces auth (bogus-key POST answers 401/403, not
+  404, on Derpibooru and Tantabus). A real upload needs a
+  real-device check with a real API key (see "Round 15").
 
 ## Files changed
 
@@ -1173,6 +1239,31 @@ renderer already handles.
 - `lib/comment/data/json.dart` — `PhilomenaComment.fromJson`
   (author/body/dates/`user_id`/`avatar`; anonymous → creator id 0,
   hidden body → empty body + `hidden`).
+- `lib/upload/data/client.dart` (new) — `UploadClient`
+  (`POST /api/v1/json/images`, multipart `key` +
+  `image[image]`/`image[tag_input]`/`image[description]`/
+  `image[sources][i][source]`/`image[anonymous]`, 10-minute send
+  timeout, `PhilomenaUploadResult`, `PhilomenaUploadException`,
+  `philomenaUploadErrorMessage`); validation helpers
+  (`philomenaUploadAllowedExtensions`,
+  `philomenaUploadMaxFileSizeBytes` = 100 MB,
+  `philomenaRatingTags`, `parsePhilomenaUploadTags`,
+  `philomenaUploadTagsWithRating`, `parsePhilomenaUploadSources`,
+  `validatePhilomenaUploadFile`, `validatePhilomenaUploadTags`).
+  Manual uploads only — no scheduling, no queue, no auto-posting.
+- `lib/upload/widget/page.dart` (new) — `UploadPage` (file picker
+  with preview, rating picker, tag input with autocomplete,
+  description, sources, anonymous switch, Philomena-account
+  targets with per-site progress/cancel/result cards).
+- `lib/upload/upload.dart`, `lib/upload/data/data.dart`,
+  `lib/upload/widget/widget.dart` (new) — barrels.
+- `lib/client/data/client.dart` — `late final UploadClient uploads`.
+- `lib/app/data/navigation.dart` — drawer destination `Upload`
+  (`/upload`, own `create` group).
+- `test/upload/data/client_test.dart` (new) — 9 tests (tag parsing,
+  rating append, file/tag validation, source parsing, error
+  messages, posted multipart fields, validation-error surfacing,
+  non-Philomena host / missing key refusal).
 - `lib/comment/data/comment.dart`, `lib/comment/data/comment.freezed.dart`,
   `lib/comment/data/comment.g.dart`, `lib/comment/data/ghost.dart` —
   nullable `avatarUrl` on `Comment` (generated files updated by hand
@@ -1427,7 +1518,11 @@ It checks the translation cases, a live `safe` search (5 images),
 `GET /api/v1/json/images/3939758`, the `id:a || id:b` lookup form, a
 `suggestive` search (rating `q`), the anonymous `explicit` search
 (0 results, default filter), a `webm` video (variants), and tag
-autocomplete. Result at the time of writing: **361/361 checks passed**
+autocomplete. Result at the time of writing: **368/370 checks passed**
+(the 2 failures are the pre-existing live proofs that the JSON API
+has no fave/vote routes — they currently answer HTTP 403 because
+Derpibooru's bot wall challenges this machine's POSTs, not because
+the routes appeared; the GET variant of the same check passes).
 (includes the API-key auth and `interactions` checks added with the
 login support, the website-session helpers and source checks added
 with the web-session support — including the live proof that the

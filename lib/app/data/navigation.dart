@@ -7,11 +7,13 @@ import 'package:e1547/shared/shared.dart';
 import 'package:e1547/task/task.dart';
 import 'package:e1547/topic/topic.dart';
 import 'package:e1547/traits/traits.dart';
+import 'package:e1547/upload/upload.dart';
 import 'package:flutter/material.dart';
 
 const String _drawerSearchGroup = 'search';
 const String _drawerFollowsGroup = 'follows';
 const String _drawerCollectionsGroup = 'collections';
+const String _drawerCreateGroup = 'create';
 const String _drawerSettingsGroup = 'settings';
 
 final List<RouterDrawerDestination> rootDestintations = [
@@ -85,6 +87,14 @@ final List<RouterDrawerDestination> rootDestintations = [
     builder: (context) => const TopicsPage(),
     unique: true,
     group: _drawerCollectionsGroup,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/upload',
+    name: 'Upload',
+    icon: const Icon(Icons.cloud_upload),
+    builder: (context) => const UploadPage(),
+    unique: true,
+    group: _drawerCreateGroup,
   ),
   NamedRouterDrawerDestination(
     path: '/history',

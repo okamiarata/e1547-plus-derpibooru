@@ -16,6 +16,7 @@ import 'package:e1547/tag/tag.dart';
 import 'package:e1547/ticket/ticket.dart';
 import 'package:e1547/topic/topic.dart';
 import 'package:e1547/traits/traits.dart';
+import 'package:e1547/upload/upload.dart';
 import 'package:e1547/user/user.dart';
 import 'package:e1547/wiki/wiki.dart';
 import 'package:flutter/foundation.dart';
@@ -68,6 +69,8 @@ class Client with Disposable {
 
   late final PoolClient pools = PoolClient(dio: dio, identity: identity);
   // TODO: add Sets
+
+  late final UploadClient uploads = UploadClient(dio: dio, identity: identity);
 
   late final TopicClient topics = TopicClient(dio: dio, identity: identity);
   late final ReplyClient replies = ReplyClient(dio: dio);
