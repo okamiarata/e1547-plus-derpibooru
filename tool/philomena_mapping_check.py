@@ -1557,6 +1557,13 @@ def main() -> int:
           "PhilomenaPoolPage(" in pools_widget_src
           and "tag: item.name.replaceAll(' ', '_')" in pools_widget_src
           and "title: item.name" in pools_widget_src)
+    # --- round 11: no donors section in the fork ---
+    check("source: About page has no donors section (the fork takes "
+          "no money; donors belong to the original project)",
+          "AboutDonations" not in about_src
+          and "Donor" not in about_src
+          and "useDonors" not in settings_query_src
+          and "getDonors" not in settings_client_src)
     check("source: tag categories use Philomena's own strings",
           "philomenaCategoryIds" in shared_src
           and "'origin': 1" in shared_src

@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:deep_pick/deep_pick.dart';
@@ -7,7 +6,6 @@ import 'package:e1547/logs/logs.dart';
 import 'package:e1547/query/query.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
 import 'package:native_dio_adapter/native_dio_adapter.dart';
 import 'package:pub_semver/pub_semver.dart';
 
@@ -144,26 +142,6 @@ class AppInfoClient {
   /// Returns the fork's latest release URL.
   String latestForkReleaseUrl() =>
       'https://github.com/${AppInfo.instance.forkGithub!}/releases/latest';
-
-  /// Returns donors bundled statically with the app.
-  ///
-  /// These can be used as a fallback in case the GitHub API is not available.
-  Future<List<Donor>> getBundledDonors() async {
-    String raw = await rootBundle.loadString('assets/static/donations.json');
-    return (json.decode(raw) as List<dynamic>)
-        .map((e) => Donor.fromJson(e))
-        .toList();
-  }
-
-  /// Returns donors from the GitHub repository.
-  Future<List<Donor>> getDonors() async {
-    List<dynamic> donors = await _dio
-        .get(
-          'https://raw.githubusercontent.com/${AppInfo.instance.github}/master/assets/static/donations.json',
-        )
-        .then((e) => jsonDecode(e.data));
-    return donors.map((e) => Donor.fromJson(e)).toList();
-  }
 }
 
 class AppVersion {

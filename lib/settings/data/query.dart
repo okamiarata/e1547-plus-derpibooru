@@ -17,13 +17,4 @@ extension AppInfoQuerying on AppInfoClient {
     key: [queryKey, 'forkVersions', beta],
     queryFn: () => getForkNewVersions(beta: beta),
   );
-
-  Query<List<Donor>> useBundledDonors() => Query(
-    cache: queryCache,
-    key: [queryKey, 'donors', 'bundled'],
-    queryFn: getBundledDonors,
-  );
-
-  Query<List<Donor>> useDonors() =>
-      Query(cache: queryCache, key: [queryKey, 'donors'], queryFn: getDonors);
 }

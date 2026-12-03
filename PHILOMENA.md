@@ -827,6 +827,20 @@ search — the same treatment applies if wanted. No pool-history
 or seen-tracking connectors: those need a pool object with an id,
 which Philomena does not have.
 
+### Round 11 — no donors section (2026-12-03)
+
+The fork takes no money, so the About page no longer shows the
+donors section: `AboutDonations`, its hooks (`useDonors`,
+`useBundledDonors`) and its fetchers (`getDonors`,
+`getBundledDonors`) are removed from the About page, the query
+helpers and the client. The donors belong to the original
+project, whose links stay inside the "Original Project" section
+(including its Ko-fi). The `Donor` model
+(`lib/settings/data/donations.dart`) and the `Donors` widget
+(`lib/settings/widget/donations.dart`) stay in the repo as dead
+code — the push helper cannot delete files — and the bundled
+`assets/static/donations.json` stays too.
+
 ## Forums (2026-12-01)
 
 The drawer's Topics page on a Philomena host shows Derpibooru's
@@ -1248,6 +1262,10 @@ renderer already handles.
   switch, `order:id` oldest first / `order:id_desc` newest
   first, pool title, tag counter); `lib/pool/widget/pools.dart`:
   pool tile opens the reader page on Philomena hosts.
+- Round 11 (2026-12-03) — donors section removed from the About
+  page: `lib/settings/widget/about.dart` (no `AboutDonations`
+  card), `lib/settings/data/query.dart` (no donor hooks),
+  `lib/settings/data/client.dart` (no donor fetchers).
 
 ## Verification
 
@@ -1266,7 +1284,7 @@ It checks the translation cases, a live `safe` search (5 images),
 `GET /api/v1/json/images/3939758`, the `id:a || id:b` lookup form, a
 `suggestive` search (rating `q`), the anonymous `explicit` search
 (0 results, default filter), a `webm` video (variants), and tag
-autocomplete. Result at the time of writing: **317/317 checks passed**
+autocomplete. Result at the time of writing: **318/318 checks passed**
 (includes the API-key auth and `interactions` checks added with the
 login support, the website-session helpers and source checks added
 with the web-session support — including the live proof that the
