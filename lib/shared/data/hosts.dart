@@ -79,6 +79,8 @@ const Set<String> faviconHosts = {
   'fluffy-community.com',
   'furbooru.org',
   'gelbooru.com',
+  'ponybooru.org',
+  'tantabus.ai',
   'snootbooru.com',
   'rule34.paheal.net',
   'rule34.xxx',

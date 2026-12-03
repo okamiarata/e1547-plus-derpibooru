@@ -124,7 +124,10 @@ class IdentitiesPage extends StatelessWidget {
           List<Identity>? identities = snapshot.data;
           return Scaffold(
             appBar: const TransparentAppBar(
-              child: DefaultAppBar(leading: CloseButton()),
+              child: DefaultAppBar(
+                leading: CloseButton(),
+                showIdentitySwitcher: false,
+              ),
             ),
             floatingActionButtonLocation: Handedness.of(
               context,

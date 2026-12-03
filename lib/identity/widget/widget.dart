@@ -5,4 +5,5 @@ export 'identity.dart';
 export 'input.dart';
 export 'loading.dart';
 export 'session.dart';
+export 'switcher.dart';
 export 'tile.dart';

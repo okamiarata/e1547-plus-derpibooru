@@ -1296,6 +1296,130 @@ def main() -> int:
           and [g["title"] for g in philomena_gallery_sort(
               [{"title": "B"}, {"title": "a"}], None)]
           == ["B", "a"])
+
+    # --- round 8: source switcher, status dots, pins, presets ---
+    def identity_status(username, host, headers):
+        # Mirror of identityStatus() in lib/identity/data/status.dart:
+        # local state only, no network calls. A guest is yellow
+        # (Okami's call, 2026-12-02).
+        name = urllib.parse.urlparse(host).netloc or host
+        name = name.lower().removeprefix("www.").split("/")[0]
+        if username is None:
+            return "warning"
+        if name in {"derpibooru.org", "furbooru.org", "ponybooru.org",
+                    "tantabus.ai"}:
+            key = (headers or {}).get("X-Philomena-Api-Key")
+            if not key or not key.strip():
+                return "error"
+            if not has_philomena_web_session(headers):
+                return "warning"
+            return "ok"
+        if not (headers or {}).get("authorization"):
+            return "error"
+        return "ok"
+
+    session_headers = {"cookie": "user_remember_me=tok123"}
+    check("python mirror: identity status rules",
+          identity_status(None, "https://derpibooru.org", {}) == "warning"
+          and identity_status(None, "https://e621.net", {}) == "warning"
+          and identity_status(
+              "okamiarata", "https://derpibooru.org",
+              {"X-Philomena-Api-Key": "k" * 20}) == "warning"
+          and identity_status(
+              "okamiarata", "https://derpibooru.org",
+              {"X-Philomena-Api-Key": "k" * 20, **session_headers}) == "ok"
+          and identity_status(
+              "okamiarata", "https://derpibooru.org", {}) == "error"
+          and identity_status(
+              "someone", "https://e621.net",
+              {"authorization": "Basic abc"}) == "ok"
+          and identity_status("someone", "https://e621.net", {}) == "error")
+    identity_status_src = (root / "lib/identity/data/status.dart").read_text()
+    check("source: identity status helper has the green/yellow/red rules",
+          "enum IdentityStatus" in identity_status_src
+          and "IdentityStatus identityStatus(Identity identity)"
+          in identity_status_src
+          and "if (identity.username == null) return IdentityStatus.warning;"
+          in identity_status_src
+          and "if (philomenaApiKey(identity.headers) == null) {"
+          in identity_status_src
+          and "if (!hasPhilomenaWebSession(identity.headers)) {"
+          in identity_status_src
+          and "identity.headers?[HttpHeaders.authorizationHeader] == null"
+          in identity_status_src)
+    identity_presets_src = (
+        root / "lib/identity/data/presets.dart"
+    ).read_text()
+    check("source: source presets are the six compatible sites",
+          "class SourcePreset" in identity_presets_src
+          and "const List<SourcePreset> sourcePresets" in identity_presets_src
+          and "SourcePreset(name: 'e621', host: 'https://e621.net')"
+          in identity_presets_src
+          and "SourcePreset(name: 'e926', host: 'https://e926.net')"
+          in identity_presets_src
+          and "SourcePreset(name: 'Derpibooru', host: 'https://derpibooru.org')"
+          in identity_presets_src
+          and "SourcePreset(name: 'Tantabus', host: 'https://tantabus.ai')"
+          in identity_presets_src
+          and "SourcePreset(name: 'Furbooru', host: 'https://furbooru.org')"
+          in identity_presets_src
+          and "SourcePreset(name: 'Ponybooru', host: 'https://ponybooru.org')"
+          in identity_presets_src
+          and "sourcePresetForHost" in identity_presets_src
+          and "bool get isPhilomena => isPhilomenaHost(host);"
+          in identity_presets_src)
+    settings_src = (root / "lib/settings/data/settings.dart").read_text()
+    check("source: pinned identities live in Settings, not on Identity",
+          "pinnedIdentities" in settings_src
+          and "createSetting<List<String>>" in settings_src
+          and "key: 'pinnedIdentities'" in settings_src
+          and "pinned" not in (root / "lib/identity/data/identity.dart")
+          .read_text())
+    hosts_src = (root / "lib/shared/data/hosts.dart").read_text()
+    check("source: every preset host has a bundled favicon",
+          all(
+              (root / f"assets/icon/favicons/{host}.png").exists()
+              and f"'{host}'" in hosts_src
+              for host in ("e621.net", "derpibooru.org", "tantabus.ai",
+                           "furbooru.org", "ponybooru.org"))
+          # e926 has no favicon of its own: it reuses e621's.
+          and "'e926.net': 'e621.net'" in hosts_src)
+    favicon_src = (root / "lib/shared/widget/favicon.dart").read_text()
+    check("source: SiteFavicon falls back to the globe on a missing asset",
+          "errorBuilder" in favicon_src
+          and "Icon(Icons.public" in favicon_src)
+    switcher_src = (root / "lib/identity/widget/switcher.dart").read_text()
+    check("source: switcher button, sheet, pins and footer actions",
+          "class IdentitySwitcherButton" in switcher_src
+          and "class IdentitySwitcherSheet" in switcher_src
+          and "showIdentitySwitcherSheet" in switcher_src
+          and "IdentityStatusDot" in switcher_src
+          and "Icons.push_pin" in switcher_src
+          and "pinnedIdentities" in switcher_src
+          and ".activate(identity.id)" in switcher_src
+          and "'Add source'" in switcher_src
+          and "'Manage accounts'" in switcher_src)
+    appbar_src = (root / "lib/shared/widget/appbar.dart").read_text()
+    check("source: app bars show the switcher unless opted out",
+          "showIdentitySwitcher = true" in appbar_src
+          and "child: IdentitySwitcherButton()" in appbar_src
+          and "showIdentitySwitcher: false" in
+          (root / "lib/identity/widget/identity.dart").read_text()
+          and "showIdentitySwitcher: false" in
+          (root / "lib/identity/widget/identities.dart").read_text())
+    home_src = (root / "lib/post/widget/search/home.dart").read_text()
+    check("source: Home title is the switcher (app icon replaced)",
+          "title: Center(child: IdentitySwitcherButton())" in home_src
+          and "ignoreTitlePointer: false" in home_src
+          and "showIdentitySwitcher: false" in home_src
+          and "AppIcon()" not in home_src)
+    identity_form_src = (root / "lib/identity/widget/form.dart").read_text()
+    check("source: add form has the preset picker + Philomena step card",
+          "DropdownButtonFormField<Object>" in identity_form_src
+          and "'Custom host...'" in identity_form_src
+          and "sourcePresetForHost" in identity_form_src
+          and "'Two steps to connect'" in identity_form_src
+          and "likes and votes need it" in identity_form_src)
     check("source: tag categories use Philomena's own strings",
           "philomenaCategoryIds" in shared_src
           and "'origin': 1" in shared_src

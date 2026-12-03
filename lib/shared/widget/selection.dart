@@ -187,6 +187,9 @@ class SelectionAppBar<T> extends StatelessWidget with AppBarBuilderWidget {
     return CrossFade.builder(
       showChild: layoutData != null && layoutData.selections.isNotEmpty,
       builder: (context) => DefaultAppBar(
+        // Selection mode: switching sources here would drop the
+        // selection, so the switcher stays off.
+        showIdentitySwitcher: false,
         title:
             titleBuilder?.call(context, layoutData!) ??
             Text('${layoutData!.selections.length} items'),

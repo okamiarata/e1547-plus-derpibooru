@@ -1,3 +1,4 @@
+import 'package:e1547/identity/widget/switcher.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
 
@@ -82,6 +83,8 @@ class DefaultAppBar extends StatelessWidget implements PreferredSizeWidget {
   /// Contains extra behaviour such as:
   /// - double tap to scroll to the top of the primary scroll controller
   /// - showing drawer and back button at the same time on wide screens
+  /// - the source switcher as the last action (see
+  ///   [showIdentitySwitcher])
   const DefaultAppBar({
     super.key,
     this.leading,
@@ -90,6 +93,7 @@ class DefaultAppBar extends StatelessWidget implements PreferredSizeWidget {
     this.elevation,
     this.automaticallyImplyLeading = true,
     this.ignoreTitlePointer = true,
+    this.showIdentitySwitcher = true,
   });
 
   /// Copied from [AppBar.title].
@@ -110,6 +114,12 @@ class DefaultAppBar extends StatelessWidget implements PreferredSizeWidget {
   /// Ignores tapping the title.
   final bool ignoreTitlePointer;
 
+  /// Shows the source switcher ([IdentitySwitcherButton]) as the last
+  /// action, so the active source can be changed from any page.
+  /// Turn off where switching makes no sense: the add/edit account
+  /// pages, the accounts list, and the selection-mode app bar.
+  final bool showIdentitySwitcher;
+
   @override
   Size get preferredSize => const Size.fromHeight(defaultAppBarHeight);
 
@@ -125,10 +135,15 @@ class DefaultAppBar extends StatelessWidget implements PreferredSizeWidget {
         );
         final bool skeleton = isSkeleton(context);
         List<Widget>? effectiveActions = actions;
-        if (actions != null) {
+        if (actions != null || showIdentitySwitcher) {
           effectiveActions = [
-            for (final Widget action in actions!)
-              Skeleton.keep(child: SkeletonIgnore(child: action)),
+            if (actions != null)
+              for (final Widget action in actions!)
+                Skeleton.keep(child: SkeletonIgnore(child: action)),
+            if (showIdentitySwitcher)
+              const Skeleton.keep(
+                child: SkeletonIgnore(child: IdentitySwitcherButton()),
+              ),
             const SizedBox(width: 8),
           ];
         }
@@ -268,6 +283,7 @@ class DefaultSliverAppBar extends StatelessWidget {
     this.automaticallyImplyLeading = true,
     this.forceElevated = false,
     this.scrollController,
+    this.showIdentitySwitcher = true,
   });
 
   final Widget? leading;
@@ -284,13 +300,22 @@ class DefaultSliverAppBar extends StatelessWidget {
   final bool snap;
   final ScrollController? scrollController;
 
+  /// Shows the source switcher ([IdentitySwitcherButton]) as the last
+  /// action — see [DefaultAppBar.showIdentitySwitcher].
+  final bool showIdentitySwitcher;
+
   @override
   Widget build(BuildContext context) {
     List<Widget>? effectiveActions = actions;
-    if (actions != null) {
+    if (actions != null || showIdentitySwitcher) {
       effectiveActions = [
-        for (final Widget action in actions!)
-          Skeleton.keep(child: SkeletonIgnore(child: action)),
+        if (actions != null)
+          for (final Widget action in actions!)
+            Skeleton.keep(child: SkeletonIgnore(child: action)),
+        if (showIdentitySwitcher)
+          const Skeleton.keep(
+            child: SkeletonIgnore(child: IdentitySwitcherButton()),
+          ),
         const SizedBox(width: 8),
       ];
     }

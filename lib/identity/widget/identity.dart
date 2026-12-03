@@ -49,7 +49,11 @@ class IdentityPage extends StatelessWidget {
     final Identity? editedIdentity = identity;
     return KeyboardDismisser(
       child: Scaffold(
-        appBar: const DefaultAppBar(leading: CloseButton(), elevation: 0),
+        appBar: const DefaultAppBar(
+          leading: CloseButton(),
+          elevation: 0,
+          showIdentitySwitcher: false,
+        ),
         body: LimitedWidthLayout.builder(
           maxWidth: 520,
           builder: (context) => Center(

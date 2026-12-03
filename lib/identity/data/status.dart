@@ -1,0 +1,42 @@
+import 'dart:io';
+
+import 'package:e1547/identity/identity.dart';
+import 'package:e1547/shared/shared.dart';
+
+/// Setup state of an identity, shown as a colored dot on its favicon
+/// in the source switcher.
+///
+/// Local state only — no network calls: whether a stored key is still
+/// valid can only be proven by asking the site, which the switcher
+/// must not do every time it opens.
+enum IdentityStatus {
+  /// Fully set up: signed in, and (on a Philomena host) the website
+  /// session for likes and votes is connected.
+  ok,
+
+  /// Works, but a step is missing: a guest identity (no sign-in), or
+  /// a Philomena account with an API key but no website session, so
+  /// likes and votes will not sync.
+  warning,
+
+  /// Broken: the account claims a username but has no API key stored.
+  error,
+}
+
+/// The setup state of [identity], from its stored headers only.
+IdentityStatus identityStatus(Identity identity) {
+  if (identity.username == null) return IdentityStatus.warning;
+  if (isPhilomenaHost(identity.host)) {
+    if (philomenaApiKey(identity.headers) == null) {
+      return IdentityStatus.error;
+    }
+    if (!hasPhilomenaWebSession(identity.headers)) {
+      return IdentityStatus.warning;
+    }
+    return IdentityStatus.ok;
+  }
+  if (identity.headers?[HttpHeaders.authorizationHeader] == null) {
+    return IdentityStatus.error;
+  }
+  return IdentityStatus.ok;
+}

@@ -221,6 +221,8 @@ class _MultiTextEditorState extends State<MultiTextEditor> {
                         ),
                         sliver: DefaultSliverAppBar(
                           pinned: true,
+                          // Editing text, not browsing: no switcher.
+                          showIdentitySwitcher: false,
                           leading: ModalRoute.of(context)!.canPop
                               ? const CloseButton()
                               : null,

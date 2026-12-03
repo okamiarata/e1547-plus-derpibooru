@@ -19,6 +19,11 @@ class SiteFavicon extends StatelessWidget {
         'assets/icon/favicons/$host.png',
         width: size,
         height: size,
+        // A host can be in [faviconHosts] without a bundled image
+        // (or an image can go missing): fall back to the globe
+        // instead of showing a broken image.
+        errorBuilder: (context, _, _) =>
+            Icon(Icons.public, size: size, color: dimTextColor(context)),
       ),
     );
   }

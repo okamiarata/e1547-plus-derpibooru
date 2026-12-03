@@ -41,6 +41,11 @@ class _AccountFormState extends State<AccountForm> {
   late bool? withAuth = isEditing ? widget.identity!.username != null : null;
   String? error;
 
+  /// Bumped when a preset is picked, so the host field (which keeps
+  /// its own text controller) is rebuilt from the new host instead
+  /// of showing the old one.
+  int _hostFieldVersion = 0;
+
   bool get isEditing => widget.identity != null;
 
   bool get isFulfilled {
@@ -123,7 +128,19 @@ class _AccountFormState extends State<AccountForm> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          HostFormField(controller: hostController, readOnly: isEditing),
+          if (!isEditing)
+            _SourcePresetPicker(
+              controller: hostController,
+              onPresetSelected: (preset) {
+                hostController.text = preset.host;
+                setState(() => _hostFieldVersion++);
+              },
+            ),
+          HostFormField(
+            key: ValueKey(_hostFieldVersion),
+            controller: hostController,
+            readOnly: isEditing,
+          ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12),
             child: Text(
@@ -131,6 +148,16 @@ class _AccountFormState extends State<AccountForm> {
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ),
+          if (!isEditing)
+            ListenableBuilder(
+              listenable: hostController,
+              builder: (context, _) {
+                if (!isPhilomenaHost(hostController.text)) {
+                  return const SizedBox.shrink();
+                }
+                return const _PhilomenaAddInfoCard();
+              },
+            ),
           const SizedBox(height: 16),
           _AuthModeSelector(
             withAuth: withAuth,
@@ -231,6 +258,103 @@ class _AccountFormState extends State<AccountForm> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _SourcePresetPicker extends StatelessWidget {
+  const _SourcePresetPicker({
+    required this.controller,
+    required this.onPresetSelected,
+  });
+
+  final TextEditingController controller;
+  final ValueChanged<SourcePreset> onPresetSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) {
+        final SourcePreset? active = sourcePresetForHost(controller.text);
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: DropdownButtonFormField<Object>(
+            // The field keeps its own state after creation, so the
+            // key recreates it whenever the host text matches a
+            // different preset (or stops matching any).
+            key: ValueKey<Object>(active ?? _customHost),
+            initialValue: active ?? _customHost,
+            decoration: const InputDecoration(
+              labelText: 'Source',
+              border: OutlineInputBorder(),
+              prefixIcon: Icon(Icons.public),
+            ),
+            items: [
+              for (final SourcePreset preset in sourcePresets)
+                DropdownMenuItem<Object>(
+                  value: preset,
+                  child: Text(preset.name),
+                ),
+              const DropdownMenuItem<Object>(
+                value: _customHost,
+                child: Text('Custom host...'),
+              ),
+            ],
+            onChanged: (value) {
+              if (value is SourcePreset) onPresetSelected(value);
+            },
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// The value of the "Custom host..." picker entry.
+const String _customHost = 'custom';
+
+/// Tells the user, before submitting, that a Philomena source needs
+/// two steps: the API key below, and the website sign-in that opens
+/// right after adding (needed for likes and votes). The sign-in
+/// itself already happens on submit; this only makes the step
+/// visible while adding, instead of discovering it later while
+/// editing the account.
+class _PhilomenaAddInfoCard extends StatelessWidget {
+  const _PhilomenaAddInfoCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Icon(Icons.info_outline, size: 20),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Two steps to connect',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '1. Sign in below with your username and API key.\n'
+                    '2. Right after adding, sign in on the website to '
+                    'connect your web session — likes and votes need it.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -35,6 +35,16 @@ class Settings extends NotifiedSettings {
     key: 'tileSize',
     initialValue: 200,
   );
+
+  /// Identity ids (as strings) pinned to the top of the source
+  /// switcher menu. Kept here, not on the identity itself, so
+  /// pinning needs no database change; an id left behind by a
+  /// removed identity is simply ignored.
+  late final ValueNotifier<List<String>> pinnedIdentities =
+      createSetting<List<String>>(
+        key: 'pinnedIdentities',
+        initialValue: const [],
+      );
   late final ValueNotifier<GridQuilt> quilt = createEnumSetting(
     key: 'quilt',
     initialValue: GridQuilt.square,

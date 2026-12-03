@@ -655,6 +655,57 @@ in the app. `PhilomenaGallery.fromJson` now falls back to the
 old keys (verified live on Tantabus gallery 495, "Luna" by
 MeMeMe).
 
+### Round 8 — source switcher, status dots, pins, presets (2026-12-02)
+
+Switching sources used to mean opening the drawer, tapping the
+swap icon, and picking an account on a separate page. The
+switcher now lives in the app bar itself:
+
+- **The button.** On the Home page it replaces the app icon in
+  the title: the current source's favicon with its status dot
+  and a chevron. On every other page it is the last app-bar
+  action (`DefaultAppBar`/`DefaultSliverAppBar` append it unless
+  a page opts out with `showIdentitySwitcher: false` — the
+  add/edit account pages, the accounts list, the selection-mode
+  app bar and the text editor do). Tapping it opens a bottom
+  sheet with the saved identities.
+- **The sheet.** Each row shows the site favicon with its status
+  dot, the username (or Guest) and the host; tapping a row
+  switches immediately (`IdentityClient.activate`, the same call
+  the accounts page uses). The footer has "Add source" and
+  "Manage accounts".
+- **Status dots** (`identityStatus`, local state only — the
+  switcher never asks the site anything): green means fully set
+  up (on Philomena: API key + website session; on e621/e926:
+  signed in), yellow means it works but a step is missing (a
+  Philomena account with a key but no website session, so likes
+  won't sync; a guest identity — Okami's call, 2026-12-02),
+  red means broken (an account with a username but no API key
+  stored). The same amber as the drawer warning is used for
+  yellow.
+- **Pins.** A pin button on each row pins the source to the top
+  of the sheet. Pins are a `List<String>` of identity ids in
+  `Settings` (`pinnedIdentities`), not a field on the identity —
+  no database change, and an id left behind by a removed
+  account is simply ignored.
+- **Source icons.** The app bundles favicons in
+  `assets/icon/favicons/<host>.png` (`SiteFavicon`); Tantabus
+  and Ponybooru had none, so theirs were added from the sites'
+  own favicons. `SiteFavicon` now falls back to the globe icon
+  when an asset is missing instead of showing a broken image.
+- **Presets.** The add-account form starts with a Source picker
+  instead of a bare URL field: e621, e926, Derpibooru, Tantabus,
+  Furbooru, Ponybooru, plus "Custom host..." for any other URL.
+  Picking a preset fills the host field (the picker also follows
+  a host typed by hand when it matches a preset), so the form
+  knows from the start whether the site needs an API key and a
+  website session. When the host is Philomena, a "Two steps to
+  connect" card appears before submitting: sign in with the API
+  key, then sign in on the website right after adding — the
+  sign-in itself is the existing post-submit step, this only
+  makes it visible while adding instead of discovering it later
+  while editing.
+
 ## Forums (2026-12-01)
 
 The drawer's Topics page on a Philomena host shows Derpibooru's
@@ -1026,6 +1077,24 @@ renderer already handles.
   gallery params; `lib/pool/widget/pools.dart`: the page provides
   the gallery params controller and picks the search sheet by
   tab.
+- Round 8 (2026-12-02) — `lib/identity/data/status.dart`:
+  `IdentityStatus` + `identityStatus()` (green/yellow/red from
+  local state only); `lib/identity/data/presets.dart`:
+  `SourcePreset` + the six-site `sourcePresets` +
+  `sourcePresetForHost`; `lib/settings/data/settings.dart`:
+  `pinnedIdentities` setting; `lib/identity/widget/switcher.dart`:
+  `IdentitySwitcherButton` + `IdentityStatusDot`/`Badge` + the
+  bottom sheet (pins first, pin toggle, Add source / Manage
+  accounts); `lib/shared/widget/appbar.dart`: `showIdentitySwitcher`
+  (default on) on `DefaultAppBar` + `DefaultSliverAppBar`;
+  `lib/post/widget/search/home.dart`: the title is the switcher
+  (`ignoreTitlePointer: false`); opt-outs in `lib/identity/widget/
+  identity.dart`, `identities.dart`, `lib/shared/widget/selection.dart`
+  and `lib/shared/widget/text_editor.dart`; `lib/identity/widget/
+  form.dart`: the Source preset picker + the "Two steps to
+  connect" card; `lib/shared/data/hosts.dart` + `assets/icon/
+  favicons/tantabus.ai.png` + `ponybooru.org.png`; `lib/shared/
+  widget/favicon.dart`: `errorBuilder` globe fallback.
 
 ## Verification
 
@@ -1044,7 +1113,7 @@ It checks the translation cases, a live `safe` search (5 images),
 `GET /api/v1/json/images/3939758`, the `id:a || id:b` lookup form, a
 `suggestive` search (rating `q`), the anonymous `explicit` search
 (0 results, default filter), a `webm` video (variants), and tag
-autocomplete. Result at the time of writing: **292/292 checks passed**
+autocomplete. Result at the time of writing: **302/302 checks passed**
 (includes the API-key auth and `interactions` checks added with the
 login support, the website-session helpers and source checks added
 with the web-session support — including the live proof that the
@@ -1082,7 +1151,14 @@ client-side gallery sort, the live title+creator / description /
 include-image searches, the proof that the JSON search ignores
 `sf`/`sd`, the Tantabus `user`/`user_id` fallback, and source
 checks for the gallery params, the gallery search sheet and its
-fields).
+fields — plus the round-8 checks: a Python mirror of the
+identity-status rules (guest is yellow, a Philomena key without
+a session is yellow, a username without a key is red), and source
+checks for the six presets, the status helper, the pins setting,
+a bundled favicon for every preset host, the `SiteFavicon`
+fallback, the switcher button and sheet, the app-bar wiring with
+its opt-outs, the Home title, and the preset picker with the
+Philomena step card).
 
 ## Build the APK — and the desktop apps
 
