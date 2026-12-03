@@ -499,7 +499,15 @@ post searches, and the per-tile cover fetches all retry a failed
 request: the tag searches up to 3 times, the post searches and
 cover fetches up to 5 times with a growing backoff (1s, 2s, 4s,
 8s), so one tap rides out a failure that lasts half a minute
-instead of needing six manual "Try again" taps. **Covers load
+instead of needing six manual "Try again" taps. The retries
+only run when a request *fails*, though: Dio was configured
+with a send and a connect timeout but no receive timeout, so a
+search that connected and then stalled waited forever — the
+pool covers' searches stalled in the page's burst of ~100 date
+lookups and their tiles stayed black until opening a pool and
+coming back rebuilt them. `createDefaultDio` now sets a 30s
+receive timeout too, so a stalled search errors and the retries
+can run. **Covers load
 the sample, not the original:** Derpibooru's `large`
 representation is the original at full resolution (for a jpg it
 is literally the `full.jpg` file), so with `sample` mapped to

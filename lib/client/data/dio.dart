@@ -51,6 +51,13 @@ Dio createDefaultDio(
       },
       sendTimeout: const Duration(seconds: 30),
       connectTimeout: const Duration(seconds: 30),
+      // Without a receive timeout Dio waits forever for a response
+      // that never arrives: a search that connects and then stalls
+      // (a few of them do when the Pools page fires its burst of
+      // ~100 date lookups) never errors, so the retry loops never
+      // run and the tile stays black until it is rebuilt — the pool
+      // covers loaded only after opening a pool and coming back.
+      receiveTimeout: const Duration(seconds: 30),
     ),
   );
   // Philomena hosts use dart:io's adapter instead of Cronet

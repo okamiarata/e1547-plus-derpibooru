@@ -1185,6 +1185,10 @@ def main() -> int:
           and "A pool cover is one search per visible tile" in post_client
           and post_client.count("attempt < 5") >= 2
           and post_client.count("1 << attempt") >= 2)
+    check("source: Dio has a receive timeout, so a stalled search "
+          "errors instead of hanging forever",
+          "receiveTimeout: const Duration(seconds: 30)" in dio_src
+          and "Without a receive timeout Dio waits forever" in dio_src)
     pool_tile = (root / "lib/pool/widget/tile.dart").read_text()
     check("source: Philomena pool tiles show the tag name as-is, "
           "not comma-split",
