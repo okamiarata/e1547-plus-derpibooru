@@ -316,6 +316,11 @@ jobs:
             - Likes and votes via the website session (sign in on the website from Edit account, with "Remember me" ticked).
             - User profiles and avatars, artist tags, comics and series as pools, the forums reader, and tag info.
             - Tantabus support (tantabus.ai) — the AI-generated art booru where Derpibooru's AI art moved, with its own Everything filter and creator: artist tags.
+            - Source switcher in the app bar, with a green/yellow/red status dot per source, pinned favorite sources, and presets for e621, e926, Derpibooru, Tantabus, Furbooru, Ponybooru and blep.art (blep.art works with the e621 API, no adapter needed).
+            - Pools page with date sorting, visible sort chips, galleries search with the same fields as Derpibooru's form, and a pool reader page with a reader/grid switch and oldest/newest order.
+            - Desktop likes through a desktop web session, and Flatpak video with mpv built from source.
+            - FluffyHoof branding: Twilight lavender app icon and 39 theme palettes (Sites, Mane 6, Eeveelutions, Cult of the Lamb, Beastars, Zootopia, Helluva Boss, Digital Circus, Undertale, More ponies) in Settings → Theme.
+            - The About page no longer shows donors — those belong to the original project; the original project's links stay under "Original Project".
             - Profile build: near-release speed, signed with the debug key.
             - Desktop builds: Windows installer (e1547-${{ github.ref_name }}-windows-setup.exe) and Linux DEB, RPM, AppImage, tarball and Flatpak (e1547-${{ github.ref_name }}-linux.*). Linux needs system GTK3; the AppImage and tarball also need libmpv2 for video. The Flatpak builds mpv from source against the GNOME runtime's ffmpeg, so video works there too.
 
