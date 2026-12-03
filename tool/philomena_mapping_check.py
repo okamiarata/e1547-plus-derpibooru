@@ -2270,9 +2270,9 @@ def main() -> int:
           "2 viewer-or-creator entries)",
           nav_src.count("visible: _visibleInViewer,") == 6
           and nav_src.count("visible: _visibleInViewerOrCreator,") == 2)
-    check("source: creator menu has 8 creator-only entries and "
+    check("source: creator menu has 13 creator-only entries and "
           "characters has 1",
-          nav_src.count("visible: _visibleInCreator,") == 8
+          nav_src.count("visible: _visibleInCreator,") == 13
           and nav_src.count("visible: _visibleInCharacters,") == 1)
     # Round 18 replaced the creator placeholders with real pages
     # (see the round-18 checks below); the routes and Submit are
@@ -2280,9 +2280,11 @@ def main() -> int:
     check("source: creator entries are real pages except Submit, "
           "which is the real Upload page",
           all(p in nav_src for p in (
-              "'/commissions'", "'/artworks'", "'/requests'",
-              "'/projects'", "'/references'", "'/finished'",
-              "'/journal'", "'/characters'"))
+              "'/commissions'", "'/artworks'", "'/art-trades'",
+              "'/fan-arts'", "'/requests'", "'/projects'",
+              "'/custom-requests'", "'/calculator'", "'/references'",
+              "'/finished'", "'/unfinished'", "'/journal'",
+              "'/characters'"))
           and "StudioPlaceholderPage" not in nav_src
           and "name: 'Submit'" in nav_src
           and "'/upload'" in nav_src
@@ -2310,8 +2312,8 @@ def main() -> int:
     gallery_src = (root / "lib/studio/widget/gallery.dart").read_text()
     editor_src = (root / "lib/studio/widget/editor.dart").read_text()
     check("source: characters table is raw SQL in the app database "
-          "(schema v11, created on fresh installs and upgrades)",
-          "int get schemaVersion => 11" in storage_src
+          "(schema v15, created on fresh installs and upgrades)",
+          "int get schemaVersion => 15" in storage_src
           and "charactersTableSql" in storage_src
           and "CREATE TABLE IF NOT EXISTS characters_table" in storage_src
           and "if (from < 10)" in storage_src)
@@ -2410,7 +2412,7 @@ def main() -> int:
     tasks_page_src = (root / "lib/studio/widget/tasks.dart").read_text()
     history_page_src = (root / "lib/studio/widget/history.dart").read_text()
     check("source: studio tables are raw SQL in the app database "
-          "(schema v11, created on fresh installs and upgrades)",
+          "(schema v12, created on fresh installs and upgrades)",
           "studioTablesSql" in storage_src
           and "CREATE TABLE IF NOT EXISTS studio_works_table" in storage_src
           and "CREATE TABLE IF NOT EXISTS studio_references_table"
@@ -2494,7 +2496,8 @@ def main() -> int:
           and ": const HistoriesPage()" in nav_src)
     check("source: published-works page lists the user's uploads "
           "via the uploader search with a cycling mark badge",
-          "uploader:$username order:id_desc" in published_page_src
+          "uploaderSearchTag(host, username)" in published_page_src
+          and "order:id_desc" in published_page_src
           and "class PublishedWorksPage" in published_page_src
           and "PostPageQueryBuilder" in published_page_src
           and "PostParamsController" in published_page_src
@@ -2510,14 +2513,14 @@ def main() -> int:
           and "Mark done" in works_src
           and "Mark delivered" in works_src
           and "Mark published" in works_src
-          and "const UploadPage()" in works_src
+          and "UploadPage(work: work)" in works_src
           and "TagInput" in works_src
           and "showDatePicker" in works_src)
     check("source: finished page lists done works with Submit / "
           "delivered / published actions",
           "class FinishedPage" in finished_src
           and "finishedWorks" in finished_src
-          and "const UploadPage()" in finished_src
+          and "UploadPage(work: work)" in finished_src
           and "Mark delivered" in finished_src)
     check("source: references and notes pages link items to works",
           "class ReferencesPage" in references_src
@@ -2727,6 +2730,637 @@ def main() -> int:
           (root / "test/upload/data/client_test.dart").read_text()
           and "FurAffinityUploadException" in
           (root / "test/upload/data/client_test.dart").read_text())
+
+    # --- round 22: creator data layer — manual published works,
+    # upload drafts (saved / scheduled), work links, reference
+    # categories + video kind, published URLs on works, and the
+    # link helpers. The widget wave below builds on these models
+    # (mode icons, reference categories UI, work linking,
+    # Unfinished + Finished split); scheduling is in-app only —
+    # a draft stores scheduledAt, nothing runs in the background. ---
+    def _round22_bare_host(host: str) -> str:
+        name = host.strip().lower()
+        parsed = urllib.parse.urlparse(name)
+        if parsed.netloc:
+            name = parsed.netloc
+        else:
+            name = name.split("/")[0]
+        if name.startswith("www."):
+            name = name[4:]
+        return name
+
+    def round22_uploader_search_tag(host: str, username: str) -> str:
+        # Mirrors uploaderSearchTag in lib/studio/data/links.dart:
+        # Danbooru-family hosts search by user:, every other host
+        # keeps uploader: (Philomena verified live: 11 posts on
+        # Derpibooru; FA keeps it too — its adapter translates it
+        # to @username).
+        if _round22_bare_host(host) in {"e621.net", "e926.net",
+                                        "blep.art"}:
+            return f"user:{username}"
+        return f"uploader:{username}"
+
+    _ROUND22_PHILOMENA = {"derpibooru.org", "furbooru.org",
+                          "ponybooru.org", "tantabus.ai"}
+    _ROUND22_E621 = {"e621.net", "e926.net", "blep.art"}
+
+    def round22_parse_published_post_url(url: str):
+        # Mirrors parsePublishedPostUrl in lib/studio/data/links.dart.
+        uri = urllib.parse.urlparse(url.strip())
+        if not uri.hostname:
+            return None
+        if uri.scheme not in ("http", "https"):
+            return None
+        host = _round22_bare_host(uri.hostname)
+        segments = [s for s in uri.path.split("/") if s]
+        if len(segments) < 2:
+            return None
+        try:
+            post_id = int(segments[1])
+        except ValueError:
+            return None
+        if host in _ROUND22_PHILOMENA and segments[0] == "images":
+            return (host, post_id, f"https://{host}/images/{post_id}")
+        if host in _ROUND22_E621 and segments[0] == "posts":
+            return (host, post_id, f"https://{host}/posts/{post_id}")
+        if host == "furaffinity.net" and segments[0] == "view":
+            return (host, post_id, f"https://{host}/view/{post_id}")
+        return None
+
+    def round22_is_youtube_url(url: str) -> bool:
+        # Mirrors isYouTubeUrl in lib/studio/data/links.dart.
+        uri = urllib.parse.urlparse(url.strip())
+        if not uri.hostname:
+            return False
+        host = uri.hostname.lower()
+        segments = [s for s in uri.path.split("/") if s]
+        if host == "youtu.be":
+            return bool(segments)
+        if host in ("youtube.com", "www.youtube.com",
+                    "music.youtube.com"):
+            if segments and segments[0] == "shorts":
+                return len(segments) >= 2
+            query = urllib.parse.parse_qs(uri.query)
+            return uri.path == "/watch" and bool(query.get("v", [""])[0])
+        return False
+
+    def round22_manual_published_url(host: str, post_id: int) -> str:
+        # Mirrors manualPublishedUrl in lib/studio/data/links.dart.
+        bare = _round22_bare_host(host)
+        if not bare:
+            return ""
+        if bare in _ROUND22_PHILOMENA:
+            return f"https://{bare}/images/{post_id}"
+        if bare in _ROUND22_E621:
+            return f"https://{bare}/posts/{post_id}"
+        if bare == "furaffinity.net":
+            return f"https://{bare}/view/{post_id}"
+        return f"https://{bare}/"
+
+    check("round22: uploader tag is user: on Danbooru hosts, "
+          "uploader: elsewhere",
+          round22_uploader_search_tag("e621.net", "okamiarata")
+          == "user:okamiarata"
+          and round22_uploader_search_tag("e926.net", "okamiarata")
+          == "user:okamiarata"
+          and round22_uploader_search_tag("blep.art", "okamiarata")
+          == "user:okamiarata"
+          and round22_uploader_search_tag("https://e621.net", "okamiarata")
+          == "user:okamiarata"
+          and round22_uploader_search_tag("derpibooru.org", "okamiarata")
+          == "uploader:okamiarata"
+          and round22_uploader_search_tag("furaffinity.net", "okamiarata")
+          == "uploader:okamiarata")
+    check("round22: published-post URL parser recognises every host",
+          round22_parse_published_post_url(
+              "https://derpibooru.org/images/3942193")
+          == ("derpibooru.org", 3942193,
+              "https://derpibooru.org/images/3942193")
+          and round22_parse_published_post_url(
+              "https://www.derpibooru.org/images/1/slug?x=1#frag")
+          == ("derpibooru.org", 1, "https://derpibooru.org/images/1")
+          and round22_parse_published_post_url(
+              "https://tantabus.ai/images/9")
+          == ("tantabus.ai", 9, "https://tantabus.ai/images/9")
+          and round22_parse_published_post_url(
+              "https://e621.net/posts/123")
+          == ("e621.net", 123, "https://e621.net/posts/123")
+          and round22_parse_published_post_url(
+              "https://blep.art/posts/125")
+          == ("blep.art", 125, "https://blep.art/posts/125")
+          and round22_parse_published_post_url(
+              "https://furaffinity.net/view/456789/")
+          == ("furaffinity.net", 456789,
+              "https://furaffinity.net/view/456789"))
+    check("round22: published-post URL parser rejects non-posts",
+          round22_parse_published_post_url(
+              "https://derpibooru.org/images/abc") is None
+          and round22_parse_published_post_url(
+              "https://example.com/images/1") is None
+          and round22_parse_published_post_url(
+              "https://e621.net/images/1") is None
+          and round22_parse_published_post_url("") is None
+          and round22_parse_published_post_url(
+              "ftp://e621.net/posts/1") is None)
+    check("round22: manual published URL per host, unknown host falls "
+          "back to the host root",
+          round22_manual_published_url("derpibooru.org", 1)
+          == "https://derpibooru.org/images/1"
+          and round22_manual_published_url("e621.net", 3)
+          == "https://e621.net/posts/3"
+          and round22_manual_published_url("furaffinity.net", 5)
+          == "https://furaffinity.net/view/5"
+          and round22_manual_published_url("example.com", 6)
+          == "https://example.com/")
+    check("round22: YouTube detection covers watch/shorts/music",
+          round22_is_youtube_url("https://www.youtube.com/watch?v=abc")
+          and round22_is_youtube_url(
+              "https://music.youtube.com/watch?v=abc")
+          and round22_is_youtube_url("https://youtu.be/abc")
+          and round22_is_youtube_url(
+              "https://www.youtube.com/shorts/abc")
+          and not round22_is_youtube_url("https://youtube.com/watch")
+          and not round22_is_youtube_url("https://vimeo.com/123")
+          and not round22_is_youtube_url(
+              "https://example.com/watch?v=abc"))
+
+    manual_src = (root / "lib/studio/data/manual_published.dart").read_text()
+    draft_src = (root / "lib/studio/data/draft.dart").read_text()
+    work_link_src = (root / "lib/studio/data/work_link.dart").read_text()
+    links_src = (root / "lib/studio/data/links.dart").read_text()
+    check("source: schema v15 adds the manual, drafts and work-links "
+          "tables plus the reference and work columns",
+          "schemaVersion => 15" in storage_src
+          and "studioTablesV12Sql" in storage_src
+          and "CREATE TABLE IF NOT EXISTS studio_manual_published_table"
+          in storage_src
+          and "CREATE TABLE IF NOT EXISTS studio_drafts_table"
+          in storage_src
+          and "CREATE TABLE IF NOT EXISTS studio_work_links_table"
+          in storage_src
+          and "ALTER TABLE studio_references_table ADD COLUMN "
+              "category_type" in storage_src
+          and "ALTER TABLE studio_references_table ADD COLUMN "
+              "category_value" in storage_src
+          and "ALTER TABLE studio_works_table ADD COLUMN published_urls"
+          in storage_src
+          and "if (from < 12)" in storage_src)
+    check("source: PublishedWorkKind gains artTrade, StudioReference "
+          "gains video and categories, StudioWork gains publishedUrls",
+          "artTrade('Art Trade')" in published_src
+          and "video('Video')" in reference_src
+          and "enum StudioReferenceCategory" in reference_src
+          and "work('Work')" in reference_src
+          and "tag('Tag')" in reference_src
+          and "custom('Custom')" in reference_src
+          and "final StudioReferenceCategory categoryType" in reference_src
+          and "final String categoryValue" in reference_src
+          and "final List<String> publishedUrls" in work_src)
+    check("source: manual, draft and work-link models exist with "
+          "their fields",
+          "class ManualPublishedWork" in manual_src
+          and "final String? localFile" in manual_src
+          and "final String? thumbnailUrl" in manual_src
+          and "class UploadDraft" in draft_src
+          and "final List<int> targetIds" in draft_src
+          and "final DateTime? scheduledAt" in draft_src
+          and "final String faCategory" in draft_src
+          and "final String faTheme" in draft_src
+          and "final String faSpecies" in draft_src
+          and "final String faGender" in draft_src
+          and "final bool faScrap" in draft_src
+          and "final bool faLockComments" in draft_src
+          and "final List<String> faFolderIds" in draft_src
+          and "final int? workId" in draft_src
+          and "class StudioWorkLink" in work_link_src
+          and "final int workId" in work_link_src)
+    check("source: link helpers use the Danbooru host check and the "
+          "per-host post shapes",
+          "uploaderSearchTag" in links_src
+          and "isDanbooruUploadHost(host)" in links_src
+          and "'user:$username'" in links_src
+          and "'uploader:$username'" in links_src
+          and "parsePublishedPostUrl" in links_src
+          and "manualPublishedUrl" in links_src
+          and "isYouTubeUrl" in links_src
+          and "music.youtube.com" in links_src)
+    check("source: studio repository covers manual entries, drafts "
+          "and work links, with due drafts and the published-URL "
+          "helpers",
+          "Future<int> insertManualPublished" in studio_repo_src
+          and "updateManualPublished" in studio_repo_src
+          and "deleteManualPublished" in studio_repo_src
+          and "allManualPublished" in studio_repo_src
+          and "getManualPublished" in studio_repo_src
+          and "storeLocalManualFile" in studio_repo_src
+          and "localManualFile" in studio_repo_src
+          and "deleteLocalManualFile" in studio_repo_src
+          and "Future<int> insertDraft" in studio_repo_src
+          and "updateDraft" in studio_repo_src
+          and "deleteDraft" in studio_repo_src
+          and "allDrafts" in studio_repo_src
+          and "getDraft" in studio_repo_src
+          and "dueDrafts" in studio_repo_src
+          and "storeLocalDraftFile" in studio_repo_src
+          and "localDraftFile" in studio_repo_src
+          and "deleteLocalDraftFile" in studio_repo_src
+          and "Future<int> insertWorkLink" in studio_repo_src
+          and "deleteWorkLink" in studio_repo_src
+          and "allWorkLinks" in studio_repo_src
+          and "setWorkPublishedUrls" in studio_repo_src
+          and "markWorkPublished" in studio_repo_src
+          and "UPDATE studio_drafts_table SET work_id = NULL"
+          in studio_repo_src
+          and "DELETE FROM studio_work_links_table" in studio_repo_src
+          and "'manual'" in studio_repo_src
+          and "'draft'" in studio_repo_src
+          and "'work-link'" in studio_repo_src)
+    check("source: round 22 tests cover the models, repository, "
+          "helpers and the v11 to v12 migration",
+          (root / "test/studio/data/round22_test.dart").exists()
+          and "dueDrafts" in
+          (root / "test/studio/data/round22_test.dart").read_text()
+          and "markWorkPublished" in
+          (root / "test/studio/data/round22_test.dart").read_text()
+          and "parsePublishedPostUrl" in
+          (root / "test/studio/data/round22_test.dart").read_text()
+          and "studioTablesV12Sql" in
+          (root / "test/studio/data/round22_test.dart").read_text())
+
+    # --- round 22 item 10: Request price / Project budget, Custom
+    # Requests templates and the price calculator. Source checks
+    # only; the behaviour needs a real device (see PHILOMENA.md).
+    item10_work_src = (root / "lib/studio/data/work.dart").read_text()
+    item10_storage_src = (root / "lib/app/data/storage.dart").read_text()
+    template_src = (root / "lib/studio/data/template.dart").read_text()
+    quote_src = (root / "lib/studio/data/quote.dart").read_text()
+    templates_widget_src = (
+        root / "lib/studio/widget/templates.dart"
+    ).read_text()
+    calculator_widget_src = (
+        root / "lib/studio/widget/calculator.dart"
+    ).read_text()
+    pricing_test_src = (
+        root / "test/studio/data/round22_pricing_test.dart"
+    ).read_text()
+    check("source: round 22 item 10 — Request price and Project "
+          "budget live on StudioWork, linked to a template",
+          "final double? price;" in item10_work_src
+          and "final double? budget;" in item10_work_src
+          and "final int? templateId;" in item10_work_src
+          and "studioTablesV13Sql" in item10_storage_src
+          and "CREATE TABLE IF NOT EXISTS studio_templates_table"
+          in item10_storage_src
+          and "CREATE TABLE IF NOT EXISTS studio_quotes_table"
+          in item10_storage_src
+          and "if (from < 13)" in item10_storage_src)
+    check("source: round 22 item 10 — Custom Requests templates "
+          "cover the 14 commission types, cost editable, medium "
+          "digital/traditional, no hard-coded prices",
+          "halfBody('Half-Body (Middlebody)')" in template_src
+          and "animatedIcon('Animated Icon')" in template_src
+          and "characterDesign('Custom Character Design')" in template_src
+          and "this.cost = 0" in template_src
+          and "StudioTemplateMedium.digital" in template_src
+          and "Use as new Request" in templates_widget_src
+          and "Use as new Project" in templates_widget_src)
+    check("source: round 22 item 10 — the quote totals base + "
+          "services + materials + rush + shipping, rush flat or "
+          "percent, currency a plain label",
+          "double get total => subtotal + rushAmount + shipping;"
+          in quote_src
+          and "double get rushAmount" in quote_src
+          and "bool get isProject" in quote_src
+          and "String formatAmount(double amount, String currency)"
+          in quote_src
+          and "currency = 'USD'" in quote_src
+          and "_attach()" in calculator_widget_src
+          and "'% of subtotal'" in calculator_widget_src
+          and "formatAmount(quote.subtotal, quote.currency)"
+          in calculator_widget_src)
+    check("source: round 22 item 10 — the work editor shows Price "
+          "for requests and Budget for projects, with a Calculate "
+          "button",
+          "'Price: ${formatAmount(work.price!, 'USD')}'" in works_src
+          and "'Budget: ${formatAmount(work.budget!, 'USD')}'" in works_src
+          and "'Calculate budget'" in works_src
+          and "'Calculate price'" in works_src)
+    check("source: round 22 item 10 tests cover the template types, "
+          "the quote math and the repository round-trips",
+          (root / "test/studio/data/round22_pricing_test.dart").exists()
+          and "StudioTemplateType" in pricing_test_src
+          and "StudioQuote" in pricing_test_src
+          and "expect(StudioTemplateType.values.length, 14)"
+          in pricing_test_src)
+
+    # --- round 22 published-works UI: the Commissions / Artworks /
+    # Art Trades pages list every configured source at once (one
+    # section per identity, each with its own client), the badge
+    # is a categorize menu, and works can be added by hand (by post
+    # URL or by file). Source checks only; the behaviour needs a
+    # real device (see PHILOMENA.md).
+    published_widget_src = (
+        root / "lib/studio/widget/published.dart"
+    ).read_text()
+    published_widget_test_src = (
+        root / "test/studio/widget/published_test.dart"
+    ).read_text()
+    check("source: round 22 published UI — the uploader search uses "
+          "uploaderSearchTag, never a hardcoded uploader: tag",
+          "publishedWorksSearchTags" in published_widget_src
+          and "uploaderSearchTag(host, username)" in published_widget_src
+          and "'uploader:$username" not in published_widget_src)
+    check("source: round 22 published UI — Art Trades is a page and "
+          "a filter of its own",
+          "artTrade('Art Trades')" in published_widget_src
+          and "'Art Trades'" in published_widget_src
+          and "PublishedWorkFilter.fromKind" in published_widget_src
+          and "PublishedWorkKind.artTrade => PublishedWorkFilter.artTrade"
+          in published_widget_src)
+    check("source: round 22 published UI — the badge is a categorize "
+          "menu, not tap-to-cycle",
+          "PopupMenuButton<_MarkMenuAction>" in published_widget_src
+          and "Icons.swap_horiz" in published_widget_src
+          and "_cycleMark" not in published_widget_src
+          and "allowUnmarked" in published_widget_src)
+    check("source: round 22 published UI — one section per identity "
+          "with its own client, plus a Manual section",
+          "_createClientForIdentity" in published_widget_src
+          and "Provider<Client>.value" in published_widget_src
+          and "isPublishedWorksHost" in published_widget_src
+          and "TraitsClient(" in published_widget_src
+          and "'Manual" in published_widget_src
+          and "_ManualSection" in published_widget_src
+          and "SliverMainAxisGroup" in published_widget_src)
+    check("source: round 22 published UI — manual add by URL or "
+          "file, with resolve, re-categorize and delete",
+          "_AddManualDialog" in published_widget_src
+          and "parsePublishedPostUrl" in published_widget_src
+          and "storeLocalManualFile" in published_widget_src
+          and "updateManualPublished" in published_widget_src
+          and "deleteManualPublished" in published_widget_src
+          and "FilePicker.platform.pickFiles" in published_widget_src
+          and "manualTitleFromDescription" in published_widget_src
+          and "manualPublishedFallbackTitle" in published_widget_src)
+    check("source: round 22 published UI tests cover the search "
+          "tags, the filters, the icons and the URL-parse to insert "
+          "flow",
+          (root / "test/studio/widget/published_test.dart").exists()
+          and "publishedWorksSearchTags" in published_widget_test_src
+          and "isPublishedWorksHost" in published_widget_test_src
+          and "PublishedWorkFilter" in published_widget_test_src
+          and "publishedWorkKindIcon" in published_widget_test_src
+          and "parsePublishedPostUrl" in published_widget_test_src
+          and "insertManualPublished" in published_widget_test_src)
+
+    settings_src = (root / "lib/settings/data/settings.dart").read_text()
+    check("source: round 22 published UI — Fan Arts is a fourth kind "
+          "and page of its own",
+          "fanArt('Fan Art')" in published_src
+          and "fanArt('Fan Arts')" in published_widget_src
+          and "'Fan Arts'" in published_widget_src
+          and "PublishedWorkKind.fanArt => PublishedWorkFilter.fanArt"
+          in published_widget_src
+          and "Icons.favorite" in published_widget_src)
+    check("source: round 22 published UI — marks and manual works "
+          "carry an NSFW flag (schema v14, current v15)",
+          "schemaVersion => 15" in storage_src
+          and "studioTablesV14Sql" in storage_src
+          and "ALTER TABLE studio_published_table ADD COLUMN nsfw"
+          in storage_src
+          and "ALTER TABLE studio_manual_published_table ADD COLUMN nsfw"
+          in storage_src
+          and "if (from < 14)" in storage_src
+          and "final bool nsfw" in published_src
+          and "Future<void> setMarkNsfw" in studio_repo_src
+          and "allMarkDetails" in studio_repo_src)
+    check("source: round 22 published UI — the NSFW flag is derived "
+          "from the rating unless a mark overrides it, and the "
+          "hide-NSFW switch filters every section",
+          "effectivePublishedNsfw" in published_src
+          and "publishedWorkShown" in published_src
+          and "hideNsfwPublished" in settings_src
+          and "hideNsfwPublished" in published_widget_src
+          and "onToggleNsfw" in published_widget_src
+          and "rating != Rating.s" in published_src)
+    check("source: round 22 published UI — the badge menu lists five "
+          "categories plus a checkable NSFW row",
+          "PopupMenuButton<_MarkMenuAction>" in published_widget_src
+          and "toggleNsfw" in published_widget_src
+          and "allowUnmarked" in published_widget_src
+          and "_cycleMark" not in published_widget_src)
+
+    # --- round 22 medium: every published work, request/project
+    # and reference carries a nullable StudioMedium (digital /
+    # traditional / mixed), filterable with medium chips. Source
+    # checks only; the behaviour needs a real device (see
+    # PHILOMENA.md).
+    medium_src = (root / "lib/studio/data/medium.dart").read_text()
+    repository_src = (
+        root / "lib/studio/data/studio_repository.dart"
+    ).read_text()
+    works_widget_src = (root / "lib/studio/widget/works.dart").read_text()
+    references_widget_src = (
+        root / "lib/studio/widget/references.dart"
+    ).read_text()
+    medium_test_src = (
+        root / "test/studio/data/medium_test.dart"
+    ).read_text()
+    check("source: round 22 medium — StudioMedium has digital, "
+          "traditional and mixed, stored by name, unset reads null",
+          "enum StudioMedium" in medium_src
+          and "digital('Digital')" in medium_src
+          and "traditional('Tradicional')" in medium_src
+          and "mixed('Mixed Media')" in medium_src
+          and "static StudioMedium? fromName" in medium_src
+          and "studioMediumMatches" in medium_src)
+    check("source: round 22 medium — schema v15 adds a nullable "
+          "medium column to all four tables",
+          "studioTablesV15Sql" in storage_src
+          and "ALTER TABLE studio_published_table ADD COLUMN medium TEXT;"
+          in storage_src
+          and "ALTER TABLE studio_manual_published_table ADD COLUMN "
+          "medium TEXT;" in storage_src
+          and "ALTER TABLE studio_works_table ADD COLUMN medium TEXT;"
+          in storage_src
+          and "ALTER TABLE studio_references_table ADD COLUMN medium TEXT;"
+          in storage_src
+          and "int get schemaVersion => 15;" in storage_src
+          and "if (from < 15)" in storage_src)
+    check("source: round 22 medium — the repository persists the "
+          "column on marks, manual entries, works and references",
+          "setMarkMedium" in repository_src
+          and "'medium'," in repository_src
+          and "work.medium?.name" in repository_src
+          and "reference.medium?.name" in repository_src
+          and "manual.medium?.name" in repository_src
+          and "storedMedium" in repository_src)
+    check("source: round 22 medium — medium chips on the published, "
+          "works and references pages, picker in the editors",
+          "studioMediumMatches(_mediumFilter" in published_widget_src
+          and "studioMediumMatches(_mediumFilter" in works_widget_src
+          and "medium: _mediumFilter" in references_widget_src
+          and "DropdownButtonFormField<StudioMedium?>" in published_widget_src
+          and "DropdownButtonFormField<StudioMedium?>" in works_widget_src
+          and "DropdownButtonFormField<StudioMedium?>"
+          in references_widget_src
+          and "onMediumSelected" in published_widget_src
+          and "setMarkMedium" in published_widget_src
+          and "Medio: ${work.medium!.label}" in works_widget_src)
+    check("source: round 22 medium tests cover the enum, the "
+          "repository round-trips, the filters and the v14 → v15 "
+          "migration",
+          (root / "test/studio/data/medium_test.dart").exists()
+          and "StudioMedium.fromName" in medium_test_src
+          and "setMarkMedium" in medium_test_src
+          and "filterReferences" in medium_test_src
+          and "studioTablesV15Sql" in medium_test_src
+          and "_MigrationTestUserV14" in medium_test_src)
+
+    # --- round 22 Submit part: back arrow, Save draft, Schedule
+    # (in-app only — nothing runs in the background), Submit
+    # picker pre-fill and post-success marking. Source checks
+    # only; the behaviour needs a real device (see PHILOMENA.md).
+    upload_page_src = (root / "lib/upload/widget/page.dart").read_text()
+    upload_draft_form_src = (
+        root / "lib/upload/widget/draft_form.dart"
+    ).read_text()
+    upload_draft_form_test_src = (
+        root / "test/upload/widget/upload_draft_form_test.dart"
+    ).read_text()
+    check("source: round 22 Submit — UploadPage takes an optional "
+          "StudioWork and pre-fills title, tags and description",
+          "const UploadPage({super.key, this.work});" in upload_page_src
+          and "final StudioWork? work;" in upload_page_src
+          and "_titleController.text = work.title;" in upload_page_src
+          and "_tagsController.text = work.tags.join(' ');"
+          in upload_page_src
+          and "_descriptionController.text = work.description;"
+          in upload_page_src)
+    check("source: round 22 Submit — back arrow pops, or goes home "
+          "from the drawer root",
+          "leading: BackButton(onPressed: _goBack)" in upload_page_src
+          and "Navigator.of(context).canPop()" in upload_page_src
+          and "pushNamedAndRemoveUntil('/', (_) => false)"
+          in upload_page_src)
+    check("source: round 22 Submit — Save draft stores the file "
+          "and updates a loaded draft, Schedule picks a date/time",
+          "storeLocalDraftFile" in upload_page_src
+          and "updateDraft(draft)" in upload_page_src
+          and "insertDraft(draft)" in upload_page_src
+          and "showDatePicker" in upload_page_src
+          and "showTimePicker" in upload_page_src
+          and "Scheduled uploads due" in upload_page_src
+          and "dueDraftsIn(snapshot.data!, DateTime.now())"
+          in upload_page_src
+          and "Upload now" in upload_page_src
+          and "Cancel schedule" in upload_page_src
+          and "Reschedule" in upload_page_src
+          and "Saved drafts" in upload_page_src
+          and "Original file missing" in upload_page_src)
+    check("source: round 22 Submit — scheduling is in-app only "
+          "(no background execution claimed anywhere)",
+          "nothing runs" in upload_page_src
+          and "in the background" in upload_page_src
+          and "do not run by themselves" in upload_page_src
+          and "Scheduled uploads do not run by themselves"
+          in upload_page_src)
+    check("source: round 22 Submit — a successful upload marks "
+          "the linked work published per target and deletes the "
+          "one-shot draft",
+          "markWorkPublished(fresh, url.toString())" in upload_page_src
+          and "deleteDraft(draftId)" in upload_page_src
+          and "Uploaded — draft deleted." in upload_page_src
+          and "Uploaded — work marked published, draft deleted."
+          in upload_page_src)
+    check("source: round 22 Submit — form/draft mapping helpers "
+          "are pure and tested",
+          "UploadDraft draftFromFormData" in upload_draft_form_src
+          and "UploadFormData formDataFromDraft" in upload_draft_form_src
+          and "String draftDisplayTitle" in upload_draft_form_src
+          and "UploadDraft unscheduleDraft" in upload_draft_form_src
+          and "List<UploadDraft> dueDraftsIn" in upload_draft_form_src
+          and "List<UploadDraft> pendingScheduledDraftsIn"
+          in upload_draft_form_src
+          and (root / "test/upload/widget/upload_draft_form_test.dart")
+          .exists()
+          and "dueDraftsIn" in upload_draft_form_test_src
+          and "pendingScheduledDraftsIn" in upload_draft_form_test_src
+          and "unscheduleDraft" in upload_draft_form_test_src
+          and "draftDisplayTitle" in upload_draft_form_test_src)
+
+    # --- round 22 widget wave: reactive mode icons, reference
+    # video + categories, published-work linking, Unfinished page
+    # and the Finished unpublished/published split. ---
+    drawer_src = (root / "lib/user/widget/drawer.dart").read_text()
+    works_widget_src = (root / "lib/studio/widget/works.dart").read_text()
+    refs_widget_src = (root / "lib/studio/widget/references.dart").read_text()
+    finished_src = (root / "lib/studio/widget/finished.dart").read_text()
+    unfinished_src = (root / "lib/studio/widget/unfinished.dart").read_text()
+    check("round22-ui: active drawer mode is a filled icon on full "
+          "primary with onPrimary, inactive is outlined onSurfaceVariant",
+          "Icons.image_outlined" in drawer_src
+          and "Icons.brush_outlined" in drawer_src
+          and "Icons.pets_outlined" in drawer_src
+          and "colorScheme.primary," in drawer_src
+          and "colorScheme.onPrimary," in drawer_src
+          and "colorScheme.onSurfaceVariant," in drawer_src
+          and "colorScheme.primaryContainer" not in drawer_src)
+    check("round22-ui: video references take a device file, a post "
+          "URL or a YouTube link, and file picking is video-only",
+          "FileType.video" in refs_widget_src
+          and "isYouTubeUrl" in refs_widget_src
+          and "Pick a video file" in refs_widget_src
+          and "Video URL (or leave empty)" in refs_widget_src
+          and "YouTube link" in refs_widget_src)
+    check("round22-ui: reference editor files by work, tag or custom "
+          "category and respects the stored category",
+          "SegmentedButton<StudioReferenceCategory>" in refs_widget_src
+          and "initialReferenceCategory" in refs_widget_src
+          and "Tag *" in refs_widget_src
+          and "Custom category *" in refs_widget_src
+          and "filterReferences" in refs_widget_src
+          and "categoryValue" in refs_widget_src)
+    check("round22-ui: work detail links published works by URL or "
+          "from marks, and shows the published URLs",
+          "Published works" in works_widget_src
+          and "parsePublishedPostUrl" in works_widget_src
+          and "allMarks" in works_widget_src
+          and "manualPublishedUrl" in works_widget_src
+          and "Post #" in works_widget_src
+          and "Published URLs" in works_widget_src
+          and "deleteWorkLink" in works_widget_src)
+    check("round22-ui: Unfinished lists only open works and is "
+          "exported from the widget barrel",
+          "class UnfinishedPage" in unfinished_src
+          and "isOpen" in unfinished_src
+          and "export 'unfinished.dart'" in
+          (root / "lib/studio/widget/widget.dart").read_text())
+    check("round22-ui: Finished splits unpublished (done) from "
+          "published, delivered in neither, with manual URLs and "
+          "Submit prefilled with the work",
+          "Unpublished" in finished_src
+          and "Published" in finished_src
+          and "splitFinishedWorks" in finished_src
+          and "acceptManualPublishedUrl" in finished_src
+          and "setWorkPublishedUrls" in finished_src
+          and "Add URL" in finished_src
+          and "UploadPage(work: work)" in finished_src
+          and "UploadPage(work: work)" in works_widget_src)
+    check("round22-ui: widget-wave tests cover the filters, category "
+          "defaults, URL validation and the Finished/Unfinished splits",
+          (root / "test/studio/widget/round22_ui_test.dart").exists()
+          and "filterReferences" in
+          (root / "test/studio/widget/round22_ui_test.dart").read_text()
+          and "initialReferenceCategory" in
+          (root / "test/studio/widget/round22_ui_test.dart").read_text()
+          and "acceptManualPublishedUrl" in
+          (root / "test/studio/widget/round22_ui_test.dart").read_text()
+          and "splitFinishedWorks" in
+          (root / "test/studio/widget/round22_ui_test.dart").read_text()
+          and "unfinishedWorks" in
+          (root / "test/studio/widget/round22_ui_test.dart").read_text())
+
 
     # --- live: Anubis denies the app's user agent on HTML pages,
     # while a generic browser-like agent gets the JS challenge.
@@ -3691,21 +4325,27 @@ def main() -> int:
     def fa_submit_probe() -> tuple[int, str]:
         import subprocess
 
+        # -D - dumps response headers to stdout ahead of the body:
+        # Cloudflare sometimes answers the challenge with a token
+        # payload instead of the "Just a moment..." HTML page, so
+        # the check below accepts either the page text or the
+        # `cf-mitigated: challenge` header as proof of the challenge.
         out = subprocess.run(
-            ["curl", "-s", "-w", "\n%{http_code}", "--max-time", "30",
+            ["curl", "-s", "-D", "-", "-w", "\n%{http_code}", "--max-time", "30",
              "-A", HEADERS["User-Agent"],
              "https://furaffinity.net/submit/"],
             capture_output=True, timeout=40, check=False,
         )
         text = out.stdout.decode("utf-8", errors="replace")
-        body, _, code = text.rpartition("\n")
-        return int(code.strip() or 0), body
+        head_and_body, _, code = text.rpartition("\n")
+        return int(code.strip() or 0), head_and_body
 
     fa_status, fa_body = fa_submit_probe()
     check("upload: FurAffinity /submit/ answers 403 with the "
           "Cloudflare challenge from this VM (route exists, only "
           "provable on a real device)",
-          fa_status == 403 and "Just a moment" in fa_body,
+          fa_status == 403 and ("Just a moment" in fa_body
+                                or "cf-mitigated: challenge" in fa_body.lower()),
           f"HTTP {fa_status}")
 
     # --- live: round 17 — the tag sync's Philomena path reads a
@@ -3725,8 +4365,9 @@ def main() -> int:
     # --- live: round 18 — the Commissions/Artworks pages list the
     # user's own uploads with `uploader:<username>` (the same
     # search the app runs). Okami's Derpibooru account has uploads;
-    # the e621 search answers empty for him, which is a valid
-    # result, not an error.
+    # the e621 search with that same `uploader:` tag answers empty
+    # — e621 does not understand `uploader:`, it wants `user:` (see
+    # the round 22 live check below, which returns his 11 posts).
     own = get_json("/api/v1/json/search/images",
                    {"q": "uploader:okamiarata", "per_page": 1})
     check("studio: Derpibooru uploader search returns the user's "
@@ -3735,6 +4376,32 @@ def main() -> int:
           and isinstance(own.get("images"), list)
           and len(own["images"]) > 0,
           f"total={own.get('total')}")
+
+    # --- live: round 22 — the Danbooru-family uploader search
+    # uses `user:<username>` (see uploaderSearchTag). e621 answers
+    # a bare post list (no total field), so the count is the list
+    # length; Okami has 11 uploads there.
+    def e621_user_posts(username: str) -> list:
+        import subprocess
+
+        out = subprocess.run(
+            ["curl", "-s", "--max-time", "30",
+             "-A", HEADERS["User-Agent"],
+             "https://e621.net/posts.json?tags="
+             + urllib.parse.quote(f"user:{username}") + "&limit=100"],
+            capture_output=True, timeout=40, check=True,
+        )
+        data = json.loads(out.stdout.decode("utf-8"))
+        if not isinstance(data, list):
+            raise ValueError(f"unexpected e621 response: {data!r}"[:200])
+        return data
+
+    e621_own = e621_user_posts("okamiarata")
+    check("studio: e621 user: search returns the user's own uploads "
+          "(round 22 pins the count)",
+          len(e621_own) == 11
+          and all(isinstance(post.get("id"), int) for post in e621_own),
+          f"count={len(e621_own)}")
 
     print(f"\n{CHECKS - len(FAILURES)}/{CHECKS} checks passed.")
     if FAILURES:

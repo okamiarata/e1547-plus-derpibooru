@@ -4,12 +4,52 @@ import 'package:e1547/studio/studio.dart';
 import 'package:e1547/upload/upload.dart';
 import 'package:flutter/material.dart';
 
-/// The Finished page: requests and projects that are done but not
-/// yet delivered or published.
+/// Whether [url] is a usable published URL typed by hand: a post
+/// URL on a supported source (canonicalised by
+/// [parsePublishedPostUrl]) or any other valid http(s) URL, used
+/// as-is. Anything else is null.
+String? acceptManualPublishedUrl(String url) {
+  final String trimmed = url.trim();
+  final ({String host, int? postId, String url})? parsed =
+      parsePublishedPostUrl(trimmed);
+  if (parsed != null) return parsed.url;
+  final Uri? uri = Uri.tryParse(trimmed);
+  if (uri == null ||
+      (uri.scheme != 'http' && uri.scheme != 'https') ||
+      uri.host.isEmpty) {
+    return null;
+  }
+  return trimmed;
+}
+
+/// Splits finished works into unpublished (status done) and
+/// published (status published only). Delivered works belong to
+/// neither section — they stay on the Requests/Projects pages.
+({List<StudioWork> unpublished, List<StudioWork> published}) splitFinishedWorks(
+  List<StudioWork> works,
+) => (
+  unpublished: works
+      .where((work) => work.status == StudioWorkStatus.done)
+      .toList(),
+  published: works
+      .where((work) => work.status == StudioWorkStatus.published)
+      .toList(),
+);
+
+enum _FinishedFilter { all, unpublished, published }
+
+/// The Finished page: requests and projects that are done, split
+/// into **Unpublished** (status done — waiting to be submitted or
+/// delivered) and **Published** (status published).
 ///
-/// Each item can be marked delivered or published, or sent to
-/// Submit — the upload page — to be published on a source. Tap an
-/// item to open its detail page.
+/// Delivered works are listed in neither section: a delivered
+/// work is handed over, not waiting to be published, and stays on
+/// the Requests/Projects pages.
+///
+/// Each unpublished item can be sent to Submit — the upload page,
+/// prefilled with the work — or marked delivered or published.
+/// Each published item shows its published URLs as tappable links
+/// and can have more URLs added by hand.
 class FinishedPage extends StatefulWidget {
   const FinishedPage({super.key});
 
@@ -22,7 +62,14 @@ class _FinishedPageState extends State<FinishedPage> {
     database: context.read<AppStorage>().sqlite,
   );
 
-  late Future<List<StudioWork>> _worksFuture = _repository.finishedWorks();
+  late Future<List<List<StudioWork>>> _worksFuture = _load();
+
+  _FinishedFilter _filter = _FinishedFilter.all;
+
+  Future<List<List<StudioWork>>> _load() => Future.wait([
+    _repository.finishedWorks(),
+    _repository.allWorks(status: StudioWorkStatus.published),
+  ]);
 
   @override
   void initState() {
@@ -38,7 +85,7 @@ class _FinishedPageState extends State<FinishedPage> {
 
   void _refresh() {
     if (!mounted) return;
-    setState(() => _worksFuture = _repository.finishedWorks());
+    setState(() => _worksFuture = _load());
   }
 
   Future<void> _openDetail(StudioWork work) async {
@@ -48,15 +95,77 @@ class _FinishedPageState extends State<FinishedPage> {
     _refresh();
   }
 
-  Future<void> _openSubmit() async {
+  Future<void> _openSubmit(StudioWork work) async {
     await Navigator.of(
       context,
-    ).push(MaterialPageRoute(builder: (context) => const UploadPage()));
+    ).push(MaterialPageRoute(builder: (context) => UploadPage(work: work)));
   }
 
   Future<void> _setStatus(StudioWork work, StudioWorkStatus status) async {
     await _repository.setWorkStatus(work, status);
     _refresh();
+  }
+
+  /// Adds a published URL to [work] by hand: a post URL on a
+  /// supported source is canonicalised, any other valid http(s)
+  /// URL is stored as typed. An invalid URL shows an error and
+  /// stores nothing.
+  Future<void> _addPublishedUrl(StudioWork work) async {
+    final TextEditingController controller = TextEditingController();
+    String? error;
+    final bool? added = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Add published URL'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: controller,
+                decoration: const InputDecoration(
+                  labelText: 'Published URL',
+                  hintText: 'https://…',
+                  border: OutlineInputBorder(),
+                ),
+                onChanged: (_) {
+                  if (error != null) setDialogState(() => error = null);
+                },
+              ),
+              if (error != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                final String? url = acceptManualPublishedUrl(controller.text);
+                if (url == null) {
+                  setDialogState(() => error = 'That is not a valid URL.');
+                  return;
+                }
+                final List<String> urls = List<String>.of(work.publishedUrls);
+                if (!urls.contains(url)) urls.add(url);
+                await _repository.setWorkPublishedUrls(work, urls);
+                if (context.mounted) Navigator.of(context).pop(true);
+              },
+              child: const Text('Add URL'),
+            ),
+          ],
+        ),
+      ),
+    );
+    controller.dispose();
+    if (added ?? false) _refresh();
   }
 
   @override
@@ -68,7 +177,7 @@ class _FinishedPageState extends State<FinishedPage> {
       body: LimitedWidthLayout.builder(
         builder: (context) => ValueListenableBuilder<int>(
           valueListenable: StudioRepository.version,
-          builder: (context, _, _) => FutureBuilder<List<StudioWork>>(
+          builder: (context, _, _) => FutureBuilder<List<List<StudioWork>>>(
             future: _worksFuture,
             builder: (context, snapshot) {
               if (snapshot.connectionState == ConnectionState.waiting) {
@@ -80,8 +189,9 @@ class _FinishedPageState extends State<FinishedPage> {
                   title: Text('Failed to load finished works'),
                 );
               }
-              final List<StudioWork> works = snapshot.data ?? [];
-              if (works.isEmpty) {
+              final List<StudioWork> done = snapshot.data?[0] ?? [];
+              final List<StudioWork> published = snapshot.data?[1] ?? [];
+              if (done.isEmpty && published.isEmpty) {
                 return const Center(
                   child: Padding(
                     padding: EdgeInsets.all(32),
@@ -98,7 +208,9 @@ class _FinishedPageState extends State<FinishedPage> {
                         SizedBox(height: 8),
                         Text(
                           'Requests and projects you mark done wait '
-                          'here until they are delivered or published.',
+                          'here until they are delivered or published. '
+                          'Delivered works stay on the Requests and '
+                          'Projects pages.',
                           textAlign: TextAlign.center,
                         ),
                       ],
@@ -106,12 +218,69 @@ class _FinishedPageState extends State<FinishedPage> {
                   ),
                 );
               }
-              return ListView.builder(
+              return ListView(
                 padding: LimitedWidthLayout.of(
                   context,
                 ).padding.add(defaultActionListPadding),
-                itemCount: works.length,
-                itemBuilder: (context, index) => _workTile(works[index]),
+                children: [
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        ChoiceChip(
+                          label: const Text('All'),
+                          selected: _filter == _FinishedFilter.all,
+                          onSelected: (_) =>
+                              setState(() => _filter = _FinishedFilter.all),
+                        ),
+                        const SizedBox(width: 8),
+                        ChoiceChip(
+                          label: const Text('Unpublished'),
+                          selected: _filter == _FinishedFilter.unpublished,
+                          onSelected: (_) => setState(
+                            () => _filter = _FinishedFilter.unpublished,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        ChoiceChip(
+                          label: const Text('Published'),
+                          selected: _filter == _FinishedFilter.published,
+                          onSelected: (_) => setState(
+                            () => _filter = _FinishedFilter.published,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Delivered works are not listed here — they stay on '
+                    'the Requests and Projects pages.',
+                  ),
+                  const SizedBox(height: 8),
+                  if (_filter != _FinishedFilter.published) ...[
+                    _sectionHeader('Unpublished'),
+                    if (done.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 8),
+                        child: Text('No unpublished works.'),
+                      )
+                    else
+                      for (final StudioWork work in done)
+                        _workTile(work, published: false),
+                  ],
+                  if (_filter != _FinishedFilter.unpublished) ...[
+                    _sectionHeader('Published'),
+                    if (published.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 8),
+                        child: Text('No published works yet.'),
+                      )
+                    else
+                      for (final StudioWork work in published)
+                        _workTile(work, published: true),
+                  ],
+                ],
               );
             },
           ),
@@ -120,7 +289,15 @@ class _FinishedPageState extends State<FinishedPage> {
     );
   }
 
-  Widget _workTile(StudioWork work) {
+  Widget _sectionHeader(String title) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 8),
+    child: Text(
+      title,
+      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+    ),
+  );
+
+  Widget _workTile(StudioWork work, {required bool published}) {
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(8),
@@ -138,34 +315,72 @@ class _FinishedPageState extends State<FinishedPage> {
                 [
                   work.kind.label,
                   if (work.requester.isNotEmpty) 'for ${work.requester}',
-                  'done ${DateFormatting.named(work.updatedAt)}',
+                  if (published)
+                    'published ${DateFormatting.named(work.updatedAt)}'
+                  else
+                    'done ${DateFormatting.named(work.updatedAt)}',
                 ].join(' • '),
               ),
               onTap: () => _openDetail(work),
             ),
+            if (published && work.publishedUrls.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (final String url in work.publishedUrls)
+                      ListTile(
+                        dense: true,
+                        leading: const Icon(Icons.link, size: 20),
+                        title: Text(url, overflow: TextOverflow.ellipsis),
+                        onTap: () => launch(url),
+                      ),
+                  ],
+                ),
+              ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8),
               child: Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  FilledButton.icon(
-                    onPressed: _openSubmit,
-                    icon: const Icon(Icons.cloud_upload),
-                    label: const Text('Submit'),
-                  ),
-                  FilledButton.tonalIcon(
-                    onPressed: () =>
-                        _setStatus(work, StudioWorkStatus.delivered),
-                    icon: const Icon(Icons.send),
-                    label: const Text('Mark delivered'),
-                  ),
-                  FilledButton.tonalIcon(
-                    onPressed: () =>
-                        _setStatus(work, StudioWorkStatus.published),
-                    icon: const Icon(Icons.publish),
-                    label: const Text('Mark published'),
-                  ),
+                  if (!published) ...[
+                    FilledButton.icon(
+                      onPressed: () => _openSubmit(work),
+                      icon: const Icon(Icons.cloud_upload),
+                      label: const Text('Submit'),
+                    ),
+                    FilledButton.tonalIcon(
+                      onPressed: () =>
+                          _setStatus(work, StudioWorkStatus.delivered),
+                      icon: const Icon(Icons.send),
+                      label: const Text('Mark delivered'),
+                    ),
+                    FilledButton.tonalIcon(
+                      onPressed: () =>
+                          _setStatus(work, StudioWorkStatus.published),
+                      icon: const Icon(Icons.publish),
+                      label: const Text('Mark published'),
+                    ),
+                  ] else ...[
+                    FilledButton.icon(
+                      onPressed: () => _addPublishedUrl(work),
+                      icon: const Icon(Icons.add_link),
+                      label: const Text('Add URL'),
+                    ),
+                    FilledButton.tonalIcon(
+                      onPressed: () =>
+                          _setStatus(work, StudioWorkStatus.delivered),
+                      icon: const Icon(Icons.send),
+                      label: const Text('Mark delivered'),
+                    ),
+                    FilledButton.tonalIcon(
+                      onPressed: () => _setStatus(work, StudioWorkStatus.done),
+                      icon: const Icon(Icons.undo),
+                      label: const Text('Back to finished'),
+                    ),
+                  ],
                 ],
               ),
             ),

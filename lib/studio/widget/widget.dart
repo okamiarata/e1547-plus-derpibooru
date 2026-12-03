@@ -1,3 +1,4 @@
+export 'calculator.dart';
 export 'detail.dart';
 export 'editor.dart';
 export 'finished.dart';
@@ -9,4 +10,6 @@ export 'placeholder.dart';
 export 'published.dart';
 export 'references.dart';
 export 'tasks.dart';
+export 'templates.dart';
+export 'unfinished.dart';
 export 'works.dart';

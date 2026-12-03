@@ -61,6 +61,22 @@ class Settings extends NotifiedSettings {
     values: GridQuilt.values,
   );
 
+  /// Hide NSFW-flagged works on the creator portfolio pages
+  /// (Commissions / Artworks / Art Trades / Fan Arts). There is
+  /// no app-wide NSFW switch to reuse: the only existing
+  /// content hiding is the per-identity tag denylist
+  /// (`Traits.denylist`, matched by `PostFilter` — a user can
+  /// blacklist `rating:e` / `rating:q` per source, but that is
+  /// per-source, needs the tag syntax, and never covers manual
+  /// entries), so this is a new global setting for the portfolio
+  /// only — creator mode doubles as a portable portfolio to show
+  /// clients, and NSFW work must hide in one switch. Default
+  /// off: NSFW works show until the user turns this on.
+  late final ValueNotifier<bool> hideNsfwPublished = createSetting(
+    key: 'hideNsfwPublished',
+    initialValue: false,
+  );
+
   late final ValueNotifier<bool> filterUnseenFollows = createSetting(
     key: 'filterUnseenFollows',
     initialValue: false,

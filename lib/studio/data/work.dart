@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:e1547/studio/data/medium.dart';
+
 /// What kind of studio work this is.
 ///
 /// Requests, trades and personal works are tracked on the Requests
@@ -79,8 +81,13 @@ class StudioWork {
     this.tags = const [],
     this.urgency = StudioWorkUrgency.medium,
     this.technique = '',
+    this.medium,
     this.dueDate,
     this.status = StudioWorkStatus.pending,
+    this.publishedUrls = const [],
+    this.price,
+    this.budget,
+    this.templateId,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) : createdAt = createdAt ?? _epoch,
@@ -101,6 +108,18 @@ class StudioWork {
         tags = [];
       }
     }
+    List<String> publishedUrls = [];
+    final Object? rawUrls = row['published_urls'];
+    if (rawUrls is String && rawUrls.isNotEmpty) {
+      try {
+        final Object? decoded = jsonDecode(rawUrls);
+        if (decoded is List) {
+          publishedUrls = decoded.map((url) => url.toString()).toList();
+        }
+      } on FormatException {
+        publishedUrls = [];
+      }
+    }
     DateTime parseDate(Object? value) {
       if (value is String && value.isNotEmpty) {
         return DateTime.tryParse(value) ?? _epoch;
@@ -117,8 +136,13 @@ class StudioWork {
       tags: tags,
       urgency: StudioWorkUrgency.fromName(row['urgency'] as String?),
       technique: row['technique'] as String? ?? '',
+      medium: StudioMedium.fromName(row['medium'] as String?),
       dueDate: _parseDateOrNull(row['due_date']),
       status: StudioWorkStatus.fromName(row['status'] as String?),
+      publishedUrls: publishedUrls,
+      price: (row['price'] as num?)?.toDouble(),
+      budget: (row['budget'] as num?)?.toDouble(),
+      templateId: row['template_id'] as int?,
       createdAt: parseDate(row['created_at']),
       updatedAt: parseDate(row['updated_at']),
     );
@@ -155,10 +179,34 @@ class StudioWork {
   /// e.g. digital illustration, watercolor, 3D, pixel art…
   final String technique;
 
+  /// The medium the work is made in (see [StudioMedium]) — the
+  /// high-level category, while [technique] is the specific one.
+  /// Null when unset; set in the work editor. Rows written before
+  /// schema v15 have no column and read as null (unset).
+  final StudioMedium? medium;
+
   /// Calendar day this work is due, if any.
   final DateTime? dueDate;
 
   final StudioWorkStatus status;
+
+  /// Canonical URLs of the posts this work was published as, in
+  /// publication order (see `StudioRepository.markWorkPublished`).
+  final List<String> publishedUrls;
+
+  /// The request's price (requests, trades and personal works),
+  /// or null when no price is set. Projects use [budget] instead
+  /// — the words stay distinct: requests talk about "precio",
+  /// projects about "presupuesto".
+  final double? price;
+
+  /// The project's budget, or null when no budget is set.
+  /// Only projects use this.
+  final double? budget;
+
+  /// The template this work was created from, if any
+  /// (`studio_templates_table` id).
+  final int? templateId;
 
   final DateTime createdAt;
 
@@ -190,8 +238,13 @@ class StudioWork {
     'tags': jsonEncode(tags),
     'urgency': urgency.name,
     'technique': technique,
+    'medium': medium?.name,
     'due_date': dueDate?.toIso8601String(),
     'status': status.name,
+    'published_urls': jsonEncode(publishedUrls),
+    'price': price,
+    'budget': budget,
+    'template_id': templateId,
     'created_at': createdAt.toIso8601String(),
     'updated_at': updatedAt.toIso8601String(),
   };
@@ -205,10 +258,19 @@ class StudioWork {
     List<String>? tags,
     StudioWorkUrgency? urgency,
     String? technique,
+    StudioMedium? medium,
     DateTime? dueDate,
     StudioWorkStatus? status,
+    List<String>? publishedUrls,
+    double? price,
+    double? budget,
+    int? templateId,
     DateTime? createdAt,
     DateTime? updatedAt,
+
+    /// Clears [medium] (copyWith cannot set a nullable field to
+    /// null on its own).
+    bool clearMedium = false,
   }) => StudioWork(
     id: id ?? this.id,
     title: title ?? this.title,
@@ -218,8 +280,13 @@ class StudioWork {
     tags: tags ?? this.tags,
     urgency: urgency ?? this.urgency,
     technique: technique ?? this.technique,
+    medium: clearMedium ? null : (medium ?? this.medium),
     dueDate: dueDate ?? this.dueDate,
     status: status ?? this.status,
+    publishedUrls: publishedUrls ?? this.publishedUrls,
+    price: price ?? this.price,
+    budget: budget ?? this.budget,
+    templateId: templateId ?? this.templateId,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
   );

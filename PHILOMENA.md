@@ -1365,6 +1365,538 @@ matches its code):
   real upload still needs a real-device check with a real
   session (see FURAFFINITY.md, "What Okami must test").
 
+### Round 22 — creator data layer: manual published works, upload drafts, work links, reference categories, published URLs (2026-12-03)
+
+Data layer only — no widgets yet. The next wave builds the
+manual-entries UI, the Save/Schedule buttons on the Upload page
+and the reference categories on top of these models; the public
+API names below are the contract.
+
+- **Storage** — schema v11 → v12 (`lib/app/data/storage.dart`,
+  `studioTablesV12Sql`, run on fresh installs and under
+  `if (from < 12)` on upgrade): three new raw-SQL tables —
+  `studio_manual_published_table` (hand-recorded published works:
+  host, post id, kind, title, post URL, thumbnail URL, local file
+  in the app support directory's `studio_manual/` folder),
+  `studio_drafts_table` (uploads saved for later or scheduled:
+  title, local file in `studio_drafts/`, tags, Philomena rating
+  word, description, sources, target identity ids, anonymous,
+  the FurAffinity fields — category, theme, species, gender,
+  scrap, lock-comments, folder ids — linked work id,
+  `scheduled_at`, created/updated times) and
+  `studio_work_links_table` (one published post linked to a
+  request/project: work id, host, post id, URL, title, kind) —
+  plus `category_type` / `category_value` on
+  `studio_references_table` and `published_urls` (JSON, default
+  `'[]'`) on `studio_works_table`. Same raw-SQL pattern as the
+  other studio tables, no generated Drift code.
+- **Models** (`lib/studio/data/`) — `ManualPublishedWork`
+  (`host` '' and `postId` null mean a local file only, no source),
+  `UploadDraft` (`scheduledAt` null = plain draft, set = scheduled;
+  `fileName` null = file lost or never picked), `StudioWorkLink`,
+  all in the existing model style (`fromRow` / `fromJson` /
+  `toJson` / `copyWith`, `_epoch` fallback). `PublishedWorkKind`
+  gains `artTrade('Art Trade')` (commission, artwork, artTrade).
+  `StudioReferenceKind` gains `video('Video')`;
+  `StudioReference` gains `StudioReferenceCategory`
+  (`work`/`tag`/`custom`) with `categoryType` and `categoryValue`
+  (tag string when tag, free text when custom, '' when work) — a
+  legacy row without the columns defaults to `work` when it has a
+  `workId`, else `custom`. `StudioWork` gains `publishedUrls`.
+  (`copyWith` cannot clear a nullable field to null — same as
+  `StudioWork.dueDate`, the editors build the model directly.)
+- **Repository** (`StudioRepository`) — manual entries
+  (`insert/update/delete/all/getManualPublished`, kind filter,
+  `storeLocalManualFile` / `localManualFile` /
+  `deleteLocalManualFile`, folder `studio_manual`), drafts
+  (`insert/update/delete/all/getDraft`, `dueDrafts` — scheduled
+  and due, oldest first — `storeLocalDraftFile` /
+  `localDraftFile` / `deleteLocalDraftFile`, folder
+  `studio_drafts`), work links (`insertWorkLink`,
+  `deleteWorkLink`, `allWorkLinks`), references and works extended
+  with the new columns, `setWorkPublishedUrls` and
+  `markWorkPublished` (sets status to Published and appends the
+  URL, once — no duplicates — one statement, one activity entry).
+  Deleting a manual entry or a draft deletes its local file.
+  Deleting a work now also deletes its work links and sets
+  `work_id = NULL` on its drafts — a draft is the user's
+  upload-in-progress and is never deleted with the work. Every
+  write logs an activity entry (new sections `manual`, `draft`,
+  `work-link`).
+- **Helpers** (`lib/studio/data/links.dart`) —
+  `uploaderSearchTag(host, username)`: Danbooru-family hosts
+  (`e621.net`, `e926.net`, `blep.art`, via `isDanbooruUploadHost`)
+  search by `user:<username>`; every other host keeps
+  `uploader:<username>` (Philomena verified live: 11 posts on
+  Derpibooru; FA keeps it too — its adapter translates it to
+  `@username`). `parsePublishedPostUrl(url)` parses a post URL on
+  a supported source into host, post id and canonical URL
+  (Philomena hosts `/images/<id>`, e621 family `/posts/<id>`, FA
+  `/view/<id>`; trailing slug, query and fragment ignored; null
+  otherwise). `isYouTubeUrl(url)` recognises watch (including
+  `music.youtube.com`), `youtu.be` and shorts links with a video
+  id present. `manualPublishedUrl(host, postId)` builds the
+  canonical post URL per host (unknown host → `https://<host>/`,
+  never throws).
+- **Scheduling semantics** — in-app only, like the Tasks
+  reminders (round 18): a draft stores `scheduledAt`; nothing
+  runs in the background and no OS notification is scheduled.
+  The Upload page surfaces due drafts for the user to send.
+- **Tests** (`test/studio/data/round22_test.dart`, 25 tests) —
+  artTrade round-trip, manual CRUD + kind filter + local-file
+  delete, draft CRUD + `dueDrafts` ordering + null `scheduledAt`,
+  work-link CRUD + delete cascade (links gone, draft `workId`
+  nulled), reference category round-trips + video kind, work
+  `publishedUrls` + `markWorkPublished` (status, append, no
+  duplicates), URL parser / uploader tag / YouTube cases for
+  every host, and the migration proved against a real in-memory
+  `AppDatabase` (fresh v12 tables) and by running the v12 SQL
+  over a v11-shaped database. Local-file tests mock
+  `path_provider`'s method channel to a temp dir. The mapping
+  script pins the e621 `user:okamiarata` search live: 11 posts.
+- **Compile note** — the new enum values made four exhaustive
+  switches in `lib/studio/widget/published.dart` and
+  `lib/studio/widget/references.dart` non-exhaustive, so this
+  round adds only the missing arms there (artTrade filters like
+  artwork on the existing search pages and its mark taps to
+  unmarked; video gets a `video_library` tile icon). No widget
+  behaviour or page was built — that is the widget wave's.
+- **Untested live:** everything UI (manual entries, Save /
+  Schedule on the Upload page, due drafts, reference categories
+  and video references, published URLs on work details) needs a
+  real-device check. The upgrade migration (schema v11 → v12 on
+  install-over) is only verifiable by installing over the
+  release build.
+
+### Round 22 — Works / References / Finished UI (2026-12-03)
+
+The widget wave on top of the round-22 data layer above — no
+model or repository change, only the pages
+(`lib/user/widget/drawer.dart`, `lib/studio/widget/works.dart`,
+`references.dart`, `finished.dart`, new `unfinished.dart`
+exported from the widget barrel), the pure UI logic tested in
+`test/studio/widget/round22_ui_test.dart` (14 tests) and the
+mapping-script source checks. The Submit picker
+(`UploadPage(work: work)`, prefill + post-success
+`markWorkPublished`) is the Submit part's — this wave only
+calls it.
+
+- **Mode icons** (`DrawerModeSwitcher` only — taps,
+  persistence and refresh unchanged): the active mode is now
+  unmistakable in every theme — filled icon variant on a full
+  `primary` background with `onPrimary` foreground; inactive
+  modes use the outlined variant with `onSurfaceVariant`
+  foreground. The old `primaryContainer` / `onPrimaryContainer`
+  pair read as unmarked in Okami's theme. Viewer
+  `image`/`image_outlined`, creator `brush`/`brush_outlined`,
+  characters `pets`/`pets_outlined`; tooltips and layout
+  unchanged.
+- **References: video** — a video reference is a video file
+  from the device (same local-file flow as file references,
+  file picker restricted to `FileType.video`), a video post URL
+  from any supported source, or a YouTube link
+  (`isYouTubeUrl` labels it on the tile and in the editor).
+  The tile opens URL references in the browser; a local video
+  file has no open button (a stored file name is not a URL —
+  `isOpenableReferencePath` tells them apart). The kind help
+  text says all three forms.
+- **References: categories** — the editor gains a
+  category-type selector (Work / Tag / Custom) with the matching
+  field: Work → the existing linked-work dropdown (stores
+  `workId`, value `''`); Tag → a tag text field (stores the tag
+  in `categoryValue`, `workId` null); Custom → a free-text field
+  (same storage). Opening an existing reference respects its
+  stored `categoryType` (`initialReferenceCategory`); a new
+  reference from a work detail page starts in Work, from the
+  library in Custom. The page keeps the All + per-work chips and
+  gains a second chip row with the tag/custom values present in
+  the library (`#tag` for tags, plain text for custom); search
+  now covers `categoryValue` too.
+- **Projects/Requests linking** — the work detail page gains a
+  **Published works** section next to References/Notes: the
+  work's `StudioWorkLink`s (title, host, kind icon; tap opens
+  the URL) with add/remove, plus the work's `publishedUrls`
+  (from Finished/published marking) as tappable links under a
+  "Published URLs" heading in the same section. Add offers
+  pasting a post URL (parsed with `parsePublishedPostUrl` —
+  anything else shows an error; title is `Post #<id> on <host>`
+  since no post is fetched) or picking from the user's marked
+  published works — all marks across hosts, read by looping
+  `allMarks(host)` over the identities' hosts (the repository
+  has no all-hosts read), kind taken from the mark, URL built
+  with `manualPublishedUrl`. Kind defaults to artwork in the
+  URL flow. References stay linked via `workId` as before.
+- **Unfinished** — new `UnfinishedPage`
+  (`lib/studio/widget/unfinished.dart`): all projects +
+  requests NOT finished, i.e. status pending or inProgress,
+  filtered client-side from `allWorks` by `isOpen`. Same list
+  look as Finished (tile + tap to detail). The drawer entry is
+  NOT in this wave — the parent adds it to
+  `lib/app/data/navigation.dart`:
+  `NamedRouterDrawerDestination(path: '/unfinished', name:
+  'Unfinished', icon: const Icon(Icons.pending_actions),
+  builder: (context) => const UnfinishedPage(), group:
+  _drawerCreatorGroup, visible: _visibleInCreator)` (creator
+  group, visible in creator mode).
+- **Finished split** — the page now loads done works
+  (`finishedWorks()`) and published works
+  (`allWorks(status: published)`) and shows them under
+  **Unpublished** (status done) and **Published** (status
+  published only) with All / Unpublished / Published filter
+  chips. Delivered is in NEITHER section — a delivered work is
+  handed over, not waiting to be published, and stays on the
+  Requests/Projects pages (the page says so under the chips).
+  Each published entry shows its `publishedUrls` as tappable
+  links plus an **Add URL** action: a post URL on a supported
+  source is canonicalised (`parsePublishedPostUrl`), any other
+  valid http(s) URL is stored as typed
+  (`acceptManualPublishedUrl`, via `setWorkPublishedUrls`,
+  de-duplicated); anything else shows an error. Submit on an
+  unpublished (done) entry — on Finished and on the work detail
+  page — now opens `UploadPage(work: work)` instead of the bare
+  `UploadPage()`, so the form prefills from the work. Works
+  uploaded via Submit and marked published appear under
+  Published automatically via status.
+- **Tests** (`test/studio/widget/round22_ui_test.dart`, 14
+  tests) — reference filters (work, category value, search over
+  title/note/path/categoryValue), category defaults (stored
+  category kept, work preset → Work, library → Custom),
+  openable-path detection, manual-URL acceptance (canonicalise
+  / accept-as-typed / reject), the Finished split (delivered in
+  neither section) and the Unfinished filter.
+- **Untested live:** everything in this wave needs Okami's
+  phone — mode icons now clearly marking the active mode in
+  his theme; References video (file / post URL / YouTube) +
+  tag/custom categories + the category chip row; linking a
+  published work to a request/project by URL and from marks;
+  Unfinished listing only open works; the Finished split
+  (unpublished vs published, manual URL add, Submit from a
+  done work prefilling the upload form).
+
+### Round 22 — Submit part: back arrow, Save draft, Schedule, Submit picker (2026-12-03)
+
+The Upload page builds on the round-22 data layer above — no
+model or repository change, only the page
+(`lib/upload/widget/page.dart`), a pure form ↔ draft mapping
+(`lib/upload/widget/draft_form.dart`, tested in
+`test/upload/widget/upload_draft_form_test.dart`, 10 tests) and
+the mapping-script source checks.
+
+- **Back arrow** — the page is a drawer destination (unique
+  route, nothing to pop), so `DefaultAppBar` would only show the
+  drawer button. It now passes an explicit `BackButton` leading:
+  pop when the page was pushed (Finished / work detail), else go
+  home with `pushNamedAndRemoveUntil('/', (_) => false)` — the
+  same mechanism the drawer uses for Home.
+- **Save draft** (app-bar save icon) — copies the picked file
+  into `studio_drafts/` at save time via `storeLocalDraftFile`
+  and stores only its name, with title (FA title, else file
+  name, else "Untitled draft"), raw tag text, rating,
+  description, sources, selected target ids, anonymous flag and
+  all FA fields; a draft opened from a finished work keeps its
+  `workId`. Saving a loaded draft updates it (`updateDraft`,
+  tracked by its id) instead of duplicating it; an unchanged
+  loaded file is reused, not re-copied, and a replaced or
+  removed file drops the old copy.
+- **Drafts section** — below the form (after the Upload button
+  and the manual-upload note): every saved draft with title/file
+  name, target count, saved date and a "Scheduled for <date>"
+  badge when scheduled. Tap loads it back (file restored from
+  `localDraftFile` as a `PlatformFile` with its stored path and
+  size; a missing file still loads the metadata and says
+  "original file missing — pick a file again", also as a hint in
+  the file card). Delete asks first and deletes the local file
+  too (`deleteDraft`). A loaded draft is marked "Loaded".
+- **Schedule** (app-bar schedule icon) — date picker + time
+  picker (same pattern as the Tasks reminder picker), then the
+  draft is saved with `scheduledAt`. **In-app only: a scheduled
+  upload does NOT run by itself** — the app has no background
+  scheduler and schedules no OS notification. When the Upload
+  page opens, `dueDrafts()` feeds a "Scheduled uploads due"
+  card at the top listing due drafts with **Upload now** (loads
+  the draft and starts the upload on its selected targets),
+  **Reschedule** (new date/time, without loading the form) and
+  **Cancel schedule** (clears `scheduledAt` — built directly,
+  since `copyWith` cannot clear a nullable field — and keeps a
+  plain draft). Not-yet-due drafts show their date in the drafts
+  list. After a successful upload from a draft the draft is
+  deleted (one-shot schedule: the least surprising behaviour)
+  and the snackbar says so.
+- **Submit picker** — `UploadPage({super.key, this.work})` with
+  `work` a nullable `StudioWork?` (existing `const UploadPage()`
+  call sites keep compiling; the Finished/detail buttons call
+  `UploadPage(work: work)`). With a work, the title, tags and
+  description are pre-filled and a banner says so; the file is
+  still picked by hand. After a successful upload, each target
+  that succeeded (this batch only) calls
+  `_repository.markWorkPublished(work, resultUrl)` — the work
+  is re-fetched before each call, because marking appends to the
+  passed work's URLs and a stale copy would drop the previous
+  target's URL — so the work appears in Finished/published with
+  its URL(s); the Finished page refreshes via the repository
+  version notifier.
+- **Untested live:** back arrow from Submit (drawer → home,
+  pushed → back to Finished); Save draft → reopen Upload →
+  draft listed → load it → form restored incl. file; schedule a
+  draft 2 minutes ahead → reopen Upload after the time → due
+  card → Upload now works; cancel/reschedule; Submit picker
+  from a finished work (prefill + after upload the work shows
+  in Finished/published with its URL); draft deleted after a
+  successful upload.
+
+### Round 22 — published-works pages UI (2026-12-03)
+
+The Commissions / Artworks / Art Trades pages
+(`lib/studio/widget/published.dart`, tested in
+`test/studio/widget/published_test.dart`, 15 tests) build on the
+round-22 data layer above — no model or repository change, only
+the page plus the mapping-script source checks.
+
+- **e621 uploader-search fix** — the page used to build
+  `'uploader:$username order:id_desc'` for every host, and e621
+  answers that with nothing. It now builds the tags with
+  `publishedWorksSearchTags(host, username)`, which uses the data
+  layer's `uploaderSearchTag`: `user:<username>` on Danbooru-family
+  hosts, `uploader:<username>` everywhere else. The live check
+  already existed in the mapping script (e621 `user:okamiarata`
+  → his 11 posts).
+- **Art Trades as a third kind** — `PublishedWorksPage` accepts
+  `PublishedWorkKind.artTrade` (title "Art Trades", default filter
+  Art Trades). The old private `_MarkFilter` is now the public
+  `PublishedWorkFilter` (all / commission / artwork / artTrade /
+  unmarked, with `matchesPost` / `matchesManual` and
+  `fromKind`) so the filter logic is unit-testable; the
+  placeholder behaviour (artTrade filtering like artwork, tap to
+  unmarked) is gone.
+- **Categorize dropdown (replaces tap-to-cycle)** — the badge is
+  now a `PopupMenuButton<PublishedWorkKind?>` listing all four
+  options (Unmarked / Commission / Artwork / Art Trade) with the
+  current one checked; picking one calls `setMark` / `clearMark`
+  directly (host + post id). Icons stay handshake (commission)
+  and palette (artwork); art trade is `Icons.swap_horiz`. Manual
+  entries use the same menu minus Unmarked — a manual entry
+  always has a kind — and update via `updateManualPublished`.
+- **All sources at once, grouped by source + manual group** —
+  the page lists every source identity with a username on a
+  supported host (Philomena / Danbooru family / FurAffinity,
+  `isPublishedWorksHost`); identities without a username or on
+  other hosts are skipped, and with no source at all the page
+  keeps the "Sign in to see your published works" empty state
+  (now with an "Add manually" button). **Design chosen: one
+  Client per identity, nested.** Each section builds its own
+  client with `ClientFactory.create` (own `TraitsClient`, activated
+  for that identity, so its denylist applies; rotated Philomena
+  cookies persist back onto that identity) and scopes it with
+  `Provider<Client>.value`, so the section's
+  `PostPageQueryBuilder` — which reads its `Client` from context
+  — runs that identity's own uploader search as an independent
+  paged grid. All sections share the page's single
+  `CustomScrollView` (each section returns a
+  `SliverMainAxisGroup` of header + grid), so the filter chips
+  apply across every section. The fallback (loading each source
+  through a `PostClient` directly into a plain grid) was not
+  needed: the nested provider works because every widget between
+  the provider and the grid (`FilterControllerProvider`,
+  `PostParamsController`, `PagedQueryBuilder`, `QueryFilter`) is
+  render-object transparent. Caveat: post thumbnails still load
+  through the app-wide image cache built from the *active*
+  client's dio — fine for the public CDN thumbnails, but a
+  thumbnail that needs another source's session would not load
+  while that source is not active. Marks are loaded per host
+  (`allMarks` per section host) and refreshed on the repository
+  version notifier.
+- **Manual adds** (+ button in the app bar, "Add manually" in
+  the empty state) — a dialog with a category picker, then either
+  a post URL or a picked file. **By URL:** the URL is parsed with
+  `parsePublishedPostUrl`; an unsupported URL shows an inline
+  error and nothing is stored. **Title/thumbnail resolution
+  path: resolved at add time through the client of the identity
+  on that host** (a temporary per-identity client built the same
+  way as the sections, `client.posts.get(id:)` — so FurAffinity
+  titles resolve too, since the FA parser puts the submission
+  title in the post description — disposed right after); the
+  title is the post description's first non-empty line, cut to 80
+  characters, and the thumbnail is `post.preview ?? post.sample`.
+  When no identity on that host is configured, or the fetch
+  fails, the entry stores `Post #<id> on <host>` with no
+  thumbnail — the tile still shows title + host + kind. **By
+  file:** `FilePicker` (images, one file), copied into
+  `studio_manual/` via `storeLocalManualFile`, title is the file
+  name without its extension. Tiles show the local image via
+  `Image.file` (`localManualFile`) or the thumbnail via
+  `Image.network`, with a placeholder icon when neither exists;
+  tapping a URL entry opens it in the browser (`launch`), tapping
+  a local file opens it full-screen (`InteractiveViewer` page).
+  Delete asks first and deletes the local file too
+  (`deleteManualPublished`).
+- **Art Trades drawer route:** added during integration in
+  `lib/app/data/navigation.dart` (`path: '/art-trades'`, icon
+  `Icons.swap_horiz`, `PublishedWorksPage(kind: PublishedWorkKind.artTrade)`,
+  creator group, visible in creator mode), placed with the other
+  published-works destinations.
+- **Untested live:** e621 Commissions now listing Okami's 11
+  uploads (`user:okamiarata`); the Art Trades page + filter;
+  the dropdown (pick each option directly, incl. Unmarked
+  clearing the mark); all-sources grouping (Derpibooru + e621 +
+  FA accounts together, each section under its own header);
+  manual add by URL (Derpibooru / e621 / FA links, incl. the
+  fallback title when the post cannot be resolved) and by file;
+  manual re-categorize and delete (local file removed too).
+
+### Round 22 — Request price, Project budget, Custom Requests templates, price calculator (2026-12-03)
+
+- **Request price / Project budget (schema v13)** — `StudioWork`
+  gains nullable `price`, `budget` and `templateId`
+  (`studioTablesV13Sql`, `ALTER TABLE studio_works_table ADD COLUMN`
+  for each, run on fresh installs and under `if (from < 13)`).
+  Requests (and trades / personal works) use `price`; projects use
+  `budget` instead — never both. The technique field (free text)
+  and the urgency level were already stored and are reused, not
+  duplicated. `WorkEditorPage` shows a numeric Price field for
+  non-projects and a Budget field for projects (empty = null,
+  negative / non-numeric rejected); the detail page shows a
+  `Price: USD …` / `Budget: USD …` chip plus a "Calculate price" /
+  "Calculate budget" button.
+- **Custom Requests templates** (`lib/studio/data/template.dart`,
+  `studio_templates_table`) — `StudioTemplate` (name, type, cost,
+  medium digital/traditional, created/updated). The 14 types come
+  from Okami's brief, grounded in the furryguides.com 2026 guide,
+  VGen listings and artist price pages: Icon / Headshot, Bust,
+  Half-Body (Middlebody), Fullbody, Reference Sheet, Chibi, Full
+  Illustration / Scene, Wallpaper, Animated Icon, YCH, Emotes /
+  Stickers pack, Sketch, Custom Character Design, Badge. The cost
+  defaults to 0 and is editable per template — **no dollar amounts
+  are hard-coded anywhere**; the artist sets their own prices.
+  `CustomRequestsPage` (creator mode, `/custom-requests`) lists the
+  templates with create / edit / delete; each template's popup menu
+  offers "Use as new Request" (opens `WorkEditorPage` pre-filled,
+  price = template cost, `templateId` kept) and "Use as new
+  Project" (same, but budget = template cost instead of a price).
+  A Request created from a template keeps the link via
+  `StudioWork.templateId`.
+- **Price calculator** (`lib/studio/data/quote.dart`,
+  `studio_quotes_table`, `PriceCalculatorPage` at `/calculator`) —
+  `StudioQuote` (work_id nullable, kind request/project, currency,
+  base label + amount, services/materials as JSON line lists,
+  rush_type flat/percent + value, shipping). Total =
+  base + services + materials + rush + shipping, shown live:
+  base from a commission type, a saved template (fills label +
+  cost) or a custom label + amount; service suggestions
+  (additional character, background simple/detailed, extra
+  views/outfits, accessories, NSFW fee) and material suggestions
+  (paper, paints, canvas, pencils, markers), all lines
+  editable/removable plus free-form custom lines; rush as a flat
+  amount or a percentage of the subtotal (user picks); one shipping
+  line. For projects the page works as a budget planner: the total
+  estimate is shown against the project's budget (remaining /
+  over). Attach saves the quote linked to the work and sets the
+  work's price (request) or budget (project); re-attaching updates
+  the work's latest quote instead of adding another; re-opening
+  with a work pre-fills from that quote; standalone offers a work
+  picker. Currency is a plain editable label (default `USD`) — not
+  a converter, amounts are never converted.
+- **Currency caveat:** the quote stores the currency label but the
+  work stores no currency, so the work-detail chip always shows the
+  `USD` label — if Okami calculates in another currency and
+  attaches, the number is right but the chip still says USD.
+- **Tests** (`test/studio/data/round22_pricing_test.dart`, 20 tests)
+  — the 14 template types and labels, quote math (subtotal, rush
+  flat vs percent, total), repository round-trips for templates and
+  quotes, and the v12 → v13 migration.
+- **Untested live:** the Price field on a Request and the Budget
+  field on a Project (editor + detail chip); creating / editing /
+  deleting a Custom Requests template, editing its cost, "Use as
+  new Request" pre-fill (incl. price + template link) and "Use as
+  new Project" (budget instead of price); the calculator (all line
+  types, rush flat vs %, live total, project estimate vs budget,
+  attach setting price/budget, currency label edit).
+
+### Round 22 — FanArts + NSFW flag on published works (2026-12-03)
+
+- **FanArts as a fourth kind** — `PublishedWorkKind` gains `fanArt('Fan Art')` (appended after `artTrade`; existing order kept). `PublishedWorksPage` accepts `kind: fanArt` (title "Fan Arts", default filter Fan Arts); `PublishedWorkFilter` gains `fanArt('Fan Arts')`; the categorize menu lists all five options (Unmarked / Commission / Artwork / Art Trade / Fan Art, heart icon `Icons.favorite`); the manual-add dialog's category picker gains Fan Art. The two exhaustive kind switches in `lib/studio/widget/works.dart` (work-link icons) gain a `fanArt => Icons.favorite` arm. The marks table needs no new column for the kind (already a column). **FanArts drawer route:** added during integration in `lib/app/data/navigation.dart` (`path: '/fan-arts'`, icon `Icons.favorite`, `PublishedWorksPage(kind: PublishedWorkKind.fanArt)`, creator group, visible in creator mode), placed with the other published-works destinations.
+- **NSFW flag (schema v14)** — `studio_published_table` and `studio_manual_published_table` gain `nsfw INTEGER NOT NULL DEFAULT 0` (`studioTablesV14Sql`, run on fresh installs and under `if (from < 14)`; existing rows read as SFW). `PublishedWorkMark` and `ManualPublishedWork` gain `bool nsfw` (default false; `fromRow` tolerates rows without the column, `toJson`/`copyWith` carry it). `StudioRepository.setMark` gains `{bool? nsfw}` — null keeps the stored flag on re-mark; new `setMarkNsfw(host, postId, nsfw)` flips only the flag; `allMarks` keeps its `Map<int, PublishedWorkKind>` signature (the works-page link picker still uses it) and new `allMarkDetails` returns the full `Map<int, PublishedWorkMark>` for the pages.
+- **Deriving the flag** — `effectivePublishedNsfw({mark, rating})`: a stored mark's flag wins (explicit override beats the rating either way); with no mark the rating decides (`rating != Rating.s`, i.e. questionable/explicit = NSFW). The rating is available on every source: e621's `rating` field, Philomena's rating tags (`explicit` → e, `questionable`/`suggestive` → q, else s), FurAffinity's content rating — all mapped onto `Rating` by the post parsers.
+- **Setting the flag** — the manual-add dialog has an NSFW checkbox (URL and file adds); on any marked detected work or manual entry the categorize menu has a checkable NSFW row below a divider that flips the stored flag without re-categorizing. An unmarked detected post has no stored flag to flip (its NSFW state comes from its rating), so the NSFW row shows the derived state disabled until the post is categorized; `setMarkNsfw` is a no-op without a mark.
+- **Hiding — NEW setting, no existing one to reuse** — the app has no global NSFW switch: the only existing content hiding is the per-identity tag denylist (`Traits.denylist`, matched by `PostFilter` — a user can blacklist `rating:e` / `rating:q` per source, but that is per-source, needs the tag syntax, and never covers manual entries). So this adds a new global `Settings.hideNsfwPublished` (default off) with a "Hide NSFW works" switch in Settings under a new Creator section. When on, `publishedWorkShown(hideNsfw:, isNsfw:)` removes NSFW works from every section and the manual group on all four pages (detected: mark-or-rating; manual: own flag). Reason: creator mode doubles as a portable portfolio to show clients.
+- **Untested live:** the Fan Arts page + filter + dropdown entry; NSFW flag set on a manual add (URL/file) and edited on an existing work (marked post, manual entry); with "Hide NSFW works" on, NSFW works disappear from all four portfolio pages (and reappear when off); derived flags on Okami's e621/Derpibooru/FA uploads (explicit/questionable hidden, safe shown).
+
+### Round 22 — medium: Digital / Tradicional / Mixed Media (2026-12-03)
+
+Every work in the creator sections can now be categorized by
+medium — Digital, Tradicional or Mixed Media — on top of the
+free-text technique: the medium is the high-level category, the
+technique is the specific one (e.g. "acuarela" or "Clip Studio
+Paint"). The medium is local-only: no source exposes it
+reliably, so nothing is mapped from Philomena, e621 or
+FurAffinity — a detected post starts unset and the user sets it
+by hand.
+
+- **Model** (`lib/studio/data/medium.dart`, new) — `StudioMedium`
+  (`digital` / `traditional` / `mixed`, labels "Digital" /
+  "Tradicional" / "Mixed Media", stored by enum name, `fromName`
+  returns null for unknown names) plus `studioMediumMatches`
+  (null filter = All shows everything; a medium chip shows only
+  that medium — unset works appear under All only). Kept separate
+  from `StudioTemplateMedium`: templates only have digital /
+  traditional, no mixed. The field is nullable on all four
+  models (`PublishedWorkMark`, `ManualPublishedWork`,
+  `StudioWork`, `StudioReference` — `fromRow` reads the
+  `medium` column, `toJson` writes `medium?.name`), and every
+  `copyWith` gains a `clearMedium` flag, since copyWith cannot
+  set a nullable field to null on its own.
+- **Schema v15** (`lib/app/data/storage.dart`,
+  `studioTablesV15Sql`, run on fresh installs and under
+  `if (from < 15)` on upgrade) — a nullable `medium TEXT` column
+  on `studio_published_table`, `studio_manual_published_table`,
+  `studio_works_table` and `studio_references_table`. Existing
+  rows read as unset.
+- **Repository** (`lib/studio/data/studio_repository.dart`) —
+  the column is in the insert/update column lists of works,
+  references and manual entries; `setMark` takes an optional
+  `medium` and keeps the stored one when it is not passed (same
+  pattern as the NSFW flag), and `setMarkMedium` sets or clears
+  only the medium of a marked post (no-op without a mark, like
+  `setMarkNsfw`).
+- **Published pages** (`lib/studio/widget/published.dart`) — a
+  second chip row (All media / Digital / Tradicional / Mixed
+  Media) filters the loaded posts (by the mark's medium) and the
+  manual group (by the entry's medium) across all sections; the
+  tile badge menu gains a Medio section (Sin definir / Digital /
+  Tradicional / Mixed Media) that sets the stored medium without
+  changing the kind — disabled for unmarked posts, which have no
+  stored medium to set, like the NSFW row; the add-manually
+  dialog gains an optional Medio picker (may be left unset).
+- **Requests / Projects** (`lib/studio/widget/works.dart`) — a
+  medium chip row next to the status chips, the medium shown on
+  the work detail page ("Medio: …" chip) and in the list tile
+  subtitle, and a Medio picker in `WorkEditorPage` (same editor
+  for requests and projects, before the Technique field). The
+  "precio" / "presupuesto" wording is untouched.
+- **References** (`lib/studio/widget/references.dart`) — a
+  medium chip row, the medium in the tile subtitle, and a Medio
+  picker in the reference editor. The picker shows for every
+  kind: a file, image URL, link or video reference all point at
+  a work, so all of them can carry a medium.
+- **Tests** (`test/studio/data/medium_test.dart`, new, 18 tests)
+  — enum round-trip and labels, `studioMediumMatches`,
+  model row round-trips (incl. legacy rows without the column
+  reading as unset), `filterReferences` with a medium, repository
+  round-trips (mark keep/override, `setMarkMedium` set/clear/
+  no-op, manual/work/reference insert + update), and the v14 →
+  v15 migration (fresh DB has the columns, old rows stay unset).
+  The sibling's `fanart_nsfw_test.dart` version assertion moved
+  14 → 15. `test/studio/data/` plus
+  `test/studio/widget/published_test.dart` (122 tests) and
+  `test/studio/widget/round22_ui_test.dart` (14 tests) pass;
+  `flutter analyze` is clean on the changed files.
+- **Untested live:** set the medium on a manual add (by URL and
+  by file), edit it on a detected e621 work from the tile menu
+  (incl. Sin definir clearing it), the medium chips on the
+  Commissions / Artworks / Art Trades / Fan Arts pages, the
+  Requests page and the Projects page, a Request/Project medium
+  in the editor and on the detail page, and a reference medium
+  in the editor and on the References page.
+
 ## Forums (2026-12-01)
 
 The drawer's Topics page on a Philomena host shows Derpibooru's

@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/studio.dart';
 import 'package:e1547/tag/tag.dart';
 import 'package:e1547/upload/upload.dart';
 import 'package:file_picker/file_picker.dart';
@@ -37,10 +38,22 @@ class _TargetUpload {
 /// Manual uploads only, one file at a time: pick a file, fill in the
 /// tags, description and sources, choose which of your accounts to
 /// post to, review, then tap Upload. Philomena asks that automated
-/// tools never use the upload endpoint, so there is no scheduling,
-/// no queue and no auto-posting here.
+/// tools never use the upload endpoint, so there is no auto-posting
+/// here. The form can be saved as a draft (Save draft) or scheduled
+/// (Schedule): a scheduled draft only stores a time — nothing runs
+/// in the background — and the page surfaces due drafts when it
+/// opens so the user sends them by hand.
+///
+/// When opened with [work] (the Finished page's Submit picker),
+/// the title, tags and description are pre-filled from that
+/// finished work; the file is still picked by hand, and after a
+/// successful upload the work is marked published with the post
+/// URL for each target that succeeded.
 class UploadPage extends StatefulWidget {
-  const UploadPage({super.key});
+  const UploadPage({super.key, this.work});
+
+  /// Finished work this upload is for, or null for a free upload.
+  final StudioWork? work;
 
   @override
   State<UploadPage> createState() => _UploadPageState();
@@ -75,6 +88,47 @@ class _UploadPageState extends State<UploadPage> {
   final Map<int, _TargetUpload> _targets = {};
   List<String> _formErrors = [];
   bool _cancellingAll = false;
+
+  late final StudioRepository _repository = StudioRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+
+  /// Finished work this upload is for: the page's work parameter,
+  /// or the work a loaded draft links to.
+  StudioWork? _linkedWork;
+
+  /// Id of the draft currently loaded into the form, or null when
+  /// the form is a fresh upload — saving updates it instead of
+  /// creating a duplicate.
+  int? _loadedDraftId;
+
+  /// Stored file name of the loaded draft in `studio_drafts/`, or
+  /// null when the loaded draft has no file.
+  String? _loadedDraftFileName;
+
+  /// Schedule of the loaded draft, or null for a plain draft.
+  DateTime? _scheduledAt;
+
+  /// True when a loaded draft's file is gone — the metadata still
+  /// loads, and the user picks a file again.
+  bool _draftFileMissing = false;
+
+  late Future<List<UploadDraft>> _draftsFuture = _repository.allDrafts();
+  late Future<List<UploadDraft>> _dueFuture = _repository.dueDrafts();
+
+  @override
+  void initState() {
+    super.initState();
+    _linkedWork = widget.work;
+    // Submit picker: pre-fill from the finished work. The file is
+    // still picked by hand — the work has no file.
+    final StudioWork? work = widget.work;
+    if (work != null) {
+      _titleController.text = work.title;
+      _tagsController.text = work.tags.join(' ');
+      _descriptionController.text = work.description;
+    }
+  }
 
   @override
   void dispose() {
@@ -144,6 +198,7 @@ class _UploadPageState extends State<UploadPage> {
     setState(() {
       _file = file;
       _formErrors = [];
+      _draftFileMissing = false;
       // FurAffinity needs a title: prefill it from the file name
       // (without the extension) when the field is still empty.
       if (_titleController.text.isEmpty) {
@@ -153,6 +208,319 @@ class _UploadPageState extends State<UploadPage> {
             : name;
       }
     });
+  }
+
+  void _snack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  /// Back from the Upload page: pop when opened from another page
+  /// (Finished / work detail); from the drawer the page is the
+  /// only route — nothing to pop — so back goes home instead.
+  void _goBack() {
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    } else {
+      Navigator.of(context).pushNamedAndRemoveUntil('/', (_) => false);
+    }
+  }
+
+  void _refreshDrafts() {
+    if (!mounted) return;
+    setState(() {
+      _draftsFuture = _repository.allDrafts();
+      _dueFuture = _repository.dueDrafts();
+    });
+  }
+
+  /// The form's contents as draft data. The stored file name comes
+  /// from [storedFileName]; the schedule is the loaded draft's
+  /// unless [scheduledAt] overrides it ([clearSchedule] drops it).
+  UploadFormData _formData({
+    String? storedFileName,
+    DateTime? scheduledAt,
+    bool clearSchedule = false,
+  }) {
+    final String title = _titleController.text.trim();
+    return UploadFormData(
+      draftId: _loadedDraftId,
+      title: title.isNotEmpty
+          ? title
+          : (_file?.name.split('.').first ?? 'Untitled draft'),
+      fileName: storedFileName,
+      tags: parsePhilomenaUploadTags(_tagsController.text),
+      rating: _rating,
+      description: _descriptionController.text.trim(),
+      sources: parsePhilomenaUploadSources(_sourcesController.text),
+      targetIds: _selectedTargets.toList(),
+      anonymous: _anonymous,
+      faCategory: _faCategory,
+      faTheme: _faTheme,
+      faSpecies: _faSpecies,
+      faGender: _faGender,
+      faScrap: _faScrap,
+      faLockComments: _faLockComments,
+      faFolderIds: _faFolderIds.toList(),
+      workId: _linkedWork?.id,
+      scheduledAt: clearSchedule ? null : (scheduledAt ?? _scheduledAt),
+    );
+  }
+
+  /// Saves the current form as a draft (insert, or update when a
+  /// draft is loaded). The picked file is copied into the drafts
+  /// folder at save time; only its stored name goes on the draft.
+  /// A loaded draft's unchanged file is reused, not re-copied; a
+  /// replaced or removed file drops the old copy.
+  Future<void> _saveDraft({
+    DateTime? scheduledAt,
+    bool clearSchedule = false,
+  }) async {
+    final PlatformFile? file = _file;
+    String? storedFileName = _loadedDraftFileName;
+    if (file != null && file.path != null) {
+      final String path = file.path!;
+      final bool isStoredCopy =
+          storedFileName != null && path.endsWith(storedFileName);
+      if (!isStoredCopy) {
+        final String? oldFileName = storedFileName;
+        storedFileName = await _repository.storeLocalDraftFile(
+          File(path),
+          file.name,
+        );
+        if (oldFileName != null && oldFileName != storedFileName) {
+          await _repository.deleteLocalDraftFile(oldFileName);
+        }
+      }
+    } else if (file == null && storedFileName != null) {
+      await _repository.deleteLocalDraftFile(storedFileName);
+      storedFileName = null;
+    }
+    final UploadDraft draft = draftFromFormData(
+      _formData(
+        storedFileName: storedFileName,
+        scheduledAt: scheduledAt,
+        clearSchedule: clearSchedule,
+      ),
+    );
+    final int? loadedId = _loadedDraftId;
+    if (loadedId != null) {
+      await _repository.updateDraft(draft);
+    } else {
+      final int id = await _repository.insertDraft(draft);
+      if (!mounted) return;
+      setState(() => _loadedDraftId = id);
+    }
+    if (!mounted) return;
+    setState(() {
+      _loadedDraftFileName = storedFileName;
+      _scheduledAt = draft.scheduledAt;
+      _draftFileMissing = false;
+    });
+    _refreshDrafts();
+    final DateTime? scheduled = draft.scheduledAt;
+    _snack(
+      scheduled != null
+          ? 'Scheduled for ${DateFormatting.dateTime(scheduled)}.'
+          : 'Draft saved.',
+    );
+  }
+
+  /// Date picker + time picker for a schedule (same pattern as the
+  /// Tasks reminder picker). Null when the user backs out of
+  /// either picker.
+  Future<DateTime?> _pickScheduleTime() async {
+    final DateTime now = DateTime.now();
+    final DateTime? date = await showDatePicker(
+      context: context,
+      initialDate: _scheduledAt ?? now,
+      firstDate: now,
+      lastDate: DateTime(now.year + 5),
+    );
+    if (date == null || !mounted) return null;
+    final TimeOfDay? time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(_scheduledAt ?? now),
+    );
+    if (time == null || !mounted) return null;
+    return DateTime(date.year, date.month, date.day, time.hour, time.minute);
+  }
+
+  /// Picks a date/time and saves the form as a scheduled draft.
+  Future<void> _scheduleDraft() async {
+    final DateTime? scheduledAt = await _pickScheduleTime();
+    if (scheduledAt == null) return;
+    await _saveDraft(scheduledAt: scheduledAt);
+  }
+
+  /// Loads a draft back into the form. The file is restored from
+  /// the drafts folder; when it is gone the metadata still loads
+  /// and the user picks a file again.
+  Future<void> _loadDraft(UploadDraft draft, List<Identity> eligible) async {
+    PlatformFile? file;
+    bool missing = false;
+    final String? fileName = draft.fileName;
+    if (fileName != null) {
+      final File? local = await _repository.localDraftFile(fileName);
+      if (local != null) {
+        file = PlatformFile(
+          name: fileName,
+          path: local.path,
+          size: await local.length(),
+        );
+      } else {
+        missing = true;
+      }
+    }
+    StudioWork? linkedWork;
+    final int? workId = draft.workId;
+    if (workId != null) {
+      linkedWork = await _repository.getWork(workId);
+    }
+    if (!mounted) return;
+    final UploadFormData data = formDataFromDraft(draft);
+    setState(() {
+      _loadedDraftId = draft.id;
+      _loadedDraftFileName = draft.fileName;
+      _scheduledAt = draft.scheduledAt;
+      _linkedWork = linkedWork;
+      _draftFileMissing = missing;
+      _file = file;
+      _titleController.text = data.title;
+      _tagsController.text = data.tags.join(' ');
+      _descriptionController.text = data.description;
+      _sourcesController.text = data.sources.join('\n');
+      _rating = philomenaUploadRatings.contains(data.rating)
+          ? data.rating
+          : philomenaUploadRatings.first;
+      _anonymous = data.anonymous;
+      _faCategory = data.faCategory.isNotEmpty ? data.faCategory : '1';
+      _faTheme = data.faTheme.isNotEmpty ? data.faTheme : '1';
+      _faSpecies = data.faSpecies.isNotEmpty ? data.faSpecies : '1';
+      _faGender = data.faGender.isNotEmpty ? data.faGender : '0';
+      _faScrap = data.faScrap;
+      _faLockComments = data.faLockComments;
+      _faFolderIds
+        ..clear()
+        ..addAll(data.faFolderIds);
+      _selectedTargets
+        ..clear()
+        ..addAll(data.targetIds);
+      _targets.clear();
+      _formErrors = [];
+    });
+    // Load the FA folders for a selected FA target, so the folder
+    // picker is ready (the checkbox tap normally does this).
+    for (final Identity identity in eligible) {
+      if (_selectedTargets.contains(identity.id) &&
+          isFurAffinityHost(identity.host)) {
+        unawaited(_loadFurAffinityFolders(identity));
+        break;
+      }
+    }
+    if (missing) {
+      _snack('Original file missing — pick a file again.');
+    }
+  }
+
+  Future<void> _deleteDraft(UploadDraft draft) async {
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Delete ${draftDisplayTitle(draft)}?'),
+        content: const Text(
+          'This deletes the draft and its saved file. '
+          'This cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await _repository.deleteDraft(draft.id!);
+    if (!mounted) return;
+    if (_loadedDraftId == draft.id) {
+      setState(() {
+        _loadedDraftId = null;
+        _loadedDraftFileName = null;
+        _scheduledAt = null;
+        _draftFileMissing = false;
+      });
+    }
+    _refreshDrafts();
+    _snack('Draft deleted.');
+  }
+
+  /// Drops a draft's schedule, keeping it as a plain draft.
+  Future<void> _cancelSchedule(UploadDraft draft) async {
+    await _repository.updateDraft(unscheduleDraft(draft));
+    if (!mounted) return;
+    if (_loadedDraftId == draft.id) {
+      setState(() => _scheduledAt = null);
+    }
+    _refreshDrafts();
+    _snack('Schedule cancelled — kept as a draft.');
+  }
+
+  /// Picks a new date/time for a scheduled draft, without loading
+  /// it into the form.
+  Future<void> _rescheduleDraft(UploadDraft draft) async {
+    final DateTime now = DateTime.now();
+    final DateTime? date = await showDatePicker(
+      context: context,
+      initialDate: draft.scheduledAt ?? now,
+      firstDate: now,
+      lastDate: DateTime(now.year + 5),
+    );
+    if (date == null || !mounted) return;
+    final TimeOfDay? time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(draft.scheduledAt ?? now),
+    );
+    if (time == null || !mounted) return;
+    final DateTime scheduledAt = DateTime(
+      date.year,
+      date.month,
+      date.day,
+      time.hour,
+      time.minute,
+    );
+    await _repository.updateDraft(draft.copyWith(scheduledAt: scheduledAt));
+    if (!mounted) return;
+    if (_loadedDraftId == draft.id) {
+      setState(() => _scheduledAt = scheduledAt);
+    }
+    _refreshDrafts();
+    _snack('Rescheduled for ${DateFormatting.dateTime(scheduledAt)}.');
+  }
+
+  /// Loads a due draft into the form and starts its upload right
+  /// away, on the draft's selected targets.
+  Future<void> _uploadNow(UploadDraft draft, List<Identity> eligible) async {
+    await _loadDraft(draft, eligible);
+    if (!mounted) return;
+    if (_file == null) {
+      _snack('Pick a file first.');
+      return;
+    }
+    final List<Identity> targets = eligible
+        .where((identity) => _selectedTargets.contains(identity.id))
+        .toList();
+    if (targets.isEmpty) {
+      _snack('Choose at least one site to upload to.');
+      return;
+    }
+    await _upload(targets);
   }
 
   Future<MultipartFile> _multipartFile() async {
@@ -447,6 +815,57 @@ class _UploadPageState extends State<UploadPage> {
         });
       }
     }
+    // Post-success: mark the linked finished work published and
+    // drop the uploaded draft. Only this batch's targets count —
+    // `_targets` still holds earlier batches' results.
+    final Set<int> batchIds = targets.map((target) => target.id).toSet();
+    final List<Uri> succeededUrls = [
+      for (final MapEntry<int, _TargetUpload> entry in _targets.entries)
+        if (batchIds.contains(entry.key) &&
+            entry.value.status == _TargetStatus.done &&
+            entry.value.resultUrl != null)
+          entry.value.resultUrl!,
+    ];
+    if (succeededUrls.isNotEmpty && mounted) {
+      final StudioWork? linked = _linkedWork;
+      if (linked != null && linked.id != null) {
+        // Re-fetch before each mark: markWorkPublished appends to
+        // the passed work's URLs, so a stale copy would drop the
+        // previous target's URL.
+        for (final Uri url in succeededUrls) {
+          final StudioWork fresh =
+              await _repository.getWork(linked.id!) ?? linked;
+          await _repository.markWorkPublished(fresh, url.toString());
+          if (!mounted) return;
+        }
+        final StudioWork? refreshed = await _repository.getWork(linked.id!);
+        if (mounted && refreshed != null) {
+          setState(() => _linkedWork = refreshed);
+        }
+      }
+      // A one-shot draft (saved or scheduled) is deleted once it
+      // has been uploaded; the user can save the form again for
+      // another round.
+      final int? draftId = _loadedDraftId;
+      if (draftId != null) {
+        await _repository.deleteDraft(draftId);
+        if (!mounted) return;
+        setState(() {
+          _loadedDraftId = null;
+          _loadedDraftFileName = null;
+          _scheduledAt = null;
+          _draftFileMissing = false;
+        });
+        _refreshDrafts();
+        _snack(
+          linked != null
+              ? 'Uploaded — work marked published, draft deleted.'
+              : 'Uploaded — draft deleted.',
+        );
+      } else if (linked != null) {
+        _snack('Uploaded — work marked published.');
+      }
+    }
     if (mounted) setState(() => _uploading = false);
   }
 
@@ -485,6 +904,170 @@ class _UploadPageState extends State<UploadPage> {
     setState(() {});
   }
 
+  /// Banner shown when the page was opened from the Finished
+  /// page's Submit picker.
+  Widget _workBanner() {
+    final StudioWork work = widget.work!;
+    return Card(
+      child: ListTile(
+        leading: const Icon(Icons.cloud_upload),
+        title: Text('Submitting “${work.title}”'),
+        subtitle: const Text(
+          'Title, tags and description were filled in from the '
+          'finished work. Pick the file by hand — after a '
+          'successful upload the work is marked published with '
+          'the post link.',
+        ),
+      ),
+    );
+  }
+
+  /// "Scheduled uploads due" card, shown at the top when drafts
+  /// whose time has come exist. Scheduling is in-app only: nothing
+  /// uploads by itself — the user sends each due draft by hand
+  /// from here.
+  Widget _dueDraftsCard(List<Identity> eligible) {
+    return FutureBuilder<List<UploadDraft>>(
+      future: _dueFuture,
+      builder: (context, snapshot) {
+        final List<UploadDraft> due = snapshot.data == null
+            ? []
+            : dueDraftsIn(snapshot.data!, DateTime.now());
+        if (due.isEmpty) return const SizedBox.shrink();
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const ListTile(
+                  leading: Icon(Icons.schedule),
+                  title: Text('Scheduled uploads due'),
+                  subtitle: Text(
+                    'Scheduled uploads do not run by themselves — '
+                    'send each one by hand from here.',
+                  ),
+                ),
+                for (final UploadDraft draft in due)
+                  ListTile(
+                    title: Text(draftDisplayTitle(draft)),
+                    subtitle: Text(
+                      'Due ${DateFormatting.dateTime(draft.scheduledAt!)}',
+                    ),
+                    trailing: Wrap(
+                      spacing: 4,
+                      children: [
+                        TextButton(
+                          onPressed: _uploading
+                              ? null
+                              : () => _uploadNow(draft, eligible),
+                          child: const Text('Upload now'),
+                        ),
+                        TextButton(
+                          onPressed: _uploading
+                              ? null
+                              : () => _rescheduleDraft(draft),
+                          child: const Text('Reschedule'),
+                        ),
+                        TextButton(
+                          onPressed: _uploading
+                              ? null
+                              : () => _cancelSchedule(draft),
+                          child: const Text('Cancel schedule'),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  /// Saved drafts, below the form: tap to load one back into the
+  /// form, delete to drop it (and its saved file). A loaded draft
+  /// is marked, and saving again updates it instead of duplicating
+  /// it.
+  Widget _draftsSection(List<Identity> eligible) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Divider(),
+        const Text(
+          'Saved drafts',
+          style: TextStyle(fontWeight: FontWeight.bold),
+        ),
+        const Padding(
+          padding: EdgeInsets.only(top: 4),
+          child: Text(
+            'Drafts are saved on this device with their file. Tap '
+            'one to load it back into the form; saving again '
+            'updates it. A draft is deleted once it has been '
+            'uploaded.',
+          ),
+        ),
+        const SizedBox(height: 8),
+        FutureBuilder<List<UploadDraft>>(
+          future: _draftsFuture,
+          builder: (context, snapshot) {
+            if (snapshot.connectionState == ConnectionState.waiting) {
+              return const Padding(
+                padding: EdgeInsets.all(16),
+                child: Center(child: HexagonalLoadingIndicator()),
+              );
+            }
+            if (snapshot.hasError) {
+              return const IconMessage(
+                icon: Icon(Icons.warning_amber),
+                title: Text('Failed to load drafts'),
+              );
+            }
+            final List<UploadDraft> drafts = snapshot.data ?? [];
+            if (drafts.isEmpty) {
+              return const Text('No saved drafts yet.');
+            }
+            return Column(
+              children: [
+                for (final UploadDraft draft in drafts)
+                  _draftTile(draft, eligible),
+              ],
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _draftTile(UploadDraft draft, List<Identity> eligible) {
+    final DateTime? scheduledAt = draft.scheduledAt;
+    final bool loaded = _loadedDraftId == draft.id;
+    return Card(
+      child: ListTile(
+        leading: Icon(
+          scheduledAt != null ? Icons.schedule : Icons.drafts_outlined,
+        ),
+        title: Text(draftDisplayTitle(draft)),
+        subtitle: Text(
+          [
+            '${draft.targetIds.length} ${draft.targetIds.length == 1 ? 'target' : 'targets'}',
+            'saved ${DateFormatting.named(draft.updatedAt)}',
+            if (scheduledAt != null)
+              'Scheduled for ${DateFormatting.dateTime(scheduledAt)}',
+            if (loaded) 'Loaded',
+          ].join(' • '),
+        ),
+        onTap: _uploading ? null : () => _loadDraft(draft, eligible),
+        trailing: IconButton(
+          icon: const Icon(Icons.delete_outline),
+          tooltip: 'Delete draft',
+          onPressed: _uploading ? null : () => _deleteDraft(draft),
+        ),
+      ),
+    );
+  }
+
   Widget _fileCard() {
     final PlatformFile? file = _file;
     if (file == null) {
@@ -492,10 +1075,14 @@ class _UploadPageState extends State<UploadPage> {
         child: ListTile(
           leading: const Icon(Icons.image_outlined),
           title: const Text('No file picked'),
-          subtitle: const Text(
-            'JPG, PNG, GIF, APNG, SVG, WebP, WebM or MP4. Size limits '
-            'depend on the site (100 MB, 20 MB for GIF/APNG on '
-            'e621/blep.art, 10 MB and images only on FurAffinity).',
+          subtitle: Text(
+            _draftFileMissing
+                ? 'The draft’s original file is missing — pick a '
+                      'file again to upload this draft.'
+                : 'JPG, PNG, GIF, APNG, SVG, WebP, WebM or MP4. Size '
+                      'limits depend on the site (100 MB, 20 MB for '
+                      'GIF/APNG on e621/blep.art, 10 MB and images '
+                      'only on FurAffinity).',
           ),
           trailing: FilledButton.tonalIcon(
             onPressed: _uploading ? null : _pickFile,
@@ -674,8 +1261,23 @@ class _UploadPageState extends State<UploadPage> {
     return SubStream(
       create: () => context.watch<IdentityClient>().all().stream,
       builder: (context, snapshot) => Scaffold(
-        appBar: const TransparentAppBar(
-          child: DefaultAppBar(title: Text('Upload')),
+        appBar: TransparentAppBar(
+          child: DefaultAppBar(
+            leading: BackButton(onPressed: _goBack),
+            title: const Text('Upload'),
+            actions: [
+              IconButton(
+                icon: const Icon(Icons.save),
+                tooltip: 'Save draft',
+                onPressed: _uploading ? null : () => _saveDraft(),
+              ),
+              IconButton(
+                icon: const Icon(Icons.schedule),
+                tooltip: 'Schedule upload',
+                onPressed: _uploading ? null : _scheduleDraft,
+              ),
+            ],
+          ),
         ),
         body: LimitedWidthLayout.builder(
           builder: (context) {
@@ -694,6 +1296,8 @@ class _UploadPageState extends State<UploadPage> {
                 context,
               ).padding.add(defaultActionListPadding),
               children: [
+                if (widget.work != null) _workBanner(),
+                _dueDraftsCard(eligible),
                 _fileCard(),
                 const SizedBox(height: 16),
                 const Text(
@@ -1016,6 +1620,8 @@ class _UploadPageState extends State<UploadPage> {
                   'the same way.',
                   style: TextStyle(fontStyle: FontStyle.italic),
                 ),
+                const SizedBox(height: 16),
+                _draftsSection(eligible),
               ],
             );
           },

@@ -1,4 +1,5 @@
 import 'package:e1547/app/app.dart';
+import 'package:e1547/identity/identity.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:e1547/tag/tag.dart';
@@ -34,6 +35,9 @@ class _WorksPageState extends State<WorksPage> {
 
   StudioWorkStatus? _statusFilter;
 
+  /// Medium chip filter (null = All).
+  StudioMedium? _mediumFilter;
+
   String _query = '';
 
   Future<List<StudioWork>> _load() => _repository.allWorks(kinds: widget.kinds);
@@ -60,6 +64,9 @@ class _WorksPageState extends State<WorksPage> {
     final String query = _query.trim().toLowerCase();
     return works.where((work) {
       if (_statusFilter != null && work.status != _statusFilter) {
+        return false;
+      }
+      if (!studioMediumMatches(_mediumFilter, work.medium)) {
         return false;
       }
       if (query.isEmpty) return true;
@@ -146,6 +153,30 @@ class _WorksPageState extends State<WorksPage> {
                               selected: _statusFilter == status,
                               onSelected: (_) =>
                                   setState(() => _statusFilter = status),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          ChoiceChip(
+                            label: const Text('All media'),
+                            selected: _mediumFilter == null,
+                            onSelected: (_) =>
+                                setState(() => _mediumFilter = null),
+                          ),
+                          for (final StudioMedium medium
+                              in StudioMedium.values) ...[
+                            const SizedBox(width: 8),
+                            ChoiceChip(
+                              label: Text(medium.label),
+                              selected: _mediumFilter == medium,
+                              onSelected: (_) =>
+                                  setState(() => _mediumFilter = medium),
                             ),
                           ],
                         ],
@@ -242,6 +273,7 @@ class _WorksPageState extends State<WorksPage> {
         subtitle: Text(
           [
             work.kind.label,
+            if (work.medium != null) work.medium!.label,
             if (work.requester.isNotEmpty) 'for ${work.requester}',
             if (work.dueDate != null)
               'due ${DateFormatting.named(work.dueDate!)}',
@@ -280,6 +312,10 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
     workId: widget.workId,
   );
 
+  late Future<List<StudioWorkLink>> _linksFuture = _repository.allWorkLinks(
+    widget.workId,
+  );
+
   @override
   void initState() {
     super.initState();
@@ -298,6 +334,7 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
       _workFuture = _repository.getWork(widget.workId);
       _referencesFuture = _repository.allReferences(workId: widget.workId);
       _notesFuture = _repository.allNotes(workId: widget.workId);
+      _linksFuture = _repository.allWorkLinks(widget.workId);
     });
   }
 
@@ -308,10 +345,17 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
     _refresh();
   }
 
-  Future<void> _openSubmit() async {
+  Future<void> _openSubmit(StudioWork work) async {
     await Navigator.of(
       context,
-    ).push(MaterialPageRoute(builder: (context) => const UploadPage()));
+    ).push(MaterialPageRoute(builder: (context) => UploadPage(work: work)));
+  }
+
+  Future<void> _openCalculator(StudioWork work) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (context) => PriceCalculatorPage(work: work)),
+    );
+    _refresh();
   }
 
   Future<void> _confirmDelete(StudioWork work) async {
@@ -411,8 +455,22 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                     Chip(label: Text(work.kind.label)),
                     Chip(label: Text(work.status.label)),
                     Chip(label: Text('Urgency: ${work.urgency.label}')),
+                    if (work.medium != null)
+                      Chip(label: Text('Medio: ${work.medium!.label}')),
                     if (work.technique.isNotEmpty)
                       Chip(label: Text(work.technique)),
+                    if (work.price != null)
+                      Chip(
+                        label: Text(
+                          'Price: ${formatAmount(work.price!, 'USD')}',
+                        ),
+                      ),
+                    if (work.budget != null)
+                      Chip(
+                        label: Text(
+                          'Budget: ${formatAmount(work.budget!, 'USD')}',
+                        ),
+                      ),
                   ],
                 ),
                 if (work.requester.isNotEmpty) ...[
@@ -482,7 +540,7 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                         label: const Text('Mark published'),
                       ),
                       FilledButton.icon(
-                        onPressed: _openSubmit,
+                        onPressed: () => _openSubmit(work),
                         icon: const Icon(Icons.cloud_upload),
                         label: const Text('Submit'),
                       ),
@@ -495,6 +553,15 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                         icon: const Icon(Icons.undo),
                         label: const Text('Back to finished'),
                       ),
+                    FilledButton.tonalIcon(
+                      onPressed: () => _openCalculator(work),
+                      icon: const Icon(Icons.calculate),
+                      label: Text(
+                        work.kind == StudioWorkKind.project
+                            ? 'Calculate budget'
+                            : 'Calculate price',
+                      ),
+                    ),
                   ],
                 ),
                 const SizedBox(height: 16),
@@ -533,6 +600,8 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                     _refresh();
                   },
                 ),
+                const SizedBox(height: 16),
+                _publishedWorksSection(work),
                 const SizedBox(height: 16),
                 _linkedSection<StudioNote>(
                   title: 'Notes',
@@ -578,6 +647,121 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
     ],
   );
 
+  Future<void> _addWorkLink(StudioWork work) async {
+    final StudioWorkLink? link = await showDialog<StudioWorkLink>(
+      context: context,
+      builder: (context) => _AddWorkLinkDialog(workId: work.id!),
+    );
+    if (link == null) return;
+    await _repository.insertWorkLink(link);
+    _refresh();
+  }
+
+  Future<void> _confirmDeleteLink(StudioWorkLink link) async {
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Remove ${link.title}?'),
+        content: const Text(
+          'This removes the link from the work. The post itself '
+          'is not deleted.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed ?? false) {
+      await _repository.deleteWorkLink(link.id!);
+      _refresh();
+    }
+  }
+
+  /// The work's linked published posts, plus the published URLs
+  /// recorded when the work was marked published — both open in
+  /// the browser.
+  Widget _publishedWorksSection(StudioWork work) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Row(
+        children: [
+          const Expanded(
+            child: Text(
+              'Published works',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.add),
+            tooltip: 'Link a published work',
+            onPressed: () => _addWorkLink(work),
+          ),
+        ],
+      ),
+      FutureBuilder<List<StudioWorkLink>>(
+        future: _linksFuture,
+        builder: (context, snapshot) {
+          final List<StudioWorkLink> links = snapshot.data ?? [];
+          if (links.isEmpty && work.publishedUrls.isEmpty) {
+            return const Text('No published works linked yet.');
+          }
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final StudioWorkLink link in links)
+                ListTile(
+                  leading: Icon(switch (link.kind) {
+                    PublishedWorkKind.commission => Icons.badge,
+                    PublishedWorkKind.artTrade => Icons.swap_horiz,
+                    PublishedWorkKind.artwork => Icons.image,
+                    PublishedWorkKind.fanArt => Icons.favorite,
+                  }),
+                  title: Text(link.title),
+                  subtitle: Text([link.host, link.kind.label].join(' • ')),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        icon: const Icon(Icons.open_in_new),
+                        tooltip: 'Open post',
+                        onPressed: () => launch(link.url),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.delete),
+                        tooltip: 'Remove link',
+                        onPressed: () => _confirmDeleteLink(link),
+                      ),
+                    ],
+                  ),
+                  onTap: () => launch(link.url),
+                ),
+              if (work.publishedUrls.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                const Text(
+                  'Published URLs',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                for (final String url in work.publishedUrls)
+                  ListTile(
+                    leading: const Icon(Icons.link),
+                    title: Text(url, overflow: TextOverflow.ellipsis),
+                    onTap: () => launch(url),
+                  ),
+              ],
+            ],
+          );
+        },
+      ),
+    ],
+  );
+
   Widget _linkedSection<T>({
     required String title,
     required Future<List<T>> future,
@@ -614,6 +798,213 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
   );
 }
 
+/// Dialog to link a published post to a work, either by pasting
+/// a post URL (parsed with [parsePublishedPostUrl] — anything else
+/// shows an error) or by picking one of the user's marked
+/// published posts, listed across every identity host. The title
+/// is `Post #<id> on <host>` when the post's title is unknown —
+/// no post is fetched to find it.
+class _AddWorkLinkDialog extends StatefulWidget {
+  const _AddWorkLinkDialog({required this.workId});
+
+  final int workId;
+
+  @override
+  State<_AddWorkLinkDialog> createState() => _AddWorkLinkDialogState();
+}
+
+class _MarkEntry {
+  const _MarkEntry({
+    required this.host,
+    required this.postId,
+    required this.kind,
+  });
+
+  final String host;
+
+  final int postId;
+
+  final PublishedWorkKind kind;
+}
+
+class _AddWorkLinkDialogState extends State<_AddWorkLinkDialog> {
+  final TextEditingController _urlController = TextEditingController();
+
+  PublishedWorkKind _kind = PublishedWorkKind.artwork;
+
+  String? _error;
+
+  bool _showMarks = false;
+
+  late final Future<List<_MarkEntry>> _marksFuture = _loadMarks();
+
+  /// All marks, across every identity host — the repository only
+  /// reads one host at a time (`allMarks(host)`), so this loops
+  /// over the user's identities' hosts.
+  Future<List<_MarkEntry>> _loadMarks() async {
+    final IdentityClient identitiesClient = context.read<IdentityClient>();
+    final StudioRepository repository = StudioRepository(
+      database: context.read<AppStorage>().sqlite,
+    );
+    final List<Identity> identities = await identitiesClient.all();
+    final List<_MarkEntry> entries = [];
+    final Set<String> hosts = {
+      for (final Identity identity in identities) identity.host,
+    };
+    for (final String host in hosts) {
+      final Map<int, PublishedWorkKind> marks = await repository.allMarks(host);
+      for (final MapEntry<int, PublishedWorkKind> mark in marks.entries) {
+        entries.add(_MarkEntry(host: host, postId: mark.key, kind: mark.value));
+      }
+    }
+    entries.sort(
+      (a, b) => a.host != b.host
+          ? a.host.compareTo(b.host)
+          : b.postId.compareTo(a.postId),
+    );
+    return entries;
+  }
+
+  void _addFromUrl() {
+    final ({String host, int? postId, String url})? parsed =
+        parsePublishedPostUrl(_urlController.text.trim());
+    if (parsed == null || parsed.postId == null) {
+      setState(() => _error = 'That is not a post URL on a supported source.');
+      return;
+    }
+    Navigator.of(context).pop(
+      StudioWorkLink(
+        workId: widget.workId,
+        host: parsed.host,
+        postId: parsed.postId,
+        url: parsed.url,
+        title: 'Post #${parsed.postId} on ${parsed.host}',
+        kind: _kind,
+      ),
+    );
+  }
+
+  void _addFromMark(_MarkEntry entry) {
+    Navigator.of(context).pop(
+      StudioWorkLink(
+        workId: widget.workId,
+        host: entry.host,
+        postId: entry.postId,
+        url: manualPublishedUrl(host: entry.host, postId: entry.postId),
+        title: 'Post #${entry.postId} on ${entry.host}',
+        kind: entry.kind,
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _urlController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Link a published work'),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: _urlController,
+                decoration: const InputDecoration(
+                  labelText: 'Post URL',
+                  hintText: 'https://derpibooru.org/images/…',
+                  border: OutlineInputBorder(),
+                ),
+                onChanged: (_) {
+                  if (_error != null) setState(() => _error = null);
+                },
+              ),
+              const SizedBox(height: 16),
+              DropdownButtonFormField<PublishedWorkKind>(
+                initialValue: _kind,
+                decoration: const InputDecoration(
+                  labelText: 'Kind',
+                  border: OutlineInputBorder(),
+                ),
+                items: [
+                  for (final PublishedWorkKind kind in PublishedWorkKind.values)
+                    DropdownMenuItem(value: kind, child: Text(kind.label)),
+                ],
+                onChanged: (PublishedWorkKind? value) =>
+                    setState(() => _kind = value ?? PublishedWorkKind.artwork),
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  _error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ],
+              const SizedBox(height: 16),
+              TextButton.icon(
+                onPressed: () => setState(() => _showMarks = !_showMarks),
+                icon: Icon(_showMarks ? Icons.expand_less : Icons.expand_more),
+                label: const Text('Or pick a marked post'),
+              ),
+              if (_showMarks)
+                SizedBox(
+                  height: 280,
+                  child: FutureBuilder<List<_MarkEntry>>(
+                    future: _marksFuture,
+                    builder: (context, snapshot) {
+                      if (snapshot.connectionState == ConnectionState.waiting) {
+                        return const Center(child: HexagonalLoadingIndicator());
+                      }
+                      final List<_MarkEntry> marks = snapshot.data ?? [];
+                      if (marks.isEmpty) {
+                        return const Center(
+                          child: Text('No published posts marked yet.'),
+                        );
+                      }
+                      return ListView.builder(
+                        shrinkWrap: true,
+                        itemCount: marks.length,
+                        itemBuilder: (context, index) {
+                          final _MarkEntry entry = marks[index];
+                          return ListTile(
+                            leading: Icon(switch (entry.kind) {
+                              PublishedWorkKind.commission => Icons.badge,
+                              PublishedWorkKind.artTrade => Icons.swap_horiz,
+                              PublishedWorkKind.artwork => Icons.image,
+                              PublishedWorkKind.fanArt => Icons.favorite,
+                            }),
+                            title: Text(
+                              'Post #${entry.postId} on ${entry.host}',
+                            ),
+                            subtitle: Text(entry.kind.label),
+                            onTap: () => _addFromMark(entry),
+                          );
+                        },
+                      );
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(onPressed: _addFromUrl, child: const Text('Add link')),
+      ],
+    );
+  }
+}
+
 /// Adds a new work item or edits an existing one.
 class WorkEditorPage extends StatefulWidget {
   const WorkEditorPage({super.key, this.work, this.allowedKinds});
@@ -648,12 +1039,23 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
   late final TextEditingController _tagsController = TextEditingController(
     text: (widget.work?.tags ?? []).join(' '),
   );
+  late final TextEditingController _priceController = TextEditingController(
+    text: widget.work?.price == null
+        ? ''
+        : widget.work!.price!.toStringAsFixed(2),
+  );
+  late final TextEditingController _budgetController = TextEditingController(
+    text: widget.work?.budget == null
+        ? ''
+        : widget.work!.budget!.toStringAsFixed(2),
+  );
 
   late StudioWorkKind _kind =
       widget.work?.kind ??
       (widget.allowedKinds?.first ?? StudioWorkKind.request);
   late StudioWorkUrgency _urgency =
       widget.work?.urgency ?? StudioWorkUrgency.medium;
+  late StudioMedium? _medium = widget.work?.medium;
   late StudioWorkStatus _status =
       widget.work?.status ?? StudioWorkStatus.pending;
   late DateTime? _dueDate = widget.work?.dueDate;
@@ -669,6 +1071,8 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
     _descriptionController.dispose();
     _techniqueController.dispose();
     _tagsController.dispose();
+    _priceController.dispose();
+    _budgetController.dispose();
     super.dispose();
   }
 
@@ -680,6 +1084,16 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
       if (trimmed.isNotEmpty && seen.add(trimmed)) tags.add(trimmed);
     }
     return tags;
+  }
+
+  /// Parses a price/budget field: empty means no price/budget
+  /// (null), anything else must be a non-negative number.
+  double? _parseAmount(String text) {
+    final String trimmed = text.trim();
+    if (trimmed.isEmpty) return null;
+    final double? value = double.tryParse(trimmed.replaceAll(',', '.'));
+    if (value == null || value < 0) return double.nan;
+    return value;
   }
 
   Future<void> _pickDueDate() async {
@@ -704,6 +1118,23 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
       _saving = true;
       _formError = null;
     });
+    // Requests talk about "precio", projects about
+    // "presupuesto": only one of the two fields applies, by kind.
+    final double? price = _kind == StudioWorkKind.project
+        ? null
+        : _parseAmount(_priceController.text);
+    final double? budget = _kind == StudioWorkKind.project
+        ? _parseAmount(_budgetController.text)
+        : null;
+    if ((price != null && price.isNaN) || (budget != null && budget.isNaN)) {
+      setState(() {
+        _saving = false;
+        _formError = _kind == StudioWorkKind.project
+            ? 'The budget must be a number (or left empty).'
+            : 'The price must be a number (or left empty).';
+      });
+      return;
+    }
     try {
       // Built directly (not copyWith) so clearing the due date
       // really clears it — copyWith cannot set a nullable field
@@ -717,8 +1148,12 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
         tags: _parseTags(_tagsController.text),
         urgency: _urgency,
         technique: _techniqueController.text.trim(),
+        medium: _medium,
         dueDate: _dueDate,
         status: _status,
+        price: price,
+        budget: budget,
+        templateId: widget.work?.templateId,
         createdAt: widget.work?.createdAt,
         updatedAt: widget.work?.updatedAt,
       );
@@ -830,6 +1265,25 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
                         setState(() => _urgency = value.single),
             ),
             const SizedBox(height: 16),
+            DropdownButtonFormField<StudioMedium?>(
+              initialValue: _medium,
+              decoration: const InputDecoration(
+                labelText: 'Medio',
+                hintText: 'Digital, tradicional o mixto (opcional)',
+                border: OutlineInputBorder(),
+              ),
+              items: [
+                const DropdownMenuItem<StudioMedium?>(
+                  child: Text('Sin definir'),
+                ),
+                for (final StudioMedium medium in StudioMedium.values)
+                  DropdownMenuItem(value: medium, child: Text(medium.label)),
+              ],
+              onChanged: _saving
+                  ? null
+                  : (StudioMedium? value) => setState(() => _medium = value),
+            ),
+            const SizedBox(height: 16),
             TextField(
               controller: _techniqueController,
               decoration: const InputDecoration(
@@ -839,6 +1293,33 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
               ),
               enabled: !_saving,
             ),
+            const SizedBox(height: 16),
+            if (_kind == StudioWorkKind.project)
+              TextField(
+                controller: _budgetController,
+                decoration: const InputDecoration(
+                  labelText: 'Budget',
+                  hintText: 'Planned budget for this project (optional)',
+                  border: OutlineInputBorder(),
+                ),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                enabled: !_saving,
+              )
+            else
+              TextField(
+                controller: _priceController,
+                decoration: const InputDecoration(
+                  labelText: 'Price',
+                  hintText: 'Price for this request (optional)',
+                  border: OutlineInputBorder(),
+                ),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                enabled: !_saving,
+              ),
             const SizedBox(height: 16),
             ListTile(
               leading: const Icon(Icons.calendar_today),

@@ -4,18 +4,25 @@ import 'dart:io';
 import 'package:drift/drift.dart';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/studio/data/activity.dart';
+import 'package:e1547/studio/data/draft.dart';
+import 'package:e1547/studio/data/manual_published.dart';
+import 'package:e1547/studio/data/medium.dart';
 import 'package:e1547/studio/data/note.dart';
 import 'package:e1547/studio/data/published.dart';
+import 'package:e1547/studio/data/quote.dart';
 import 'package:e1547/studio/data/reference.dart';
 import 'package:e1547/studio/data/studio_task.dart';
+import 'package:e1547/studio/data/template.dart';
 import 'package:e1547/studio/data/work.dart';
+import 'package:e1547/studio/data/work_link.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 /// Stores the creator sections in the app's Drift database — works
 /// (requests/projects), references, notes, published-post marks,
-/// to-do tasks and the activity log (raw SQL in
+/// manually recorded published works, upload drafts, published-post
+/// links per work, to-do tasks and the activity log (raw SQL in
 /// `lib/app/data/storage.dart` — no generated table code).
 ///
 /// Local reference files are copied into the app support
@@ -64,8 +71,13 @@ class StudioRepository {
     'tags',
     'urgency',
     'technique',
+    'medium',
     'due_date',
     'status',
+    'published_urls',
+    'price',
+    'budget',
+    'template_id',
     'created_at',
     'updated_at',
   ];
@@ -78,8 +90,13 @@ class StudioRepository {
     jsonEncode(work.tags),
     work.urgency.name,
     work.technique,
+    work.medium?.name,
     work.dueDate?.toIso8601String(),
     work.status.name,
+    jsonEncode(work.publishedUrls),
+    work.price,
+    work.budget,
+    work.templateId,
     work.createdAt.toIso8601String(),
     work.updatedAt.toIso8601String(),
   ];
@@ -192,6 +209,56 @@ class StudioRepository {
     _bump();
   }
 
+  /// Sets only the published URLs (logs an `updated` entry).
+  Future<void> setWorkPublishedUrls(StudioWork work, List<String> urls) async {
+    final int? id = work.id;
+    if (id == null) {
+      throw ArgumentError('Cannot update a work without an id.');
+    }
+    await database.customStatement(
+      'UPDATE studio_works_table SET published_urls = ?, '
+      'updated_at = ? WHERE id = ?',
+      [jsonEncode(urls), DateTime.now().toIso8601String(), id],
+    );
+    await _log(
+      action: 'updated',
+      section: work.kind == StudioWorkKind.project ? 'project' : 'request',
+      target: work.title,
+    );
+    _bump();
+  }
+
+  /// Marks [work] published and records [url] among its published
+  /// URLs (appended once — marking the same URL again does not
+  /// duplicate it). One statement, one activity entry.
+  Future<void> markWorkPublished(StudioWork work, String url) async {
+    final int? id = work.id;
+    if (id == null) {
+      throw ArgumentError('Cannot update a work without an id.');
+    }
+    final List<String> urls = List<String>.of(work.publishedUrls);
+    if (!urls.contains(url)) {
+      urls.add(url);
+    }
+    await database.customStatement(
+      'UPDATE studio_works_table SET status = ?, published_urls = ?, '
+      'updated_at = ? WHERE id = ?',
+      [
+        StudioWorkStatus.published.name,
+        jsonEncode(urls),
+        DateTime.now().toIso8601String(),
+        id,
+      ],
+    );
+    await _log(
+      action: 'status',
+      section: work.kind == StudioWorkKind.project ? 'project' : 'request',
+      target: work.title,
+      detail: StudioWorkStatus.published.label,
+    );
+    _bump();
+  }
+
   /// Deletes the work and everything linked to it (references and
   /// their local files, notes, tasks).
   Future<void> deleteWork(int id) async {
@@ -215,6 +282,22 @@ class StudioRepository {
       [id],
     );
     await database.customStatement(
+      'DELETE FROM studio_work_links_table WHERE work_id = ?',
+      [id],
+    );
+    // A quote is the user's saved estimate — never delete it
+    // with the work; just unlink it (same as drafts).
+    await database.customStatement(
+      'UPDATE studio_quotes_table SET work_id = NULL WHERE work_id = ?',
+      [id],
+    );
+    // A draft is the user's upload-in-progress — never delete it
+    // with the work; just unlink it.
+    await database.customStatement(
+      'UPDATE studio_drafts_table SET work_id = NULL WHERE work_id = ?',
+      [id],
+    );
+    await database.customStatement(
       'DELETE FROM studio_works_table WHERE id = ?',
       [id],
     );
@@ -233,18 +316,24 @@ class StudioRepository {
   static const List<String> _referenceColumns = [
     'title',
     'kind',
+    'medium',
     'path',
     'note',
     'work_id',
+    'category_type',
+    'category_value',
     'created_at',
   ];
 
   List<Object?> _referenceValues(StudioReference reference) => [
     reference.title,
     reference.kind.name,
+    reference.medium?.name,
     reference.path,
     reference.note,
     reference.workId,
+    reference.categoryType.name,
+    reference.categoryValue,
     reference.createdAt.toIso8601String(),
   ];
 
@@ -490,32 +579,109 @@ class StudioRepository {
   /// All marks on one host, keyed by post id (one query for a
   /// whole page of tiles).
   Future<Map<int, PublishedWorkKind>> allMarks(String host) async {
+    final Map<int, PublishedWorkMark> details = await allMarkDetails(host);
+    return details.map((postId, mark) => MapEntry(postId, mark.kind));
+  }
+
+  /// All marks on one host, with their NSFW flags — the full
+  /// rows the published-works pages need (kind + flag). Kept
+  /// separate from [allMarks] so the works-page link picker,
+  /// which only needs kinds, keeps its signature.
+  Future<Map<int, PublishedWorkMark>> allMarkDetails(String host) async {
     final List<QueryRow> rows = await database
         .customSelect(
           'SELECT * FROM studio_published_table WHERE host = ?',
           variables: [Variable.withString(host)],
         )
         .get();
-    final Map<int, PublishedWorkKind> marks = {};
+    final Map<int, PublishedWorkMark> marks = {};
     for (final QueryRow row in rows) {
       final PublishedWorkMark mark = PublishedWorkMark.fromRow(row.data);
-      marks[mark.postId] = mark.kind;
+      marks[mark.postId] = mark;
     }
     return marks;
   }
 
-  /// Marks (or re-marks) a post.
-  Future<void> setMark(String host, int postId, PublishedWorkKind kind) async {
+  /// Marks (or re-marks) a post. When [nsfw] is null the stored
+  /// flag is kept (re-marking a post never silently clears an
+  /// NSFW flag the user set); pass it explicitly to set the flag
+  /// at the same time. [medium] behaves the same way: null keeps
+  /// the stored medium, pass one explicitly to set it.
+  Future<void> setMark(
+    String host,
+    int postId,
+    PublishedWorkKind kind, {
+    bool? nsfw,
+    StudioMedium? medium,
+  }) async {
+    final PublishedWorkMark? existing = await getMark(host, postId);
+    final bool flag = nsfw ?? existing?.nsfw ?? false;
+    final StudioMedium? storedMedium = medium ?? existing?.medium;
     await database.customStatement(
       'INSERT OR REPLACE INTO studio_published_table '
-      '(host, post_id, kind, marked_at) VALUES (?, ?, ?, ?)',
-      [host, postId, kind.name, DateTime.now().toIso8601String()],
+      '(host, post_id, kind, marked_at, nsfw, medium) '
+      'VALUES (?, ?, ?, ?, ?, ?)',
+      [
+        host,
+        postId,
+        kind.name,
+        DateTime.now().toIso8601String(),
+        if (flag) 1 else 0,
+        storedMedium?.name,
+      ],
     );
     await _log(
       action: 'marked',
       section: 'published',
       target: '#$postId on $host',
       detail: kind.label,
+    );
+    _bump();
+  }
+
+  /// Sets only a post's medium, leaving its kind and NSFW flag
+  /// untouched; null clears it back to unset. A post with no mark
+  /// has no stored medium to set (its medium is unset), so this
+  /// is a no-op there — categorize the post first, then set the
+  /// medium.
+  Future<void> setMarkMedium(
+    String host,
+    int postId,
+    StudioMedium? medium,
+  ) async {
+    final PublishedWorkMark? mark = await getMark(host, postId);
+    if (mark == null) return;
+    await database.customStatement(
+      'UPDATE studio_published_table SET medium = ? '
+      'WHERE host = ? AND post_id = ?',
+      [medium?.name, host, postId],
+    );
+    await _log(
+      action: 'marked',
+      section: 'published',
+      target: '#$postId on $host',
+      detail: medium == null ? 'No medium' : medium.label,
+    );
+    _bump();
+  }
+
+  /// Flips only a post's NSFW flag, leaving its kind untouched.
+  /// A post with no mark has no stored flag to flip (its NSFW
+  /// state comes from its rating instead), so this is a no-op
+  /// there — categorize the post first, then flip the flag.
+  Future<void> setMarkNsfw(String host, int postId, bool nsfw) async {
+    final PublishedWorkMark? mark = await getMark(host, postId);
+    if (mark == null) return;
+    await database.customStatement(
+      'UPDATE studio_published_table SET nsfw = ? '
+      'WHERE host = ? AND post_id = ?',
+      [if (nsfw) 1 else 0, host, postId],
+    );
+    await _log(
+      action: 'marked',
+      section: 'published',
+      target: '#$postId on $host',
+      detail: nsfw ? 'NSFW' : 'SFW',
     );
     _bump();
   }
@@ -639,6 +805,607 @@ class StudioRepository {
     );
     if (task != null) {
       await _log(action: 'deleted', section: 'task', target: task.title);
+    }
+    _bump();
+  }
+
+  // --------------------------------------------- manual published works
+
+  static const List<String> _manualColumns = [
+    'host',
+    'post_id',
+    'kind',
+    'nsfw',
+    'medium',
+    'title',
+    'url',
+    'thumbnail_url',
+    'local_file',
+    'created_at',
+  ];
+
+  List<Object?> _manualValues(ManualPublishedWork manual) => [
+    manual.host,
+    manual.postId,
+    manual.kind.name,
+    if (manual.nsfw) 1 else 0,
+    manual.medium?.name,
+    manual.title,
+    manual.url,
+    manual.thumbnailUrl,
+    manual.localFile,
+    manual.createdAt.toIso8601String(),
+  ];
+
+  Future<List<ManualPublishedWork>> allManualPublished({
+    PublishedWorkKind? kind,
+  }) async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          kind == null
+              ? 'SELECT * FROM studio_manual_published_table '
+                    'ORDER BY created_at DESC'
+              : 'SELECT * FROM studio_manual_published_table '
+                    'WHERE kind = ? ORDER BY created_at DESC',
+          variables: kind == null ? [] : [Variable.withString(kind.name)],
+        )
+        .get();
+    return rows.map((row) => ManualPublishedWork.fromRow(row.data)).toList();
+  }
+
+  Future<ManualPublishedWork?> getManualPublished(int id) async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT * FROM studio_manual_published_table WHERE id = ?',
+          variables: [Variable.withInt(id)],
+        )
+        .get();
+    if (rows.isEmpty) return null;
+    return ManualPublishedWork.fromRow(rows.single.data);
+  }
+
+  Future<int> insertManualPublished(ManualPublishedWork manual) async {
+    final ManualPublishedWork stored = manual.copyWith(
+      createdAt: DateTime.now(),
+    );
+    final String placeholders = List.filled(
+      _manualColumns.length,
+      '?',
+    ).join(', ');
+    await database.customStatement(
+      'INSERT INTO studio_manual_published_table '
+      '(${_manualColumns.join(', ')}) VALUES ($placeholders)',
+      _manualValues(stored),
+    );
+    final QueryRow row = await database
+        .customSelect('SELECT last_insert_rowid() AS id')
+        .getSingle();
+    final int id = row.read<int>('id');
+    await _log(action: 'created', section: 'manual', target: manual.title);
+    _bump();
+    return id;
+  }
+
+  Future<void> updateManualPublished(ManualPublishedWork manual) async {
+    final int? id = manual.id;
+    if (id == null) {
+      throw ArgumentError('Cannot update a manual entry without an id.');
+    }
+    final String assignments = _manualColumns
+        .map((column) => '$column = ?')
+        .join(', ');
+    await database.customStatement(
+      'UPDATE studio_manual_published_table SET $assignments WHERE id = ?',
+      [..._manualValues(manual), id],
+    );
+    await _log(action: 'updated', section: 'manual', target: manual.title);
+    _bump();
+  }
+
+  /// Deletes a manual entry and its local file, if it has one.
+  Future<void> deleteManualPublished(int id) async {
+    final ManualPublishedWork? manual = await getManualPublished(id);
+    await database.customStatement(
+      'DELETE FROM studio_manual_published_table WHERE id = ?',
+      [id],
+    );
+    if (manual != null) {
+      final String? localFile = manual.localFile;
+      if (localFile != null) {
+        await deleteLocalManualFile(localFile);
+      }
+      await _log(action: 'deleted', section: 'manual', target: manual.title);
+    }
+    _bump();
+  }
+
+  /// Folder that holds the manual entries' local files.
+  Future<Directory> manualDirectory() async {
+    final Directory dir = Directory(
+      p.join((await getApplicationSupportDirectory()).path, 'studio_manual'),
+    );
+    if (!dir.existsSync()) {
+      await dir.create(recursive: true);
+    }
+    return dir;
+  }
+
+  /// Copies [source] into the manual folder and returns the file
+  /// name to store on the manual entry.
+  Future<String> storeLocalManualFile(File source, String fileName) async {
+    final Directory dir = await manualDirectory();
+    final String safe = fileName.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+    final String name = '${DateTime.now().microsecondsSinceEpoch}_$safe';
+    await source.copy(p.join(dir.path, name));
+    return name;
+  }
+
+  /// The local manual file for [fileName], if it still exists.
+  Future<File?> localManualFile(String fileName) async {
+    final File file = File(p.join((await manualDirectory()).path, fileName));
+    return file.existsSync() ? file : null;
+  }
+
+  /// Deletes a local manual file; never throws (a missing file is
+  /// already gone).
+  Future<void> deleteLocalManualFile(String fileName) async {
+    try {
+      final File? file = await localManualFile(fileName);
+      await file?.delete();
+    } on FileSystemException {
+      return;
+    }
+  }
+
+  // ---------------------------------------------------------------- drafts
+
+  static const List<String> _draftColumns = [
+    'title',
+    'file_name',
+    'tags',
+    'rating',
+    'description',
+    'sources',
+    'target_ids',
+    'anonymous',
+    'fa_category',
+    'fa_theme',
+    'fa_species',
+    'fa_gender',
+    'fa_scrap',
+    'fa_lock_comments',
+    'fa_folder_ids',
+    'work_id',
+    'scheduled_at',
+    'created_at',
+    'updated_at',
+  ];
+
+  List<Object?> _draftValues(UploadDraft draft) => [
+    draft.title,
+    draft.fileName,
+    jsonEncode(draft.tags),
+    draft.rating,
+    draft.description,
+    jsonEncode(draft.sources),
+    jsonEncode(draft.targetIds),
+    if (draft.anonymous) 1 else 0,
+    draft.faCategory,
+    draft.faTheme,
+    draft.faSpecies,
+    draft.faGender,
+    if (draft.faScrap) 1 else 0,
+    if (draft.faLockComments) 1 else 0,
+    jsonEncode(draft.faFolderIds),
+    draft.workId,
+    draft.scheduledAt?.toIso8601String(),
+    draft.createdAt.toIso8601String(),
+    draft.updatedAt.toIso8601String(),
+  ];
+
+  Future<List<UploadDraft>> allDrafts() async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT * FROM studio_drafts_table ORDER BY updated_at DESC',
+        )
+        .get();
+    return rows.map((row) => UploadDraft.fromRow(row.data)).toList();
+  }
+
+  Future<UploadDraft?> getDraft(int id) async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT * FROM studio_drafts_table WHERE id = ?',
+          variables: [Variable.withInt(id)],
+        )
+        .get();
+    if (rows.isEmpty) return null;
+    return UploadDraft.fromRow(rows.single.data);
+  }
+
+  /// Scheduled drafts whose time has come, oldest first.
+  Future<List<UploadDraft>> dueDrafts() async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT * FROM studio_drafts_table WHERE scheduled_at IS NOT '
+          'NULL AND scheduled_at <= ? ORDER BY scheduled_at ASC',
+          variables: [Variable.withString(DateTime.now().toIso8601String())],
+        )
+        .get();
+    return rows.map((row) => UploadDraft.fromRow(row.data)).toList();
+  }
+
+  Future<int> insertDraft(UploadDraft draft) async {
+    final DateTime now = DateTime.now();
+    final UploadDraft stored = draft.copyWith(createdAt: now, updatedAt: now);
+    final String placeholders = List.filled(
+      _draftColumns.length,
+      '?',
+    ).join(', ');
+    await database.customStatement(
+      'INSERT INTO studio_drafts_table (${_draftColumns.join(', ')}) '
+      'VALUES ($placeholders)',
+      _draftValues(stored),
+    );
+    final QueryRow row = await database
+        .customSelect('SELECT last_insert_rowid() AS id')
+        .getSingle();
+    final int id = row.read<int>('id');
+    await _log(action: 'created', section: 'draft', target: draft.title);
+    _bump();
+    return id;
+  }
+
+  Future<void> updateDraft(UploadDraft draft) async {
+    final int? id = draft.id;
+    if (id == null) {
+      throw ArgumentError('Cannot update a draft without an id.');
+    }
+    final UploadDraft stored = draft.copyWith(updatedAt: DateTime.now());
+    final String assignments = _draftColumns
+        .map((column) => '$column = ?')
+        .join(', ');
+    await database.customStatement(
+      'UPDATE studio_drafts_table SET $assignments WHERE id = ?',
+      [..._draftValues(stored), id],
+    );
+    await _log(action: 'updated', section: 'draft', target: draft.title);
+    _bump();
+  }
+
+  /// Deletes a draft and its local file, if it has one.
+  Future<void> deleteDraft(int id) async {
+    final UploadDraft? draft = await getDraft(id);
+    await database.customStatement(
+      'DELETE FROM studio_drafts_table WHERE id = ?',
+      [id],
+    );
+    if (draft != null) {
+      final String? fileName = draft.fileName;
+      if (fileName != null) {
+        await deleteLocalDraftFile(fileName);
+      }
+      await _log(action: 'deleted', section: 'draft', target: draft.title);
+    }
+    _bump();
+  }
+
+  /// Folder that holds the drafts' local files.
+  Future<Directory> draftsDirectory() async {
+    final Directory dir = Directory(
+      p.join((await getApplicationSupportDirectory()).path, 'studio_drafts'),
+    );
+    if (!dir.existsSync()) {
+      await dir.create(recursive: true);
+    }
+    return dir;
+  }
+
+  /// Copies [source] into the drafts folder and returns the file
+  /// name to store on the draft.
+  Future<String> storeLocalDraftFile(File source, String fileName) async {
+    final Directory dir = await draftsDirectory();
+    final String safe = fileName.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+    final String name = '${DateTime.now().microsecondsSinceEpoch}_$safe';
+    await source.copy(p.join(dir.path, name));
+    return name;
+  }
+
+  /// The local draft file for [fileName], if it still exists.
+  Future<File?> localDraftFile(String fileName) async {
+    final File file = File(p.join((await draftsDirectory()).path, fileName));
+    return file.existsSync() ? file : null;
+  }
+
+  /// Deletes a local draft file; never throws (a missing file is
+  /// already gone).
+  Future<void> deleteLocalDraftFile(String fileName) async {
+    try {
+      final File? file = await localDraftFile(fileName);
+      await file?.delete();
+    } on FileSystemException {
+      return;
+    }
+  }
+
+  // ------------------------------------------------------------ work links
+
+  static const List<String> _workLinkColumns = [
+    'work_id',
+    'host',
+    'post_id',
+    'url',
+    'title',
+    'kind',
+    'created_at',
+  ];
+
+  List<Object?> _workLinkValues(StudioWorkLink link) => [
+    link.workId,
+    link.host,
+    link.postId,
+    link.url,
+    link.title,
+    link.kind.name,
+    link.createdAt.toIso8601String(),
+  ];
+
+  Future<List<StudioWorkLink>> allWorkLinks(int workId) async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT * FROM studio_work_links_table WHERE work_id = ? '
+          'ORDER BY created_at DESC',
+          variables: [Variable.withInt(workId)],
+        )
+        .get();
+    return rows.map((row) => StudioWorkLink.fromRow(row.data)).toList();
+  }
+
+  Future<int> insertWorkLink(StudioWorkLink link) async {
+    final StudioWorkLink stored = link.copyWith(createdAt: DateTime.now());
+    final String placeholders = List.filled(
+      _workLinkColumns.length,
+      '?',
+    ).join(', ');
+    await database.customStatement(
+      'INSERT INTO studio_work_links_table '
+      '(${_workLinkColumns.join(', ')}) VALUES ($placeholders)',
+      _workLinkValues(stored),
+    );
+    final QueryRow row = await database
+        .customSelect('SELECT last_insert_rowid() AS id')
+        .getSingle();
+    final int id = row.read<int>('id');
+    await _log(action: 'created', section: 'work-link', target: link.title);
+    _bump();
+    return id;
+  }
+
+  Future<void> deleteWorkLink(int id) async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT * FROM studio_work_links_table WHERE id = ?',
+          variables: [Variable.withInt(id)],
+        )
+        .get();
+    await database.customStatement(
+      'DELETE FROM studio_work_links_table WHERE id = ?',
+      [id],
+    );
+    if (rows.isNotEmpty) {
+      final StudioWorkLink link = StudioWorkLink.fromRow(rows.single.data);
+      await _log(action: 'deleted', section: 'work-link', target: link.title);
+    }
+    _bump();
+  }
+
+  // ---------------------------------------------------------- templates
+
+  static const List<String> _templateColumns = [
+    'name',
+    'type',
+    'cost',
+    'medium',
+    'created_at',
+    'updated_at',
+  ];
+
+  List<Object?> _templateValues(StudioTemplate template) => [
+    template.name,
+    template.type.name,
+    template.cost,
+    template.medium.name,
+    template.createdAt.toIso8601String(),
+    template.updatedAt.toIso8601String(),
+  ];
+
+  Future<List<StudioTemplate>> allTemplates() async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT * FROM studio_templates_table ORDER BY updated_at DESC',
+        )
+        .get();
+    return rows.map((row) => StudioTemplate.fromRow(row.data)).toList();
+  }
+
+  Future<StudioTemplate?> getTemplate(int id) async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT * FROM studio_templates_table WHERE id = ?',
+          variables: [Variable.withInt(id)],
+        )
+        .get();
+    if (rows.isEmpty) return null;
+    return StudioTemplate.fromRow(rows.single.data);
+  }
+
+  Future<int> insertTemplate(StudioTemplate template) async {
+    final DateTime now = DateTime.now();
+    final StudioTemplate stored = template.copyWith(
+      createdAt: now,
+      updatedAt: now,
+    );
+    final String placeholders = List.filled(
+      _templateColumns.length,
+      '?',
+    ).join(', ');
+    await database.customStatement(
+      'INSERT INTO studio_templates_table '
+      '(${_templateColumns.join(', ')}) VALUES ($placeholders)',
+      _templateValues(stored),
+    );
+    final QueryRow row = await database
+        .customSelect('SELECT last_insert_rowid() AS id')
+        .getSingle();
+    final int id = row.read<int>('id');
+    await _log(action: 'created', section: 'template', target: template.name);
+    _bump();
+    return id;
+  }
+
+  Future<void> updateTemplate(StudioTemplate template) async {
+    final int? id = template.id;
+    if (id == null) {
+      throw ArgumentError('Cannot update a template without an id.');
+    }
+    final StudioTemplate stored = template.copyWith(updatedAt: DateTime.now());
+    final String assignments = _templateColumns
+        .map((column) => '$column = ?')
+        .join(', ');
+    await database.customStatement(
+      'UPDATE studio_templates_table SET $assignments WHERE id = ?',
+      [..._templateValues(stored), id],
+    );
+    await _log(action: 'updated', section: 'template', target: template.name);
+    _bump();
+  }
+
+  Future<void> deleteTemplate(int id) async {
+    final StudioTemplate? template = await getTemplate(id);
+    await database.customStatement(
+      'DELETE FROM studio_templates_table WHERE id = ?',
+      [id],
+    );
+    if (template != null) {
+      await _log(action: 'deleted', section: 'template', target: template.name);
+    }
+    _bump();
+  }
+
+  // --------------------------------------------------------------- quotes
+
+  static const List<String> _quoteColumns = [
+    'work_id',
+    'kind',
+    'currency',
+    'base_label',
+    'base_amount',
+    'services',
+    'materials',
+    'rush_type',
+    'rush_value',
+    'shipping',
+    'created_at',
+    'updated_at',
+  ];
+
+  List<Object?> _quoteValues(StudioQuote quote) => [
+    quote.workId,
+    quote.kind,
+    quote.currency,
+    quote.baseLabel,
+    quote.baseAmount,
+    jsonEncode(quote.services.map((line) => line.toJson()).toList()),
+    jsonEncode(quote.materials.map((line) => line.toJson()).toList()),
+    quote.rushType,
+    quote.rushValue,
+    quote.shipping,
+    quote.createdAt.toIso8601String(),
+    quote.updatedAt.toIso8601String(),
+  ];
+
+  Future<List<StudioQuote>> allQuotes({int? workId}) async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          workId == null
+              ? 'SELECT * FROM studio_quotes_table ORDER BY updated_at DESC'
+              : 'SELECT * FROM studio_quotes_table WHERE work_id = ? '
+                    'ORDER BY updated_at DESC',
+          variables: workId == null ? [] : [Variable.withInt(workId)],
+        )
+        .get();
+    return rows.map((row) => StudioQuote.fromRow(row.data)).toList();
+  }
+
+  Future<StudioQuote?> getQuote(int id) async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT * FROM studio_quotes_table WHERE id = ?',
+          variables: [Variable.withInt(id)],
+        )
+        .get();
+    if (rows.isEmpty) return null;
+    return StudioQuote.fromRow(rows.single.data);
+  }
+
+  Future<int> insertQuote(StudioQuote quote) async {
+    final DateTime now = DateTime.now();
+    final StudioQuote stored = quote.copyWith(createdAt: now, updatedAt: now);
+    final String placeholders = List.filled(
+      _quoteColumns.length,
+      '?',
+    ).join(', ');
+    await database.customStatement(
+      'INSERT INTO studio_quotes_table (${_quoteColumns.join(', ')}) '
+      'VALUES ($placeholders)',
+      _quoteValues(stored),
+    );
+    final QueryRow row = await database
+        .customSelect('SELECT last_insert_rowid() AS id')
+        .getSingle();
+    final int id = row.read<int>('id');
+    await _log(
+      action: 'created',
+      section: 'quote',
+      target: quote.baseLabel.isEmpty ? 'Price estimate' : quote.baseLabel,
+    );
+    _bump();
+    return id;
+  }
+
+  Future<void> updateQuote(StudioQuote quote) async {
+    final int? id = quote.id;
+    if (id == null) {
+      throw ArgumentError('Cannot update a quote without an id.');
+    }
+    final StudioQuote stored = quote.copyWith(updatedAt: DateTime.now());
+    final String assignments = _quoteColumns
+        .map((column) => '$column = ?')
+        .join(', ');
+    await database.customStatement(
+      'UPDATE studio_quotes_table SET $assignments WHERE id = ?',
+      [..._quoteValues(stored), id],
+    );
+    await _log(
+      action: 'updated',
+      section: 'quote',
+      target: quote.baseLabel.isEmpty ? 'Price estimate' : quote.baseLabel,
+    );
+    _bump();
+  }
+
+  Future<void> deleteQuote(int id) async {
+    final StudioQuote? quote = await getQuote(id);
+    await database.customStatement(
+      'DELETE FROM studio_quotes_table WHERE id = ?',
+      [id],
+    );
+    if (quote != null) {
+      await _log(
+        action: 'deleted',
+        section: 'quote',
+        target: quote.baseLabel.isEmpty ? 'Price estimate' : quote.baseLabel,
+      );
     }
     _bump();
   }

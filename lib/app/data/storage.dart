@@ -108,6 +108,122 @@ CREATE TABLE IF NOT EXISTS studio_history_table (
 );
 ''';
 
+/// Round 22 medium additions (schema v15): a nullable `medium`
+/// column on published-post marks, manually recorded works, works
+/// (requests/projects) and references, so everything in the
+/// creator sections can be categorized Digital / Tradicional /
+/// Mixed Media (see `StudioMedium`). Null = unset, so every
+/// existing row reads as unset. Run after `studioTablesV14Sql` on
+/// fresh installs and under `if (from < 15)` on upgrade.
+const String studioTablesV15Sql = '''
+ALTER TABLE studio_published_table ADD COLUMN medium TEXT;
+ALTER TABLE studio_manual_published_table ADD COLUMN medium TEXT;
+ALTER TABLE studio_works_table ADD COLUMN medium TEXT;
+ALTER TABLE studio_references_table ADD COLUMN medium TEXT;
+''';
+
+/// Round 22 FanArts + NSFW-flag additions (schema v14): an `nsfw`
+/// flag on published-post marks and on manually recorded works,
+/// so the portfolio pages can hide NSFW works in one switch (see
+/// `Settings.hideNsfwPublished`). Default 0 = SFW, so every
+/// existing row reads as SFW. Run after `studioTablesV13Sql` on
+/// fresh installs and under `if (from < 14)` on upgrade.
+const String studioTablesV14Sql = '''
+ALTER TABLE studio_published_table ADD COLUMN nsfw INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE studio_manual_published_table ADD COLUMN nsfw INTEGER NOT NULL DEFAULT 0;
+''';
+
+/// Round 22 pricing additions (schema v13): custom-request
+/// templates and saved price quotes, plus a price on requests
+/// and a budget on projects. Run after `studioTablesV12Sql` on
+/// fresh installs and under `if (from < 13)` on upgrade — the
+/// `ALTER TABLE`s add the new columns to the v12 works table.
+const String studioTablesV13Sql = '''
+CREATE TABLE IF NOT EXISTS studio_templates_table (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  type TEXT NOT NULL,
+  cost REAL NOT NULL DEFAULT 0,
+  medium TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS studio_quotes_table (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  work_id INTEGER,
+  kind TEXT NOT NULL,
+  currency TEXT NOT NULL,
+  base_label TEXT,
+  base_amount REAL NOT NULL DEFAULT 0,
+  services TEXT NOT NULL DEFAULT '[]',
+  materials TEXT NOT NULL DEFAULT '[]',
+  rush_type TEXT NOT NULL,
+  rush_value REAL NOT NULL DEFAULT 0,
+  shipping REAL NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+ALTER TABLE studio_works_table ADD COLUMN price REAL;
+ALTER TABLE studio_works_table ADD COLUMN budget REAL;
+ALTER TABLE studio_works_table ADD COLUMN template_id INTEGER;
+''';
+
+/// Round 22 additions to the creator sections' tables (schema
+/// v12): manually recorded published works, upload drafts
+/// (saved / scheduled), published-post links per work, a category
+/// on references and published URLs on works. Run after
+/// `studioTablesSql` on fresh installs and under `if (from < 12)`
+/// on upgrade — the `ALTER TABLE`s add the new columns to the
+/// v11 tables.
+const String studioTablesV12Sql = '''
+CREATE TABLE IF NOT EXISTS studio_manual_published_table (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  host TEXT NOT NULL,
+  post_id INTEGER,
+  kind TEXT NOT NULL,
+  title TEXT NOT NULL,
+  url TEXT NOT NULL,
+  thumbnail_url TEXT,
+  local_file TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS studio_drafts_table (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  file_name TEXT,
+  tags TEXT NOT NULL DEFAULT '[]',
+  rating TEXT NOT NULL,
+  description TEXT,
+  sources TEXT NOT NULL DEFAULT '[]',
+  target_ids TEXT NOT NULL DEFAULT '[]',
+  anonymous INTEGER NOT NULL DEFAULT 0,
+  fa_category TEXT,
+  fa_theme TEXT,
+  fa_species TEXT,
+  fa_gender TEXT,
+  fa_scrap INTEGER NOT NULL DEFAULT 0,
+  fa_lock_comments INTEGER NOT NULL DEFAULT 0,
+  fa_folder_ids TEXT NOT NULL DEFAULT '[]',
+  work_id INTEGER,
+  scheduled_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS studio_work_links_table (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  work_id INTEGER NOT NULL,
+  host TEXT NOT NULL,
+  post_id INTEGER,
+  url TEXT NOT NULL,
+  title TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+ALTER TABLE studio_references_table ADD COLUMN category_type TEXT;
+ALTER TABLE studio_references_table ADD COLUMN category_value TEXT;
+ALTER TABLE studio_works_table ADD COLUMN published_urls TEXT NOT NULL DEFAULT '[]';
+''';
+
 @DriftDatabase(
   tables: [
     IdentitiesTable,
@@ -126,7 +242,7 @@ class AppDatabase extends $AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 11;
+  int get schemaVersion => 15;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -134,6 +250,10 @@ class AppDatabase extends $AppDatabase {
       return m.createAll().then((_) async {
         await customStatement(charactersTableSql);
         await customStatement(studioTablesSql);
+        await customStatement(studioTablesV12Sql);
+        await customStatement(studioTablesV13Sql);
+        await customStatement(studioTablesV14Sql);
+        await customStatement(studioTablesV15Sql);
         await customStatement('''
               CREATE TRIGGER delete_identity_follows
               AFTER DELETE ON identities_table
@@ -212,6 +332,18 @@ class AppDatabase extends $AppDatabase {
       }
       if (from < 11) {
         await customStatement(studioTablesSql);
+      }
+      if (from < 12) {
+        await customStatement(studioTablesV12Sql);
+      }
+      if (from < 13) {
+        await customStatement(studioTablesV13Sql);
+      }
+      if (from < 14) {
+        await customStatement(studioTablesV14Sql);
+      }
+      if (from < 15) {
+        await customStatement(studioTablesV15Sql);
       }
     },
     beforeOpen: (details) => customStatement('PRAGMA foreign_keys = ON'),

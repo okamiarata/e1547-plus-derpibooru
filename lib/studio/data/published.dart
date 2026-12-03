@@ -1,11 +1,17 @@
-/// What a published post is marked as on the Commissions / Artworks
-/// pages: a commission, or a (non-commission) artwork. An unmarked
-/// post has no row at all — the mark lives only in the local
-/// database (`studio_published_table`, raw SQL; see
+import 'package:e1547/post/data/post.dart';
+import 'package:e1547/studio/data/medium.dart';
+
+/// What a published post is marked as on the Commissions /
+/// Artworks / Art Trades / Fan Arts pages: a commission, a
+/// (non-commission) artwork, an art trade, or a fan art. An
+/// unmarked post has no row at all — the mark lives only in the
+/// local database (`studio_published_table`, raw SQL; see
 /// StudioRepository), never on the source.
 enum PublishedWorkKind {
   commission('Commission'),
-  artwork('Artwork');
+  artwork('Artwork'),
+  artTrade('Art Trade'),
+  fanArt('Fan Art');
 
   const PublishedWorkKind(this.label);
 
@@ -15,17 +21,47 @@ enum PublishedWorkKind {
       PublishedWorkKind.values.where((kind) => kind.name == name).firstOrNull;
 }
 
+/// Whether a detected post is NSFW: the stored mark's flag wins
+/// when a mark exists (an explicit user override beats the
+/// derived value); with no mark, the post's rating decides
+/// (questionable / explicit = NSFW, safe = SFW). The rating is
+/// available on every source — e621's `rating` field, Philomena's
+/// rating tags (`explicit` / `questionable` / `suggestive`), and
+/// FurAffinity's content rating — all mapped onto [Rating] by the
+/// post parsers.
+bool effectivePublishedNsfw({
+  PublishedWorkMark? mark,
+  required Rating rating,
+}) => mark?.nsfw ?? rating != Rating.s;
+
+/// Whether a work whose NSFW state is [isNsfw] stays visible
+/// when the portfolio's hide-NSFW switch ([hideNsfw],
+/// `Settings.hideNsfwPublished`) is on: hiding only removes
+/// NSFW works, SFW works always show.
+bool publishedWorkShown({required bool hideNsfw, required bool isNsfw}) =>
+    !hideNsfw || !isNsfw;
+
 /// The local mark on one of the user's published posts.
 ///
 /// [host] is the bare host the post belongs to
 /// (`derpibooru.org`, `e621.net`, `furaffinity.net`, …) and
 /// [postId] the post's id there — together they are the table's
 /// primary key, so the same post id on two sources is two marks.
+/// [nsfw] is the stored NSFW flag for the portfolio pages: it
+/// overrides the rating-derived value (see
+/// [effectivePublishedNsfw]) and defaults to false, so a mark
+/// made before the flag existed reads as SFW. [medium] is the
+/// medium the post was made in, or null when unset (see
+/// [StudioMedium]) — the sources do not expose it reliably, so a
+/// detected post starts unset and the user sets it from the tile
+/// menu.
 class PublishedWorkMark {
   PublishedWorkMark({
     required this.host,
     required this.postId,
     required this.kind,
+    this.nsfw = false,
+    this.medium,
     DateTime? markedAt,
   }) : markedAt = markedAt ?? _epoch;
 
@@ -45,6 +81,8 @@ class PublishedWorkMark {
       kind:
           PublishedWorkKind.fromName(row['kind'] as String?) ??
           PublishedWorkKind.artwork,
+      nsfw: row['nsfw'] == 1 || row['nsfw'] == true,
+      medium: StudioMedium.fromName(row['medium'] as String?),
       markedAt: parseDate(row['marked_at']),
     );
   }
@@ -60,12 +98,42 @@ class PublishedWorkMark {
 
   final PublishedWorkKind kind;
 
+  /// Stored NSFW flag (see the class doc). Rows written before
+  /// schema v14 have no column and read as false.
+  final bool nsfw;
+
+  /// Stored medium (see the class doc). Rows written before
+  /// schema v15 have no column and read as null (unset).
+  final StudioMedium? medium;
+
   final DateTime markedAt;
 
   Map<String, dynamic> toJson() => {
     'host': host,
     'post_id': postId,
     'kind': kind.name,
+    'nsfw': nsfw ? 1 : 0,
+    'medium': medium?.name,
     'marked_at': markedAt.toIso8601String(),
   };
+
+  PublishedWorkMark copyWith({
+    String? host,
+    int? postId,
+    PublishedWorkKind? kind,
+    bool? nsfw,
+    StudioMedium? medium,
+    DateTime? markedAt,
+
+    /// Clears [medium] (copyWith cannot set a nullable field to
+    /// null on its own).
+    bool clearMedium = false,
+  }) => PublishedWorkMark(
+    host: host ?? this.host,
+    postId: postId ?? this.postId,
+    kind: kind ?? this.kind,
+    nsfw: nsfw ?? this.nsfw,
+    medium: clearMedium ? null : (medium ?? this.medium),
+    markedAt: markedAt ?? this.markedAt,
+  );
 }

@@ -1,9 +1,12 @@
+import 'package:e1547/studio/data/medium.dart';
+
 /// What a reference is: a file copied into the app, an image URL,
-/// or any other link (a post, a board, a document…).
+/// any other link (a post, a board, a document…), or a video.
 enum StudioReferenceKind {
   file('File'),
   url('Image URL'),
-  link('Link');
+  link('Link'),
+  video('Video');
 
   const StudioReferenceKind(this.label);
 
@@ -16,13 +19,35 @@ enum StudioReferenceKind {
       );
 }
 
+/// What a reference is filed under: the work it belongs to, a
+/// tag, or a free-text custom category.
+enum StudioReferenceCategory {
+  work('Work'),
+  tag('Tag'),
+  custom('Custom');
+
+  const StudioReferenceCategory(this.label);
+
+  final String label;
+
+  static StudioReferenceCategory fromName(String? name) =>
+      StudioReferenceCategory.values.firstWhere(
+        (category) => category.name == name,
+        orElse: () => StudioReferenceCategory.custom,
+      );
+}
+
 /// One entry of the reference library.
 ///
 /// A reference can be linked to a work item ([workId] — a request
 /// or a project) or live unlinked in the library. `file`
 /// references are files copied into the app support directory's
 /// `studio_references/` folder — [path] is the file name there.
-/// `url` and `link` references store the full URL in [path].
+/// `url`, `link` and `video` references store the full URL in
+/// [path]. [categoryType] files the reference under its work, a
+/// tag ([categoryValue] is the tag string) or a free-text custom
+/// category ([categoryValue] is the free text); for `work` the
+/// value is '' and the work is [workId].
 ///
 /// Stored locally in the app's Drift database
 /// (`studio_references_table`, raw SQL — no generated table code;
@@ -34,7 +59,10 @@ class StudioReference {
     this.kind = StudioReferenceKind.link,
     this.path = '',
     this.note = '',
+    this.medium,
     this.workId,
+    this.categoryType = StudioReferenceCategory.work,
+    this.categoryValue = '',
     DateTime? createdAt,
   }) : createdAt = createdAt ?? _epoch;
 
@@ -48,13 +76,25 @@ class StudioReference {
       return _epoch;
     }
 
+    final int? workId = row['work_id'] as int?;
+    final String? rawCategory = row['category_type'] as String?;
+    final StudioReferenceCategory categoryType =
+        rawCategory != null && rawCategory.isNotEmpty
+        ? StudioReferenceCategory.fromName(rawCategory)
+        : (workId != null
+              ? StudioReferenceCategory.work
+              : StudioReferenceCategory.custom);
+
     return StudioReference(
       id: row['id'] as int?,
       title: row['title'] as String? ?? '',
       kind: StudioReferenceKind.fromName(row['kind'] as String?),
       path: row['path'] as String? ?? '',
       note: row['note'] as String? ?? '',
-      workId: row['work_id'] as int?,
+      medium: StudioMedium.fromName(row['medium'] as String?),
+      workId: workId,
+      categoryType: categoryType,
+      categoryValue: row['category_value'] as String? ?? '',
       createdAt: parseDate(row['created_at']),
     );
   }
@@ -75,8 +115,22 @@ class StudioReference {
 
   final String note;
 
+  /// The medium the referenced work was made in (see
+  /// [StudioMedium]) — the high-level category of the artwork,
+  /// file or post this reference points at. Null when unset; set
+  /// in the reference editor. Rows written before schema v15 have
+  /// no column and read as null (unset).
+  final StudioMedium? medium;
+
   /// The request or project this reference belongs to, if any.
   final int? workId;
+
+  /// What this reference is filed under.
+  final StudioReferenceCategory categoryType;
+
+  /// Tag string when [categoryType] is `tag`, free text when it
+  /// is `custom`, '' when it is `work`.
+  final String categoryValue;
 
   final DateTime createdAt;
 
@@ -88,7 +142,10 @@ class StudioReference {
     'kind': kind.name,
     'path': path,
     'note': note,
+    'medium': medium?.name,
     'work_id': workId,
+    'category_type': categoryType.name,
+    'category_value': categoryValue,
     'created_at': createdAt.toIso8601String(),
   };
 
@@ -98,15 +155,25 @@ class StudioReference {
     StudioReferenceKind? kind,
     String? path,
     String? note,
+    StudioMedium? medium,
     int? workId,
+    StudioReferenceCategory? categoryType,
+    String? categoryValue,
     DateTime? createdAt,
+
+    /// Clears [medium] (copyWith cannot set a nullable field to
+    /// null on its own).
+    bool clearMedium = false,
   }) => StudioReference(
     id: id ?? this.id,
     title: title ?? this.title,
     kind: kind ?? this.kind,
     path: path ?? this.path,
     note: note ?? this.note,
+    medium: clearMedium ? null : (medium ?? this.medium),
     workId: workId ?? this.workId,
+    categoryType: categoryType ?? this.categoryType,
+    categoryValue: categoryValue ?? this.categoryValue,
     createdAt: createdAt ?? this.createdAt,
   );
 }

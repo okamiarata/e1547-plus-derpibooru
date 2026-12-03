@@ -137,6 +137,24 @@ final List<RouterDrawerDestination> rootDestintations = [
     visible: _visibleInCreator,
   ),
   NamedRouterDrawerDestination(
+    path: '/art-trades',
+    name: 'Art Trades',
+    icon: const Icon(Icons.swap_horiz),
+    builder: (context) =>
+        const PublishedWorksPage(kind: PublishedWorkKind.artTrade),
+    group: _drawerCreatorGroup,
+    visible: _visibleInCreator,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/fan-arts',
+    name: 'Fan Arts',
+    icon: const Icon(Icons.favorite),
+    builder: (context) =>
+        const PublishedWorksPage(kind: PublishedWorkKind.fanArt),
+    group: _drawerCreatorGroup,
+    visible: _visibleInCreator,
+  ),
+  NamedRouterDrawerDestination(
     path: '/requests',
     name: 'Requests',
     icon: const Icon(Icons.markunread_mailbox),
@@ -161,6 +179,22 @@ final List<RouterDrawerDestination> rootDestintations = [
     visible: _visibleInCreator,
   ),
   NamedRouterDrawerDestination(
+    path: '/custom-requests',
+    name: 'Custom Requests',
+    icon: const Icon(Icons.request_page),
+    builder: (context) => const CustomRequestsPage(),
+    group: _drawerCreatorGroup,
+    visible: _visibleInCreator,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/calculator',
+    name: 'Price calculator',
+    icon: const Icon(Icons.calculate),
+    builder: (context) => const PriceCalculatorPage(),
+    group: _drawerCreatorGroup,
+    visible: _visibleInCreator,
+  ),
+  NamedRouterDrawerDestination(
     path: '/references',
     name: 'References',
     icon: const Icon(Icons.collections_bookmark),
@@ -173,6 +207,14 @@ final List<RouterDrawerDestination> rootDestintations = [
     name: 'Finished',
     icon: const Icon(Icons.check_circle),
     builder: (context) => const FinishedPage(),
+    group: _drawerCreatorGroup,
+    visible: _visibleInCreator,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/unfinished',
+    name: 'Unfinished',
+    icon: const Icon(Icons.pending_actions),
+    builder: (context) => const UnfinishedPage(),
     group: _drawerCreatorGroup,
     visible: _visibleInCreator,
   ),

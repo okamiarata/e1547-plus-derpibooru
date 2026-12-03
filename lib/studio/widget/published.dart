@@ -1,36 +1,204 @@
+import 'dart:io';
+
 import 'package:e1547/app/app.dart';
 import 'package:e1547/client/client.dart';
+import 'package:e1547/identity/identity.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/query/query.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
+import 'package:e1547/traits/traits.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
 
 /// Which mark a filter chip shows on the published-works pages.
-enum _MarkFilter {
+enum PublishedWorkFilter {
   all('All'),
   commission('Commissions'),
   artwork('Artworks'),
+  artTrade('Art Trades'),
+  fanArt('Fan Arts'),
   unmarked('Unmarked');
 
-  const _MarkFilter(this.label);
+  const PublishedWorkFilter(this.label);
 
   final String label;
+
+  /// The default filter for a page of [kind].
+  static PublishedWorkFilter fromKind(PublishedWorkKind kind) => switch (kind) {
+    PublishedWorkKind.commission => PublishedWorkFilter.commission,
+    PublishedWorkKind.artwork => PublishedWorkFilter.artwork,
+    PublishedWorkKind.artTrade => PublishedWorkFilter.artTrade,
+    PublishedWorkKind.fanArt => PublishedWorkFilter.fanArt,
+  };
+
+  /// Whether a post carrying [mark] (`null` = unmarked) passes
+  /// this filter.
+  bool matchesPost(PublishedWorkKind? mark) => switch (this) {
+    PublishedWorkFilter.all => true,
+    PublishedWorkFilter.commission => mark == PublishedWorkKind.commission,
+    PublishedWorkFilter.artwork => mark == PublishedWorkKind.artwork,
+    PublishedWorkFilter.artTrade => mark == PublishedWorkKind.artTrade,
+    PublishedWorkFilter.fanArt => mark == PublishedWorkKind.fanArt,
+    PublishedWorkFilter.unmarked => mark == null,
+  };
+
+  /// Whether a manual entry of [kind] passes this filter. A
+  /// manual entry always has a kind, so none of them is ever
+  /// unmarked.
+  bool matchesManual(PublishedWorkKind kind) => switch (this) {
+    PublishedWorkFilter.all => true,
+    PublishedWorkFilter.commission => kind == PublishedWorkKind.commission,
+    PublishedWorkFilter.artwork => kind == PublishedWorkKind.artwork,
+    PublishedWorkFilter.artTrade => kind == PublishedWorkKind.artTrade,
+    PublishedWorkFilter.fanArt => kind == PublishedWorkKind.fanArt,
+    PublishedWorkFilter.unmarked => false,
+  };
 }
 
-/// The Commissions page (`kind: commission`) and the Artworks page
-/// (`kind: artwork`): the user's own published posts on the active
-/// source, each with a local mark.
+/// The search tags listing [username]'s own uploads on [host]:
+/// `user:<username>` on Danbooru-family hosts (e621 answers
+/// nothing to `uploader:` there), `uploader:<username>` everywhere
+/// else, newest first.
+String publishedWorksSearchTags({
+  required String host,
+  required String username,
+}) => '${uploaderSearchTag(host, username)} order:id_desc';
+
+/// Whether [host] is a source the published-works pages can list
+/// uploads from: Philomena, the Danbooru family, FurAffinity.
+bool isPublishedWorksHost(String host) =>
+    isPhilomenaHost(host) ||
+    isDanbooruUploadHost(host) ||
+    isFurAffinityHost(host);
+
+/// The badge icon for a mark: an outlined bookmark when unmarked,
+/// a handshake for a commission, a palette for an artwork, a swap
+/// for an art trade, a heart for a fan art.
+IconData publishedWorkKindIcon(PublishedWorkKind? kind) => switch (kind) {
+  null => Icons.bookmark_border,
+  PublishedWorkKind.commission => Icons.handshake,
+  PublishedWorkKind.artwork => Icons.palette,
+  PublishedWorkKind.artTrade => Icons.swap_horiz,
+  PublishedWorkKind.fanArt => Icons.favorite,
+};
+
+/// The title stored for a manually added post when the post could
+/// not be resolved to a description.
+String manualPublishedFallbackTitle({
+  required String host,
+  required int postId,
+}) => 'Post #$postId on $host';
+
+/// The title for a manually added post from its [description]:
+/// the first non-empty line, trimmed and cut to 80 characters, or
+/// the fallback title when the description is empty.
+String manualTitleFromDescription(
+  String description, {
+  required String host,
+  required int postId,
+}) {
+  for (final String line in description.split('\n')) {
+    final String trimmed = line.trim();
+    if (trimmed.isEmpty) continue;
+    if (trimmed.length <= 80) return trimmed;
+    return '${trimmed.substring(0, 79)}…';
+  }
+  return manualPublishedFallbackTitle(host: host, postId: postId);
+}
+
+/// One identity's uploads plus the manual entries, as loaded by
+/// [PublishedWorksPage]. The marks carry the full row (kind +
+/// NSFW flag), so the grid can show the effective NSFW state
+/// without a second query.
+typedef _PublishedWorksData = ({
+  List<Identity> sections,
+  Map<String, Map<int, PublishedWorkMark>> marks,
+  List<ManualPublishedWork> manual,
+});
+
+/// Builds a [Client] (plus its per-identity [TraitsClient]) for an
+/// identity other than the active one, so one page can list uploads
+/// from every configured source. The caller owns both and must
+/// dispose them. Rotated Philomena session cookies are persisted
+/// back onto that identity, never onto the active one.
+Future<(TraitsClient traits, Client client)> _createClientForIdentity({
+  required Identity identity,
+  required AppStorage storage,
+  required ClientFactory factory,
+  required IdentityClient identities,
+}) async {
+  final TraitsClient traits = TraitsClient(
+    database: storage.sqlite,
+    onCreate: (int id) async {
+      final Identity? found = await identities.getOrNull(id);
+      if (found == null) return null;
+      return factory.createDefaultTraits(found);
+    },
+  );
+  try {
+    await traits.activate(identity.id);
+    final Client client = factory.create(
+      ClientConfig(
+        identity: identity,
+        traits: traits.notifier,
+        storage: storage,
+        onHeadersChanged: (Map<String, String> headers) async {
+          final Identity? current = await identities.getOrNull(identity.id);
+          if (current != null) {
+            await identities.replace(current.copyWith(headers: headers));
+          }
+        },
+      ),
+    );
+    return (traits, client);
+  } catch (_) {
+    traits.dispose();
+    rethrow;
+  }
+}
+
+/// The Commissions page (`kind: commission`), the Artworks page
+/// (`kind: artwork`), the Art Trades page (`kind: artTrade`) and
+/// the Fan Arts page (`kind: fanArt`): the user's own published
+/// posts on every configured source, each with a local mark, plus
+/// manually added works.
 ///
-/// The list is the active source's uploader search
-/// (`uploader:<username>`, translated per host by the existing
-/// adapters — Philomena, e621 family, FurAffinity), so it needs a
-/// signed-in account. The mark lives only in the local database
-/// (`studio_published_table`): tap the badge on a tile to cycle
-/// unmarked → commission → artwork → unmarked. The chips filter
-/// the loaded posts by mark (the filter is client-side, over the
-/// pages already loaded).
+/// Every source identity that has a username and a supported host
+/// (Philomena / Danbooru family / FurAffinity) gets its own
+/// section with its own client, so each section runs its own
+/// uploader search (`user:` on e621-family hosts, `uploader:`
+/// everywhere else). Identities without a username, or on other
+/// hosts, are skipped. The filter chips apply across all sections.
+/// The mark lives only in the local database
+/// (`studio_published_table`): tap a tile's badge and pick a
+/// category from the menu (Unmarked / Commission / Artwork /
+/// Art Trade / Fan Art), or flip the NSFW row there — the flag is
+/// stored on the mark (or on the manual row) and does not change
+/// the category. The chips filter the loaded posts by mark (the
+/// filter is client-side, over the pages already loaded). The
+/// medium chips filter the loaded posts and manual entries by
+/// their stored medium (`studioMediumMatches` — unset works show
+/// under All only); the medium of a marked post or a manual entry
+/// is set from the same badge menu (Medio section — Sin definir
+/// clears it back to unset), and of a new manual entry in the add
+/// dialog.
+///
+/// NSFW: a detected post is NSFW when its stored mark says so,
+/// otherwise when its rating is questionable or explicit (see
+/// [effectivePublishedNsfw]); a manual entry is NSFW only when
+/// its own flag says so. When Settings' `hideNsfwPublished` is
+/// on, NSFW works disappear from every section and from the
+/// manual group, on all four pages — creator mode doubles as a
+/// portable portfolio to show clients.
+///
+/// The "Manual" section lists works added by hand (by post URL or
+/// by file, via the + button); those carry their kind on the row
+/// itself, so the same badge menu re-categorizes them (no Unmarked
+/// option — a manual entry always has a kind) and the delete
+/// button removes the row and its local file.
 class PublishedWorksPage extends StatefulWidget {
   const PublishedWorksPage({super.key, required this.kind});
 
@@ -45,235 +213,578 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
     database: context.read<AppStorage>().sqlite,
   );
 
-  late _MarkFilter _filter = switch (widget.kind) {
-    PublishedWorkKind.commission => _MarkFilter.commission,
-    PublishedWorkKind.artwork => _MarkFilter.artwork,
-  };
+  late PublishedWorkFilter _filter = PublishedWorkFilter.fromKind(widget.kind);
 
-  late Future<Map<int, PublishedWorkKind>> _marksFuture = _loadMarks();
+  /// Medium chip filter (null = All); applies across all
+  /// sections and to the manual group, like [_filter].
+  StudioMedium? _mediumFilter;
 
-  Future<Map<int, PublishedWorkKind>> _loadMarks() {
-    final String host = Uri.parse(context.read<Client>().host).host;
-    return _repository.allMarks(host);
+  late Future<_PublishedWorksData> _dataFuture = _loadData();
+
+  Future<_PublishedWorksData> _loadData() async {
+    final List<Identity> identities = await context
+        .read<IdentityClient>()
+        .all();
+    final List<Identity> sections = identities
+        .where(
+          (identity) =>
+              identity.username != null && isPublishedWorksHost(identity.host),
+        )
+        .toList();
+    final Map<String, Map<int, PublishedWorkMark>> marks = {};
+    for (final Identity identity in sections) {
+      final String host = Uri.parse(identity.host).host;
+      marks[host] = await _repository.allMarkDetails(host);
+    }
+    final List<ManualPublishedWork> manual = await _repository
+        .allManualPublished();
+    return (sections: sections, marks: marks, manual: manual);
   }
 
   @override
   void initState() {
     super.initState();
-    StudioRepository.version.addListener(_refreshMarks);
+    StudioRepository.version.addListener(_refreshData);
   }
 
   @override
   void dispose() {
-    StudioRepository.version.removeListener(_refreshMarks);
+    StudioRepository.version.removeListener(_refreshData);
     super.dispose();
   }
 
-  void _refreshMarks() {
+  void _refreshData() {
     if (!mounted) return;
-    setState(() => _marksFuture = _loadMarks());
+    setState(() => _dataFuture = _loadData());
   }
 
-  bool _matchesFilter(Post post, Map<int, PublishedWorkKind> marks) {
-    final PublishedWorkKind? mark = marks[post.id];
-    return switch (_filter) {
-      _MarkFilter.all => true,
-      _MarkFilter.commission => mark == PublishedWorkKind.commission,
-      _MarkFilter.artwork => mark == PublishedWorkKind.artwork,
-      _MarkFilter.unmarked => mark == null,
-    };
-  }
-
-  Future<void> _cycleMark(
-    String host,
-    Post post,
-    Map<int, PublishedWorkKind> marks,
-  ) async {
-    final PublishedWorkKind? current = marks[post.id];
-    final PublishedWorkKind? next = switch (current) {
-      null => PublishedWorkKind.commission,
-      PublishedWorkKind.commission => PublishedWorkKind.artwork,
-      PublishedWorkKind.artwork => null,
-    };
-    if (next == null) {
+  Future<void> _setMark(String host, Post post, PublishedWorkKind? kind) async {
+    if (kind == null) {
       await _repository.clearMark(host, post.id);
     } else {
-      await _repository.setMark(host, post.id, next);
+      await _repository.setMark(host, post.id, kind);
     }
-    _refreshMarks();
+    _refreshData();
+  }
+
+  /// Flips a marked post's stored NSFW flag without touching its
+  /// kind. Only ever called for a marked post (the menu disables
+  /// the NSFW row for unmarked ones — see [_MarkBadge]).
+  Future<void> _toggleMarkNsfw(String host, Post post) async {
+    final PublishedWorkMark? mark = await _repository.getMark(host, post.id);
+    if (mark == null) return;
+    await _repository.setMarkNsfw(host, post.id, !mark.nsfw);
+    _refreshData();
+  }
+
+  /// Sets a marked post's stored medium without touching its
+  /// kind or NSFW flag; null clears it back to unset. Only ever
+  /// called for a marked post (the menu disables the Medio rows
+  /// for unmarked ones — see [_MarkBadge]).
+  Future<void> _setMarkMedium(
+    String host,
+    Post post,
+    StudioMedium? medium,
+  ) async {
+    await _repository.setMarkMedium(host, post.id, medium);
+    _refreshData();
+  }
+
+  /// Resolves a post's title and thumbnail through the client of
+  /// the identity on [host], when one is configured; `null` when
+  /// no identity on that host exists (the caller then stores the
+  /// fallback title and no thumbnail) or the fetch fails.
+  Future<({String title, String? thumbnailUrl})?> _resolveManualPost(
+    String host,
+    int postId,
+  ) async {
+    final _PublishedWorksData data = await _dataFuture;
+    Identity? identity;
+    for (final Identity candidate in data.sections) {
+      if (Uri.parse(candidate.host).host == host) {
+        identity = candidate;
+        break;
+      }
+    }
+    if (identity == null || !mounted) return null;
+    final (TraitsClient traits, Client client) = await _createClientForIdentity(
+      identity: identity,
+      storage: context.read<AppStorage>(),
+      factory: context.read<ClientFactory>(),
+      identities: context.read<IdentityClient>(),
+    );
+    try {
+      final Post post = await client.posts.get(id: postId);
+      return (
+        title: manualTitleFromDescription(
+          post.description,
+          host: host,
+          postId: postId,
+        ),
+        thumbnailUrl: post.preview ?? post.sample,
+      );
+    } on Object {
+      return null;
+    } finally {
+      client.dispose();
+      traits.dispose();
+    }
+  }
+
+  Future<void> _showAddDialog() async {
+    await showDialog<void>(
+      context: context,
+      builder: (context) => _AddManualDialog(
+        initialKind: widget.kind,
+        repository: _repository,
+        resolvePost: _resolveManualPost,
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final Client client = context.watch<Client>();
-    final String? username = client.identity.username;
-    final String host = Uri.parse(client.host).host;
-    final String title = widget.kind == PublishedWorkKind.commission
-        ? 'Commissions'
-        : 'Artworks';
-    if (username == null) {
-      return Scaffold(
-        appBar: TransparentAppBar(child: DefaultAppBar(title: Text(title))),
-        body: const Center(
-          child: Padding(
-            padding: EdgeInsets.all(32),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.person_off, size: 48),
-                SizedBox(height: 16),
-                Text(
-                  'Sign in to see your published works',
-                  style: TextStyle(fontSize: 20),
-                  textAlign: TextAlign.center,
-                ),
-                SizedBox(height: 8),
-                Text(
-                  'This page lists the posts you uploaded on the '
-                  'active source — it needs an account with a username.',
-                  textAlign: TextAlign.center,
-                ),
-              ],
-            ),
+    final String title = switch (widget.kind) {
+      PublishedWorkKind.commission => 'Commissions',
+      PublishedWorkKind.artwork => 'Artworks',
+      PublishedWorkKind.artTrade => 'Art Trades',
+      PublishedWorkKind.fanArt => 'Fan Arts',
+    };
+    return AdaptiveScaffold(
+      appBar: DefaultAppBar(
+        title: Text(title),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.add),
+            tooltip: 'Add manually',
+            onPressed: _showAddDialog,
           ),
-        ),
-      );
-    }
-    return FilterControllerProvider<PostFilter, Post>(
-      create: (_) => PostFilter(client),
-      keys: (_) => [client],
-      child: ChangeNotifierProvider(
-        create: (_) => PostParamsController(
-          initial: PostParams(tags: 'uploader:$username order:id_desc'),
-          canSearch: false,
-        ),
-        child: ChangeNotifierProvider(
-          create: (_) => PostDisplayController(),
-          child: AdaptiveScaffold(
-            appBar: DefaultAppBar(title: Text(title)),
-            drawer: const RouterDrawer(),
-            body: LimitedWidthLayout(
+        ],
+      ),
+      drawer: const RouterDrawer(),
+      // The NSFW switch lives in Settings, not on the page: when
+      // it is on, NSFW-flagged works disappear from every section
+      // and from the manual group, on all four pages.
+      body: ValueListenableBuilder<bool>(
+        valueListenable: context.read<Settings>().hideNsfwPublished,
+        builder: (context, hideNsfw, _) => FutureBuilder<_PublishedWorksData>(
+          future: _dataFuture,
+          builder: (context, snapshot) {
+            if (snapshot.connectionState == ConnectionState.waiting) {
+              return const Center(child: HexagonalLoadingIndicator());
+            }
+            if (snapshot.hasError || !snapshot.hasData) {
+              return const Center(
+                child: Padding(
+                  padding: EdgeInsets.all(32),
+                  child: Text(
+                    'Failed to load published works',
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+              );
+            }
+            final _PublishedWorksData data = snapshot.data!;
+            final List<ManualPublishedWork> manual = data.manual
+                .where(
+                  (entry) =>
+                      _filter.matchesManual(entry.kind) &&
+                      studioMediumMatches(_mediumFilter, entry.medium) &&
+                      publishedWorkShown(
+                        hideNsfw: hideNsfw,
+                        isNsfw: entry.nsfw,
+                      ),
+                )
+                .toList();
+            if (data.sections.isEmpty && data.manual.isEmpty) {
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(32),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.person_off, size: 48),
+                      const SizedBox(height: 16),
+                      const Text(
+                        'Sign in to see your published works',
+                        style: TextStyle(fontSize: 20),
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 8),
+                      const Text(
+                        'This page lists the posts you uploaded on '
+                        'your sources — it needs an account with a '
+                        'username. You can also add works by hand.',
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 16),
+                      FilledButton.icon(
+                        onPressed: _showAddDialog,
+                        icon: const Icon(Icons.add),
+                        label: const Text('Add manually'),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }
+            return LimitedWidthLayout(
               child: ListenableBuilder(
                 listenable: context.watch<Settings>().tileSize,
                 builder: (context, child) => TileLayout(
                   tileSize: context.watch<Settings>().tileSize.value,
-                  child: PostPageQueryBuilder(
-                    builder: (context, state, query) =>
-                        FutureBuilder<Map<int, PublishedWorkKind>>(
-                          future: _marksFuture,
-                          builder: (context, marksSnapshot) {
-                            final Map<int, PublishedWorkKind> marks =
-                                marksSnapshot.data ?? {};
-                            final PagingState<int, Post> filtered = PagingState(
-                              pages: state.paging.pages
-                                  ?.map(
-                                    (page) => page
-                                        .where(
-                                          (post) => _matchesFilter(post, marks),
-                                        )
-                                        .toList(),
-                                  )
-                                  .toList(),
-                              keys: state.paging.keys,
-                              error: state.paging.error,
-                              isLoading: state.paging.isLoading,
-                              hasNextPage: state.paging.hasNextPage,
-                            );
-                            return CustomScrollView(
-                              primary: true,
-                              slivers: [
-                                SliverToBoxAdapter(
-                                  child: Padding(
-                                    padding: const EdgeInsets.fromLTRB(
-                                      16,
-                                      8,
-                                      16,
-                                      0,
-                                    ),
-                                    child: SingleChildScrollView(
-                                      scrollDirection: Axis.horizontal,
-                                      child: Row(
-                                        children: [
-                                          for (final _MarkFilter filter
-                                              in _MarkFilter.values) ...[
-                                            if (filter !=
-                                                _MarkFilter.values.first)
-                                              const SizedBox(width: 8),
-                                            ChoiceChip(
-                                              label: Text(filter.label),
-                                              selected: _filter == filter,
-                                              onSelected: (_) => setState(
-                                                () => _filter = filter,
-                                              ),
-                                            ),
-                                          ],
-                                        ],
+                  child: CustomScrollView(
+                    primary: true,
+                    slivers: [
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              SingleChildScrollView(
+                                scrollDirection: Axis.horizontal,
+                                child: Row(
+                                  children: [
+                                    for (final PublishedWorkFilter filter
+                                        in PublishedWorkFilter.values) ...[
+                                      if (filter !=
+                                          PublishedWorkFilter.values.first)
+                                        const SizedBox(width: 8),
+                                      ChoiceChip(
+                                        label: Text(filter.label),
+                                        selected: _filter == filter,
+                                        onSelected: (_) =>
+                                            setState(() => _filter = filter),
                                       ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              SingleChildScrollView(
+                                scrollDirection: Axis.horizontal,
+                                child: Row(
+                                  children: [
+                                    ChoiceChip(
+                                      label: const Text('All media'),
+                                      selected: _mediumFilter == null,
+                                      onSelected: (_) =>
+                                          setState(() => _mediumFilter = null),
                                     ),
-                                  ),
+                                    for (final StudioMedium medium
+                                        in StudioMedium.values) ...[
+                                      const SizedBox(width: 8),
+                                      ChoiceChip(
+                                        label: Text(medium.label),
+                                        selected: _mediumFilter == medium,
+                                        onSelected: (_) => setState(
+                                          () => _mediumFilter = medium,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
                                 ),
-                                SliverPadding(
-                                  padding: defaultActionListPadding,
-                                  sliver: _PublishedGridSliver(
-                                    state: filtered,
-                                    fetchNextPage: query.getNextPage,
-                                    marks: marks,
-                                    onCycleMark: (post) =>
-                                        _cycleMark(host, post, marks),
-                                  ),
-                                ),
-                              ],
-                            );
-                          },
+                              ),
+                            ],
+                          ),
                         ),
+                      ),
+                      for (final Identity identity in data.sections)
+                        _SourceSection(
+                          key: ValueKey(identity.id),
+                          identity: identity,
+                          filter: _filter,
+                          mediumFilter: _mediumFilter,
+                          hideNsfw: hideNsfw,
+                          marks:
+                              data.marks[Uri.parse(identity.host).host] ?? {},
+                          onMark: (post, kind) => _setMark(
+                            Uri.parse(identity.host).host,
+                            post,
+                            kind,
+                          ),
+                          onToggleNsfw: (post) => _toggleMarkNsfw(
+                            Uri.parse(identity.host).host,
+                            post,
+                          ),
+                          onMedium: (post, medium) => _setMarkMedium(
+                            Uri.parse(identity.host).host,
+                            post,
+                            medium,
+                          ),
+                        ),
+                      if (manual.isNotEmpty)
+                        _ManualSection(
+                          entries: manual,
+                          repository: _repository,
+                        ),
+                    ],
                   ),
                 ),
               ),
-            ),
-          ),
+            );
+          },
         ),
       ),
     );
   }
 }
 
+/// One source identity's uploads: a section header plus that
+/// identity's own paged uploader search, run through a client
+/// built for the identity (see [_createClientForIdentity]) so the
+/// grid does not depend on which source is active.
+///
+/// The section's [PostPageQueryBuilder] returns slivers, so the
+/// section itself is a sliver inside the page's [CustomScrollView].
+class _SourceSection extends StatefulWidget {
+  const _SourceSection({
+    super.key,
+    required this.identity,
+    required this.filter,
+    required this.mediumFilter,
+    required this.hideNsfw,
+    required this.marks,
+    required this.onMark,
+    required this.onToggleNsfw,
+    required this.onMedium,
+  });
+
+  final Identity identity;
+
+  final PublishedWorkFilter filter;
+
+  /// Medium chip filter (null = All), from the page.
+  final StudioMedium? mediumFilter;
+
+  /// Whether NSFW-flagged posts are hidden on this page (from
+  /// Settings' `hideNsfwPublished`).
+  final bool hideNsfw;
+
+  final Map<int, PublishedWorkMark> marks;
+
+  final void Function(Post post, PublishedWorkKind? kind) onMark;
+
+  final void Function(Post post) onToggleNsfw;
+
+  final void Function(Post post, StudioMedium? medium) onMedium;
+
+  @override
+  State<_SourceSection> createState() => _SourceSectionState();
+}
+
+class _SourceSectionState extends State<_SourceSection> {
+  late final Future<(TraitsClient, Client)> _clientFuture = _createClient();
+
+  TraitsClient? _traits;
+
+  Client? _client;
+
+  Future<(TraitsClient, Client)> _createClient() async {
+    final (TraitsClient traits, Client client) = await _createClientForIdentity(
+      identity: widget.identity,
+      storage: context.read<AppStorage>(),
+      factory: context.read<ClientFactory>(),
+      identities: context.read<IdentityClient>(),
+    );
+    if (!mounted) {
+      client.dispose();
+      traits.dispose();
+    } else {
+      _traits = traits;
+      _client = client;
+    }
+    return (traits, client);
+  }
+
+  @override
+  void dispose() {
+    _client?.dispose();
+    _traits?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final String host = Uri.parse(widget.identity.host).host;
+    final String username = widget.identity.username!;
+    final Widget header = SliverToBoxAdapter(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
+        child: Text(
+          '$host — $username',
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+      ),
+    );
+    return FutureBuilder<(TraitsClient, Client)>(
+      future: _clientFuture,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return SliverMainAxisGroup(
+            slivers: [
+              header,
+              const SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.all(32),
+                  child: Center(child: HexagonalLoadingIndicator()),
+                ),
+              ),
+            ],
+          );
+        }
+        if (snapshot.hasError || !snapshot.hasData) {
+          return SliverMainAxisGroup(
+            slivers: [
+              header,
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                  child: Text(
+                    'Failed to load posts from $host',
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                ),
+              ),
+            ],
+          );
+        }
+        final Client client = snapshot.data!.$2;
+        return Provider<Client>.value(
+          value: client,
+          child: FilterControllerProvider<PostFilter, Post>(
+            create: (_) => PostFilter(client),
+            keys: (_) => [client],
+            child: ChangeNotifierProvider(
+              create: (_) => PostParamsController(
+                initial: PostParams(
+                  tags: publishedWorksSearchTags(
+                    host: host,
+                    username: username,
+                  ),
+                ),
+                canSearch: false,
+              ),
+              child: ChangeNotifierProvider(
+                create: (_) => PostDisplayController(),
+                child: PostPageQueryBuilder(
+                  builder: (context, state, query) {
+                    final Map<int, PublishedWorkMark> marks = widget.marks;
+                    final PagingState<int, Post> filtered = PagingState(
+                      pages: state.paging.pages
+                          ?.map(
+                            (page) => page
+                                .where(
+                                  (post) =>
+                                      widget.filter.matchesPost(
+                                        marks[post.id]?.kind,
+                                      ) &&
+                                      studioMediumMatches(
+                                        widget.mediumFilter,
+                                        marks[post.id]?.medium,
+                                      ) &&
+                                      publishedWorkShown(
+                                        hideNsfw: widget.hideNsfw,
+                                        isNsfw: effectivePublishedNsfw(
+                                          mark: marks[post.id],
+                                          rating: post.rating,
+                                        ),
+                                      ),
+                                )
+                                .toList(),
+                          )
+                          .toList(),
+                      keys: state.paging.keys,
+                      error: state.paging.error,
+                      isLoading: state.paging.isLoading,
+                      hasNextPage: state.paging.hasNextPage,
+                    );
+                    return SliverMainAxisGroup(
+                      slivers: [
+                        header,
+                        SliverPadding(
+                          padding: defaultActionListPadding,
+                          sliver: _PublishedGridSliver(
+                            state: filtered,
+                            fetchNextPage: query.getNextPage,
+                            marks: marks,
+                            onMark: widget.onMark,
+                            onToggleNsfw: widget.onToggleNsfw,
+                            onMedium: widget.onMedium,
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
 /// The user's posts grid, mirroring `PostGridSliver` but with a
-/// mark badge on every tile (tap it to cycle the post's mark).
+/// mark badge on every tile (tap it to pick the post's mark).
 class _PublishedGridSliver extends StatelessWidget {
   const _PublishedGridSliver({
     required this.state,
     required this.fetchNextPage,
     required this.marks,
-    required this.onCycleMark,
+    required this.onMark,
+    required this.onToggleNsfw,
+    required this.onMedium,
   });
 
   final PagingState<int, Post> state;
 
   final VoidCallback fetchNextPage;
 
-  final Map<int, PublishedWorkKind> marks;
+  final Map<int, PublishedWorkMark> marks;
 
-  final void Function(Post post) onCycleMark;
+  final void Function(Post post, PublishedWorkKind? kind) onMark;
+
+  final void Function(Post post) onToggleNsfw;
+
+  final void Function(Post post, StudioMedium? medium) onMedium;
 
   @override
   Widget build(BuildContext context) {
-    Widget itemBuilder(context, Post post, int index) => ImageCacheSizeProvider(
-      size: TileLayout.of(context).tileSize * 2,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          PostTile(post: post),
-          Positioned(
-            top: 4,
-            right: 4,
-            child: _MarkBadge(
-              mark: marks[post.id],
-              onTap: () => onCycleMark(post),
+    Widget itemBuilder(context, Post post, int index) {
+      final PublishedWorkMark? mark = marks[post.id];
+      return ImageCacheSizeProvider(
+        size: TileLayout.of(context).tileSize * 2,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            PostTile(post: post),
+            Positioned(
+              top: 4,
+              right: 4,
+              child: _MarkBadge(
+                mark: mark?.kind,
+                medium: mark?.medium,
+                nsfw: effectivePublishedNsfw(mark: mark, rating: post.rating),
+                onSelected: (kind) => onMark(post, kind),
+                // An unmarked post has no stored flag to flip —
+                // its NSFW state comes from its rating — so the
+                // menu's NSFW row is disabled until it is
+                // categorized.
+                onToggleNsfw: mark == null ? null : () => onToggleNsfw(post),
+                // Same for the medium: an unmarked post has no
+                // stored medium to set.
+                onMediumSelected: mark == null
+                    ? null
+                    : (medium) => onMedium(post, medium),
+              ),
             ),
-          ),
-        ],
-      ),
-    );
+          ],
+        ),
+      );
+    }
 
     return SliverSkeletonPaging<Post>(
       state: state,
@@ -301,49 +812,629 @@ class _PublishedGridSliver extends StatelessWidget {
   }
 }
 
+/// One choice in the [_MarkBadge] menu: pick a category, flip
+/// the NSFW flag without re-categorizing, or set the medium
+/// without re-categorizing (null medium with `setMedium` clears
+/// it back to unset).
+typedef _MarkMenuAction = ({
+  PublishedWorkKind? kind,
+  bool toggleNsfw,
+  StudioMedium? medium,
+  bool setMedium,
+});
+
 /// The badge on a published post's tile: an outlined bookmark when
 /// unmarked, a handshake for a commission, a palette for an
-/// artwork. Tap it to cycle the mark.
+/// artwork, a swap for an art trade, a heart for a fan art. Tap it
+/// for a menu listing all five options and pick one directly —
+/// Unmarked clears the mark — plus a checkable NSFW row at the
+/// bottom that flips the stored flag without changing the
+/// category, and a Medio section (Digital / Tradicional / Mixed
+/// Media / Sin definir) that sets the stored medium the same way.
+/// The NSFW row shows the effective state (stored flag when
+/// marked, rating-derived otherwise) and is disabled when there
+/// is no stored flag to flip ([onToggleNsfw] is null, i.e. the
+/// post is unmarked — categorize it first); the Medio rows are
+/// disabled for the same reason ([onMediumSelected] is null).
 class _MarkBadge extends StatelessWidget {
-  const _MarkBadge({required this.mark, required this.onTap});
+  const _MarkBadge({
+    required this.mark,
+    required this.onSelected,
+    this.medium,
+    this.nsfw = false,
+    this.onToggleNsfw,
+    this.onMediumSelected,
+    this.allowUnmarked = true,
+  });
 
   final PublishedWorkKind? mark;
 
-  final VoidCallback onTap;
+  final void Function(PublishedWorkKind? kind) onSelected;
+
+  /// Stored medium, shown checked on its Medio row.
+  final StudioMedium? medium;
+
+  /// Effective NSFW state, shown checked on the NSFW row.
+  final bool nsfw;
+
+  /// Flips the stored NSFW flag; null disables the NSFW row.
+  final VoidCallback? onToggleNsfw;
+
+  /// Sets the stored medium (null clears it back to unset); null
+  /// disables the Medio rows.
+  final void Function(StudioMedium? medium)? onMediumSelected;
+
+  /// Manual entries always have a kind, so their menu hides
+  /// Unmarked.
+  final bool allowUnmarked;
 
   @override
   Widget build(BuildContext context) {
-    final (IconData icon, String tooltip) = switch (mark) {
-      null => (
-        Icons.bookmark_border,
-        'Mark as commission (tap again for artwork)',
-      ),
-      PublishedWorkKind.commission => (
-        Icons.handshake,
-        'Commission — tap for artwork',
-      ),
-      PublishedWorkKind.artwork => (Icons.palette, 'Artwork — tap to unmark'),
-    };
+    final String current = mark?.label ?? 'Unmarked';
     return Material(
       color: Theme.of(context).colorScheme.surface.withAlpha(200),
       shape: const CircleBorder(),
-      child: InkWell(
-        customBorder: const CircleBorder(),
-        onTap: onTap,
+      child: PopupMenuButton<_MarkMenuAction>(
+        tooltip: 'Categorize ($current)',
+        onSelected: (action) {
+          if (action.setMedium) {
+            onMediumSelected?.call(action.medium);
+          } else if (action.toggleNsfw) {
+            onToggleNsfw?.call();
+          } else {
+            onSelected(action.kind);
+          }
+        },
+        itemBuilder: (context) => [
+          if (allowUnmarked)
+            PopupMenuItem<_MarkMenuAction>(
+              value: (
+                kind: null,
+                toggleNsfw: false,
+                medium: null,
+                setMedium: false,
+              ),
+              child: _MarkMenuRow(
+                icon: publishedWorkKindIcon(null),
+                label: 'Unmarked',
+                selected: mark == null,
+              ),
+            ),
+          for (final PublishedWorkKind kind in PublishedWorkKind.values)
+            PopupMenuItem<_MarkMenuAction>(
+              value: (
+                kind: kind,
+                toggleNsfw: false,
+                medium: null,
+                setMedium: false,
+              ),
+              child: _MarkMenuRow(
+                icon: publishedWorkKindIcon(kind),
+                label: kind.label,
+                selected: mark == kind,
+              ),
+            ),
+          const PopupMenuDivider(),
+          PopupMenuItem<_MarkMenuAction>(
+            value: (
+              kind: null,
+              toggleNsfw: true,
+              medium: null,
+              setMedium: false,
+            ),
+            enabled: onToggleNsfw != null,
+            child: _MarkMenuRow(
+              icon: Icons.visibility_off,
+              label: 'NSFW',
+              selected: nsfw,
+            ),
+          ),
+          const PopupMenuDivider(),
+          const PopupMenuItem<_MarkMenuAction>(
+            enabled: false,
+            child: Text('Medio', style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
+          PopupMenuItem<_MarkMenuAction>(
+            value: (
+              kind: null,
+              toggleNsfw: false,
+              medium: null,
+              setMedium: true,
+            ),
+            enabled: onMediumSelected != null,
+            child: _MarkMenuRow(
+              icon: Icons.help_outline,
+              label: 'Sin definir',
+              selected: medium == null,
+            ),
+          ),
+          for (final StudioMedium mediumOption in StudioMedium.values)
+            PopupMenuItem<_MarkMenuAction>(
+              value: (
+                kind: null,
+                toggleNsfw: false,
+                medium: mediumOption,
+                setMedium: true,
+              ),
+              enabled: onMediumSelected != null,
+              child: _MarkMenuRow(
+                icon: Icons.brush,
+                label: mediumOption.label,
+                selected: medium == mediumOption,
+              ),
+            ),
+        ],
         child: Padding(
           padding: const EdgeInsets.all(6),
-          child: Tooltip(
-            message: tooltip,
-            child: Icon(
-              icon,
-              size: 20,
-              color: mark == null
-                  ? Theme.of(context).colorScheme.onSurfaceVariant
-                  : Theme.of(context).colorScheme.primary,
-            ),
+          child: Icon(
+            publishedWorkKindIcon(mark),
+            size: 20,
+            color: mark == null
+                ? Theme.of(context).colorScheme.onSurfaceVariant
+                : Theme.of(context).colorScheme.primary,
           ),
         ),
       ),
+    );
+  }
+}
+
+class _MarkMenuRow extends StatelessWidget {
+  const _MarkMenuRow({
+    required this.icon,
+    required this.label,
+    required this.selected,
+  });
+
+  final IconData icon;
+
+  final String label;
+
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Icon(icon, size: 20),
+        const SizedBox(width: 12),
+        Text(label),
+        if (selected) ...[
+          const SizedBox(width: 12),
+          const Icon(Icons.check, size: 20),
+        ],
+      ],
+    );
+  }
+}
+
+/// The "Manual" section: hand-added works in the same tile grid,
+/// with the kind badge menu and a delete button on each tile.
+class _ManualSection extends StatelessWidget {
+  const _ManualSection({required this.entries, required this.repository});
+
+  final List<ManualPublishedWork> entries;
+
+  final StudioRepository repository;
+
+  @override
+  Widget build(BuildContext context) {
+    return SliverMainAxisGroup(
+      slivers: [
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
+            child: Text(
+              'Manual (${entries.length})',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+          ),
+        ),
+        SliverPadding(
+          padding: defaultActionListPadding,
+          sliver: SliverGrid(
+            delegate: SliverChildBuilderDelegate(
+              (context, index) =>
+                  _ManualTile(entry: entries[index], repository: repository),
+              childCount: entries.length,
+            ),
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: TileLayout.of(context).crossAxisCount,
+              childAspectRatio: 1 / TileLayout.of(context).tileHeightFactor,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// One manually added work: its thumbnail (or the local file, or
+/// a placeholder), title and host at the bottom, the kind badge
+/// menu at the top right and a delete button at the top left.
+/// Tap a post URL entry to open it in the browser; tap a local
+/// file to view it full-screen.
+class _ManualTile extends StatelessWidget {
+  const _ManualTile({required this.entry, required this.repository});
+
+  final ManualPublishedWork entry;
+
+  final StudioRepository repository;
+
+  void _open(BuildContext context) {
+    if (entry.url.isNotEmpty) {
+      launch(entry.url);
+      return;
+    }
+    final String? localFile = entry.localFile;
+    if (localFile == null) return;
+    repository.localManualFile(localFile).then((File? file) {
+      if (file == null || !context.mounted) return;
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (context) =>
+              _ManualLocalImagePage(file: file, title: entry.title),
+        ),
+      );
+    });
+  }
+
+  Future<void> _confirmDelete(BuildContext context) async {
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete this entry?'),
+        content: Text(
+          entry.isLocalFile
+              ? '"${entry.title}" and its local file will be deleted.'
+              : '"${entry.title}" will be removed from this page.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && entry.id != null) {
+      await repository.deleteManualPublished(entry.id!);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Widget image;
+    if (entry.localFile != null) {
+      image = FutureBuilder<File?>(
+        future: repository.localManualFile(entry.localFile!),
+        builder: (context, snapshot) {
+          final File? file = snapshot.data;
+          if (file == null) {
+            return const _ManualTilePlaceholder(icon: Icons.broken_image);
+          }
+          return Image.file(file, fit: BoxFit.cover);
+        },
+      );
+    } else if (entry.thumbnailUrl != null) {
+      image = Image.network(
+        entry.thumbnailUrl!,
+        fit: BoxFit.cover,
+        errorBuilder: (context, _, _) =>
+            const _ManualTilePlaceholder(icon: Icons.broken_image),
+      );
+    } else {
+      image = const _ManualTilePlaceholder(icon: Icons.image);
+    }
+    final String subtitle = entry.isLocalFile ? 'Local file' : entry.host;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        InkWell(onTap: () => _open(context), child: image),
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          child: Container(
+            color: Colors.black54,
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  entry.title.isEmpty ? 'Untitled' : entry.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Colors.white),
+                ),
+                Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Colors.white70, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+        ),
+        Positioned(
+          top: 4,
+          left: 4,
+          child: Material(
+            color: Theme.of(context).colorScheme.surface.withAlpha(200),
+            shape: const CircleBorder(),
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: () => _confirmDelete(context),
+              child: const Padding(
+                padding: EdgeInsets.all(6),
+                child: Icon(Icons.delete, size: 20),
+              ),
+            ),
+          ),
+        ),
+        Positioned(
+          top: 4,
+          right: 4,
+          child: _MarkBadge(
+            mark: entry.kind,
+            medium: entry.medium,
+            nsfw: entry.nsfw,
+            allowUnmarked: false,
+            onSelected: (kind) {
+              if (kind != null) {
+                repository.updateManualPublished(entry.copyWith(kind: kind));
+              }
+            },
+            onToggleNsfw: () => repository.updateManualPublished(
+              entry.copyWith(nsfw: !entry.nsfw),
+            ),
+            onMediumSelected: (medium) => repository.updateManualPublished(
+              entry.copyWith(medium: medium, clearMedium: medium == null),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ManualTilePlaceholder extends StatelessWidget {
+  const _ManualTilePlaceholder({required this.icon});
+
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    return ColoredBox(
+      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+      child: Center(
+        child: Icon(
+          icon,
+          size: 40,
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        ),
+      ),
+    );
+  }
+}
+
+/// Full-screen view of a manually added local file.
+class _ManualLocalImagePage extends StatelessWidget {
+  const _ManualLocalImagePage({required this.file, required this.title});
+
+  final File file;
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: DefaultAppBar(title: Text(title)),
+      body: Center(child: InteractiveViewer(child: Image.file(file))),
+    );
+  }
+}
+
+/// The "Add manually" dialog: pick a category, a medium
+/// (optional — may be left unset), mark it NSFW if it is, then
+/// either paste a post URL from a supported source or pick a file
+/// from the device.
+///
+/// By URL: the URL is parsed with [parsePublishedPostUrl]; the
+/// title and thumbnail are resolved at add time through the client
+/// of the identity on that host ([resolvePost]) — a post whose
+/// description is empty, or a host with no identity here, stores
+/// `Post #<id> on <host>` with no thumbnail.
+///
+/// By file: the file is copied into the app support directory's
+/// `studio_manual/` folder via [StudioRepository.storeLocalManualFile]
+/// and the entry's title is the file name without its extension.
+class _AddManualDialog extends StatefulWidget {
+  const _AddManualDialog({
+    required this.initialKind,
+    required this.repository,
+    required this.resolvePost,
+  });
+
+  final PublishedWorkKind initialKind;
+
+  final StudioRepository repository;
+
+  final Future<({String title, String? thumbnailUrl})?> Function(
+    String host,
+    int postId,
+  )
+  resolvePost;
+
+  @override
+  State<_AddManualDialog> createState() => _AddManualDialogState();
+}
+
+class _AddManualDialogState extends State<_AddManualDialog> {
+  late PublishedWorkKind _kind = widget.initialKind;
+
+  bool _nsfw = false;
+
+  /// Optional medium for the new entry (null = unset).
+  StudioMedium? _medium;
+
+  final TextEditingController _urlController = TextEditingController();
+
+  String? _error;
+
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _urlController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _addFromUrl() async {
+    final ({String host, int? postId, String url})? parsed =
+        parsePublishedPostUrl(_urlController.text);
+    final int? postId = parsed?.postId;
+    if (parsed == null || postId == null) {
+      setState(
+        () => _error =
+            'That is not a post URL on a supported source '
+            '(Derpibooru, e621, FurAffinity).',
+      );
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final ({String title, String? thumbnailUrl})? resolved = await widget
+        .resolvePost(parsed.host, postId);
+    final String title =
+        resolved?.title ??
+        manualPublishedFallbackTitle(host: parsed.host, postId: postId);
+    await widget.repository.insertManualPublished(
+      ManualPublishedWork(
+        host: parsed.host,
+        postId: postId,
+        kind: _kind,
+        nsfw: _nsfw,
+        medium: _medium,
+        title: title,
+        url: parsed.url,
+        thumbnailUrl: resolved?.thumbnailUrl,
+      ),
+    );
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  Future<void> _pickFile() async {
+    final FilePickerResult? result = await FilePicker.platform.pickFiles(
+      dialogTitle: 'Pick a file to add',
+      type: FileType.image,
+    );
+    final List<PlatformFile> picked = (result?.files ?? [])
+        .where((file) => file.path != null)
+        .toList();
+    if (picked.isEmpty || !mounted) return;
+    final PlatformFile file = picked.first;
+    setState(() => _busy = true);
+    final String stored = await widget.repository.storeLocalManualFile(
+      File(file.path!),
+      file.name,
+    );
+    await widget.repository.insertManualPublished(
+      ManualPublishedWork(
+        title: p.basenameWithoutExtension(file.name),
+        kind: _kind,
+        nsfw: _nsfw,
+        medium: _medium,
+        localFile: stored,
+      ),
+    );
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Add manually'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            DropdownButtonFormField<PublishedWorkKind>(
+              initialValue: _kind,
+              decoration: const InputDecoration(labelText: 'Category'),
+              items: [
+                for (final PublishedWorkKind kind in PublishedWorkKind.values)
+                  DropdownMenuItem(value: kind, child: Text(kind.label)),
+              ],
+              onChanged: (value) {
+                if (value != null) setState(() => _kind = value);
+              },
+            ),
+            const SizedBox(height: 16),
+            DropdownButtonFormField<StudioMedium?>(
+              initialValue: _medium,
+              decoration: const InputDecoration(labelText: 'Medio'),
+              items: [
+                const DropdownMenuItem<StudioMedium?>(
+                  child: Text('Sin definir'),
+                ),
+                for (final StudioMedium medium in StudioMedium.values)
+                  DropdownMenuItem(value: medium, child: Text(medium.label)),
+              ],
+              onChanged: (value) => setState(() => _medium = value),
+            ),
+            CheckboxListTile(
+              title: const Text('NSFW'),
+              subtitle: const Text('Hide this work when NSFW works are hidden'),
+              value: _nsfw,
+              onChanged: (value) => setState(() => _nsfw = value ?? false),
+              controlAffinity: ListTileControlAffinity.leading,
+              contentPadding: EdgeInsets.zero,
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _urlController,
+              decoration: InputDecoration(
+                labelText: 'Post URL',
+                hintText: 'https://derpibooru.org/images/…',
+                errorText: _error,
+                border: const OutlineInputBorder(),
+              ),
+              keyboardType: TextInputType.url,
+            ),
+            const SizedBox(height: 16),
+            const Text('…or pick a file from this device.'),
+            if (_busy) ...[
+              const SizedBox(height: 16),
+              const LinearProgressIndicator(),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        TextButton.icon(
+          onPressed: _busy ? null : _pickFile,
+          icon: const Icon(Icons.file_open),
+          label: const Text('Pick a file'),
+        ),
+        FilledButton(
+          onPressed: _busy ? null : _addFromUrl,
+          child: const Text('Add'),
+        ),
+      ],
     );
   }
 }

@@ -322,6 +322,28 @@ class SettingsPage extends StatelessWidget {
               const Divider(),
               const SectionHeader(
                 indent: SectionHeader.listTileIndent,
+                title: 'Creator',
+              ),
+              ValueListenableBuilder<bool>(
+                valueListenable: settings.hideNsfwPublished,
+                builder: (context, value, child) => SwitchListTile(
+                  title: const Text('Hide NSFW works'),
+                  subtitle: Text(
+                    value
+                        ? 'NSFW works hidden on Commissions, Artworks, '
+                              'Art Trades and Fan Arts'
+                        : 'NSFW works shown on Commissions, Artworks, '
+                              'Art Trades and Fan Arts',
+                  ),
+                  secondary: const Icon(Icons.visibility_off),
+                  value: value,
+                  onChanged: (value) =>
+                      settings.hideNsfwPublished.value = value,
+                ),
+              ),
+              const Divider(),
+              const SectionHeader(
+                indent: SectionHeader.listTileIndent,
                 title: 'Security',
               ),
               if (PlatformCapabilities.hasSecureDisplay)

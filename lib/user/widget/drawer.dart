@@ -32,10 +32,21 @@ class UserDrawerHeader extends StatelessWidget {
 class DrawerModeSwitcher extends StatelessWidget {
   const DrawerModeSwitcher({super.key});
 
-  static const Map<DrawerMode, IconData> _icons = {
+  // The active mode must be unmistakable in every theme: a filled
+  // icon on a full `primary` background with `onPrimary`
+  // foreground. Inactive modes use the outlined variant with
+  // `onSurfaceVariant` foreground — the old `primaryContainer` /
+  // `onPrimaryContainer` pair read as unmarked in some themes.
+  static const Map<DrawerMode, IconData> _activeIcons = {
     DrawerMode.viewer: Icons.image,
     DrawerMode.creator: Icons.brush,
     DrawerMode.characters: Icons.pets,
+  };
+
+  static const Map<DrawerMode, IconData> _inactiveIcons = {
+    DrawerMode.viewer: Icons.image_outlined,
+    DrawerMode.creator: Icons.brush_outlined,
+    DrawerMode.characters: Icons.pets_outlined,
   };
 
   static const Map<DrawerMode, String> _labels = {
@@ -58,21 +69,25 @@ class DrawerModeSwitcher extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 4),
               child: IconButton(
                 tooltip: _labels[value],
-                icon: Icon(_icons[value]),
+                icon: Icon(
+                  active ? _activeIcons[value] : _inactiveIcons[value],
+                ),
                 onPressed: () {
                   context.read<Settings>().drawerMode.value = value;
                   context.read<RouterDrawerController>().refresh();
                 },
                 style: active
                     ? IconButton.styleFrom(
-                        backgroundColor: Theme.of(
-                          context,
-                        ).colorScheme.primaryContainer,
+                        backgroundColor: Theme.of(context).colorScheme.primary,
                         foregroundColor: Theme.of(
                           context,
-                        ).colorScheme.onPrimaryContainer,
+                        ).colorScheme.onPrimary,
                       )
-                    : null,
+                    : IconButton.styleFrom(
+                        foregroundColor: Theme.of(
+                          context,
+                        ).colorScheme.onSurfaceVariant,
+                      ),
               ),
             );
           }).toList(),
