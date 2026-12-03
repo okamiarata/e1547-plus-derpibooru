@@ -2274,13 +2274,16 @@ def main() -> int:
           "characters has 1",
           nav_src.count("visible: _visibleInCreator,") == 8
           and nav_src.count("visible: _visibleInCharacters,") == 1)
-    check("source: creator entries are placeholders except Submit, "
+    # Round 18 replaced the creator placeholders with real pages
+    # (see the round-18 checks below); the routes and Submit are
+    # unchanged.
+    check("source: creator entries are real pages except Submit, "
           "which is the real Upload page",
           all(p in nav_src for p in (
               "'/commissions'", "'/artworks'", "'/requests'",
               "'/projects'", "'/references'", "'/finished'",
               "'/journal'", "'/characters'"))
-          and "StudioPlaceholderPage" in nav_src
+          and "StudioPlaceholderPage" not in nav_src
           and "name: 'Submit'" in nav_src
           and "'/upload'" in nav_src
           and "UploadPage" in nav_src)
@@ -2307,8 +2310,8 @@ def main() -> int:
     gallery_src = (root / "lib/studio/widget/gallery.dart").read_text()
     editor_src = (root / "lib/studio/widget/editor.dart").read_text()
     check("source: characters table is raw SQL in the app database "
-          "(schema v10, created on fresh installs and upgrades)",
-          "int get schemaVersion => 10" in storage_src
+          "(schema v11, created on fresh installs and upgrades)",
+          "int get schemaVersion => 11" in storage_src
           and "charactersTableSql" in storage_src
           and "CREATE TABLE IF NOT EXISTS characters_table" in storage_src
           and "if (from < 10)" in storage_src)
@@ -2381,6 +2384,174 @@ def main() -> int:
                        "character": ["wolf"]},
           }) == ["wolf", "male", "okamiarata"]
           and flatten_e621_post_tags({"id": 1}) == [])
+
+    # --- round 18: creator sections (Requests, Projects,
+    # References, Journal, Finished, Commissions, Artworks, Tasks,
+    # History) ---
+    # All local: six raw-SQL tables in the same app database, one
+    # repository with a shared (static) version notifier and an
+    # activity log; the creator drawer entries are real pages now,
+    # and /tasks + /history branch on the drawer mode (studio
+    # pages in creator mode, download jobs / browsing history in
+    # the other modes).
+    work_src = (root / "lib/studio/data/work.dart").read_text()
+    reference_src = (root / "lib/studio/data/reference.dart").read_text()
+    note_src = (root / "lib/studio/data/note.dart").read_text()
+    published_src = (root / "lib/studio/data/published.dart").read_text()
+    task_src = (root / "lib/studio/data/studio_task.dart").read_text()
+    activity_src = (root / "lib/studio/data/activity.dart").read_text()
+    studio_repo_src = (
+        root / "lib/studio/data/studio_repository.dart").read_text()
+    works_src = (root / "lib/studio/widget/works.dart").read_text()
+    references_src = (root / "lib/studio/widget/references.dart").read_text()
+    notes_src = (root / "lib/studio/widget/notes.dart").read_text()
+    finished_src = (root / "lib/studio/widget/finished.dart").read_text()
+    published_page_src = (root / "lib/studio/widget/published.dart").read_text()
+    tasks_page_src = (root / "lib/studio/widget/tasks.dart").read_text()
+    history_page_src = (root / "lib/studio/widget/history.dart").read_text()
+    check("source: studio tables are raw SQL in the app database "
+          "(schema v11, created on fresh installs and upgrades)",
+          "studioTablesSql" in storage_src
+          and "CREATE TABLE IF NOT EXISTS studio_works_table" in storage_src
+          and "CREATE TABLE IF NOT EXISTS studio_references_table"
+          in storage_src
+          and "CREATE TABLE IF NOT EXISTS studio_notes_table" in storage_src
+          and "CREATE TABLE IF NOT EXISTS studio_published_table"
+          in storage_src
+          and "CREATE TABLE IF NOT EXISTS studio_tasks_table" in storage_src
+          and "CREATE TABLE IF NOT EXISTS studio_history_table" in storage_src
+          and "if (from < 11)" in storage_src)
+    check("source: work model has kind, requester, description, "
+          "tags, urgency, technique, due date and status (done = "
+          "finished)",
+          "enum StudioWorkKind" in work_src
+          and "request('Commission request')" in work_src
+          and "trade('Art trade')" in work_src
+          and "project('Project')" in work_src
+          and "enum StudioWorkStatus" in work_src
+          and "done('Done')" in work_src
+          and "delivered('Delivered')" in work_src
+          and "enum StudioWorkUrgency" in work_src
+          and "final String requester" in work_src
+          and "final DateTime? dueDate" in work_src
+          and "bool get isFinished" in work_src
+          and "bool dueOn" in work_src)
+    check("source: reference/note/published-mark/task/activity "
+          "models exist with their fields",
+          "enum StudioReferenceKind" in reference_src
+          and "final int? workId" in reference_src
+          and "class StudioNote" in note_src
+          and "final int? workId" in note_src
+          and "enum PublishedWorkKind" in published_src
+          and "commission('Commission')" in published_src
+          and "class PublishedWorkMark" in published_src
+          and "final String host" in published_src
+          and "final int postId" in published_src
+          and "final DateTime? reminderAt" in task_src
+          and "bool get isReminderDue" in task_src
+          and "class StudioActivity" in activity_src
+          and "final String action" in activity_src
+          and "final String section" in activity_src)
+    check("source: studio repository covers all six tables, "
+          "shares one static version notifier and logs activity",
+          "class StudioRepository" in studio_repo_src
+          and "static final ValueNotifier<int> version" in studio_repo_src
+          and "Future<int> insertWork" in studio_repo_src
+          and "finishedWorks" in studio_repo_src
+          and "setWorkStatus" in studio_repo_src
+          and "deleteWork" in studio_repo_src
+          and "insertReference" in studio_repo_src
+          and "storeLocalReference" in studio_repo_src
+          and "insertNote" in studio_repo_src
+          and "setMark" in studio_repo_src
+          and "clearMark" in studio_repo_src
+          and "allMarks" in studio_repo_src
+          and "insertTask" in studio_repo_src
+          and "setTaskDone" in studio_repo_src
+          and "allActivity" in studio_repo_src
+          and "clearActivity" in studio_repo_src
+          and "_log(" in studio_repo_src)
+    check("source: creator drawer entries are real pages (works, "
+          "references, notes, finished, published, tasks, history)",
+          "PublishedWorksPage(kind: PublishedWorkKind.commission)"
+          in nav_src
+          and "PublishedWorksPage(kind: PublishedWorkKind.artwork)"
+          in nav_src
+          and "WorksPage(" in nav_src
+          and "StudioWorkKind.project" in nav_src
+          and "const ReferencesPage()" in nav_src
+          and "const FinishedPage()" in nav_src
+          and "const JournalPage()" in nav_src
+          and "const StudioTasksPage()" in nav_src
+          and "const StudioHistoryPage()" in nav_src
+          and "StudioPlaceholderPage" not in nav_src)
+    check("source: /tasks and /history branch on the drawer mode "
+          "(studio pages in creator mode, existing pages elsewhere)",
+          "DrawerMode.creator" in nav_src
+          and "? const StudioTasksPage()" in nav_src
+          and ": const TasksPage()" in nav_src
+          and "? const StudioHistoryPage()" in nav_src
+          and ": const HistoriesPage()" in nav_src)
+    check("source: published-works page lists the user's uploads "
+          "via the uploader search with a cycling mark badge",
+          "uploader:$username order:id_desc" in published_page_src
+          and "class PublishedWorksPage" in published_page_src
+          and "PostPageQueryBuilder" in published_page_src
+          and "PostParamsController" in published_page_src
+          and "_MarkBadge" in published_page_src
+          and "Icons.handshake" in published_page_src
+          and "Icons.palette" in published_page_src
+          and "ChoiceChip" in published_page_src)
+    check("source: works pages have list/detail/editor with status "
+          "actions, linked references and notes, and Submit",
+          "class WorksPage" in works_src
+          and "class WorkDetailPage" in works_src
+          and "class WorkEditorPage" in works_src
+          and "Mark done" in works_src
+          and "Mark delivered" in works_src
+          and "Mark published" in works_src
+          and "const UploadPage()" in works_src
+          and "TagInput" in works_src
+          and "showDatePicker" in works_src)
+    check("source: finished page lists done works with Submit / "
+          "delivered / published actions",
+          "class FinishedPage" in finished_src
+          and "finishedWorks" in finished_src
+          and "const UploadPage()" in finished_src
+          and "Mark delivered" in finished_src)
+    check("source: references and notes pages link items to works",
+          "class ReferencesPage" in references_src
+          and "class ReferenceEditorPage" in references_src
+          and "Linked work" in references_src
+          and "class JournalPage" in notes_src
+          and "class NoteEditorPage" in notes_src
+          and "Linked work" in notes_src)
+    check("source: tasks page has a month calendar, due items, "
+          "manual tasks and in-app reminders",
+          "class StudioTasksPage" in tasks_page_src
+          and "class StudioTaskEditorPage" in tasks_page_src
+          and "Reminders due" in tasks_page_src
+          and "isReminderDue" in tasks_page_src
+          and "showTimePicker" in tasks_page_src
+          and "class StudioHistoryPage" in history_page_src
+          and "Clear history" in history_page_src)
+
+    # --- round 19: character gallery refresh fix (found while
+    # building phase 3) — the character repository's version
+    # notifier was per-instance, so an edit made in the editor
+    # never refreshed the gallery behind it. It is static now,
+    # like the studio repository's, and the gallery/detail pages
+    # listen to the shared notifier. ---
+    char_repo_src = (root / "lib/studio/data/repository.dart").read_text()
+    char_gallery_src = (root / "lib/studio/widget/gallery.dart").read_text()
+    char_detail_src = (root / "lib/studio/widget/detail.dart").read_text()
+    check("source: character repository shares one static version "
+          "notifier, and gallery/detail listen to it",
+          "static final ValueNotifier<int> version" in char_repo_src
+          and "CharacterRepository.version.addListener" in char_gallery_src
+          and "CharacterRepository.version" in char_detail_src
+          and "_repository.version" not in char_gallery_src
+          and "_repository.version" not in char_detail_src)
 
     # --- live: Anubis denies the app's user agent on HTML pages,
     # while a generic browser-like agent gets the JS challenge.
@@ -3320,6 +3491,20 @@ def main() -> int:
           and len(image_tags) > 0
           and all(isinstance(tag, str) for tag in image_tags),
           f"tags={image_tags[:5]}")
+
+    # --- live: round 18 — the Commissions/Artworks pages list the
+    # user's own uploads with `uploader:<username>` (the same
+    # search the app runs). Okami's Derpibooru account has uploads;
+    # the e621 search answers empty for him, which is a valid
+    # result, not an error.
+    own = get_json("/api/v1/json/search/images",
+                   {"q": "uploader:okamiarata", "per_page": 1})
+    check("studio: Derpibooru uploader search returns the user's "
+          "own uploads for Commissions/Artworks",
+          isinstance(own.get("total"), int) and own["total"] > 0
+          and isinstance(own.get("images"), list)
+          and len(own["images"]) > 0,
+          f"total={own.get('total')}")
 
     print(f"\n{CHECKS - len(FAILURES)}/{CHECKS} checks passed.")
     if FAILURES:

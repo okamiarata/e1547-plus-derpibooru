@@ -44,6 +44,70 @@ CREATE TABLE IF NOT EXISTS characters_table (
 );
 ''';
 
+/// The creator sections' tables (round 18) — works (requests and
+/// projects), references, notes, published-post marks, to-do tasks
+/// and the activity log. Same pattern as `charactersTableSql`:
+/// raw SQL on purpose, no generated Drift table code.
+const String studioTablesSql = '''
+CREATE TABLE IF NOT EXISTS studio_works_table (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  requester TEXT,
+  description TEXT,
+  tags TEXT NOT NULL DEFAULT '[]',
+  urgency TEXT NOT NULL,
+  technique TEXT,
+  due_date TEXT,
+  status TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS studio_references_table (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  path TEXT NOT NULL,
+  note TEXT,
+  work_id INTEGER,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS studio_notes_table (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  body TEXT,
+  work_id INTEGER,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS studio_published_table (
+  host TEXT NOT NULL,
+  post_id INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  marked_at TEXT NOT NULL,
+  PRIMARY KEY (host, post_id)
+);
+CREATE TABLE IF NOT EXISTS studio_tasks_table (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  notes TEXT,
+  due_date TEXT,
+  reminder_at TEXT,
+  done INTEGER NOT NULL DEFAULT 0,
+  work_id INTEGER,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS studio_history_table (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  action TEXT NOT NULL,
+  section TEXT NOT NULL,
+  target TEXT NOT NULL,
+  detail TEXT,
+  created_at TEXT NOT NULL
+);
+''';
+
 @DriftDatabase(
   tables: [
     IdentitiesTable,
@@ -62,13 +126,14 @@ class AppDatabase extends $AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 10;
+  int get schemaVersion => 11;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onCreate: (m) {
       return m.createAll().then((_) async {
         await customStatement(charactersTableSql);
+        await customStatement(studioTablesSql);
         await customStatement('''
               CREATE TRIGGER delete_identity_follows
               AFTER DELETE ON identities_table
@@ -144,6 +209,9 @@ class AppDatabase extends $AppDatabase {
       }
       if (from < 10) {
         await customStatement(charactersTableSql);
+      }
+      if (from < 11) {
+        await customStatement(studioTablesSql);
       }
     },
     beforeOpen: (details) => customStatement('PRAGMA foreign_keys = ON'),

@@ -1,0 +1,907 @@
+import 'package:e1547/app/app.dart';
+import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/studio.dart';
+import 'package:e1547/tag/tag.dart';
+import 'package:e1547/upload/upload.dart';
+import 'package:flutter/material.dart';
+
+/// The Requests page (commission requests, art trades and personal
+/// works) and the Projects page (personal projects) share this
+/// page: one list of [StudioWork] filtered by [kinds].
+///
+/// A work's life is Pending → In progress → Done (it then waits on
+/// the Finished page) → Delivered / Published. Tap a work to open
+/// its detail page; the + button adds a new one.
+class WorksPage extends StatefulWidget {
+  const WorksPage({super.key, required this.kinds, required this.title});
+
+  final List<StudioWorkKind> kinds;
+
+  final String title;
+
+  @override
+  State<WorksPage> createState() => _WorksPageState();
+}
+
+class _WorksPageState extends State<WorksPage> {
+  late final StudioRepository _repository = StudioRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+
+  late Future<List<StudioWork>> _worksFuture = _load();
+
+  final TextEditingController _searchController = TextEditingController();
+
+  StudioWorkStatus? _statusFilter;
+
+  String _query = '';
+
+  Future<List<StudioWork>> _load() => _repository.allWorks(kinds: widget.kinds);
+
+  @override
+  void initState() {
+    super.initState();
+    StudioRepository.version.addListener(_refresh);
+  }
+
+  @override
+  void dispose() {
+    StudioRepository.version.removeListener(_refresh);
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  void _refresh() {
+    if (!mounted) return;
+    setState(() => _worksFuture = _load());
+  }
+
+  List<StudioWork> _filtered(List<StudioWork> works) {
+    final String query = _query.trim().toLowerCase();
+    return works.where((work) {
+      if (_statusFilter != null && work.status != _statusFilter) {
+        return false;
+      }
+      if (query.isEmpty) return true;
+      final String haystack = [
+        work.title,
+        work.requester,
+        work.description,
+        work.technique,
+        ...work.tags,
+      ].join(' ').toLowerCase();
+      return query
+          .split(RegExp(r'\s+'))
+          .every((word) => haystack.contains(word));
+    }).toList();
+  }
+
+  Future<void> _openEditor([StudioWork? work]) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) =>
+            WorkEditorPage(work: work, allowedKinds: widget.kinds),
+      ),
+    );
+    _refresh();
+  }
+
+  Future<void> _openDetail(StudioWork work) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (context) => WorkDetailPage(workId: work.id!)),
+    );
+    _refresh();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: TransparentAppBar(
+        child: DefaultAppBar(title: Text(widget.title)),
+      ),
+      floatingActionButton: FloatingActionButton(
+        onPressed: () => _openEditor(),
+        tooltip:
+            widget.kinds.length == 1 &&
+                widget.kinds.single == StudioWorkKind.project
+            ? 'Add project'
+            : 'Add request',
+        child: const Icon(Icons.add),
+      ),
+      body: LimitedWidthLayout.builder(
+        builder: (context) {
+          return Column(
+            children: [
+              Padding(
+                padding: LimitedWidthLayout.of(
+                  context,
+                ).padding.add(defaultActionListPadding),
+                child: Column(
+                  children: [
+                    TextField(
+                      controller: _searchController,
+                      decoration: const InputDecoration(
+                        prefixIcon: Icon(Icons.search),
+                        hintText: 'Search title, requester or tags',
+                        border: OutlineInputBorder(),
+                      ),
+                      onChanged: (value) => setState(() => _query = value),
+                    ),
+                    const SizedBox(height: 8),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          ChoiceChip(
+                            label: const Text('All'),
+                            selected: _statusFilter == null,
+                            onSelected: (_) =>
+                                setState(() => _statusFilter = null),
+                          ),
+                          for (final StudioWorkStatus status
+                              in StudioWorkStatus.values) ...[
+                            const SizedBox(width: 8),
+                            ChoiceChip(
+                              label: Text(status.label),
+                              selected: _statusFilter == status,
+                              onSelected: (_) =>
+                                  setState(() => _statusFilter = status),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: ValueListenableBuilder<int>(
+                  valueListenable: StudioRepository.version,
+                  builder: (context, _, _) => FutureBuilder<List<StudioWork>>(
+                    future: _worksFuture,
+                    builder: (context, snapshot) {
+                      if (snapshot.connectionState == ConnectionState.waiting) {
+                        return const Center(child: HexagonalLoadingIndicator());
+                      }
+                      if (snapshot.hasError) {
+                        return const IconMessage(
+                          icon: Icon(Icons.warning_amber),
+                          title: Text('Failed to load works'),
+                        );
+                      }
+                      final List<StudioWork> works = _filtered(
+                        snapshot.data ?? [],
+                      );
+                      if (works.isEmpty) {
+                        return Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(32),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.folder, size: 48),
+                                const SizedBox(height: 16),
+                                Text(
+                                  (snapshot.data ?? []).isEmpty
+                                      ? 'No ${widget.title.toLowerCase()} yet'
+                                      : 'No works match',
+                                  style: Theme.of(context).textTheme.titleLarge,
+                                  textAlign: TextAlign.center,
+                                ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  (snapshot.data ?? []).isEmpty
+                                      ? 'Track who asked for it, the '
+                                            'references, tags, urgency '
+                                            'and technique here.'
+                                      : 'Try a different search or filter.',
+                                  textAlign: TextAlign.center,
+                                ),
+                                if ((snapshot.data ?? []).isEmpty) ...[
+                                  const SizedBox(height: 16),
+                                  FilledButton.icon(
+                                    onPressed: () => _openEditor(),
+                                    icon: const Icon(Icons.add),
+                                    label: const Text('Add one'),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        );
+                      }
+                      return ListView.builder(
+                        padding: LimitedWidthLayout.of(
+                          context,
+                        ).padding.add(defaultActionListPadding),
+                        itemCount: works.length,
+                        itemBuilder: (context, index) =>
+                            _workTile(works[index]),
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _workTile(StudioWork work) {
+    return Card(
+      child: ListTile(
+        leading: Icon(
+          work.kind == StudioWorkKind.project
+              ? Icons.folder
+              : Icons.markunread_mailbox,
+        ),
+        title: Text(work.title),
+        subtitle: Text(
+          [
+            work.kind.label,
+            if (work.requester.isNotEmpty) 'for ${work.requester}',
+            if (work.dueDate != null)
+              'due ${DateFormatting.named(work.dueDate!)}',
+          ].join(' • '),
+        ),
+        trailing: Chip(label: Text(work.status.label)),
+        onTap: () => _openDetail(work),
+      ),
+    );
+  }
+}
+
+/// The detail page of one work item: all its fields, status
+/// actions, its linked references and notes, and — once it is
+/// done — the way to Submit (publish) it.
+class WorkDetailPage extends StatefulWidget {
+  const WorkDetailPage({super.key, required this.workId});
+
+  final int workId;
+
+  @override
+  State<WorkDetailPage> createState() => _WorkDetailPageState();
+}
+
+class _WorkDetailPageState extends State<WorkDetailPage> {
+  late final StudioRepository _repository = StudioRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+
+  late Future<StudioWork?> _workFuture = _repository.getWork(widget.workId);
+
+  late Future<List<StudioReference>> _referencesFuture = _repository
+      .allReferences(workId: widget.workId);
+
+  late Future<List<StudioNote>> _notesFuture = _repository.allNotes(
+    workId: widget.workId,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    StudioRepository.version.addListener(_refresh);
+  }
+
+  @override
+  void dispose() {
+    StudioRepository.version.removeListener(_refresh);
+    super.dispose();
+  }
+
+  void _refresh() {
+    if (!mounted) return;
+    setState(() {
+      _workFuture = _repository.getWork(widget.workId);
+      _referencesFuture = _repository.allReferences(workId: widget.workId);
+      _notesFuture = _repository.allNotes(workId: widget.workId);
+    });
+  }
+
+  Future<void> _openEditor(StudioWork work) async {
+    await Navigator.of(
+      context,
+    ).push(MaterialPageRoute(builder: (context) => WorkEditorPage(work: work)));
+    _refresh();
+  }
+
+  Future<void> _openSubmit() async {
+    await Navigator.of(
+      context,
+    ).push(MaterialPageRoute(builder: (context) => const UploadPage()));
+  }
+
+  Future<void> _confirmDelete(StudioWork work) async {
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Delete ${work.title}?'),
+        content: const Text(
+          'This deletes the work and everything linked to it — '
+          'its references, notes and tasks. This cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed ?? false) {
+      await _repository.deleteWork(work.id!);
+      if (mounted) Navigator.of(context).pop();
+    }
+  }
+
+  Future<void> _setStatus(StudioWork work, StudioWorkStatus status) async {
+    await _repository.setWorkStatus(work, status);
+    _refresh();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: TransparentAppBar(
+        child: DefaultAppBar(
+          title: const Text('Work'),
+          actions: [
+            FutureBuilder<StudioWork?>(
+              future: _workFuture,
+              builder: (context, snapshot) {
+                final StudioWork? work = snapshot.data;
+                if (work == null) return const SizedBox.shrink();
+                return Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.edit),
+                      tooltip: 'Edit work',
+                      onPressed: () => _openEditor(work),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.delete),
+                      tooltip: 'Delete work',
+                      onPressed: () => _confirmDelete(work),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+      body: FutureBuilder<StudioWork?>(
+        future: _workFuture,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(child: HexagonalLoadingIndicator());
+          }
+          final StudioWork? work = snapshot.data;
+          if (work == null) {
+            return const Center(
+              child: IconMessage(
+                icon: Icon(Icons.warning_amber),
+                title: Text('This work no longer exists'),
+              ),
+            );
+          }
+          return LimitedWidthLayout.builder(
+            builder: (context) => ListView(
+              padding: LimitedWidthLayout.of(
+                context,
+              ).padding.add(defaultActionListPadding),
+              children: [
+                Text(
+                  work.title,
+                  style: Theme.of(context).textTheme.headlineSmall,
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    Chip(label: Text(work.kind.label)),
+                    Chip(label: Text(work.status.label)),
+                    Chip(label: Text('Urgency: ${work.urgency.label}')),
+                    if (work.technique.isNotEmpty)
+                      Chip(label: Text(work.technique)),
+                  ],
+                ),
+                if (work.requester.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  _field('Requested by', work.requester),
+                ],
+                if (work.description.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  _field('Description', work.description),
+                ],
+                if (work.dueDate != null) ...[
+                  const SizedBox(height: 16),
+                  _field('Due date', DateFormatting.named(work.dueDate!)),
+                ],
+                if (work.tags.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  const Text(
+                    'Tags',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final String tag in work.tags)
+                        Chip(label: Text(tag)),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 16),
+                const Divider(),
+                const Text(
+                  'Status',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    if (work.status == StudioWorkStatus.pending)
+                      FilledButton.tonalIcon(
+                        onPressed: () =>
+                            _setStatus(work, StudioWorkStatus.inProgress),
+                        icon: const Icon(Icons.play_arrow),
+                        label: const Text('Start work'),
+                      ),
+                    if (work.isOpen)
+                      FilledButton.tonalIcon(
+                        onPressed: () =>
+                            _setStatus(work, StudioWorkStatus.done),
+                        icon: const Icon(Icons.check),
+                        label: const Text('Mark done'),
+                      ),
+                    if (work.status == StudioWorkStatus.done) ...[
+                      FilledButton.tonalIcon(
+                        onPressed: () =>
+                            _setStatus(work, StudioWorkStatus.delivered),
+                        icon: const Icon(Icons.send),
+                        label: const Text('Mark delivered'),
+                      ),
+                      FilledButton.tonalIcon(
+                        onPressed: () =>
+                            _setStatus(work, StudioWorkStatus.published),
+                        icon: const Icon(Icons.publish),
+                        label: const Text('Mark published'),
+                      ),
+                      FilledButton.icon(
+                        onPressed: _openSubmit,
+                        icon: const Icon(Icons.cloud_upload),
+                        label: const Text('Submit'),
+                      ),
+                    ],
+                    if (work.status == StudioWorkStatus.delivered ||
+                        work.status == StudioWorkStatus.published)
+                      FilledButton.tonalIcon(
+                        onPressed: () =>
+                            _setStatus(work, StudioWorkStatus.done),
+                        icon: const Icon(Icons.undo),
+                        label: const Text('Back to finished'),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                const Divider(),
+                _linkedSection<StudioReference>(
+                  title: 'References',
+                  future: _referencesFuture,
+                  emptyText: 'No references linked yet.',
+                  tile: (reference) => ListTile(
+                    leading: Icon(
+                      reference.kind == StudioReferenceKind.file
+                          ? Icons.image
+                          : Icons.link,
+                    ),
+                    title: Text(reference.title),
+                    subtitle: reference.note.isNotEmpty
+                        ? Text(reference.note)
+                        : null,
+                    onTap: () async {
+                      await Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (context) =>
+                              ReferenceEditorPage(reference: reference),
+                        ),
+                      );
+                      _refresh();
+                    },
+                  ),
+                  onAdd: () async {
+                    await Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (context) =>
+                            ReferenceEditorPage(workId: work.id),
+                      ),
+                    );
+                    _refresh();
+                  },
+                ),
+                const SizedBox(height: 16),
+                _linkedSection<StudioNote>(
+                  title: 'Notes',
+                  future: _notesFuture,
+                  emptyText: 'No notes linked yet.',
+                  tile: (note) => ListTile(
+                    leading: const Icon(Icons.note),
+                    title: Text(note.title),
+                    subtitle: note.body.isNotEmpty ? Text(note.body) : null,
+                    onTap: () async {
+                      await Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (context) => NoteEditorPage(note: note),
+                        ),
+                      );
+                      _refresh();
+                    },
+                  ),
+                  onAdd: () async {
+                    await Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (context) => NoteEditorPage(workId: work.id),
+                      ),
+                    );
+                    _refresh();
+                  },
+                ),
+                const SizedBox(height: 16),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _field(String label, String value) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(label, style: const TextStyle(fontWeight: FontWeight.bold)),
+      const SizedBox(height: 4),
+      Text(value),
+    ],
+  );
+
+  Widget _linkedSection<T>({
+    required String title,
+    required Future<List<T>> future,
+    required String emptyText,
+    required Widget Function(T item) tile,
+    required VoidCallback onAdd,
+  }) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Row(
+        children: [
+          Expanded(
+            child: Text(
+              title,
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.add),
+            tooltip: 'Add ${title.toLowerCase()}',
+            onPressed: onAdd,
+          ),
+        ],
+      ),
+      FutureBuilder<List<T>>(
+        future: future,
+        builder: (context, snapshot) {
+          final List<T> items = snapshot.data ?? [];
+          if (items.isEmpty) return Text(emptyText);
+          return Column(children: [for (final T item in items) tile(item)]);
+        },
+      ),
+    ],
+  );
+}
+
+/// Adds a new work item or edits an existing one.
+class WorkEditorPage extends StatefulWidget {
+  const WorkEditorPage({super.key, this.work, this.allowedKinds});
+
+  final StudioWork? work;
+
+  /// Which kinds the picker offers (the Requests page offers
+  /// request/trade/personal, the Projects page offers project);
+  /// null means all kinds (editing from the detail page).
+  final List<StudioWorkKind>? allowedKinds;
+
+  @override
+  State<WorkEditorPage> createState() => _WorkEditorPageState();
+}
+
+class _WorkEditorPageState extends State<WorkEditorPage> {
+  late final StudioRepository _repository = StudioRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+
+  late final TextEditingController _titleController = TextEditingController(
+    text: widget.work?.title ?? '',
+  );
+  late final TextEditingController _requesterController = TextEditingController(
+    text: widget.work?.requester ?? '',
+  );
+  late final TextEditingController _descriptionController =
+      TextEditingController(text: widget.work?.description ?? '');
+  late final TextEditingController _techniqueController = TextEditingController(
+    text: widget.work?.technique ?? '',
+  );
+  late final TextEditingController _tagsController = TextEditingController(
+    text: (widget.work?.tags ?? []).join(' '),
+  );
+
+  late StudioWorkKind _kind =
+      widget.work?.kind ??
+      (widget.allowedKinds?.first ?? StudioWorkKind.request);
+  late StudioWorkUrgency _urgency =
+      widget.work?.urgency ?? StudioWorkUrgency.medium;
+  late StudioWorkStatus _status =
+      widget.work?.status ?? StudioWorkStatus.pending;
+  late DateTime? _dueDate = widget.work?.dueDate;
+
+  bool _saving = false;
+
+  String? _formError;
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    _requesterController.dispose();
+    _descriptionController.dispose();
+    _techniqueController.dispose();
+    _tagsController.dispose();
+    super.dispose();
+  }
+
+  List<String> _parseTags(String text) {
+    final List<String> tags = [];
+    final Set<String> seen = {};
+    for (final String tag in text.split(RegExp(r'\s+'))) {
+      final String trimmed = tag.trim();
+      if (trimmed.isNotEmpty && seen.add(trimmed)) tags.add(trimmed);
+    }
+    return tags;
+  }
+
+  Future<void> _pickDueDate() async {
+    final DateTime now = DateTime.now();
+    final DateTime? picked = await showDatePicker(
+      context: context,
+      initialDate: _dueDate ?? now,
+      firstDate: DateTime(now.year - 1),
+      lastDate: DateTime(now.year + 5),
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _dueDate = DateTime(picked.year, picked.month, picked.day));
+  }
+
+  Future<void> _save() async {
+    final String title = _titleController.text.trim();
+    if (title.isEmpty) {
+      setState(() => _formError = 'Give the work a title.');
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _formError = null;
+    });
+    try {
+      // Built directly (not copyWith) so clearing the due date
+      // really clears it — copyWith cannot set a nullable field
+      // to null.
+      final StudioWork work = StudioWork(
+        id: widget.work?.id,
+        title: title,
+        kind: _kind,
+        requester: _requesterController.text.trim(),
+        description: _descriptionController.text.trim(),
+        tags: _parseTags(_tagsController.text),
+        urgency: _urgency,
+        technique: _techniqueController.text.trim(),
+        dueDate: _dueDate,
+        status: _status,
+        createdAt: widget.work?.createdAt,
+        updatedAt: widget.work?.updatedAt,
+      );
+      if (work.id == null) {
+        await _repository.insertWork(work);
+      } else {
+        await _repository.updateWork(work);
+      }
+      if (mounted) Navigator.of(context).pop(true);
+    } on Object catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _formError = 'Could not save the work: $e';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isNew = widget.work == null;
+    final List<StudioWorkKind> kinds =
+        widget.allowedKinds ?? StudioWorkKind.values;
+    return Scaffold(
+      appBar: TransparentAppBar(
+        child: DefaultAppBar(
+          title: Text(isNew ? 'New work' : 'Edit work'),
+          actions: [
+            IconButton(
+              icon: const Icon(Icons.check),
+              tooltip: 'Save work',
+              onPressed: _saving ? null : _save,
+            ),
+          ],
+        ),
+      ),
+      body: LimitedWidthLayout.builder(
+        builder: (context) => ListView(
+          padding: LimitedWidthLayout.of(
+            context,
+          ).padding.add(defaultActionListPadding),
+          children: [
+            TextField(
+              controller: _titleController,
+              decoration: const InputDecoration(
+                labelText: 'Title *',
+                border: OutlineInputBorder(),
+              ),
+              enabled: !_saving,
+            ),
+            const SizedBox(height: 16),
+            const Text('Kind', style: TextStyle(fontWeight: FontWeight.bold)),
+            const SizedBox(height: 8),
+            SegmentedButton<StudioWorkKind>(
+              segments: [
+                for (final StudioWorkKind kind in kinds)
+                  ButtonSegment(value: kind, label: Text(kind.label)),
+              ],
+              selected: {_kind},
+              onSelectionChanged: _saving
+                  ? null
+                  : (Set<StudioWorkKind> value) =>
+                        setState(() => _kind = value.single),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _requesterController,
+              decoration: const InputDecoration(
+                labelText: 'Requested by',
+                hintText: 'Who asked for it (requests and trades)',
+                border: OutlineInputBorder(),
+              ),
+              enabled: !_saving,
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _descriptionController,
+              decoration: const InputDecoration(
+                labelText: 'Description',
+                border: OutlineInputBorder(),
+              ),
+              maxLines: 4,
+              enabled: !_saving,
+            ),
+            const SizedBox(height: 16),
+            TagInput(controller: _tagsController, labelText: 'Tags'),
+            const Padding(
+              padding: EdgeInsets.only(top: 4),
+              child: Text(
+                'Separate tags with spaces; use _ inside a tag name.',
+              ),
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'Urgency',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 8),
+            SegmentedButton<StudioWorkUrgency>(
+              segments: [
+                for (final StudioWorkUrgency urgency
+                    in StudioWorkUrgency.values)
+                  ButtonSegment(value: urgency, label: Text(urgency.label)),
+              ],
+              selected: {_urgency},
+              onSelectionChanged: _saving
+                  ? null
+                  : (Set<StudioWorkUrgency> value) =>
+                        setState(() => _urgency = value.single),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _techniqueController,
+              decoration: const InputDecoration(
+                labelText: 'Technique',
+                hintText: 'Digital illustration, watercolor, 3D…',
+                border: OutlineInputBorder(),
+              ),
+              enabled: !_saving,
+            ),
+            const SizedBox(height: 16),
+            ListTile(
+              leading: const Icon(Icons.calendar_today),
+              title: Text(
+                _dueDate == null
+                    ? 'No due date'
+                    : 'Due ${DateFormatting.named(_dueDate!)}',
+              ),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (_dueDate != null)
+                    IconButton(
+                      icon: const Icon(Icons.clear),
+                      tooltip: 'Clear due date',
+                      onPressed: _saving
+                          ? null
+                          : () => setState(() => _dueDate = null),
+                    ),
+                  FilledButton.tonal(
+                    onPressed: _saving ? null : _pickDueDate,
+                    child: const Text('Pick date'),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            DropdownButtonFormField<StudioWorkStatus>(
+              initialValue: _status,
+              decoration: const InputDecoration(
+                labelText: 'Status',
+                border: OutlineInputBorder(),
+              ),
+              items: [
+                for (final StudioWorkStatus status in StudioWorkStatus.values)
+                  DropdownMenuItem(value: status, child: Text(status.label)),
+              ],
+              onChanged: _saving
+                  ? null
+                  : (StudioWorkStatus? value) => setState(
+                      () => _status = value ?? StudioWorkStatus.pending,
+                    ),
+            ),
+            if (_formError != null) ...[
+              const SizedBox(height: 16),
+              Card(
+                color: Theme.of(context).colorScheme.errorContainer,
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Text('• $_formError'),
+                ),
+              ),
+            ],
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              onPressed: _saving ? null : _save,
+              icon: const Icon(Icons.check),
+              label: Text(_saving ? 'Saving…' : 'Save work'),
+            ),
+            const SizedBox(height: 16),
+          ],
+        ),
+      ),
+    );
+  }
+}

@@ -17,15 +17,17 @@ import 'package:path_provider/path_provider.dart';
 /// Deleting a character deletes its local image files too (remote
 /// `url` images are never touched).
 ///
-/// [version] bumps after every write, so widgets can rebuild with a
-/// `ValueListenableBuilder` + `FutureBuilder` instead of a stream
-/// (raw `customSelect` has no table to watch).
+/// [version] is static on purpose: every repository instance —
+/// every page — shares it, so a write from an editor refreshes
+/// every character page behind it. (It was per-instance first:
+/// an edit made in the editor never refreshed the gallery behind
+/// it, because the editor bumped its own instance's notifier.)
 class CharacterRepository {
   CharacterRepository({required this.database});
 
   final AppDatabase database;
 
-  final ValueNotifier<int> version = ValueNotifier<int>(0);
+  static final ValueNotifier<int> version = ValueNotifier<int>(0);
 
   /// Columns written on insert/update, in order (no `id`: it
   /// auto-increments).

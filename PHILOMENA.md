@@ -1106,6 +1106,124 @@ into the app support directory's `characters/` folder.
   reached from this VM (Cloudflare) and needs a real device with
   a signed-in FA account.
 
+### Round 18 — creator sections: Requests, Projects, References, Journal, Finished, Commissions, Artworks, Tasks, History (2026-12-03)
+
+The creator mode's sections are real now, not phase-1
+placeholders. All local-first, in the same `app.db` as follows,
+tasks and characters.
+
+- **Storage** — six raw-SQL tables (`lib/app/data/storage.dart`,
+  schema v11, created on fresh installs and on upgrade from <
+  11): `studio_works_table` (requests/trades/personal works/
+  projects — one model, `StudioWork`, because they share every
+  field), `studio_references_table`, `studio_notes_table`,
+  `studio_published_table` (host + post id primary key),
+  `studio_tasks_table`, `studio_history_table`. Same pattern as
+  the characters table: no generated Drift code.
+  `StudioRepository` (`lib/studio/data/studio_repository.dart`)
+  covers all six tables, bumps one **static** `version`
+  notifier after every write (shared by every repository
+  instance, so a write from an editor refreshes every studio
+  list page), and logs every write to the activity log.
+  Deleting a work deletes its linked references (and their local
+  files), notes and tasks with it.
+- **Requests / Projects** (`lib/studio/widget/works.dart`) —
+  one page filtered by kind: Requests shows commission requests,
+  art trades and personal works; Projects shows projects. Fields:
+  title, kind, requester, description, tags (with the app's
+  autocomplete), urgency, technique, due date, status
+  (Pending → In progress → Done → Delivered / Published).
+  Detail page: all fields, status actions, linked references
+  and notes (add from there), edit/delete with a confirm
+  dialog. Done works wait on the Finished page.
+- **References** (`references.dart`) — library of files (copied
+  into the app support directory's `studio_references/` folder),
+  image URLs and links, each optionally linked to a request or a
+  project (filter chips per work; URL references have an open
+  button). References are added/edited from the library page or
+  from a work's detail page.
+- **Journal / Notes** (`notes.dart`) — notes with title and
+  body, optionally linked to a request or a project (same filter
+  chips as references).
+- **Finished** (`finished.dart`) — works with status Done
+  (finished but not yet delivered or published). Each item has
+  Submit (opens the real Upload page), Mark delivered and Mark
+  published.
+- **Commissions / Artworks** (`published.dart`) — the user's own
+  published posts on the active source, via the existing
+  uploader search (`uploader:<username> order:id_desc`,
+  translated per host by the adapters). Each tile has a mark
+  badge (tap to cycle unmarked → commission → artwork →
+  unmarked); the mark lives only locally
+  (`studio_published_table`). Chips filter the loaded posts by
+  mark (All / Commissions / Artworks / Unmarked); the
+  Commissions page defaults to Commissions, Artworks to
+  Artworks. Needs a signed-in account (guests see a sign-in
+  message). Verified live from the mapping script: Derpibooru
+  `uploader:okamiarata` returns 11 uploads.
+- **Tasks** (`tasks.dart`) — a to-do list with a calendar. The
+  calendar is hand-built (no calendar package): month grid with
+  dots on days that have due items, tap a day to see them.
+  Requests and projects appear on their due dates; extra manual
+  tasks have their own due date, an in-app reminder date/time,
+  and an optional linked work. Reminders are **in-app only**:
+  tasks whose reminder time has come show in a "Reminders due"
+  section — no OS notification is scheduled (the app has no
+  timezone setup for scheduled notifications). This is NOT the
+  download-jobs page: in creator mode the drawer's Tasks entry
+  shows this page; in viewer/characters mode it still shows the
+  download jobs (`lib/app/data/navigation.dart` branches on the
+  drawer mode).
+- **History** (`history.dart`) — the activity log: every studio
+  write (create/update/delete/status/mark) across all sections,
+  newest first, with a clear-all action. This is NOT the
+  browsing-history page: in creator mode the drawer's History
+  entry shows this page; in the other modes it still shows the
+  browsing history. One caveat: the mode branch is decided when
+  the page opens — switching modes while standing on the
+  Tasks/History page keeps the old page until you navigate away
+  and back.
+- **Tests** (`test/studio/data/studio_test.dart`, 17 tests) —
+  model round-trips, `dueOn`/`isReminderDue`/`isFinished`,
+  repository CRUD for all six tables, the finished list, the
+  delete cascade, marks, and the activity log, against a real
+  in-memory `AppDatabase` (which also proves the migration
+  runs). Local-file storage is not covered by tests
+  (`path_provider` has no test backend here).
+- **Found while reusing the pattern — fixed in round 19:**
+  the character gallery had a refresh bug — each page created
+  its own `CharacterRepository` with its own `version` notifier,
+  so an edit made in the editor never refreshed the gallery
+  behind it. See "Round 19" below.
+- **Untested live:** everything UI (create a request/project,
+  mark it done → Finished → Submit, references from device and
+  URL, notes, the Commissions/Artworks mark cycle on Derpibooru
+  and on FA, the calendar, reminders, the activity log, and the
+  /tasks + /history mode branching) needs a real-device check.
+  The Derpibooru uploader search was verified live from the
+  mapping script; the FA gallery search cannot be reached from
+  this VM (Cloudflare) and needs a real device with a signed-in
+  FA account. The upgrade migration (schema v10 → v11 on
+  install-over) is only verifiable by installing over the
+  release build.
+
+### Round 19 — character gallery refresh fix (2026-12-03)
+
+Found while building round 18: the character gallery's
+`version` notifier was per-instance, so each page
+(gallery/detail/editor) created its own `CharacterRepository`
+with its own notifier — an edit saved in the editor bumped
+only the editor's notifier, and the gallery behind it never
+refreshed (it looked like the edit had not saved). Fixed by
+making the notifier static, the same pattern as the studio
+repository: `CharacterRepository.version` is now shared by
+every instance, and the gallery/detail pages listen to it
+(`CharacterRepository.version.addListener`, no longer
+`_repository.version`). The version test now asserts relative
+increments (capturing `before`), since a static notifier
+persists across tests in the same process. One mapping check
+added; no schema change (still v11).
+
 ## Forums (2026-12-01)
 
 The drawer's Topics page on a Philomena host shows Derpibooru's

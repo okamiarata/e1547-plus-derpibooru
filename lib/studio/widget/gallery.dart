@@ -32,12 +32,12 @@ class _CharactersPageState extends State<CharactersPage> {
   @override
   void initState() {
     super.initState();
-    _repository.version.addListener(_refresh);
+    CharacterRepository.version.addListener(_refresh);
   }
 
   @override
   void dispose() {
-    _repository.version.removeListener(_refresh);
+    CharacterRepository.version.removeListener(_refresh);
     _searchController.dispose();
     super.dispose();
   }
@@ -141,7 +141,7 @@ class _CharactersPageState extends State<CharactersPage> {
               ),
               Expanded(
                 child: ValueListenableBuilder<int>(
-                  valueListenable: _repository.version,
+                  valueListenable: CharacterRepository.version,
                   builder: (context, _, _) =>
                       FutureBuilder<List<StudioCharacter>>(
                         future: _charactersFuture,

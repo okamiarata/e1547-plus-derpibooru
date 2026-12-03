@@ -1,3 +1,10 @@
+export 'activity.dart';
 export 'character.dart';
+export 'note.dart';
+export 'published.dart';
+export 'reference.dart';
 export 'repository.dart';
+export 'studio_repository.dart';
+export 'studio_task.dart';
 export 'tag_sync.dart';
+export 'work.dart';

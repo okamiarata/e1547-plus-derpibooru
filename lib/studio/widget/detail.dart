@@ -34,12 +34,12 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
   @override
   void initState() {
     super.initState();
-    _repository.version.addListener(_refresh);
+    CharacterRepository.version.addListener(_refresh);
   }
 
   @override
   void dispose() {
-    _repository.version.removeListener(_refresh);
+    CharacterRepository.version.removeListener(_refresh);
     super.dispose();
   }
 

@@ -221,13 +221,13 @@ void main() {
     });
 
     test('version bumps on every write', () async {
-      expect(repository.version.value, 0);
+      final int before = CharacterRepository.version.value;
       final int id = await repository.insert(StudioCharacter(name: 'A'));
-      expect(repository.version.value, 1);
+      expect(CharacterRepository.version.value, before + 1);
       await repository.update((await repository.get(id))!.copyWith(name: 'B'));
-      expect(repository.version.value, 2);
+      expect(CharacterRepository.version.value, before + 2);
       await repository.delete(id);
-      expect(repository.version.value, 3);
+      expect(CharacterRepository.version.value, before + 3);
     });
 
     test('all lists newest-updated first', () async {

@@ -122,12 +122,8 @@ final List<RouterDrawerDestination> rootDestintations = [
     path: '/commissions',
     name: 'Commissions',
     icon: const Icon(Icons.handshake),
-    builder: (context) => const StudioPlaceholderPage(
-      title: 'Commissions',
-      description:
-          'Commissions you have published on your sources will be '
-          'collected here, with tracking and status.',
-    ),
+    builder: (context) =>
+        const PublishedWorksPage(kind: PublishedWorkKind.commission),
     group: _drawerCreatorGroup,
     visible: _visibleInCreator,
   ),
@@ -135,12 +131,8 @@ final List<RouterDrawerDestination> rootDestintations = [
     path: '/artworks',
     name: 'Artworks',
     icon: const Icon(Icons.palette),
-    builder: (context) => const StudioPlaceholderPage(
-      title: 'Artworks',
-      description:
-          'Artworks you have published on your sources will be '
-          'collected here.',
-    ),
+    builder: (context) =>
+        const PublishedWorksPage(kind: PublishedWorkKind.artwork),
     group: _drawerCreatorGroup,
     visible: _visibleInCreator,
   ),
@@ -148,12 +140,13 @@ final List<RouterDrawerDestination> rootDestintations = [
     path: '/requests',
     name: 'Requests',
     icon: const Icon(Icons.markunread_mailbox),
-    builder: (context) => const StudioPlaceholderPage(
+    builder: (context) => const WorksPage(
+      kinds: [
+        StudioWorkKind.request,
+        StudioWorkKind.trade,
+        StudioWorkKind.personal,
+      ],
       title: 'Requests',
-      description:
-          'Commission requests — who asked for them, references, '
-          'description, tags, urgency and technique — will be '
-          'tracked here.',
     ),
     group: _drawerCreatorGroup,
     visible: _visibleInCreator,
@@ -162,10 +155,8 @@ final List<RouterDrawerDestination> rootDestintations = [
     path: '/projects',
     name: 'Projects',
     icon: const Icon(Icons.folder),
-    builder: (context) => const StudioPlaceholderPage(
-      title: 'Projects',
-      description: 'Your art projects will be organized here.',
-    ),
+    builder: (context) =>
+        const WorksPage(kinds: [StudioWorkKind.project], title: 'Projects'),
     group: _drawerCreatorGroup,
     visible: _visibleInCreator,
   ),
@@ -173,12 +164,7 @@ final List<RouterDrawerDestination> rootDestintations = [
     path: '/references',
     name: 'References',
     icon: const Icon(Icons.collections_bookmark),
-    builder: (context) => const StudioPlaceholderPage(
-      title: 'References',
-      description:
-          'Reference images and links, attachable to a project or '
-          'a request, will live here.',
-    ),
+    builder: (context) => const ReferencesPage(),
     group: _drawerCreatorGroup,
     visible: _visibleInCreator,
   ),
@@ -186,12 +172,7 @@ final List<RouterDrawerDestination> rootDestintations = [
     path: '/finished',
     name: 'Finished',
     icon: const Icon(Icons.check_circle),
-    builder: (context) => const StudioPlaceholderPage(
-      title: 'Finished',
-      description:
-          'Finished projects and requests, waiting to be delivered '
-          'or published, will wait here.',
-    ),
+    builder: (context) => const FinishedPage(),
     group: _drawerCreatorGroup,
     visible: _visibleInCreator,
   ),
@@ -208,12 +189,7 @@ final List<RouterDrawerDestination> rootDestintations = [
     path: '/journal',
     name: 'Journal / Notes',
     icon: const Icon(Icons.note),
-    builder: (context) => const StudioPlaceholderPage(
-      title: 'Journal / Notes',
-      description:
-          'Notes and journal entries, linkable to projects and '
-          'requests, will live here.',
-    ),
+    builder: (context) => const JournalPage(),
     group: _drawerCreatorGroup,
     visible: _visibleInCreator,
   ),
@@ -229,7 +205,13 @@ final List<RouterDrawerDestination> rootDestintations = [
     path: '/history',
     name: 'History',
     icon: const Icon(Icons.history),
-    builder: (context) => const HistoriesPage(),
+    // In creator mode this is the studio activity log; in the
+    // other modes it stays the browsing history (see
+    // PHILOMENA.md round 18). The entry itself never moves — the
+    // bottom block is shared by all modes.
+    builder: (context) => _drawerMode(context) == DrawerMode.creator
+        ? const StudioHistoryPage()
+        : const HistoriesPage(),
     group: _drawerSettingsGroup,
   ),
   RouterDrawerDestination(
@@ -240,7 +222,13 @@ final List<RouterDrawerDestination> rootDestintations = [
     path: '/tasks',
     name: 'Tasks',
     icon: const Icon(Icons.task_alt),
-    builder: (context) => const TasksPage(),
+    // In creator mode this is the to-do list with a calendar; in
+    // the other modes it stays the download-jobs queue (see
+    // PHILOMENA.md round 18). The entry itself never moves — the
+    // bottom block is shared by all modes.
+    builder: (context) => _drawerMode(context) == DrawerMode.creator
+        ? const StudioTasksPage()
+        : const TasksPage(),
     enabled: _nonRecursive<TasksPage>,
     group: _drawerSettingsGroup,
   ),

@@ -1,5 +1,12 @@
 export 'detail.dart';
 export 'editor.dart';
+export 'finished.dart';
 export 'gallery.dart';
+export 'history.dart';
 export 'image.dart';
+export 'notes.dart';
 export 'placeholder.dart';
+export 'published.dart';
+export 'references.dart';
+export 'tasks.dart';
+export 'works.dart';
