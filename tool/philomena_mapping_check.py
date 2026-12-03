@@ -2553,6 +2553,87 @@ def main() -> int:
           and "_repository.version" not in char_gallery_src
           and "_repository.version" not in char_detail_src)
 
+    # --- round 20: manual upload to e621/e926 and blep.art ---
+    # The upload endpoint is POST /uploads.json (multipart), the
+    # same Danbooru contract on both sites (verified against
+    # PostyBirb's e621 implementation and both sites' own /help/api
+    # pages, read live): login + api_key fields, upload[file],
+    # upload[tag_string] space-joined, upload[rating] s/q/e,
+    # upload[description], upload[source] (%0A-joined, max 10),
+    # upload[parent_id]. Success is {"success": true, "location",
+    # "post_id"}; a duplicate is HTTP 412 with reason "duplicate"
+    # and the original post's location. Auth is the username + API
+    # key the account already stores as a Basic header. Policy:
+    # manual uploads only, one file at a time — no scheduling, no
+    # queue and no auto-posting anywhere.
+    danbooru_src = (root / "lib/shared/data/danbooru.dart").read_text()
+    check("source: Danbooru upload hosts are e621, e926 and blep.art, "
+          "with e926 recognised as SFW-only",
+          "isDanbooruUploadHost" in danbooru_src
+          and "'e621.net', 'e926.net', 'blep.art'" in danbooru_src
+          and "isE926Host" in danbooru_src
+          and "isDanbooruUploadHost" in upload_client_src
+          and "isE926Host" in upload_page_src)
+    check("source: Danbooru upload posts to /uploads.json with the "
+          "PostyBirb fields",
+          "'/uploads.json'" in upload_client_src
+          and "'login': username" in upload_client_src
+          and "'api_key': apiKey" in upload_client_src
+          and "'upload[tag_string]': tags.join(' ')" in upload_client_src
+          and "'upload[file]': file" in upload_client_src
+          and "'upload[rating]': rating" in upload_client_src
+          and "'upload[description]': description" in upload_client_src
+          and "'upload[source]': cappedSources.join('%0A')"
+          in upload_client_src
+          and "'upload[parent_id]': ''" in upload_client_src
+          and "danbooruUploadMaxSources" in upload_client_src
+          and "parseBasicAuth" in upload_client_src)
+    check("source: Danbooru upload validates file type and "
+          "per-type size, tags and the e926 rating guard",
+          "danbooruUploadAllowedExtensions" in upload_client_src
+          and "'apng'" in upload_client_src
+          and "'mp4'" in upload_client_src
+          and "danbooruUploadMaxFileSizeBytes" in upload_client_src
+          and "20 * 1024 * 1024" in upload_client_src
+          and "danbooruUploadMinTags" in upload_client_src
+          and "parseDanbooruUploadTags" in upload_client_src
+          and "danbooruUploadTagsWithoutRating" in upload_client_src
+          and "danbooruRatingLetter" in upload_client_src
+          and "validateDanbooruUploadFile" in upload_client_src
+          and "validateDanbooruUploadTags" in upload_client_src
+          and "e926 only allows safe uploads" in upload_page_src)
+    check("source: Danbooru errors are parsed like PostyBirb's "
+          "getApiError (401/403/422/429, duplicate 412 with the "
+          "original post)",
+          "danbooruUploadErrorMessage" in upload_client_src
+          and "danbooruDuplicateUrl" in upload_client_src
+          and "statusCode == 401" in upload_client_src
+          and "statusCode == 422" in upload_client_src
+          and "body['reason'] == 'duplicate'" in upload_client_src
+          and "DanbooruUploadException" in upload_client_src
+          and "duplicateUrl" in upload_client_src
+          and "View original" in upload_page_src)
+    check("source: upload page offers Danbooru accounts with a "
+          "Basic-auth API key, paces uploads 5 seconds apart, and "
+          "has no scheduling or queue code",
+          "parseBasicAuth" in upload_page_src
+          and "HttpHeaders.authorizationHeader" in upload_page_src
+          and "Duration(seconds: 5)" in upload_page_src
+          and "uploadDanbooru" in upload_page_src
+          and "DanbooruUploadResult" in upload_client_src
+          and "scheduleUpload" not in upload_client_src
+          and "UploadQueue" not in upload_client_src
+          and "enqueue" not in upload_client_src)
+    check("source: Danbooru upload tests cover the fields, "
+          "validation and errors",
+          (root / "test/upload/data/client_test.dart").exists()
+          and "upload[tag_string]" in
+          (root / "test/upload/data/client_test.dart").read_text()
+          and "DanbooruUploadException" in
+          (root / "test/upload/data/client_test.dart").read_text()
+          and "danbooruRatingLetter" in
+          (root / "test/upload/data/client_test.dart").read_text())
+
     # --- live: Anubis denies the app's user agent on HTML pages,
     # while a generic browser-like agent gets the JS challenge.
     # (This is why the capture WebView keeps its native agent.) ---
@@ -3477,6 +3558,36 @@ def main() -> int:
         check(f"upload: {host_label} upload route enforces auth "
               f"(401/403, not 404)",
               status in (401, 403), f"HTTP {status}")
+
+    # --- live: round 20 — the Danbooru upload route exists on e621
+    # and blep.art, with the documented fields. A bogus-key POST
+    # could not be completed from this VM (the POST never answers
+    # here — bot wall/timeout), so the route is proven through each
+    # site's own /help/api page instead, which documents
+    # POST /uploads.json and its fields. A real upload can only be
+    # proven on a real device, with a real API key — see the test
+    # list in PHILOMENA.md.
+    def danbooru_help_api_documents_upload(base: str) -> str:
+        import subprocess
+
+        out = subprocess.run(
+            ["curl", "-s", "--max-time", "30",
+             "-A", HEADERS["User-Agent"], base + "/help/api"],
+            capture_output=True, timeout=40, check=True,
+        )
+        return out.stdout.decode("utf-8", errors="replace")
+
+    for danbooru_base, danbooru_label in (("https://e621.net", "e621"),
+                                          ("https://blep.art", "blep.art")):
+        help_body = danbooru_help_api_documents_upload(danbooru_base)
+        check(f"upload: {danbooru_label} /help/api documents the "
+              f"POST /uploads.json contract",
+              "/uploads.json" in help_body
+              and "upload[tag_string]" in help_body
+              and "upload[rating]" in help_body
+              and "upload[file]" in help_body
+              and "upload[source]" in help_body,
+              f"{len(help_body)} bytes")
 
     # --- live: round 17 — the tag sync's Philomena path reads a
     # real image's tags (image 3942193, the one Okami reported the

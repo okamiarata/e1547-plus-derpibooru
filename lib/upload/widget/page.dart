@@ -23,19 +23,21 @@ class _TargetUpload {
 
   _TargetStatus status;
   double? progress;
-  PhilomenaUploadResult? result;
+  Uri? resultUrl;
+  Uri? duplicateUrl;
   String? error;
   CancelToken? cancelToken;
 }
 
 /// Uploads one image to Philomena sites (Derpibooru, Tantabus,
-/// Furbooru, Ponybooru) by hand.
+/// Furbooru, Ponybooru) and Danbooru sites (e621, e926, blep.art),
+/// by hand.
 ///
 /// Manual uploads only, one file at a time: pick a file, fill in the
-/// tags, description and sources, choose which of your Philomena
-/// accounts to post to, review, then tap Upload. Philomena asks that
-/// automated tools never use the upload endpoint, so there is no
-/// scheduling, no queue and no auto-posting here.
+/// tags, description and sources, choose which of your accounts to
+/// post to, review, then tap Upload. Philomena asks that automated
+/// tools never use the upload endpoint, so there is no scheduling,
+/// no queue and no auto-posting here.
 class UploadPage extends StatefulWidget {
   const UploadPage({super.key});
 
@@ -72,8 +74,13 @@ class _UploadPageState extends State<UploadPage> {
   List<Identity> _eligibleTargets(List<Identity> identities) => identities
       .where(
         (identity) =>
-            isPhilomenaHost(identity.host) &&
-            philomenaApiKey(identity.headers) != null,
+            (isPhilomenaHost(identity.host) &&
+                philomenaApiKey(identity.headers) != null) ||
+            (isDanbooruUploadHost(identity.host) &&
+                parseBasicAuth(
+                      identity.headers?[HttpHeaders.authorizationHeader],
+                    ) !=
+                    null),
       )
       .toList();
 
@@ -81,7 +88,12 @@ class _UploadPageState extends State<UploadPage> {
     final FilePickerResult? result = await FilePicker.platform.pickFiles(
       dialogTitle: 'Pick an image to upload',
       type: FileType.custom,
-      allowedExtensions: philomenaUploadAllowedExtensions.toList(),
+      // The union of both families' accepted types; each target
+      // validates the file against its own limits before sending.
+      allowedExtensions: {
+        ...philomenaUploadAllowedExtensions,
+        ...danbooruUploadAllowedExtensions,
+      }.toList(),
     );
     final List<PlatformFile> picked = result?.files ?? <PlatformFile>[];
     if (picked.isEmpty) return;
@@ -109,21 +121,50 @@ class _UploadPageState extends State<UploadPage> {
   Future<void> _upload(List<Identity> targets) async {
     final PlatformFile? file = _file;
     final List<String> errors = [];
+    final bool hasPhilomena = targets.any(
+      (target) => isPhilomenaHost(target.host),
+    );
+    final bool hasDanbooru = targets.any(
+      (target) => isDanbooruUploadHost(target.host),
+    );
     if (file == null) {
       errors.add('Pick a file first.');
     } else {
-      final String? fileError = validatePhilomenaUploadFile(
-        fileName: file.name,
-        fileSize: file.size,
-      );
-      if (fileError != null) errors.add(fileError);
+      // The file only needs to be valid for at least one selected
+      // target; each target re-validates it before its own upload,
+      // so a file one site rejects (say, an MP4 for Derpibooru)
+      // still reaches the sites that accept it.
+      final String? philomenaFileError = hasPhilomena
+          ? validatePhilomenaUploadFile(
+              fileName: file.name,
+              fileSize: file.size,
+            )
+          : null;
+      final String? danbooruFileError = hasDanbooru
+          ? validateDanbooruUploadFile(fileName: file.name, fileSize: file.size)
+          : null;
+      if (philomenaFileError != null && danbooruFileError != null) {
+        errors.add(philomenaFileError);
+        errors.add(danbooruFileError);
+      }
     }
     if (targets.isEmpty) {
       errors.add('Choose at least one site to upload to.');
     }
+    if (hasDanbooru &&
+        targets.any((target) => isE926Host(target.host)) &&
+        _rating != 'safe') {
+      errors.add('e926 only allows safe uploads: choose Safe to upload there.');
+    }
     final List<String> tags = _tagsWithRating();
-    final String? tagsError = validatePhilomenaUploadTags(tags);
-    if (tagsError != null) errors.add(tagsError);
+    if (hasPhilomena) {
+      final String? tagsError = validatePhilomenaUploadTags(tags);
+      if (tagsError != null) errors.add(tagsError);
+    } else if (hasDanbooru) {
+      final List<String> danbooruTags = _danbooruTags();
+      final String? tagsError = validateDanbooruUploadTags(danbooruTags);
+      if (tagsError != null) errors.add(tagsError);
+    }
     if (errors.isNotEmpty) {
       setState(() => _formErrors = errors);
       return;
@@ -141,12 +182,29 @@ class _UploadPageState extends State<UploadPage> {
         _targets[target.id] = _TargetUpload(status: _TargetStatus.pending);
       }
     });
+    // Uploads run one target after another, at least 5 seconds
+    // apart: Philomena allows one upload every 5 seconds, and
+    // blep.art caps at 2 requests per second, so the same spacing
+    // keeps both happy. (e621 allows new uploaders only one post
+    // per minute until their first post is approved — that one is
+    // not waited out here; the site's 422 answer says so when it
+    // happens.)
+    DateTime? lastUploadStarted;
     for (final Identity target in targets) {
       if (_cancellingAll || !mounted) break;
       final _TargetUpload state = _targets[target.id]!;
       // A target cancelled while it was still waiting must not be
       // uploaded when its turn comes.
       if (state.status == _TargetStatus.cancelled) continue;
+      if (lastUploadStarted != null) {
+        final Duration waited = DateTime.now().difference(lastUploadStarted);
+        if (waited < const Duration(seconds: 5)) {
+          await Future.delayed(const Duration(seconds: 5) - waited);
+        }
+        if (_cancellingAll || !mounted) break;
+        if (state.status == _TargetStatus.cancelled) continue;
+      }
+      lastUploadStarted = DateTime.now();
       final CancelToken token = CancelToken();
       setState(() {
         state.status = _TargetStatus.uploading;
@@ -154,25 +212,61 @@ class _UploadPageState extends State<UploadPage> {
         state.cancelToken = token;
       });
       try {
-        final PhilomenaUploadResult result =
-            await UploadClient.forIdentity(target).uploadPhilomena(
-              file: await _multipartFile(),
-              tags: tags,
-              description: description,
-              sources: sources,
-              anonymous: _anonymous,
-              onSendProgress: (int sent, int total) {
-                if (!mounted || total <= 0) return;
-                setState(() => state.progress = sent / total);
-              },
-              cancelToken: token,
-            );
-        if (!mounted) return;
-        setState(() {
-          state.status = _TargetStatus.done;
-          state.progress = 1;
-          state.result = result;
-        });
+        if (isPhilomenaHost(target.host)) {
+          final PhilomenaUploadResult result =
+              await UploadClient.forIdentity(target).uploadPhilomena(
+                file: await _multipartFile(),
+                tags: tags,
+                description: description,
+                sources: sources,
+                anonymous: _anonymous,
+                onSendProgress: (int sent, int total) {
+                  if (!mounted || total <= 0) return;
+                  setState(() => state.progress = sent / total);
+                },
+                cancelToken: token,
+              );
+          if (!mounted) return;
+          setState(() {
+            state.status = _TargetStatus.done;
+            state.progress = 1;
+            state.resultUrl = result.url;
+          });
+        } else {
+          // Danbooru-family target: re-validate the file for this
+          // site (a file valid for another selected target may not
+          // be valid here) instead of failing the whole batch.
+          final String? fileError = validateDanbooruUploadFile(
+            fileName: file!.name,
+            fileSize: file.size,
+          );
+          if (fileError != null) {
+            setState(() {
+              state.status = _TargetStatus.failed;
+              state.error = fileError;
+            });
+            continue;
+          }
+          final DanbooruUploadResult result =
+              await UploadClient.forIdentity(target).uploadDanbooru(
+                file: await _multipartFile(),
+                tags: _danbooruTags(),
+                rating: danbooruRatingLetter(_rating),
+                description: description,
+                sources: sources,
+                onSendProgress: (int sent, int total) {
+                  if (!mounted || total <= 0) return;
+                  setState(() => state.progress = sent / total);
+                },
+                cancelToken: token,
+              );
+          if (!mounted) return;
+          setState(() {
+            state.status = _TargetStatus.done;
+            state.progress = 1;
+            state.resultUrl = result.url;
+          });
+        }
       } on DioException catch (e) {
         if (!mounted) return;
         setState(() {
@@ -187,9 +281,17 @@ class _UploadPageState extends State<UploadPage> {
           state.status = _TargetStatus.failed;
           state.error = e.message;
         });
+      } on DanbooruUploadException catch (e) {
+        if (!mounted) return;
+        setState(() {
+          state.status = _TargetStatus.failed;
+          state.error = e.message;
+          state.duplicateUrl = e.duplicateUrl;
+        });
       } on Object catch (e) {
         // Anything else (including the client's UnsupportedError for a
-        // host that stopped being Philomena) fails this target only.
+        // host that stopped being an upload target) fails this target
+        // only.
         if (!mounted) return;
         setState(() {
           state.status = _TargetStatus.failed;
@@ -199,6 +301,12 @@ class _UploadPageState extends State<UploadPage> {
     }
     if (mounted) setState(() => _uploading = false);
   }
+
+  /// The form's tags as Danbooru tags: underscores kept, Philomena
+  /// rating words stripped (the rating travels separately).
+  List<String> _danbooruTags() => danbooruUploadTagsWithoutRating(
+    parseDanbooruUploadTags(_tagsController.text),
+  );
 
   void _cancelTarget(Identity target) {
     final _TargetUpload? state = _targets[target.id];
@@ -230,7 +338,9 @@ class _UploadPageState extends State<UploadPage> {
           leading: const Icon(Icons.image_outlined),
           title: const Text('No file picked'),
           subtitle: const Text(
-            'JPG, PNG, GIF, SVG, WebP or WebM, up to 100 MB.',
+            'JPG, PNG, GIF, APNG, SVG, WebP, WebM or MP4. Size limits '
+            'depend on the site (100 MB, 20 MB for GIF/APNG on '
+            'e621/blep.art).',
           ),
           trailing: FilledButton.tonalIcon(
             onPressed: _uploading ? null : _pickFile,
@@ -340,14 +450,14 @@ class _UploadPageState extends State<UploadPage> {
               ],
             ),
           ] else if (state.status == _TargetStatus.done &&
-              state.result != null) ...[
+              state.resultUrl != null) ...[
             Row(
               children: [
                 const Icon(Icons.check_circle, color: Colors.green, size: 20),
                 const SizedBox(width: 8),
                 Expanded(child: Text('Uploaded to $host')),
                 TextButton(
-                  onPressed: () => launch(state.result!.url.toString()),
+                  onPressed: () => launch(state.resultUrl!.toString()),
                   child: const Text('View'),
                 ),
               ],
@@ -358,6 +468,11 @@ class _UploadPageState extends State<UploadPage> {
                 const Icon(Icons.error, color: Colors.red, size: 20),
                 const SizedBox(width: 8),
                 Expanded(child: Text(state.error ?? 'Upload failed.')),
+                if (state.duplicateUrl != null)
+                  TextButton(
+                    onPressed: () => launch(state.duplicateUrl!.toString()),
+                    child: const Text('View original'),
+                  ),
                 TextButton(
                   onPressed: _uploading ? null : () => _upload([identity]),
                   child: const Text('Retry'),
@@ -442,9 +557,10 @@ class _UploadPageState extends State<UploadPage> {
                 const Padding(
                   padding: EdgeInsets.only(top: 4),
                   child: Text(
-                    'At least 3 tags. Separate tags with spaces; use _ '
-                    'inside a tag name (pinkie_pie). The rating is added '
-                    'automatically when it is missing.',
+                    'At least 3 tags for Derpibooru (1 for e621 and '
+                    'blep.art). Separate tags with spaces; use _ '
+                    'inside a tag name (pinkie_pie). The rating picker '
+                    'sets the rating on each site.',
                   ),
                 ),
                 const SizedBox(height: 16),
@@ -462,20 +578,33 @@ class _UploadPageState extends State<UploadPage> {
                   controller: _sourcesController,
                   decoration: const InputDecoration(
                     labelText: 'Sources (optional)',
-                    hintText: 'One URL per line, up to 15',
+                    hintText:
+                        'One URL per line, up to 15 (10 on e621/blep.art)',
                     border: OutlineInputBorder(),
                   ),
                   maxLines: 3,
                   enabled: !_uploading,
                 ),
                 const SizedBox(height: 8),
-                SwitchListTile(
-                  title: const Text('Post anonymously'),
-                  value: _anonymous,
-                  onChanged: _uploading
-                      ? null
-                      : (bool value) => setState(() => _anonymous = value),
-                ),
+                // Anonymous posting only exists on Philomena sites;
+                // e621 and blep.art always post under the account.
+                if (_selectedTargets.isEmpty ||
+                    eligible
+                        .where(
+                          (identity) => _selectedTargets.contains(identity.id),
+                        )
+                        .any((identity) => isPhilomenaHost(identity.host)))
+                  SwitchListTile(
+                    title: const Text('Post anonymously'),
+                    subtitle: const Text(
+                      'Philomena sites only — e621 and blep.art always '
+                      'post under your account.',
+                    ),
+                    value: _anonymous,
+                    onChanged: _uploading
+                        ? null
+                        : (bool value) => setState(() => _anonymous = value),
+                  ),
                 const Divider(),
                 const Text(
                   'Upload to',
@@ -500,8 +629,8 @@ class _UploadPageState extends State<UploadPage> {
                         children: [
                           const Text(
                             'No account can upload yet. Add a Derpibooru, '
-                            'Tantabus, Furbooru or Ponybooru account with '
-                            'an API key first.',
+                            'Tantabus, Furbooru, Ponybooru, e621, e926 or '
+                            'blep.art account with an API key first.',
                           ),
                           const SizedBox(height: 12),
                           FilledButton(
@@ -562,7 +691,9 @@ class _UploadPageState extends State<UploadPage> {
                 const Text(
                   'Uploads are manual, one file at a time — review '
                   'everything before you post. Philomena asks that '
-                  'automated tools never use the upload endpoint.',
+                  'automated tools never use the upload endpoint, and '
+                  'e621/blep.art uploads go through their official API '
+                  'the same way.',
                   style: TextStyle(fontStyle: FontStyle.italic),
                 ),
               ],

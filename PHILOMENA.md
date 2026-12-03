@@ -1224,6 +1224,70 @@ increments (capturing `before`), since a static notifier
 persists across tests in the same process. One mapping check
 added; no schema change (still v11).
 
+### Round 20 — manual upload to e621/e926 and blep.art (2026-12-03)
+
+Round 2 of the publish feature: the same Upload page now posts
+to e621, e926 and blep.art, next to the Philomena sites. blep.art
+runs e621's API, so one implementation covers all three.
+
+- Endpoint: `POST {host}/uploads.json` (multipart), verified
+  against PostyBirb's e621 implementation and both sites' own
+  `/help/api` pages (read live — the two pages document the
+  identical contract): `login` + `api_key` as form fields, the
+  file as `upload[file]`, tags space-joined as
+  `upload[tag_string]`, rating as `upload[rating]` (`s`/`q`/`e`),
+  description as `upload[description]`, sources as a single
+  `upload[source]` field with URLs separated by `%0A` (max 10),
+  and `upload[parent_id]` (empty — the app has no parent picker
+  yet). Success is HTTP 200 with
+  `{"success": true, "location": "/posts/<id>", "post_id": <id>}`;
+  a post that already exists answers HTTP 412 with
+  `{"success": false, "reason": "duplicate", "location": ...}`,
+  and the page offers a "View original" link to it.
+- Auth: the username + API key the account already stores as a
+  Basic header (parsed back with `parseBasicAuth`); the shared
+  Dio instance also sends the same credentials as the
+  `Authorization` header, which the sites accept too. Only
+  accounts with a stored API key are offered as targets.
+- Form validation, before anything is sent: file type
+  (JPG/PNG/GIF/APNG/WebM/MP4/WebP) and size (100 MB, 20 MB for
+  GIF/APNG); at least 1 tag. Tags keep their underscores
+  (`pinkie_pie` stays `pinkie_pie` — unlike Philomena, which
+  reads them as spaces), and the Philomena rating words
+  (`safe`/`suggestive`/`questionable`/`explicit`) are stripped
+  from the tag list because they are not valid e621 tags — the
+  rating picker sets the rating separately
+  (`safe`→`s`, `suggestive`/`questionable`→`q`, `explicit`→`e`).
+  e926 is SFW-only: selecting it with any other rating is a
+  form error. The anonymous switch only shows when a Philomena
+  target is selected — e621 and blep.art always post under the
+  account. A file is only blocked at the form when no selected
+  target accepts it; each target re-validates the file before
+  its own upload, so an MP4 still reaches e621 while Derpibooru
+  fails it with a clear per-target error.
+- Pacing: uploads run one target after another, at least 5
+  seconds apart. That spacing was documented in round 15 but
+  never actually implemented — the loop awaited each upload
+  without waiting between them — so this round adds it: it
+  satisfies Philomena's one-upload-every-5-seconds limit and
+  blep.art's 2 requests per second. e621 allows new uploaders
+  only one post per minute until their first post is approved;
+  that one is not waited out (a 60-second stall for every
+  multi-target upload) — the site's 422 answer names the rule
+  when it happens, and the error text says so.
+- Errors: the `reason`/`message` fields are surfaced like
+  PostyBirb's `getApiError`, with friendlier text for 401 (bad
+  API key), 403, 422 (validation or the 1-per-minute throttle)
+  and 429. Unknown tags fail server-side ("Tag … does not
+  exist") — the site's message is shown; there is no pre-flight
+  tag-existence check.
+- Untested live: no real file has been uploaded from this
+  machine (no API key here, and a bogus-key POST to
+  `/uploads.json` never answers from this VM — bot wall or
+  timeout — so the mapping script proves the route through
+  each site's own `/help/api` page instead). A real upload
+  still needs a real-device check with a real account.
+
 ## Forums (2026-12-01)
 
 The drawer's Topics page on a Philomena host shows Derpibooru's
