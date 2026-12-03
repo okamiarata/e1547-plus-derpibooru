@@ -1540,6 +1540,23 @@ def main() -> int:
           "<h1>FluffyHoof</h1>" in readme_src
           and "This is a fork of [e1547]" in readme_src
           and "This fork — FluffyHoof — tracks upstream e1547" in readme_src)
+    # --- round 10: Derpibooru pool reader page ---
+    pool_widget_src = (root / "lib/pool/widget/pool.dart").read_text()
+    check("source: Philomena pools open a pool reader page with the "
+          "reader switch and a Philomena order switch",
+          "class PhilomenaPoolPage" in pool_widget_src
+          and "PostDisplayController(PostDisplayType.comic)"
+          in pool_widget_src
+          and "const PoolReaderSwitch()" in pool_widget_src
+          and "class PhilomenaPoolOrderSwitch" in pool_widget_src
+          and "next['order'] = value ? 'id' : 'id_desc'"
+          in pool_widget_src)
+    pools_widget_src = (root / "lib/pool/widget/pools.dart").read_text()
+    check("source: pool tile opens the Philomena reader page on "
+          "Philomena hosts",
+          "PhilomenaPoolPage(" in pools_widget_src
+          and "tag: item.name.replaceAll(' ', '_')" in pools_widget_src
+          and "title: item.name" in pools_widget_src)
     check("source: tag categories use Philomena's own strings",
           "philomenaCategoryIds" in shared_src
           and "'origin': 1" in shared_src

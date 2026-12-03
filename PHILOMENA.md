@@ -805,6 +805,28 @@ app name).
   blep.art are untested so far and will be checked by Okami with
   his own account after the build.
 
+### Round 10 — Derpibooru pool reader page (2026-12-03)
+
+Philomena pools are `comic:`/`series:` tags, so until now opening
+one showed a plain search page: the raw query as the title
+(`series:nnaly's daily luna, order:id`), a "Posts" drawer with
+only the blacklist and tag counter, and no way to switch to the
+large-image reader. Danbooru pools have always had a dedicated
+pool page with exactly that switch. They now match:
+`PhilomenaPoolPage` (`lib/pool/widget/pool.dart`) mirrors e621's
+`PoolPage` — the pool's display name as the title, a
+`PostDisplayController` starting in comic (reader) mode, and a
+"Pool" drawer with `PoolReaderSwitch` (reader / normal grid),
+`PhilomenaPoolOrderSwitch`, the blacklist switch and the tag
+counter. The order switch is Philomena-specific because e621's
+`order:pool` / `order:newest` tokens do not exist on Philomena:
+oldest first is `order:id`, newest first is `order:id_desc`
+(both in `philomenaSortOrders`). The pool tile opens this page
+instead of the raw `PostsPage`. Galleries still open as a plain
+search — the same treatment applies if wanted. No pool-history
+or seen-tracking connectors: those need a pool object with an id,
+which Philomena does not have.
+
 ## Forums (2026-12-01)
 
 The drawer's Topics page on a Philomena host shows Derpibooru's
@@ -1221,6 +1243,11 @@ renderer already handles.
   (Danbooru family, no adapter); `assets/icon/favicons/
   blep.art.png` + `lib/shared/data/hosts.dart`: bundled
   blep.art favicon.
+- Round 10 (2026-12-03) — `lib/pool/widget/pool.dart`:
+  `PhilomenaPoolPage` + `PhilomenaPoolOrderSwitch` (reader/grid
+  switch, `order:id` oldest first / `order:id_desc` newest
+  first, pool title, tag counter); `lib/pool/widget/pools.dart`:
+  pool tile opens the reader page on Philomena hosts.
 
 ## Verification
 
@@ -1239,7 +1266,7 @@ It checks the translation cases, a live `safe` search (5 images),
 `GET /api/v1/json/images/3939758`, the `id:a || id:b` lookup form, a
 `suggestive` search (rating `q`), the anonymous `explicit` search
 (0 results, default filter), a `webm` video (variants), and tag
-autocomplete. Result at the time of writing: **315/315 checks passed**
+autocomplete. Result at the time of writing: **317/317 checks passed**
 (includes the API-key auth and `interactions` checks added with the
 login support, the website-session helpers and source checks added
 with the web-session support — including the live proof that the
