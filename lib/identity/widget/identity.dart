@@ -9,11 +9,13 @@ class IdentityPage extends StatelessWidget {
   final Identity? identity;
 
   /// After the form is submitted, go back — except when a new
-  /// Philomena account with a username was just created: likes and
-  /// votes need a website session, and the option to connect one
-  /// otherwise only appears once the account is edited, so offer
-  /// the website sign-in right away instead. The capture page can
-  /// be closed without signing in; the account still works, and
+  /// Philomena or FurAffinity account with a username was just
+  /// created: Philomena likes and votes need a website session, and
+  /// FurAffinity needs one for everything, and the option to
+  /// connect one otherwise only appears once the account is edited,
+  /// so offer the website sign-in right away instead. The capture
+  /// page can be closed without signing in; the account still works
+  /// (Philomena) or shows the sign-in warning (FurAffinity), and
   /// the session can be connected later from Edit account. The
   /// page replaces the Add page, so closing it lands back where
   /// the Add page came from. On desktop the sign-in opens in a
@@ -22,17 +24,27 @@ class IdentityPage extends StatelessWidget {
   void _onSubmitted(BuildContext context) {
     if (identity == null) {
       final Identity active = context.read<IdentityClient>().identity;
-      if (philomenaWebViewSupported &&
-          isPhilomenaHost(active.host) &&
-          active.username != null) {
-        Navigator.of(context).pushReplacement(
-          MaterialPageRoute(
-            builder: (context) => philomenaDesktopWebView
-                ? PhilomenaDesktopSessionCapturePage(identity: active)
-                : philomenaWebSessionCapturePage(context, active),
-          ),
-        );
-        return;
+      if (philomenaWebViewSupported && active.username != null) {
+        if (isPhilomenaHost(active.host)) {
+          Navigator.of(context).pushReplacement(
+            MaterialPageRoute(
+              builder: (context) => philomenaDesktopWebView
+                  ? PhilomenaDesktopSessionCapturePage(identity: active)
+                  : philomenaWebSessionCapturePage(context, active),
+            ),
+          );
+          return;
+        }
+        if (isFurAffinityHost(active.host)) {
+          Navigator.of(context).pushReplacement(
+            MaterialPageRoute(
+              builder: (context) => philomenaDesktopWebView
+                  ? FurAffinityDesktopSessionCapturePage(identity: active)
+                  : furAffinityWebSessionCapturePage(context, active),
+            ),
+          );
+          return;
+        }
       }
     }
     Navigator.of(context).maybePop();
@@ -88,6 +100,15 @@ class IdentityPage extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 24),
                     child: PhilomenaWebSessionSection(identity: editedIdentity),
+                  ),
+                if (editedIdentity != null &&
+                    isFurAffinityHost(editedIdentity.host) &&
+                    editedIdentity.username != null)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: FurAffinityWebSessionSection(
+                      identity: editedIdentity,
+                    ),
                   ),
               ],
             ),

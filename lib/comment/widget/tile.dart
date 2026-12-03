@@ -4,6 +4,7 @@ import 'package:e1547/markup/markup.dart';
 import 'package:e1547/query/query.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/ticket/ticket.dart';
+import 'package:e1547/topic/topic.dart';
 import 'package:e1547/user/user.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -16,6 +17,8 @@ class CommentTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final bool isPhilomena = isPhilomenaHost(context.watch<Client>().host);
+    final bool isAnonymous = comment.creatorId == 0;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8),
       child: Column(
@@ -27,16 +30,37 @@ class CommentTile extends StatelessWidget {
               children: [
                 Padding(
                   padding: const EdgeInsets.only(right: 8, top: 4),
-                  child: UserSummaryAvatar(
-                    userId: comment.creatorId,
-                    radius: 12,
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (context) =>
-                            UserLoadingPage(comment.creatorId),
-                      ),
-                    ),
-                  ),
+                  // Philomena comments carry a direct avatar URL, so
+                  // the avatar renders without a user lookup (which
+                  // Philomena does not offer); e621 comments keep the
+                  // lookup. Anonymous Philomena comments (user id 0)
+                  // show the placeholder without a tap target.
+                  child: comment.avatarUrl != null
+                      ? UserAvatar(
+                          id: comment.id,
+                          userId: comment.creatorId,
+                          hasCroppedAvatar: false,
+                          avatarUrl: comment.avatarUrl,
+                          radius: 12,
+                          onTap: isAnonymous
+                              ? null
+                              : () => Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (context) =>
+                                        UserLoadingPage(comment.creatorId),
+                                  ),
+                                ),
+                        )
+                      : UserSummaryAvatar(
+                          userId: comment.creatorId,
+                          radius: 12,
+                          onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (context) =>
+                                  UserLoadingPage(comment.creatorId),
+                            ),
+                          ),
+                        ),
                 ),
                 Expanded(
                   child: Column(
@@ -45,7 +69,13 @@ class CommentTile extends StatelessWidget {
                       CommentHeader(comment: comment),
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [Expanded(child: DText(comment.body))],
+                        children: [
+                          Expanded(
+                            child: isPhilomena
+                                ? PhilomenaMarkup(body: comment.body)
+                                : DText(comment.body),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -102,11 +132,15 @@ class CommentHeader extends StatelessWidget {
         Dimmed(
           child: InkWell(
             borderRadius: BorderRadius.circular(4),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (context) => UserLoadingPage(comment.creatorId),
-              ),
-            ),
+            // Anonymous Philomena comments (creator id 0) have no
+            // user to open.
+            onTap: comment.creatorId == 0
+                ? null
+                : () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (context) => UserLoadingPage(comment.creatorId),
+                    ),
+                  ),
             child: TimedText(
               created: comment.createdAt,
               updated: comment.updatedAt,
@@ -140,7 +174,12 @@ class CommentVotes extends StatelessWidget {
     return MutationBuilder(
       mutation: client.comments.useVote(id: comment.id),
       builder: (context, state, mutate) {
-        final bool enabled = client.hasLogin && !state.isLoading;
+        // Philomena comments have no votes on any endpoint, so the
+        // buttons stay disabled on those hosts.
+        final bool enabled =
+            !isPhilomenaHost(client.host) &&
+            client.hasLogin &&
+            !state.isLoading;
         return Dimmed(
           child: VoteDisplay(
             padding: EdgeInsets.zero,
@@ -222,7 +261,11 @@ class CommentMenu extends StatelessWidget {
       icon: const Dimmed(child: Icon(Icons.more_vert)),
       onSelected: (value) => value(),
       itemBuilder: (context) => [
-        if (client.identity.username == comment.creatorName)
+        // Editing is not supported on Philomena hosts (the website's
+        // update action answers a redirect, which the website-write
+        // helper reads as an expired session).
+        if (!isPhilomenaHost(client.host) &&
+            client.identity.username == comment.creatorName)
           PopupMenuTile(
             title: 'Edit',
             icon: Icons.edit,
@@ -254,19 +297,22 @@ class CommentMenu extends StatelessWidget {
             );
           },
         ),
-        PopupMenuTile(
-          title: 'Report',
-          icon: Icons.report,
-          value: () => guardWithLogin(
-            context: context,
-            callback: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (context) => CommentReportScreen(comment: comment),
+        // Reporting uses the Danbooru tickets API, which does not
+        // exist on Philomena hosts.
+        if (!isPhilomenaHost(client.host))
+          PopupMenuTile(
+            title: 'Report',
+            icon: Icons.report,
+            value: () => guardWithLogin(
+              context: context,
+              callback: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (context) => CommentReportScreen(comment: comment),
+                ),
               ),
+              error: 'You must be logged in to report comments!',
             ),
-            error: 'You must be logged in to report comments!',
           ),
-        ),
       ],
     );
   }

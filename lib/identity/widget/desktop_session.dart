@@ -8,18 +8,28 @@ import 'package:e1547/identity/identity.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
 
-/// The desktop page that captures a Philomena website session — the
-/// desktop twin of [philomenaWebSessionCapturePage] (mobile).
+/// Saves cookies captured from a desktop browser window into an
+/// identity's headers.
+typedef DesktopSessionSaver =
+    Future<bool> Function({
+      required IdentityClient client,
+      required Identity identity,
+      required Map<String, String> cookies,
+      String? userAgent,
+    });
+
+/// The desktop page that captures a website session — the desktop
+/// twin of the mobile `CookieCapturePage` flows (see
+/// `philomenaWebSessionCapturePage` / `furAffinityWebSessionCapturePage`).
 ///
 /// `webview_flutter` has no Windows or Linux implementation, so the
 /// mobile capture page cannot exist on desktop. This page opens the
 /// sign-in form in a separate native browser window
 /// (`desktop_webview_window`: WebView2 on Windows, WebKitGTK on
 /// Linux) instead: the user signs in there for real — the only way
-/// past the site's bot checks and the hCaptcha on the login form —
+/// past the site's bot checks and the captcha on the login form —
 /// and the app reads the window's cookies and saves them into the
-/// active identity's headers, next to the API key, exactly like the
-/// mobile capture does.
+/// active identity's headers, exactly like the mobile capture does.
 ///
 /// Saving happens in two ways: tapping Save (which reads the
 /// cookies fresh first), or just closing the browser window (the
@@ -27,18 +37,87 @@ import 'package:flutter/material.dart';
 /// way, closing without signing in saves nothing and the account
 /// still works — the session can be connected later from Edit
 /// account.
-class PhilomenaDesktopSessionCapturePage extends StatefulWidget {
-  const PhilomenaDesktopSessionCapturePage({super.key, required this.identity});
+class DesktopSessionCapturePage extends StatefulWidget {
+  const DesktopSessionCapturePage({
+    super.key,
+    required this.identity,
+    required this.signInPath,
+    required this.sessionCookieNames,
+    required this.instructions,
+    required this.notSignedInMessage,
+    required this.saveSession,
+  });
 
   final Identity identity;
 
+  /// Path of the sign-in page on the site (e.g. `/sessions/new`).
+  final String signInPath;
+
+  /// Cookie names that prove a session exists (e.g. the Philomena
+  /// session cookies, or FurAffinity's `a` + `b`).
+  final Set<String> sessionCookieNames;
+
+  /// Instructions shown while the browser window is open.
+  final String instructions;
+
+  /// Message shown when Save is tapped before signing in.
+  final String notSignedInMessage;
+
+  /// Saves the captured cookies into the identity's headers.
+  final DesktopSessionSaver saveSession;
+
   @override
-  State<PhilomenaDesktopSessionCapturePage> createState() =>
-      _PhilomenaDesktopSessionCapturePageState();
+  State<DesktopSessionCapturePage> createState() =>
+      _DesktopSessionCapturePageState();
 }
 
-class _PhilomenaDesktopSessionCapturePageState
-    extends State<PhilomenaDesktopSessionCapturePage> {
+/// The desktop capture page for a Philomena host (Derpibooru,
+/// Tantabus, Furbooru, Ponybooru): sign-in at `/sessions/new` with
+/// email + password.
+class PhilomenaDesktopSessionCapturePage extends DesktopSessionCapturePage {
+  const PhilomenaDesktopSessionCapturePage({super.key, required super.identity})
+    : super(
+        signInPath: '/sessions/new',
+        sessionCookieNames: philomenaSessionCookieNames,
+        instructions:
+            'Sign in with your email and password in the '
+            'browser window that just opened (solve the bot '
+            'check if it appears) and tick "Remember me" so '
+            'the session lasts. Then tap Save below — or just '
+            'close the browser window, and the app saves the '
+            'session.',
+        notSignedInMessage:
+            'No website session found yet — sign in on the website '
+            'first (tick "Remember me"), then tap Save.',
+        saveSession: savePhilomenaDesktopWebSession,
+      );
+}
+
+/// The desktop capture page for FurAffinity: sign-in at `/login/`
+/// with username + password. FurAffinity is login-only, so the
+/// session (`a` + `b` cookies) is the whole login.
+class FurAffinityDesktopSessionCapturePage extends DesktopSessionCapturePage {
+  const FurAffinityDesktopSessionCapturePage({
+    super.key,
+    required super.identity,
+  }) : super(
+         signInPath: '/login/',
+         sessionCookieNames: furAffinitySessionCookieNames,
+         instructions:
+             'Sign in with your username and password in the '
+             'browser window that just opened (solve the bot '
+             'check if it appears) and tick "Remember me" so '
+             'the session lasts. Then tap Save below — or just '
+             'close the browser window, and the app saves the '
+             'session.',
+         notSignedInMessage:
+             'No website session found yet — sign in on the website '
+             'first (tick "Remember me"), then tap Save.',
+         saveSession: saveFurAffinityDesktopWebSession,
+       );
+}
+
+class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
   Webview? _webview;
   Timer? _poll;
   bool _creating = true;
@@ -51,9 +130,9 @@ class _PhilomenaDesktopSessionCapturePageState
   String get _host => linkToDisplay(widget.identity.host);
 
   String get _signInUrl =>
-      '${normalizeHostUrl(widget.identity.host)}/sessions/new';
+      '${normalizeHostUrl(widget.identity.host)}${widget.signInPath}';
 
-  bool get _signedIn => philomenaSessionCookieNames.any(_cookies.containsKey);
+  bool get _signedIn => widget.sessionCookieNames.any(_cookies.containsKey);
 
   @override
   void initState() {
@@ -159,18 +238,13 @@ class _PhilomenaDesktopSessionCapturePageState
     if (!mounted) return;
     if (!_signedIn) {
       setState(() => _saving = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'No website session found yet — sign in on the website '
-            'first (tick "Remember me"), then tap Save.',
-          ),
-        ),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(widget.notSignedInMessage)));
       return;
     }
     final IdentityClient client = context.read<IdentityClient>();
-    await savePhilomenaDesktopWebSession(
+    await widget.saveSession(
       client: client,
       identity: widget.identity,
       cookies: _cookies,
@@ -206,7 +280,7 @@ class _PhilomenaDesktopSessionCapturePageState
       return;
     }
     final IdentityClient client = context.read<IdentityClient>();
-    await savePhilomenaDesktopWebSession(
+    await widget.saveSession(
       client: client,
       identity: widget.identity,
       cookies: _cookies,
@@ -263,12 +337,7 @@ class _PhilomenaDesktopSessionCapturePageState
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    'Sign in with your email and password in the '
-                    'browser window that just opened (solve the bot '
-                    'check if it appears) and tick "Remember me" so '
-                    'the session lasts. Then tap Save below — or just '
-                    'close the browser window, and the app saves the '
-                    'session.',
+                    widget.instructions,
                     style: Theme.of(context).textTheme.bodyMedium,
                   ),
                   const SizedBox(height: 16),
@@ -318,10 +387,11 @@ class _PhilomenaDesktopSessionCapturePageState
 /// one was read (Dio must present the same agent the bot check was
 /// solved under). Returns whether a website session cookie was
 /// saved.
-Future<bool> savePhilomenaDesktopWebSession({
+Future<bool> saveDesktopWebSession({
   required IdentityClient client,
   required Identity identity,
   required Map<String, String> cookies,
+  required Set<String> sessionCookieNames,
   String? userAgent,
 }) async {
   final Map<String, String> headers = Map.of(identity.headers ?? {});
@@ -341,8 +411,39 @@ Future<bool> savePhilomenaDesktopWebSession({
       .map((entry) => '${entry.key}=${entry.value}')
       .join('; ');
   await client.replace(identity.copyWith(headers: headers));
-  return philomenaSessionCookieNames.any(cookies.containsKey);
+  return sessionCookieNames.any(cookies.containsKey);
 }
+
+/// Saves a Philomena website session captured from a desktop
+/// browser window (see [saveDesktopWebSession]).
+Future<bool> savePhilomenaDesktopWebSession({
+  required IdentityClient client,
+  required Identity identity,
+  required Map<String, String> cookies,
+  String? userAgent,
+}) => saveDesktopWebSession(
+  client: client,
+  identity: identity,
+  cookies: cookies,
+  sessionCookieNames: philomenaSessionCookieNames,
+  userAgent: userAgent,
+);
+
+/// Saves a FurAffinity website session captured from a desktop
+/// browser window (see [saveDesktopWebSession]): the `a` + `b`
+/// cookies are the whole login.
+Future<bool> saveFurAffinityDesktopWebSession({
+  required IdentityClient client,
+  required Identity identity,
+  required Map<String, String> cookies,
+  String? userAgent,
+}) => saveDesktopWebSession(
+  client: client,
+  identity: identity,
+  cookies: cookies,
+  sessionCookieNames: furAffinitySessionCookieNames,
+  userAgent: userAgent,
+);
 
 String _normalizedHost(String host) {
   String name = host.trim().toLowerCase();

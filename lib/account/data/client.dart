@@ -5,6 +5,7 @@ import 'package:e1547/identity/identity.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/traits/traits.dart';
+import 'package:e1547/user/user.dart';
 import 'package:flutter/foundation.dart';
 
 class AccountClient {
@@ -47,6 +48,24 @@ class AccountClient {
       );
       return;
     }
+    if (isFurAffinityHost(identity.host)) {
+      // The home page is the login form without a session, so a 200
+      // says nothing about the account; the read layer itself
+      // refuses unsigned requests with a plain message (see
+      // PostClient._faGetDocument). A challenge response is not
+      // "available" and is thrown so the resolver is offered.
+      final Response response = await dio.get(
+        '/',
+        options: Options(responseType: ResponseType.plain),
+      );
+      if (isCloudflareChallenge(response)) {
+        throw DioException(
+          requestOptions: response.requestOptions,
+          response: response,
+        );
+      }
+      return;
+    }
     await dio.head('/posts.json', queryParameters: {'limit': 1});
   }
 
@@ -57,6 +76,8 @@ class AccountClient {
     // Philomena has no `/users/:name.json` denylist endpoint; the
     // denylist stays local for Philomena identities.
     if (isPhilomenaHost(identity.host)) return;
+    // FurAffinity has no per-account settings the app manages.
+    if (isFurAffinityHost(identity.host)) return;
     try {
       if (!listEquals(previous.denylist, traits.denylist)) {
         Map<String, dynamic> body = {
@@ -110,6 +131,37 @@ class AccountClient {
       return Account(
         id: id,
         name: identity.username!,
+        avatarId: null,
+        blacklistedTags: null,
+        perPage: null,
+      );
+    }
+    if (isFurAffinityHost(identity.host)) {
+      // FurAffinity user ids are UUIDs, not integers, so the
+      // account id is 0 and the username is the identity. The
+      // avatar comes from the user's own page.
+      final Response response = await dio.get(
+        '/user/${identity.username}/',
+        options: Options(responseType: ResponseType.plain),
+        cancelToken: cancelToken,
+      );
+      final String html = response.data as String? ?? '';
+      if (isCloudflareChallenge(response) || isFurAffinityChallengeHtml(html)) {
+        throw DioException(
+          requestOptions: response.requestOptions,
+          response: response,
+        );
+      }
+      final User user = furAffinityUserPage(
+        furAffinityParseHtml(html),
+        name: identity.username!,
+      );
+      if (user.avatarUrl != null) {
+        traits.value = traits.value.copyWith(avatar: user.avatarUrl);
+      }
+      return Account(
+        id: 0,
+        name: user.name,
         avatarId: null,
         blacklistedTags: null,
         perPage: null,

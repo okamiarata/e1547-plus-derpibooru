@@ -8,6 +8,7 @@ import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/traits/traits.dart';
 import 'package:flutter/foundation.dart';
+import 'package:html/dom.dart';
 
 class PostClient {
   PostClient({
@@ -25,6 +26,29 @@ class PostClient {
   /// Whether this client talks to a Philomena host (Derpibooru, Furbooru,
   /// Ponybooru, Tantabus) instead of an e621/Danbooru host.
   bool get _isPhilomena => isPhilomenaHost(identity.host);
+
+  /// Whether this client talks to FurAffinity instead of an
+  /// e621/Danbooru host. FurAffinity has no API: reads are HTML
+  /// pages parsed back into posts (see `furaffinity.dart`).
+  bool get _isFurAffinity => isFurAffinityHost(identity.host);
+
+  /// The site's base URL, used to absolutize relative links scraped
+  /// from its pages (fav links, next-page forms).
+  String get _faBaseUrl => normalizeHostUrl(identity.host);
+
+  /// Scraped fav-toggle links by post id, and the last known fav
+  /// state: the toggle link (`/fav/:id/?key=...`) only exists on
+  /// the submission page, so it is cached when a submission is
+  /// fetched and reused by the heart button.
+  final Map<int, String> _faFavUrls = {};
+  final Map<int, bool> _faFavStates = {};
+
+  /// Next-page URLs for FurAffinity list endpoints that paginate by
+  /// URL rather than by page number (favorites, gallery, scraps,
+  /// the watched feed): key -> page number -> URL that fetches that
+  /// page. Filled as pages are fetched; the infinite scroll fetches
+  /// pages in order, so a walk is normally a single hop.
+  final Map<String, Map<int, String>> _faNextPages = {};
 
   /// The stored Philomena API key for this identity, or `null` when
   /// browsing anonymously. Sent as the `key` query parameter Philomena
@@ -46,6 +70,239 @@ class PostClient {
         '$action is not supported on Philomena hosts '
         '(Derpibooru, Furbooru, Ponybooru, Tantabus).',
       );
+    }
+  }
+
+  void _throwIfFurAffinity(String action) {
+    if (_isFurAffinity) {
+      throw UnsupportedError('$action is not supported on FurAffinity.');
+    }
+  }
+
+  /// Throws when a FurAffinity action needs a signed-in identity.
+  /// FurAffinity has no guest browsing at all: without a session
+  /// every page is the login form.
+  void _throwIfFurAffinityGuest(String action) {
+    if (_isFurAffinity && identity.username == null) {
+      throw UnsupportedError(
+        '$action requires signing in. FurAffinity has no guest '
+        'browsing: add the account and sign in on the website.',
+      );
+    }
+  }
+
+  static const String _furAffinityWebSessionHelp =
+      'Connect the website session: open this account, tap Edit, then '
+      '"Website session", and sign in on the website (tick "Remember me").';
+
+  /// Throws when a FurAffinity action needs a website session (the
+  /// `a` + `b` cookies from the website sign-in).
+  void _throwIfFurAffinityNoSession(String action) {
+    if (_isFurAffinity && !hasFurAffinitySession(identity.headers)) {
+      throw UnsupportedError(
+        '$action needs a website session. $_furAffinityWebSessionHelp',
+      );
+    }
+  }
+
+  /// Fetches a FurAffinity HTML page and parses it, throwing a
+  /// readable error when the site answers with a Cloudflare
+  /// challenge or a system error page instead of content.
+  Future<Document> _faGetDocument(
+    String path, {
+    Map<String, dynamic>? queryParameters,
+    CancelToken? cancelToken,
+  }) async {
+    try {
+      final Response response = await dio.get(
+        path,
+        queryParameters: queryParameters?.toQuery(),
+        options: Options(responseType: ResponseType.plain),
+        cancelToken: cancelToken,
+      );
+      final String html = response.data as String? ?? '';
+      if (isCloudflareChallenge(response) || isFurAffinityChallengeHtml(html)) {
+        throw UnsupportedError(furAffinityChallengeHelp);
+      }
+      final Document doc = furAffinityParseHtml(html);
+      final String? systemMessage = furAffinitySystemMessage(doc);
+      if (systemMessage != null) {
+        throw UnsupportedError('FurAffinity: $systemMessage');
+      }
+      // FurAffinity has no guest browsing: without a session every
+      // page is the login form. Say so plainly instead of returning
+      // an empty feed that looks like "no results".
+      if (furAffinityLoggedInUser(doc) == null) {
+        throw UnsupportedError(
+          'FurAffinity: you are not signed in. '
+          '$_furAffinityWebSessionHelp',
+        );
+      }
+      return doc;
+    } on DioException catch (e) {
+      if (isCloudflareChallenge(e.response)) {
+        throw UnsupportedError(furAffinityChallengeHelp);
+      }
+      rethrow;
+    }
+  }
+
+  /// Fetches one page of a FurAffinity list that paginates by URL
+  /// (favorites, gallery, scraps, watched feed), walking forward
+  /// from the highest cached page when the requested page has no
+  /// cached URL yet.
+  Future<List<Post>> _faPagedList({
+    required String key,
+    required String firstUrl,
+    required int page,
+    CancelToken? cancelToken,
+  }) async {
+    final Map<int, String> pages = _faNextPages.putIfAbsent(
+      key,
+      () => {1: firstUrl},
+    );
+    int start = 1;
+    for (final int p in pages.keys) {
+      if (p <= page && p > start) start = p;
+    }
+    List<Post> result = const [];
+    for (int p = start; p <= page; p++) {
+      final String? url = pages[p];
+      // Past the end of the list: a previous page had no next URL.
+      if (url == null) return [];
+      final Document doc = await _faGetDocument(url, cancelToken: cancelToken);
+      final ({List<Post> posts, String? nextUrl}) parsed = furAffinityListPage(
+        doc,
+        baseUrl: _faBaseUrl,
+      );
+      final String? nextUrl = parsed.nextUrl;
+      if (nextUrl != null) pages[p + 1] = nextUrl;
+      if (p == page) result = parsed.posts;
+    }
+    return result;
+  }
+
+  /// FurAffinity search: `GET /search/` with the translated query.
+  ///
+  /// An empty query is the home feed instead: the watched-users
+  /// submissions feed (`/msg/submissions/new@72`), which paginates
+  /// by sid window rather than by page number.
+  Future<List<Post>> _searchFurAffinity({
+    int? page,
+    int? limit,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final String tags = query?['tags'] ?? '';
+    if (tags.trim().isEmpty) {
+      return _faPagedList(
+        key: 'feed',
+        firstUrl: '/msg/submissions/new@72',
+        page: page ?? 1,
+        cancelToken: cancelToken,
+      );
+    }
+    final Document doc = await _faGetDocument(
+      '/search/',
+      queryParameters: {
+        ...furAffinitySearchParams(tags),
+        'page': page ?? 1,
+        // The search form's page size is 72.
+        'perpage': min(limit ?? 72, 72),
+      },
+      cancelToken: cancelToken,
+    );
+    return furAffinityListPage(doc, baseUrl: _faBaseUrl).posts;
+  }
+
+  /// Toggles the favorite state of a FurAffinity submission.
+  ///
+  /// The toggle is a plain `GET` to the `/fav/:id/?key=...` (or
+  /// `/unfav/:id/?key=...`) link scraped from the submission page —
+  /// that is what the site's own button does, and what the
+  /// community clients do — followed by re-parsing the returned
+  /// page for the new state. When Dio is challenged, the same GET
+  /// runs inside the hidden WebView instead (whose cookies and
+  /// clearance are live), and the state is confirmed with a fresh
+  /// submission fetch.
+  Future<void> _faToggleFavorite({
+    required int id,
+    required bool favorite,
+    CancelToken? cancelToken,
+  }) async {
+    _throwIfFurAffinityGuest('Favorites');
+    _throwIfFurAffinityNoSession('Favorites');
+    String? favUrl = _faFavUrls[id];
+    bool? current = _faFavStates[id];
+    if (favUrl == null || current == null) {
+      await get(id: id, cancelToken: cancelToken);
+      favUrl = _faFavUrls[id];
+      current = _faFavStates[id];
+      if (favUrl == null || current == null) {
+        throw UnsupportedError(
+          'Could not load the fav button for this submission.',
+        );
+      }
+    }
+    if (current == favorite) return;
+    // The scraped link is the action for the current state: `/fav/`
+    // adds, `/unfav/` removes. If it disagrees with the cached
+    // state, the page changed under us — re-read it once.
+    if (favUrl.contains('/fav/') != favorite) {
+      await get(id: id, cancelToken: cancelToken);
+      favUrl = _faFavUrls[id];
+      current = _faFavStates[id];
+      if (favUrl == null || current == null || current == favorite) return;
+    }
+    bool challenged = false;
+    try {
+      final Response response = await dio.get(
+        favUrl,
+        options: Options(responseType: ResponseType.plain),
+        cancelToken: cancelToken,
+      );
+      if (response.realUri.path.startsWith('/login')) {
+        throw UnsupportedError(
+          'Your FurAffinity session has expired. '
+          '$_furAffinityWebSessionHelp',
+        );
+      }
+      final String html = response.data as String? ?? '';
+      if (isCloudflareChallenge(response) || isFurAffinityChallengeHtml(html)) {
+        challenged = true;
+      } else {
+        final parsed = furAffinitySubmissionPage(
+          furAffinityParseHtml(html),
+          id: id,
+          baseUrl: _faBaseUrl,
+        );
+        _faFavUrls[id] = parsed.favUrl;
+        _faFavStates[id] = parsed.isFavorited;
+        if (parsed.isFavorited != favorite) {
+          throw UnsupportedError(
+            'The favorite did not change on FurAffinity. Try again.',
+          );
+        }
+        return;
+      }
+    } on DioException catch (e) {
+      if (isCloudflareChallenge(e.response)) {
+        challenged = true;
+      } else {
+        rethrow;
+      }
+    }
+    if (challenged) {
+      await FurAffinityWebExecutor.toggleFavorite(
+        host: identity.host,
+        favUrl: favUrl,
+      );
+      final Post post = await get(id: id, cancelToken: cancelToken);
+      if (post.isFavorited != favorite) {
+        throw UnsupportedError(
+          'The favorite did not change on FurAffinity. Try again.',
+        );
+      }
     }
   }
 
@@ -108,33 +365,42 @@ class PostClient {
     );
   }
 
-  Future<Post> get({required int id, CancelToken? cancelToken}) {
-    if (_isPhilomena) {
-      return dio
-          .get(
-            '/api/v1/json/images/$id',
-            queryParameters: {
-              ..._philomenaAuth,
-              if (_philomenaFilterId != null) 'filter_id': _philomenaFilterId,
-            }.toQuery(),
-            cancelToken: cancelToken,
-          )
-          .then((response) {
-            final Map<String, dynamic> data =
-                response.data as Map<String, dynamic>;
-            final Post post = PhilomenaPost.fromJson(data['image']);
-            return PhilomenaPost.applyInteractions([
-              post,
-            ], parsePhilomenaInteractions(data['interactions'])).first;
-          });
+  Future<Post> get({required int id, CancelToken? cancelToken}) async {
+    if (_isFurAffinity) {
+      final Document doc = await _faGetDocument(
+        '/view/$id',
+        cancelToken: cancelToken,
+      );
+      final (:post, :favUrl, :isFavorited) = furAffinitySubmissionPage(
+        doc,
+        id: id,
+        baseUrl: _faBaseUrl,
+      );
+      _faFavUrls[id] = favUrl;
+      _faFavStates[id] = isFavorited;
+      return post;
     }
-    return dio
-        .get(
-          '/posts/$id.json',
-          queryParameters: {'v2': true, 'mode': 'extended'},
-          cancelToken: cancelToken,
-        )
-        .then((response) => E621Post.fromJson(response.data));
+    if (_isPhilomena) {
+      final Response response = await dio.get(
+        '/api/v1/json/images/$id',
+        queryParameters: {
+          ..._philomenaAuth,
+          if (_philomenaFilterId != null) 'filter_id': _philomenaFilterId,
+        }.toQuery(),
+        cancelToken: cancelToken,
+      );
+      final Map<String, dynamic> data = response.data as Map<String, dynamic>;
+      final Post post = PhilomenaPost.fromJson(data['image']);
+      return PhilomenaPost.applyInteractions([
+        post,
+      ], parsePhilomenaInteractions(data['interactions'])).first;
+    }
+    final Response response = await dio.get(
+      '/posts/$id.json',
+      queryParameters: {'v2': true, 'mode': 'extended'},
+      cancelToken: cancelToken,
+    );
+    return E621Post.fromJson(response.data);
   }
 
   Future<List<Post>> page({
@@ -142,12 +408,25 @@ class PostClient {
     int? limit,
     QueryMap? query,
     CancelToken? cancelToken,
-  }) => _search(
-    page: page,
-    limit: limit,
-    query: query,
-    cancelToken: cancelToken,
-  ).then(_filter);
+  }) {
+    if (_isFurAffinity) {
+      // FurAffinity list items have no file URL (the thumb stands
+      // in for it), so the file-null filter would drop the whole
+      // page: only Flash posts are filtered out here.
+      return _search(
+        page: page,
+        limit: limit,
+        query: query,
+        cancelToken: cancelToken,
+      ).then(_filterFurAffinity);
+    }
+    return _search(
+      page: page,
+      limit: limit,
+      query: query,
+      cancelToken: cancelToken,
+    ).then(_filter);
+  }
 
   Future<List<Post>> _search({
     int? page,
@@ -157,6 +436,14 @@ class PostClient {
   }) {
     if (_isPhilomena) {
       return _searchPhilomena(
+        page: page,
+        limit: limit,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isFurAffinity) {
+      return _searchFurAffinity(
         page: page,
         limit: limit,
         query: query,
@@ -318,12 +605,33 @@ class PostClient {
       .whereNot((post) => post.ext == 'swf')
       .toList();
 
+  /// FurAffinity list filter: list items have no file URL by design
+  /// (the thumb stands in for it), so only Flash posts are dropped.
+  List<Post> _filterFurAffinity(List<Post> posts) =>
+      posts.whereNot((post) => post.ext == 'swf').toList();
+
   Future<List<Post>> byIds({
     required List<int> ids,
     bool hidden = false,
     CancelToken? cancelToken,
   }) async {
     if (ids.isEmpty) return [];
+    if (_isFurAffinity) {
+      // FurAffinity has no bulk lookup: one submission fetch per
+      // id, skipping deleted ones instead of failing the whole
+      // batch. `hidden` has no FurAffinity equivalent and is
+      // ignored. (Slow by design — one request per second — but the
+      // usual caller fetches a single id for the detail page.)
+      final List<Post> found = [];
+      for (final int id in ids) {
+        try {
+          found.add(await get(id: id, cancelToken: cancelToken));
+        } on Object catch (_) {
+          continue;
+        }
+      }
+      return found;
+    }
     if (_isPhilomena) {
       // Philomena has no `id:a,b` list syntax (it matches nothing); ids
       // are combined with `||` instead. Verified against the live API.
@@ -355,6 +663,7 @@ class PostClient {
     CancelToken? cancelToken,
   }) {
     _throwIfPhilomena('Artist recommendations');
+    _throwIfFurAffinity('Artist recommendations');
     return dio
         .get(
           '/posts/$id/similar/artist.json',
@@ -409,6 +718,7 @@ class PostClient {
 
   Future<void> update({required int id, required Map<String, String?> data}) {
     _throwIfPhilomena('Editing posts');
+    _throwIfFurAffinity('Editing posts');
     return dio.put('/posts/$id.json', data: FormData.fromMap(data));
   }
 
@@ -417,6 +727,8 @@ class PostClient {
     required bool upvote,
     required bool replace,
   }) {
+    // FurAffinity has no votes at all (no up/down on submissions).
+    _throwIfFurAffinity('Voting');
     if (_isPhilomena) {
       // Philomena votes live on the website, not in the JSON API
       // (there is no vote route under /api/v1/json — verified live:
@@ -450,7 +762,7 @@ class PostClient {
     int? limit,
     QueryMap? query,
     CancelToken? cancelToken,
-  }) {
+  }) async {
     if (_isPhilomena) {
       // Philomena's server-side favorites are the `my:faves` search,
       // which only works with an API key (anonymous it is a 400).
@@ -462,25 +774,37 @@ class PostClient {
         cancelToken: cancelToken,
       ).then(_filter);
     }
-    return dio
-        .get(
-          '/favorites.json',
-          queryParameters: {
-            'page': page,
-            'limit': limit,
-            'v2': true,
-            'mode': 'extended',
-            // may not contain tags, or we get redirected to a html page
-            ...?(query?..remove('tags')),
-          },
-          cancelToken: cancelToken,
-        )
-        .then(
-          (response) => (response.data as List<dynamic>)
-              .map<Post>(E621Post.fromJson)
-              .where((post) => !post.isDeleted && post.file != null)
-              .toList(),
-        );
+    if (_isFurAffinity) {
+      // The user's favorites page (`/favorites/:user/`), paged by
+      // the server-side fav-id token in the "Next" form's action —
+      // not by page number (see [_faPagedList]). Guest identities
+      // have no favorites page at all.
+      _throwIfFurAffinityGuest('Server-side favorites');
+      _throwIfFurAffinityNoSession('Server-side favorites');
+      final List<Post> posts = await _faPagedList(
+        key: 'favorites:${identity.username}',
+        firstUrl: '/favorites/${identity.username}/',
+        page: page ?? 1,
+        cancelToken: cancelToken,
+      );
+      return _filterFurAffinity(posts);
+    }
+    final Response response = await dio.get(
+      '/favorites.json',
+      queryParameters: {
+        'page': page,
+        'limit': limit,
+        'v2': true,
+        'mode': 'extended',
+        // may not contain tags, or we get redirected to a html page
+        ...?(query?..remove('tags')),
+      },
+      cancelToken: cancelToken,
+    );
+    return (response.data as List<dynamic>)
+        .map<Post>(E621Post.fromJson)
+        .where((post) => !post.isDeleted && post.file != null)
+        .toList();
   }
 
   Future<void> addFavorite(int postId) {
@@ -493,6 +817,11 @@ class PostClient {
       _throwIfPhilomenaNoWebSession('Adding server-side favorites');
       return _philomenaWrite(id: postId, action: 'fave', method: 'POST');
     }
+    if (_isFurAffinity) {
+      // `GET /fav/:id/?key=...`, the site's own button — see
+      // [_faToggleFavorite].
+      return _faToggleFavorite(id: postId, favorite: true);
+    }
     return dio.post('/favorites.json', queryParameters: {'post_id': postId});
   }
 
@@ -501,6 +830,9 @@ class PostClient {
       _throwIfPhilomenaAnonymous('Removing server-side favorites');
       _throwIfPhilomenaNoWebSession('Removing server-side favorites');
       return _philomenaWrite(id: postId, action: 'fave', method: 'DELETE');
+    }
+    if (_isFurAffinity) {
+      return _faToggleFavorite(id: postId, favorite: false);
     }
     return dio.delete('/favorites/$postId.json');
   }

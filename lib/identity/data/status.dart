@@ -16,7 +16,9 @@ enum IdentityStatus {
 
   /// Works, but a step is missing: a guest identity (no sign-in), or
   /// a Philomena account with an API key but no website session, so
-  /// likes and votes will not sync.
+  /// likes and votes will not sync. FurAffinity is login-only, so a
+  /// FurAffinity account without a website session is always a
+  /// warning, never green.
   warning,
 
   /// Broken: the account claims a username but has no API key stored.
@@ -31,6 +33,15 @@ IdentityStatus identityStatus(Identity identity) {
       return IdentityStatus.error;
     }
     if (!hasPhilomenaWebSession(identity.headers)) {
+      return IdentityStatus.warning;
+    }
+    return IdentityStatus.ok;
+  }
+  if (isFurAffinityHost(identity.host)) {
+    // FurAffinity has no API key and no guest browsing: the `a` +
+    // `b` website session cookies are the whole login, so a missing
+    // session is a warning (sign-in required), never an error.
+    if (!hasFurAffinitySession(identity.headers)) {
       return IdentityStatus.warning;
     }
     return IdentityStatus.ok;

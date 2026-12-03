@@ -19,6 +19,11 @@ abstract class Comment with _$Comment {
     required int? vote,
     required WarningType? warning,
     required bool hidden,
+
+    /// Direct avatar image URL, when the host serves one (Philomena
+    /// comments have `avatar`). Null on hosts whose avatars are
+    /// posts (e621), where the avatar is looked up from [creatorId].
+    String? avatarUrl,
   }) = _Comment;
 
   const Comment._();

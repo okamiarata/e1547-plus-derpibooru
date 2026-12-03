@@ -56,7 +56,15 @@ class PhilomenaDesktopWebExecutor {
 
   /// The hidden window for [host], creating it (and waiting for its
   /// page to load and its bot challenge to clear) on first use.
-  static Future<_DesktopWebview> _ensureWebview(String host) async {
+  ///
+  /// [readyScript] replaces the default readiness probe (the CSRF
+  /// meta tag) for sites without one — FurAffinity pages have no
+  /// csrf-token meta, so its probe answers 'YES' when the page
+  /// loaded and has no challenge marker.
+  static Future<_DesktopWebview> _ensureWebview(
+    String host, {
+    String? readyScript,
+  }) async {
     final _DesktopWebview? existing = _webviews[host];
     if (existing != null) return existing;
     // On Windows this checks the WebView2 runtime is installed at
@@ -100,16 +108,23 @@ class PhilomenaDesktopWebExecutor {
       entry.failPending(StateError('Hidden Philomena browser window closed.'));
     });
     await webview.launch(normalizeHostUrl(host));
-    entry.ready = await _waitForCsrf(webview);
+    entry.ready = await _waitForCsrf(webview, readyScript: readyScript);
     return entry;
   }
 
-  /// Waits for the page to finish loading, then for the CSRF meta
-  /// tag to appear (a bot-challenge page has none). The challenge
-  /// takes a few seconds on a real machine; waits up to 30 s, then
-  /// gives up — the write then fails fast with the session message
-  /// instead of hanging on a helper that can never become ready.
-  static Future<bool> _waitForCsrf(Webview webview) async {
+  /// Waits for the page to finish loading, then for the readiness
+  /// probe to answer 'YES'. By default the probe is the CSRF meta
+  /// tag (a bot-challenge page has none); [readyScript] replaces it
+  /// for sites without one — FurAffinity pages have no csrf-token
+  /// meta, so its probe answers 'YES' when the page loaded and has
+  /// no challenge marker. The challenge takes a few seconds on a
+  /// real machine; waits up to 30 s, then gives up — the write then
+  /// fails fast with the session message instead of hanging on a
+  /// helper that can never become ready.
+  static Future<bool> _waitForCsrf(
+    Webview webview, {
+    String? readyScript,
+  }) async {
     for (var i = 0; i < 60; i++) {
       try {
         if (!webview.navigationState.value.isLoading) break;
@@ -118,12 +133,13 @@ class PhilomenaDesktopWebExecutor {
       }
       await Future<void>.delayed(const Duration(milliseconds: 500));
     }
+    final String probe =
+        readyScript ??
+        "document.querySelector('meta[name=\"csrf-token\"]') "
+            "? 'YES' : 'NO'";
     for (var i = 0; i < 15; i++) {
       try {
-        final Object? result = await webview.evaluateJavaScript(
-          "document.querySelector('meta[name=\"csrf-token\"]') "
-          "? 'YES' : 'NO'",
-        );
+        final Object? result = await webview.evaluateJavaScript(probe);
         if (result == 'YES') return true;
       } on Object catch (_) {
         // The page is still loading (or the window closed): keep
@@ -134,14 +150,15 @@ class PhilomenaDesktopWebExecutor {
     return false;
   }
 
-  /// One quick check for the CSRF token, for a window that already
-  /// exists but was not ready yet (its challenge may have completed
-  /// since the last attempt).
-  static Future<bool> _hasCsrf(Webview webview) async {
+  /// One quick check for the readiness probe, for a window that
+  /// already exists but was not ready yet (its challenge may have
+  /// completed since the last attempt).
+  static Future<bool> _hasCsrf(Webview webview, {String? readyScript}) async {
     try {
       final Object? result = await webview.evaluateJavaScript(
-        "document.querySelector('meta[name=\"csrf-token\"]') "
-        "? 'YES' : 'NO'",
+        readyScript ??
+            "document.querySelector('meta[name=\"csrf-token\"]') "
+                "? 'YES' : 'NO'",
       );
       return result == 'YES';
     } on Object catch (_) {
@@ -151,6 +168,9 @@ class PhilomenaDesktopWebExecutor {
 
   /// Runs [script] in the hidden window for [host] and returns the
   /// string the script posts back through the [channelName] bridge.
+  ///
+  /// [readyScript] replaces the default readiness probe (see
+  /// [_ensureWebview]) for sites without a CSRF meta tag.
   ///
   /// `evaluateJavaScript` throws for async scripts: the script
   /// returns a Promise, and the plugin cannot serialize that result
@@ -163,6 +183,7 @@ class PhilomenaDesktopWebExecutor {
   static Future<String> run({
     required String host,
     required String script,
+    String? readyScript,
     Duration timeout = const Duration(seconds: 30),
   }) async {
     if (!philomenaDesktopWebView) {
@@ -170,20 +191,23 @@ class PhilomenaDesktopWebExecutor {
         'The desktop website helper only runs on Windows and Linux.',
       );
     }
-    final _DesktopWebview entry = await _ensureWebview(host);
+    final _DesktopWebview entry = await _ensureWebview(
+      host,
+      readyScript: readyScript,
+    );
     if (entry.pending != null) {
       throw StateError('A website write is already running.');
     }
     if (!entry.ready) {
-      entry.ready = await _hasCsrf(entry.webview);
+      entry.ready = await _hasCsrf(entry.webview, readyScript: readyScript);
     }
     if (!entry.ready) {
       throw UnsupportedError(
         'The website helper could not load the site — the bot check '
-        'did not complete, so there is no page to run the like in. '
+        'did not complete, so there is no page to run the action in. '
         'Connect the website session: open this account, tap Edit, '
         'then "Website session", and sign in on the website (tick '
-        '"Remember me"). If the check keeps failing, the like needs '
+        '"Remember me"). If the check keeps failing, the action needs '
         'the mobile app for now.',
       );
     }

@@ -38,12 +38,14 @@ Dio createDefaultDio(
     BaseOptions(
       baseUrl: normalizeHostUrl(identity.host),
       headers: {
-        // Philomena hosts use the browser user agent captured from
-        // the WebView when a website session exists: Anubis denies
-        // the app's agent on HTML pages outright, and the challenge
-        // is bound to the agent it was solved under. Other hosts
-        // keep the app's agent, which identifies the app.
-        HttpHeaders.userAgentHeader: isPhilomenaHost(identity.host)
+        // Philomena and FurAffinity hosts use the browser user agent
+        // captured from the WebView when a website session exists:
+        // Anubis denies the app's agent on Derpibooru's HTML pages
+        // outright, and Cloudflare binds its clearance to the agent
+        // it was solved under on FurAffinity. Other hosts keep the
+        // app's agent, which identifies the app.
+        HttpHeaders.userAgentHeader:
+            isPhilomenaHost(identity.host) || isFurAffinityHost(identity.host)
             ? philomenaBrowserUserAgent(identity.headers) ??
                   AppInfo.instance.userAgent
             : AppInfo.instance.userAgent,
@@ -60,16 +62,16 @@ Dio createDefaultDio(
       receiveTimeout: const Duration(seconds: 30),
     ),
   );
-  // Philomena hosts use dart:io's adapter instead of Cronet
-  // (NativeAdapter): Cronet regenerates the Cookie header from its
-  // own cookie store, which for Derpibooru only ever learned the
-  // anonymous `_philomena_key` mints the JSON API hands out on every
-  // search, so the captured website session and Anubis cookies never
-  // reached the server and every CSRF fetch came back as a bot
+  // Philomena and FurAffinity hosts use dart:io's adapter instead
+  // of Cronet (NativeAdapter): Cronet regenerates the Cookie header
+  // from its own cookie store, which for Derpibooru only ever learned
+  // the anonymous `_philomena_key` mints the JSON API hands out on
+  // every search, so the captured website session and Anubis cookies
+  // never reached the server and every CSRF fetch came back as a bot
   // challenge page (HTTP 200, no csrf meta) even right after a fresh
   // reconnect. dart:io has no automatic cookie handling and sends
   // the stored Cookie header verbatim. Other hosts keep Cronet.
-  if (isPhilomenaHost(identity.host)) {
+  if (isPhilomenaHost(identity.host) || isFurAffinityHost(identity.host)) {
     dio.httpClientAdapter = IOHttpClientAdapter();
   } else {
     dio.httpClientAdapter = NativeAdapter();
@@ -121,6 +123,25 @@ Dio createDefaultDio(
             onHeadersChanged?.call(persisted);
           }
           handler.next(response);
+        },
+      ),
+    );
+  }
+  if (isFurAffinityHost(identity.host)) {
+    // FurAffinity's robots.txt sets Crawl-delay: 1: pace every
+    // request to the site itself to one per second (see
+    // [furAffinityRequestSlot]). Image downloads from the `t.`/`d.`/
+    // `a.` CDN hosts and streamed file fetches are not page crawls
+    // and go through unpaced, or the grid would load one thumb per
+    // second.
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) async {
+          if (isFurAffinityHost(options.uri.host) &&
+              options.responseType != ResponseType.stream) {
+            await furAffinityRequestSlot();
+          }
+          handler.next(options);
         },
       ),
     );

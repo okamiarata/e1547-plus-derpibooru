@@ -40,6 +40,9 @@ class CommentGhost extends Comment with Ghost {
   bool get hidden => false;
 
   @override
+  String? get avatarUrl => null;
+
+  @override
   $CommentCopyWith<Comment> get copyWith =>
       throw GhostsAreIntangibleError(this, 'Cannot copy a ghost.');
 

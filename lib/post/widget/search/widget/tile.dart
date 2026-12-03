@@ -234,6 +234,15 @@ void defaultPushPostDetail(BuildContext context, Post post) {
   int? cacheSize = context.read<ImageCacheSize>().size;
   final params = context.read<PostParamsController?>();
   final filter = context.read<PostFilter?>();
+  // FurAffinity list items carry only the thumb: opening the detail
+  // must fetch the full submission first (full file, real size,
+  // tags, fav state), so push the loading page instead of the
+  // gallery. Swiping between submissions does not work for
+  // FurAffinity in v1 (see FURAFFINITY.md).
+  if (isFurAffinityHost(context.read<Client>().host)) {
+    pushPostLoadingPage(context, post.id);
+    return;
+  }
   Navigator.of(context).push(
     DismissRoute<void>(
       builder: (context) => ImageCacheSizeProvider(

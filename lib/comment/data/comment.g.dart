@@ -18,6 +18,7 @@ _Comment _$CommentFromJson(Map<String, dynamic> json) => _Comment(
   vote: (json['vote'] as num?)?.toInt(),
   warning: $enumDecodeNullable(_$WarningTypeEnumMap, json['warning']),
   hidden: json['hidden'] as bool,
+  avatarUrl: json['avatarUrl'] as String?,
 );
 
 Map<String, dynamic> _$CommentToJson(_Comment instance) => <String, dynamic>{
@@ -32,6 +33,7 @@ Map<String, dynamic> _$CommentToJson(_Comment instance) => <String, dynamic>{
   'vote': instance.vote,
   'warning': _$WarningTypeEnumMap[instance.warning],
   'hidden': instance.hidden,
+  'avatarUrl': instance.avatarUrl,
 };
 
 const _$WarningTypeEnumMap = {

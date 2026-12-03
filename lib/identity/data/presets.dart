@@ -19,6 +19,10 @@ class SourcePreset {
   /// Whether the site speaks the Philomena API (Derpibooru, Tantabus
   /// and the other boorus) instead of the e621/Danbooru API.
   bool get isPhilomena => isPhilomenaHost(host);
+
+  /// Whether the site is FurAffinity (HTML scraping, no API — the
+  /// login is the `a` + `b` website session cookies).
+  bool get isFurAffinity => isFurAffinityHost(host);
 }
 
 /// The sites the app supports, in picker order.
@@ -33,6 +37,10 @@ const List<SourcePreset> sourcePresets = [
   // API exactly like e621, so no adapter is needed and
   // isPhilomena is false for it automatically.
   SourcePreset(name: 'blep.art', host: 'https://blep.art'),
+  // FurAffinity has no API at all: the adapter scrapes the site's
+  // HTML with the `a` + `b` website session cookies, so
+  // isFurAffinity is true for it and isPhilomena false.
+  SourcePreset(name: 'FurAffinity', host: 'https://furaffinity.net'),
 ];
 
 /// The preset for [host] (a full URL or a bare hostname), or `null`

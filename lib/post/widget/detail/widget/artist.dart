@@ -1,4 +1,6 @@
+import 'package:e1547/client/client.dart';
 import 'package:e1547/post/post.dart';
+import 'package:e1547/shared/shared.dart';
 import 'package:e1547/tag/tag.dart';
 import 'package:e1547/user/user.dart';
 import 'package:flutter/material.dart';
@@ -9,6 +11,9 @@ class ArtistDisplay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // FurAffinity user ids are UUIDs, not integers: the author is
+    // looked up by name, and the name is shown instead of an id.
+    final bool furAffinity = isFurAffinityHost(context.read<Client>().host);
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -41,7 +46,9 @@ class ArtistDisplay extends StatelessWidget {
                   borderRadius: BorderRadius.circular(4),
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute(
-                      builder: (context) => UserLoadingPage(post.uploaderId),
+                      builder: (context) => furAffinity
+                          ? UserLoadingPage.name(post.uploaderName ?? '')
+                          : UserLoadingPage(post.uploaderId),
                     ),
                   ),
                   child: Padding(
@@ -51,7 +58,11 @@ class ArtistDisplay extends StatelessWidget {
                       children: [
                         const Icon(Icons.person, size: 14),
                         const SizedBox(width: 4),
-                        Text(post.uploaderId.toString()),
+                        Text(
+                          furAffinity
+                              ? post.uploaderName ?? ''
+                              : post.uploaderId.toString(),
+                        ),
                       ],
                     ),
                   ),
@@ -75,6 +86,30 @@ class ArtistName extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // FurAffinity has no artist tags: the submission author is the
+    // artist, shown as plain text — not a tag gesture, since tapping
+    // it would search for the name as a keyword.
+    if (isFurAffinityHost(context.read<Client>().host)) {
+      return Padding(
+        padding: const EdgeInsets.all(4),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Padding(
+              padding: EdgeInsets.only(right: 8),
+              child: Icon(Icons.account_circle),
+            ),
+            Flexible(
+              child: Text(
+                post.uploaderName ?? '',
+                overflow: TextOverflow.fade,
+                style: const TextStyle(fontSize: 14),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     List<String> artists = filterArtists(post.tags['artist'] ?? []);
     if (artists.isNotEmpty) {
       return OverflowBar(

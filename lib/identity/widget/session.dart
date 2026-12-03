@@ -153,6 +153,204 @@ class PhilomenaWebSessionSection extends StatelessWidget {
   }
 }
 
+/// The WebView page that captures a FurAffinity website session
+/// (used both by [FurAffinityWebSessionSection] on the Edit account
+/// page and right after a new FurAffinity account is added, where
+/// the option would otherwise only appear once the account is
+/// edited). The user signs in on the website for real — the only way
+/// past the site's Cloudflare bot challenge — and tapping ✓ saves
+/// all of the site's cookies (`a` + `b`, plus `cf_clearance` when
+/// present) into the active identity's headers. FurAffinity has no
+/// API key: this session IS the login.
+CookieCapturePage furAffinityWebSessionCapturePage(
+  BuildContext context,
+  Identity identity,
+) {
+  final String host = linkToDisplay(identity.host);
+  return CookieCapturePage(
+    title: Text('Sign in on $host'),
+    initialUrl: '${normalizeHostUrl(identity.host)}/login/',
+    captureAllCookies: true,
+    // Native browser agent: Cloudflare binds its clearance to the
+    // agent it was solved under.
+    useDefaultUserAgent: true,
+    instructions: Text(
+      'Sign in with your username and password (solve the bot check '
+      'if it appears) and tick "Remember me" so the session lasts. '
+      'Then tap the check button to save the session in the app.',
+      style: Theme.of(context).textTheme.bodySmall,
+    ),
+  );
+}
+
+/// Website session for a signed-in FurAffinity identity, shown on
+/// its Edit account page.
+///
+/// FurAffinity has no API at all: the home feed, search, favorites
+/// and profiles are all HTML pages that only exist for a signed-in
+/// user, so the website session is the whole login. The session is
+/// captured from an in-app WebView where the user signs in on the
+/// website for real — the only way past the site's Cloudflare bot
+/// challenge — and stored in the identity's headers as a `Cookie`
+/// header.
+///
+/// The capture page always works on the *active* identity, so the
+/// connect button is only offered when this identity is active.
+class FurAffinityWebSessionSection extends StatelessWidget {
+  const FurAffinityWebSessionSection({super.key, required this.identity});
+
+  final Identity identity;
+
+  Future<void> disconnect(BuildContext context) async {
+    final IdentityClient client = context.read<IdentityClient>();
+    final Map<String, String> headers = Map.of(identity.headers ?? {});
+    final String? cookie = headers[HttpHeaders.cookieHeader];
+    if (cookie == null) return;
+    final Map<String, String> cookies = parseCookieHeader(cookie)
+      ..removeWhere(
+        (name, value) => furAffinitySessionCookieNames.contains(name),
+      );
+    if (cookies.isEmpty) {
+      headers.remove(HttpHeaders.cookieHeader);
+    } else {
+      headers[HttpHeaders.cookieHeader] = cookies.entries
+          .map((entry) => '${entry.key}=${entry.value}')
+          .join('; ');
+    }
+    await client.replace(identity.copyWith(headers: headers));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Identity active = context.watch<IdentityClient>().identity;
+    final bool isActive = active.id == identity.id;
+    // Status follows the active identity's stored headers, which is
+    // what the capture page updates.
+    final Identity shown = isActive ? active : identity;
+    final bool connected = hasFurAffinitySession(shown.headers);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 24),
+        Text('Website session', style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 8),
+        Text(
+          philomenaDesktopWebView
+              ? 'FurAffinity has no API: the home feed, search and '
+                    'favorites all need a website session. Tap the '
+                    'button below to sign in on the website in a '
+                    'browser window; the app saves the session, so '
+                    'it can browse like the website.'
+              : 'FurAffinity has no API: the home feed, search and '
+                    'favorites all need a website session. Sign in '
+                    'on the website below and the app saves the '
+                    'session, so it can browse like the website.',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Icon(
+              connected ? Icons.check_circle : Icons.warning_amber,
+              size: 18,
+              color: connected
+                  ? Theme.of(context).colorScheme.primary
+                  : Theme.of(context).colorScheme.error,
+            ),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                connected
+                    ? 'Website session connected'
+                    : 'No website session connected',
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        if (isActive) ...[
+          OutlinedButton(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (context) => philomenaDesktopWebView
+                    ? FurAffinityDesktopSessionCapturePage(identity: identity)
+                    : furAffinityWebSessionCapturePage(context, identity),
+              ),
+            ),
+            child: Text(
+              connected
+                  ? 'Reconnect website session'
+                  : 'Sign in on the website',
+            ),
+          ),
+          if (connected) ...[
+            const SizedBox(height: 8),
+            OutlinedButton(
+              onPressed: () => disconnect(context),
+              child: const Text('Disconnect website session'),
+            ),
+          ],
+        ] else
+          Text(
+            'Activate this account first, then come back here to '
+            'connect its website session.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+      ],
+    );
+  }
+}
+
+/// Amber warning shown under the profile in the drawer when the
+/// active FurAffinity identity has no website session: without one
+/// nothing loads at all (FurAffinity has no guest browsing).
+/// Tapping it opens the website sign-in. Hidden on other hosts,
+/// for anonymous (Guest) identities, and once the session is
+/// connected.
+class FurAffinityWebSessionWarning extends StatelessWidget {
+  const FurAffinityWebSessionWarning({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final Identity identity = context.watch<IdentityClient>().identity;
+    if (!isFurAffinityHost(identity.host)) return const SizedBox.shrink();
+    if (identity.username == null) {
+      return const SizedBox.shrink();
+    }
+    if (hasFurAffinitySession(identity.headers)) {
+      return const SizedBox.shrink();
+    }
+    final String host = linkToDisplay(identity.host);
+    return InkWell(
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (context) => philomenaDesktopWebView
+              ? FurAffinityDesktopSessionCapturePage(identity: identity)
+              : furAffinityWebSessionCapturePage(context, identity),
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Row(
+          children: [
+            Icon(Icons.warning_amber, size: 20, color: Colors.amber[700]),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                'No website session — sign in to browse FurAffinity. '
+                'Tap to sign in on $host.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// Amber warning shown under the profile in the drawer when the
 /// active Philomena identity has no website session: likes and votes
 /// cannot sync without one. Tapping it opens the website sign-in.

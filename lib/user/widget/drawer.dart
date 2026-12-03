@@ -14,6 +14,7 @@ class UserDrawerHeader extends StatelessWidget {
         children: [
           DrawerHeader(child: Center(child: CurrentIdentityTile())),
           PhilomenaWebSessionWarning(),
+          FurAffinityWebSessionWarning(),
         ],
       ),
     );

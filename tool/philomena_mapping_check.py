@@ -37,6 +37,8 @@ mapping can be checked without Flutter installed:
   ``lib/topic/widget/philomena_markup.dart``.
 - ``philomena_user_from_json`` mirrors ``PhilomenaUser.fromJson``
   in ``lib/user/data/json.dart``.
+- ``philomena_comment_from_json`` mirrors
+  ``PhilomenaComment.fromJson`` in ``lib/comment/data/json.dart``.
 
 Run from the repo root: ``python3 tool/philomena_mapping_check.py``.
 Exit code is 0 only if every check passes. Network access to
@@ -137,6 +139,69 @@ def philomena_sort_from_query(tags: str) -> dict:
     return sort
 
 
+def fur_affinity_search_params(tags: str) -> dict:
+    """Python mirror of `furAffinitySearchParams` in
+    lib/shared/data/furaffinity.dart: e621-style tag query ->
+    FurAffinity `/search/` parameters. No live checks are possible
+    for FurAffinity (Cloudflare blocks this machine), so the Dart
+    fixture tests are the parser's ground truth and this mirror
+    only pins the translation."""
+    ratings = {"general", "mature", "adult"}
+    order_by, order_direction = "date", "desc"
+    author = None
+    keywords = []
+    for token in tags.split():
+        prefix, body = "", token
+        if body.startswith("-"):
+            prefix, body = "-", body[1:]
+        elif body.startswith("~"):
+            body = body[1:]
+        if not body:
+            continue
+        if body in ("rating:s", "rating:q", "rating:e"):
+            rating = {"rating:s": "general", "rating:q": "mature",
+                      "rating:e": "adult"}[body]
+            if prefix == "-":
+                ratings.discard(rating)
+            else:
+                ratings = {rating}
+            continue
+        if body.startswith("order:"):
+            order = body[len("order:"):]
+            if order == "id":
+                order_by, order_direction = "date", "asc"
+            elif order == "id_desc":
+                order_by, order_direction = "date", "desc"
+            elif order in ("score", "favcount"):
+                order_by, order_direction = "popularity", "desc"
+            elif order in ("score_asc", "favcount_asc"):
+                order_by, order_direction = "popularity", "asc"
+            continue
+        if body.startswith("score:"):
+            continue
+        if body.startswith("uploader:"):
+            author = body[len("uploader:"):]
+            continue
+        if ":" in body:
+            continue
+        keywords.append(("!" + body) if prefix == "-" else body)
+    operators = []
+    if author:
+        operators.append(f"@lower {author}")
+    if keywords:
+        operators.append("@keywords " + " ".join(keywords))
+    params = {
+        "q": " ".join(operators),
+        "order-by": order_by,
+        "order-direction": order_direction,
+        "range": "all",
+        "mode": "extended",
+    }
+    for rating in sorted(ratings):
+        params[f"rating-{rating}"] = "1"
+    return params
+
+
 def philomena_pool_tags(tags) -> list:
     return [t for t in tags if t.startswith("comic:") or t.startswith("series:")]
 
@@ -171,6 +236,28 @@ def philomena_gallery_from_json(data: dict) -> dict:
         "creator_id": data.get("creator_id") or data.get("user_id") or 0,
         "description": data.get("description") or "",
         "thumbnail_id": data.get("thumbnail_id"),
+    }
+
+
+def philomena_comment_from_json(data: dict) -> dict:
+    # Mirrors PhilomenaComment.fromJson (lib/comment/data/json.dart).
+    # No score, votes or warnings exist on Philomena; anonymous
+    # comments (user_id null) get creator id 0 and hidden ones
+    # (body null) an empty body with hidden set.
+    body = data.get("body")
+    return {
+        "id": data["id"],
+        "postId": data["image_id"],
+        "body": body if body is not None else "",
+        "createdAt": data.get("created_at") or data["updated_at"],
+        "updatedAt": data["updated_at"],
+        "creatorId": data.get("user_id") or 0,
+        "creatorName": data.get("author") or "Anonymous",
+        "score": 0,
+        "vote": None,
+        "warning": None,
+        "hidden": body is None,
+        "avatarUrl": data.get("avatar"),
     }
 
 
@@ -1727,6 +1814,259 @@ def main() -> int:
           and "isPhilomenaHost(identity.host)" in dio_src
           and "dio/io.dart" in dio_src)
 
+    # --- round 13: Derpibooru comments ---
+    comment_client_src = (root / "lib/comment/data/client.dart").read_text()
+    comment_json_src = (root / "lib/comment/data/json.dart").read_text()
+    comment_tile_src = (root / "lib/comment/widget/tile.dart").read_text()
+    comment_actions_src = (
+        root / "lib/comment/data/actions.dart"
+    ).read_text()
+    client_src = (root / "lib/client/data/client.dart").read_text()
+    check("source: comments list from the Philomena search endpoint, "
+          "not the Danbooru one",
+          "/api/v1/json/search/comments" in comment_client_src
+          and "'image_id:$postId'" in comment_client_src
+          and "isPhilomenaHost(identity.host)" in comment_client_src
+          and "PhilomenaComment.fromJson" in comment_client_src
+          and "attempt < 5" in comment_client_src
+          and "philomenaRetryDelay(attempt, error)" in comment_client_src
+          and "CommentClient(" in client_src
+          and "identity: identity," in client_src)
+    check("source: Philomena comment mapping keeps author/body/date/"
+          "avatar, anonymous is id 0",
+          "class PhilomenaComment" in comment_json_src
+          and "pick('image_id')" in comment_json_src
+          and "pick('author')" in comment_json_src
+          and "pick('avatar')" in comment_json_src
+          and "?? 0" in comment_json_src
+          and "?? 'Anonymous'" in comment_json_src
+          and "hidden: pick('body').asStringOrNull() == null"
+          in comment_json_src)
+    check("source: comment votes and edits are unavailable on "
+          "Philomena hosts",
+          "Comment votes are not supported on Philomena hosts"
+          in comment_client_src
+          and "Editing comments is not supported on Philomena hosts"
+          in comment_client_src
+          and "!isPhilomenaHost(client.host)" in comment_tile_src)
+    check("source: comment posting goes through the website form, "
+          "guarded by the website session",
+          "'/images/$postId/comments'" in comment_client_src
+          and "PhilomenaWebExecutor.write" in comment_client_src
+          and "PhilomenaDesktopWebExecutor.write" in comment_client_src
+          and "_throwIfPhilomenaNoWebSession" in comment_client_src
+          and "hasPhilomenaWebSession" in comment_actions_src)
+    check("source: comment tiles render Philomena markup and direct "
+          "avatars, and hide votes on Philomena hosts",
+          "PhilomenaMarkup(body: comment.body)" in comment_tile_src
+          and "comment.avatarUrl != null" in comment_tile_src
+          and "UserAvatar(" in comment_tile_src
+          and "creatorId == 0" in comment_tile_src
+          and "!isPhilomenaHost(client.host)" in comment_tile_src)
+
+    # --- round 14: FurAffinity adapter (HTML scraping, no API) ---
+    # No live checks: Cloudflare blocks every request from this
+    # machine, so the Dart fixture tests
+    # (test/post/data/furaffinity_test.dart, 18 tests against real
+    # captured pages) are the parser's ground truth. These checks
+    # pin the search translation (mirrored above) and the wiring.
+    fa_cases = [
+        ("dragon",
+         {"q": "@keywords dragon", "order-by": "date",
+          "order-direction": "desc", "range": "all", "mode": "extended",
+          "rating-general": "1", "rating-mature": "1", "rating-adult": "1"}),
+        ("rating:e dragon",
+         {"q": "@keywords dragon", "rating-adult": "1"}),
+        ("uploader:annetpeas dragon -cat order:score",
+         {"q": "@lower annetpeas @keywords dragon !cat",
+          "order-by": "popularity", "order-direction": "desc",
+          "rating-general": "1", "rating-mature": "1",
+          "rating-adult": "1"}),
+        ("score:>=20 dragon",
+         {"q": "@keywords dragon", "rating-general": "1",
+          "rating-mature": "1", "rating-adult": "1"}),
+        ("-rating:s dragon",
+         {"q": "@keywords dragon", "rating-mature": "1",
+          "rating-adult": "1"}),
+        ("order:id dragon",
+         {"q": "@keywords dragon", "order-by": "date",
+          "order-direction": "asc", "rating-general": "1",
+          "rating-mature": "1", "rating-adult": "1"}),
+        ("~dragon cat",
+         {"q": "@keywords dragon cat", "rating-general": "1",
+          "rating-mature": "1", "rating-adult": "1"}),
+    ]
+    for raw, expected in fa_cases:
+        got = fur_affinity_search_params(raw)
+        got_ratings = {k for k in got if k.startswith("rating-")}
+        exp_ratings = {k for k in expected if k.startswith("rating-")}
+        check(f"furAffinity translate {raw!r} -> {expected['q']!r}",
+              all(got.get(k) == v for k, v in expected.items())
+              and got_ratings == exp_ratings,
+              str(got))
+    fa_shared = (root / "lib/shared/data/furaffinity.dart").read_text()
+    check("source: FurAffinity host check, session helpers, search "
+          "translation, pacing and challenge detection",
+          "isFurAffinityHost" in fa_shared
+          and "furAffinitySessionCookieNames = {'a', 'b'}" in fa_shared
+          and "hasFurAffinitySession" in fa_shared
+          and "furAffinitySearchParams" in fa_shared
+          and "furAffinityRequestSlot" in fa_shared
+          and "isFurAffinityChallengeHtml" in fa_shared
+          and "furAffinityChallengeHelp" in fa_shared
+          and "furAffinityRating" in fa_shared
+          and "furAffinityFileSize" in fa_shared
+          and "furAffinityParseDate" in fa_shared)
+    fa_parser = (root / "lib/post/data/furaffinity.dart").read_text()
+    check("source: FurAffinity parser maps figures, submissions, "
+          "lists and user pages",
+          "furAffinityPostFromFigure" in fa_parser
+          and "furAffinityListPage" in fa_parser
+          and "furAffinitySubmissionPage" in fa_parser
+          and "furAffinityLoggedInUser" in fa_parser
+          and "furAffinityUserPage" in fa_parser
+          and "furAffinitySystemMessage" in fa_parser
+          and "furAffinityParseHtml" in fa_parser
+          and "data-preview-src" in fa_parser
+          and "data-fullview-src" in fa_parser
+          and "submission-page-stats" in fa_parser
+          and "tag-block" in fa_parser
+          and "tag-invalid" in fa_parser
+          and "msg/submissions/new~" in fa_parser
+          and "favorites" in fa_parser)
+    fa_web = (root / "lib/post/data/furaffinity_web.dart").read_text()
+    check("source: FurAffinity fav toggle runs in the hidden WebView "
+          "as a fallback, with a desktop readiness probe",
+          "FurAffinityWebExecutor" in fa_web
+          and "toggleFavorite" in fa_web
+          and "desktopReadyScript" in fa_web
+          and "challenge-platform" in fa_web
+          and "PhilomenaWebExecutor.run" in fa_web
+          and "PhilomenaDesktopWebExecutor.run" in fa_web)
+    desktop_web = (root / "lib/post/data/philomena_desktop.dart").read_text()
+    check("source: desktop executor accepts a readiness probe for "
+          "sites without a CSRF meta tag",
+          "readyScript" in desktop_web
+          and "_waitForCsrf" in desktop_web
+          and "_hasCsrf" in desktop_web)
+    fa_post_client = (root / "lib/post/data/client.dart").read_text()
+    check("source: PostClient branches for FurAffinity (search, "
+          "feed, favorites, fav toggle, no votes)",
+          "_isFurAffinity" in fa_post_client
+          and "_searchFurAffinity" in fa_post_client
+          and "_faPagedList" in fa_post_client
+          and "_faToggleFavorite" in fa_post_client
+          and "_faGetDocument" in fa_post_client
+          and "furAffinitySubmissionPage" in fa_post_client
+          and "furAffinityListPage" in fa_post_client
+          and "_filterFurAffinity" in fa_post_client
+          and "_throwIfFurAffinity('Voting')" in fa_post_client
+          and "FurAffinityWebExecutor.toggleFavorite" in fa_post_client)
+    fa_factory = (root / "lib/client/data/factory.dart").read_text()
+    check("source: ClientFactory has a FurAffinity branch (no home "
+          "tags, register link, no API-key link)",
+          "isFurAffinityHost(identity.host)" in fa_factory
+          and "/register/" in fa_factory
+          and "isFurAffinityHost(host)" in fa_factory)
+    check("source: Dio uses dart:io + the captured browser agent on "
+          "FurAffinity, paced at one request per second",
+          "isFurAffinityHost(identity.host)" in dio_src
+          and "furAffinityRequestSlot()" in dio_src
+          and "IOHttpClientAdapter()" in dio_src)
+    fa_presets = (root / "lib/identity/data/presets.dart").read_text()
+    check("source: FurAffinity preset exists and is not Philomena",
+          "SourcePreset(name: 'FurAffinity'" in fa_presets
+          and "https://furaffinity.net" in fa_presets
+          and "isFurAffinity" in fa_presets)
+    fa_status = (root / "lib/identity/data/status.dart").read_text()
+    check("source: FurAffinity status is green only with a + b, "
+          "warning without (never red)",
+          "isFurAffinityHost(identity.host)" in fa_status
+          and "hasFurAffinitySession(identity.headers)" in fa_status)
+    fa_session = (root / "lib/identity/widget/session.dart").read_text()
+    check("source: FurAffinity website session capture, section and "
+          "drawer warning",
+          "furAffinityWebSessionCapturePage" in fa_session
+          and "/login/" in fa_session
+          and "FurAffinityWebSessionSection" in fa_session
+          and "FurAffinityWebSessionWarning" in fa_session
+          and "FurAffinityDesktopSessionCapturePage" in fa_session)
+    fa_desktop_session = (
+        root / "lib/identity/widget/desktop_session.dart"
+    ).read_text()
+    check("source: desktop session capture is generic, with "
+          "Philomena and FurAffinity subclasses",
+          "DesktopSessionCapturePage" in fa_desktop_session
+          and "FurAffinityDesktopSessionCapturePage" in fa_desktop_session
+          and "saveFurAffinityDesktopWebSession" in fa_desktop_session
+          and "saveDesktopWebSession" in fa_desktop_session)
+    fa_identity = (root / "lib/identity/widget/identity.dart").read_text()
+    check("source: adding a FurAffinity account offers the website "
+          "sign-in right away; Edit shows its session section",
+          "isFurAffinityHost(active.host)" in fa_identity
+          and "FurAffinityDesktopSessionCapturePage" in fa_identity
+          and "furAffinityWebSessionCapturePage" in fa_identity
+          and "FurAffinityWebSessionSection" in fa_identity)
+    fa_form = (root / "lib/identity/widget/form.dart").read_text()
+    check("source: add form hides the API key and Guest for "
+          "FurAffinity, username-only, with its own info card",
+          "_FurAffinityAddInfoCard" in fa_form
+          and "isFurAffinityHost(hostController.text)" in fa_form
+          and "showGuest" in fa_form)
+    fa_webview = (root / "lib/post/widget/philomena_webview.dart").read_text()
+    check("source: hidden WebView mounts for FurAffinity hosts too",
+          "isFurAffinityHost(host)" in fa_webview)
+    fa_tile = (root / "lib/post/widget/search/widget/tile.dart").read_text()
+    check("source: FurAffinity tiles open the loading page (full "
+          "submission fetch), not the swipe gallery",
+          "isFurAffinityHost(context.read<Client>().host)" in fa_tile
+          and "pushPostLoadingPage(context, post.id)" in fa_tile)
+    fa_artist = (
+        root / "lib/post/widget/detail/widget/artist.dart"
+    ).read_text()
+    check("source: FurAffinity detail shows the author by name, not "
+          "by numeric id",
+          "UserLoadingPage.name(post.uploaderName" in fa_artist)
+    fa_tag_client = (root / "lib/tag/data/client.dart").read_text()
+    check("source: tag autocomplete/lists are unavailable on "
+          "FurAffinity",
+          "isFurAffinityHost(dio.options.baseUrl)" in fa_tag_client
+          and "Tag lists are not available on FurAffinity" in fa_tag_client)
+    fa_account = (root / "lib/account/data/client.dart").read_text()
+    check("source: account client checks FurAffinity reachability "
+          "and reads the avatar from the user page",
+          "isFurAffinityHost(identity.host)" in fa_account
+          and "furAffinityUserPage" in fa_account)
+    fa_user_client = (root / "lib/user/data/client.dart").read_text()
+    check("source: users are looked up by name on FurAffinity, "
+          "never by numeric id",
+          "isFurAffinityHost(identity.host)" in fa_user_client
+          and "FurAffinity users cannot be looked up by numeric id"
+          in fa_user_client
+          and "furAffinityUserPage" in fa_user_client)
+    fa_pool_client = (root / "lib/pool/data/client.dart").read_text()
+    check("source: pools are unavailable on FurAffinity",
+          "Pools are not available on FurAffinity" in fa_pool_client)
+    fa_drawer = (root / "lib/user/widget/drawer.dart").read_text()
+    check("source: drawer shows the FurAffinity session warning",
+          "FurAffinityWebSessionWarning()" in fa_drawer)
+    check("source: html package is a dependency for the FurAffinity "
+          "parser",
+          "html: ^0.15.6" in (root / "pubspec.yaml").read_text())
+    fa_fixtures = sorted(
+        (root / "test/post/data/fixtures/fa").glob("*.html"),
+    )
+    check("source: FurAffinity fixtures are real captured pages "
+          "(9 files) with a Dart test",
+          len(fa_fixtures) == 9
+          and (root / "test/post/data/furaffinity_test.dart").exists()
+          and "furAffinitySubmissionPage" in
+          (root / "test/post/data/furaffinity_test.dart").read_text())
+    check("source: FURAFFINITY.md documents the adapter",
+          (root / "FURAFFINITY.md").exists()
+          and "robots.txt" in (root / "FURAFFINITY.md").read_text()
+          and "Cloudflare" in (root / "FURAFFINITY.md").read_text())
+
     # --- live: Anubis denies the app's user agent on HTML pages,
     # while a generic browser-like agent gets the JS challenge.
     # (This is why the capture WebView keeps its native agent.) ---
@@ -2589,6 +2929,55 @@ def main() -> int:
               and gallery["creator_id"]
               == tantabus_galleries[0].get("user_id"),
               str(gallery))
+
+    # --- live: round 13 — comments come from the search endpoint ---
+    # Image 3942193 is the one Okami reported ("Failed to load
+    # comments"): it has one comment, by Scarlet Havoc. The
+    # per-image path /api/v1/json/images/:id/comments is 404 HTML.
+    data = get_json("/api/v1/json/search/comments",
+                    {"q": "image_id:3942193", "per_page": 50})
+    comments = data.get("comments") or []
+    known = [c for c in comments if c is not None and c.get("id") == 11648139]
+    check("comments: image 3942193 lists its comment",
+          (data.get("total") or 0) >= 1 and len(known) == 1,
+          f"total={data.get('total')}")
+    if known:
+        comment = philomena_comment_from_json(known[0])
+        check("comments: mapping keeps author/body/date/avatar",
+              comment["creatorName"] == "Scarlet Havoc"
+              and comment["body"] == "Bunny suit, cute edition^^"
+              and comment["postId"] == 3942193
+              and comment["creatorId"] == 407266
+              and (comment["avatarUrl"] or "").startswith(
+                  "https://derpicdn.net/avatars/")
+              and comment["hidden"] is False,
+              str(comment))
+    single = get_json("/api/v1/json/comments/11648139", {})
+    check("comments: show endpoint returns the comment",
+          (single.get("comment") or {}).get("id") == 11648139,
+          f"keys={sorted(single.keys())}")
+    # Newest first, paginated: image 3871072 has 101 comments
+    # (comment_count), 94 visible in the search.
+    data = get_json("/api/v1/json/search/comments",
+                    {"q": "image_id:3871072", "page": 1, "per_page": 5})
+    raw_page = data.get("comments") or []
+    page = [c for c in raw_page if c is not None]
+    check("comments: search is newest-first and paginated",
+          len(raw_page) == 5
+          and len(page) >= 4
+          and (data.get("total") or 0) >= 90
+          and all(page[i].get("created_at", "")
+                  >= page[i + 1].get("created_at", "")
+                  for i in range(len(page) - 1)),
+          f"total={data.get('total')} "
+          f"first={page[0].get('created_at') if page else None}")
+    try:
+        get_json("/api/v1/json/images/3942193/comments", {})
+        check("comments: per-image path is not an API endpoint", False,
+              "no error")
+    except urllib.error.HTTPError as e:
+        check("comments: per-image path is not an API endpoint",
+              e.code == 404, f"HTTP {e.code}")
 
     print(f"\n{CHECKS - len(FAILURES)}/{CHECKS} checks passed.")
     if FAILURES:

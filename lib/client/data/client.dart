@@ -61,7 +61,10 @@ class Client with Disposable {
   late final TagClient tags = TagClient(dio: dio);
   late final WikiClient wikis = WikiClient(dio: dio);
 
-  late final CommentClient comments = CommentClient(dio: dio);
+  late final CommentClient comments = CommentClient(
+    dio: dio,
+    identity: identity,
+  );
 
   late final PoolClient pools = PoolClient(dio: dio, identity: identity);
   // TODO: add Sets

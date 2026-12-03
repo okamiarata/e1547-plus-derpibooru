@@ -1,0 +1,342 @@
+/// FurAffinity (furaffinity.net) support.
+///
+/// e1547 is written against the e621/Danbooru API. FurAffinity has no
+/// public API at all: the adapter talks to the website itself
+/// (`GET /search/`, `/view/:id`, `/favorites/:user/`, `/user/:name/`,
+/// `/gallery/:user/`, `/msg/submissions/new@72`), sending the user's
+/// own session cookies and parsing the HTML pages back into e1547
+/// posts — the same approach the community clients take (see
+/// FURAFFINITY.md for the references: Ceylo's FurAffinityApp,
+/// ModdingFox's OpenFuraffinityClient, Rehtt's furaffinity_app, and
+/// the faapi Python library's selectors).
+///
+/// Auth is the `a` + `b` session cookies, captured from an in-app
+/// WebView where the user signs in on the website for real — the
+/// only way past Cloudflare's Turnstile challenge on the login form
+/// (there is no password login the app could do itself, and no API
+/// key to store). They are stored in the identity's headers map as a
+/// `Cookie` header, the same place Philomena keeps its website
+/// session. The captured browser user agent is stored under the
+/// same key as Philomena's (`philomenaBrowserUserAgentHeader`): one
+/// identity has one host, so one stored agent is enough, and
+/// Cloudflare binds its clearance to the agent it was solved under.
+///
+/// Reads are paced to one request per second (the site's
+/// `robots.txt` sets `Crawl-delay: 1` for `User-agent: *`, and it
+/// disallows `/search`, `/fav/` and `/unfav/` — search and the fav
+/// toggle are done anyway, as user-initiated actions through the
+/// user's own session, the same stance as the Philomena hidden
+/// WebView writes; see FURAFFINITY.md).
+///
+/// The fav toggle is a plain `GET` to the `/fav/:id/?key=...` (or
+/// `/unfav/:id/?key=...`) link scraped from the submission page —
+/// that is what the site's own button does, and what Ceylo's and
+/// Rehtt's apps do — followed by re-parsing the returned page for
+/// the new state. Dio is the primary path; when it is challenged,
+/// the hidden-WebView executor runs the same GET instead (see
+/// `FurAffinityWebExecutor`).
+
+import 'package:intl/intl.dart';
+
+/// Whether [host] (a full URL such as `https://furaffinity.net`,
+/// or a bare hostname) is a FurAffinity host.
+bool isFurAffinityHost(String host) =>
+    _normalizedHostName(host) == 'furaffinity.net';
+
+String _normalizedHostName(String host) {
+  String name = host.trim().toLowerCase();
+  final Uri? uri = Uri.tryParse(name);
+  if (uri != null && uri.host.isNotEmpty) {
+    name = uri.host;
+  } else {
+    // Bare hostname without a scheme: Uri puts it in the path.
+    name = name.split('/').first;
+  }
+  if (name.startsWith('www.')) {
+    name = name.substring(4);
+  }
+  return name;
+}
+
+/// Cookie names that carry a FurAffinity website session: `a` is the
+/// login signal (the session is absent without it), `b` is its
+/// companion. Cloudflare's `cf_clearance` rides along in the same
+/// `Cookie` header when present, but it is transport state, not the
+/// session itself.
+const Set<String> furAffinitySessionCookieNames = {'a', 'b'};
+
+/// Parses a `Cookie` header value (`name=value; name2=value2`) into
+/// a name -> value map. Malformed pairs are ignored.
+Map<String, String> _parseCookieHeader(String? header) {
+  final Map<String, String> result = {};
+  if (header == null || header.isEmpty) return result;
+  for (final String pair in header.split(';')) {
+    final int split = pair.indexOf('=');
+    if (split <= 0) continue;
+    final String name = pair.substring(0, split).trim();
+    if (name.isEmpty) continue;
+    result[name] = pair.substring(split + 1).trim();
+  }
+  return result;
+}
+
+/// The stored `Cookie` header value in [headers], or `null` when
+/// there is none. The lookup is case-insensitive, so a
+/// differently-cased key can never hide the session.
+String? _storedCookieHeader(Map<String, String>? headers) {
+  if (headers == null) return null;
+  for (final MapEntry<String, String> entry in headers.entries) {
+    if (entry.key.toLowerCase() == 'cookie') return entry.value;
+  }
+  return null;
+}
+
+/// Whether [headers] carry a FurAffinity website session (both `a`
+/// and `b`).
+bool hasFurAffinitySession(Map<String, String>? headers) {
+  final Map<String, String> cookies = _parseCookieHeader(
+    _storedCookieHeader(headers),
+  );
+  return furAffinitySessionCookieNames.every(cookies.containsKey);
+}
+
+/// The stored FurAffinity website session cookies for [headers], or
+/// an empty map when there is no session.
+Map<String, String> furAffinitySessionCookies(Map<String, String>? headers) {
+  final Map<String, String> cookies = _parseCookieHeader(
+    _storedCookieHeader(headers),
+  );
+  return {
+    for (final MapEntry<String, String> entry in cookies.entries)
+      if (furAffinitySessionCookieNames.contains(entry.key))
+        entry.key: entry.value,
+  };
+}
+
+/// Direct avatar URL for [username]. The user page itself carries a
+/// real avatar URL (`//a.furaffinity.net/<id>/<name>.gif`), which the
+/// parser prefers when it finds one; this is the fallback the site's
+/// own clients use when the page has none.
+String furAffinityAvatarUrl(String username) =>
+    'https://a.furaffinity.net/$username.gif';
+
+/// Paces FurAffinity page requests so the app never exceeds the
+/// site's `robots.txt` crawl delay of 1 second: at most one request
+/// per second, across all FurAffinity hosts. The Dio interceptor in
+/// `createDefaultDio` awaits a slot before sending any request to
+/// the site host itself (image downloads from the `t.`/`d.`/`a.`
+/// CDN hosts are not paced — they are file fetches, not page
+/// crawls). The first slot is immediate; each later slot waits
+/// until 1 second after the previous request was sent.
+DateTime _lastFurAffinityRequest = DateTime.fromMillisecondsSinceEpoch(0);
+Future<void> _furAffinityRequestChain = Future.value();
+
+Future<void> furAffinityRequestSlot() {
+  final Future<void> slot = _furAffinityRequestChain.then((_) async {
+    final Duration wait = _lastFurAffinityRequest
+        .add(const Duration(seconds: 1))
+        .difference(DateTime.now());
+    if (wait > Duration.zero) {
+      await Future<void>.delayed(wait);
+    }
+    _lastFurAffinityRequest = DateTime.now();
+  });
+  _furAffinityRequestChain = slot;
+  return slot;
+}
+
+/// Search parameters for a FurAffinity search (`GET /search/`), from
+/// an e621-style tag query.
+///
+/// The site's search form sends `q` (free text plus the `@lower
+/// <author>` author scope and the `@keywords` operator, which
+/// scopes tokens to a submission's tags), `order-by`
+/// (`relevancy`/`date`/`popularity`), `order-direction` (`asc`/
+/// `desc`), `range` (date range), one `rating-<name>=1` checkbox
+/// per allowed rating, one `type-<name>=1` checkbox per content
+/// type, and `mode=extended` (required for the `@keywords`/`!`
+/// operators). `page` and `perpage` are added by the caller.
+///
+/// Only the constructs that are known to differ are rewritten;
+/// everything else passes through as a `@keywords` token:
+///
+/// - `rating:s` restricts to General, `rating:q` to Mature,
+///   `rating:e` to Adult; `-rating:s` drops General instead. With
+///   no rating token all three checkboxes are on (the account's own
+///   content settings may still restrict what the site returns).
+/// - `order:id` -> date ascending, `order:id_desc` -> date
+///   descending (the default), `order:score`/`order:favcount` ->
+///   popularity descending, `*_asc` -> ascending. Any other
+///   `order:` value is ignored (the site has no equivalent).
+/// - `score:*` has no equivalent and is dropped.
+/// - `uploader:<name>` -> `@lower <name>` (the author scope).
+/// - A leading `-` (exclusion) becomes `!` inside `@keywords`.
+/// - A leading `~` (e621 OR) is dropped: the site has no per-token
+///   OR, and `@keywords` ANDs its tokens, so an OR search becomes
+///   an AND search (documented approximation, see FURAFFINITY.md).
+/// - Any other `name:value` metatag (`id:`, `pool:`, `fav:`,
+///   `status:`, `parent:`) is dropped: it matches nothing on the
+///   site, and leaving it in `q` would empty the search.
+Map<String, String> furAffinitySearchParams(String tags) {
+  final Set<String> ratings = {'general', 'mature', 'adult'};
+  String orderBy = 'date';
+  String orderDirection = 'desc';
+  String? author;
+  final List<String> keywords = [];
+
+  for (final String token in tags.split(RegExp(r'\s+'))) {
+    if (token.isEmpty) continue;
+    String prefix = '';
+    String body = token;
+    if (body.startsWith('-')) {
+      prefix = '-';
+      body = body.substring(1);
+    } else if (body.startsWith('~')) {
+      body = body.substring(1);
+    }
+    if (body.isEmpty) continue;
+    if (body == 'rating:s' || body == 'rating:q' || body == 'rating:e') {
+      final String rating = switch (body) {
+        'rating:s' => 'general',
+        'rating:q' => 'mature',
+        _ => 'adult',
+      };
+      if (prefix == '-') {
+        ratings.remove(rating);
+      } else {
+        ratings
+          ..clear()
+          ..add(rating);
+      }
+      continue;
+    }
+    if (body.startsWith('order:')) {
+      final String order = body.substring('order:'.length);
+      switch (order) {
+        case 'id':
+          orderBy = 'date';
+          orderDirection = 'asc';
+        case 'id_desc':
+          orderBy = 'date';
+          orderDirection = 'desc';
+        case 'score':
+        case 'favcount':
+          orderBy = 'popularity';
+          orderDirection = 'desc';
+        case 'score_asc':
+        case 'favcount_asc':
+          orderBy = 'popularity';
+          orderDirection = 'asc';
+      }
+      continue;
+    }
+    if (body.startsWith('score:')) continue;
+    if (body.startsWith('uploader:')) {
+      author = body.substring('uploader:'.length);
+      continue;
+    }
+    if (body.contains(':')) continue;
+    keywords.add(prefix == '-' ? '!$body' : body);
+  }
+
+  final List<String> operators = [];
+  if (author != null && author.isNotEmpty) {
+    operators.add('@lower $author');
+  }
+  if (keywords.isNotEmpty) {
+    operators.add('@keywords ${keywords.join(' ')}');
+  }
+  return {
+    'q': operators.join(' '),
+    'order-by': orderBy,
+    'order-direction': orderDirection,
+    // No date restriction: the site's form defaults to a range,
+    // but a tag search must not silently hide old submissions.
+    'range': 'all',
+    'mode': 'extended',
+    for (final String rating in ratings) 'rating-$rating': '1',
+  };
+}
+
+/// FurAffinity rating from a submission `<figure>` CSS class list
+/// (`r-general`/`r-mature`/`r-adult`, e.g. `"r-general t-image"`),
+/// or from the rating text on the submission page (`General`,
+/// `Mature`, `Adult`). Returns `'s'`, `'q'` or `'e'`, or `null`
+/// when neither is recognized.
+String? furAffinityRating(String? value) {
+  if (value == null) return null;
+  final String text = value.trim().toLowerCase();
+  if (text.contains('r-general') || text == 'general') return 's';
+  if (text.contains('r-mature') || text == 'mature') return 'q';
+  if (text.contains('r-adult') || text == 'adult') return 'e';
+  return null;
+}
+
+/// Whether an HTML page body is a Cloudflare challenge page.
+///
+/// The challenge page's title is localized (`Just a moment...` in
+/// English, `Un instant…` in the captured French fixture), so the
+/// text is not a reliable signal: the `challenge-platform` and
+/// `cf-chl` markers in the body are. The `cf-mitigated: challenge`
+/// response header is the primary signal (see
+/// `isCloudflareChallenge`); this is the body-side check for HTML
+/// Dio already decoded as a string.
+bool isFurAffinityChallengeHtml(String html) =>
+    const ['challenge-platform', 'cf-chl', '_cf_chl_opt'].any(html.contains);
+
+/// Message shown when a FurAffinity request is challenged: the fix
+/// is to re-run the website sign-in, which mints a fresh
+/// `cf_clearance` in a real browser.
+const String furAffinityChallengeHelp =
+    'FurAffinity asked for a browser check. Sign in on the website '
+    'again to refresh it: open this account, tap Edit, then '
+    '"Website session", and sign in (tick "Remember me").';
+
+/// Parses a FurAffinity file-size string (`1.2 MB`, `345 KB`,
+/// `2.1 GB`, `123 bytes`) into bytes, or `null` when it cannot be
+/// parsed. The submission page renders it as e.g. `File Size` in
+/// the content stats table.
+int? furAffinityFileSize(String? text) {
+  if (text == null) return null;
+  final RegExpMatch? match = RegExp(
+    r'([\d.]+)\s*(bytes?|KB|MB|GB)',
+    caseSensitive: false,
+  ).firstMatch(text.trim());
+  if (match == null) return null;
+  final double? value = double.tryParse(match.group(1)!);
+  if (value == null) return null;
+  final int factor = switch (match.group(2)!.toLowerCase()) {
+    'kb' => 1024,
+    'mb' => 1024 * 1024,
+    'gb' => 1024 * 1024 * 1024,
+    _ => 1,
+  };
+  return (value * factor).round();
+}
+
+/// Parses a FurAffinity date string into a [DateTime], or `null`
+/// when it cannot be parsed.
+///
+/// The submission page carries a unix timestamp
+/// (`span.popup_date[data-time]`), which is preferred and parsed
+/// by the caller; this handles the text forms: the popup title
+/// (`October 10, 2022 01:45:09 PM`) and the user page's join date
+/// (`Apr 28, 2015 09:45`, from the `Registered:` text). Month names
+/// are English on the site regardless of the device locale.
+DateTime? furAffinityParseDate(String? text) {
+  if (text == null) return null;
+  final String trimmed = text.trim();
+  if (trimmed.isEmpty) return null;
+  for (final String pattern in [
+    'MMMM d, yyyy hh:mm:ss a',
+    'MMM d, yyyy HH:mm',
+    'MMM d, yyyy hh:mm a',
+  ]) {
+    try {
+      return DateFormat(pattern, 'en_US').parse(trimmed);
+    } on FormatException {
+      continue;
+    }
+  }
+  return DateTime.tryParse(trimmed);
+}

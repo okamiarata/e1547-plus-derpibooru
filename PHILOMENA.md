@@ -17,6 +17,12 @@ Philomena exposes a different API (`/api/v1/json/...`), so it is **not**
 a matter of adding a host URL: the app has a separate code path for
 Philomena hosts. The Danbooru path is untouched.
 
+FurAffinity is a third family again — no API at all, HTML scraping
+with a website session — and is documented separately in
+[FURAFFINITY.md](FURAFFINITY.md). It reuses the website-write
+infrastructure below (hidden WebView / desktop hidden window) for
+its fav toggle.
+
 ## How to use it
 
 1. Build and install the APK (see below).
@@ -401,8 +407,9 @@ does not exist on Derpibooru.
   still not synced.
 - User lists (`UserClient.page/search/byIds`) throw a clear
   `UnsupportedError` on Philomena hosts — there is no list/search
-  endpoint to call — so avatars next to comments stay the
-  placeholder for now.
+  endpoint to call. (Comment avatars no longer depend on this:
+  since round 13 they render from the comment's own `avatar`
+  field.)
 
 ## Tag categories (2026-12-01)
 
@@ -871,6 +878,74 @@ palette: one enum value + one line in each of `label`,
 characters are deliberately not included — add them the same
 way when Okami names them.
 
+### Round 13 — Derpibooru comments (2026-12-03)
+
+Post comments on a Philomena host used to fail outright
+("Failed to load comments"): the comment client had no
+Philomena branch and called the Danbooru endpoints
+(`/comments.json`, `/comments/<id>.json`,
+`/comments/<id>/votes.json`), which do not exist on
+Philomena. They now read from the JSON API:
+
+- Listing: `GET /api/v1/json/search/comments` with
+  `q=image_id:<id>`, paginated with `page`/`per_page`
+  (Philomena caps `per_page` at 50), the API key and the
+  host's filter id, with the same 5-attempt retry and
+  growing backoff (501 → 10 s) as the post search — so a
+  transient failure no longer fails the whole page until
+  "Try again" is tapped. The response can hold `null`
+  entries (destroyed comments) and comments with a `null`
+  body (hidden from the user); both are skipped or mapped.
+- Single comment: `GET /api/v1/json/comments/<id>` (the
+  per-image path `/api/v1/json/images/<id>/comments` is
+  404 HTML — do not use it).
+- Mapping (`PhilomenaComment.fromJson`): `image_id` →
+  post id, `author` → creator name, `body` → body,
+  `created_at`/`updated_at` → dates, `user_id` → creator
+  id, `avatar` → a direct avatar URL (this fixes the old
+  "avatars next to comments stay the placeholder"
+  limitation — the tile renders the URL as-is, no user
+  lookup). Anonymous comments (`user_id` null) get creator
+  id 0 — there is no user to open, so the avatar and the
+  name have no tap target — and hidden ones (`body` null)
+  get an empty body with `hidden` set. Score, vote and
+  warning are always 0/null: Derpibooru comments have no
+  votes, on any endpoint.
+- Order: the search is always newest-first
+  (`comment_search_definition` hardcodes
+  `sort: %{created_at: :desc}`), so when the page asks for
+  oldest first the fetched page is reversed client-side —
+  exact while one page holds every comment, approximate
+  across pages, like the galleries sort.
+- Rendering: comment bodies use the Philomena markup
+  renderer (`PhilomenaMarkup`), not DText, so quotes,
+  mentions, `>>123` embeds, spoilers and links render as
+  on the site.
+- Posting works, through the website's own form: the JSON
+  API has no comment endpoints, so `POST
+  /images/<id>/comments` with a JSON body
+  (`{"comment": {"body": "..."}}`) runs inside the hidden
+  embedded WebView on mobile (the same `write` helper the
+  fave/vote flow uses) or the native browser window on
+  desktop. It needs a website session, not just an API key:
+  the editor refuses to open without one and points at
+  Edit account → "Website session", and the helper's own
+  wording (session expired, rate limit — one comment every
+  15 seconds) is shown in the editor instead of the generic
+  failure. Replies quote with `> ` lines on Philomena
+  hosts, not e621's `[quote]...[/quote]` block.
+- Deliberately unavailable on Philomena hosts: comment
+  votes (no endpoint in either scope — the tile's vote
+  buttons stay disabled), editing (the website's update
+  action answers a redirect on success, which the
+  website-write helper reads as an expired session — the
+  Edit menu item is hidden), and reporting (the tickets
+  API is Danbooru-only — the Report menu item is hidden).
+  The comment editor's toolbar and preview still insert
+  and render DText, so on Philomena hosts type plain text
+  or Markdown-style formatting (`**bold**`, `*italic*`,
+  `> quote`, `||spoiler||`) by hand.
+
 ## Forums (2026-12-01)
 
 The drawer's Topics page on a Philomena host shows Derpibooru's
@@ -1009,15 +1084,17 @@ renderer already handles.
 
 ## Explicitly out of scope
 
-- **Editing, commenting, uploading, wikis, and posting or replying
-  in forums.** On a Philomena host these methods throw
+- **Editing, uploading, wikis, and posting or replying in
+  forums.** On a Philomena host these methods throw
   `UnsupportedError` with a clear message instead of calling e621
   endpoints that do not exist. Artist recommendations are disabled
   the same way (the detail page hides that section on error).
-  Pools and forums are the exceptions: the detail page shows
-  `comic:`/`series:` tags as pools (see "Pools"), the Pools page
-  lists them (see "Pools page"), and the Topics page reads the
-  forums (see "Forums").
+  Pools, forums and post comments are the exceptions: the detail
+  page shows `comic:`/`series:` tags as pools (see "Pools"), the
+  Pools page lists them (see "Pools page"), the Topics page reads
+  the forums (see "Forums"), and post comments list and post
+  through the Philomena endpoints (see "Round 13") — but comment
+  votes, comment edits and comment reports stay unavailable there.
 - **Tag browsing pages** (`TagClient.page/preview/aliases`) still use
   e621 endpoints and are not adapted; only autocomplete is.
 
@@ -1056,6 +1133,11 @@ renderer already handles.
   not parsed.
 - `PostFilter`/denylist tags written in e621 syntax go through the same
   translator as searches.
+- Philomena comment pages sort oldest-first by reversing the
+  fetched page client-side (the API is always newest-first), so
+  the order is approximate across pages; and the comment
+  editor's toolbar and preview are DText-only, so Philomena
+  formatting has to be typed by hand (see "Round 13").
 
 ## Files changed
 
@@ -1082,6 +1164,32 @@ renderer already handles.
 - `lib/user/data/client.dart` — Philomena branches in `get`/`getByName`
   (profile endpoint + name resolution); `page`/`search`/`byIds`
   throw a clear `UnsupportedError` (no user list endpoint).
+- `lib/comment/data/client.dart` — Philomena branches in `page`/`get`
+  (`GET /api/v1/json/search/comments?q=image_id:<id>` and
+  `/api/v1/json/comments/<id>`, 5-attempt retry with the Philomena
+  backoff); `create` posts through the website form via the
+  hidden-WebView/desktop executors (JSON API has no comment
+  endpoints); `vote`/`update` throw `UnsupportedError`.
+- `lib/comment/data/json.dart` — `PhilomenaComment.fromJson`
+  (author/body/dates/`user_id`/`avatar`; anonymous → creator id 0,
+  hidden body → empty body + `hidden`).
+- `lib/comment/data/comment.dart`, `lib/comment/data/comment.freezed.dart`,
+  `lib/comment/data/comment.g.dart`, `lib/comment/data/ghost.dart` —
+  nullable `avatarUrl` on `Comment` (generated files updated by hand
+  to match the generator's pattern; do not run `build_runner`).
+- `lib/comment/data/actions.dart` — `writeComment` refuses to open
+  the editor on a Philomena host without a website session and
+  surfaces the website-write helper's wording on failure;
+  `replyComment` quotes with `> ` lines on Philomena hosts.
+- `lib/comment/widget/tile.dart` — comment tiles render
+  `PhilomenaMarkup` and the direct avatar URL on Philomena hosts,
+  no tap target for anonymous authors, vote buttons disabled,
+  Edit/Report menu items hidden.
+- `lib/client/data/client.dart` — `CommentClient` now takes the
+  `identity` (needed for the Philomena branch).
+- `test/comment/data/client_test.dart` — the client now gets an
+  identity, plus `PhilomenaComment.fromJson` unit tests (the
+  recorded 3942193 comment and an anonymous hidden one).
 - `lib/user/widget/avatar.dart` — `UserAvatar` shows a direct
   `avatarUrl` as-is; `UserSummaryAvatar` passes it through.
 - `lib/user/widget/user.dart` — the user page header passes
@@ -1319,7 +1427,7 @@ It checks the translation cases, a live `safe` search (5 images),
 `GET /api/v1/json/images/3939758`, the `id:a || id:b` lookup form, a
 `suggestive` search (rating `q`), the anonymous `explicit` search
 (0 results, default filter), a `webm` video (variants), and tag
-autocomplete. Result at the time of writing: **320/320 checks passed**
+autocomplete. Result at the time of writing: **361/361 checks passed**
 (includes the API-key auth and `interactions` checks added with the
 login support, the website-session helpers and source checks added
 with the web-session support — including the live proof that the

@@ -14,32 +14,47 @@ class TagClient {
     int? limit,
     QueryMap? query,
     CancelToken? cancelToken,
-  }) => dio
-      .get(
-        '/tags.json',
-        queryParameters: {'page': page, 'limit': limit, ...?query},
-        cancelToken: cancelToken,
-      )
-      .then(unwrapRailsArray)
-      .then((response) => response.data.map<Tag>(E621Tag.fromJson).toList());
+  }) {
+    if (isFurAffinityHost(dio.options.baseUrl)) {
+      // FurAffinity has no tag list endpoint (tags only exist on
+      // submission pages), so tag lists cannot be loaded.
+      throw UnsupportedError(
+        'Tag lists are not available on FurAffinity: tags only '
+        'exist on submission pages.',
+      );
+    }
+    return dio
+        .get(
+          '/tags.json',
+          queryParameters: {'page': page, 'limit': limit, ...?query},
+          cancelToken: cancelToken,
+        )
+        .then(unwrapRailsArray)
+        .then((response) => response.data.map<Tag>(E621Tag.fromJson).toList());
+  }
 
   Future<List<TagPreview>> preview({
     required String tags,
     CancelToken? cancelToken,
-  }) => dio
-      .post(
-        '/tags/preview.json',
-        data: {'tags': tags},
-        cancelToken: cancelToken,
-      )
-      .then(unwrapRailsArray)
-      .then(
-        (response) => response.data
-            .map<TagPreview>(
-              (json) => TagPreview.fromJson(json as Map<String, dynamic>),
-            )
-            .toList(),
-      );
+  }) {
+    if (isFurAffinityHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Tag previews are not available on FurAffinity.');
+    }
+    return dio
+        .post(
+          '/tags/preview.json',
+          data: {'tags': tags},
+          cancelToken: cancelToken,
+        )
+        .then(unwrapRailsArray)
+        .then(
+          (response) => response.data
+              .map<TagPreview>(
+                (json) => TagPreview.fromJson(json as Map<String, dynamic>),
+              )
+              .toList(),
+        );
+  }
 
   Future<List<Tag>> autocomplete({
     String? search,
@@ -50,6 +65,11 @@ class TagClient {
     search ??= '';
     if (isPhilomenaHost(dio.options.baseUrl)) {
       return _autocompletePhilomena(search: search, cancelToken: cancelToken);
+    }
+    if (isFurAffinityHost(dio.options.baseUrl)) {
+      // FurAffinity has no tag autocomplete endpoint: the search
+      // form suggests nothing, so neither does the app.
+      return [];
     }
     if (search.contains(':')) return [];
     if (category == null) {
@@ -107,20 +127,25 @@ class TagClient {
     int? limit,
     QueryMap? query,
     CancelToken? cancelToken,
-  }) => dio
-      .get(
-        '/tag_aliases.json',
-        queryParameters: {'page': page, 'limit': limit, ...?query},
-        cancelToken: cancelToken,
-      )
-      .then(unwrapRailsArray)
-      .then((response) {
-        return (response.data as List)
-            .cast<Map<String, dynamic>>()
-            .where((e) => e['status'] != 'deleted')
-            .map((e) => e['consequent_name'] as String?)
-            .firstOrNull;
-      });
+  }) {
+    if (isFurAffinityHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Tag aliases are not available on FurAffinity.');
+    }
+    return dio
+        .get(
+          '/tag_aliases.json',
+          queryParameters: {'page': page, 'limit': limit, ...?query},
+          cancelToken: cancelToken,
+        )
+        .then(unwrapRailsArray)
+        .then((response) {
+          return (response.data as List)
+              .cast<Map<String, dynamic>>()
+              .where((e) => e['status'] != 'deleted')
+              .map((e) => e['consequent_name'] as String?)
+              .firstOrNull;
+        });
+  }
 
   /// Philomena tag info: the tag's description, aliases and
   /// implications, and — for creator tags — the linked Derpibooru

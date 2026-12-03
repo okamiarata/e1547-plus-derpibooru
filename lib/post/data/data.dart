@@ -2,6 +2,8 @@ export 'actions.dart';
 export 'client.dart';
 export 'editing.dart';
 export 'filter.dart';
+export 'furaffinity.dart';
+export 'furaffinity_web.dart';
 export 'image.dart';
 export 'json.dart';
 export 'params.dart';

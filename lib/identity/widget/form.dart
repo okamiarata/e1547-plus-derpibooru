@@ -56,13 +56,37 @@ class _AccountFormState extends State<AccountForm> {
       case false:
         return true;
       case true:
+        // FurAffinity has no API key: the username alone is enough
+        // (the website session is connected right after adding).
+        if (isFurAffinityHost(hostController.text)) {
+          return usernameController.text.trim().isNotEmpty;
+        }
         return usernameController.text.trim().isNotEmpty &&
             apikeyController.text.trim().isNotEmpty;
     }
   }
 
   @override
+  void initState() {
+    super.initState();
+    hostController.addListener(_onHostChanged);
+    _onHostChanged();
+  }
+
+  /// FurAffinity is login-only: there is no guest mode, so the form
+  /// switches to sign-in mode (and hides Guest) as soon as its host
+  /// is typed or picked.
+  void _onHostChanged() {
+    if (!isEditing &&
+        isFurAffinityHost(hostController.text) &&
+        withAuth != true) {
+      setState(() => withAuth = true);
+    }
+  }
+
+  @override
   void dispose() {
+    hostController.removeListener(_onHostChanged);
     hostController.dispose();
     usernameController.dispose();
     apikeyController.dispose();
@@ -72,6 +96,11 @@ class _AccountFormState extends State<AccountForm> {
   void submit() {
     if (!formKey.currentState!.validate()) return;
     if (withAuth == null) return;
+    // FurAffinity has no API key: pass null, so no Authorization
+    // header is stored (see LoginLoadingDialog). An empty string
+    // here would instead store a Basic header with an empty
+    // password.
+    final bool furAffinity = isFurAffinityHost(hostController.text);
     showDialog(
       context: context,
       barrierDismissible: false,
@@ -79,7 +108,7 @@ class _AccountFormState extends State<AccountForm> {
         identity: widget.identity,
         host: hostController.text,
         username: withAuth! ? usernameController.text : null,
-        apikey: withAuth! ? apikeyController.text : null,
+        apikey: withAuth! && !furAffinity ? apikeyController.text : null,
         activate: !isEditing,
         onError: (value) => setState(() {
           value ??= 'Check your network connection and login details';
@@ -152,19 +181,27 @@ class _AccountFormState extends State<AccountForm> {
             ListenableBuilder(
               listenable: hostController,
               builder: (context, _) {
-                if (!isPhilomenaHost(hostController.text)) {
-                  return const SizedBox.shrink();
+                if (isPhilomenaHost(hostController.text)) {
+                  return const _PhilomenaAddInfoCard();
                 }
-                return const _PhilomenaAddInfoCard();
+                if (isFurAffinityHost(hostController.text)) {
+                  return const _FurAffinityAddInfoCard();
+                }
+                return const SizedBox.shrink();
               },
             ),
           const SizedBox(height: 16),
-          _AuthModeSelector(
-            withAuth: withAuth,
-            onChanged: (value) => setState(() {
-              withAuth = value;
-              error = null;
-            }),
+          ListenableBuilder(
+            listenable: hostController,
+            builder: (context, _) => _AuthModeSelector(
+              withAuth: withAuth,
+              // FurAffinity is login-only: there is no guest mode.
+              showGuest: !isFurAffinityHost(hostController.text),
+              onChanged: (value) => setState(() {
+                withAuth = value;
+                error = null;
+              }),
+            ),
           ),
           AnimatedSize(
             duration: defaultAnimationDuration,
@@ -177,11 +214,19 @@ class _AccountFormState extends State<AccountForm> {
                       UsernameFormField(controller: usernameController),
                       ListenableBuilder(
                         listenable: hostController,
-                        builder: (context, _) => ApikeyFormField(
-                          controller: apikeyController,
-                          canOmit: isEditing,
-                          philomena: isPhilomenaHost(hostController.text),
-                        ),
+                        builder: (context, _) {
+                          // FurAffinity has no API key: the website
+                          // session is the login, connected right
+                          // after adding.
+                          if (isFurAffinityHost(hostController.text)) {
+                            return const SizedBox.shrink();
+                          }
+                          return ApikeyFormField(
+                            controller: apikeyController,
+                            canOmit: isEditing,
+                            philomena: isPhilomenaHost(hostController.text),
+                          );
+                        },
                       ),
                       apiKeyLink(),
                     ],
@@ -360,11 +405,64 @@ class _PhilomenaAddInfoCard extends StatelessWidget {
   }
 }
 
+/// Tells the user, before submitting, that a FurAffinity source
+/// needs the website sign-in that opens right after adding: the
+/// site has no API, so the session is the whole login, and without
+/// it nothing loads at all. The sign-in itself already happens on
+/// submit; this only makes the step visible while adding, instead
+/// of discovering it later while editing the account.
+class _FurAffinityAddInfoCard extends StatelessWidget {
+  const _FurAffinityAddInfoCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Icon(Icons.info_outline, size: 20),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Sign in on the website to connect',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'FurAffinity has no API key: right after adding, '
+                    'sign in on the website to connect your session. '
+                    'Without it, nothing loads at all.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _AuthModeSelector extends StatelessWidget {
-  const _AuthModeSelector({required this.withAuth, required this.onChanged});
+  const _AuthModeSelector({
+    required this.withAuth,
+    required this.onChanged,
+    this.showGuest = true,
+  });
 
   final bool? withAuth;
   final ValueChanged<bool> onChanged;
+
+  /// Whether the Guest segment is shown. FurAffinity is login-only,
+  /// so its form hides it.
+  final bool showGuest;
 
   @override
   Widget build(BuildContext context) {
@@ -407,7 +505,8 @@ class _AuthModeSelector extends StatelessWidget {
       child: Row(
         children: [
           segment('Sign in', withAuth == true, () => onChanged(true)),
-          segment('Guest', withAuth == false, () => onChanged(false)),
+          if (showGuest)
+            segment('Guest', withAuth == false, () => onChanged(false)),
         ],
       ),
     );

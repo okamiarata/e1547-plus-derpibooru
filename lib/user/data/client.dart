@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 import 'package:e1547/identity/identity.dart';
+import 'package:e1547/post/data/furaffinity.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/user/user.dart';
 
@@ -13,8 +14,21 @@ class UserClient {
   /// Furbooru, Ponybooru, Tantabus) instead of an e621/Danbooru host.
   bool get _isPhilomena => isPhilomenaHost(identity.host);
 
+  /// Whether this client talks to FurAffinity instead of an
+  /// e621/Danbooru host. FurAffinity user ids are UUIDs, not
+  /// integers, so users are only ever looked up by name.
+  bool get _isFurAffinity => isFurAffinityHost(identity.host);
+
   // Technically missing users()
   Future<User> get({required int id, CancelToken? cancelToken}) {
+    if (_isFurAffinity) {
+      // FurAffinity user ids are UUIDs, not integers: there is no
+      // integer id to look up. Use [getByName] instead.
+      throw UnsupportedError(
+        'FurAffinity users cannot be looked up by numeric id. '
+        'Use the username instead.',
+      );
+    }
     if (_isPhilomena) {
       return dio
           .get(
@@ -35,6 +49,21 @@ class UserClient {
     required String name,
     CancelToken? cancelToken,
   }) async {
+    if (_isFurAffinity) {
+      // The user's own page carries the avatar, description, stats
+      // and watch state. The page is the login form without a
+      // session, so a missing username header means "not signed in".
+      final Response response = await dio.get(
+        '/user/$name/',
+        options: Options(responseType: ResponseType.plain),
+        cancelToken: cancelToken,
+      );
+      final String html = response.data as String? ?? '';
+      if (isCloudflareChallenge(response) || isFurAffinityChallengeHtml(html)) {
+        throw UnsupportedError(furAffinityChallengeHelp);
+      }
+      return furAffinityUserPage(furAffinityParseHtml(html), name: name);
+    }
     if (_isPhilomena) {
       // Philomena profiles are looked up by numeric id, and the JSON
       // API has no user search, so the name is resolved through the
@@ -62,6 +91,14 @@ class UserClient {
       // (only `GET /profiles/:id`), so user lists cannot be loaded.
       throw UnsupportedError(
         'User lists are not available on Philomena hosts: the API has '
+        'no user search endpoint.',
+      );
+    }
+    if (_isFurAffinity) {
+      // FurAffinity has no user list or user search endpoint either
+      // (only `GET /user/:name/`), so user lists cannot be loaded.
+      throw UnsupportedError(
+        'User lists are not available on FurAffinity: the site has '
         'no user search endpoint.',
       );
     }

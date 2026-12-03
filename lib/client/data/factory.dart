@@ -46,6 +46,12 @@ class ClientFactory {
     if (isPhilomenaHost(identity.host)) {
       return TraitsRequest(identity: identity.id, homeTags: 'score:>=20');
     }
+    // FurAffinity has no denylist and no tag query for the home
+    // feed: the home is the watched-users submissions feed
+    // (`/msg/submissions/new@72`), which needs no home tags.
+    if (isFurAffinityHost(identity.host)) {
+      return TraitsRequest(identity: identity.id);
+    }
     return switch (normalizeHostUrl(identity.host)) {
       _e621Host || _e926Host => TraitsRequest(
         identity: identity.id,
@@ -61,6 +67,11 @@ class ClientFactory {
       // Derpibooru sign-up; verified live (200).
       return '${normalizeHostUrl(host)}/registrations/new';
     }
+    if (isFurAffinityHost(host)) {
+      // FurAffinity sign-up (best effort: the form itself is behind
+      // the site's bot checks, so the in-app WebView is the way in).
+      return '${normalizeHostUrl(host)}/register/';
+    }
     return switch (normalizeHostUrl(host)) {
       _e621Host || _e926Host => '$host/users/new',
       _ => null,
@@ -72,6 +83,12 @@ class ClientFactory {
       // The API key (authentication token) lives in the account
       // settings on the website; verified live (200).
       return '${normalizeHostUrl(host)}/registrations/edit';
+    }
+    // FurAffinity has no API key: auth is the `a` + `b` session
+    // cookies from the website sign-in, so there is nothing to
+    // link to here (the form hides the API key field for it).
+    if (isFurAffinityHost(host)) {
+      return null;
     }
     return switch (normalizeHostUrl(host)) {
       _e621Host || _e926Host => '$host/api_keys',

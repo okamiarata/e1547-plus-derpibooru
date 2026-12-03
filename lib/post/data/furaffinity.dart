@@ -1,0 +1,577 @@
+/// FurAffinity post and page parsing.
+///
+/// FurAffinity has no API: every read is an HTML page parsed back
+/// into e1547 models. The selectors mirror the community clients
+/// (see FURAFFINITY.md): faapi's `parse.py`, Ceylo's `FAPages`
+/// (SwiftSoup), and ModdingFox's page classes (Jsoup) — all three
+/// agree on the classic layout, and the selectors below were checked
+/// against real captured pages (fixtures in
+/// `test/post/data/fixtures/fa/`, from Ceylo's test suite).
+///
+/// Everything here is defensive: the site changes markup without
+/// notice, and a page can come back as a Cloudflare challenge or a
+/// system message instead of content. A figure that fails to parse
+/// is skipped (the grid shows the rest); a submission page that
+/// fails to parse throws a [FormatException] with a readable
+/// message, which the UI shows as "Failed to load post".
+
+import 'package:e1547/logs/logs.dart';
+import 'package:e1547/post/post.dart';
+import 'package:e1547/shared/shared.dart';
+import 'package:e1547/user/user.dart';
+import 'package:html/dom.dart';
+import 'package:html/parser.dart' show parse;
+
+final _logger = Logger('FurAffinity');
+
+/// One parsed FurAffinity list item, or `null` when the figure
+/// cannot be parsed (a malformed figure must not break the grid).
+Post? furAffinityPostFromFigure(Element figure) {
+  try {
+    final String idAttr = figure.attributes['id'] ?? '';
+    if (!idAttr.startsWith('sid-')) return null;
+    final int? id = int.tryParse(idAttr.substring(4));
+    if (id == null) return null;
+
+    final Element? img =
+        figure.querySelector('b u a img') ?? figure.querySelector('img');
+    final String? thumbSrc = img?.attributes['src'];
+    if (thumbSrc == null || thumbSrc.isEmpty) return null;
+    final String thumb = thumbSrc.startsWith('//')
+        ? 'https:$thumbSrc'
+        : thumbSrc;
+    final int width = int.tryParse(img?.attributes['data-width'] ?? '') ?? 400;
+    final int height =
+        int.tryParse(img?.attributes['data-height'] ?? '') ?? 400;
+
+    final List<Element> caption = figure.querySelectorAll('figcaption p a');
+    if (caption.length < 2) return null;
+    final String title = caption[0].text.trim();
+    final String authorHref = caption[1].attributes['href'] ?? '';
+    final RegExpMatch? authorMatch = RegExp(
+      r'/user/(.+)/',
+    ).firstMatch(authorHref);
+    if (authorMatch == null) return null;
+    final String author = authorMatch.group(1) ?? '';
+    if (author.isEmpty) return null;
+
+    final String ratingValue =
+        furAffinityRating(figure.attributes['class']) ?? 's';
+    return Post(
+      id: id,
+      // A list figure carries no full file URL and no dimensions of
+      // its own: the thumb stands in for file/sample/preview, and
+      // the thumb's own dimensions keep the aspect ratio real (the
+      // grid computes `width / height`, and 0/0 would be NaN).
+      file: null,
+      sample: thumb,
+      preview: thumb,
+      width: width,
+      height: height,
+      ext: 'jpg',
+      size: 0,
+      variants: null,
+      // Tags are not on the figure: the detail fetch fills them.
+      tags: const {'general': []},
+      // The figure carries no numeric uploader id (FurAffinity user
+      // ids are UUIDs, not ints): the author name is the identity.
+      uploaderId: 0,
+      uploaderName: author,
+      createdAt: DateTime.fromMillisecondsSinceEpoch(0),
+      updatedAt: null,
+      // No score and no counts on a figure: favorites is the score
+      // surrogate, and it is only known on the submission page.
+      score: 0,
+      vote: null,
+      isDeleted: false,
+      rating: Rating.values.byName(ratingValue),
+      favCount: 0,
+      isFavorited: false,
+      commentCount: 0,
+      description: title,
+      sources: const [],
+      pools: const [],
+      relationships: const Relationships(
+        parentId: null,
+        hasChildren: false,
+        hasActiveChildren: null,
+        children: [],
+      ),
+    );
+  } on Object catch (e) {
+    _logger.debug('Skipping unparseable FurAffinity figure', {'error': e});
+    return null;
+  }
+}
+
+/// A parsed FurAffinity list page (search results, a gallery, a
+/// favorites page, scraps, or the watched-submissions feed):
+/// the posts on it, and the URL of the next page when the page
+/// links one (galleries, favorites and scraps paginate by URL, not
+/// by page number — the "Next" form's action carries a server-side
+/// id token; the feed links `/msg/submissions/new~<sid>@72`).
+///
+/// Search pages have no next URL here: they paginate with the
+/// `page` query parameter, which the caller passes.
+({List<Post> posts, String? nextUrl}) furAffinityListPage(
+  Document doc, {
+  required String baseUrl,
+}) {
+  final List<Post> posts = doc
+      .querySelectorAll('figure[id^="sid-"]')
+      .map(furAffinityPostFromFigure)
+      .whereType<Post>()
+      .toList();
+
+  String? nextUrl;
+  // Galleries, favorites and scraps: a "Next" form whose action is
+  // the next page's URL (`/favorites/<user>/<fav_id>/next`).
+  for (final Element form in doc.querySelectorAll(
+    'div.gallery-navigation form',
+  )) {
+    if (form.text.trim() == 'Next') {
+      final String? action = form.attributes['action'];
+      if (action != null && action.isNotEmpty) {
+        nextUrl = action.startsWith('http') ? action : '$baseUrl$action';
+      }
+      break;
+    }
+  }
+  // Watched-submissions feed: a link to the next sid window
+  // (`/msg/submissions/new~<sid>@72`).
+  if (nextUrl == null) {
+    final String? href = doc
+        .querySelector('a[href*="/msg/submissions/new~"]')
+        ?.attributes['href'];
+    if (href != null && href.isNotEmpty) {
+      nextUrl = href.startsWith('http') ? href : '$baseUrl$href';
+    }
+  }
+  return (posts: posts, nextUrl: nextUrl);
+}
+
+/// A parsed FurAffinity submission page (`/view/:id`): the post,
+/// the fav-toggle link scraped from the page, and whether the
+/// submission is currently faved.
+///
+/// The fav link is the `+Fav`/`-Fav` button (`#submission-options`
+/// first, the older `div.favorite-nav` as fallback); its href is
+/// `/fav/:id/?key=...` or `/unfav/:id/?key=...`, and the key is
+/// what makes the toggle work — it only exists on this page.
+({Post post, String favUrl, bool isFavorited}) furAffinitySubmissionPage(
+  Document doc, {
+  required int id,
+  required String baseUrl,
+}) {
+  final Element? img = doc.querySelector('img#submissionImg');
+  final String? previewSrc = img?.attributes['data-preview-src'];
+  final String? fullviewSrc = img?.attributes['data-fullview-src'];
+  final String? preview = previewSrc == null || previewSrc.isEmpty
+      ? null
+      : previewSrc.startsWith('//')
+      ? 'https:$previewSrc'
+      : previewSrc;
+
+  final Element? options = doc.querySelector('#submission-options');
+  String? downloadHref;
+  for (final Element link in options?.querySelectorAll('a') ?? []) {
+    if (link.text.trim() == 'Download') {
+      downloadHref = link.attributes['href'];
+      break;
+    }
+  }
+  String? downloadUrl;
+  if (downloadHref != null && downloadHref.isNotEmpty) {
+    downloadUrl = downloadHref.startsWith('//')
+        ? 'https:$downloadHref'
+        : downloadHref.startsWith('/')
+        ? '$baseUrl$downloadHref'
+        : downloadHref;
+  }
+
+  final bool isText =
+      doc.querySelector('div.submission-area.submission-writing') != null;
+  final bool isAudio =
+      doc.querySelector('div.submission-area.submission-music') != null;
+
+  String? file;
+  String? fullview;
+  if (fullviewSrc != null && fullviewSrc.isNotEmpty) {
+    fullview = fullviewSrc.startsWith('//')
+        ? 'https:$fullviewSrc'
+        : fullviewSrc;
+  }
+  if (isText || isAudio) {
+    // Stories and music are document-backed: the file is the
+    // download, the rendered page thumbnail (stories) or cover
+    // (music) is the preview. The audio stream URL is not used:
+    // e1547 has no audio post type, so the cover shows and the
+    // download action hands over the file.
+    file = downloadUrl;
+  } else {
+    file = fullview ?? downloadUrl;
+  }
+  // Video submissions have no `#submissionImg` fullview: fall back
+  // to the Download link when it points at a video file.
+  file ??= downloadUrl;
+  if (file == null || file.isEmpty) {
+    throw const FormatException(
+      'FurAffinity: submission page has no file URL.',
+    );
+  }
+  final String ext = _extensionOf(file);
+
+  final Element? artistNode = doc.querySelector(
+    '.submission-description-artist',
+  );
+  final Element? authorLink = artistNode?.querySelector('a[href^="/user/"]');
+  final String authorHref = authorLink?.attributes['href'] ?? '';
+  final String author =
+      RegExp(r'/user/(.+)/').firstMatch(authorHref)?.group(1) ?? '';
+
+  final Element? dateNode = doc.querySelector(
+    '.submission-description-header span.popup_date',
+  );
+  DateTime? createdAt;
+  final String? dataTime = dateNode?.attributes['data-time'];
+  if (dataTime != null) {
+    final int? seconds = int.tryParse(dataTime);
+    if (seconds != null) {
+      createdAt = DateTime.fromMillisecondsSinceEpoch(
+        seconds * 1000,
+        isUtc: true,
+      );
+    }
+  }
+  createdAt ??= furAffinityParseDate(dateNode?.attributes['title']);
+  createdAt ??= DateTime.fromMillisecondsSinceEpoch(0);
+
+  int stat(String title) {
+    final Element? node = doc.querySelector(
+      '.submission-page-stats > div[title="$title"] > div',
+    );
+    if (node == null) return 0;
+    final String digits = node.text.replaceAll(RegExp(r'[^0-9]'), '');
+    return int.tryParse(digits) ?? 0;
+  }
+
+  final int commentCount = stat('Comments');
+  final int favCount = stat('Favorites');
+  final String ratingText =
+      doc
+          .querySelector('.submission-page-stats div[class*="c-contentRating"]')
+          ?.text
+          .trim() ??
+      '';
+  final String ratingValue = furAffinityRating(ratingText) ?? 's';
+
+  final Map<String, String> contentStats = _contentStats(doc);
+  int width = 0;
+  int height = 0;
+  final RegExpMatch? resolution = RegExp(
+    r'(\d+)\s*x\s*(\d+)',
+  ).firstMatch(contentStats['Resolution'] ?? '');
+  if (resolution != null) {
+    width = int.tryParse(resolution.group(1)!) ?? 0;
+    height = int.tryParse(resolution.group(2)!) ?? 0;
+  }
+  // A video or document without a Resolution row keeps the
+  // preview's dimensions: 0/0 would make the aspect ratio NaN.
+  if (width <= 0 || height <= 0) {
+    width = 400;
+    height = 400;
+  }
+  final int size = furAffinityFileSize(contentStats['File Size']) ?? 0;
+
+  final List<String> keywords = _submissionTags(doc);
+
+  Element? favLink;
+  for (final Element link in doc.querySelectorAll(
+    '#submission-options a.button',
+  )) {
+    final String text = link.text.trim();
+    if (text == '+Fav' || text == '-Fav') {
+      favLink = link;
+      break;
+    }
+  }
+  favLink ??= doc.querySelector('div.favorite-nav a.button.standard');
+  if (favLink == null) {
+    throw const FormatException(
+      'FurAffinity: submission page has no fav button (signed out?).',
+    );
+  }
+  final String favHref = favLink.attributes['href'] ?? '';
+  if (favHref.isEmpty) {
+    throw const FormatException('FurAffinity: fav button has no link.');
+  }
+  final String favUrl = favHref.startsWith('http')
+      ? favHref
+      : '$baseUrl$favHref';
+  final bool isFavorited = favLink.text.trim() == '-Fav';
+
+  final Element? descriptionNode = doc.querySelector(
+    '.submission-description-text',
+  );
+  descriptionNode?.querySelector('div.submission-footer')?.remove();
+  final String description = descriptionNode?.text.trim() ?? '';
+
+  return (
+    post: Post(
+      id: id,
+      file: file,
+      sample: preview ?? file,
+      preview: preview ?? file,
+      width: width,
+      height: height,
+      ext: ext,
+      size: size,
+      variants: null,
+      // FurAffinity tags have no namespaces: every keyword is
+      // flat, and the submission's author is the artist, not a tag.
+      tags: {'general': keywords},
+      uploaderId: 0,
+      uploaderName: author.isEmpty ? null : author,
+      createdAt: createdAt,
+      updatedAt: null,
+      // No score on FurAffinity: the favorites count stands in.
+      score: favCount,
+      vote: null,
+      isDeleted: false,
+      rating: Rating.values.byName(ratingValue),
+      favCount: favCount,
+      isFavorited: isFavorited,
+      commentCount: commentCount,
+      description: description,
+      sources: const [],
+      pools: const [],
+      relationships: const Relationships(
+        parentId: null,
+        hasChildren: false,
+        hasActiveChildren: null,
+        children: [],
+      ),
+    ),
+    favUrl: favUrl,
+    isFavorited: isFavorited,
+  );
+}
+
+/// The `submission-content-stats` table as a label -> value map
+/// (`Category`, `Theme`, `Species`, `Resolution`, `File Size`).
+/// Text submissions omit some rows, so callers must tolerate
+/// misses.
+Map<String, String> _contentStats(Document doc) {
+  final Element? table = doc.querySelector('.submission-content-stats');
+  if (table == null) return const {};
+  final List<Element> spans = table.children
+      .where((e) => e.localName == 'span')
+      .toList();
+  if (spans.length < 2) return const {};
+  final List<String> labels = spans[0].children
+      .where((e) => e.localName == 'span')
+      .map((e) => e.text.trim())
+      .toList();
+  final List<String> values = spans[1].children
+      .where((e) => e.localName == 'span')
+      .map((e) => e.text.trim())
+      .toList();
+  if (labels.isEmpty || labels.length != values.length) return const {};
+  return {for (int i = 0; i < labels.length; i++) labels[i]: values[i]};
+}
+
+/// The submission's keywords (tags).
+///
+/// Each tag is a wrapper span holding an (empty) `.tag-block`
+/// anchor whose `data-tag-name` is the name. A legacy-format tag
+/// additionally renders its name as a `.tag-invalid` span next to
+/// the anchor — the same tag, not a second one, so names are
+/// de-duplicated in order. When a wrapper has no usable anchor,
+/// the invalid span's text is the name.
+List<String> _submissionTags(Document doc) {
+  final List<Element> containers = doc.querySelectorAll(
+    '.submission-tags span.tags',
+  );
+  final List<Element> effective = containers.isNotEmpty
+      ? containers
+      : doc.querySelectorAll('section.tags-row span.tags');
+  final List<String> tags = [];
+  final Set<String> seen = {};
+  void add(String? name) {
+    final String trimmed = name?.trim() ?? '';
+    if (trimmed.isNotEmpty && seen.add(trimmed)) tags.add(trimmed);
+  }
+
+  for (final Element container in effective) {
+    final Iterable<Element> wrappers = container.children.where(
+      (e) => e.localName == 'span',
+    );
+    if (wrappers.isNotEmpty) {
+      for (final Element wrapper in wrappers) {
+        add(wrapper.querySelector('.tag-block')?.attributes['data-tag-name']);
+        add(wrapper.querySelector('.tag-invalid')?.text);
+      }
+    } else {
+      // Older layout without wrapper spans: take any tag names
+      // found inside the container directly.
+      for (final Element el in container.querySelectorAll(
+        '.tag-block, .tag-invalid',
+      )) {
+        add(el.attributes['data-tag-name'] ?? el.text);
+      }
+    }
+  }
+  return tags;
+}
+
+String _extensionOf(String url) {
+  final String path = url.split('?').first.split('#').first;
+  final int dot = path.lastIndexOf('.');
+  final int slash = path.lastIndexOf('/');
+  if (dot < 0 || dot < slash) return 'jpg';
+  final String ext = path.substring(dot + 1).toLowerCase();
+  if (ext.isEmpty || ext.length > 5 || !RegExp(r'^[a-z0-9]+$').hasMatch(ext)) {
+    return 'jpg';
+  }
+  return ext;
+}
+
+/// The user a page was served to, as named by the mobile navigation
+/// every logged-in FurAffinity page carries. `null` when the page
+/// was served logged out.
+({String username, String displayUsername})? furAffinityLoggedInUser(
+  Document doc,
+) {
+  final Element? link = doc.querySelector(
+    'body div.mobile-navigation div.nav-ac-container '
+    'article.nav-ac-content div.mobile-nav-content-container '
+    'div.aligncenter h2 a',
+  );
+  if (link == null) return null;
+  final String href = link.attributes['href'] ?? '';
+  final String? username = RegExp(r'/user/(.+)/').firstMatch(href)?.group(1);
+  if (username == null || username.isEmpty) return null;
+  return (username: username, displayUsername: link.text.trim());
+}
+
+/// A parsed FurAffinity user page (`/user/:name/`).
+///
+/// FurAffinity user ids are UUIDs, not ints, so e1547's numeric id
+/// is 0 here and the username is the identity. The avatar is read
+/// from the page when present (`//a.furaffinity.net/<id>/<name>.gif`)
+/// and falls back to the constructed URL. Stats come from the
+/// left-column Stats table (`Views:`, `Submissions:`, `Favs:`,
+/// `Comments Earned:`, `Comments Made:`, `Journals:`); the join date
+/// and the title come from the `.user-title` text
+/// (`Digital Artist | Registered: Apr 28, 2015 09:45`).
+User furAffinityUserPage(Document doc, {required String name}) {
+  final Element? authorNode = doc.querySelector(
+    'userpage-nav-header username div.c-usernameBlock '
+    'a.c-usernameBlock__displayName',
+  );
+  final String href = authorNode?.attributes['href'] ?? '';
+  final String username =
+      RegExp(r'/user/(.+)/').firstMatch(href)?.group(1) ?? name;
+
+  String? avatarUrl;
+  final String? avatarSrc = doc
+      .querySelector('userpage-nav-avatar img')
+      ?.attributes['src'];
+  if (avatarSrc != null && avatarSrc.isNotEmpty) {
+    avatarUrl = avatarSrc.startsWith('//') ? 'https:$avatarSrc' : avatarSrc;
+  }
+  avatarUrl ??= furAffinityAvatarUrl(username);
+
+  final String? bio = doc.querySelector('div.userpage-profile')?.text.trim();
+
+  String? levelString;
+  DateTime? joinDate;
+  final String titleText = doc.querySelector('.user-title')?.text.trim() ?? '';
+  if (titleText.isNotEmpty) {
+    final List<String> parts = titleText.split('|');
+    if (parts.isNotEmpty) {
+      final String title = parts[0].trim();
+      if (title.isNotEmpty) levelString = title;
+    }
+    final RegExpMatch? registered = RegExp(
+      r'Registered:\s*(.+)',
+    ).firstMatch(titleText);
+    if (registered != null) {
+      joinDate = furAffinityParseDate(registered.group(1));
+    }
+  }
+
+  final Map<String, int> stats = _userStats(doc);
+  return User(
+    id: 0,
+    name: username,
+    avatarId: null,
+    avatarUrl: avatarUrl,
+    about: UserAbout(bio: bio?.isEmpty ?? true ? null : bio, comission: null),
+    stats: UserStats(
+      createdAt: joinDate,
+      levelString: levelString,
+      favoriteCount: stats['Favs'],
+      postUpdateCount: null,
+      postUploadCount: stats['Submissions'],
+      forumPostCount: null,
+      commentCount: stats['Comments Made'],
+      poolUpdateCount: null,
+      artistUpdateCount: null,
+      wikiUpdateCount: null,
+      noteUpdateCount: null,
+      uploadKarma: null,
+      uploadSlots: null,
+      positiveFeedbackCount: null,
+      neutralFeedbackCount: null,
+      negativeFeedbackCount: null,
+    ),
+  );
+}
+
+/// The user page's Stats table as a label -> count map.
+///
+/// The table renders two stats per cell (`Views: 30511
+/// Submissions: 1175 Favs: 25695`), and the comment labels come out
+/// as `Comments Cmts Earned` / `Comments Cmts Made` (the `Comments`
+/// heading plus the `Cmts Earned` sub-label), so those are
+/// normalized to `Comments Earned` / `Comments Made`.
+Map<String, int> _userStats(Document doc) {
+  Element? table = doc.querySelector('section.userpage-left-column div.table');
+  table ??= doc.querySelector('div.userpage-section-right div.table');
+  if (table == null) return const {};
+  final Map<String, int> stats = {};
+  final RegExp line = RegExp(r'([A-Za-z ]+):\s*([\d,]+)');
+  for (final RegExpMatch match in line.allMatches(table.text)) {
+    String label = match.group(1)!.trim();
+    if (label.startsWith('Comments Cmts ')) {
+      label = 'Comments ${label.substring('Comments Cmts '.length)}';
+    }
+    final int? value = int.tryParse(match.group(2)!.replaceAll(',', ''));
+    if (value != null) stats[label] = value;
+  }
+  return stats;
+}
+
+/// The message of a FurAffinity system error/message page, or `null`
+/// when the page is a normal page. FurAffinity renders failures
+/// (deleted submissions, disabled users, bad requests) as HTML
+/// pages with a "System Error" header instead of an HTTP error.
+String? furAffinitySystemMessage(Document doc) {
+  final String? title = doc.querySelector('head title')?.text.trim();
+  final Element? header = doc.querySelector('div.section-header');
+  final String headerText = header?.text.trim() ?? '';
+  final Element? redirect = doc.querySelector('div.redirect-message');
+  final String redirectText = redirect?.text.trim() ?? '';
+  if (title == 'System Error' || headerText == 'System Error') {
+    final String message = redirectText.isNotEmpty ? redirectText : headerText;
+    return message.isEmpty ? 'System Error' : message;
+  }
+  if (redirectText.startsWith('Error encountered')) {
+    return redirectText;
+  }
+  return null;
+}
+
+/// Parses HTML text into a [Document]. Separated for tests.
+Document furAffinityParseHtml(String html) => parse(html);

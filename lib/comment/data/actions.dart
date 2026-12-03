@@ -17,8 +17,19 @@ Future<bool> replyComment({
         (match) => '',
       )
       .trim();
-  body =
-      '[quote]"${comment.creatorName}":/users/${comment.creatorId} said:\n$body[/quote]\n';
+  if (isPhilomenaHost(context.read<Client>().host)) {
+    // Philomena comments quote with `> ` lines, not e621's
+    // `[quote]...[/quote]` DText block.
+    body = body
+        .trim()
+        .split('\n')
+        .map((line) => line.isEmpty ? '>' : '> $line')
+        .join('\n');
+    body = '$body\n\n';
+  } else {
+    body =
+        '[quote]"${comment.creatorName}":/users/${comment.creatorId} said:\n$body[/quote]\n';
+  }
   return writeComment(context: context, postId: comment.postId, text: body);
 }
 
@@ -33,6 +44,22 @@ Future<bool> writeComment({
   String? text,
   Comment? comment,
 }) async {
+  final Client client = context.read<Client>();
+  // On Philomena hosts posting runs through the website session
+  // (the JSON API has no comment endpoints): stop here with a
+  // pointer instead of opening an editor whose submit would fail.
+  if (isPhilomenaHost(client.host) &&
+      !hasPhilomenaWebSession(client.identity.headers)) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'Posting a comment needs a website session: open this account, '
+          'tap Edit, then "Website session", and sign in on the website.',
+        ),
+      ),
+    );
+    return false;
+  }
   bool sent = false;
   await Navigator.of(context).push(
     MaterialPageRoute(
@@ -46,7 +73,15 @@ Future<bool> writeComment({
             final mutation = comment == null
                 ? client.comments.useCreate(postId: postId)
                 : client.comments.useUpdate(id: comment.id, postId: postId);
-            if ((await mutation.mutate(text)).isError) {
+            final result = await mutation.mutate(text);
+            if (result.isError) {
+              // The website-write helper's own wording (session
+              // expired, rate limit) already tells the user what to
+              // do; surface it instead of the generic failure.
+              final Object? error = result.error;
+              if (error is UnsupportedError) {
+                return '${error.message}';
+              }
               return 'Failed to send comment!';
             }
             sent = true;
