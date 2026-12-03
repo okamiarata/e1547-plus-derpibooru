@@ -1,3 +1,4 @@
+import 'package:e1547/identity/identity.dart';
 import 'package:e1547/pool/pool.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -14,7 +15,15 @@ void main() {
 
   setUp(() async {
     fake = await FakeE621.start();
-    client = PoolClient(dio: dioFor(fake));
+    client = PoolClient(
+      dio: dioFor(fake),
+      identity: Identity(
+        id: 1,
+        host: fake.url,
+        username: 'tester',
+        headers: null,
+      ),
+    );
   });
 
   tearDown(() => fake.stop());

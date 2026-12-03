@@ -749,6 +749,56 @@ def philomena_user_from_json(data: dict) -> dict:
     }
 
 
+def parse_character_publication_link(link: str) -> tuple | None:
+    """Mirror of parseCharacterPublicationLink in
+    lib/studio/data/tag_sync.dart: a publication link -> (host,
+    kind, post id), or None when the link is not a supported
+    publication."""
+    from urllib.parse import urlparse
+
+    uri = urlparse(link.strip())
+    if not uri.hostname:
+        return None
+    host = uri.hostname.lower()
+    if host.startswith("www."):
+        host = host[4:]
+    segments = [s for s in uri.path.split("/") if s]
+    if len(segments) < 2:
+        return None
+    try:
+        post_id = int(segments[1])
+    except ValueError:
+        return None
+    if host in {"derpibooru.org", "furbooru.org", "ponybooru.org",
+                "tantabus.ai"} and segments[0] == "images":
+        return (host, "philomena", post_id)
+    if host in {"e621.net", "e926.net", "blep.art"} \
+            and segments[0] == "posts":
+        return (host, "e621", post_id)
+    if host == "furaffinity.net" and segments[0] == "view":
+        return (host, "furaffinity", post_id)
+    return None
+
+
+def flatten_e621_post_tags(post: dict) -> list:
+    """Mirror of flattenE621PostTags in lib/studio/data/tag_sync.dart:
+    an e621-family post's `tags` category map -> bare tag names,
+    de-duplicated in first-seen order."""
+    tags = post.get("tags")
+    if not isinstance(tags, dict):
+        return []
+    result = []
+    seen = set()
+    for value in tags.values():
+        if isinstance(value, list):
+            for tag in value:
+                name = str(tag)
+                if name and name not in seen:
+                    seen.add(name)
+                    result.append(name)
+    return result
+
+
 # ---------------------------------------------------------------------------
 # Live API helpers
 # ---------------------------------------------------------------------------
@@ -2244,6 +2294,94 @@ def main() -> int:
           "change",
           "void refresh() => notifyListeners();" in shared_nav_src)
 
+    # --- round 17: character gallery (OCs, fursonas, ponysonas) ---
+    # Characters live in the same app database (raw SQL table, no
+    # codegen); tags sync from a publication link on Philomena,
+    # e621-family or FurAffinity; the /characters route is the real
+    # gallery page now, not the placeholder.
+    storage_src = (root / "lib/app/data/storage.dart").read_text()
+    character_src = (root / "lib/studio/data/character.dart").read_text()
+    repo_src = (root / "lib/studio/data/repository.dart").read_text()
+    tagsync_src = (root / "lib/studio/data/tag_sync.dart").read_text()
+    fa_src = (root / "lib/post/data/furaffinity.dart").read_text()
+    gallery_src = (root / "lib/studio/widget/gallery.dart").read_text()
+    editor_src = (root / "lib/studio/widget/editor.dart").read_text()
+    check("source: characters table is raw SQL in the app database "
+          "(schema v10, created on fresh installs and upgrades)",
+          "int get schemaVersion => 10" in storage_src
+          and "charactersTableSql" in storage_src
+          and "CREATE TABLE IF NOT EXISTS characters_table" in storage_src
+          and "if (from < 10)" in storage_src)
+    check("source: character model has the full profile (type, "
+          "species, stories, lore, wishes, values, skills, gender "
+          "identity, sexuality, pronouns, images, tags)",
+          all(field in character_src for field in (
+              "enum CharacterType", "oc('OC')", "fursona('Fursona')",
+              "ponysona('Ponysona')", "final String stories",
+              "final String lore", "final String wishes",
+              "final String values", "final String skills",
+              "final String genderIdentity", "final String sexuality",
+              "final String pronouns", "final List<CharacterImage> images",
+              "final List<String> tags", "final String? tagSource",
+              "final String? tagLink"))
+          and "CharacterImage.fromJson" in character_src
+          and "StudioCharacter.fromRow" in character_src)
+    check("source: character repository is raw SQL with a version "
+          "notifier for rebuilds",
+          "class CharacterRepository" in repo_src
+          and "customSelect" in repo_src
+          and "customStatement" in repo_src
+          and "ValueNotifier<int> version" in repo_src
+          and "Future<int> insert" in repo_src
+          and "Future<void> update" in repo_src
+          and "Future<void> delete" in repo_src
+          and "storeLocalImage" in repo_src)
+    check("source: tag sync covers Philomena, e621-family and "
+          "FurAffinity links, with a public FA keywords parser",
+          "parseCharacterPublicationLink" in tagsync_src
+          and "/api/v1/json/images/" in tagsync_src
+          and "/posts/" in tagsync_src and ".json" in tagsync_src
+          and "furAffinitySubmissionTagsFromHtml" in tagsync_src
+          and "furAffinitySubmissionTagsFromHtml" in fa_src
+          and "class CharacterTagSyncException" in tagsync_src)
+    check("source: /characters is the real gallery page (grid, "
+          "filters, add/edit/detail), not the placeholder",
+          "builder: (context) => const CharactersPage()" in nav_src
+          and "class CharactersPage" in gallery_src
+          and "CharacterEditorPage" in gallery_src
+          and "CharacterDetailPage" in gallery_src
+          and "ChoiceChip" in gallery_src
+          and "class CharacterEditorPage" in editor_src
+          and "Sync tags from link" in editor_src
+          and "TagInput" in editor_src)
+    for link, expected in {
+        "https://derpibooru.org/images/3942193":
+            ("derpibooru.org", "philomena", 3942193),
+        "https://www.tantabus.ai/images/123?filter_id=2":
+            ("tantabus.ai", "philomena", 123),
+        "https://e621.net/posts/1234567":
+            ("e621.net", "e621", 1234567),
+        "https://blep.art/posts/99": ("blep.art", "e621", 99),
+        "https://www.furaffinity.net/view/4483888/":
+            ("furaffinity.net", "furaffinity", 4483888),
+    }.items():
+        check(f"link parser {link} -> {expected}",
+              parse_character_publication_link(link) == expected,
+              str(parse_character_publication_link(link)))
+    for link in ("", "not a link",
+                 "https://derpibooru.org/images/abc",
+                 "https://derpibooru.org/tags/wolf",
+                 "https://example.com/view/123"):
+        check(f"link parser rejects {link!r}",
+              parse_character_publication_link(link) is None)
+    check("e621 tags flatten de-duplicates across categories",
+          flatten_e621_post_tags({
+              "tags": {"general": ["wolf", "male"],
+                       "artist": ["okamiarata"],
+                       "character": ["wolf"]},
+          }) == ["wolf", "male", "okamiarata"]
+          and flatten_e621_post_tags({"id": 1}) == [])
+
     # --- live: Anubis denies the app's user agent on HTML pages,
     # while a generic browser-like agent gets the JS challenge.
     # (This is why the capture WebView keeps its native agent.) ---
@@ -3168,6 +3306,20 @@ def main() -> int:
         check(f"upload: {host_label} upload route enforces auth "
               f"(401/403, not 404)",
               status in (401, 403), f"HTTP {status}")
+
+    # --- live: round 17 — the tag sync's Philomena path reads a
+    # real image's tags (image 3942193, the one Okami reported the
+    # comments bug on). e621/FA sync paths are covered by the
+    # offline parser checks above; FA cannot be reached from this
+    # VM (Cloudflare) and needs a real-device check.
+    image = get_json("/api/v1/json/images/3942193", {})
+    image_tags = (image.get("image") or {}).get("tags") or []
+    check("characters: Derpibooru image endpoint returns tags for "
+          "the sync path",
+          isinstance(image_tags, list)
+          and len(image_tags) > 0
+          and all(isinstance(tag, str) for tag in image_tags),
+          f"tags={image_tags[:5]}")
 
     print(f"\n{CHECKS - len(FAILURES)}/{CHECKS} checks passed.")
     if FAILURES:

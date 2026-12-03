@@ -221,12 +221,7 @@ final List<RouterDrawerDestination> rootDestintations = [
     path: '/characters',
     name: 'Characters',
     icon: const Icon(Icons.pets),
-    builder: (context) => const StudioPlaceholderPage(
-      title: 'Characters',
-      description:
-          'Your characters — OCs, fursonas and ponysonas — will '
-          'live here, with their stories, lore and details.',
-    ),
+    builder: (context) => const CharactersPage(),
     group: _drawerCharactersGroup,
     visible: _visibleInCharacters,
   ),

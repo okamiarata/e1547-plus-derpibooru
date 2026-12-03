@@ -1,0 +1,227 @@
+import 'dart:io';
+
+import 'package:dio/dio.dart';
+import 'package:e1547/identity/identity.dart';
+import 'package:e1547/post/post.dart';
+import 'package:e1547/shared/shared.dart';
+import 'package:flutter/material.dart';
+
+/// The stored FurAffinity website session cookies (`a` + `b`) of the
+/// first signed-in FurAffinity identity, as one `Cookie` header
+/// value, or `null` when no FurAffinity account has a session.
+/// Tag sync sends them when fetching a FurAffinity submission page:
+/// public submissions usually load without, but Cloudflare may
+/// still demand the session.
+Future<String?> furAffinitySessionCookie(BuildContext context) async {
+  final List<Identity> identities = await context.read<IdentityClient>().all();
+  for (final Identity identity in identities) {
+    if (!isFurAffinityHost(identity.host)) continue;
+    if (!hasFurAffinitySession(identity.headers)) continue;
+    final Map<String, String> cookies = furAffinitySessionCookies(
+      identity.headers,
+    );
+    if (cookies.isEmpty) continue;
+    return cookies.entries
+        .map((entry) => '${entry.key}=${entry.value}')
+        .join('; ');
+  }
+  return null;
+}
+
+/// Tags synced from a publication where the character already
+/// appears, so the user does not have to type them by hand.
+///
+/// Supported links (anything else throws [CharacterTagSyncException]):
+/// - Philomena (Derpibooru, Tantabus, Furbooru, Ponybooru):
+///   `…/images/<id>` → `GET /api/v1/json/images/<id>`, `tags`.
+/// - e621 family (e621, e926, blep.art): `…/posts/<id>` →
+///   `GET /posts/<id>.json`, the `tags` category map flattened.
+/// - FurAffinity: `…/view/<id>` → the submission page's keywords,
+///   parsed with the FA adapter's selectors (pass the stored FA
+///   session cookies as `furAffinityCookie` when the account has
+///   them — public submissions usually load without, but
+///   Cloudflare may still demand the session).
+///
+/// The fetch uses a plain browser-like Dio (no identity attached):
+/// the link's host may differ from the active source, and the
+/// public post endpoints need no auth.
+class CharacterTagSyncException implements Exception {
+  const CharacterTagSyncException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+/// A parsed publication link: which site it is on and which post.
+typedef CharacterPublicationLink = ({String host, String kind, int id});
+
+/// Parses a publication link into its host, site kind
+/// (`philomena`, `e621` or `furaffinity`) and post id, or `null`
+/// when the link is not a supported publication.
+CharacterPublicationLink? parseCharacterPublicationLink(String link) {
+  final Uri? uri = Uri.tryParse(link.trim());
+  if (uri == null || uri.host.isEmpty) return null;
+  final String host = _hostName(uri.host);
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  if (segments.length < 2) return null;
+  final int? id = int.tryParse(segments[1]);
+  if (id == null) return null;
+  if (philomenaHosts.contains(host) && segments[0] == 'images') {
+    return (host: host, kind: 'philomena', id: id);
+  }
+  if (_e621Hosts.contains(host) && segments[0] == 'posts') {
+    return (host: host, kind: 'e621', id: id);
+  }
+  if (host == 'furaffinity.net' && segments[0] == 'view') {
+    return (host: host, kind: 'furaffinity', id: id);
+  }
+  return null;
+}
+
+/// The result of a tag sync: the tags, the host they came from and
+/// the link they were synced from.
+class CharacterTagSyncResult {
+  const CharacterTagSyncResult({
+    required this.tags,
+    required this.source,
+    required this.link,
+  });
+
+  final List<String> tags;
+
+  final String source;
+
+  final String link;
+}
+
+/// Fetches the tags of the publication at [link].
+Future<CharacterTagSyncResult> syncCharacterTagsFromLink(
+  String link, {
+  String? furAffinityCookie,
+}) async {
+  final CharacterPublicationLink? parsed = parseCharacterPublicationLink(link);
+  if (parsed == null) {
+    throw const CharacterTagSyncException(
+      'That link is not a Derpibooru, e621, blep.art or FurAffinity post.',
+    );
+  }
+  final Dio dio = Dio(
+    BaseOptions(
+      headers: {
+        HttpHeaders.userAgentHeader: _browserUserAgent,
+        if (furAffinityCookie != null)
+          HttpHeaders.cookieHeader: furAffinityCookie,
+      },
+      connectTimeout: const Duration(seconds: 30),
+      sendTimeout: const Duration(seconds: 30),
+      receiveTimeout: const Duration(seconds: 30),
+    ),
+  );
+  try {
+    switch (parsed.kind) {
+      case 'philomena':
+        final Response response = await dio.get(
+          'https://${parsed.host}/api/v1/json/images/${parsed.id}',
+        );
+        final Map<String, dynamic> data = response.data as Map<String, dynamic>;
+        final List<Object?> tags =
+            (data['image'] as Map<String, dynamic>?)?['tags'] as List? ?? [];
+        // Philomena tag names carry spaces ("pinkie pie"); the app's
+        // tag input and searches use underscores, so sync stores the
+        // underscored form (the detail page shows them spaced again).
+        return CharacterTagSyncResult(
+          tags: tags.map((tag) => tag.toString().replaceAll(' ', '_')).toList(),
+          source: parsed.host,
+          link: link,
+        );
+      case 'e621':
+        final Response response = await dio.get(
+          'https://${parsed.host}/posts/${parsed.id}.json',
+        );
+        return CharacterTagSyncResult(
+          tags: flattenE621PostTags(response.data as Map<String, dynamic>),
+          source: parsed.host,
+          link: link,
+        );
+      case 'furaffinity':
+        final Response response = await dio.get(
+          'https://${parsed.host}/view/${parsed.id}',
+          options: Options(responseType: ResponseType.plain),
+        );
+        final List<String> tags = furAffinitySubmissionTagsFromHtml(
+          response.data as String,
+        );
+        if (tags.isEmpty) {
+          throw const CharacterTagSyncException(
+            'No keywords found on that submission — it may be hidden, '
+            'or the page did not load (FurAffinity may be asking for '
+            'a browser check).',
+          );
+        }
+        return CharacterTagSyncResult(
+          tags: tags,
+          source: parsed.host,
+          link: link,
+        );
+    }
+  } on DioException catch (e) {
+    throw CharacterTagSyncException(_dioErrorMessage(e));
+  }
+  throw const CharacterTagSyncException('Unsupported publication link.');
+}
+
+/// Flattens an e621-family post's `tags` category map
+/// (`{'general': [...], 'artist': [...], ...}`) into bare tag names,
+/// de-duplicated in first-seen order.
+List<String> flattenE621PostTags(Map<String, dynamic> post) {
+  final Map<String, dynamic>? tags = post['tags'] as Map<String, dynamic>?;
+  if (tags == null) return const [];
+  final List<String> result = [];
+  final Set<String> seen = {};
+  for (final Object? value in tags.values) {
+    if (value is List) {
+      for (final Object? tag in value) {
+        final String name = tag.toString();
+        if (name.isNotEmpty && seen.add(name)) result.add(name);
+      }
+    }
+  }
+  return result;
+}
+
+String _dioErrorMessage(DioException e) {
+  final int? status = e.response?.statusCode;
+  if (status == 404) {
+    return 'No post at that link (404). Check the link and try again.';
+  }
+  if (status == 403 || status == 429) {
+    return 'The site blocked this request (bot check, HTTP $status). '
+        'Open the post in your browser first, then try again.';
+  }
+  if (status != null) {
+    return 'The site answered with HTTP $status. Try again later.';
+  }
+  return 'Could not reach the site: ${e.message ?? e.type.name}. '
+      'Check your connection and try again.';
+}
+
+String _hostName(String host) {
+  String name = host.trim().toLowerCase();
+  if (name.startsWith('www.')) {
+    name = name.substring(4);
+  }
+  return name;
+}
+
+const Set<String> _e621Hosts = {'e621.net', 'e926.net', 'blep.art'};
+
+/// A generic browser user agent for the public fetches: the tag sync
+/// reads public pages, and Derpibooru's Anubis wall denies the app's
+/// own agent on HTML pages outright.
+const String _browserUserAgent =
+    'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 '
+    '(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';

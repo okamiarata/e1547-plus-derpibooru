@@ -1,3 +1,4 @@
+import 'package:e1547/identity/identity.dart';
 import 'package:e1547/user/user.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -14,7 +15,15 @@ void main() {
 
   setUp(() async {
     fake = await FakeE621.start();
-    client = UserClient(dio: dioFor(fake));
+    client = UserClient(
+      dio: dioFor(fake),
+      identity: Identity(
+        id: 1,
+        host: fake.url,
+        username: 'tester',
+        headers: null,
+      ),
+    );
   });
 
   tearDown(() => fake.stop());

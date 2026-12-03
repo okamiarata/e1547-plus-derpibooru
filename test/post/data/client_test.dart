@@ -29,7 +29,7 @@ void main() {
     final dio = createDefaultDio(identity);
     client = PostClient(
       dio: dio,
-      pools: PoolClient(dio: dio),
+      pools: PoolClient(dio: dio, identity: identity),
       traits: ValueNotifier(
         const Traits(
           id: 1,

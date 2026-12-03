@@ -380,6 +380,13 @@ Map<String, String> _contentStats(Document doc) {
   return {for (int i = 0; i < labels.length; i++) labels[i]: values[i]};
 }
 
+/// Keywords (tags) of a FurAffinity submission page, parsed from its
+/// raw HTML without needing the rest of the page (no fav button or
+/// stats required — used by the character gallery's tag sync, which
+/// only needs the keywords of a linked publication).
+List<String> furAffinitySubmissionTagsFromHtml(String html) =>
+    _submissionTags(parse(html));
+
 /// The submission's keywords (tags).
 ///
 /// Each tag is a wrapper span holding an (empty) `.tag-block`

@@ -1,0 +1,322 @@
+import 'package:e1547/app/app.dart';
+import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/studio.dart';
+import 'package:flutter/material.dart';
+
+/// The detail page of one character: all of its images, its tags and
+/// its full profile (stories, lore, wishes, values, skills, gender
+/// identity, sexuality, pronouns) and the publication its tags were
+/// synced from, if any.
+class CharacterDetailPage extends StatefulWidget {
+  const CharacterDetailPage({super.key, required this.characterId});
+
+  final int characterId;
+
+  @override
+  State<CharacterDetailPage> createState() => _CharacterDetailPageState();
+}
+
+class _CharacterDetailPageState extends State<CharacterDetailPage> {
+  late final CharacterRepository _repository = CharacterRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+
+  late Future<StudioCharacter?> _characterFuture = _repository.get(
+    widget.characterId,
+  );
+
+  int _imagePage = 0;
+
+  bool _syncing = false;
+
+  String? _syncMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    _repository.version.addListener(_refresh);
+  }
+
+  @override
+  void dispose() {
+    _repository.version.removeListener(_refresh);
+    super.dispose();
+  }
+
+  void _refresh() {
+    if (!mounted) return;
+    setState(() => _characterFuture = _repository.get(widget.characterId));
+  }
+
+  Future<void> _openEditor(StudioCharacter character) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => CharacterEditorPage(character: character),
+      ),
+    );
+  }
+
+  Future<void> _confirmDelete(StudioCharacter character) async {
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Delete ${character.name}?'),
+        content: const Text(
+          'This deletes the character and its local images. '
+          'This cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed ?? false) {
+      await _repository.delete(character.id!);
+      if (mounted) Navigator.of(context).pop();
+    }
+  }
+
+  Future<void> _resync(StudioCharacter character) async {
+    final String? link = character.tagLink;
+    if (link == null || link.isEmpty) return;
+    setState(() {
+      _syncing = true;
+      _syncMessage = null;
+    });
+    try {
+      final CharacterTagSyncResult result = await syncCharacterTagsFromLink(
+        link,
+        furAffinityCookie: await furAffinitySessionCookie(context),
+      );
+      await _repository.update(
+        character.copyWith(
+          tags: result.tags,
+          tagSource: result.source,
+          tagLink: result.link,
+          tagUpdated: DateTime.now(),
+        ),
+      );
+      if (!mounted) return;
+      setState(
+        () => _syncMessage =
+            'Synced ${result.tags.length} tags from ${result.source}.',
+      );
+    } on CharacterTagSyncException catch (e) {
+      if (!mounted) return;
+      setState(() => _syncMessage = e.message);
+    } on Object catch (e) {
+      if (!mounted) return;
+      setState(() => _syncMessage = e.toString());
+    } finally {
+      if (mounted) setState(() => _syncing = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<StudioCharacter?>(
+      future: _characterFuture,
+      builder: (context, snapshot) {
+        final StudioCharacter? character = snapshot.data;
+        return Scaffold(
+          appBar: TransparentAppBar(
+            child: DefaultAppBar(
+              title: Text(character?.name ?? 'Character'),
+              actions: [
+                if (character != null)
+                  IconButton(
+                    icon: const Icon(Icons.edit),
+                    tooltip: 'Edit character',
+                    onPressed: () => _openEditor(character),
+                  ),
+                if (character != null)
+                  IconButton(
+                    icon: const Icon(Icons.delete),
+                    tooltip: 'Delete character',
+                    onPressed: () => _confirmDelete(character),
+                  ),
+              ],
+            ),
+          ),
+          body: switch (snapshot.connectionState) {
+            ConnectionState.waiting => const Center(
+              child: HexagonalLoadingIndicator(),
+            ),
+            _ when snapshot.hasError => const IconMessage(
+              icon: Icon(Icons.warning_amber),
+              title: Text('Failed to load character'),
+            ),
+            _ when character == null => const IconMessage(
+              icon: Icon(Icons.warning_amber),
+              title: Text('Character not found'),
+            ),
+            _ => _body(character),
+          },
+        );
+      },
+    );
+  }
+
+  Widget _body(StudioCharacter character) {
+    return LimitedWidthLayout.builder(
+      builder: (context) => ListView(
+        padding: LimitedWidthLayout.of(
+          context,
+        ).padding.add(defaultActionListPadding),
+        children: [
+          if (character.images.isNotEmpty) ...[
+            SizedBox(
+              height: 320,
+              child: PageView.builder(
+                itemCount: character.images.length,
+                onPageChanged: (index) => setState(() => _imagePage = index),
+                itemBuilder: (context, index) => ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: CharacterImageView(
+                    repository: _repository,
+                    image: character.images[index],
+                  ),
+                ),
+              ),
+            ),
+            if (character.images.length > 1) ...[
+              const SizedBox(height: 8),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  for (int i = 0; i < character.images.length; i++)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 3),
+                      child: Icon(
+                        Icons.circle,
+                        size: 8,
+                        color: i == _imagePage
+                            ? Theme.of(context).colorScheme.primary
+                            : Theme.of(context).colorScheme.outline,
+                      ),
+                    ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 16),
+          ],
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              Chip(label: Text(character.type.label)),
+              if (character.species.isNotEmpty)
+                Chip(label: Text(character.species)),
+              if (character.pronouns.isNotEmpty)
+                Chip(label: Text(character.pronouns)),
+            ],
+          ),
+          if (character.tags.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            const Text('Tags', style: TextStyle(fontWeight: FontWeight.bold)),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final String tag in character.tags)
+                  Chip(
+                    label: Text(tag.replaceAll('_', ' ')),
+                    visualDensity: VisualDensity.compact,
+                  ),
+              ],
+            ),
+            if (character.tagSource != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  character.tagSource == 'manual'
+                      ? 'Tags added by hand.'
+                      : 'Tags from ${character.tagSource}'
+                            '${character.tagUpdated != null ? ' — synced ${character.tagUpdated!.toLocal().toString().split('.').first}' : ''}.',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+          ],
+          if (character.description.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            _section('Description', character.description),
+          ],
+          _richSection('Stories', character.stories),
+          _richSection('Lore', character.lore),
+          _richSection('Wishes', character.wishes),
+          _richSection('Values', character.values),
+          _richSection('Skills', character.skills),
+          _richSection('Gender identity', character.genderIdentity),
+          _richSection('Sexuality', character.sexuality),
+          if (character.tagLink != null && character.tagLink!.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      'Linked publication',
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(character.tagLink!, overflow: TextOverflow.ellipsis),
+                    if (_syncMessage != null) ...[
+                      const SizedBox(height: 8),
+                      Text(_syncMessage!),
+                    ],
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        FilledButton.tonalIcon(
+                          onPressed: () => launch(character.tagLink!),
+                          icon: const Icon(Icons.open_in_new),
+                          label: const Text('View'),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton.tonalIcon(
+                          onPressed: _syncing ? null : () => _resync(character),
+                          icon: const Icon(Icons.sync),
+                          label: Text(
+                            _syncing ? 'Syncing…' : 'Sync tags again',
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 16),
+        ],
+      ),
+    );
+  }
+
+  Widget _section(String title, String body) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
+      const SizedBox(height: 4),
+      Text(body),
+    ],
+  );
+
+  Widget _richSection(String title, String body) {
+    if (body.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: _section(title, body),
+    );
+  }
+}

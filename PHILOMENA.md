@@ -1051,6 +1051,61 @@ changes with the mode.
   check (open the drawer, tap each icon, confirm the menu
   changes and the mode survives an app restart).
 
+### Round 17 — character gallery: OCs, fursonas, ponysonas (2026-12-03)
+
+The characters mode (`/characters`) is a real gallery now, not the
+phase-1 placeholder. Local only: characters live in the app's
+Drift database (`characters_table`), with local images copied
+into the app support directory's `characters/` folder.
+
+- **Storage** — one raw-SQL table in the same `app.db` as follows
+  and tasks (`lib/app/data/storage.dart`, schema v10, created on
+  fresh installs and on upgrade from < 10). Raw SQL on purpose:
+  the table is not a generated Drift table (the generated files
+  are hand-maintained, and a new generated table would be ~1500
+  lines of generated code) — `CharacterRepository`
+  (`lib/studio/data/repository.dart`) reads it with
+  `customSelect`/`customStatement` and bumps a `ValueNotifier<int>
+  version` after every write, so widgets rebuild with a
+  `ValueListenableBuilder` + `FutureBuilder`. Deleting a
+  character deletes its local image files too.
+- **Model** (`lib/studio/data/character.dart`) — plain class,
+  no freezed: name, type (OC / fursona / ponysona), species,
+  pronouns, description, stories, lore, wishes, values, skills,
+  gender identity, sexuality, plus images (first = main image)
+  and tags. Images are `local` (file name in the characters
+  folder) or `url` (full remote URL).
+- **Tags** (`lib/studio/data/tag_sync.dart`) — the editor has a
+  tag-source picker (Manual + the app's preset sources) with the
+  app's tag autocomplete, or the user pastes a publication link
+  and taps "Sync tags from link": Philomena image links
+  (`…/images/<id>` → `GET /api/v1/json/images/<id>`, tags,
+  spaces converted to underscores for the app's tag input),
+  e621-family post links (`…/posts/<id>` →
+  `GET /posts/<id>.json`, the tags category map flattened),
+  FurAffinity submission links (`…/view/<id>` → the page's
+  keywords, via the new public `furAffinitySubmissionTagsFromHtml`
+  wrapper — the page fetch sends the stored FA session cookies
+  when the account has them). The detail page shows which source
+  the tags came from and can re-sync them. Unsupported links fail
+  with a readable message, never silently.
+- **UI** — `CharactersPage` (grid of main image + name, type
+  chips, search by name/species/tags, + button), `CharacterDetailPage` (image pager, type/species/pronouns chips, tag chips,
+  profile sections, linked publication card with View + re-sync,
+  edit/delete with a confirm dialog), `CharacterEditorPage`
+  (all fields, add images from the device — copied into the app
+  only on save, so cancelling leaves no orphan files — or from a
+  URL, star to make an image the main one, tag source + link
+  sync). The drawer entry and route (`/characters`) are
+  unchanged from phase 1.
+- **Untested live:** the gallery UI itself (create a character,
+  add images, sync tags from a Derpibooru link and from an FA
+  link, filters, delete) needs a real-device check. The
+  Derpibooru tag-sync path was verified live from the mapping
+  script (image 3942193 returns its tags); the FA path cannot be
+  reached from this VM (Cloudflare) and needs a real device with
+  a signed-in FA account.
+
 ## Forums (2026-12-01)
 
 The drawer's Topics page on a Philomena host shows Derpibooru's

@@ -11,6 +11,39 @@ import 'package:notified_preferences/notified_preferences.dart';
 // ignore: always_use_package_imports
 import 'storage.drift.dart';
 
+/// The user's own characters (OCs, fursonas, ponysonas) — the
+/// character gallery (round 17) stores them in the same app
+/// database as follows and tasks. Raw SQL on purpose: the table is
+/// not a generated Drift table (no codegen for it — the generated
+/// files are hand-maintained), so it is created with a plain
+/// `CREATE TABLE` in `onCreate`/`onUpgrade` and read through
+/// `CharacterRepository` with `customSelect`/`customStatement`.
+/// Lists (images, tags) are JSON columns.
+const String charactersTableSql = '''
+CREATE TABLE IF NOT EXISTS characters_table (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  type TEXT NOT NULL,
+  species TEXT,
+  description TEXT,
+  stories TEXT,
+  lore TEXT,
+  wishes TEXT,
+  values_text TEXT,
+  skills TEXT,
+  gender_identity TEXT,
+  sexuality TEXT,
+  pronouns TEXT,
+  images TEXT NOT NULL DEFAULT '[]',
+  tags TEXT NOT NULL DEFAULT '[]',
+  tag_source TEXT,
+  tag_link TEXT,
+  tag_updated TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+''';
+
 @DriftDatabase(
   tables: [
     IdentitiesTable,
@@ -29,12 +62,13 @@ class AppDatabase extends $AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 9;
+  int get schemaVersion => 10;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onCreate: (m) {
       return m.createAll().then((_) async {
+        await customStatement(charactersTableSql);
         await customStatement('''
               CREATE TRIGGER delete_identity_follows
               AFTER DELETE ON identities_table
@@ -107,6 +141,9 @@ class AppDatabase extends $AppDatabase {
         // createTable does not create indexes, unlike createAll.
         await m.create(fileCacheLookup);
         await m.create(fileCacheTouched);
+      }
+      if (from < 10) {
+        await customStatement(charactersTableSql);
       }
     },
     beforeOpen: (details) => customStatement('PRAGMA foreign_keys = ON'),
