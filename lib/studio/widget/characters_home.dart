@@ -106,6 +106,10 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
       appBar: const TransparentAppBar(
         child: DefaultAppBar(title: Text('Home')),
       ),
+      // The drawer is what opens the menu (and the mode switcher
+      // lives in it): without it the hamburger button never shows
+      // on this first route and the menu is unreachable.
+      drawer: const RouterDrawer(),
       floatingActionButton: FloatingActionButton(
         onPressed: () => _openEditor(),
         tooltip: 'Add character',

@@ -2932,8 +2932,24 @@ renderer already handles.
   `lib/identity/widget/session.dart`, `lib/pool/data/client.dart`,
   `lib/pool/widget/twitter.dart` (new), `pubspec.yaml` (`xml`
   direct dependency); `tool/philomena_mapping_check.py`: 552
-  checks (550/552 — the 2 live Nitter search checks fail with
-  HTTP 429, the instance rate-limiting this VM's IP; root is 200).
+  checks (549/552 — the 3 failures are live/environmental: the
+  FA /submit/ probe flaps 200/403 behind Cloudflare from this
+  VM, and the 2 live Nitter search checks get HTTP 429, the
+  instance rate-limiting this VM's IP; the Nitter root is 200).
+
+  Drawer fix (2026-12-04, after Okami reported the menu missing
+  in creator mode): the creator, characters and feeds Home/Search
+  pages built a plain Scaffold without `drawer: RouterDrawer()`,
+  so `getLeadingConfiguration` never showed the hamburger button
+  on those first routes and the menu (with the mode switcher
+  inside it) was unreachable. Fixed by passing
+  `drawer: const RouterDrawer()` on CreatorHomePage,
+  CharactersHomePage, FeedsPage, CreatorSearchPage,
+  CharactersSearchPage and FeedsSearchPage (PublishedWorksPage
+  already had it). Verified: `dart format` 0 changes,
+  `flutter analyze` no issues, studio tests 236/236, mapping
+  548/552 (the 4 failures are live/environmental: FxTwitter
+  trends empty, 3 Nitter 429s).
 
 ## Verification
 

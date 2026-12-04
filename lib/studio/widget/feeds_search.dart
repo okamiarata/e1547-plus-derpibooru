@@ -51,6 +51,10 @@ class _FeedsSearchPageState extends State<FeedsSearchPage> {
         appBar: const TransparentAppBar(
           child: DefaultAppBar(title: Text('Search feeds')),
         ),
+        // The drawer is what opens the menu (and the mode switcher
+        // lives in it): without it the hamburger button never shows
+        // on this first route and the menu is unreachable.
+        drawer: const RouterDrawer(),
         body: LimitedWidthLayout.builder(
           builder: (context) => Column(
             children: [
