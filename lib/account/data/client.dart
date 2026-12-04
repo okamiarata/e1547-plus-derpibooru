@@ -126,12 +126,27 @@ class AccountClient with Disposable {
       // refuses unsigned requests with a plain message (see
       // PostClient._faGetDocument). A challenge response is not
       // "available" and is thrown so the resolver is offered.
-      final Response response = await dio.get(
-        '/',
-        options: Options(responseType: ResponseType.plain),
-      );
+      //
+      // Dio throws on a 403 instead of returning the response, so
+      // the challenge has to be converted in both places: the
+      // thrown error and the (200) response.
+      final Response response;
+      try {
+        response = await dio.get(
+          '/',
+          options: Options(responseType: ResponseType.plain),
+        );
+      } on DioException catch (e) {
+        if (isCloudflareChallenge(e.response)) {
+          throw FurAffinityChallengeException(
+            requestOptions: e.requestOptions,
+            response: e.response,
+          );
+        }
+        rethrow;
+      }
       if (isCloudflareChallenge(response)) {
-        throw DioException(
+        throw FurAffinityChallengeException(
           requestOptions: response.requestOptions,
           response: response,
         );
@@ -306,7 +321,7 @@ class AccountClient with Disposable {
       );
       final String html = response.data as String? ?? '';
       if (isCloudflareChallenge(response) || isFurAffinityChallengeHtml(html)) {
-        throw DioException(
+        throw FurAffinityChallengeException(
           requestOptions: response.requestOptions,
           response: response,
         );

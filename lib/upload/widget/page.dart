@@ -1279,6 +1279,10 @@ class _UploadPageState extends State<UploadPage> {
             ],
           ),
         ),
+        // Sections keep the menu button: the drawer lives on this page.
+        // (The leading stays the custom back button: Upload is a
+        // multi-step form and _goBack walks its steps.)
+        drawer: const RouterDrawer(),
         body: LimitedWidthLayout.builder(
           builder: (context) {
             final List<Identity>? identities = snapshot.data;

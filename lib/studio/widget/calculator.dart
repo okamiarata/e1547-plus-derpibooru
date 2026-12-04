@@ -355,6 +355,8 @@ class _PriceCalculatorPageState extends State<PriceCalculatorPage> {
       appBar: const TransparentAppBar(
         child: DefaultAppBar(title: Text('Price calculator')),
       ),
+      // Sections keep the menu button: the drawer lives on this page.
+      drawer: const RouterDrawer(),
       body: LimitedWidthLayout.builder(
         builder: (context) => ListView(
           padding: LimitedWidthLayout.of(

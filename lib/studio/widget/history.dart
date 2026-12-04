@@ -83,6 +83,8 @@ class _StudioHistoryPageState extends State<StudioHistoryPage> {
           ],
         ),
       ),
+      // Sections keep the menu button: the drawer lives on this page.
+      drawer: const RouterDrawer(),
       body: LimitedWidthLayout.builder(
         builder: (context) => ValueListenableBuilder<int>(
           valueListenable: StudioRepository.version,

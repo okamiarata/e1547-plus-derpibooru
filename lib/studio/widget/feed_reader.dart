@@ -1,0 +1,450 @@
+import 'dart:io';
+
+import 'package:desktop_webview_window/desktop_webview_window.dart';
+import 'package:e1547/app/app.dart';
+import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/studio.dart';
+import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:webview_flutter/webview_flutter.dart';
+
+/// Embed URL for a YouTube video link, or null when the link is
+/// not a YouTube video page. The reader plays video items
+/// through this embed instead of the watch page.
+String? youTubeEmbedUrl(String link) {
+  final String? id = youTubeVideoId(link);
+  if (id == null) return null;
+  return 'https://www.youtube.com/embed/$id';
+}
+
+/// Sanitizes feed HTML for the in-app reader: scripts and
+/// embedded stylesheets go (the reader supplies its own CSS),
+/// event-handler attributes and `javascript:` links go too.
+/// Iframes stay — a YouTube embed is one, and the reader adds
+/// one for video items. Links and images are untouched, so the
+/// article still looks like the article.
+String sanitizeFeedHtml(String html) {
+  String result = html.replaceAll(
+    RegExp(r'<script[^>]*>.*?</script>', caseSensitive: false, dotAll: true),
+    '',
+  );
+  result = result.replaceAll(
+    RegExp(r'<style[^>]*>.*?</style>', caseSensitive: false, dotAll: true),
+    '',
+  );
+  result = result.replaceAll(
+    RegExp(r'''\s+on\w+\s*=\s*"[^"]*"''', caseSensitive: false),
+    '',
+  );
+  result = result.replaceAll(
+    RegExp(r"\s+on\w+\s*=\s*'[^']*'", caseSensitive: false),
+    '',
+  );
+  result = result.replaceAllMapped(
+    RegExp(r'''(href|src)\s*=\s*(["'])\s*javascript:''', caseSensitive: false),
+    (match) => '${match.group(1)}=${match.group(2)}blocked:',
+  );
+  return result;
+}
+
+String _escapeText(String text) => text
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+
+String _escapeAttribute(String text) =>
+    text.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
+
+String _hex(Color color) =>
+    '#${color.toARGB32().toRadixString(16).padLeft(8, '0').substring(2)}';
+
+/// The media block the reader shows above an item's body, when
+/// the item has playable media the body does not already carry:
+/// a YouTube embed for video items, a `<video>` for a video
+/// file, an `<audio>` for an audio file. Empty when there is
+/// nothing to play, or when the body already has its own
+/// `<video>` / `<audio>` / YouTube embed.
+String feedReaderMediaBlock(FeedItem item) {
+  final String body = (item.content ?? '').toLowerCase();
+  if (body.contains('<video') ||
+      body.contains('<audio') ||
+      body.contains('youtube.com/embed')) {
+    return '';
+  }
+  if (item.kind == FeedItemKind.video) {
+    final String? embed = youTubeEmbedUrl(item.link);
+    if (embed != null) {
+      return '<div class="media"><iframe src="${_escapeAttribute(embed)}" '
+          'allowfullscreen frameborder="0" allow="accelerometer; autoplay; '
+          'clipboard-write; encrypted-media; gyroscope; '
+          'picture-in-picture"></iframe></div>';
+    }
+  }
+  final String? media = item.mediaUrl;
+  if (media != null) {
+    if (item.kind == FeedItemKind.video) {
+      return '<div class="media"><video controls preload="metadata" '
+          'src="${_escapeAttribute(media)}"></video></div>';
+    }
+    if (item.kind == FeedItemKind.audio) {
+      return '<div class="media"><audio controls preload="metadata" '
+          'src="${_escapeAttribute(media)}"></audio></div>';
+    }
+  }
+  return '';
+}
+
+/// The full HTML document the reader renders for an item with
+/// feed content: title, feed name + date, the media block, then
+/// the sanitized body. A `<base>` tag resolves the body's
+/// relative image/media URLs against the article URL, and the
+/// base CSS follows the app theme (dark background, readable
+/// text, images and players capped to the screen width).
+String buildFeedReaderHtml({
+  required FeedItem item,
+  required Color background,
+  required Color foreground,
+  required Color muted,
+  required Color link,
+}) {
+  final String date = item.published == null
+      ? ''
+      : ' • ${item.published!.year}-'
+            '${item.published!.month.toString().padLeft(2, '0')}-'
+            '${item.published!.day.toString().padLeft(2, '0')}';
+  final StringBuffer html = StringBuffer();
+  html.write('<!DOCTYPE html><html><head><meta charset="utf-8">');
+  html.write(
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+  );
+  html.write('<base href="${_escapeAttribute(item.link)}">');
+  html.write('<style>');
+  html.write(
+    'body{background:${_hex(background)};color:${_hex(foreground)};'
+    " font-family:-apple-system,'Segoe UI',Roboto,sans-serif;"
+    ' font-size:17px;line-height:1.6;margin:0;padding:16px;'
+    ' overflow-wrap:break-word;}',
+  );
+  html.write('h1{font-size:22px;line-height:1.3;margin:0 0 4px;}');
+  html.write('.meta{color:${_hex(muted)};font-size:13px;margin:0 0 16px;}');
+  html.write('img,video,iframe{max-width:100%;height:auto;}');
+  html.write('img{display:block;margin:12px auto;border-radius:8px;}');
+  html.write('video,audio{width:100%;}');
+  html.write(
+    '.media{margin:0 0 16px;}'
+    ' .media iframe{width:100%;aspect-ratio:16/9;border:0;border-radius:8px;}',
+  );
+  html.write('a{color:${_hex(link)};}');
+  html.write('pre,code{white-space:pre-wrap;overflow-wrap:break-word;}');
+  html.write(
+    'blockquote{border-left:3px solid ${_hex(muted)};margin-left:0;'
+    ' padding-left:12px;color:${_hex(muted)};}',
+  );
+  html.write('table{max-width:100%;display:block;overflow-x:auto;}');
+  html.write('</style></head><body>');
+  html.write('<h1>${_escapeText(item.title)}</h1>');
+  html.write(
+    '<p class="meta">${_escapeText(item.feedTitle)} • ${item.kind.label}$date</p>',
+  );
+  html.write(feedReaderMediaBlock(item));
+  if (item.hasContent) {
+    html.write(sanitizeFeedHtml(item.content!));
+  } else {
+    html.write(
+      '<p>The feed published no readable body for this item — '
+      'use “Open in browser” above to read the full article.</p>',
+    );
+  }
+  html.write('</body></html>');
+  return html.toString();
+}
+
+/// The in-app reader for a feed item (Feeds mode): the item's
+/// HTML body with its images, video and audio, rendered in the
+/// app's WebView instead of the browser.
+///
+/// - Mobile and macOS: an embedded `webview_flutter` WebView.
+///   JavaScript is on (a YouTube embed and real article pages
+///   need it), but the injected body is sanitized first, so no
+///   feed script ever runs. Links to other sites open in the
+///   browser; same-site links stay in the reader.
+/// - Windows and Linux: `webview_flutter` has no implementation
+///   there, so the article opens in a `desktop_webview_window`
+///   native window (the same stack the Philomena website helper
+///   uses) and this page shows what opened and how to reopen it.
+/// - When the feed carried no readable body, the reader loads
+///   the article URL itself in the same WebView instead.
+///
+/// "Open in browser" stays in the app bar (the old tap
+/// behavior), as an option — the reader is the default, not the
+/// only way out.
+class FeedReaderPage extends StatefulWidget {
+  const FeedReaderPage({super.key, required this.item, this.contentBuilder});
+
+  final FeedItem item;
+
+  /// Test seam: builds the content area instead of the platform
+  /// WebView. Production passes nothing and gets the real reader.
+  final Widget Function(BuildContext context, FeedItem item)? contentBuilder;
+
+  @override
+  State<FeedReaderPage> createState() => _FeedReaderPageState();
+}
+
+class _FeedReaderPageState extends State<FeedReaderPage> {
+  WebViewController? _controller;
+
+  bool _loading = true;
+
+  bool _error = false;
+
+  bool _started = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (philomenaDesktopWebView || widget.contentBuilder != null) return;
+    _controller = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setBackgroundColor(Colors.transparent)
+      ..setNavigationDelegate(
+        NavigationDelegate(
+          onPageFinished: (_) {
+            if (mounted) setState(() => _loading = false);
+          },
+          onWebResourceError: (error) {
+            if (mounted && error.isForMainFrame == true) {
+              setState(() => _error = true);
+            }
+          },
+          onNavigationRequest: (request) {
+            final Uri? uri = Uri.tryParse(request.url);
+            final Uri base = Uri.parse(widget.item.link);
+            if (uri == null) return NavigationDecision.prevent;
+            // The injected document itself and same-site links
+            // stay in the reader; anything else is an external
+            // link and opens in the browser instead.
+            if (uri.scheme == 'about' ||
+                uri.scheme == 'data' ||
+                uri.host == base.host) {
+              return NavigationDecision.navigate;
+            }
+            launch(request.url);
+            return NavigationDecision.prevent;
+          },
+        ),
+      );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started || _controller == null) return;
+    _started = true;
+    final ThemeData theme = Theme.of(context);
+    if (widget.item.hasContent) {
+      _controller!.loadHtmlString(
+        buildFeedReaderHtml(
+          item: widget.item,
+          background: theme.scaffoldBackgroundColor,
+          foreground: theme.colorScheme.onSurface,
+          muted: theme.colorScheme.onSurfaceVariant,
+          link: theme.colorScheme.primary,
+        ),
+        baseUrl: widget.item.link,
+      );
+    } else {
+      _controller!.loadRequest(Uri.parse(widget.item.link));
+    }
+  }
+
+  void _reload() {
+    setState(() {
+      _loading = true;
+      _error = false;
+    });
+    _controller?.reload();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: TransparentAppBar(
+        child: DefaultAppBar(
+          title: Text(
+            widget.item.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          actions: [
+            if (_controller != null)
+              IconButton(
+                icon: const Icon(Icons.refresh),
+                tooltip: 'Reload',
+                onPressed: _reload,
+              ),
+            IconButton(
+              icon: const Icon(Icons.open_in_browser),
+              tooltip: 'Open in browser',
+              onPressed: () => launch(widget.item.link),
+            ),
+          ],
+        ),
+      ),
+      body: widget.contentBuilder?.call(context, widget.item) ?? _body(context),
+    );
+  }
+
+  Widget _body(BuildContext context) {
+    if (philomenaDesktopWebView) {
+      return _FeedReaderDesktop(item: widget.item);
+    }
+    final WebViewController? controller = _controller;
+    if (controller == null) {
+      return const IconMessage(
+        icon: Icon(Icons.warning_amber),
+        title: Text('The reader is not available here'),
+      );
+    }
+    if (_error) {
+      return IconMessage(
+        icon: const Icon(Icons.warning_amber),
+        title: const Text('Could not load this article'),
+        action: Wrap(
+          spacing: 8,
+          alignment: WrapAlignment.center,
+          children: [
+            FilledButton.icon(
+              onPressed: _reload,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Retry'),
+            ),
+            OutlinedButton.icon(
+              onPressed: () => launch(widget.item.link),
+              icon: const Icon(Icons.open_in_browser),
+              label: const Text('Open in browser'),
+            ),
+          ],
+        ),
+      );
+    }
+    return Stack(
+      children: [
+        WebViewWidget(controller: controller),
+        if (_loading) const LinearProgressIndicator(),
+      ],
+    );
+  }
+}
+
+/// The desktop half of the reader: Windows and Linux have no
+/// embedded WebView, so the article opens in a native browser
+/// window and this page says what opened, with buttons to open
+/// it again or in the system browser. A body the feed carried
+/// is written to a temp HTML file and opened from there; without
+/// one, the article URL itself opens.
+class _FeedReaderDesktop extends StatefulWidget {
+  const _FeedReaderDesktop({required this.item});
+
+  final FeedItem item;
+
+  @override
+  State<_FeedReaderDesktop> createState() => _FeedReaderDesktopState();
+}
+
+class _FeedReaderDesktopState extends State<_FeedReaderDesktop> {
+  bool _opened = false;
+
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _open());
+  }
+
+  Future<void> _open() async {
+    final ThemeData theme = Theme.of(context);
+    try {
+      if (!await WebviewWindow.isWebviewAvailable()) {
+        throw UnsupportedError(
+          'The WebView2 runtime is not installed on this computer, so '
+          'the reader cannot open its window. Install "Microsoft Edge '
+          'WebView2 Runtime" from Microsoft and try again.',
+        );
+      }
+      final String url;
+      if (widget.item.hasContent) {
+        final Directory temp = await getTemporaryDirectory();
+        final File file = File(
+          '${temp.path}/feed-reader-${DateTime.now().microsecondsSinceEpoch}.html',
+        );
+        await file.writeAsString(
+          buildFeedReaderHtml(
+            item: widget.item,
+            background: theme.scaffoldBackgroundColor,
+            foreground: theme.colorScheme.onSurface,
+            muted: theme.colorScheme.onSurfaceVariant,
+            link: theme.colorScheme.primary,
+          ),
+        );
+        url = file.uri.toString();
+      } else {
+        url = widget.item.link;
+      }
+      final Webview webview = await WebviewWindow.create(
+        configuration: CreateConfiguration(title: widget.item.title),
+      );
+      await webview.launch(url);
+      if (mounted) setState(() => _opened = true);
+    } on Object catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_error != null) {
+      return IconMessage(
+        icon: const Icon(Icons.warning_amber),
+        title: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('Could not open the reader'),
+            Text(_error!, textAlign: TextAlign.center),
+          ],
+        ),
+        action: OutlinedButton.icon(
+          onPressed: () => launch(widget.item.link),
+          icon: const Icon(Icons.open_in_browser),
+          label: const Text('Open in browser'),
+        ),
+      );
+    }
+    if (!_opened) {
+      return const Center(child: HexagonalLoadingIndicator());
+    }
+    return IconMessage(
+      icon: const Icon(Icons.open_in_new),
+      title: const Text('The article opened in a separate window'),
+      action: Wrap(
+        spacing: 8,
+        alignment: WrapAlignment.center,
+        children: [
+          FilledButton.icon(
+            onPressed: _open,
+            icon: const Icon(Icons.refresh),
+            label: const Text('Open again'),
+          ),
+          OutlinedButton.icon(
+            onPressed: () => launch(widget.item.link),
+            icon: const Icon(Icons.open_in_browser),
+            label: const Text('Open in browser'),
+          ),
+        ],
+      ),
+    );
+  }
+}

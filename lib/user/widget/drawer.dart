@@ -52,7 +52,16 @@ class DrawerModeSwitcher extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 4),
               child: IconButton(
                 tooltip: value.label,
-                icon: Icon(active ? value.icon : value.outlinedIcon),
+                // The color is set on the icon itself AND via the
+                // button style: the style is what the tests check,
+                // the icon color is what always renders, so the
+                // active mode is visibly colored in every theme.
+                icon: Icon(
+                  active ? value.icon : value.outlinedIcon,
+                  color: active
+                      ? colorScheme.primary
+                      : colorScheme.onSurfaceVariant,
+                ),
                 onPressed: () {
                   context.read<Settings>().drawerMode.value = value;
                   context.read<RouterDrawerController>().refresh();

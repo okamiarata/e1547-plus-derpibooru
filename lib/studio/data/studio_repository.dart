@@ -69,6 +69,7 @@ class StudioRepository {
     'title',
     'kind',
     'requester',
+    'requester_contact_id',
     'description',
     'tags',
     'urgency',
@@ -85,6 +86,9 @@ class StudioRepository {
     'request_type',
     'materials',
     'template_id',
+    'character_id',
+    'character_tag',
+    'character_source',
     'created_at',
     'updated_at',
   ];
@@ -93,6 +97,7 @@ class StudioRepository {
     work.title,
     work.kind.name,
     work.requester,
+    work.requesterContactId,
     work.description,
     jsonEncode(work.tags),
     work.urgency.name,
@@ -109,6 +114,9 @@ class StudioRepository {
     work.requestType,
     jsonEncode(work.materials.map((material) => material.toJson()).toList()),
     work.templateId,
+    work.characterId,
+    work.characterTag,
+    work.characterSource,
     work.createdAt.toIso8601String(),
     work.updatedAt.toIso8601String(),
   ];
@@ -459,6 +467,22 @@ class StudioRepository {
     final String safe = fileName.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
     final String name = '${DateTime.now().microsecondsSinceEpoch}_$safe';
     await source.copy(p.join(dir.path, name));
+    return name;
+  }
+
+  /// Writes [bytes] into the references folder and returns the
+  /// file name to store on the reference — the fallback when the
+  /// picker returns a file without a readable path (Android
+  /// content URIs, e.g. picking from Google Photos), mirroring
+  /// [storeLocalTemplateBytes].
+  Future<String> storeLocalReferenceBytes(
+    Uint8List bytes,
+    String fileName,
+  ) async {
+    final Directory dir = await referencesDirectory();
+    final String safe = fileName.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+    final String name = '${DateTime.now().microsecondsSinceEpoch}_$safe';
+    await File(p.join(dir.path, name)).writeAsBytes(bytes);
     return name;
   }
 
@@ -1341,6 +1365,22 @@ class StudioRepository {
     final String safe = fileName.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
     final String name = '${DateTime.now().microsecondsSinceEpoch}_$safe';
     await source.copy(p.join(dir.path, name));
+    return name;
+  }
+
+  /// Stores raw bytes as a local template file and returns the
+  /// stored file name. The picker's bytes fallback: on Android the
+  /// file picker can return a content URI it cannot resolve to a
+  /// path (`PlatformFile.path == null`), and then the bytes
+  /// (`withData: true`) are the only copy of the file.
+  Future<String> storeLocalTemplateBytes(
+    Uint8List bytes,
+    String fileName,
+  ) async {
+    final Directory dir = await templatesDirectory();
+    final String safe = fileName.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+    final String name = '${DateTime.now().microsecondsSinceEpoch}_$safe';
+    await File(p.join(dir.path, name)).writeAsBytes(bytes);
     return name;
   }
 

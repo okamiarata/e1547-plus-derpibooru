@@ -1,0 +1,983 @@
+import 'package:e1547/app/app.dart';
+import 'package:e1547/settings/settings.dart';
+import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/studio.dart';
+import 'package:flutter/material.dart';
+
+/// The Stories list in characters mode: writing that continues
+/// by chapters, with a cast ("elenco") of characters from the
+/// gallery.
+///
+/// Filterable by status (All / Finished / Unfinished) and by
+/// rating (All / SFW / NSFW). Like published works, NSFW stories
+/// disappear from the list while Settings' `hideNsfwPublished`
+/// is on (see `publishedWorkShown`) — the list doubles as a
+/// portfolio to show, so the same switch guards it.
+class StoriesPage extends StatefulWidget {
+  const StoriesPage({super.key});
+
+  @override
+  State<StoriesPage> createState() => _StoriesPageState();
+}
+
+enum _StoryStatusFilter { all, finished, unfinished }
+
+enum _StoryRatingFilter { all, sfw, nsfw }
+
+class _StoriesPageState extends State<StoriesPage> {
+  late final CharacterRepository _repository = CharacterRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+
+  late Future<List<CharacterStory>> _storiesFuture = _repository.allStories();
+
+  _StoryStatusFilter _statusFilter = _StoryStatusFilter.all;
+
+  _StoryRatingFilter _ratingFilter = _StoryRatingFilter.all;
+
+  @override
+  void initState() {
+    super.initState();
+    CharacterRepository.version.addListener(_refresh);
+  }
+
+  @override
+  void dispose() {
+    CharacterRepository.version.removeListener(_refresh);
+    super.dispose();
+  }
+
+  void _refresh() {
+    if (!mounted) return;
+    setState(() {
+      _storiesFuture = _repository.allStories();
+    });
+  }
+
+  bool _matches(CharacterStory story, bool hideNsfw) {
+    if (!publishedWorkShown(hideNsfw: hideNsfw, isNsfw: story.nsfw)) {
+      return false;
+    }
+    switch (_statusFilter) {
+      case _StoryStatusFilter.finished:
+        if (!story.finished) return false;
+      case _StoryStatusFilter.unfinished:
+        if (story.finished) return false;
+      case _StoryStatusFilter.all:
+        break;
+    }
+    switch (_ratingFilter) {
+      case _StoryRatingFilter.sfw:
+        if (story.nsfw) return false;
+      case _StoryRatingFilter.nsfw:
+        if (!story.nsfw) return false;
+      case _StoryRatingFilter.all:
+        break;
+    }
+    return true;
+  }
+
+  Future<void> _editStory([CharacterStory? story]) async {
+    final TextEditingController titleController = TextEditingController(
+      text: story?.title ?? '',
+    );
+    final TextEditingController synopsisController = TextEditingController(
+      text: story?.synopsis ?? '',
+    );
+    bool finished = story?.finished ?? false;
+    bool nsfw = story?.nsfw ?? false;
+    final bool? saved = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text(story == null ? 'Add a story' : 'Edit story'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: titleController,
+                  decoration: const InputDecoration(
+                    labelText: 'Title *',
+                    border: OutlineInputBorder(),
+                  ),
+                  autofocus: story == null,
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: synopsisController,
+                  decoration: const InputDecoration(
+                    labelText: 'Synopsis',
+                    border: OutlineInputBorder(),
+                  ),
+                  maxLines: 3,
+                ),
+                SwitchListTile(
+                  title: const Text('Finished'),
+                  value: finished,
+                  onChanged: (value) => setDialogState(() => finished = value),
+                ),
+                SwitchListTile(
+                  title: const Text('NSFW'),
+                  value: nsfw,
+                  onChanged: (value) => setDialogState(() => nsfw = value),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (saved != true) return;
+    final String title = titleController.text.trim();
+    if (title.isEmpty) return;
+    final CharacterStory stored = CharacterStory(
+      id: story?.id,
+      title: title,
+      synopsis: synopsisController.text.trim(),
+      finished: finished,
+      nsfw: nsfw,
+    );
+    if (story?.id == null) {
+      await _repository.insertStory(stored);
+    } else {
+      await _repository.updateStory(stored);
+    }
+  }
+
+  Future<void> _openDetail(CharacterStory story) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => StoryDetailPage(storyId: story.id!),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: const TransparentAppBar(
+        child: DefaultAppBar(title: Text('Stories')),
+      ),
+      // Sections keep the menu button: the drawer lives on this
+      // page.
+      drawer: const RouterDrawer(),
+      body: LimitedWidthLayout.builder(
+        builder: (context) {
+          return Column(
+            children: [
+              Padding(
+                padding: LimitedWidthLayout.of(
+                  context,
+                ).padding.add(defaultActionListPadding),
+                child: Column(
+                  children: [
+                    Row(
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            'Writing, continued by chapters, with a cast '
+                            'of your characters.',
+                          ),
+                        ),
+                        FilledButton.icon(
+                          onPressed: () => _editStory(),
+                          icon: const Icon(Icons.add),
+                          label: const Text('Add story'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          for (final _StoryStatusFilter filter
+                              in _StoryStatusFilter.values) ...[
+                            if (filter != _StoryStatusFilter.all)
+                              const SizedBox(width: 8),
+                            ChoiceChip(
+                              label: Text(switch (filter) {
+                                _StoryStatusFilter.all => 'All',
+                                _StoryStatusFilter.finished => 'Finished',
+                                _StoryStatusFilter.unfinished => 'Unfinished',
+                              }),
+                              selected: _statusFilter == filter,
+                              onSelected: (_) =>
+                                  setState(() => _statusFilter = filter),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          for (final _StoryRatingFilter filter
+                              in _StoryRatingFilter.values) ...[
+                            if (filter != _StoryRatingFilter.all)
+                              const SizedBox(width: 8),
+                            ChoiceChip(
+                              label: Text(switch (filter) {
+                                _StoryRatingFilter.all => 'All',
+                                _StoryRatingFilter.sfw => 'SFW',
+                                _StoryRatingFilter.nsfw => 'NSFW',
+                              }),
+                              selected: _ratingFilter == filter,
+                              onSelected: (_) =>
+                                  setState(() => _ratingFilter = filter),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: ValueListenableBuilder<bool>(
+                  valueListenable: context.read<Settings>().hideNsfwPublished,
+                  builder: (context, hideNsfw, _) =>
+                      FutureBuilder<List<CharacterStory>>(
+                        future: _storiesFuture,
+                        builder: (context, snapshot) {
+                          if (snapshot.connectionState ==
+                              ConnectionState.waiting) {
+                            return const Center(
+                              child: HexagonalLoadingIndicator(),
+                            );
+                          }
+                          if (snapshot.hasError) {
+                            return const IconMessage(
+                              icon: Icon(Icons.warning_amber),
+                              title: Text('Failed to load stories'),
+                            );
+                          }
+                          final List<CharacterStory> stories =
+                              (snapshot.data ?? [])
+                                  .where((s) => _matches(s, hideNsfw))
+                                  .toList();
+                          if (stories.isEmpty) {
+                            return Center(
+                              child: Padding(
+                                padding: const EdgeInsets.all(32),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(Icons.menu_book, size: 48),
+                                    const SizedBox(height: 16),
+                                    Text(
+                                      (snapshot.data ?? []).isEmpty
+                                          ? 'No stories yet'
+                                          : 'No stories match',
+                                      style: Theme.of(
+                                        context,
+                                      ).textTheme.titleLarge,
+                                      textAlign: TextAlign.center,
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      (snapshot.data ?? []).isEmpty
+                                          ? 'Start a story and keep writing it '
+                                                'chapter by chapter.'
+                                          : 'Try a different filter.',
+                                      textAlign: TextAlign.center,
+                                    ),
+                                    if ((snapshot.data ?? []).isEmpty) ...[
+                                      const SizedBox(height: 16),
+                                      FilledButton.icon(
+                                        onPressed: () => _editStory(),
+                                        icon: const Icon(Icons.add),
+                                        label: const Text('Add story'),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            );
+                          }
+                          return ListView.builder(
+                            padding: LimitedWidthLayout.of(
+                              context,
+                            ).padding.add(defaultActionListPadding),
+                            itemCount: stories.length,
+                            itemBuilder: (context, index) =>
+                                _storyTile(stories[index]),
+                          );
+                        },
+                      ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _storyTile(CharacterStory story) {
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => _openDetail(story),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      story.title,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ),
+                  if (story.finished)
+                    const Chip(label: Text('Finished'))
+                  else
+                    const Chip(label: Text('Unfinished')),
+                  if (story.nsfw) ...[
+                    const SizedBox(width: 8),
+                    const Chip(label: Text('NSFW')),
+                  ],
+                ],
+              ),
+              if (story.synopsis.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(
+                  story.synopsis,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+              const SizedBox(height: 8),
+              FutureBuilder<List<CharacterChapter>>(
+                future: _repository.chaptersForStory(story.id!),
+                builder: (context, chaptersSnapshot) {
+                  final int chapters = chaptersSnapshot.data?.length ?? 0;
+                  return FutureBuilder<List<StudioCharacter>>(
+                    future: _repository.storyCast(story.id!),
+                    builder: (context, castSnapshot) {
+                      final int cast = castSnapshot.data?.length ?? 0;
+                      return Text(
+                        '$chapters ${chapters == 1 ? 'chapter' : 'chapters'}'
+                        ' • $cast in cast',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      );
+                    },
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The detail page of one story: its chapters in reading order
+/// and its cast ("elenco").
+class StoryDetailPage extends StatefulWidget {
+  const StoryDetailPage({super.key, required this.storyId});
+
+  final int storyId;
+
+  @override
+  State<StoryDetailPage> createState() => _StoryDetailPageState();
+}
+
+class _StoryDetailPageState extends State<StoryDetailPage> {
+  late final CharacterRepository _repository = CharacterRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+
+  late Future<CharacterStory?> _storyFuture = _repository.getStory(
+    widget.storyId,
+  );
+
+  late Future<List<CharacterChapter>> _chaptersFuture = _repository
+      .chaptersForStory(widget.storyId);
+
+  late Future<List<StudioCharacter>> _castFuture = _repository.storyCast(
+    widget.storyId,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    CharacterRepository.version.addListener(_refresh);
+  }
+
+  @override
+  void dispose() {
+    CharacterRepository.version.removeListener(_refresh);
+    super.dispose();
+  }
+
+  void _refresh() {
+    if (!mounted) return;
+    setState(() {
+      _storyFuture = _repository.getStory(widget.storyId);
+      _chaptersFuture = _repository.chaptersForStory(widget.storyId);
+      _castFuture = _repository.storyCast(widget.storyId);
+    });
+  }
+
+  Future<void> _editStory(CharacterStory story) async {
+    final TextEditingController titleController = TextEditingController(
+      text: story.title,
+    );
+    final TextEditingController synopsisController = TextEditingController(
+      text: story.synopsis,
+    );
+    bool finished = story.finished;
+    bool nsfw = story.nsfw;
+    final bool? saved = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Edit story'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: titleController,
+                  decoration: const InputDecoration(
+                    labelText: 'Title *',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: synopsisController,
+                  decoration: const InputDecoration(
+                    labelText: 'Synopsis',
+                    border: OutlineInputBorder(),
+                  ),
+                  maxLines: 3,
+                ),
+                SwitchListTile(
+                  title: const Text('Finished'),
+                  value: finished,
+                  onChanged: (value) => setDialogState(() => finished = value),
+                ),
+                SwitchListTile(
+                  title: const Text('NSFW'),
+                  value: nsfw,
+                  onChanged: (value) => setDialogState(() => nsfw = value),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (saved != true) return;
+    final String title = titleController.text.trim();
+    if (title.isEmpty) return;
+    await _repository.updateStory(
+      story.copyWith(
+        title: title,
+        synopsis: synopsisController.text.trim(),
+        finished: finished,
+        nsfw: nsfw,
+      ),
+    );
+  }
+
+  Future<void> _confirmDelete(CharacterStory story) async {
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Delete "${story.title}"?'),
+        content: const Text(
+          'This deletes the story, its chapters and its cast. '
+          'This cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed ?? false) {
+      await _repository.deleteStory(story.id!);
+      if (mounted) Navigator.of(context).pop();
+    }
+  }
+
+  Future<void> _openChapterEditor([CharacterChapter? chapter]) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) =>
+            ChapterEditorPage(storyId: widget.storyId, chapter: chapter),
+      ),
+    );
+  }
+
+  Future<void> _confirmDeleteChapter(CharacterChapter chapter) async {
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Delete "${chapter.title}"?'),
+        content: const Text('This cannot be undone.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed ?? false) {
+      await _repository.deleteChapter(chapter.id!);
+    }
+  }
+
+  Future<void> _addToCast() async {
+    final List<StudioCharacter> characters = await _repository.all();
+    final List<StudioCharacter> cast = await _castFuture;
+    final Set<int> castIds = {
+      for (final StudioCharacter c in cast)
+        if (c.id != null) c.id!,
+    };
+    if (!mounted) return;
+    final int? picked = await showDialog<int>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Add to cast'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: characters.isEmpty
+              ? const Text(
+                  'No characters yet — add one in the Characters gallery first.',
+                )
+              : ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: characters.length,
+                  itemBuilder: (context, index) {
+                    final StudioCharacter character = characters[index];
+                    final bool inCast =
+                        character.id != null && castIds.contains(character.id);
+                    return ListTile(
+                      title: Text(character.name),
+                      subtitle: Text(character.type.label),
+                      trailing: inCast
+                          ? const Icon(Icons.check)
+                          : const Icon(Icons.add),
+                      enabled: !inCast,
+                      onTap: inCast
+                          ? null
+                          : () => Navigator.of(context).pop(character.id),
+                    );
+                  },
+                ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+    if (picked != null) {
+      await _repository.addToCast(widget.storyId, picked);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<CharacterStory?>(
+      future: _storyFuture,
+      builder: (context, snapshot) {
+        final CharacterStory? story = snapshot.data;
+        return Scaffold(
+          appBar: TransparentAppBar(
+            child: DefaultAppBar(
+              title: Text(story?.title ?? 'Story'),
+              actions: [
+                if (story != null)
+                  IconButton(
+                    icon: const Icon(Icons.edit),
+                    tooltip: 'Edit story',
+                    onPressed: () => _editStory(story),
+                  ),
+                if (story != null)
+                  IconButton(
+                    icon: const Icon(Icons.delete),
+                    tooltip: 'Delete story',
+                    onPressed: () => _confirmDelete(story),
+                  ),
+              ],
+            ),
+          ),
+          body: switch (snapshot.connectionState) {
+            ConnectionState.waiting => const Center(
+              child: HexagonalLoadingIndicator(),
+            ),
+            _ when snapshot.hasError => const IconMessage(
+              icon: Icon(Icons.warning_amber),
+              title: Text('Failed to load story'),
+            ),
+            _ when story == null => const IconMessage(
+              icon: Icon(Icons.warning_amber),
+              title: Text('Story not found'),
+            ),
+            _ => _body(story),
+          },
+        );
+      },
+    );
+  }
+
+  Widget _body(CharacterStory story) {
+    return LimitedWidthLayout.builder(
+      builder: (context) => ListView(
+        padding: LimitedWidthLayout.of(
+          context,
+        ).padding.add(defaultActionListPadding),
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              Chip(label: Text(story.finished ? 'Finished' : 'Unfinished')),
+              if (story.nsfw) const Chip(label: Text('NSFW')),
+            ],
+          ),
+          if (story.synopsis.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            Text(story.synopsis),
+          ],
+          const SizedBox(height: 24),
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Chapters',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+              ),
+              FilledButton.tonalIcon(
+                onPressed: () => _openChapterEditor(),
+                icon: const Icon(Icons.add),
+                label: const Text('Add chapter'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          FutureBuilder<List<CharacterChapter>>(
+            future: _chaptersFuture,
+            builder: (context, snapshot) {
+              if (snapshot.connectionState == ConnectionState.waiting) {
+                return const Center(child: HexagonalLoadingIndicator());
+              }
+              final List<CharacterChapter> chapters = snapshot.data ?? [];
+              if (chapters.isEmpty) {
+                return const Card(
+                  child: ListTile(
+                    title: Text('No chapters yet'),
+                    subtitle: Text('Add the first chapter to start writing.'),
+                  ),
+                );
+              }
+              return Column(
+                children: [
+                  for (final CharacterChapter chapter in chapters)
+                    Card(
+                      child: ListTile(
+                        leading: CircleAvatar(
+                          child: Text('${chapters.indexOf(chapter) + 1}'),
+                        ),
+                        title: Text(chapter.title),
+                        subtitle: chapter.body.isNotEmpty
+                            ? Text(
+                                chapter.body,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              )
+                            : null,
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              icon: const Icon(Icons.arrow_upward),
+                              tooltip: 'Move up',
+                              onPressed: chapters.indexOf(chapter) == 0
+                                  ? null
+                                  : () => _repository.moveChapter(
+                                      chapter,
+                                      up: true,
+                                    ),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.arrow_downward),
+                              tooltip: 'Move down',
+                              onPressed:
+                                  chapters.indexOf(chapter) ==
+                                      chapters.length - 1
+                                  ? null
+                                  : () => _repository.moveChapter(
+                                      chapter,
+                                      up: false,
+                                    ),
+                            ),
+                            PopupMenuButton<String>(
+                              tooltip: 'Chapter actions',
+                              onSelected: (action) {
+                                switch (action) {
+                                  case 'edit':
+                                    _openChapterEditor(chapter);
+                                  case 'delete':
+                                    _confirmDeleteChapter(chapter);
+                                }
+                              },
+                              itemBuilder: (context) => const [
+                                PopupMenuItem(
+                                  value: 'edit',
+                                  child: Text('Edit'),
+                                ),
+                                PopupMenuItem(
+                                  value: 'delete',
+                                  child: Text('Delete'),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                        onTap: () => _openChapterEditor(chapter),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 24),
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Cast',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+              ),
+              FilledButton.tonalIcon(
+                onPressed: _addToCast,
+                icon: const Icon(Icons.add),
+                label: const Text('Add to cast'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          FutureBuilder<List<StudioCharacter>>(
+            future: _castFuture,
+            builder: (context, snapshot) {
+              if (snapshot.connectionState == ConnectionState.waiting) {
+                return const Center(child: HexagonalLoadingIndicator());
+              }
+              final List<StudioCharacter> cast = snapshot.data ?? [];
+              if (cast.isEmpty) {
+                return const Card(
+                  child: ListTile(
+                    title: Text('No cast yet'),
+                    subtitle: Text(
+                      'Pick the characters that appear in this story.',
+                    ),
+                  ),
+                );
+              }
+              return Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final StudioCharacter character in cast)
+                    InputChip(
+                      label: Text(character.name),
+                      avatar: const Icon(Icons.pets, size: 16),
+                      onDeleted: () => _repository.removeFromCast(
+                        widget.storyId,
+                        character.id!,
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 16),
+        ],
+      ),
+    );
+  }
+}
+
+/// The chapter editor: plain text with a title. The chapter's
+/// order is managed from the story detail (move up / down) —
+/// a new chapter is appended at the end of the story.
+class ChapterEditorPage extends StatefulWidget {
+  const ChapterEditorPage({super.key, required this.storyId, this.chapter});
+
+  final int storyId;
+
+  final CharacterChapter? chapter;
+
+  @override
+  State<ChapterEditorPage> createState() => _ChapterEditorPageState();
+}
+
+class _ChapterEditorPageState extends State<ChapterEditorPage> {
+  late final CharacterRepository _repository = CharacterRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+
+  late final TextEditingController _titleController = TextEditingController(
+    text: widget.chapter?.title ?? '',
+  );
+
+  late final TextEditingController _bodyController = TextEditingController(
+    text: widget.chapter?.body ?? '',
+  );
+
+  bool _saving = false;
+
+  String? _formError;
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    _bodyController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final String title = _titleController.text.trim();
+    if (title.isEmpty) {
+      setState(() => _formError = 'Give the chapter a title.');
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _formError = null;
+    });
+    try {
+      final CharacterChapter chapter = CharacterChapter(
+        id: widget.chapter?.id,
+        storyId: widget.storyId,
+        title: title,
+        body: _bodyController.text,
+        position: widget.chapter?.position ?? 0,
+      );
+      if (chapter.id == null) {
+        await _repository.insertChapter(chapter);
+      } else {
+        await _repository.updateChapter(chapter);
+      }
+      if (mounted) Navigator.of(context).pop(true);
+    } on Object catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _formError = 'Could not save the chapter: $e';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final CharacterChapter? chapter = widget.chapter;
+    return Scaffold(
+      appBar: TransparentAppBar(
+        child: DefaultAppBar(
+          title: Text(
+            chapter == null
+                ? 'New chapter'
+                : 'Chapter ${chapter.position + 1}: ${chapter.title}',
+          ),
+          actions: [
+            IconButton(
+              icon: const Icon(Icons.check),
+              tooltip: 'Save chapter',
+              onPressed: _saving ? null : _save,
+            ),
+          ],
+        ),
+      ),
+      body: LimitedWidthLayout.builder(
+        builder: (context) => ListView(
+          padding: LimitedWidthLayout.of(
+            context,
+          ).padding.add(defaultActionListPadding),
+          children: [
+            TextField(
+              controller: _titleController,
+              decoration: const InputDecoration(
+                labelText: 'Title *',
+                border: OutlineInputBorder(),
+              ),
+              enabled: !_saving,
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _bodyController,
+              decoration: const InputDecoration(
+                labelText: 'Chapter text',
+                hintText: 'Write the chapter here…',
+                border: OutlineInputBorder(),
+                alignLabelWithHint: true,
+              ),
+              maxLines: null,
+              minLines: 12,
+              enabled: !_saving,
+            ),
+            if (_formError != null) ...[
+              const SizedBox(height: 16),
+              Card(
+                color: Theme.of(context).colorScheme.errorContainer,
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Text('• $_formError'),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}

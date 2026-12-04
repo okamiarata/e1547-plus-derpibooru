@@ -1,16 +1,20 @@
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 
-/// The Useful Pages list: the user's own saved links (table
-/// `useful_pages`, schema v16), in the drawer just above
+/// The Useful Pages grid: the user's own saved links (table
+/// `useful_pages`, schema v18), in the drawer just above
 /// Settings and About, in every mode.
 ///
-/// v1 is a plain local list: add / edit / delete, title + URL +
-/// category (Furry / Brony / Other). The list starts empty — no
-/// seed entries (Okami configures it later). Tapping a page
-/// opens its URL in the browser.
+/// A grid of cards in the gallery style (like the Custom
+/// Templates mosaic): each card shows the page's favicon, its
+/// title, its category and its description. Tapping a card opens
+/// its URL in the browser; edit and delete live in the card's
+/// menu. The list starts empty — no seed entries (Okami
+/// configures it later).
 class UsefulPagesPage extends StatefulWidget {
   const UsefulPagesPage({super.key});
 
@@ -41,7 +45,14 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
 
   void _refresh() {
     if (!mounted) return;
-    setState(() => _pagesFuture = _repository.all());
+    final Future<List<UsefulPage>> pagesFuture = _repository.all();
+    // A block body, not `() => _pagesFuture = pagesFuture`: the
+    // assignment expression itself evaluates to the Future, so an
+    // arrow closure would return it and trip setState's
+    // "callback argument returned a Future" assertion.
+    setState(() {
+      _pagesFuture = pagesFuture;
+    });
   }
 
   @override
@@ -59,6 +70,8 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
           ],
         ),
       ),
+      // Sections keep the menu button: the drawer lives on this page.
+      drawer: const RouterDrawer(),
       body: LimitedWidthLayout.builder(
         builder: (context) => ValueListenableBuilder<int>(
           valueListenable: UsefulPagesRepository.version,
@@ -85,15 +98,17 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
                   .map((page) => page.category)
                   .toSet()
                   .toList();
-              return ListView(
+              // A grid, not a list: one card per page, in the
+              // gallery style (like the Custom Templates mosaic).
+              return Padding(
                 padding: LimitedWidthLayout.of(
                   context,
                 ).padding.add(defaultActionListPadding),
-                children: [
-                  if (present.length > 1)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: Wrap(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (present.length > 1) ...[
+                      Wrap(
                         spacing: 8,
                         children: [
                           ChoiceChip(
@@ -112,45 +127,25 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
                               ),
                         ],
                       ),
-                    ),
-                  for (final UsefulPage page in visible)
-                    Card(
-                      child: ListTile(
-                        leading: const Icon(Icons.link),
-                        title: Text(page.title),
-                        subtitle: Text(
-                          '${page.category.label} • ${page.url}',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        onTap: () => launch(page.url),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            IconButton(
-                              icon: const Icon(Icons.edit),
-                              tooltip: 'Edit page',
-                              onPressed: () => _showEditDialog(page),
+                      const SizedBox(height: 8),
+                    ],
+                    Expanded(
+                      child: GridView.builder(
+                        padding: EdgeInsets.zero,
+                        gridDelegate:
+                            const SliverGridDelegateWithFixedCrossAxisCount(
+                              crossAxisCount: 2,
+                              mainAxisSpacing: 8,
+                              crossAxisSpacing: 8,
+                              childAspectRatio: 0.75,
                             ),
-                            IconButton(
-                              icon: const Icon(Icons.delete),
-                              tooltip: 'Delete page',
-                              onPressed: () async {
-                                await _repository.delete(page.id!);
-                                if (context.mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                      content: Text('Deleted ${page.title}'),
-                                    ),
-                                  );
-                                }
-                              },
-                            ),
-                          ],
-                        ),
+                        itemCount: visible.length,
+                        itemBuilder: (context, index) =>
+                            _pageCard(visible[index]),
                       ),
                     ),
-                ],
+                  ],
+                ),
               );
             },
           ),
@@ -192,117 +187,270 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
     );
   }
 
-  Future<void> _showEditDialog(UsefulPage? page) async {
-    final TextEditingController titleController = TextEditingController(
-      text: page?.title,
-    );
-    final TextEditingController urlController = TextEditingController(
-      text: page?.url,
-    );
-    UsefulPageCategory category = page?.category ?? UsefulPageCategory.other;
-    String? error;
-    final bool? saved = await showDialog<bool>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: Text(page == null ? 'Add a page' : 'Edit page'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: titleController,
-                decoration: const InputDecoration(
-                  labelText: 'Title',
-                  hintText: 'WikiFur',
-                  border: OutlineInputBorder(),
-                ),
-                autofocus: page == null,
+  /// One page as a grid card: its favicon large on top, then
+  /// its title, category and description. Tapping opens the URL;
+  /// edit and delete live in the card's menu.
+  Widget _pageCard(UsefulPage page) {
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => launch(page.url),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: ColoredBox(
+                color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                child: Center(child: _favicon(page)),
               ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: urlController,
-                decoration: const InputDecoration(
-                  labelText: 'URL',
-                  hintText: 'https://en.wikifur.com',
-                  border: OutlineInputBorder(),
-                ),
-                keyboardType: TextInputType.url,
-              ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<UsefulPageCategory>(
-                initialValue: category,
-                decoration: const InputDecoration(
-                  labelText: 'Category',
-                  border: OutlineInputBorder(),
-                ),
-                items: UsefulPageCategory.values
-                    .map(
-                      (value) => DropdownMenuItem(
-                        value: value,
-                        child: Text(value.label),
-                      ),
-                    )
-                    .toList(),
-                onChanged: (value) {
-                  if (value != null) {
-                    setDialogState(() => category = value);
-                  }
-                },
-              ),
-              if (error != null) ...[
-                const SizedBox(height: 12),
-                Text(
-                  error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-              ],
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('Cancel'),
             ),
-            FilledButton(
-              onPressed: () async {
-                final String title = titleController.text.trim();
-                String url = urlController.text.trim();
-                if (title.isEmpty || url.isEmpty) {
-                  setDialogState(() => error = 'A title and a URL are needed.');
-                  return;
-                }
-                if (!url.startsWith('http://') && !url.startsWith('https://')) {
-                  url = 'https://$url';
-                }
-                if (Uri.tryParse(url) == null) {
-                  setDialogState(() => error = 'That URL does not look valid.');
-                  return;
-                }
-                if (page == null) {
-                  await _repository.insert(
-                    UsefulPage(title: title, url: url, category: category),
-                  );
-                } else {
-                  await _repository.update(
-                    page.copyWith(title: title, url: url, category: category),
-                  );
-                }
-                if (context.mounted) {
-                  Navigator.of(context).pop(true);
-                }
-              },
-              child: const Text('Save'),
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          page.title,
+                          style: Theme.of(context).textTheme.titleMedium,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      PopupMenuButton<String>(
+                        tooltip: 'Page actions',
+                        onSelected: (String action) async {
+                          switch (action) {
+                            case 'edit':
+                              _showEditDialog(page);
+                            case 'delete':
+                              await _deletePage(page);
+                          }
+                        },
+                        itemBuilder: (context) => const [
+                          PopupMenuItem(value: 'edit', child: Text('Edit')),
+                          PopupMenuItem(value: 'delete', child: Text('Delete')),
+                        ],
+                      ),
+                    ],
+                  ),
+                  Text(
+                    page.category.label,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  if (page.description.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      page.description,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ],
+              ),
             ),
           ],
         ),
       ),
     );
-    titleController.dispose();
-    urlController.dispose();
+  }
+
+  /// The page's favicon (its own `/favicon.ico`), large and
+  /// centered. Any page without a reachable favicon shows the
+  /// link icon instead — never a broken tile.
+  Widget _favicon(UsefulPage page) {
+    final String? faviconUrl = usefulPageFaviconUrl(page.url);
+    if (faviconUrl == null) return _faviconFallback();
+    return CachedNetworkImage(
+      imageUrl: faviconUrl,
+      width: 64,
+      height: 64,
+      fit: BoxFit.contain,
+      cacheManager: context.read<BaseCacheManager>(),
+      placeholder: (context, url) => _faviconFallback(),
+      errorWidget: (context, url, error) => _faviconFallback(),
+    );
+  }
+
+  Widget _faviconFallback() => const Icon(Icons.link, size: 48);
+
+  Future<void> _deletePage(UsefulPage page) async {
+    await _repository.delete(page.id!);
+    if (mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Deleted ${page.title}')));
+    }
+  }
+
+  Future<void> _showEditDialog(UsefulPage? page) async {
+    final bool? saved = await showDialog<bool>(
+      context: context,
+      builder: (context) =>
+          _UsefulPageEditDialog(page: page, repository: _repository),
+    );
     if (saved == true && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(page == null ? 'Page added' : 'Page updated')),
       );
     }
+  }
+}
+
+/// The add/edit dialog for one useful page. A StatefulWidget so
+/// the text controllers live as long as the dialog route does:
+/// they must NOT be disposed when Save pops the route, because
+/// the route's exit transition still rebuilds the dialog's
+/// fields afterwards — disposing them on pop throws "used after
+/// being disposed" during the transition (and the save itself
+/// triggers a page refresh while the dialog is still open).
+class _UsefulPageEditDialog extends StatefulWidget {
+  const _UsefulPageEditDialog({required this.page, required this.repository});
+
+  final UsefulPage? page;
+  final UsefulPagesRepository repository;
+
+  @override
+  State<_UsefulPageEditDialog> createState() => _UsefulPageEditDialogState();
+}
+
+class _UsefulPageEditDialogState extends State<_UsefulPageEditDialog> {
+  late final TextEditingController _titleController = TextEditingController(
+    text: widget.page?.title,
+  );
+  late final TextEditingController _urlController = TextEditingController(
+    text: widget.page?.url,
+  );
+  late final TextEditingController _descriptionController =
+      TextEditingController(text: widget.page?.description);
+  late UsefulPageCategory _category =
+      widget.page?.category ?? UsefulPageCategory.other;
+  String? _error;
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    _urlController.dispose();
+    _descriptionController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final String title = _titleController.text.trim();
+    String url = _urlController.text.trim();
+    if (title.isEmpty || url.isEmpty) {
+      setState(() => _error = 'A title and a URL are needed.');
+      return;
+    }
+    if (!url.startsWith('http://') && !url.startsWith('https://')) {
+      url = 'https://$url';
+    }
+    if (Uri.tryParse(url) == null) {
+      setState(() => _error = 'That URL does not look valid.');
+      return;
+    }
+    if (widget.page == null) {
+      await widget.repository.insert(
+        UsefulPage(
+          title: title,
+          url: url,
+          category: _category,
+          description: _descriptionController.text.trim(),
+        ),
+      );
+    } else {
+      await widget.repository.update(
+        widget.page!.copyWith(
+          title: title,
+          url: url,
+          category: _category,
+          description: _descriptionController.text.trim(),
+        ),
+      );
+    }
+    if (mounted) {
+      Navigator.of(context).pop(true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final UsefulPage? page = widget.page;
+    return AlertDialog(
+      title: Text(page == null ? 'Add a page' : 'Edit page'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _titleController,
+            decoration: const InputDecoration(
+              labelText: 'Title',
+              hintText: 'WikiFur',
+              border: OutlineInputBorder(),
+            ),
+            autofocus: page == null,
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _urlController,
+            decoration: const InputDecoration(
+              labelText: 'URL',
+              hintText: 'https://en.wikifur.com',
+              border: OutlineInputBorder(),
+            ),
+            keyboardType: TextInputType.url,
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _descriptionController,
+            decoration: const InputDecoration(
+              labelText: 'Description',
+              hintText: 'What this page is',
+              border: OutlineInputBorder(),
+            ),
+            maxLines: 3,
+            textCapitalization: TextCapitalization.sentences,
+          ),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<UsefulPageCategory>(
+            initialValue: _category,
+            decoration: const InputDecoration(
+              labelText: 'Category',
+              border: OutlineInputBorder(),
+            ),
+            items: UsefulPageCategory.values
+                .map(
+                  (value) =>
+                      DropdownMenuItem(value: value, child: Text(value.label)),
+                )
+                .toList(),
+            onChanged: (value) {
+              if (value != null) {
+                setState(() => _category = value);
+              }
+            },
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: 12),
+            Text(
+              _error!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ],
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(onPressed: _save, child: const Text('Save')),
+      ],
+    );
   }
 }

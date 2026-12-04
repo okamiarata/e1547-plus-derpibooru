@@ -248,14 +248,31 @@ class UserClient {
       // The user's own page carries the avatar, description, stats
       // and watch state. The page is the login form without a
       // session, so a missing username header means "not signed in".
-      final Response response = await dio.get(
-        '/user/$name/',
-        options: Options(responseType: ResponseType.plain),
-        cancelToken: cancelToken,
-      );
+      //
+      // Dio throws on a 403 instead of returning the response, so
+      // a challenge has to be converted from the thrown error too.
+      final Response response;
+      try {
+        response = await dio.get(
+          '/user/$name/',
+          options: Options(responseType: ResponseType.plain),
+          cancelToken: cancelToken,
+        );
+      } on DioException catch (e) {
+        if (isCloudflareChallenge(e.response)) {
+          throw FurAffinityChallengeException(
+            requestOptions: e.requestOptions,
+            response: e.response,
+          );
+        }
+        rethrow;
+      }
       final String html = response.data as String? ?? '';
       if (isCloudflareChallenge(response) || isFurAffinityChallengeHtml(html)) {
-        throw UnsupportedError(furAffinityChallengeHelp);
+        throw FurAffinityChallengeException(
+          requestOptions: response.requestOptions,
+          response: response,
+        );
       }
       // A disabled, deleted or pending-deletion user answers with
       // a System Error/Message page, not a user page (Ceylo checks

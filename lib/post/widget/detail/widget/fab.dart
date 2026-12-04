@@ -1,5 +1,14 @@
+import 'package:e1547/app/app.dart';
+import 'package:e1547/client/client.dart';
 import 'package:e1547/post/post.dart';
+import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/data/links.dart';
+import 'package:e1547/studio/data/manual_published.dart';
+import 'package:e1547/studio/data/published.dart';
+import 'package:e1547/studio/data/reference.dart';
+import 'package:e1547/studio/data/studio_repository.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 class PostDetailFab extends StatelessWidget {
   const PostDetailFab({super.key, required this.post});
@@ -18,4 +27,224 @@ class PostDetailFab extends StatelessWidget {
       child: FavoriteButton(post: post),
     ),
   );
+}
+
+/// The post detail's floating actions: the quick-save "+" directly
+/// above the heart, so a post can be filed without copying its
+/// link by hand. The "+" is local-only, so it shows for guests
+/// too; the heart keeps the login gate it always had.
+class PostDetailActions extends StatelessWidget {
+  const PostDetailActions({super.key, required this.post});
+
+  final Post post;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.end,
+    children: [
+      PostDetailQuickSave(post: post),
+      if (context.read<Client>().hasLogin) ...[
+        const SizedBox(height: 12),
+        PostDetailFab(post: post),
+      ],
+    ],
+  );
+}
+
+/// The "+" quick-save button: a small FAB that opens a menu of
+/// local filing actions (a popup menu, not a speed-dial stack:
+/// seven actions would cover the post, and the menu dismisses on
+/// an outside tap for free). Tapping an action runs it and closes
+/// the menu.
+class PostDetailQuickSave extends StatelessWidget {
+  const PostDetailQuickSave({super.key, required this.post});
+
+  final Post post;
+
+  @override
+  Widget build(BuildContext context) => FloatingActionButton.small(
+    heroTag: null,
+    clipBehavior: Clip.antiAlias,
+    backgroundColor: Theme.of(context).cardColor,
+    foregroundColor: Theme.of(context).iconTheme.color,
+    tooltip: 'Save post',
+    onPressed: () => _showMenu(context),
+    child: const Icon(Icons.add),
+  );
+
+  Future<void> _showMenu(BuildContext context) async {
+    // Anchor the menu on the button: with no room below it,
+    // showMenu places the menu above the button.
+    final RenderBox button = context.findRenderObject()! as RenderBox;
+    final RenderBox overlay =
+        Navigator.of(context).overlay!.context.findRenderObject()! as RenderBox;
+    final RelativeRect position = RelativeRect.fromRect(
+      Rect.fromPoints(
+        button.localToGlobal(Offset.zero, ancestor: overlay),
+        button.localToGlobal(
+          button.size.bottomRight(Offset.zero),
+          ancestor: overlay,
+        ),
+      ),
+      Offset.zero & overlay.size,
+    );
+    final Future<void> Function()? action =
+        await showMenu<Future<void> Function()>(
+          context: context,
+          position: position,
+          items: _menuItems(context),
+        );
+    await action?.call();
+  }
+
+  List<PopupMenuEntry<Future<void> Function()>> _menuItems(
+    BuildContext context,
+  ) {
+    final String host = Uri.parse(context.read<Client>().identity.host).host;
+    final String url = postPageUrl(post: post, host: host);
+    final String title = manualTitleFromDescription(
+      post.description,
+      host: host,
+      postId: post.id,
+    );
+    final StudioRepository repository = StudioRepository(
+      database: context.read<AppStorage>().sqlite,
+    );
+    return [
+      _menuItem(
+        value: () => _saveToReferences(
+          context,
+          repository: repository,
+          url: url,
+          title: title,
+        ),
+        title: 'Save to References',
+        icon: Icons.bookmark_add_outlined,
+      ),
+      const PopupMenuDivider(),
+      for (final PublishedWorkKind kind in const [
+        PublishedWorkKind.ych,
+        PublishedWorkKind.artTrade,
+        PublishedWorkKind.commission,
+        PublishedWorkKind.artwork,
+        PublishedWorkKind.fanArt,
+      ])
+        _menuItem(
+          value: () => _saveAsKind(
+            context,
+            repository: repository,
+            url: url,
+            host: host,
+            title: title,
+            kind: kind,
+          ),
+          title: 'Save as ${kind.label}',
+          icon: _kindIcon(kind),
+        ),
+      const PopupMenuDivider(),
+      _menuItem(
+        value: () => _copyUrl(context, url),
+        title: 'Copy link',
+        icon: Icons.link,
+      ),
+    ];
+  }
+
+  /// One quick-save menu row: icon + label that wraps instead of
+  /// overflowing when the label is wide (long labels, large system
+  /// fonts — the shared `PopupMenuTile` row overflows in that
+  /// case, and the test font is wider than the production one).
+  PopupMenuItem<Future<void> Function()> _menuItem({
+    required Future<void> Function() value,
+    required IconData icon,
+    required String title,
+  }) => PopupMenuItem<Future<void> Function()>(
+    value: value,
+    child: Row(
+      children: [
+        Icon(icon),
+        const SizedBox(width: 16),
+        Flexible(child: Text(title)),
+      ],
+    ),
+  );
+
+  /// The same badge icons as the published-works pages (see
+  /// `publishedWorkKindIcon`).
+  static IconData _kindIcon(PublishedWorkKind kind) => switch (kind) {
+    PublishedWorkKind.commission => Icons.handshake,
+    PublishedWorkKind.artwork => Icons.palette,
+    PublishedWorkKind.artTrade => Icons.swap_horiz,
+    PublishedWorkKind.fanArt => Icons.favorite,
+    PublishedWorkKind.ych => Icons.auto_awesome,
+  };
+
+  Future<void> _saveToReferences(
+    BuildContext context, {
+    required StudioRepository repository,
+    required String url,
+    required String title,
+  }) async {
+    final List<StudioReference> references = await repository.allReferences();
+    if (!context.mounted) return;
+    if (references.any((reference) => reference.path == url)) {
+      _snack(context, 'Already in References');
+      return;
+    }
+    await repository.insertReference(
+      StudioReference(
+        title: title,
+        path: url,
+        // Unlinked, like a reference added from the library
+        // itself (see `initialReferenceCategory`).
+        categoryType: StudioReferenceCategory.custom,
+      ),
+    );
+    if (!context.mounted) return;
+    _snack(context, 'Saved to References');
+  }
+
+  Future<void> _saveAsKind(
+    BuildContext context, {
+    required StudioRepository repository,
+    required String url,
+    required String host,
+    required String title,
+    required PublishedWorkKind kind,
+  }) async {
+    final List<ManualPublishedWork> saved = await repository.allManualPublished(
+      kind: kind,
+    );
+    if (!context.mounted) return;
+    if (saved.any((entry) => entry.host == host && entry.postId == post.id)) {
+      _snack(context, 'Already saved as ${kind.label}');
+      return;
+    }
+    await repository.insertManualPublished(
+      ManualPublishedWork(
+        host: host,
+        postId: post.id,
+        kind: kind,
+        nsfw: post.rating != Rating.s,
+        title: title,
+        url: url,
+        thumbnailUrl: post.preview ?? post.sample,
+      ),
+    );
+    if (!context.mounted) return;
+    _snack(context, 'Saved as ${kind.label}');
+  }
+
+  Future<void> _copyUrl(BuildContext context, String url) async {
+    await Clipboard.setData(ClipboardData(text: url));
+    if (!context.mounted) return;
+    _snack(context, 'Link copied');
+  }
+
+  void _snack(BuildContext context, String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(duration: const Duration(seconds: 1), content: Text(message)),
+    );
+  }
 }

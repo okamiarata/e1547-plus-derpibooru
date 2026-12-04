@@ -65,6 +65,21 @@ class RouterDrawerController extends ChangeNotifier {
       WidgetsBinding.instance.addPostFrameCallback((_) => notifyListeners());
     }
   }
+
+  /// Selects the drawer entry for [path]. [setDrawerSelection]
+  /// cannot do this: it looks a destination up by the widget type
+  /// it builds, and several routes can build the same page — the
+  /// feeds categories all build `FeedsPage`, the feeds search
+  /// opens on two tabs. Pages that one destination type opens
+  /// through several routes call this with their own route name
+  /// instead. Unknown paths are ignored.
+  void setDrawerSelectionPath(String path) {
+    if (!destinations.any((destination) => destination.path == path)) return;
+    if (_drawerSelection != path) {
+      _drawerSelection = path;
+      WidgetsBinding.instance.addPostFrameCallback((_) => notifyListeners());
+    }
+  }
 }
 
 class NavigationProvider

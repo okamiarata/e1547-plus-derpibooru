@@ -29,9 +29,8 @@ enum FeedCategory {
 /// by the parser (see `parseFeedXml`): a YouTube Atom entry or an
 /// enclosure with a video type is `video`, an audio enclosure or
 /// `media:content` with an audio type is `audio`, everything else
-/// is an `article`. The kind decides the icon on the item and is
-/// what "multimedia" means in the Feeds mode — the item itself
-/// still just opens its link in the browser / matching app.
+/// is an `article`. The kind decides the icon on the item and the
+/// media block the in-app reader shows above the article.
 enum FeedItemKind {
   article('Article'),
   video('Video'),
@@ -44,6 +43,23 @@ enum FeedItemKind {
   static FeedItemKind fromName(String? name) => FeedItemKind.values.firstWhere(
     (kind) => kind.name == name,
     orElse: () => FeedItemKind.article,
+  );
+}
+
+/// How the Feeds page shows its items: the list rows, or a grid
+/// of cards with the item image. The choice is the user's own
+/// and is stored in `Settings.feedLayout`, so it survives restarts.
+enum FeedLayout {
+  list('List'),
+  grid('Grid');
+
+  const FeedLayout(this.label);
+
+  final String label;
+
+  static FeedLayout fromName(String? name) => FeedLayout.values.firstWhere(
+    (layout) => layout.name == name,
+    orElse: () => FeedLayout.list,
   );
 }
 
@@ -114,12 +130,25 @@ class FeedSubscription {
 /// Items are never stored: they are fetched live from the
 /// subscribed feeds on every manual refresh (see `FeedClient`),
 /// so there is no items table.
+///
+/// `content` is the item's full HTML body when the feed carries
+/// one (RSS `content:encoded`, Atom `<content>`, JSON
+/// `content_html` — plain-text bodies are wrapped in a paragraph
+/// by the parser, so the reader always gets HTML). `mediaUrl` is
+/// the audio/video file when the feed attaches one (enclosure,
+/// `media:content`, JSON attachment) and `imageUrl` the featured
+/// image (`media:thumbnail`, an image enclosure, or the first
+/// `<img>` in the content). The reader (`FeedReaderPage`) uses
+/// all three; the grid cards use `imageUrl`.
 @immutable
 class FeedItem {
   const FeedItem({
     required this.title,
     required this.link,
     this.summary,
+    this.content,
+    this.mediaUrl,
+    this.imageUrl,
     this.published,
     this.kind = FeedItemKind.article,
     required this.feedTitle,
@@ -132,6 +161,15 @@ class FeedItem {
 
   final String? summary;
 
+  /// Full HTML body of the item, when the feed carries one.
+  final String? content;
+
+  /// Audio/video file URL attached to the item, when any.
+  final String? mediaUrl;
+
+  /// Featured image URL for the item, when the feed provides one.
+  final String? imageUrl;
+
   final DateTime? published;
 
   final FeedItemKind kind;
@@ -141,4 +179,8 @@ class FeedItem {
 
   /// URL of the feed this item came from (stable key for grouping).
   final String feedUrl;
+
+  /// Whether the reader has anything to render from the feed
+  /// itself (otherwise it loads the article URL in the WebView).
+  bool get hasContent => content != null && content!.trim().isNotEmpty;
 }

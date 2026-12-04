@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -17,6 +18,7 @@ class CookieCapturePage extends StatefulWidget {
     this.initialUrl,
     this.captureAllCookies = false,
     this.useDefaultUserAgent = false,
+    this.sessionCookieNames,
     this.instructions,
   });
 
@@ -40,6 +42,16 @@ class CookieCapturePage extends StatefulWidget {
   /// back from the WebView and stored, so Dio presents the same one.
   final bool useDefaultUserAgent;
 
+  /// Cookie names that prove a session exists (e.g. FurAffinity's
+  /// `a` + `b`, or Philomena's session cookies). When set, the page
+  /// auto-saves and closes the moment the WebView lands on the
+  /// site's home page or a user page with those cookies present —
+  /// the navigation is the login-success signal (like NOC, which
+  /// harvests on landing on `/` or `/user/*`), and the cookies are
+  /// the confirmation. When null (the generic Cloudflare-only
+  /// page), only the manual ✓ button saves.
+  final Set<String>? sessionCookieNames;
+
   /// Optional explanation shown above the WebView.
   final Widget? instructions;
 
@@ -54,32 +66,79 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
 
   late final WebViewController controller = _createController();
 
+  // Whether the navigation-triggered auto-save already ran, so a
+  // second page finish cannot save (and pop) twice.
+  bool _autoSaved = false;
+
   // Built lazily on first use in build(): Theme.of() (an inherited
   // widget lookup) is not allowed in initState(), and this keeps the
   // controller creation exactly where the original code had it.
   WebViewController _createController() {
     final WebViewController controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setBackgroundColor(Theme.of(context).colorScheme.surface);
+      ..setBackgroundColor(Theme.of(context).colorScheme.surface)
+      ..setNavigationDelegate(
+        NavigationDelegate(
+          onPageFinished: (String url) => unawaited(_maybeAutoSave(url)),
+        ),
+      );
     if (!widget.useDefaultUserAgent) {
       controller.setUserAgent(AppInfo.instance.userAgent);
     }
-    controller.loadRequest(
+    // The stale Cloudflare clearance is dropped before the sign-in
+    // page loads (see [clearCloudflareCookiesForHost]); the page
+    // itself loads once that is done, so the challenge it presents
+    // is always fresh.
+    unawaited(_clearThenLoad(controller));
+    return controller;
+  }
+
+  Future<void> _clearThenLoad(WebViewController controller) async {
+    await clearCloudflareCookiesForHost(
+      context.read<IdentityClient>().identity.host,
+    );
+    if (!mounted) return;
+    await controller.loadRequest(
       Uri.parse(
         widget.initialUrl ?? normalizeHostUrl(context.read<Client>().host),
       ),
     );
-    return controller;
   }
 
-  Future<void> setCookies(BuildContext context) async {
+  /// Reads every cookie the WebView holds for the capture host:
+  /// the host itself, its `www.` variant (the login page lives
+  /// there after the redirect, and cookies set host-only for it
+  /// are invisible to a query for the bare host), and the WebView's
+  /// current URL when it differs. Later entries win on name clash.
+  Future<List<Cookie>> _readCaptureCookies() async {
+    final IdentityClient client = context.read<IdentityClient>();
+    final WebviewCookieManager cookieManager = WebviewCookieManager();
+    String? currentUrl;
+    try {
+      currentUrl = (await controller.currentUrl())?.toString();
+    } on Object catch (_) {
+      currentUrl = null;
+    }
+    final List<Cookie> cookies = [];
+    for (final String url in captureUrlsForHost(
+      client.identity.host,
+      currentUrl: currentUrl,
+    )) {
+      try {
+        cookies.addAll(await cookieManager.getCookies(url));
+      } on Object catch (_) {
+        // A failed read just skips this URL.
+      }
+    }
+    return cookies;
+  }
+
+  /// Saves [cookies] into the active identity's headers (merging
+  /// with the stored `Cookie` header) and reads back the WebView's
+  /// browser user agent when capturing all cookies. Returns whether
+  /// anything was saved.
+  Future<bool> _saveCapture(BuildContext context, List<Cookie> cookies) async {
     IdentityClient client = context.read<IdentityClient>();
-    WebviewCookieManager cookieManager = WebviewCookieManager();
-    List<Cookie> cookies = await cookieManager.getCookies(client.identity.host);
-
-    bool keep(String name) =>
-        widget.captureAllCookies || isCloudflareCookie(name);
-
     Map<String, String> headers = Map.of(client.identity.headers ?? {});
     // Drop cookies the old logic wrongly stored as top-level headers.
     // (Only cookie names are dropped here — never other headers such
@@ -89,22 +148,12 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
       (key, value) => isCloudflareCookie(key) || captured.contains(key),
     );
 
-    Map<String, String> jar = {};
-    String? existing = headers[HttpHeaders.cookieHeader];
-    if (existing != null) {
-      for (final pair in existing.split('; ')) {
-        int split = pair.indexOf('=');
-        if (split <= 0) continue;
-        String name = pair.substring(0, split);
-        if (keep(name)) jar[name] = pair.substring(split + 1);
-      }
-    }
-
-    for (final cookie in cookies) {
-      if (keep(cookie.name)) jar[cookie.name] = cookie.value;
-    }
-
-    if (jar.isEmpty) return;
+    final String? merged = mergeCapturedCookies(
+      existing: headers[HttpHeaders.cookieHeader],
+      captured: cookies,
+      captureAllCookies: widget.captureAllCookies,
+    );
+    if (merged == null) return false;
 
     if (widget.captureAllCookies) {
       // The WebView's real browser user agent: Dio must present the
@@ -124,10 +173,42 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
       }
     }
 
-    headers[HttpHeaders.cookieHeader] = jar.entries
-        .map((entry) => '${entry.key}=${entry.value}')
-        .join('; ');
+    headers[HttpHeaders.cookieHeader] = merged;
     client.replace(client.identity.copyWith(headers: headers));
+    return true;
+  }
+
+  Future<void> setCookies(BuildContext context) async {
+    final List<Cookie> cookies = await _readCaptureCookies();
+    if (!context.mounted) return;
+    await _saveCapture(context, cookies);
+  }
+
+  /// Auto-saves when the WebView lands on the site's home page or
+  /// a user page with the session cookies present: that navigation
+  /// is the login-success signal (the login form redirects there
+  /// on success), and the cookies are the confirmation — a
+  /// logged-out `/` is the login form, not a login, so it saves
+  /// nothing. The manual ✓ button stays as the fallback.
+  Future<void> _maybeAutoSave(String url) async {
+    final Set<String>? sessionNames = widget.sessionCookieNames;
+    if (sessionNames == null || sessionNames.isEmpty) return;
+    if (_autoSaved || !mounted) return;
+    final Uri? uri = Uri.tryParse(url);
+    if (uri == null) return;
+    final String path = uri.path;
+    if (path != '/' && !path.startsWith('/user/')) return;
+    final List<Cookie> cookies = await _readCaptureCookies();
+    if (!mounted || _autoSaved) return;
+    if (!sessionNames.any(
+      (name) => cookies.any((cookie) => cookie.name == name),
+    )) {
+      return;
+    }
+    _autoSaved = true;
+    final bool saved = await _saveCapture(context, cookies);
+    if (!mounted) return;
+    if (saved) await Navigator.of(context).maybePop();
   }
 
   @override
@@ -197,6 +278,150 @@ bool isCloudflareCookie(String name) {
   // Challenge state cookies are transient and pointless to persist.
   if (name.startsWith('cf_chl')) return false;
   return name.startsWith('cf_') || name.startsWith('__cf');
+}
+
+/// URLs whose cookies the capture reads for [host]: the host
+/// itself, its `www.` variant, and the WebView's current URL when
+/// it differs.
+///
+/// The `www.` variant matters: the login page lives there after
+/// the redirect, and cookies set host-only for it are invisible to
+/// a query for the bare host — a capture that only asked the bare
+/// host could sign in and still save nothing (or save the session
+/// without its `cf_clearance`).
+List<String> captureUrlsForHost(String host, {String? currentUrl}) {
+  final String origin = normalizeHostUrl(host);
+  final List<String> urls = [origin];
+  final Uri? uri = Uri.tryParse(origin);
+  if (uri != null && uri.host.isNotEmpty && !uri.host.startsWith('www.')) {
+    final String www = '${uri.scheme}://www.${uri.host}';
+    if (!urls.contains(www)) urls.add(www);
+  }
+  if (currentUrl != null) {
+    final Uri? current = Uri.tryParse(currentUrl);
+    if (current != null && current.host.isNotEmpty) {
+      final String currentOrigin = current.origin;
+      if (!urls.contains(currentOrigin)) urls.add(currentOrigin);
+    }
+  }
+  return urls;
+}
+
+/// Merges WebView [captured] cookies into the stored `Cookie`
+/// header value [existing].
+///
+/// Later entries win on name clash; the stored header's cookies
+/// survive unless the WebView has a newer value for the name. When
+/// [captureAllCookies] is false only Cloudflare cookies are kept;
+/// when true every cookie is kept. Returns the new header value,
+/// or null when nothing was captured and nothing was stored.
+String? mergeCapturedCookies({
+  required String? existing,
+  required Iterable<Cookie> captured,
+  required bool captureAllCookies,
+}) {
+  bool keep(String name) => captureAllCookies || isCloudflareCookie(name);
+  final Map<String, String> jar = {};
+  if (existing != null) {
+    for (final String pair in existing.split('; ')) {
+      final int split = pair.indexOf('=');
+      if (split <= 0) continue;
+      final String name = pair.substring(0, split);
+      if (keep(name)) jar[name] = pair.substring(split + 1);
+    }
+  }
+  for (final Cookie cookie in captured) {
+    if (keep(cookie.name)) jar[cookie.name] = cookie.value;
+  }
+  if (jar.isEmpty) return null;
+  return jar.entries.map((entry) => '${entry.key}=${entry.value}').join('; ');
+}
+
+/// Drops the stale Cloudflare transport cookies from the WebView's
+/// jar for [host] (apex + `www.`), before the sign-in page loads:
+/// a stale `cf_clearance` can make the login page challenge-loop,
+/// and the fresh sign-in mints a new one anyway.
+///
+/// Session cookies are deliberately kept — unlike NOC's blanket
+/// `removeAllCookies()`: when the WebView is still signed in, the
+/// login page redirects straight to `/` or `/user/*` and the
+/// capture's auto-save harvests the fresh clearance without the
+/// user retyping a password. A failed clear never throws.
+Future<void> clearCloudflareCookiesForHost(String host) async {
+  final WebviewCookieManager cookieManager = WebviewCookieManager();
+  for (final String url in captureUrlsForHost(host)) {
+    try {
+      final List<Cookie> cookies = await cookieManager.getCookies(url);
+      final List<Cookie> stale = [];
+      for (final Cookie cookie in cookies) {
+        if (!isCloudflareCookie(cookie.name)) continue;
+        try {
+          stale.add(
+            Cookie(cookie.name, cookie.value)
+              ..domain = cookie.domain
+              ..path = cookie.path ?? '/'
+              ..expires = DateTime.fromMillisecondsSinceEpoch(0),
+          );
+        } on Object catch (_) {
+          // An unserializable cookie just stays; the fresh
+          // sign-in overwrites it.
+        }
+      }
+      if (stale.isNotEmpty) {
+        await cookieManager.setCookies(stale);
+      }
+    } on Object catch (_) {
+      // A failed clear must never block the sign-in page.
+    }
+  }
+}
+
+/// Copies the Cloudflare transport cookies the (hidden) WebView
+/// currently holds for a FurAffinity host into the stored identity
+/// headers, so Dio's frozen copy of `cf_clearance` follows the live
+/// browser session instead of going stale on its own.
+///
+/// Only transport cookies are copied, never `a` + `b`: the
+/// clearance is bound to the browser that solved it, not to the
+/// account, so it is safe to refresh from any live WebView load —
+/// while the session cookies stay exactly as captured. Nothing is
+/// persisted when the WebView holds no clearance (a challenged or
+/// logged-out load) or when nothing changed.
+Future<void> syncFurAffinityCloudflareCookiesFromWebView(
+  IdentityClient client,
+) async {
+  final Identity identity = client.identity;
+  if (!isFurAffinityHost(identity.host)) return;
+  final WebviewCookieManager cookieManager = WebviewCookieManager();
+  final Map<String, String> live = {};
+  for (final String url in captureUrlsForHost(identity.host)) {
+    try {
+      for (final Cookie cookie in await cookieManager.getCookies(url)) {
+        if (cookie.name == 'cf_clearance' || cookie.name == '__cf_bm') {
+          live[cookie.name] = cookie.value;
+        }
+      }
+    } on Object catch (_) {
+      // A failed read just skips this URL.
+    }
+  }
+  if (live.isEmpty) return;
+  final Map<String, String> headers = Map.of(identity.headers ?? {});
+  final Map<String, String> jar = parseCookieHeader(
+    headers[HttpHeaders.cookieHeader],
+  );
+  bool changed = false;
+  for (final MapEntry<String, String> entry in live.entries) {
+    if (jar[entry.key] != entry.value) {
+      jar[entry.key] = entry.value;
+      changed = true;
+    }
+  }
+  if (!changed) return;
+  headers[HttpHeaders.cookieHeader] = jar.entries
+      .map((entry) => '${entry.key}=${entry.value}')
+      .join('; ');
+  await client.replace(identity.copyWith(headers: headers));
 }
 
 /// Decodes the result of `runJavaScriptReturningResult` for a string

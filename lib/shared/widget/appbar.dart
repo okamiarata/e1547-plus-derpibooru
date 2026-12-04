@@ -27,14 +27,9 @@ class AppBarBuilder extends StatelessWidget with AppBarBuilderWidget {
 
 AppBarLeadingConfiguration getLeadingConfiguration({
   required BuildContext context,
-  required double width,
-  double? alwaysShowDrawerBreakpoint = 800,
   Widget? leading,
   bool automaticallyImplyLeading = true,
 }) {
-  bool alwaysShowDrawer =
-      alwaysShowDrawerBreakpoint != null && width >= alwaysShowDrawerBreakpoint;
-
   Widget? effectiveLeading = leading;
   double? leadingWidth;
   if (leading == null && automaticallyImplyLeading) {
@@ -57,7 +52,12 @@ AppBarLeadingConfiguration getLeadingConfiguration({
     if (hasDrawer && isFirst) {
       effectiveLeading = drawerButton();
     } else if (canPop) {
-      if (alwaysShowDrawer && hasDrawer) {
+      // The menu button always appears on pages that have a
+      // drawer: on a pushed page it sits next to the back button
+      // (the same dual-button row the app already used on wide
+      // screens), so the menu is reachable from every section
+      // instead of the back arrow replacing it.
+      if (hasDrawer) {
         leadingWidth = 88;
         effectiveLeading = Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -145,7 +145,6 @@ class DefaultAppBar extends StatelessWidget implements PreferredSizeWidget {
       builder: (context, constraints) {
         AppBarLeadingConfiguration leadingConfig = getLeadingConfiguration(
           context: context,
-          width: constraints.maxWidth,
           automaticallyImplyLeading: automaticallyImplyLeading,
           leading: leading,
         );
@@ -348,7 +347,6 @@ class DefaultSliverAppBar extends StatelessWidget {
         builder: (context, constraints) {
           AppBarLeadingConfiguration leadingConfig = getLeadingConfiguration(
             context: context,
-            width: constraints.crossAxisExtent,
             automaticallyImplyLeading: automaticallyImplyLeading,
             leading: leading,
           );

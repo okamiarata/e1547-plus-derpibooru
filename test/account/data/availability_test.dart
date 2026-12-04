@@ -277,7 +277,7 @@ void main() {
       dio.close();
     });
 
-    test('a Cloudflare challenge still throws a plain DioException', () async {
+    test('a Cloudflare challenge throws the typed challenge error', () async {
       final Dio dio = stubDio((options) async {
         throw DioException(
           requestOptions: options,
@@ -298,6 +298,23 @@ void main() {
 
       await expectLater(
         client.available,
+        throwsA(isA<FurAffinityChallengeException>()),
+      );
+      client.dispose();
+      dio.close();
+    });
+
+    test('a plain 403 throws a DioException for the check to treat', () async {
+      final Dio dio = stubDio((options) async {
+        throw refused(options, 403);
+      }, []);
+      final AccountClient client = accountClient(
+        dio,
+        furAffinityIdentity(username: 'furrycount'),
+      );
+
+      await expectLater(
+        client.available,
         throwsA(
           isA<DioException>().having(
             (e) => e,
@@ -308,6 +325,150 @@ void main() {
       );
       client.dispose();
       dio.close();
+    });
+  });
+
+  group('availabilityFailureNeedsResolve', () {
+    DioException dioError(int status, {Map<String, List<String>>? headers}) =>
+        DioException(
+          requestOptions: RequestOptions(path: '/'),
+          response: Response(
+            requestOptions: RequestOptions(path: '/'),
+            statusCode: status,
+            headers: headers == null ? null : Headers.fromMap(headers),
+          ),
+          type: DioExceptionType.badResponse,
+        );
+
+    test('a challenge error always needs Resolve', () {
+      expect(
+        availabilityFailureNeedsResolve(
+          FurAffinityChallengeException.forPath('/'),
+          'https://furaffinity.net',
+        ),
+        isTrue,
+      );
+    });
+
+    test('an expired session always needs Resolve', () {
+      expect(
+        availabilityFailureNeedsResolve(
+          FurAffinitySessionExpiredException(
+            requestOptions: RequestOptions(path: '/'),
+            username: 'furrycount',
+          ),
+          'https://furaffinity.net',
+        ),
+        isTrue,
+      );
+    });
+
+    test('a plain 403 needs Resolve on FurAffinity only', () {
+      expect(
+        availabilityFailureNeedsResolve(
+          dioError(403),
+          'https://furaffinity.net',
+        ),
+        isTrue,
+      );
+      expect(
+        availabilityFailureNeedsResolve(dioError(403), 'https://e621.net'),
+        isFalse,
+      );
+    });
+
+    test('a challenge response needs Resolve on any host', () {
+      expect(
+        availabilityFailureNeedsResolve(
+          dioError(
+            403,
+            headers: {
+              'cf-mitigated': ['challenge'],
+            },
+          ),
+          'https://e621.net',
+        ),
+        isTrue,
+      );
+    });
+
+    test('a 500 never needs Resolve', () {
+      expect(
+        availabilityFailureNeedsResolve(
+          dioError(500),
+          'https://furaffinity.net',
+        ),
+        isFalse,
+      );
+      expect(
+        availabilityFailureNeedsResolve(dioError(500), 'https://e621.net'),
+        isFalse,
+      );
+    });
+  });
+
+  group('availabilityFailureDropsCloudflareCookies', () {
+    DioException dioError(int status, {Map<String, List<String>>? headers}) =>
+        DioException(
+          requestOptions: RequestOptions(path: '/'),
+          response: Response(
+            requestOptions: RequestOptions(path: '/'),
+            statusCode: status,
+            headers: headers == null ? null : Headers.fromMap(headers),
+          ),
+          type: DioExceptionType.badResponse,
+        );
+
+    test('a challenge drops the refused clearance', () {
+      expect(
+        availabilityFailureDropsCloudflareCookies(
+          FurAffinityChallengeException.forPath('/'),
+          'https://furaffinity.net',
+        ),
+        isTrue,
+      );
+      expect(
+        availabilityFailureDropsCloudflareCookies(
+          dioError(
+            403,
+            headers: {
+              'cf-mitigated': ['challenge'],
+            },
+          ),
+          'https://e621.net',
+        ),
+        isTrue,
+      );
+    });
+
+    test('a plain 403 drops it on FurAffinity only', () {
+      expect(
+        availabilityFailureDropsCloudflareCookies(
+          dioError(403),
+          'https://furaffinity.net',
+        ),
+        isTrue,
+      );
+      expect(
+        availabilityFailureDropsCloudflareCookies(
+          dioError(403),
+          'https://e621.net',
+        ),
+        isFalse,
+      );
+    });
+
+    test('an expired session keeps it', () {
+      expect(
+        availabilityFailureDropsCloudflareCookies(
+          FurAffinitySessionExpiredException(
+            requestOptions: RequestOptions(path: '/'),
+            username: 'furrycount',
+          ),
+          'https://furaffinity.net',
+        ),
+        isFalse,
+      );
     });
   });
 

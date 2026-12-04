@@ -45,7 +45,9 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
 
   void _refresh() {
     if (!mounted) return;
-    setState(() => _characterFuture = _repository.get(widget.characterId));
+    setState(() {
+      _characterFuture = _repository.get(widget.characterId);
+    });
   }
 
   Future<void> _openEditor(StudioCharacter character) async {
@@ -238,6 +240,9 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
                 Chip(label: Text(character.species)),
               if (character.pronouns.isNotEmpty)
                 Chip(label: Text(character.pronouns)),
+              if (character.type == CharacterType.roleplay &&
+                  character.roleplaySystem.isNotEmpty)
+                Chip(label: Text('System: ${character.roleplaySystem}')),
             ],
           ),
           if (character.tags.isNotEmpty) ...[

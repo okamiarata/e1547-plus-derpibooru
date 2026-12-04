@@ -26,6 +26,7 @@ CookieCapturePage philomenaWebSessionCapturePage(
     // Native browser agent: Anubis denies the app's agent on HTML
     // pages outright.
     useDefaultUserAgent: true,
+    sessionCookieNames: philomenaSessionCookieNames,
     instructions: Text(
       'Sign in with your email and password (solve the bot check if '
       'it appears) and tick "Remember me" so the session lasts. '
@@ -175,6 +176,7 @@ CookieCapturePage furAffinityWebSessionCapturePage(
     // Native browser agent: Cloudflare binds its clearance to the
     // agent it was solved under.
     useDefaultUserAgent: true,
+    sessionCookieNames: furAffinitySessionCookieNames,
     instructions: Text(
       'Sign in with your username and password (solve the bot check '
       'if it appears) and tick "Remember me" so the session lasts. '

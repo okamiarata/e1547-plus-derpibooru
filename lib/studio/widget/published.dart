@@ -90,30 +90,6 @@ IconData publishedWorkKindIcon(PublishedWorkKind? kind) => switch (kind) {
   PublishedWorkKind.ych => Icons.auto_awesome,
 };
 
-/// The title stored for a manually added post when the post could
-/// not be resolved to a description.
-String manualPublishedFallbackTitle({
-  required String host,
-  required int postId,
-}) => 'Post #$postId on $host';
-
-/// The title for a manually added post from its [description]:
-/// the first non-empty line, trimmed and cut to 80 characters, or
-/// the fallback title when the description is empty.
-String manualTitleFromDescription(
-  String description, {
-  required String host,
-  required int postId,
-}) {
-  for (final String line in description.split('\n')) {
-    final String trimmed = line.trim();
-    if (trimmed.isEmpty) continue;
-    if (trimmed.length <= 80) return trimmed;
-    return '${trimmed.substring(0, 79)}…';
-  }
-  return manualPublishedFallbackTitle(host: host, postId: postId);
-}
-
 /// One identity's uploads plus the manual entries, as loaded by
 /// [PublishedWorksPage]. The marks carry the full row (kind +
 /// NSFW flag), so the grid can show the effective NSFW state
@@ -177,14 +153,16 @@ Future<(TraitsClient traits, Client client)> _createClientForIdentity({
 /// section with its own client, so each section runs its own
 /// uploader search (`user:` on e621-family hosts, `uploader:`
 /// everywhere else). Identities without a username, or on other
-/// hosts, are skipped. The filter chips apply across all sections.
+/// hosts, are skipped. The page is scoped to its own kind — there
+/// are no kind chips, the drawer entry that opened the page is the
+/// kind picker — and the medium chips apply across all sections.
 /// The mark lives only in the local database
 /// (`studio_published_table`): tap a tile's badge and pick a
 /// category from the menu (Uncategorized / Commission / Artwork /
 /// Art Trade / Fan Art / YCH), or flip the NSFW row there — the flag is
 /// stored on the mark (or on the manual row) and does not change
-/// the category. The chips filter the loaded posts by mark (the
-/// filter is client-side, over the pages already loaded). The
+/// the category. The loaded posts are filtered by the page's kind
+/// mark (client-side, over the pages already loaded). The
 /// medium chips filter the loaded posts and manual entries by
 /// their stored medium (`studioMediumMatches` — unset works show
 /// under All only); the medium of a marked post or a manual entry
@@ -219,7 +197,10 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
     database: context.read<AppStorage>().sqlite,
   );
 
-  late PublishedWorkFilter _filter = PublishedWorkFilter.fromKind(widget.kind);
+  /// The page is scoped to its kind by the drawer entry that
+  /// opened it, so there are no kind chips: the filter is always
+  /// the page's own kind (the drawer is the kind picker).
+  PublishedWorkFilter get _filter => PublishedWorkFilter.fromKind(widget.kind);
 
   /// Medium chip filter (null = All); applies across all
   /// sections and to the manual group, like [_filter].
@@ -449,26 +430,6 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              SingleChildScrollView(
-                                scrollDirection: Axis.horizontal,
-                                child: Row(
-                                  children: [
-                                    for (final PublishedWorkFilter filter
-                                        in PublishedWorkFilter.values) ...[
-                                      if (filter !=
-                                          PublishedWorkFilter.values.first)
-                                        const SizedBox(width: 8),
-                                      ChoiceChip(
-                                        label: Text(filter.label),
-                                        selected: _filter == filter,
-                                        onSelected: (_) =>
-                                            setState(() => _filter = filter),
-                                      ),
-                                    ],
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(height: 8),
                               SingleChildScrollView(
                                 scrollDirection: Axis.horizontal,
                                 child: Row(
@@ -1042,8 +1003,10 @@ class _ManualSection extends StatelessWidget {
           padding: defaultActionListPadding,
           sliver: SliverGrid(
             delegate: SliverChildBuilderDelegate(
-              (context, index) =>
-                  _ManualTile(entry: entries[index], repository: repository),
+              (context, index) => ManualPublishedTile(
+                entry: entries[index],
+                repository: repository,
+              ),
               childCount: entries.length,
             ),
             gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
@@ -1062,8 +1025,16 @@ class _ManualSection extends StatelessWidget {
 /// menu at the top right and a delete button at the top left.
 /// Tap a post URL entry to open it in the browser; tap a local
 /// file to view it full-screen.
-class _ManualTile extends StatelessWidget {
-  const _ManualTile({required this.entry, required this.repository});
+///
+/// Public (not `_ManualTile`) because the creator Home reuses
+/// this exact tile — same look, same tap behavior — for its
+/// "Recent <kind>" grids.
+class ManualPublishedTile extends StatelessWidget {
+  const ManualPublishedTile({
+    super.key,
+    required this.entry,
+    required this.repository,
+  });
 
   final ManualPublishedWork entry;
 

@@ -1,4 +1,7 @@
+import 'dart:math';
+
 import 'package:e1547/app/app.dart';
+import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:flutter/material.dart';
@@ -6,19 +9,31 @@ import 'package:flutter/material.dart';
 /// The creator-mode Home: a local feed of the studio instead of
 /// the source's post feed.
 ///
-/// Two parts: an "At a glance" row with the counts that matter
+/// In order: an "At a glance" row with the counts that matter
 /// (open works, works finished and waiting, references, notes —
-/// each opens its section) and the recent activity log
+/// each opens its section), then the actionable work sections
+/// ("Urgent" — open high-urgency works — and "Due this week" —
+/// open works due Monday–Sunday of this week), then one "Recent
+/// <kind>" grid per published-work kind (manual entries only,
+/// newest first, capped at 6 — see `home_feed.dart` and
+/// [ManualPublishedTile]), and finally the recent activity log
 /// ([StudioRepository.allActivity], newest first), which already
 /// covers works, requests, projects, references, notes, tasks and
-/// published marks. Nothing here touches a source: the viewer
-/// Home (`HomePage`) is a different page, picked by the route
-/// branch in `lib/app/data/navigation.dart`.
+/// published marks. A section with nothing in it is not shown at
+/// all — no empty header, no empty grid. Nothing here touches a
+/// source: the viewer Home (`HomePage`) is a different page,
+/// picked by the route branch in `lib/app/data/navigation.dart`.
 ///
 /// Materials (round 24, worker 2) are wired in: the materials
 /// count joins the "At a glance" row and material activity
 /// (`section: 'material'` in the log) shows in the feed below,
 /// with the same section → icon mapping as `StudioHistoryPage`.
+///
+/// The recent grids show manually added published works only.
+/// Marked source posts are not resolved here — that would need a
+/// client per identity on every Home open; the per-kind pages
+/// already list them. The quick-save "+" on a post detail creates
+/// manual entries, so works saved that way do show up here.
 class CreatorHomePage extends StatefulWidget {
   const CreatorHomePage({super.key});
 
@@ -33,6 +48,7 @@ class _CreatorHomeData {
     required this.references,
     required this.notes,
     required this.materials,
+    required this.manual,
   });
 
   final List<StudioActivity> activity;
@@ -40,6 +56,10 @@ class _CreatorHomeData {
   final List<StudioReference> references;
   final List<StudioNote> notes;
   final List<StudioMaterial> materials;
+
+  /// Manually added published works, newest first
+  /// (`allManualPublished` orders by created_at DESC).
+  final List<ManualPublishedWork> manual;
 }
 
 class _CreatorHomePageState extends State<CreatorHomePage> {
@@ -56,12 +76,14 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
       List<StudioReference> references,
       List<StudioNote> notes,
       List<StudioMaterial> materials,
+      List<ManualPublishedWork> manual,
     ) = await (
       _repository.allActivity(),
       _repository.allWorks(),
       _repository.allReferences(),
       _repository.allNotes(),
       _repository.allMaterials(),
+      _repository.allManualPublished(),
     ).wait;
     return _CreatorHomeData(
       activity: activity,
@@ -69,6 +91,7 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
       references: references,
       notes: notes,
       materials: materials,
+      manual: manual,
     );
   }
 
@@ -122,6 +145,7 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
                     references: [],
                     notes: [],
                     materials: [],
+                    manual: [],
                   );
               final int openWorks = data.works
                   .where((work) => work.isOpen)
@@ -134,7 +158,8 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
                   data.works.isEmpty &&
                   data.references.isEmpty &&
                   data.notes.isEmpty &&
-                  data.materials.isEmpty;
+                  data.materials.isEmpty &&
+                  data.manual.isEmpty;
               if (empty) {
                 return const Center(
                   child: Padding(
@@ -164,101 +189,236 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
               final List<StudioActivity> recent = data.activity
                   .take(15)
                   .toList();
-              return ListView(
-                padding: LimitedWidthLayout.of(
-                  context,
-                ).padding.add(defaultActionListPadding),
-                children: [
-                  Text(
-                    'At a glance',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
+              final List<StudioWork> urgent = urgentHomeWorks(data.works);
+              final List<StudioWork> dueThisWeek = dueThisWeekHomeWorks(
+                data.works,
+              );
+              // The NSFW switch hides NSFW manual entries from the
+              // recent grids, like the published-works pages do.
+              return ValueListenableBuilder<bool>(
+                valueListenable: context.read<Settings>().hideNsfwPublished,
+                builder: (context, hideNsfw, _) {
+                  return ListView(
+                    padding: LimitedWidthLayout.of(
+                      context,
+                    ).padding.add(defaultActionListPadding),
                     children: [
-                      _SummaryCard(
-                        icon: Icons.pending_actions,
-                        label: 'Open works',
-                        count: openWorks,
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (context) => const WorksPage(
-                              kinds: StudioWorkKind.values,
-                              title: 'Works',
+                      Text(
+                        'At a glance',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          _SummaryCard(
+                            icon: Icons.pending_actions,
+                            label: 'Open works',
+                            count: openWorks,
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (context) => const WorksPage(
+                                  kinds: StudioWorkKind.values,
+                                  title: 'Works',
+                                ),
+                              ),
                             ),
                           ),
-                        ),
-                      ),
-                      _SummaryCard(
-                        icon: Icons.check_circle,
-                        label: 'Finished',
-                        count: finishedWorks,
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (context) => const FinishedPage(),
+                          _SummaryCard(
+                            icon: Icons.check_circle,
+                            label: 'Finished',
+                            count: finishedWorks,
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (context) => const FinishedPage(),
+                              ),
+                            ),
                           ),
-                        ),
-                      ),
-                      _SummaryCard(
-                        icon: Icons.collections_bookmark,
-                        label: 'References',
-                        count: data.references.length,
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (context) => const ReferencesPage(),
+                          _SummaryCard(
+                            icon: Icons.collections_bookmark,
+                            label: 'References',
+                            count: data.references.length,
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (context) => const ReferencesPage(),
+                              ),
+                            ),
                           ),
-                        ),
-                      ),
-                      _SummaryCard(
-                        icon: Icons.note,
-                        label: 'Notes',
-                        count: data.notes.length,
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (context) => const JournalPage(),
+                          _SummaryCard(
+                            icon: Icons.note,
+                            label: 'Notes',
+                            count: data.notes.length,
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (context) => const JournalPage(),
+                              ),
+                            ),
                           ),
-                        ),
-                      ),
-                      _SummaryCard(
-                        icon: Icons.inventory_2,
-                        label: 'Materials',
-                        count: data.materials.length,
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (context) => const MaterialsPage(),
+                          _SummaryCard(
+                            icon: Icons.inventory_2,
+                            label: 'Materials',
+                            count: data.materials.length,
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (context) => const MaterialsPage(),
+                              ),
+                            ),
                           ),
-                        ),
+                        ],
                       ),
+                      if (urgent.isNotEmpty) ...[
+                        const SizedBox(height: 24),
+                        _sectionHeader(context, 'Urgent'),
+                        const SizedBox(height: 8),
+                        for (final StudioWork work in urgent)
+                          _workTile(
+                            work,
+                            icon: Icons.priority_high,
+                            subtitle:
+                                '${work.kind.label} • ${work.status.label} • '
+                                '${_dueText(work)}',
+                          ),
+                      ],
+                      if (dueThisWeek.isNotEmpty) ...[
+                        const SizedBox(height: 24),
+                        _sectionHeader(context, 'Due this week'),
+                        const SizedBox(height: 8),
+                        for (final StudioWork work in dueThisWeek)
+                          _workTile(
+                            work,
+                            icon: Icons.calendar_today,
+                            subtitle:
+                                '${work.kind.label} • ${work.status.label} • '
+                                'Due ${DateFormatting.named(work.dueDate!)}',
+                          ),
+                      ],
+                      for (final PublishedWorkKind kind
+                          in PublishedWorkKind.values)
+                        if (_recentManual(
+                          data.manual,
+                          kind,
+                          hideNsfw,
+                        ).isNotEmpty) ...[
+                          const SizedBox(height: 24),
+                          _recentHeader(context, kind),
+                          const SizedBox(height: 8),
+                          _HomeRecentGrid(
+                            entries: _recentManual(data.manual, kind, hideNsfw),
+                            repository: _repository,
+                          ),
+                        ],
+                      const SizedBox(height: 24),
+                      Text(
+                        'Recent activity',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 8),
+                      if (recent.isEmpty)
+                        const Card(
+                          child: ListTile(
+                            leading: Icon(Icons.history),
+                            title: Text('No changes yet'),
+                            subtitle: Text(
+                              'Changes in the creator sections will show up here.',
+                            ),
+                          ),
+                        )
+                      else
+                        for (final StudioActivity entry in recent)
+                          _activityTile(entry),
                     ],
-                  ),
-                  const SizedBox(height: 24),
-                  Text(
-                    'Recent activity',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: 8),
-                  if (recent.isEmpty)
-                    const Card(
-                      child: ListTile(
-                        leading: Icon(Icons.history),
-                        title: Text('No changes yet'),
-                        subtitle: Text(
-                          'Changes in the creator sections will show up here.',
-                        ),
-                      ),
-                    )
-                  else
-                    for (final StudioActivity entry in recent)
-                      _activityTile(entry),
-                ],
+                  );
+                },
               );
             },
           ),
         ),
       ),
     );
+  }
+
+  /// Opens a work's detail page, like the Tasks page does.
+  Future<void> _openWorkDetail(StudioWork work) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (context) => WorkDetailPage(workId: work.id!)),
+    );
+    _refresh();
+  }
+
+  /// One row of the Urgent / Due this week sections.
+  Widget _workTile(
+    StudioWork work, {
+    required IconData icon,
+    required String subtitle,
+  }) {
+    return Card(
+      child: ListTile(
+        leading: Icon(icon),
+        title: Text(work.title),
+        subtitle: Text(subtitle),
+        onTap: () => _openWorkDetail(work),
+      ),
+    );
+  }
+
+  static String _dueText(StudioWork work) {
+    final DateTime? due = work.dueDate;
+    if (due == null) return 'No due date';
+    return 'Due ${DateFormatting.named(due)}';
+  }
+
+  Widget _sectionHeader(BuildContext context, String title) {
+    return Text(title, style: Theme.of(context).textTheme.titleMedium);
+  }
+
+  /// The header of a "Recent <kind>" grid, with a "See all" that
+  /// opens the kind's published-works page.
+  Widget _recentHeader(BuildContext context, PublishedWorkKind kind) {
+    final String title = switch (kind) {
+      PublishedWorkKind.commission => 'Commissions',
+      PublishedWorkKind.artwork => 'Artworks',
+      PublishedWorkKind.artTrade => 'Art Trades',
+      PublishedWorkKind.fanArt => 'Fan Arts',
+      PublishedWorkKind.ych => 'YCH',
+    };
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            'Recent $title',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (context) => PublishedWorksPage(kind: kind),
+            ),
+          ),
+          child: const Text('See all'),
+        ),
+      ],
+    );
+  }
+
+  /// The newest manual entries of [kind] for a recent grid:
+  /// NSFW entries are hidden when the portfolio switch is on,
+  /// capped at 6 tiles. The repository already orders newest
+  /// first, so this only filters and caps.
+  List<ManualPublishedWork> _recentManual(
+    List<ManualPublishedWork> manual,
+    PublishedWorkKind kind,
+    bool hideNsfw,
+  ) {
+    return manual
+        .where(
+          (entry) =>
+              entry.kind == kind &&
+              publishedWorkShown(hideNsfw: hideNsfw, isNsfw: entry.nsfw),
+        )
+        .take(6)
+        .toList();
   }
 
   // Mirrors the section → icon mapping of StudioHistoryPage's
@@ -336,6 +496,50 @@ class _SummaryCard extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// One "Recent <kind>" grid: the same tiles the
+/// published-works pages use ([ManualPublishedTile]), in the same
+/// gallery sizing (the user's tile-size setting, 1.2 height
+/// factor — the `TileLayout` defaults).
+///
+/// This does not use `TileLayout` itself: `TileLayout` reads the
+/// available height to compute its row count, and this grid lives
+/// in a `ListView`, where the height is unbounded.
+class _HomeRecentGrid extends StatelessWidget {
+  const _HomeRecentGrid({required this.entries, required this.repository});
+
+  final List<ManualPublishedWork> entries;
+
+  final StudioRepository repository;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<int>(
+      valueListenable: context.read<Settings>().tileSize,
+      builder: (context, tileSize, _) => LayoutBuilder(
+        builder: (context, constraints) {
+          final int crossAxisCount = max(
+            2,
+            (constraints.maxWidth / tileSize).round(),
+          );
+          return GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: crossAxisCount,
+              childAspectRatio: 1 / 1.2,
+            ),
+            itemCount: entries.length,
+            itemBuilder: (context, index) => ManualPublishedTile(
+              entry: entries[index],
+              repository: repository,
+            ),
+          );
+        },
       ),
     );
   }

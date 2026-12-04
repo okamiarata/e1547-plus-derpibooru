@@ -106,6 +106,8 @@ class _WorksPageState extends State<WorksPage> {
       appBar: TransparentAppBar(
         child: DefaultAppBar(title: Text(widget.title)),
       ),
+      // Sections keep the menu button: the drawer lives on this page.
+      drawer: const RouterDrawer(),
       floatingActionButton: FloatingActionButton(
         onPressed: () => _openEditor(),
         tooltip:
@@ -303,7 +305,17 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
     database: context.read<AppStorage>().sqlite,
   );
 
+  late final CharacterRepository _charactersRepository = CharacterRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+
   late Future<StudioWork?> _workFuture = _repository.getWork(widget.workId);
+
+  /// The gallery character of the loaded work (when it has one):
+  /// the future is (re)created only when the character id
+  /// changes, so rebuilds don't refetch it.
+  int? _loadedCharacterId;
+  Future<StudioCharacter?>? _characterFuture;
 
   late Future<List<StudioReference>> _referencesFuture = _repository
       .allReferences(workId: widget.workId);
@@ -437,6 +449,18 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
               ),
             );
           }
+          // The character future follows the loaded work's id
+          // (assigned here, no setState — the inner FutureBuilder
+          // reads it in this same build pass).
+          if (work.characterId != null &&
+              work.characterId != _loadedCharacterId) {
+            _loadedCharacterId = work.characterId;
+            _characterFuture = _charactersRepository.get(work.characterId!);
+          }
+          if (work.characterId == null) {
+            _loadedCharacterId = null;
+            _characterFuture = null;
+          }
           return LimitedWidthLayout.builder(
             builder: (context) => ListView(
               padding: LimitedWidthLayout.of(
@@ -480,6 +504,71 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                 if (work.requester.isNotEmpty) ...[
                   const SizedBox(height: 16),
                   _field('Requested by', work.requester),
+                ],
+                if (work.hasCharacter) ...[
+                  const SizedBox(height: 16),
+                  const Text(
+                    'Character',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 8),
+                  if (work.characterId != null)
+                    FutureBuilder<StudioCharacter?>(
+                      future: _characterFuture,
+                      builder: (context, snapshot) {
+                        if (snapshot.connectionState ==
+                            ConnectionState.waiting) {
+                          return const LinearProgressIndicator();
+                        }
+                        final StudioCharacter? character = snapshot.data;
+                        if (character == null) {
+                          return const Text('That character no longer exists.');
+                        }
+                        return ListTile(
+                          leading: character.mainImage == null
+                              ? const Icon(Icons.pets)
+                              : ClipRRect(
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: CharacterImageView(
+                                    repository: _charactersRepository,
+                                    image: character.mainImage!,
+                                    width: 48,
+                                    height: 48,
+                                  ),
+                                ),
+                          title: Text(character.name),
+                          subtitle: Text(
+                            character.species.isEmpty
+                                ? character.type.label
+                                : '${character.type.label} • ${character.species}',
+                          ),
+                          contentPadding: EdgeInsets.zero,
+                          onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (context) => CharacterDetailPage(
+                                characterId: character.id!,
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    )
+                  else if (work.sourceCharacter != null)
+                    Row(
+                      children: [
+                        // TagCard expects the search-form tag
+                        // (underscored): it displays it spaced and
+                        // searches it on tap. A Derpibooru name
+                        // holds spaces, so underscore it first (a
+                        // no-op for e621 names).
+                        TagCard(
+                          tag: work.sourceCharacter!.tag.replaceAll(' ', '_'),
+                          category: 'character',
+                        ),
+                        const SizedBox(width: 8),
+                        Text('on ${work.sourceCharacter!.host.label}'),
+                      ],
+                    ),
                 ],
                 if (work.description.isNotEmpty) ...[
                   const SizedBox(height: 16),
@@ -626,15 +715,7 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                       _refresh();
                     },
                   ),
-                  onAdd: () async {
-                    await Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (context) =>
-                            ReferenceEditorPage(workId: work.id),
-                      ),
-                    );
-                    _refresh();
-                  },
+                  onAdd: () => _addReference(work),
                 ),
                 const SizedBox(height: 16),
                 _publishedWorksSection(work),
@@ -682,6 +763,49 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
       Text(value),
     ],
   );
+
+  /// Adds a reference to this work: "Pick one" links references
+  /// already in the library, "New" creates one pre-linked to the
+  /// work (the previous + behavior).
+  Future<void> _addReference(StudioWork work) async {
+    final int? workId = work.id;
+    if (workId == null) return;
+    final String? choice = await showModalBottomSheet<String>(
+      context: context,
+      builder: (context) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ListTile(
+            leading: const Icon(Icons.checklist),
+            title: const Text('Pick one'),
+            subtitle: const Text('Link a reference from the library'),
+            onTap: () => Navigator.of(context).pop('pick'),
+          ),
+          ListTile(
+            leading: const Icon(Icons.add),
+            title: const Text('New'),
+            subtitle: const Text('Create a new reference for this work'),
+            onTap: () => Navigator.of(context).pop('new'),
+          ),
+        ],
+      ),
+    );
+    if (choice == null || !mounted) return;
+    if (choice == 'pick') {
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (context) => ReferencePickerPage(workId: workId),
+        ),
+      );
+    } else {
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (context) => ReferenceEditorPage(workId: workId),
+        ),
+      );
+    }
+    _refresh();
+  }
 
   Future<void> _addWorkLink(StudioWork work) async {
     final StudioWorkLink? link = await showDialog<StudioWorkLink>(
@@ -1045,7 +1169,12 @@ class _AddWorkLinkDialogState extends State<_AddWorkLinkDialog> {
 
 /// Adds a new work item or edits an existing one.
 class WorkEditorPage extends StatefulWidget {
-  const WorkEditorPage({super.key, this.work, this.allowedKinds});
+  const WorkEditorPage({
+    super.key,
+    this.work,
+    this.allowedKinds,
+    this.sourceCharacterSearch,
+  });
 
   final StudioWork? work;
 
@@ -1053,6 +1182,16 @@ class WorkEditorPage extends StatefulWidget {
   /// request/trade/personal, the Projects page offers project);
   /// null means all kinds (editing from the detail page).
   final List<StudioWorkKind>? allowedKinds;
+
+  /// Searches a source's character tags (the "Search sources"
+  /// character picker). Defaults to [searchSourceCharacters] —
+  /// the live Derpibooru/e621 search; tests pass a canned
+  /// function instead.
+  final Future<List<Tag>> Function({
+    required String query,
+    required SourceCharacterHost host,
+  })?
+  sourceCharacterSearch;
 
   @override
   State<WorkEditorPage> createState() => _WorkEditorPageState();
@@ -1122,6 +1261,37 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
   /// The template this work was created from, if any.
   late int? _templateId = widget.work?.templateId;
 
+  late final ContactRepository _contactsRepository = ContactRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+  late final CharacterRepository _charactersRepository = CharacterRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+
+  /// The requester as a saved contact (schema v20): the id
+  /// stored on the work, the loaded contact for the chip and
+  /// its linked characters. Null for a free-typed name.
+  late int? _requesterContactId = widget.work?.requesterContactId;
+  Contact? _requesterContact;
+
+  /// The work's character: a gallery character id, or a source
+  /// character (tag + host) — never both at once. Nulls mean no
+  /// character (existing works, and every kind except Fan Art /
+  /// YCH, where the editor requires one).
+  late int? _characterId = widget.work?.characterId;
+  late String? _characterTag = widget.work?.characterTag;
+  late SourceCharacterHost? _characterSource = SourceCharacterHost.fromKey(
+    widget.work?.characterSource,
+  );
+
+  /// The picked contact's linked characters (gallery), loaded
+  /// when a contact is picked; null when no contact is picked.
+  Future<List<StudioCharacter>>? _linkedCharactersFuture;
+
+  /// The selected gallery character, for its name + thumbnail
+  /// in the character section; null when none is selected.
+  Future<StudioCharacter?>? _selectedCharacterFuture;
+
   List<StudioTemplate> _templates = [];
   List<String> _customTypes = [];
   List<StudioMaterial> _libraryMaterials = [];
@@ -1151,6 +1321,123 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
   void initState() {
     super.initState();
     _loadLookups();
+    _loadRequesterContact();
+    if (_characterId != null) {
+      _selectedCharacterFuture = _charactersRepository.get(_characterId!);
+    }
+  }
+
+  /// Loads the saved requester contact (editing an existing
+  /// work) and its linked characters, for the chip + the
+  /// character section's "From <contact>" picks.
+  Future<void> _loadRequesterContact() async {
+    final int? id = _requesterContactId;
+    if (id == null) return;
+    final Contact? contact = await _contactsRepository.get(id);
+    if (!mounted) return;
+    setState(() {
+      _requesterContact = contact;
+      _linkedCharactersFuture = contact == null
+          ? null
+          : _loadLinkedCharacters(contact);
+    });
+  }
+
+  /// The contact's linked characters, in gallery order — ids
+  /// that no longer exist (deleted characters) are skipped.
+  /// (`ContactRepository.linkedCharacters` does not exist yet —
+  /// the Contacts agent's doc points at it — so the editor
+  /// resolves the ids itself through the character repository.)
+  Future<List<StudioCharacter>> _loadLinkedCharacters(Contact contact) async {
+    final List<StudioCharacter?> found = await Future.wait(
+      contact.characterIds.map(_charactersRepository.get),
+    );
+    return found.whereType<StudioCharacter>().toList();
+  }
+
+  /// Whether the type picked so far needs a character (Fan Art /
+  /// YCH) — the character section shows the * and the save
+  /// refuses without one.
+  bool get _characterRequired =>
+      StudioWork.requiresCharacterForType(_requestTypeToSave);
+
+  bool get _hasCharacter =>
+      _characterId != null ||
+      (_characterTag != null &&
+          _characterTag!.trim().isNotEmpty &&
+          _characterSource != null);
+
+  void _selectGalleryCharacter(StudioCharacter character) {
+    setState(() {
+      _characterId = character.id;
+      _characterTag = null;
+      _characterSource = null;
+      _selectedCharacterFuture = character.id == null
+          ? null
+          : _charactersRepository.get(character.id!);
+    });
+  }
+
+  void _selectSourceCharacter(SourceCharacterRef ref) {
+    setState(() {
+      _characterId = null;
+      _selectedCharacterFuture = null;
+      _characterTag = ref.tag;
+      _characterSource = ref.host;
+    });
+  }
+
+  void _clearCharacter() {
+    setState(() {
+      _characterId = null;
+      _selectedCharacterFuture = null;
+      _characterTag = null;
+      _characterSource = null;
+    });
+  }
+
+  /// Picks the requester from the Contact List: the contact's id
+  /// is stored next to the display name, and its linked
+  /// characters become quick picks in the character section.
+  Future<void> _pickRequesterContact() async {
+    final Contact? picked = await showDialog<Contact>(
+      context: context,
+      builder: (context) =>
+          _ContactPickerDialog(repository: _contactsRepository),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _requesterContactId = picked.id;
+      _requesterContact = picked;
+      _requesterController.text = picked.name;
+      _linkedCharactersFuture = _loadLinkedCharacters(picked);
+    });
+  }
+
+  Future<void> _pickGalleryCharacter() async {
+    final StudioCharacter? picked = await showDialog<StudioCharacter>(
+      context: context,
+      builder: (context) => _GalleryCharacterPickerDialog(
+        repository: _charactersRepository,
+        selectedId: _characterId,
+      ),
+    );
+    if (picked == null || !mounted) return;
+    _selectGalleryCharacter(picked);
+  }
+
+  Future<void> _pickSourceCharacter() async {
+    final SourceCharacterRef? picked = await showDialog<SourceCharacterRef>(
+      context: context,
+      builder: (context) => _SourceCharacterSearchDialog(
+        search:
+            widget.sourceCharacterSearch ??
+            ({required String query, required SourceCharacterHost host}) =>
+                searchSourceCharacters(query: query, host: host),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    _selectSourceCharacter(picked);
   }
 
   Future<void> _loadLookups() async {
@@ -1230,6 +1517,146 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
     return _typeChoice ?? '';
   }
 
+  /// The work's character: required for Fan Art / YCH types,
+  /// optional everywhere else. Three sources — the picked
+  /// contact's linked characters, the Characters gallery, and a
+  /// source-character search (Derpibooru / e621 tags). A gallery
+  /// character and a source character never coexist: picking one
+  /// clears the other.
+  Widget _characterSection() {
+    final bool required = _characterRequired;
+    final SourceCharacterRef? source =
+        _characterTag != null &&
+            _characterTag!.trim().isNotEmpty &&
+            _characterSource != null
+        ? SourceCharacterRef(tag: _characterTag!, host: _characterSource!)
+        : null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Character${required ? ' *' : ''}',
+          style: const TextStyle(fontWeight: FontWeight.bold),
+        ),
+        const SizedBox(height: 8),
+        if (_characterId != null)
+          FutureBuilder<StudioCharacter?>(
+            future: _selectedCharacterFuture,
+            builder: (context, snapshot) {
+              if (snapshot.connectionState == ConnectionState.waiting) {
+                return const LinearProgressIndicator();
+              }
+              final StudioCharacter? character = snapshot.data;
+              if (character == null) {
+                return const Text(
+                  'That character no longer exists — pick another one.',
+                );
+              }
+              return _characterTile(
+                leading: character.mainImage == null
+                    ? null
+                    : CharacterImageView(
+                        repository: _charactersRepository,
+                        image: character.mainImage!,
+                        width: 48,
+                        height: 48,
+                      ),
+                title: character.name,
+                subtitle: character.species.isEmpty
+                    ? character.type.label
+                    : '${character.type.label} • ${character.species}',
+              );
+            },
+          )
+        else if (source != null)
+          _characterTile(
+            leading: const Icon(Icons.tag),
+            title: source.tag,
+            subtitle: 'Source character • ${source.host.label}',
+          )
+        else
+          Text(
+            required
+                ? 'Fan Art and YCH works need a character — pick one below.'
+                : 'No character assigned (optional).',
+            style: required
+                ? TextStyle(color: Theme.of(context).colorScheme.error)
+                : null,
+          ),
+        if (_requesterContact != null) ...[
+          const SizedBox(height: 8),
+          FutureBuilder<List<StudioCharacter>>(
+            future: _linkedCharactersFuture,
+            builder: (context, snapshot) {
+              final List<StudioCharacter> linked = snapshot.data ?? const [];
+              if (linked.isEmpty) return const SizedBox.shrink();
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('From ${_requesterContact!.name}:'),
+                  const SizedBox(height: 4),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final StudioCharacter character in linked)
+                        ChoiceChip(
+                          label: Text(character.name),
+                          selected: _characterId == character.id,
+                          onSelected: _saving
+                              ? null
+                              : (_) => _selectGalleryCharacter(character),
+                        ),
+                    ],
+                  ),
+                ],
+              );
+            },
+          ),
+        ],
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            FilledButton.tonalIcon(
+              onPressed: _saving ? null : _pickGalleryCharacter,
+              icon: const Icon(Icons.pets),
+              label: const Text('Gallery'),
+            ),
+            FilledButton.tonalIcon(
+              onPressed: _saving ? null : _pickSourceCharacter,
+              icon: const Icon(Icons.search),
+              label: const Text('Search sources'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  /// The selected character's row: thumbnail (or icon), name,
+  /// subtitle, and an X that clears the character.
+  Widget _characterTile({
+    required Widget? leading,
+    required String title,
+    required String subtitle,
+  }) {
+    return ListTile(
+      leading: leading == null
+          ? null
+          : ClipRRect(borderRadius: BorderRadius.circular(8), child: leading),
+      title: Text(title),
+      subtitle: Text(subtitle),
+      trailing: IconButton(
+        icon: const Icon(Icons.clear),
+        tooltip: 'Remove character',
+        onPressed: _saving ? null : _clearCharacter,
+      ),
+      contentPadding: EdgeInsets.zero,
+    );
+  }
+
   @override
   void dispose() {
     _titleController.dispose();
@@ -1282,6 +1709,18 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
       setState(() => _formError = 'Give the work a title.');
       return;
     }
+    // Fan Art and YCH works are OF a character: refuse to save
+    // one without it (every other type keeps the character
+    // optional). The check runs before any write — including
+    // saving a newly typed custom type below.
+    if (StudioWork.requiresCharacterForType(_requestTypeToSave) &&
+        !_hasCharacter) {
+      setState(
+        () => _formError =
+            'Fan Art and YCH works need a character — pick one before saving.',
+      );
+      return;
+    }
     setState(() {
       _saving = true;
       _formError = null;
@@ -1322,6 +1761,7 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
         title: title,
         kind: _kind,
         requester: _requesterController.text.trim(),
+        requesterContactId: _requesterContactId,
         description: _descriptionController.text.trim(),
         tags: _parseTags(_tagsController.text),
         urgency: _urgency,
@@ -1339,6 +1779,9 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
         requestType: _requestTypeToSave,
         materials: _medium == StudioMedium.traditional ? _materials : const [],
         templateId: _templateId,
+        characterId: _characterId,
+        characterTag: _characterTag,
+        characterSource: _characterSource?.key,
         createdAt: widget.work?.createdAt,
         updatedAt: widget.work?.updatedAt,
       );
@@ -1392,8 +1835,9 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
             const SizedBox(height: 16),
             if (_templates.isNotEmpty) ...[
               DropdownButtonFormField<StudioTemplate>(
+                isExpanded: true,
                 decoration: const InputDecoration(
-                  labelText: 'Use a Custom Request template',
+                  labelText: 'Use a Custom Template',
                   hintText: 'Pick a template to fill in this request',
                   border: OutlineInputBorder(),
                 ),
@@ -1437,15 +1881,70 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
                         setState(() => _kind = value.single),
             ),
             const SizedBox(height: 16),
-            TextField(
-              controller: _requesterController,
-              decoration: const InputDecoration(
-                labelText: 'Requested by',
-                hintText: 'Who asked for it (requests and trades)',
-                border: OutlineInputBorder(),
-              ),
-              enabled: !_saving,
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _requesterController,
+                    decoration: const InputDecoration(
+                      labelText: 'Requested by',
+                      hintText: 'Who asked for it (requests and trades)',
+                      border: OutlineInputBorder(),
+                    ),
+                    enabled: !_saving,
+                    // Typing a different name unlinks the picked
+                    // contact: the id only ever sits next to the
+                    // contact's own name (setting the text from
+                    // the picker keeps the name, so it keeps the
+                    // link).
+                    onChanged: (value) {
+                      final Contact? contact = _requesterContact;
+                      if (contact != null && value.trim() != contact.name) {
+                        setState(() {
+                          _requesterContactId = null;
+                          _requesterContact = null;
+                          _linkedCharactersFuture = null;
+                        });
+                      }
+                    },
+                  ),
+                ),
+                const SizedBox(width: 8),
+                IconButton(
+                  icon: const Icon(Icons.contacts),
+                  tooltip: 'Pick a contact',
+                  onPressed: _saving ? null : _pickRequesterContact,
+                ),
+              ],
             ),
+            if (_requesterContact != null) ...[
+              const SizedBox(height: 8),
+              InputChip(
+                avatar: ContactAvatar(
+                  contact: _requesterContact!,
+                  repository: _contactsRepository,
+                  radius: 12,
+                ),
+                label: Text(
+                  'Contact: ${_requesterContact!.name} '
+                  '(${_requesterContact!.categoryLabel})',
+                ),
+                onDeleted: _saving
+                    ? null
+                    : () => setState(() {
+                        _requesterContactId = null;
+                        _requesterContact = null;
+                        _linkedCharactersFuture = null;
+                      }),
+              ),
+              const Padding(
+                padding: EdgeInsets.only(top: 4),
+                child: Text(
+                  'The name stays editable — changing it unlinks the contact.',
+                ),
+              ),
+            ],
             const SizedBox(height: 16),
             TextField(
               controller: _descriptionController,
@@ -1457,7 +1956,20 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
               enabled: !_saving,
             ),
             const SizedBox(height: 16),
-            TagInput(controller: _tagsController, labelText: 'Tags'),
+            // No autofocus: TagInput autofocuses by default, which
+            // pops the keyboard (and opens the tag suggestions box)
+            // the moment the editor opens — the Title is the first
+            // field, not Tags. It also leaves the box open across
+            // the whole session, and its close animation calls
+            // setState when it finishes, which throws after dispose
+            // if the editor pops with the box still open
+            // (flutter_typeahead race). The box still opens when
+            // the user taps the field.
+            TagInput(
+              controller: _tagsController,
+              labelText: 'Tags',
+              autofocus: false,
+            ),
             const Padding(
               padding: EdgeInsets.only(top: 4),
               child: Text(
@@ -1484,6 +1996,7 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
             ),
             const SizedBox(height: 16),
             DropdownButtonFormField<StudioMedium?>(
+              isExpanded: true,
               initialValue: _medium,
               decoration: const InputDecoration(
                 labelText: 'Medio',
@@ -1513,6 +2026,7 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
             ),
             const SizedBox(height: 16),
             DropdownButtonFormField<String>(
+              isExpanded: true,
               key: ValueKey(_customTypes.length),
               initialValue: _typeDropdownValue,
               decoration: const InputDecoration(
@@ -1552,9 +2066,12 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
                 ),
               ),
             ],
+            const SizedBox(height: 16),
+            _characterSection(),
             if (_medium == StudioMedium.digital) ...[
               const SizedBox(height: 16),
               DropdownButtonFormField<StudioSoftware>(
+                isExpanded: true,
                 initialValue: _software,
                 decoration: const InputDecoration(
                   labelText: 'Software',
@@ -1629,6 +2146,7 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
                 SizedBox(
                   width: 140,
                   child: DropdownButtonFormField<StudioCurrency>(
+                    isExpanded: true,
                     initialValue: _currency,
                     decoration: const InputDecoration(
                       labelText: 'Currency',
@@ -1679,6 +2197,7 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
             ),
             const SizedBox(height: 16),
             DropdownButtonFormField<StudioWorkStatus>(
+              isExpanded: true,
               initialValue: _status,
               decoration: const InputDecoration(
                 labelText: 'Status',
@@ -1714,6 +2233,376 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Picks a saved contact as the requester: search by name, one
+/// row per contact (avatar, name, category, how to reach them).
+/// Returns null when dismissed — the editor then keeps the
+/// free-typed name.
+class _ContactPickerDialog extends StatefulWidget {
+  const _ContactPickerDialog({required this.repository});
+
+  final ContactRepository repository;
+
+  @override
+  State<_ContactPickerDialog> createState() => _ContactPickerDialogState();
+}
+
+class _ContactPickerDialogState extends State<_ContactPickerDialog> {
+  late final Future<List<Contact>> _contactsFuture = widget.repository.all();
+
+  String _query = '';
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Pick a contact'),
+      content: SizedBox(
+        width: double.maxFinite,
+        height: 420,
+        child: Column(
+          children: [
+            TextField(
+              decoration: const InputDecoration(
+                labelText: 'Search contacts',
+                prefixIcon: Icon(Icons.search),
+                border: OutlineInputBorder(),
+              ),
+              onChanged: (value) => setState(() => _query = value),
+            ),
+            const SizedBox(height: 8),
+            Expanded(
+              child: FutureBuilder<List<Contact>>(
+                future: _contactsFuture,
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState == ConnectionState.waiting) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  if (snapshot.hasError) {
+                    return const Center(
+                      child: Text('Could not load the contacts.'),
+                    );
+                  }
+                  final String query = _query.trim().toLowerCase();
+                  final List<Contact> contacts = (snapshot.data ?? const [])
+                      .where(
+                        (contact) =>
+                            query.isEmpty ||
+                            contact.name.toLowerCase().contains(query),
+                      )
+                      .toList();
+                  if (contacts.isEmpty) {
+                    return const Center(
+                      child: Text(
+                        'No contacts match — add one from the Contact '
+                        'List, or close this and type any name.',
+                      ),
+                    );
+                  }
+                  return ListView.builder(
+                    itemCount: contacts.length,
+                    itemBuilder: (context, index) {
+                      final Contact contact = contacts[index];
+                      return ListTile(
+                        leading: ContactAvatar(
+                          contact: contact,
+                          repository: widget.repository,
+                        ),
+                        title: Text(contact.name),
+                        subtitle: Text(
+                          '${contact.categoryLabel}'
+                          '${contact.methodsSummary.isEmpty ? '' : ' • ${contact.methodsSummary}'}',
+                        ),
+                        onTap: () => Navigator.of(context).pop(contact),
+                      );
+                    },
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Picks a character from the Characters gallery: search by name
+/// or species, one row per character (thumbnail, name, type).
+/// Returns null when dismissed.
+class _GalleryCharacterPickerDialog extends StatefulWidget {
+  const _GalleryCharacterPickerDialog({
+    required this.repository,
+    this.selectedId,
+  });
+
+  final CharacterRepository repository;
+
+  final int? selectedId;
+
+  @override
+  State<_GalleryCharacterPickerDialog> createState() =>
+      _GalleryCharacterPickerDialogState();
+}
+
+class _GalleryCharacterPickerDialogState
+    extends State<_GalleryCharacterPickerDialog> {
+  late final Future<List<StudioCharacter>> _charactersFuture = widget.repository
+      .all();
+
+  String _query = '';
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Pick a character'),
+      content: SizedBox(
+        width: double.maxFinite,
+        height: 420,
+        child: Column(
+          children: [
+            TextField(
+              decoration: const InputDecoration(
+                labelText: 'Search characters',
+                prefixIcon: Icon(Icons.search),
+                border: OutlineInputBorder(),
+              ),
+              onChanged: (value) => setState(() => _query = value),
+            ),
+            const SizedBox(height: 8),
+            Expanded(
+              child: FutureBuilder<List<StudioCharacter>>(
+                future: _charactersFuture,
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState == ConnectionState.waiting) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  if (snapshot.hasError) {
+                    return const Center(
+                      child: Text('Could not load the characters.'),
+                    );
+                  }
+                  final List<StudioCharacter> characters =
+                      (snapshot.data ?? const [])
+                          .where(
+                            (character) =>
+                                characterMatchesQuery(character, _query),
+                          )
+                          .toList();
+                  if (characters.isEmpty) {
+                    return const Center(
+                      child: Text(
+                        'No characters match — add one in the Characters '
+                        'gallery first.',
+                      ),
+                    );
+                  }
+                  return ListView.builder(
+                    itemCount: characters.length,
+                    itemBuilder: (context, index) {
+                      final StudioCharacter character = characters[index];
+                      final bool selected =
+                          character.id != null &&
+                          character.id == widget.selectedId;
+                      return ListTile(
+                        leading: character.mainImage == null
+                            ? const Icon(Icons.pets)
+                            : ClipRRect(
+                                borderRadius: BorderRadius.circular(8),
+                                child: CharacterImageView(
+                                  repository: widget.repository,
+                                  image: character.mainImage!,
+                                  width: 40,
+                                  height: 40,
+                                ),
+                              ),
+                        title: Text(character.name),
+                        subtitle: Text(
+                          character.species.isEmpty
+                              ? character.type.label
+                              : '${character.type.label} • ${character.species}',
+                        ),
+                        trailing: selected ? const Icon(Icons.check) : null,
+                        onTap: () => Navigator.of(context).pop(character),
+                      );
+                    },
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Searches Derpibooru / e621 character tags for a source
+/// character: type a name (at least 3 characters), pick the
+/// canonical tag. Returns null when dismissed.
+class _SourceCharacterSearchDialog extends StatefulWidget {
+  const _SourceCharacterSearchDialog({required this.search});
+
+  final Future<List<Tag>> Function({
+    required String query,
+    required SourceCharacterHost host,
+  })
+  search;
+
+  @override
+  State<_SourceCharacterSearchDialog> createState() =>
+      _SourceCharacterSearchDialogState();
+}
+
+class _SourceCharacterSearchDialogState
+    extends State<_SourceCharacterSearchDialog> {
+  final TextEditingController _queryController = TextEditingController();
+
+  SourceCharacterHost _host = SourceCharacterHost.derpibooru;
+
+  Future<List<Tag>>? _resultsFuture;
+
+  String? _error;
+
+  @override
+  void dispose() {
+    _queryController.dispose();
+    super.dispose();
+  }
+
+  void _runSearch() {
+    final String query = _queryController.text.trim();
+    if (query.length < 3) {
+      setState(() {
+        _error = 'Type at least 3 characters.';
+        _resultsFuture = null;
+      });
+      return;
+    }
+    setState(() {
+      _error = null;
+      _resultsFuture = widget.search(query: query, host: _host);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Search source characters'),
+      content: SizedBox(
+        width: double.maxFinite,
+        height: 420,
+        child: Column(
+          children: [
+            SegmentedButton<SourceCharacterHost>(
+              segments: [
+                for (final SourceCharacterHost host
+                    in SourceCharacterHost.values)
+                  ButtonSegment(value: host, label: Text(host.label)),
+              ],
+              selected: {_host},
+              onSelectionChanged: (Set<SourceCharacterHost> value) {
+                setState(() => _host = value.single);
+                if (_queryController.text.trim().length >= 3) {
+                  _runSearch();
+                }
+              },
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _queryController,
+                    decoration: const InputDecoration(
+                      labelText: 'Character name',
+                      hintText: 'e.g. twilight sparkle',
+                      border: OutlineInputBorder(),
+                    ),
+                    textInputAction: TextInputAction.search,
+                    onSubmitted: (_) => _runSearch(),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                IconButton(
+                  icon: const Icon(Icons.search),
+                  tooltip: 'Search characters',
+                  onPressed: _runSearch,
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            if (_error != null)
+              Text(
+                _error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              )
+            else if (_resultsFuture == null)
+              const Text(
+                'Searches Derpibooru or e621 character tags — the '
+                'work stores the tag + source, not a gallery character.',
+              )
+            else
+              Expanded(
+                child: FutureBuilder<List<Tag>>(
+                  future: _resultsFuture,
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState == ConnectionState.waiting) {
+                      return const Center(child: CircularProgressIndicator());
+                    }
+                    if (snapshot.hasError) {
+                      return Center(child: Text(snapshot.error.toString()));
+                    }
+                    final List<Tag> tags = snapshot.data ?? const [];
+                    if (tags.isEmpty) {
+                      return Center(
+                        child: Text(
+                          'No character tags found for '
+                          '"${_queryController.text.trim()}" on '
+                          '${_host.label} — try the other source.',
+                        ),
+                      );
+                    }
+                    return ListView.builder(
+                      itemCount: tags.length,
+                      itemBuilder: (context, index) {
+                        final Tag tag = tags[index];
+                        return ListTile(
+                          leading: const Icon(Icons.tag),
+                          title: Text(tag.name),
+                          subtitle: Text('${tag.count} posts'),
+                          onTap: () => Navigator.of(
+                            context,
+                          ).pop(SourceCharacterRef(tag: tag.name, host: _host)),
+                        );
+                      },
+                    );
+                  },
+                ),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+      ],
     );
   }
 }

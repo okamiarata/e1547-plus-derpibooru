@@ -183,6 +183,56 @@ void main() {
       ]);
       // Roleplay tags are preview-only: never applied.
       expect(applied.tags, ['wolf']);
+      // Applying the profile records where it came from, so
+      // the character shows under F-List in the gallery filter.
+      expect(applied.profileSource, 'f-list.net');
+    });
+
+    test('records a Wolfery profile as Wolfery', () {
+      const CharacterProfileSyncResult result = CharacterProfileSyncResult(
+        name: 'Muck',
+        source: 'wolfery.com',
+        link: '',
+      );
+      final StudioCharacter applied = result.applyTo(
+        StudioCharacter(name: 'Old name'),
+      );
+      expect(applied.profileSource, 'wolfery.com');
+    });
+  });
+
+  group('CharacterSource.of', () {
+    test('maps the recorded profile origin, defaulting to Local', () {
+      expect(
+        CharacterSource.of(StudioCharacter(name: 'A')),
+        CharacterSource.local,
+      );
+      expect(
+        CharacterSource.of(
+          StudioCharacter(name: 'B', profileSource: 'f-list.net'),
+        ),
+        CharacterSource.fList,
+      );
+      expect(
+        CharacterSource.of(
+          StudioCharacter(name: 'C', profileSource: 'wolfery.com'),
+        ),
+        CharacterSource.wolfery,
+      );
+      // The tag origin is not the profile origin: tags synced
+      // from a publication link still leave the character Local.
+      expect(
+        CharacterSource.of(
+          StudioCharacter(name: 'D', tagSource: 'derpibooru.org'),
+        ),
+        CharacterSource.local,
+      );
+      expect(
+        CharacterSource.of(
+          StudioCharacter(name: 'E', profileSource: 'derpibooru.org'),
+        ),
+        CharacterSource.local,
+      );
     });
   });
 

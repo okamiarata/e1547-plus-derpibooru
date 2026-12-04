@@ -24,6 +24,30 @@ enum PublishedWorkKind {
       PublishedWorkKind.values.where((kind) => kind.name == name).firstOrNull;
 }
 
+/// The title stored for a manually added post when the post could
+/// not be resolved to a description.
+String manualPublishedFallbackTitle({
+  required String host,
+  required int postId,
+}) => 'Post #$postId on $host';
+
+/// The title for a manually added post from its [description]:
+/// the first non-empty line, trimmed and cut to 80 characters, or
+/// the fallback title when the description is empty.
+String manualTitleFromDescription(
+  String description, {
+  required String host,
+  required int postId,
+}) {
+  for (final String line in description.split('\n')) {
+    final String trimmed = line.trim();
+    if (trimmed.isEmpty) continue;
+    if (trimmed.length <= 80) return trimmed;
+    return '${trimmed.substring(0, 79)}…';
+  }
+  return manualPublishedFallbackTitle(host: host, postId: postId);
+}
+
 /// Whether a detected post is NSFW: the stored mark's flag wins
 /// when a mark exists (an explicit user override beats the
 /// derived value); with no mark, the post's rating decides

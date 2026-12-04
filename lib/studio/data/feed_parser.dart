@@ -83,6 +83,15 @@ FeedParseResult parseFeed(String body, {required String feedUrl}) {
 /// everything else is an article. Summaries are plain text: HTML
 /// in descriptions is stripped (the tag strip runs on the
 /// already-parsed text, never on the raw XML).
+///
+/// The full body is kept too (see `FeedItem.content`): RSS
+/// `content:encoded` falling back to the description, Atom
+/// `<content>`, JSON `content_html` — plain-text bodies are
+/// wrapped in a paragraph by [_asHtmlContent], so the reader
+/// always gets HTML. Media comes along as well: the audio/video
+/// attachment URL ([_mediaUrl]) and the featured image
+/// ([_imageUrl] — `media:thumbnail`, an image enclosure, or the
+/// first `<img>` in the body).
 FeedParseResult parseFeedXml(String xml, {required String feedUrl}) {
   final XmlDocument document;
   try {
@@ -193,6 +202,8 @@ FeedParseResult parseFeedJson(
           (rawItem['content_text'] as String?) ??
           (rawItem['content_html'] as String?),
     );
+    final String? contentHtml = rawItem['content_html'] as String?;
+    final String? contentText = rawItem['content_text'] as String?;
     final DateTime? published = _parseDate(
       (rawItem['date_published'] as String?) ??
           (rawItem['date_modified'] as String?),
@@ -202,6 +213,9 @@ FeedParseResult parseFeedJson(
         title: itemTitle.trim(),
         link: link.trim(),
         summary: summary,
+        content: _asHtmlContent(contentHtml ?? contentText),
+        mediaUrl: _jsonMediaUrl(rawItem),
+        imageUrl: _jsonImageUrl(rawItem, contentHtml),
         published: published,
         kind: _jsonKind(rawItem, link),
         feedTitle: title ?? feedUrl,
@@ -210,6 +224,55 @@ FeedParseResult parseFeedJson(
     );
   }
   return FeedParseResult(title: title, items: _sorted(items));
+}
+
+/// Audio/video attachment URL of a JSON Feed item, if any.
+/// Other attachment types (an image, a PDF) are not media the
+/// reader could play, so they are ignored here (images are
+/// [_jsonImageUrl]'s job).
+String? _jsonMediaUrl(Map<String, dynamic> item) {
+  final Object? attachments = item['attachments'];
+  if (attachments is List) {
+    for (final Object? attachment in attachments) {
+      if (attachment is Map<String, dynamic>) {
+        final String? mimeType = attachment['mime_type'] as String?;
+        final String? url = attachment['url'] as String?;
+        if (url != null &&
+            url.isNotEmpty &&
+            mimeType != null &&
+            (mimeType.startsWith('audio/') || mimeType.startsWith('video/'))) {
+          return url;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+/// Featured image URL of a JSON Feed item: the item's own
+/// `image` / `banner_image`, then an image attachment, then
+/// the first `<img>` in the HTML body.
+String? _jsonImageUrl(Map<String, dynamic> item, String? contentHtml) {
+  for (final String key in ['image', 'banner_image']) {
+    final String? url = item[key] as String?;
+    if (url != null && url.isNotEmpty) return url;
+  }
+  final Object? attachments = item['attachments'];
+  if (attachments is List) {
+    for (final Object? attachment in attachments) {
+      if (attachment is Map<String, dynamic>) {
+        final String? mimeType = attachment['mime_type'] as String?;
+        final String? url = attachment['url'] as String?;
+        if (url != null &&
+            url.isNotEmpty &&
+            mimeType != null &&
+            mimeType.startsWith('image/')) {
+          return url;
+        }
+      }
+    }
+  }
+  return _firstImageUrl(contentHtml);
 }
 
 FeedItemKind _jsonKind(Map<String, dynamic> item, String link) {
@@ -264,9 +327,9 @@ FeedItem? _parseRssItem(
   if (title == null || title.isEmpty || link == null || link.isEmpty) {
     return null;
   }
-  final String? summary = _plainText(
-    _text(_child(item, 'description')) ?? _text(_child(item, 'encoded')),
-  );
+  final String? description = _text(_child(item, 'description'));
+  final String? encoded = _text(_child(item, 'encoded'));
+  final String? summary = _plainText(description ?? encoded);
   final DateTime? published = _parseDate(
     _text(_child(item, 'pubDate')) ?? _text(_child(item, 'date')),
   );
@@ -274,6 +337,9 @@ FeedItem? _parseRssItem(
     title: title.trim(),
     link: link.trim(),
     summary: summary,
+    content: _asHtmlContent(encoded ?? description),
+    mediaUrl: _mediaUrl(item),
+    imageUrl: _imageUrl(item, encoded ?? description),
     published: published,
     kind: _detectKind(item, link),
     feedTitle: feedTitle ?? feedUrl,
@@ -292,10 +358,11 @@ FeedItem? _parseAtomEntry(
     return null;
   }
   final XmlElement? mediaGroup = _child(entry, 'group');
+  final String? contentRaw = _text(_child(entry, 'content'));
   final String? summary = _plainText(
     _text(_child(mediaGroup, 'description')) ??
         _text(_child(entry, 'summary')) ??
-        _text(_child(entry, 'content')),
+        contentRaw,
   );
   final DateTime? published = _parseDate(
     _text(_child(entry, 'published')) ?? _text(_child(entry, 'updated')),
@@ -304,6 +371,9 @@ FeedItem? _parseAtomEntry(
     title: title.trim(),
     link: link.trim(),
     summary: summary,
+    content: _asHtmlContent(contentRaw),
+    mediaUrl: _mediaUrl(entry),
+    imageUrl: _imageUrl(entry, contentRaw),
     published: published,
     kind: _detectKind(entry, link),
     feedTitle: feedTitle ?? feedUrl,
@@ -439,12 +509,139 @@ DateTime? _parseRfc822(String value) {
 /// literally, so `&amp;` and friends need decoding by hand).
 /// Returns null for an empty result, so the UI can hide the
 /// summary line entirely.
+///
+/// `<style>` and `<script>` blocks go first, WITH their content:
+/// a newsletter's embedded stylesheet (`@media screen and
+/// (max-width: 480px) { .mailpoet_button {width:100%
+/// !important;} } ...` from MailPoet) is not text, and a bare
+/// tag strip would leave the whole CSS in the summary. The
+/// blocks match case-insensitively and across lines — CDATA
+/// descriptions carry them literally, so the same regex covers
+/// both the parsed and the literal shape.
 String? _plainText(String? raw) {
   if (raw == null) return null;
-  String text = raw.replaceAll(RegExp(r'<[^>]*>'), ' ');
+  String text = raw.replaceAll(
+    RegExp(r'<style[^>]*>.*?</style>', caseSensitive: false, dotAll: true),
+    ' ',
+  );
+  text = text.replaceAll(
+    RegExp(r'<script[^>]*>.*?</script>', caseSensitive: false, dotAll: true),
+    ' ',
+  );
+  text = text.replaceAll(RegExp(r'<[^>]*>'), ' ');
   text = _decodeEntities(text);
   text = text.replaceAll(RegExp(r'\s+'), ' ').trim();
   return text.isEmpty ? null : text;
+}
+
+/// Normalizes a feed body for the reader: HTML stays as-is, a
+/// plain-text body (JSON `content_text`, an Atom `<content
+/// type="text">`, a plain description) is escaped and wrapped in
+/// a paragraph, so the reader always gets HTML it can render.
+/// Returns null for an empty body.
+String? _asHtmlContent(String? raw) {
+  if (raw == null) return null;
+  final String trimmed = raw.trim();
+  if (trimmed.isEmpty) return null;
+  if (trimmed.contains('<')) return trimmed;
+  return '<p>${_escapeHtml(trimmed)}</p>';
+}
+
+String _escapeHtml(String text) => text
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+
+/// Audio/video attachment URL of an RSS/Atom item: an
+/// `enclosure`, a `media:content` or an Atom `link
+/// rel="enclosure"` whose MIME type is audio/* or video/*.
+/// Other types are not media the reader could play — a
+/// YouTube `media:content` is a Flash player URL, not the
+/// video — so they are ignored (the reader embeds YouTube
+/// from the item link instead).
+String? _mediaUrl(XmlElement element) {
+  final List<({String url, String? type})> candidates = [];
+  for (final XmlElement enclosure in _children(element, 'enclosure')) {
+    final String? url = enclosure.getAttribute('url');
+    if (url != null && url.isNotEmpty) {
+      candidates.add((url: url, type: enclosure.getAttribute('type')));
+    }
+  }
+  for (final XmlElement media in _descendants(element, 'content')) {
+    final String? url = media.getAttribute('url');
+    if (url != null && url.isNotEmpty) {
+      candidates.add((url: url, type: media.getAttribute('type')));
+    }
+  }
+  for (final XmlElement link in _children(element, 'link')) {
+    if (link.getAttribute('rel') != 'enclosure') continue;
+    final String? href = link.getAttribute('href');
+    if (href != null && href.isNotEmpty) {
+      candidates.add((url: href, type: link.getAttribute('type')));
+    }
+  }
+  for (final ({String url, String? type}) candidate in candidates) {
+    final String? type = candidate.type;
+    if (type != null &&
+        (type.startsWith('audio/') || type.startsWith('video/'))) {
+      return candidate.url;
+    }
+  }
+  return null;
+}
+
+/// Featured image URL of an RSS/Atom item: `media:thumbnail`
+/// first, then an image enclosure / `media:content`, then the
+/// first `<img>` in the item's HTML body.
+String? _imageUrl(XmlElement element, String? contentHtml) {
+  for (final XmlElement thumbnail in _descendants(element, 'thumbnail')) {
+    final String? url = thumbnail.getAttribute('url');
+    if (url != null && url.isNotEmpty) return url;
+  }
+  for (final XmlElement enclosure in _children(element, 'enclosure')) {
+    final String? type = enclosure.getAttribute('type');
+    final String? url = enclosure.getAttribute('url');
+    if (url != null &&
+        url.isNotEmpty &&
+        type != null &&
+        type.startsWith('image/')) {
+      return url;
+    }
+  }
+  for (final XmlElement media in _descendants(element, 'content')) {
+    final String? type = media.getAttribute('type');
+    final String? medium = media.getAttribute('medium');
+    final String? url = media.getAttribute('url');
+    if (url != null &&
+        url.isNotEmpty &&
+        (medium == 'image' || (type != null && type.startsWith('image/')))) {
+      return url;
+    }
+  }
+  for (final XmlElement link in _children(element, 'link')) {
+    if (link.getAttribute('rel') != 'enclosure') continue;
+    final String? type = link.getAttribute('type');
+    final String? href = link.getAttribute('href');
+    if (href != null &&
+        href.isNotEmpty &&
+        type != null &&
+        type.startsWith('image/')) {
+      return href;
+    }
+  }
+  return _firstImageUrl(contentHtml);
+}
+
+/// First `<img src>` in an HTML string, if any.
+String? _firstImageUrl(String? html) {
+  if (html == null) return null;
+  final RegExpMatch? match = RegExp(
+    '<img[^>]+src=["\']([^"\']+)["\']',
+    caseSensitive: false,
+  ).firstMatch(html);
+  return match?.group(1);
 }
 
 String _decodeEntities(String text) {

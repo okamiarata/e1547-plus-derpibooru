@@ -174,6 +174,8 @@ class _FinishedPageState extends State<FinishedPage> {
       appBar: const TransparentAppBar(
         child: DefaultAppBar(title: Text('Finished')),
       ),
+      // Sections keep the menu button: the drawer lives on this page.
+      drawer: const RouterDrawer(),
       body: LimitedWidthLayout.builder(
         builder: (context) => ValueListenableBuilder<int>(
           valueListenable: StudioRepository.version,

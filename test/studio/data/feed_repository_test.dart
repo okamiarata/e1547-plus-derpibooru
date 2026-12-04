@@ -1,12 +1,15 @@
+import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:e1547/app/app.dart';
+import 'package:e1547/app/data/storage.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Repository tests for the round-24 feeds tables (`feeds` and
-/// `useful_pages`, schema v16). Uses an in-memory database — the
-/// `onCreate` migration runs the v16 SQL, so this also proves
-/// the tables exist on a fresh install.
+/// `useful_pages`, schema v16) and the useful-pages description
+/// (schema v18). Uses an in-memory database — the `onCreate`
+/// migration runs the v16/v18 SQL, so this also proves the
+/// tables exist on a fresh install.
 void main() {
   late AppDatabase database;
   late FeedRepository feeds;
@@ -131,6 +134,41 @@ void main() {
       expect(fallback.category, UsefulPageCategory.other);
     });
 
+    test('the description round-trips on insert and update', () async {
+      final int id = await pages.insert(
+        UsefulPage(
+          title: 'WikiFur',
+          url: 'https://en.wikifur.com',
+          category: UsefulPageCategory.furry,
+          description: 'The furry encyclopedia',
+        ),
+      );
+      expect((await pages.all()).single.description, 'The furry encyclopedia');
+
+      await pages.update(
+        (await pages.all()).single.copyWith(description: 'Furry wiki'),
+      );
+      expect((await pages.all()).single.description, 'Furry wiki');
+      expect((await pages.all()).single.title, 'WikiFur');
+
+      // No description given: it reads as empty, not null.
+      await pages.insert(UsefulPage(title: 'X', url: 'https://example.com'));
+      expect((await pages.all()).last.description, isEmpty);
+
+      await pages.delete(id);
+    });
+
+    test('a row without the description column reads as empty', () {
+      final UsefulPage page = UsefulPage.fromRow(const {
+        'id': 1,
+        'title': 'WikiFur',
+        'url': 'https://en.wikifur.com',
+        'category': 'furry',
+        'created_at': '2026-12-03T00:00:00.000',
+      });
+      expect(page.description, isEmpty);
+    });
+
     test('updating without an id throws', () async {
       expect(
         pages.update(UsefulPage(title: 'X', url: 'https://example.com')),
@@ -138,4 +176,98 @@ void main() {
       );
     });
   });
+
+  group('usefulPageFaviconUrl', () {
+    test('derives the site favicon from the page host', () {
+      expect(
+        usefulPageFaviconUrl('https://en.wikifur.com'),
+        'https://en.wikifur.com/favicon.ico',
+      );
+      expect(
+        usefulPageFaviconUrl('https://en.wikifur.com/wiki/Main_Page'),
+        'https://en.wikifur.com/favicon.ico',
+      );
+      expect(
+        usefulPageFaviconUrl('https://mlp.fandom.com/wiki/Twilight_Sparkle'),
+        'https://mlp.fandom.com/favicon.ico',
+      );
+      expect(
+        usefulPageFaviconUrl('http://localhost:8080/page'),
+        'http://localhost:8080/favicon.ico',
+      );
+    });
+
+    test('returns null when there is no host to ask', () {
+      expect(usefulPageFaviconUrl(''), isNull);
+      expect(usefulPageFaviconUrl('not a url'), isNull);
+      expect(usefulPageFaviconUrl('en.wikifur.com'), isNull);
+    });
+  });
+
+  group('schema v18 migration', () {
+    test('a fresh in-memory database has the description column', () async {
+      final AppDatabase sqlite = AppDatabase(NativeDatabase.memory());
+      addTearDown(sqlite.close);
+      expect(sqlite.schemaVersion, 21);
+      final List<QueryRow> columns = await sqlite
+          .customSelect('PRAGMA table_info(useful_pages)')
+          .get();
+      expect(
+        columns.map((row) => row.read<String>('name')),
+        contains('description'),
+      );
+    });
+
+    test('the v18 SQL upgrades a v16-shaped database, old rows keep '
+        'an empty description', () async {
+      // A database built from the v16 SQL only, then upgraded
+      // with the v18 SQL — the same statements onUpgrade runs
+      // for `from < 18`.
+      final QueryExecutor executor = NativeDatabase.memory();
+      addTearDown(executor.close);
+      await executor.ensureOpen(_MigrationTestUserV16());
+      await executor.runCustom(feedsTablesV16Sql);
+      await executor.runCustom(
+        'INSERT INTO useful_pages (title, url, category, created_at) '
+        "VALUES ('WikiFur', 'https://en.wikifur.com', 'furry', "
+        "'2026-12-03T00:00:00.000')",
+      );
+      await executor.runCustom(usefulPagesV18Sql);
+      final List<Map<String, Object?>> columns = await executor.runSelect(
+        'PRAGMA table_info(useful_pages)',
+        [],
+      );
+      expect(columns.map((row) => row['name']), contains('description'));
+      // The pre-existing row reads with an empty description.
+      final List<Map<String, Object?>> rows = await executor.runSelect(
+        'SELECT * FROM useful_pages',
+        [],
+      );
+      expect(rows.single['description'], isNull);
+      expect(UsefulPage.fromRow(rows.single).description, isEmpty);
+      // And the new column accepts descriptions.
+      await executor.runCustom(
+        "UPDATE useful_pages SET description = 'The furry encyclopedia' "
+        "WHERE title = 'WikiFur'",
+      );
+      final List<Map<String, Object?>> updated = await executor.runSelect(
+        'SELECT description FROM useful_pages',
+        [],
+      );
+      expect(updated.single['description'], 'The furry encyclopedia');
+    });
+  });
+}
+
+/// Minimal [QueryExecutorUser] so a bare executor can be opened
+/// for the v16 → v18 upgrade test above.
+class _MigrationTestUserV16 extends QueryExecutorUser {
+  @override
+  int get schemaVersion => 16;
+
+  @override
+  Future<void> beforeOpen(
+    QueryExecutor executor,
+    OpeningDetails details,
+  ) async {}
 }

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:relative_time/relative_time.dart';
@@ -13,6 +14,19 @@ Future<void> initializeTestApp() async {
   TestWidgetsFlutterBinding.ensureInitialized();
   // The test binding's HttpOverrides fails every request, loopback included.
   HttpOverrides.global = null;
+  // flutter_typeahead's TypeAheadField (used by TagInput) subscribes
+  // to the keyboard-visibility EventChannel at build time; in tests
+  // there is no platform implementation, so the listen throws
+  // MissingPluginException and fails the test (a race — it only
+  // surfaces when the field stays mounted long enough). Answer the
+  // listen with success and never send events: the keyboard is
+  // never visible in tests.
+  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      .setMockMessageHandler(
+        'flutter_keyboard_visibility',
+        (ByteData? message) async =>
+            const StandardMethodCodec().encodeSuccessEnvelope(null),
+      );
   PackageInfo.setMockInitialValues(
     appName: 'e1547',
     packageName: 'net.clynamic.e1547',

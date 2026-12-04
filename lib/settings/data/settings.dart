@@ -1,6 +1,7 @@
 import 'package:e1547/app/app.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/data/feed.dart';
 import 'package:flutter/foundation.dart';
 import 'package:notified_preferences/notified_preferences.dart';
 
@@ -45,6 +46,15 @@ class Settings extends NotifiedSettings {
   late final ValueNotifier<int> tileSize = createSetting(
     key: 'tileSize',
     initialValue: 200,
+  );
+
+  /// How the Feeds page shows its items: list rows or a grid of
+  /// cards with the item image. Stored by enum name, so adding
+  /// layouts later never moves a saved value.
+  late final ValueNotifier<FeedLayout> feedLayout = createEnumSetting(
+    key: 'feedLayout',
+    initialValue: FeedLayout.list,
+    values: FeedLayout.values,
   );
 
   /// Identity ids (as strings) pinned to the top of the source

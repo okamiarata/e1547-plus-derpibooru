@@ -19,10 +19,10 @@ enum UsefulPageCategory {
 }
 
 /// One saved link in the Useful Pages list (table
-/// `useful_pages`, schema v16): a title, a URL and a category.
-/// The list starts empty — no seed entries (Okami configures it
-/// later, see FEEDS.md). Tapping a page opens its URL in the
-/// browser.
+/// `useful_pages`, schema v18): a title, a URL, a category and
+/// an optional description of what the page is. The list starts
+/// empty — no seed entries (Okami configures it later, see
+/// FEEDS.md). Tapping a page opens its URL in the browser.
 @immutable
 class UsefulPage {
   UsefulPage({
@@ -30,6 +30,7 @@ class UsefulPage {
     required this.title,
     required this.url,
     this.category = UsefulPageCategory.other,
+    this.description = '',
     DateTime? createdAt,
   }) : createdAt = createdAt ?? _epoch;
 
@@ -38,6 +39,8 @@ class UsefulPage {
     title: row['title'] as String? ?? '',
     url: row['url'] as String? ?? '',
     category: UsefulPageCategory.fromName(row['category'] as String?),
+    // Null for rows saved before the v18 description column.
+    description: row['description'] as String? ?? '',
     createdAt: DateTime.tryParse(row['created_at'] as String? ?? ''),
   );
 
@@ -51,6 +54,10 @@ class UsefulPage {
 
   final UsefulPageCategory category;
 
+  /// What the page is, in the user's own words. Empty when the
+  /// user left it blank (and for rows saved before v18).
+  final String description;
+
   final DateTime createdAt;
 
   UsefulPage copyWith({
@@ -58,12 +65,14 @@ class UsefulPage {
     String? title,
     String? url,
     UsefulPageCategory? category,
+    String? description,
     DateTime? createdAt,
   }) => UsefulPage(
     id: id ?? this.id,
     title: title ?? this.title,
     url: url ?? this.url,
     category: category ?? this.category,
+    description: description ?? this.description,
     createdAt: createdAt ?? this.createdAt,
   );
 
@@ -72,6 +81,16 @@ class UsefulPage {
     'title': title,
     'url': url,
     'category': category.name,
+    'description': description,
     'created_at': createdAt.toIso8601String(),
   };
+}
+
+/// The favicon URL for a saved page: the site's own
+/// `/favicon.ico`, from the URL's origin. Null when the URL has
+/// no host to ask (the card falls back to the link icon).
+String? usefulPageFaviconUrl(String url) {
+  final Uri? uri = Uri.tryParse(url);
+  if (uri == null || !uri.hasAuthority || uri.host.isEmpty) return null;
+  return '${uri.origin}/favicon.ico';
 }

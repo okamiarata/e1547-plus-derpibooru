@@ -21,7 +21,7 @@ class _MigrationTestUserV15 extends QueryExecutorUser {
   ) async {}
 }
 
-/// Round 24 D/E/F — Custom Requests v2, Materials and YCH:
+/// Round 24 D/E/F — Custom Templates v2, Materials and YCH:
 /// currencies, digital software, user-created commission types,
 /// template images and the mosaic cover, materials on templates
 /// and requests with the include-price checkbox, the materials
@@ -577,7 +577,7 @@ void main() {
     test('a fresh in-memory database has the v16 tables and columns', () async {
       final AppDatabase sqlite = AppDatabase(NativeDatabase.memory());
       addTearDown(sqlite.close);
-      expect(sqlite.schemaVersion, 16);
+      expect(sqlite.schemaVersion, 21);
       for (final String table in [
         'studio_materials_table',
         'studio_material_categories_table',

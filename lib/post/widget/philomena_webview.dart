@@ -1,4 +1,8 @@
+import 'dart:async';
+
+import 'package:e1547/account/account.dart';
 import 'package:e1547/client/client.dart';
+import 'package:e1547/identity/identity.dart';
 import 'package:e1547/post/data/furaffinity_web.dart';
 import 'package:e1547/post/data/philomena_web.dart';
 import 'package:e1547/shared/shared.dart';
@@ -63,11 +67,36 @@ class _PhilomenaWebViewState extends State<PhilomenaWebView> {
       ..setNavigationDelegate(
         NavigationDelegate(
           onPageStarted: (_) => PhilomenaWebExecutor.markLoading(),
-          onPageFinished: (_) => PhilomenaWebExecutor.markReady(),
+          onPageFinished: (_) {
+            PhilomenaWebExecutor.markReady();
+            // FurAffinity only: the hidden WebView just loaded the
+            // home page through the live browser session, so its
+            // Cloudflare clearance is fresh by construction — copy
+            // it into the stored identity headers, where Dio's
+            // frozen copy would otherwise go stale on its own (see
+            // [syncFurAffinityCloudflareCookiesFromWebView]).
+            if (isFurAffinityHost(widget.host)) {
+              unawaited(_syncCloudflareCookies());
+            }
+          },
         ),
       );
     controller.loadRequest(Uri.parse(widget.host));
     return controller;
+  }
+
+  /// Best-effort sync of the hidden WebView's live Cloudflare
+  /// cookies into the stored headers. A failure here must never
+  /// break the WebView host itself.
+  Future<void> _syncCloudflareCookies() async {
+    if (!mounted) return;
+    try {
+      await syncFurAffinityCloudflareCookiesFromWebView(
+        context.read<IdentityClient>(),
+      );
+    } on Object catch (_) {
+      // The sync is best-effort.
+    }
   }
 
   @override

@@ -1,3 +1,4 @@
+import 'package:e1547/identity/identity.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/query/query.dart';
 import 'package:e1547/shared/shared.dart';
@@ -25,6 +26,20 @@ class PostList extends StatelessWidget {
       child: CustomScrollView(
         primary: true,
         slivers: [
+          // A FurAffinity load that failed on a Cloudflare challenge
+          // is not a plain fetch failure: the stored clearance is
+          // stale, and only a fresh browser sign-in mints a new
+          // one. Offer it here, in place, instead of the bare
+          // "Failed to load posts" below.
+          if (state.error is FurAffinityChallengeException)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                child: _FurAffinityChallengeBanner(
+                  onSignedIn: () => query.invalidate(),
+                ),
+              ),
+            ),
           SliverPadding(
             padding: defaultActionListPadding,
             sliver: SliverPostList(displayType: displayType),
@@ -33,6 +48,55 @@ class PostList extends StatelessWidget {
       ),
     ),
   );
+}
+
+/// Banner shown above the post list when a FurAffinity load failed
+/// on a Cloudflare challenge. Tapping "Sign in again" opens the
+/// visible website sign-in; when it returns, the list retries.
+class _FurAffinityChallengeBanner extends StatelessWidget {
+  const _FurAffinityChallengeBanner({required this.onSignedIn});
+
+  final Future<void> Function() onSignedIn;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'FurAffinity asked for a browser check',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Your sign-in is still there, but the browser check it '
+              'came with expired. Sign in on the website again to '
+              'refresh it.',
+            ),
+            const SizedBox(height: 12),
+            FilledButton(
+              onPressed: () async {
+                final Identity identity = context
+                    .read<IdentityClient>()
+                    .identity;
+                await Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (context) =>
+                        hostSessionCapturePage(context, identity),
+                  ),
+                );
+                if (context.mounted) await onSignedIn();
+              },
+              child: const Text('Sign in again'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class SliverPostList extends StatelessWidget {

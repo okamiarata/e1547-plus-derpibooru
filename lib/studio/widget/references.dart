@@ -1,10 +1,14 @@
 import 'dart:io';
 
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/app/app.dart';
+import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
+import 'package:flutter_sub/flutter_sub.dart';
 
 /// Pure filter for the reference library, kept testable outside
 /// the widget: [workId] selects one linked work, [categoryValue]
@@ -67,11 +71,20 @@ bool isOpenableReferencePath(String path) {
 /// each filed under a work, a tag or a free-text custom category.
 ///
 /// Local files are copied into the app support directory's
-/// `studio_references/` folder. Tap a reference to edit it; the
-/// open button on URL/link/video references opens the URL in the
-/// browser. The + button adds a new one.
+/// `studio_references/` folder. The library shows as a gallery
+/// grid (same tile sizing as the gallery): a file or image URL
+/// shows the image, a video shows its first frame, and a link to a
+/// post on a supported source resolves to the real post and shows
+/// its gallery tile. Tap a tile to view it (a resolved link opens
+/// the normal gallery post detail); long-press a tile to edit it.
+/// The + button adds a new one.
 class ReferencesPage extends StatefulWidget {
-  const ReferencesPage({super.key});
+  const ReferencesPage({super.key, this.linkResolver});
+
+  /// Test seam: resolves link references to gallery posts.
+  /// Production passes nothing and the page creates its own
+  /// resolver.
+  final PublicationLinkResolver? linkResolver;
 
   @override
   State<ReferencesPage> createState() => _ReferencesPageState();
@@ -85,6 +98,19 @@ class _ReferencesPageState extends State<ReferencesPage> {
   late Future<List<StudioReference>> _referencesFuture = _load();
 
   late Future<List<StudioWork>> _worksFuture = _repository.allWorks();
+
+  late final PublicationLinkResolver _linkResolver =
+      widget.linkResolver ?? PublicationLinkResolver();
+
+  /// One cached resolution Future per reference id (see
+  /// [_linkResolution]): tile rebuilds reuse it, so scrolling
+  /// never re-fetches.
+  final Map<int, Future<PublicationLinkResolution>> _linkResolutions = {};
+
+  /// The stored FurAffinity session cookies, loaded once for the
+  /// link resolutions that need them (see
+  /// [furAffinitySessionCookie]).
+  Future<String?>? _faCookieFuture;
 
   final TextEditingController _searchController = TextEditingController();
 
@@ -136,7 +162,67 @@ class _ReferencesPageState extends State<ReferencesPage> {
         builder: (context) => ReferenceEditorPage(reference: reference),
       ),
     );
+    final int? id = reference?.id;
+    if (reference != null) {
+      // The URL may have changed: drop the cached resolution so
+      // the tile resolves the new link.
+      _linkResolver.invalidate(reference.path);
+      if (id != null) _linkResolutions.remove(id);
+    }
     _refresh();
+  }
+
+  Future<void> _openViewer(StudioReference reference, {File? localFile}) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) =>
+            ReferenceViewerPage(reference: reference, localFile: localFile),
+      ),
+    );
+    _refresh();
+  }
+
+  Future<String?> _faCookie() {
+    _faCookieFuture ??= _loadFaCookie();
+    return _faCookieFuture!;
+  }
+
+  Future<String?> _loadFaCookie() async {
+    try {
+      return await furAffinitySessionCookie(context);
+    } on Object {
+      return null;
+    }
+  }
+
+  /// The cached resolution for [reference]: the same Future on
+  /// every build, so a tile rebuild or a scroll back never
+  /// re-fetches. Links that are not publications short-circuit
+  /// without touching the network (or the FurAffinity cookies);
+  /// the cookies are awaited once, up front, and then baked into
+  /// the cached Future.
+  Future<PublicationLinkResolution> _linkResolution(StudioReference reference) {
+    if (parseCharacterPublicationLink(reference.path) == null) {
+      return Future.value(const PublicationLinkUnsupported());
+    }
+    final int? id = reference.id;
+    if (id == null) {
+      return _linkResolver.resolve(reference.path);
+    }
+    return _linkResolutions.putIfAbsent(id, () async {
+      final String? cookie = await _faCookie();
+      return _linkResolver.resolve(reference.path, furAffinityCookie: cookie);
+    });
+  }
+
+  /// Drops the cached resolution for [reference] (after its fetch
+  /// failed, or its URL changed) and rebuilds the grid, so the
+  /// tile resolves again.
+  void _retryLink(StudioReference reference) {
+    _linkResolver.invalidate(reference.path);
+    final int? id = reference.id;
+    if (id != null) _linkResolutions.remove(id);
+    setState(() {});
   }
 
   @override
@@ -349,13 +435,42 @@ class _ReferencesPageState extends State<ReferencesPage> {
                               ),
                             );
                           }
-                          return ListView.builder(
-                            padding: LimitedWidthLayout.of(
-                              context,
-                            ).padding.add(defaultActionListPadding),
-                            itemCount: references.length,
-                            itemBuilder: (context, index) =>
-                                _referenceTile(references[index]),
+                          return TileLayout(
+                            child: Builder(
+                              builder: (context) => GridView.builder(
+                                padding: LimitedWidthLayout.of(
+                                  context,
+                                ).padding.add(defaultActionListPadding),
+                                gridDelegate:
+                                    SliverGridDelegateWithFixedCrossAxisCount(
+                                      crossAxisCount: TileLayout.of(
+                                        context,
+                                      ).crossAxisCount,
+                                      childAspectRatio:
+                                          1 /
+                                          TileLayout.of(
+                                            context,
+                                          ).tileHeightFactor,
+                                    ),
+                                itemCount: references.length,
+                                itemBuilder: (context, index) {
+                                  final StudioReference reference =
+                                      references[index];
+                                  return _ReferenceGridTile(
+                                    reference: reference,
+                                    repository: _repository,
+                                    resolveLink: _linkResolution,
+                                    onEdit: () => _openEditor(reference),
+                                    onOpenViewer: ({File? localFile}) =>
+                                        _openViewer(
+                                          reference,
+                                          localFile: localFile,
+                                        ),
+                                    onRetryLink: () => _retryLink(reference),
+                                  );
+                                },
+                              ),
+                            ),
                           );
                         },
                       ),
@@ -367,41 +482,1315 @@ class _ReferencesPageState extends State<ReferencesPage> {
       ),
     );
   }
+}
 
-  Widget _referenceTile(StudioReference reference) {
-    return Card(
-      child: ListTile(
-        leading: Icon(switch (reference.kind) {
-          StudioReferenceKind.file => Icons.image,
-          StudioReferenceKind.url => Icons.image_search,
-          StudioReferenceKind.link => Icons.link,
-          StudioReferenceKind.video => Icons.video_library,
-        }),
-        title: Text(reference.title),
-        subtitle: Text(
-          [
-            reference.kind.label,
-            if (reference.medium != null) reference.medium!.label,
-            if (reference.kind == StudioReferenceKind.video &&
-                isYouTubeUrl(reference.path))
-              'YouTube',
-            if (reference.categoryType == StudioReferenceCategory.tag &&
-                reference.categoryValue.isNotEmpty)
-              '#${reference.categoryValue}',
-            if (reference.categoryType == StudioReferenceCategory.custom &&
-                reference.categoryValue.isNotEmpty)
-              reference.categoryValue,
-            if (reference.note.isNotEmpty) reference.note,
-          ].join(' • '),
+/// The reference picker: link references from the library to a
+/// work (opened from a work detail page's References +). The
+/// library shows as the same gallery grid as [ReferencesPage]
+/// (same thumbnails, search and category/medium filters), with a
+/// checkbox on each tile. References already linked to this work
+/// show checked and disabled and cannot be picked twice; the
+/// Link button links every chosen reference to the work and pops.
+///
+/// Linking sets the reference's work link the same way the
+/// editor does for a new reference on a work: `workId` to this
+/// work, category `work`, value `''` — the editor couples the
+/// work link to the category, so keeping a tag/custom category
+/// would drop the link on the next edit.
+class ReferencePickerPage extends StatefulWidget {
+  const ReferencePickerPage({
+    super.key,
+    required this.workId,
+    this.linkResolver,
+  });
+
+  /// The work the chosen references are linked to.
+  final int workId;
+
+  /// Test seam: resolves link references to gallery posts.
+  /// Production passes nothing and the page creates its own
+  /// resolver.
+  final PublicationLinkResolver? linkResolver;
+
+  @override
+  State<ReferencePickerPage> createState() => _ReferencePickerPageState();
+}
+
+class _ReferencePickerPageState extends State<ReferencePickerPage> {
+  late final StudioRepository _repository = StudioRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+
+  late final Future<({List<StudioReference> all, List<StudioReference> linked})>
+  _referencesFuture = _load();
+
+  late final PublicationLinkResolver _linkResolver =
+      widget.linkResolver ?? PublicationLinkResolver();
+
+  /// One cached resolution Future per reference id (see
+  /// [_linkResolution]): tile rebuilds reuse it, so scrolling
+  /// never re-fetches.
+  final Map<int, Future<PublicationLinkResolution>> _linkResolutions = {};
+
+  /// The stored FurAffinity session cookies, loaded once for the
+  /// link resolutions that need them (see
+  /// [furAffinitySessionCookie]).
+  Future<String?>? _faCookieFuture;
+
+  final TextEditingController _searchController = TextEditingController();
+
+  /// Tag/custom category value to filter by (null = all).
+  String? _categoryFilter;
+
+  /// Medium to filter by (null = all media).
+  StudioMedium? _mediumFilter;
+
+  String _query = '';
+
+  /// Ids of the references chosen to link (already-linked ones
+  /// are never in here).
+  final Set<int> _selected = {};
+
+  bool _busy = false;
+
+  Future<({List<StudioReference> all, List<StudioReference> linked})>
+  _load() async {
+    final (List<StudioReference> all, List<StudioReference> linked) = await (
+      _repository.allReferences(),
+      _repository.allReferences(workId: widget.workId),
+    ).wait;
+    return (all: all, linked: linked);
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  /// The cached resolution for [reference]: the same Future on
+  /// every build, so a tile rebuild or a scroll back never
+  /// re-fetches. Links that are not publications short-circuit
+  /// without touching the network (or the FurAffinity cookies);
+  /// the cookies are awaited once, up front, and then baked into
+  /// the cached Future.
+  Future<PublicationLinkResolution> _linkResolution(StudioReference reference) {
+    if (parseCharacterPublicationLink(reference.path) == null) {
+      return Future.value(const PublicationLinkUnsupported());
+    }
+    final int? id = reference.id;
+    if (id == null) {
+      return _linkResolver.resolve(reference.path);
+    }
+    return _linkResolutions.putIfAbsent(id, () async {
+      final String? cookie = await _faCookie();
+      return _linkResolver.resolve(reference.path, furAffinityCookie: cookie);
+    });
+  }
+
+  Future<String?> _faCookie() {
+    _faCookieFuture ??= _loadFaCookie();
+    return _faCookieFuture!;
+  }
+
+  Future<String?> _loadFaCookie() async {
+    try {
+      return await furAffinitySessionCookie(context);
+    } on Object {
+      return null;
+    }
+  }
+
+  void _toggle(StudioReference reference) {
+    final int? id = reference.id;
+    if (id == null) return;
+    setState(() {
+      if (_selected.contains(id)) {
+        _selected.remove(id);
+      } else {
+        _selected.add(id);
+      }
+    });
+  }
+
+  Future<void> _confirm(List<StudioReference> all) async {
+    if (_selected.isEmpty || _busy) return;
+    setState(() => _busy = true);
+    try {
+      for (final int id in _selected) {
+        final StudioReference reference = all.firstWhere(
+          (reference) => reference.id == id,
+        );
+        await _repository.updateReference(
+          reference.copyWith(
+            workId: widget.workId,
+            categoryType: StudioReferenceCategory.work,
+            categoryValue: '',
+          ),
+        );
+      }
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: TransparentAppBar(
+        child: DefaultAppBar(
+          title: const Text('Pick references'),
+          actions: [
+            TextButton(
+              onPressed: _selected.isEmpty || _busy
+                  ? null
+                  : () async {
+                      final List<StudioReference> all =
+                          (await _referencesFuture).all;
+                      await _confirm(all);
+                    },
+              child: Text(
+                _selected.isEmpty ? 'Link' : 'Link (${_selected.length})',
+              ),
+            ),
+          ],
         ),
-        trailing: isOpenableReferencePath(reference.path)
-            ? IconButton(
+      ),
+      body: LimitedWidthLayout.builder(
+        builder: (context) {
+          return FutureBuilder<
+            ({List<StudioReference> all, List<StudioReference> linked})
+          >(
+            future: _referencesFuture,
+            builder: (context, snapshot) {
+              if (snapshot.connectionState == ConnectionState.waiting) {
+                return const Center(child: HexagonalLoadingIndicator());
+              }
+              if (snapshot.hasError || !snapshot.hasData) {
+                return const IconMessage(
+                  icon: Icon(Icons.warning_amber),
+                  title: Text('Failed to load references'),
+                );
+              }
+              final List<StudioReference> all = snapshot.data!.all;
+              final Set<int> linkedIds = snapshot.data!.linked
+                  .map((reference) => reference.id)
+                  .whereType<int>()
+                  .toSet();
+              final List<StudioReference> references = filterReferences(
+                all,
+                categoryValue: _categoryFilter,
+                medium: _mediumFilter,
+                query: _query,
+              );
+              return Column(
+                children: [
+                  Padding(
+                    padding: LimitedWidthLayout.of(
+                      context,
+                    ).padding.add(defaultActionListPadding),
+                    child: Column(
+                      children: [
+                        TextField(
+                          controller: _searchController,
+                          decoration: const InputDecoration(
+                            prefixIcon: Icon(Icons.search),
+                            hintText: 'Search title, note or category',
+                            border: OutlineInputBorder(),
+                          ),
+                          onChanged: (value) => setState(() => _query = value),
+                        ),
+                        const SizedBox(height: 8),
+                        _categoryChips(all),
+                        const SizedBox(height: 8),
+                        _mediumChips(),
+                        const SizedBox(height: 8),
+                      ],
+                    ),
+                  ),
+                  Expanded(
+                    child: references.isEmpty
+                        ? Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(32),
+                              child: Text(
+                                all.isEmpty
+                                    ? 'No references in the library yet.\n'
+                                          'Create one with New first.'
+                                    : 'No references match',
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
+                          )
+                        : TileLayout(
+                            child: Builder(
+                              builder: (context) => GridView.builder(
+                                padding: LimitedWidthLayout.of(
+                                  context,
+                                ).padding.add(defaultActionListPadding),
+                                gridDelegate:
+                                    SliverGridDelegateWithFixedCrossAxisCount(
+                                      crossAxisCount: TileLayout.of(
+                                        context,
+                                      ).crossAxisCount,
+                                      childAspectRatio:
+                                          1 /
+                                          TileLayout.of(
+                                            context,
+                                          ).tileHeightFactor,
+                                    ),
+                                itemCount: references.length,
+                                itemBuilder: (context, index) {
+                                  final StudioReference reference =
+                                      references[index];
+                                  final bool linked =
+                                      reference.id != null &&
+                                      linkedIds.contains(reference.id);
+                                  final bool selected =
+                                      reference.id != null &&
+                                      _selected.contains(reference.id);
+                                  return _PickerTile(
+                                    reference: reference,
+                                    repository: _repository,
+                                    resolveLink: _linkResolution,
+                                    linked: linked,
+                                    selected: selected,
+                                    onToggle: () => _toggle(reference),
+                                  );
+                                },
+                              ),
+                            ),
+                          ),
+                  ),
+                ],
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
+
+  /// The tag/custom category values present in the library (same
+  /// chips as the library page).
+  Widget _categoryChips(List<StudioReference> all) {
+    final Map<String, bool> values = {};
+    for (final StudioReference reference in all) {
+      if (reference.categoryType == StudioReferenceCategory.tag ||
+          reference.categoryType == StudioReferenceCategory.custom) {
+        final String value = reference.categoryValue.trim();
+        if (value.isEmpty) continue;
+        values[value] =
+            values[value] ??
+            reference.categoryType == StudioReferenceCategory.tag;
+      }
+    }
+    if (values.isEmpty) return const SizedBox.shrink();
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          ChoiceChip(
+            label: const Text('All categories'),
+            selected: _categoryFilter == null,
+            onSelected: (_) => setState(() => _categoryFilter = null),
+          ),
+          for (final MapEntry<String, bool> entry in values.entries) ...[
+            const SizedBox(width: 8),
+            ChoiceChip(
+              label: Text(entry.value ? '#${entry.key}' : entry.key),
+              selected: _categoryFilter == entry.key,
+              onSelected: (_) => setState(() => _categoryFilter = entry.key),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// The medium chips (same as the library page).
+  Widget _mediumChips() {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          ChoiceChip(
+            label: const Text('All media'),
+            selected: _mediumFilter == null,
+            onSelected: (_) => setState(() => _mediumFilter = null),
+          ),
+          for (final StudioMedium medium in StudioMedium.values) ...[
+            const SizedBox(width: 8),
+            ChoiceChip(
+              label: Text(medium.label),
+              selected: _mediumFilter == medium,
+              onSelected: (_) => setState(() => _mediumFilter = medium),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// One tile of the picker grid: the library tile itself
+/// (visuals only — its own taps are disabled) with a selection
+/// overlay on top: tap toggles, the checkbox shows the state,
+/// and an already-linked tile shows checked, disabled and marked
+/// "Linked".
+class _PickerTile extends StatelessWidget {
+  const _PickerTile({
+    required this.reference,
+    required this.repository,
+    required this.resolveLink,
+    required this.linked,
+    required this.selected,
+    required this.onToggle,
+  });
+
+  final StudioReference reference;
+
+  final StudioRepository repository;
+
+  final Future<PublicationLinkResolution> Function(StudioReference) resolveLink;
+
+  final bool linked;
+
+  final bool selected;
+
+  final VoidCallback onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme colors = Theme.of(context).colorScheme;
+    return DecoratedBox(
+      decoration: selected
+          ? BoxDecoration(border: Border.all(color: colors.primary, width: 2))
+          : const BoxDecoration(),
+      child: Stack(
+        children: [
+          IgnorePointer(
+            child: _ReferenceGridTile(
+              reference: reference,
+              repository: repository,
+              resolveLink: resolveLink,
+              // Dead in the picker: the overlay below owns taps.
+              onEdit: () {},
+              onOpenViewer: ({File? localFile}) {},
+              onRetryLink: () {},
+            ),
+          ),
+          Positioned.fill(
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                onTap: linked ? null : onToggle,
+                child: linked
+                    ? ColoredBox(
+                        color: colors.surfaceContainerHighest.withValues(
+                          alpha: 0.4,
+                        ),
+                      )
+                    : null,
+              ),
+            ),
+          ),
+          if (linked)
+            Positioned(
+              top: 8,
+              left: 8,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: colors.primaryContainer,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  'Linked',
+                  style: TextStyle(
+                    color: colors.onPrimaryContainer,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ),
+          Positioned(
+            top: 4,
+            right: 4,
+            child: Checkbox(
+              value: linked || selected,
+              onChanged: linked ? null : (_) => onToggle(),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Whether [path] ends in a video file extension (a local file
+/// name or a direct video URL — the path before any `?`/`#`).
+bool _isVideoPath(String path) {
+  final String clean =
+      Uri.tryParse(path.trim())?.path ?? path.trim().toLowerCase();
+  final int dot = clean.lastIndexOf('.');
+  if (dot < 0) return false;
+  return const {
+    'mp4',
+    'webm',
+    'mov',
+    'mkv',
+    'avi',
+  }.contains(clean.substring(dot + 1).toLowerCase());
+}
+
+/// Whether [path] ends in an image file extension.
+bool _isImagePath(String path) {
+  final String clean = path.trim().toLowerCase();
+  final int dot = clean.lastIndexOf('.');
+  if (dot < 0) return false;
+  return const {
+    'png',
+    'jpg',
+    'jpeg',
+    'gif',
+    'webp',
+    'bmp',
+  }.contains(clean.substring(dot + 1));
+}
+
+/// Opens a resolved link post in the normal gallery detail page —
+/// the same [PostDetail] the gallery opens, with tags, source,
+/// uploader, favorites and comments. The References page has no
+/// post-search context, so (like [defaultPushPostDetail] without
+/// params) the standalone detail is pushed; the image cache size
+/// is read null-safely because this page has no
+/// [ImageCacheSizeProvider] ancestor. A resolved FurAffinity post
+/// opens the same way (the parsed post is already complete — the
+/// loading page would need the FurAffinity client).
+///
+/// Same-host posts behave exactly like in the gallery. On a
+/// foreign-host post the page still renders fully from the
+/// resolved post, but its live actions (favorites, votes,
+/// comments) go through the active source, like any gallery page
+/// opened without its own source.
+void _pushResolvedPostDetail(BuildContext context, Post post) {
+  final int? cacheSize = context.read<ImageCacheSize?>()?.size;
+  final PostFilter? filter = context.read<PostFilter?>();
+  Navigator.of(context).push(
+    DismissRoute<void>(
+      builder: (context) => ImageCacheSizeProvider(
+        size: cacheSize,
+        child: PostRouteScope(
+          params: null,
+          filter: filter,
+          child: PostDetail(post: post),
+        ),
+      ),
+    ),
+  );
+}
+
+/// One tile of the reference grid: the image or video itself, with
+/// the reference title and category below it (gallery-style, like
+/// [PostImageTile]'s bottom bar). Tap opens the viewer — or the
+/// gallery post detail for a resolved link — and long-press opens
+/// the editor.
+class _ReferenceGridTile extends StatelessWidget {
+  const _ReferenceGridTile({
+    required this.reference,
+    required this.repository,
+    required this.resolveLink,
+    required this.onEdit,
+    required this.onOpenViewer,
+    required this.onRetryLink,
+  });
+
+  final StudioReference reference;
+
+  final StudioRepository repository;
+
+  /// The page's cached link resolution (see
+  /// [_ReferencesPageState._linkResolution]).
+  final Future<PublicationLinkResolution> Function(StudioReference) resolveLink;
+
+  final VoidCallback onEdit;
+
+  final void Function({File? localFile}) onOpenViewer;
+
+  final VoidCallback onRetryLink;
+
+  @override
+  Widget build(BuildContext context) {
+    return switch (reference.kind) {
+      StudioReferenceKind.file => _LocalFileTile(
+        reference: reference,
+        repository: repository,
+        onEdit: onEdit,
+        onOpenViewer: onOpenViewer,
+      ),
+      StudioReferenceKind.url => _ReferenceTileShell(
+        reference: reference,
+        media: CachedNetworkImage(
+          imageUrl: reference.path,
+          // The app's cache manager, like the gallery: the default
+          // manager would open its own cache directory.
+          cacheManager: context.read<BaseCacheManager>(),
+          fit: BoxFit.cover,
+          width: double.infinity,
+          height: double.infinity,
+          placeholder: (context, url) => _loadingMedia(context),
+          errorWidget: (context, url, error) =>
+              _referenceMediaPlaceholder(context, Icons.image_not_supported),
+        ),
+        onTap: () => onOpenViewer(),
+        onLongPress: onEdit,
+      ),
+      StudioReferenceKind.video => _videoTile(),
+      StudioReferenceKind.link => _linkTile(),
+    };
+  }
+
+  Widget _linkTile() {
+    if (parseCharacterPublicationLink(reference.path) == null) {
+      return _ExternalLinkTile(reference: reference, onEdit: onEdit);
+    }
+    return _ResolvedLinkTile(
+      reference: reference,
+      resolution: resolveLink(reference),
+      onEdit: onEdit,
+      onRetry: onRetryLink,
+    );
+  }
+
+  Widget _videoTile() {
+    // A local video file (path is a file name, not a URL).
+    if (!isOpenableReferencePath(reference.path)) {
+      return _LocalVideoTile(
+        reference: reference,
+        repository: repository,
+        onEdit: onEdit,
+        onOpenViewer: onOpenViewer,
+      );
+    }
+    if (parseCharacterPublicationLink(reference.path) != null) {
+      return _ResolvedLinkTile(
+        reference: reference,
+        resolution: resolveLink(reference),
+        onEdit: onEdit,
+        onRetry: onRetryLink,
+      );
+    }
+    final String? youTubeId = youTubeVideoId(reference.path);
+    if (youTubeId != null) {
+      return _YouTubeTile(
+        reference: reference,
+        videoId: youTubeId,
+        onEdit: onEdit,
+      );
+    }
+    if (_isVideoPath(reference.path)) {
+      return _DirectVideoTile(
+        reference: reference,
+        onEdit: onEdit,
+        onOpenViewer: onOpenViewer,
+      );
+    }
+    return _ExternalLinkTile(
+      reference: reference,
+      icon: Icons.video_library,
+      onEdit: onEdit,
+    );
+  }
+}
+
+/// The shared tile frame: a card with the media filling the tile
+/// and the reference caption below it.
+class _ReferenceTileShell extends StatelessWidget {
+  const _ReferenceTileShell({
+    required this.reference,
+    required this.media,
+    this.onTap,
+    this.onLongPress,
+    this.trailing,
+  });
+
+  final StudioReference reference;
+
+  final Widget media;
+
+  final VoidCallback? onTap;
+
+  final VoidCallback? onLongPress;
+
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        onLongPress: onLongPress,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(child: media),
+            _ReferenceCaption(reference: reference, trailing: trailing),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The caption under a tile's media: the reference title and its
+/// category (tag `#…`, custom text, or `Work`) with the medium —
+/// the same strip the gallery puts under its tiles.
+class _ReferenceCaption extends StatelessWidget {
+  const _ReferenceCaption({required this.reference, this.trailing});
+
+  final StudioReference reference;
+
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final String category = switch (reference.categoryType) {
+      StudioReferenceCategory.work => 'Work',
+      StudioReferenceCategory.tag => '#${reference.categoryValue}',
+      StudioReferenceCategory.custom => reference.categoryValue,
+    };
+    final String detail = [
+      if (category.isNotEmpty) category,
+      if (reference.medium != null) reference.medium!.label,
+    ].join(' • ');
+    return ColoredBox(
+      color: Theme.of(context).cardColor,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    reference.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  if (detail.isNotEmpty)
+                    Text(
+                      detail,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                ],
+              ),
+            ),
+            if (trailing != null) trailing!,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+Widget _loadingMedia(BuildContext context) => ColoredBox(
+  color: Theme.of(context).colorScheme.surfaceContainerHighest,
+  child: const Center(child: CircularProgressIndicator()),
+);
+
+Widget _referenceMediaPlaceholder(BuildContext context, IconData icon) =>
+    ColoredBox(
+      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+      child: Center(child: Icon(icon, size: 48, color: dimTextColor(context))),
+    );
+
+/// A local file reference: the stored image, the first frame of a
+/// stored video, or an icon when the file is neither (or is gone).
+class _LocalFileTile extends StatelessWidget {
+  const _LocalFileTile({
+    required this.reference,
+    required this.repository,
+    required this.onEdit,
+    required this.onOpenViewer,
+  });
+
+  final StudioReference reference;
+
+  final StudioRepository repository;
+
+  final VoidCallback onEdit;
+
+  final void Function({File? localFile}) onOpenViewer;
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<File?>(
+      future: repository.localReferenceFile(reference.path),
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return _ReferenceTileShell(
+            reference: reference,
+            media: _loadingMedia(context),
+          );
+        }
+        final File? file = snapshot.data;
+        if (file == null) {
+          return _ReferenceTileShell(
+            reference: reference,
+            media: _referenceMediaPlaceholder(
+              context,
+              Icons.image_not_supported,
+            ),
+            onLongPress: onEdit,
+          );
+        }
+        if (_isVideoPath(reference.path)) {
+          return _ReferenceTileShell(
+            reference: reference,
+            media: Stack(
+              fit: StackFit.expand,
+              children: [
+                _VideoFirstFrame(url: file.path),
+                const Center(child: _PlayBadge()),
+              ],
+            ),
+            onTap: () => onOpenViewer(localFile: file),
+            onLongPress: onEdit,
+          );
+        }
+        if (_isImagePath(reference.path)) {
+          return _ReferenceTileShell(
+            reference: reference,
+            media: Image.file(file, fit: BoxFit.cover),
+            onTap: () => onOpenViewer(localFile: file),
+            onLongPress: onEdit,
+          );
+        }
+        return _ReferenceTileShell(
+          reference: reference,
+          media: _referenceMediaPlaceholder(context, Icons.attach_file),
+          onTap: () => onOpenViewer(localFile: file),
+          onLongPress: onEdit,
+        );
+      },
+    );
+  }
+}
+
+/// A local video file reference: its first frame, paused, like the
+/// gallery's video thumbnails.
+class _LocalVideoTile extends StatelessWidget {
+  const _LocalVideoTile({
+    required this.reference,
+    required this.repository,
+    required this.onEdit,
+    required this.onOpenViewer,
+  });
+
+  final StudioReference reference;
+
+  final StudioRepository repository;
+
+  final VoidCallback onEdit;
+
+  final void Function({File? localFile}) onOpenViewer;
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<File?>(
+      future: repository.localReferenceFile(reference.path),
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return _ReferenceTileShell(
+            reference: reference,
+            media: _loadingMedia(context),
+          );
+        }
+        final File? file = snapshot.data;
+        if (file == null) {
+          return _ReferenceTileShell(
+            reference: reference,
+            media: _referenceMediaPlaceholder(context, Icons.video_library),
+            onLongPress: onEdit,
+          );
+        }
+        return _ReferenceTileShell(
+          reference: reference,
+          media: Stack(
+            fit: StackFit.expand,
+            children: [
+              _VideoFirstFrame(url: file.path),
+              const Center(child: _PlayBadge()),
+            ],
+          ),
+          onTap: () => onOpenViewer(localFile: file),
+          onLongPress: onEdit,
+        );
+      },
+    );
+  }
+}
+
+/// A video reference that is a direct video file URL: its first
+/// frame, paused, with a play affordance. Tap plays it in the
+/// viewer.
+class _DirectVideoTile extends StatelessWidget {
+  const _DirectVideoTile({
+    required this.reference,
+    required this.onEdit,
+    required this.onOpenViewer,
+  });
+
+  final StudioReference reference;
+
+  final VoidCallback onEdit;
+
+  final void Function({File? localFile}) onOpenViewer;
+
+  @override
+  Widget build(BuildContext context) {
+    return _ReferenceTileShell(
+      reference: reference,
+      media: Stack(
+        fit: StackFit.expand,
+        children: [
+          _VideoFirstFrame(url: reference.path),
+          const Center(child: _PlayBadge()),
+        ],
+      ),
+      onTap: () => onOpenViewer(),
+      onLongPress: onEdit,
+    );
+  }
+}
+
+/// A YouTube video reference: YouTube's public thumbnail with a
+/// play affordance. YouTube cannot play in-app, so tap opens the
+/// video in the browser.
+class _YouTubeTile extends StatelessWidget {
+  const _YouTubeTile({
+    required this.reference,
+    required this.videoId,
+    required this.onEdit,
+  });
+
+  final StudioReference reference;
+
+  final String videoId;
+
+  final VoidCallback onEdit;
+
+  @override
+  Widget build(BuildContext context) {
+    return _ReferenceTileShell(
+      reference: reference,
+      media: Stack(
+        fit: StackFit.expand,
+        children: [
+          CachedNetworkImage(
+            imageUrl: 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg',
+            // The app's cache manager, like the gallery: the default
+            // manager would open its own cache directory.
+            cacheManager: context.read<BaseCacheManager>(),
+            fit: BoxFit.cover,
+            width: double.infinity,
+            height: double.infinity,
+            placeholder: (context, url) => _loadingMedia(context),
+            errorWidget: (context, url, error) =>
+                _referenceMediaPlaceholder(context, Icons.play_circle_outline),
+          ),
+          const Center(child: _PlayBadge()),
+        ],
+      ),
+      onTap: () => launch(reference.path),
+      onLongPress: onEdit,
+    );
+  }
+}
+
+/// A link that is not a publication on a supported source (a
+/// board, a document, another site): an icon tile with the domain.
+/// Tap opens it in the browser; long-press edits it.
+class _ExternalLinkTile extends StatelessWidget {
+  const _ExternalLinkTile({
+    required this.reference,
+    required this.onEdit,
+    this.icon = Icons.link,
+  });
+
+  final StudioReference reference;
+
+  final VoidCallback onEdit;
+
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final String host = Uri.tryParse(reference.path.trim())?.host ?? '';
+    return _ReferenceTileShell(
+      reference: reference,
+      media: ColoredBox(
+        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 48, color: dimTextColor(context)),
+              if (host.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Text(
+                    host,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      onTap: () => launch(reference.path),
+      onLongPress: onEdit,
+    );
+  }
+}
+
+/// A link reference to a post on a supported source: while the
+/// post loads, a loading tile; once resolved, the post's real
+/// gallery tile ([PostImageTile]) with the reference caption — tap
+/// opens the normal gallery post detail, long-press edits the
+/// reference. On failure the tile falls back to a link tile with
+/// a retry.
+class _ResolvedLinkTile extends StatelessWidget {
+  const _ResolvedLinkTile({
+    required this.reference,
+    required this.resolution,
+    required this.onEdit,
+    required this.onRetry,
+  });
+
+  final StudioReference reference;
+
+  final Future<PublicationLinkResolution> resolution;
+
+  final VoidCallback onEdit;
+
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<PublicationLinkResolution>(
+      future: resolution,
+      builder: (context, snapshot) {
+        final PublicationLinkResolution? result = snapshot.data;
+        return switch (result) {
+          PublicationLinkResolved(:final post) => GestureDetector(
+            onLongPress: onEdit,
+            child: PostImageTile(
+              post: post,
+              bottomBar: _ReferenceCaption(reference: reference),
+              onTap: () => _pushResolvedPostDetail(context, post),
+            ),
+          ),
+          PublicationLinkFailed(:final message) => _ReferenceTileShell(
+            reference: reference,
+            media: _failedMedia(context, message),
+            onTap: onRetry,
+            onLongPress: onEdit,
+            trailing: IconButton(
+              icon: const Icon(Icons.refresh),
+              tooltip: 'Retry',
+              onPressed: onRetry,
+            ),
+          ),
+          PublicationLinkUnsupported() => _ExternalLinkTile(
+            reference: reference,
+            onEdit: onEdit,
+          ),
+          null =>
+            snapshot.hasError
+                ? _ReferenceTileShell(
+                    reference: reference,
+                    media: _failedMedia(context, 'Could not load post.'),
+                    onTap: onRetry,
+                    onLongPress: onEdit,
+                    trailing: IconButton(
+                      icon: const Icon(Icons.refresh),
+                      tooltip: 'Retry',
+                      onPressed: onRetry,
+                    ),
+                  )
+                : _ReferenceTileShell(
+                    reference: reference,
+                    media: _loadingMedia(context),
+                    onLongPress: onEdit,
+                  ),
+        };
+      },
+    );
+  }
+
+  Widget _failedMedia(BuildContext context, String message) => ColoredBox(
+    color: Theme.of(context).colorScheme.surfaceContainerHighest,
+    child: Center(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.link_off, size: 40),
+            const SizedBox(height: 8),
+            Text(
+              'Could not load post',
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Tap to retry',
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+class _PlayBadge extends StatelessWidget {
+  const _PlayBadge();
+
+  @override
+  Widget build(BuildContext context) {
+    return const CircleAvatar(
+      backgroundColor: Colors.black45,
+      child: Icon(Icons.play_arrow, color: Colors.white),
+    );
+  }
+}
+
+/// The first frame of a video, paused — the same still the gallery
+/// shows for video posts (see [PostVideoThumbnail]). The player is
+/// leased from the shared [VideoService] (at most 3 loaded), so
+/// tiles that scroll away are evicted like gallery tiles.
+class _VideoFirstFrame extends StatelessWidget {
+  const _VideoFirstFrame({required this.url});
+
+  final String url;
+
+  @override
+  Widget build(BuildContext context) {
+    final VideoPlayer player = context.watch<VideoService>().getVideo(url);
+    return SubStream<bool>(
+      create: () => player.initialized,
+      keys: [player],
+      builder: (context, snapshot) {
+        final bool initialized = snapshot.data ?? player.isInitialized;
+        if (!initialized) {
+          return _referenceMediaPlaceholder(context, Icons.video_library);
+        }
+        return SizedBox.expand(
+          child: Video(
+            controller: player.controller,
+            fill: Colors.transparent,
+            controls: null,
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// The full view of one reference: the image at full size, or the
+/// video playing in-app, with the title, note, category and medium
+/// below. Edit lives here (and on long-press of the grid tile);
+/// saving an edit closes the viewer, back on the refreshed grid.
+/// URLs also get an open-original action.
+class ReferenceViewerPage extends StatelessWidget {
+  const ReferenceViewerPage({
+    super.key,
+    required this.reference,
+    this.localFile,
+  });
+
+  final StudioReference reference;
+
+  /// The stored local file, already loaded by the tile (file and
+  /// local-video references only).
+  final File? localFile;
+
+  Future<void> _openEditor(BuildContext context) async {
+    final bool? saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (context) => ReferenceEditorPage(reference: reference),
+      ),
+    );
+    if (saved == true && context.mounted) Navigator.of(context).pop(true);
+  }
+
+  bool get _isVideo {
+    if (reference.kind == StudioReferenceKind.video) {
+      if (!isOpenableReferencePath(reference.path)) return true;
+      return _isVideoPath(reference.path);
+    }
+    return reference.kind == StudioReferenceKind.file &&
+        _isVideoPath(reference.path);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: TransparentAppBar(
+        child: DefaultAppBar(
+          title: Text(reference.title),
+          actions: [
+            if (isOpenableReferencePath(reference.path))
+              IconButton(
                 icon: const Icon(Icons.open_in_new),
-                tooltip: 'Open link',
+                tooltip: 'Open original',
                 onPressed: () => launch(reference.path),
-              )
-            : null,
-        onTap: () => _openEditor(reference),
+              ),
+            IconButton(
+              icon: const Icon(Icons.edit),
+              tooltip: 'Edit reference',
+              onPressed: () => _openEditor(context),
+            ),
+          ],
+        ),
+      ),
+      body: LimitedWidthLayout.builder(
+        builder: (context) => ListView(
+          padding: LimitedWidthLayout.of(
+            context,
+          ).padding.add(defaultActionListPadding),
+          children: [
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 600),
+              child: _viewerMedia(context),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              reference.title,
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            if (reference.note.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(reference.note),
+            ],
+            const SizedBox(height: 16),
+            Card(
+              child: Column(
+                children: [
+                  ListTile(
+                    leading: const Icon(Icons.category),
+                    title: const Text('Category'),
+                    subtitle: Text(switch (reference.categoryType) {
+                      StudioReferenceCategory.work => 'Work',
+                      StudioReferenceCategory.tag =>
+                        '#${reference.categoryValue}',
+                      StudioReferenceCategory.custom => reference.categoryValue,
+                    }),
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.style),
+                    title: const Text('Medium'),
+                    subtitle: Text(reference.medium?.label ?? 'Not set'),
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.info_outline),
+                    title: const Text('Kind'),
+                    subtitle: Text(reference.kind.label),
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.link),
+                    title: const Text('Source'),
+                    subtitle: Text(
+                      isOpenableReferencePath(reference.path)
+                          ? Uri.tryParse(reference.path.trim())?.host ?? ''
+                          : 'Local file',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _viewerMedia(BuildContext context) {
+    final bool isLocal =
+        reference.kind == StudioReferenceKind.file ||
+        (reference.kind == StudioReferenceKind.video &&
+            !isOpenableReferencePath(reference.path));
+    if (isLocal) {
+      final File? file = localFile;
+      if (file == null) {
+        return _referenceMediaPlaceholder(context, Icons.image_not_supported);
+      }
+      if (_isVideo) {
+        return _ReferenceVideoPlayer(url: file.path);
+      }
+      return Image.file(file, fit: BoxFit.contain);
+    }
+    if (_isVideo) {
+      return _ReferenceVideoPlayer(url: reference.path);
+    }
+    return CachedNetworkImage(
+      imageUrl: reference.path,
+      // The app's cache manager, like the gallery: the default
+      // manager would open its own cache directory.
+      cacheManager: context.read<BaseCacheManager>(),
+      fit: BoxFit.contain,
+      placeholder: (context, url) => _loadingMedia(context),
+      errorWidget: (context, url, error) =>
+          _referenceMediaPlaceholder(context, Icons.image_not_supported),
+    );
+  }
+}
+
+/// A video playing in-app (see [PostDetailVideo]): tap toggles
+/// play/pause, with the gallery's play button overlay.
+class _ReferenceVideoPlayer extends StatelessWidget {
+  const _ReferenceVideoPlayer({required this.url});
+
+  final String url;
+
+  @override
+  Widget build(BuildContext context) {
+    final VideoPlayer player = context.watch<VideoService>().getVideo(url);
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => player.state.playing ? player.pause() : player.play(),
+      child: AspectRatio(
+        aspectRatio: 16 / 9,
+        child: Stack(
+          alignment: Alignment.center,
+          fit: StackFit.expand,
+          children: [
+            Video(
+              controller: player.controller,
+              fill: Colors.transparent,
+              controls: null,
+            ),
+            VideoButton(player: player),
+          ],
+        ),
       ),
     );
   }
@@ -522,18 +1911,41 @@ class _ReferenceEditorPageState extends State<ReferenceEditorPage> {
   };
 
   Future<void> _pickFile() async {
-    final FilePickerResult? result = await FilePicker.platform.pickFiles(
-      dialogTitle: _kind == StudioReferenceKind.video
-          ? 'Pick a video file'
-          : 'Pick a reference file',
-      // Video references only accept video files; other file
-      // references accept any file, as before.
-      type: _kind == StudioReferenceKind.video ? FileType.video : FileType.any,
-    );
+    // On Android the picker can return a content URI it cannot
+    // resolve to a path (PlatformFile.path == null, e.g. picking
+    // from Google Photos): withData keeps the bytes so the file
+    // still saves instead of being silently dropped (same fix as
+    // the template editor).
+    final FilePickerResult? result;
+    try {
+      result = await FilePicker.platform.pickFiles(
+        dialogTitle: _kind == StudioReferenceKind.video
+            ? 'Pick a video file'
+            : 'Pick a reference file',
+        // Video references only accept video files; other file
+        // references accept any file, as before.
+        type: _kind == StudioReferenceKind.video
+            ? FileType.video
+            : FileType.any,
+        withData: true,
+      );
+    } on Object catch (e) {
+      if (!mounted) return;
+      setState(() => _formError = 'Could not pick a file: $e');
+      return;
+    }
     final PlatformFile? picked = result?.files.firstOrNull;
-    if (picked == null || picked.path == null || !mounted) return;
+    if (picked == null || !mounted) return;
+    if (picked.path == null && picked.bytes == null) {
+      setState(
+        () => _formError =
+            'That file could not be read. Try another file or another app.',
+      );
+      return;
+    }
     setState(() {
       _pendingFile = picked;
+      _formError = null;
       if (_titleController.text.trim().isEmpty) {
         _titleController.text = picked.name;
       }
@@ -605,10 +2017,22 @@ class _ReferenceEditorPageState extends State<ReferenceEditorPage> {
     });
     try {
       if (_pendingFile != null) {
-        path = await _repository.storeLocalReference(
-          File(_pendingFile!.path!),
-          _pendingFile!.name,
-        );
+        final PlatformFile pending = _pendingFile!;
+        if (pending.path != null) {
+          path = await _repository.storeLocalReference(
+            File(pending.path!),
+            pending.name,
+          );
+        } else if (pending.bytes != null) {
+          // Path-less pick (Android content URI): the bytes kept
+          // by withData are what gets stored.
+          path = await _repository.storeLocalReferenceBytes(
+            pending.bytes!,
+            pending.name,
+          );
+        } else {
+          throw StateError('The picked file has no readable data.');
+        }
       } else if (_hasLocalFile) {
         path = widget.reference!.path;
       }
@@ -802,6 +2226,9 @@ class _ReferenceEditorPageState extends State<ReferenceEditorPage> {
             const SizedBox(height: 16),
             DropdownButtonFormField<StudioMedium?>(
               initialValue: _medium,
+              // Expanded so the long hint ('Digital, tradicional o
+              // mixto…') never overflows the field's width.
+              isExpanded: true,
               decoration: const InputDecoration(
                 labelText: 'Medio',
                 hintText: 'Digital, tradicional o mixto (opcional)',
@@ -846,9 +2273,24 @@ class _ReferenceEditorPageState extends State<ReferenceEditorPage> {
               StudioReferenceCategory.work => FutureBuilder<List<StudioWork>>(
                 future: _worksFuture,
                 builder: (context, snapshot) {
-                  final List<StudioWork> works = snapshot.data ?? [];
+                  // The dropdown mounts only once the works are
+                  // loaded: while they load, no item matches a
+                  // pre-linked work id and the dropdown would
+                  // assert that exactly one item has the value.
+                  // The value is also clamped to a work that is
+                  // actually in the list (a deleted work falls
+                  // back to 'No work').
+                  if (!snapshot.hasData) {
+                    return const LinearProgressIndicator();
+                  }
+                  final List<StudioWork> works = snapshot.data!;
                   return DropdownButtonFormField<int?>(
-                    initialValue: _workId,
+                    initialValue: works.any((work) => work.id == _workId)
+                        ? _workId
+                        : null,
+                    // Expanded so a long work title never overflows
+                    // the field's width.
+                    isExpanded: true,
                     decoration: const InputDecoration(
                       labelText: 'Linked work',
                       border: OutlineInputBorder(),

@@ -3,6 +3,11 @@ import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:flutter/material.dart';
 
+/// Which tab the feeds search opens on: the subscribed feeds'
+/// items, or the wikis (WikiFur EN/ES + MLP Fandom wiki). The
+/// drawer Wiki entry opens the search on the Wikis tab.
+enum FeedsSearchTab { items, wikis }
+
 /// The feeds-mode Search (`/search` in feeds mode).
 ///
 /// Two tabs, because the two searches work differently — that is
@@ -19,14 +24,25 @@ import 'package:flutter/material.dart';
 ///
 /// The query field is shared; switching tabs with a query typed
 /// searches the new tab automatically.
+///
+/// Tapping a feed item opens the in-app reader ([FeedReaderPage]);
+/// wiki results still open in the browser (they are search hits,
+/// not feed items with a body to read).
 class FeedsSearchPage extends StatefulWidget {
-  const FeedsSearchPage({super.key, this.feedClient, this.wikiClient});
+  const FeedsSearchPage({
+    super.key,
+    this.feedClient,
+    this.wikiClient,
+    this.initialTab = FeedsSearchTab.items,
+  });
 
   /// Test seams: clients answering with fixtures instead of the
   /// network. Production passes nothing.
   final FeedClient? feedClient;
 
   final WikiClient? wikiClient;
+
+  final FeedsSearchTab initialTab;
 
   @override
   State<FeedsSearchPage> createState() => _FeedsSearchPageState();
@@ -38,6 +54,19 @@ class _FeedsSearchPageState extends State<FeedsSearchPage> {
   String _query = '';
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Same path-based selection as FeedsPage: the search opens
+    // through /search and through the drawer's /feeds/wiki entry,
+    // and the type lookup cannot tell them apart.
+    final ModalRoute<Object?>? route = ModalRoute.of(context);
+    final String? path = route?.settings.name;
+    if (route != null && route.isFirst && path != null) {
+      context.read<RouterDrawerController?>()?.setDrawerSelectionPath(path);
+    }
+  }
+
+  @override
   void dispose() {
     _searchController.dispose();
     super.dispose();
@@ -47,6 +76,7 @@ class _FeedsSearchPageState extends State<FeedsSearchPage> {
   Widget build(BuildContext context) {
     return DefaultTabController(
       length: 2,
+      initialIndex: widget.initialTab.index,
       child: Scaffold(
         appBar: const TransparentAppBar(
           child: DefaultAppBar(title: Text('Search feeds')),
@@ -241,7 +271,11 @@ class _FeedItemsTabState extends State<_FeedItemsTab> {
                 maxLines: 3,
                 overflow: TextOverflow.ellipsis,
               ),
-              onTap: () => launch(item.link),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (context) => FeedReaderPage(item: item),
+                ),
+              ),
             ),
           ),
       ],
@@ -442,22 +476,28 @@ class _SearchHint extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Scrollable so the hint can never overflow a short
+    // viewport (landscape phone, small desktop window): the
+    // wiki tab's empty state used to throw a RenderFlex
+    // overflow in a 100px-tall tab view.
     return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 48),
-            const SizedBox(height: 16),
-            Text(
-              title,
-              style: const TextStyle(fontSize: 20),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 8),
-            Text(body, textAlign: TextAlign.center),
-          ],
+      child: SingleChildScrollView(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 48),
+              const SizedBox(height: 16),
+              Text(
+                title,
+                style: const TextStyle(fontSize: 20),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 8),
+              Text(body, textAlign: TextAlign.center),
+            ],
+          ),
         ),
       ),
     );

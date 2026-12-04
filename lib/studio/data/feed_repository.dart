@@ -78,7 +78,7 @@ class FeedRepository {
 }
 
 /// Stores the Useful Pages list in the app's Drift database
-/// (table `useful_pages`, schema v16 — same raw-SQL pattern as
+/// (table `useful_pages`, schema v18 — same raw-SQL pattern as
 /// `FeedRepository`). The list starts empty: no seed entries.
 class UsefulPagesRepository {
   UsefulPagesRepository({required this.database});
@@ -99,12 +99,13 @@ class UsefulPagesRepository {
     final DateTime now = DateTime.now();
     final UsefulPage stored = page.copyWith(createdAt: now);
     await database.customStatement(
-      'INSERT INTO useful_pages (title, url, category, created_at) '
-      'VALUES (?, ?, ?, ?)',
+      'INSERT INTO useful_pages (title, url, category, description, '
+      'created_at) VALUES (?, ?, ?, ?, ?)',
       [
         stored.title,
         stored.url,
         stored.category.name,
+        stored.description,
         stored.createdAt.toIso8601String(),
       ],
     );
@@ -121,9 +122,9 @@ class UsefulPagesRepository {
       throw ArgumentError('Cannot update a useful page without an id.');
     }
     await database.customStatement(
-      'UPDATE useful_pages SET title = ?, url = ?, category = ? '
-      'WHERE id = ?',
-      [page.title, page.url, page.category.name, id],
+      'UPDATE useful_pages SET title = ?, url = ?, category = ?, '
+      'description = ? WHERE id = ?',
+      [page.title, page.url, page.category.name, page.description, id],
     );
     version.value++;
   }

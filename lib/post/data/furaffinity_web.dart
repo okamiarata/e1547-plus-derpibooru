@@ -63,7 +63,7 @@ abstract final class FurAffinityWebExecutor {
         readyScript: desktopReadyScript,
       );
       _logger.debug('Website fav toggle answered', {'result': result});
-      _checkResult(result);
+      _checkResult(result, favUrl);
       return;
     }
     final String script =
@@ -80,17 +80,15 @@ abstract final class FurAffinityWebExecutor {
     ''';
     final String result = await PhilomenaWebExecutor.run(script);
     _logger.debug('Website fav toggle answered', {'result': result});
-    _checkResult(result);
+    _checkResult(result, favUrl);
   }
 
-  static void _checkResult(String result) {
+  static void _checkResult(String result, String favUrl) {
     if (result.startsWith('status:')) {
       final int status = int.tryParse(result.substring('status:'.length)) ?? 0;
       if (status >= 200 && status < 300) return;
       if (status == 403) {
-        throw UnsupportedError(
-          'FurAffinity refused the fav toggle (403). $furAffinityChallengeHelp',
-        );
+        throw FurAffinityChallengeException.forPath(favUrl);
       }
       throw UnsupportedError(
         'FurAffinity answered the fav toggle with status $status.',

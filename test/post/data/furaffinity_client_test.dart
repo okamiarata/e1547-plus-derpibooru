@@ -5,6 +5,7 @@ import 'package:e1547/client/client.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/pool/pool.dart';
 import 'package:e1547/post/post.dart';
+import 'package:e1547/shared/shared.dart';
 import 'package:e1547/traits/traits.dart';
 import 'package:e1547/user/user.dart';
 import 'package:flutter/foundation.dart';
@@ -155,6 +156,81 @@ void main() {
         throwsA(isA<DioException>()),
       );
     });
+  });
+
+  group('challenge responses', () {
+    test('a challenge page served as 200 throws the typed error', () async {
+      final Dio dio = Dio(BaseOptions(baseUrl: 'https://furaffinity.net'));
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) => handler.resolve(
+            Response(
+              requestOptions: options,
+              statusCode: 200,
+              data: loadFixture('challenge.html'),
+            ),
+          ),
+        ),
+      );
+      expect(
+        () => postClient(dio).get(id: 49338772),
+        throwsA(isA<FurAffinityChallengeException>()),
+      );
+    });
+
+    test(
+      'a plain 403 without challenge markers throws the typed error',
+      () async {
+        final Dio dio = rejectingDio(statusCode: 403, data: 'Forbidden');
+        expect(
+          () => postClient(dio).get(id: 49338772),
+          throwsA(isA<FurAffinityChallengeException>()),
+        );
+      },
+    );
+
+    test('a 403 with the challenge header throws the typed error', () async {
+      final Dio dio = Dio(BaseOptions(baseUrl: 'https://furaffinity.net'));
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) => handler.reject(
+            DioException(
+              requestOptions: options,
+              response: Response(
+                requestOptions: options,
+                statusCode: 403,
+                headers: Headers.fromMap({
+                  'cf-mitigated': ['challenge'],
+                }),
+                data: loadFixture('challenge.html'),
+              ),
+              type: DioExceptionType.badResponse,
+            ),
+          ),
+        ),
+      );
+      expect(
+        () => postClient(dio).get(id: 49338772),
+        throwsA(isA<FurAffinityChallengeException>()),
+      );
+    });
+
+    test(
+      'a 500 still throws a plain DioException, not the typed error',
+      () async {
+        final Dio dio = rejectingDio(statusCode: 500, data: 'error');
+        expect(
+          () => postClient(dio).get(id: 49338772),
+          throwsA(
+            isA<DioException>().having(
+              (e) => e,
+              'not the challenge error',
+              isNot(isA<FurAffinityChallengeException>()),
+            ),
+          ),
+        );
+      },
+    );
   });
 
   group('disabled user page', () {
@@ -309,6 +385,54 @@ void main() {
       );
       expect(dio.options.headers[HttpHeaders.cookieHeader], isNull);
       expect(persistedHeaders, isNull);
+    });
+
+    test('a 403 response still folds its Set-Cookie (error path)', () async {
+      final Dio dio = createDefaultDio(
+        const Identity(
+          id: 1,
+          host: 'https://furaffinity.net',
+          username: 'tester',
+          headers: {'Cookie': 'a=1; b=2; cf_clearance=old'},
+        ),
+        onHeadersChanged: (headers) => persistedHeaders = headers,
+      );
+      persistedHeaders = null;
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) => handler.reject(
+            DioException(
+              requestOptions: options,
+              response: Response(
+                requestOptions: options,
+                statusCode: 403,
+                data: '',
+                headers: Headers.fromMap({
+                  'set-cookie': ['cf_clearance=fresh; Path=/'],
+                }),
+              ),
+              type: DioExceptionType.badResponse,
+            ),
+            // Like resolve(..., true) above: run the following error
+            // interceptors, like a real adapter response does — a
+            // plain reject() skips them.
+            true,
+          ),
+        ),
+      );
+      await expectLater(
+        () => dio.get(
+          '/view/1',
+          options: Options(responseType: ResponseType.plain),
+        ),
+        throwsA(isA<DioException>()),
+      );
+      // The error path folds too: the next request carries the
+      // fresh clearance instead of the refused one.
+      final String cookie =
+          dio.options.headers[HttpHeaders.cookieHeader] as String;
+      expect(cookie, contains('cf_clearance=fresh'));
+      expect(persistedHeaders?[HttpHeaders.cookieHeader], cookie);
     });
   });
 }

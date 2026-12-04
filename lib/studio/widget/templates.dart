@@ -6,7 +6,7 @@ import 'package:e1547/studio/studio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
-/// The Custom Requests page (creator mode): the artist's saved
+/// The Custom Templates page (creator mode): the artist's saved
 /// commission templates — one reusable price per commission type
 /// and medium.
 ///
@@ -162,8 +162,10 @@ class _CustomRequestsPageState extends State<CustomRequestsPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: const TransparentAppBar(
-        child: DefaultAppBar(title: Text('Custom Requests')),
+        child: DefaultAppBar(title: Text('Custom Templates')),
       ),
+      // Sections keep the menu button: the drawer lives on this page.
+      drawer: const RouterDrawer(),
       floatingActionButton: FloatingActionButton(
         onPressed: () => _editTemplate(),
         tooltip: 'Add template',
@@ -530,31 +532,103 @@ class _TemplateDialogState extends State<_TemplateDialog> {
     final FilePickerResult? result = await FilePicker.platform.pickFiles(
       dialogTitle: 'Pick an image for this template',
       type: FileType.image,
+      // On Android the picker can return a content URI it cannot
+      // resolve to a path (PlatformFile.path == null, e.g. picking
+      // from Google Photos): withData keeps the bytes so the file
+      // still saves instead of being silently dropped.
+      withData: true,
     );
-    final List<PlatformFile> picked = (result?.files ?? [])
-        .where((file) => file.path != null)
-        .toList();
+    final List<PlatformFile> picked = result?.files ?? [];
     if (picked.isEmpty || !mounted) return;
-    setState(() => _busy = true);
-    final PlatformFile file = picked.first;
-    final String stored = await widget.repository.storeLocalTemplateFile(
-      File(file.path!),
-      file.name,
-    );
-    if (!mounted) return;
     setState(() {
-      _busy = false;
-      _images = [..._images, CharacterImage.local(stored)];
+      _busy = true;
+      _error = null;
     });
+    try {
+      final PlatformFile file = picked.first;
+      final String stored;
+      if (file.path != null) {
+        stored = await widget.repository.storeLocalTemplateFile(
+          File(file.path!),
+          file.name,
+        );
+      } else if (file.bytes != null) {
+        stored = await widget.repository.storeLocalTemplateBytes(
+          file.bytes!,
+          file.name,
+        );
+      } else {
+        throw Exception('the picked file has no readable data');
+      }
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _images = [..._images, CharacterImage.local(stored)];
+      });
+    } on Exception catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = 'Could not save that image ($e). Try another file.';
+      });
+    }
   }
 
-  void _addUrl() {
+  Future<void> _addUrl() async {
     final String url = _urlController.text.trim();
-    if (url.isEmpty) return;
+    if (url.isEmpty || _busy) return;
+    // A direct image link keeps the current behavior: stored
+    // as-is, no fetch, no busy state.
+    if (isDirectImageUrl(url)) {
+      setState(() {
+        _images = [..._images, CharacterImage.url(url)];
+        _urlController.clear();
+        _error = null;
+      });
+      return;
+    }
+    // A post link resolves to the post first: the stored URL is
+    // the post's sample (mosaic cover), not the post page — an
+    // HTML page can never render as an image. Anything else is
+    // an error in the dialog, never a tile that cannot load.
     setState(() {
-      _images = [..._images, CharacterImage.url(url)];
-      _urlController.clear();
+      _busy = true;
+      _error = null;
     });
+    try {
+      final String stored = await templateImageUrlForPaste(
+        url,
+        furAffinityCookie: await _faCookie(),
+      );
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _images = [..._images, CharacterImage.url(stored)];
+        _urlController.clear();
+      });
+    } on TemplateImageUrlException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = e.message;
+      });
+    } on Object catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = 'Could not add that image ($e).';
+      });
+    }
+  }
+
+  /// The stored FurAffinity session cookies, for the post-link
+  /// resolutions that need them (see [furAffinitySessionCookie]).
+  Future<String?> _faCookie() async {
+    try {
+      return await furAffinitySessionCookie(context);
+    } on Object {
+      return null;
+    }
   }
 
   void _save() {

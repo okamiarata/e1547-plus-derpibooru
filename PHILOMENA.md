@@ -2374,6 +2374,560 @@ datacenter recibe 403 incluso de instancias que funcionan); la
 fuente de verdad es la prueba de Okami en su teléfono. TWITTER.md
 actualizado para no anunciar instancias muertas.
 
+### References en grid + resolución de enlaces (2026-12-04)
+
+Okami: References solo enlistaba las referencias como filas de
+texto. Ahora es una grid de imágenes y vídeos con el mismo
+tamaño de tile que la galería (`TileLayout`,
+`Settings.tileSize`): cada tile muestra la imagen o el vídeo
+con el título y la categoría/medio debajo, como la barra
+inferior de `PostImageTile`.
+
+- **file** — la imagen guardada en `studio_references/` (o el
+  primer cuadro si es vídeo, con el distintivo de play).
+- **url** — la imagen de la red (`CachedNetworkImage` con el
+  cache manager del árbol, como la galería — el manager por
+  defecto abriría su propio directorio de caché).
+- **video** — primer cuadro en pausa + play: archivo local,
+  URL directa de vídeo, o miniatura de YouTube
+  (`i.ytimg.com/vi/<id>/hqdefault.jpg`, abre en el navegador
+  porque YouTube no se puede reproducir in-app).
+- **link** — si la URL es un enlace de publicación, se
+  resuelve al post real y el tile es el `PostImageTile` del
+  post; si no lo es (un tablero, un doc, otro sitio), queda un
+  tile de enlace con icono + dominio que abre en el navegador.
+
+Tocar un tile file/url/vídeo abre el visor in-app
+(`ReferenceViewerPage`): la imagen a tamaño completo o el
+vídeo reproduciéndose, con título, nota, categoría, medio y
+acción "Open original" para URLs. Tocar un enlace resuelto
+abre el detalle normal de la galería (`PostDetail`, misma
+página, con tags, fuente, uploader, favoritos y comentarios).
+Editar vive en dos sitios: long-press del tile y el botón de
+editar del visor.
+
+**Un solo helper de enlace → post**
+(`lib/studio/data/post_link.dart`): `resolvePublicationLink`
+reutiliza el parser y el patrón de fetch de
+`syncCharacterTagsFromLink` (Dio plano con user agent de
+navegador, sin identidad; las cookies de sesión de
+FurAffinity van en esa petición, no en el cliente) —
+Philomena `…/images/<id>` → `GET /api/v1/json/images/<id>`,
+e621 `…/posts/<id>` → `GET /posts/<id>.json`, FurAffinity
+`…/view/<id>` → la página del submission con los selectores
+del adaptador, Twitter `…/status/<id>` → el tweet vía
+FxTwitter. Devuelve `PublicationLinkUnsupported`,
+`PublicationLinkResolved` (post + host + kind) o
+`PublicationLinkFailed` (mensaje legible). La resolución es
+perezosa y cacheada por enlace (`PublicationLinkResolver`):
+un tile que se reconstruye o al que se vuelve con scroll
+reutiliza el mismo Future y nunca re-fetcha; al editar una
+referencia se invalida su enlace. Mientras carga, el tile
+muestra un spinner; si falla, un tile de enlace con reintento.
+
+El mismo helper lo usa el editor de plantillas
+(`templates.dart`, `_addUrl`): pegar el enlace de un post
+resuelve al post y guarda su sample (la portada del mosaico,
+no el original completo); una URL directa de imagen se guarda
+tal cual, sin fetch; cualquier otra cosa muestra un error en
+el diálogo en vez de añadir un tile que nunca cargaría
+(`templateImageUrlForPaste`, `isDirectImageUrl` en
+`links.dart`). Las funciones se mantienen compatibles entre
+sí: References, plantillas y el sync de tags parten del mismo
+parser (`parseCharacterPublicationLink`).
+
+**Editor de referencias: pick sin path (2026-12-04).** En
+Android el picker puede devolver un content URI sin path
+resoluble (`picked.path == null`), y el editor descartaba el
+archivo en silencio. Ahora se pide con `withData: true` y se
+guardan los bytes (`storeLocalReferenceBytes`, espejo de
+`storeLocalTemplateBytes`); si no hay ni path ni bytes, el
+error aparece en el editor en vez de fallar en silencio.
+
+**Picker de referencias (2026-12-04).** El + de References
+en el detalle de un Work ofrece dos opciones: "Pick one" y
+"New". "Pick one" abre `ReferencePickerPage`: la biblioteca
+en grid con los mismos thumbnails, búsqueda y filtros de
+categoría/medio, con un checkbox por tile; las ya vinculadas
+a ese Work salen marcadas "Linked", con el checkbox marcado
+y deshabilitado, y no se pueden elegir dos veces. "Link (n)"
+vincula las elegidas al Work (mismo `updateReference` de
+siempre: `workId` al Work, categoría `work`, valor `''` — el
+editor acopla el enlace de Work a la categoría, así que
+mantener una categoría tag/custom perdería el enlace en la
+próxima edición) y vuelve al detalle, que se refresca.
+"New" es el comportamiento anterior exacto:
+`ReferenceEditorPage(workId: work.id)`. Solo cambia el + de
+References; el + de Notes abre el editor de notas directo,
+como antes, y los tiles vinculados del detalle siguen
+abriendo el editor al tocarlos.
+
+De paso, dos arreglos que los tests nuevos sacaron a la luz:
+los tres `CachedNetworkImage` de referencias ahora usan el
+cache manager del árbol (sin él, el manager por defecto
+intentaba abrir su propio directorio y fallaba en tests), y
+los dos `DropdownButtonFormField` del editor de referencias
+(Medio y Linked work) llevan `isExpanded: true` porque el
+hint largo desbordaba el campo. También se unificó
+`youTubeVideoId`: vivía duplicado en `links.dart` y en
+`feed_reader.dart` y el barrel lo exportaba ambiguo; queda
+solo el de `links.dart`, que usa el reader.
+
+Tests: `test/studio/data/post_link_test.dart` (resolución por
+fuente con Dio falso y fixtures de FA/Twitter, caché,
+`publicationPostCoverUrl`, `isDirectImageUrl`,
+`templateImageUrlForPaste`),
+`test/studio/data/reference_store_test.dart` (bytes y path),
+`test/studio/widget/references_grid_test.dart` (grid por
+tipo, enlace resuelto → detalle, búsqueda/filtros,
+long-press → editor, tap → visor) y
+`test/studio/widget/reference_picker_test.dart` (picker:
+marcado de vinculadas, link solo de las elegidas, no
+doble-pick, filtros, menú Pick one/New y Notes intacto).
+Verificación (2026-12-04): `dart format` sin cambios en los
+archivos tocados; `flutter analyze` limpio en ellos; tests
+nuevos 33/33 (post_link 17, reference_store 3, grid 6,
+picker 7); mapping final 538/552 — los 10 FAIL de fuente son
+el script desactualizado frente al árbol (espera schema
+v15/v16, 14/1/1 entradas de navegación y la etiqueta vieja
+de la plantilla; el árbol va por v21 con 15/9), y los 4 live
+son ambiente (FxTwitter sin tendencias, Nitter 429).
+El `flutter test test/studio` completo y el conteo de
+`route_test.dart` quedaron pendientes: el árbol no compilaba
+en ese momento por ediciones en curso de otro agente
+(`availability.dart` sin el import de dio).
+
+### Requested by: contactos + personaje del trabajo (2026-12-04)
+
+El editor de Works ahora liga cada trabajo a quién lo pidió y
+a de quién es el personaje.
+
+- **Requested by.** El campo sigue aceptando un nombre libre,
+  pero tiene un botón "Pick a contact": elegir un contacto de
+  la Contact List guarda su id en el trabajo
+  (`requesterContactId`, schema v20) JUNTO al nombre visible
+  (`requester` no cambia — el detalle y la búsqueda por
+  título/requester/tags siguen igual). El contacto elegido se
+  muestra como un chip con su avatar y categoría; editar el
+  nombre a algo distinto del contacto lo desvincula (el id
+  solo vive junto al nombre del contacto), y la X del chip
+  hace lo mismo sin borrar el nombre.
+- **Personaje del trabajo.** Tres fuentes, en la sección
+  "Character" del editor (después del Type): (a) los
+  personajes vinculados del contacto elegido ("From <nombre>",
+  como chips), (b) la galería de Characters (botón "Gallery",
+  con búsqueda), (c) búsqueda de personajes por tag en las
+  fuentes (botón "Search sources": Derpibooru y e621).
+  Un personaje de galería y uno de fuente nunca coexisten:
+  elegir uno limpia el otro.
+- **Obligatorio solo para Fan Art y YCH.** El personaje es
+  opcional en todos los demás tipos; para Fan Art y YCH el
+  editor no guarda sin uno (error visible). La regla vive en
+  `StudioWork.requiresCharacterForType` y se fija en el
+  **type** del trabajo (el campo Type del editor: el tipo
+  `YCH` de serie o un tipo personalizado que diga Fan Art /
+  YCH, p. ej. "Animated YCH") — no existe un kind fanart/YCH
+  en `StudioWorkKind`, así que el tipo es el único sitio
+  donde esos valores viven.
+- **Cómo se guarda.** Un trabajo lleva O el id de un
+  personaje de la galería (`characterId`) O una referencia
+  ligera de fuente (`characterTag`, el nombre canónico del
+  tag, + `characterSource`, `'derpibooru'` o `'e621'`) —
+  nunca un personaje de fuente completo (sin fila de
+  galería, sin imágenes ni tags propios). En memoria es
+  `SourceCharacterRef` (`lib/studio/data/source_character.dart`,
+  con `SourceCharacterHost`); en base de datos son las
+  columnas `character_tag` / `character_source`. La búsqueda
+  (`searchSourceCharacters`) usa endpoints públicos
+  read-only: Derpibooru `GET /api/v1/json/search/tags`
+  (solo categorías `oc` / `character`, ambas mapean a la
+  categoría 4 de e621) y e621 `GET /tags.json` con
+  `search[category]=4` ordenado por count; mínimo 3
+  caracteres, Dio plano con user agent de navegador, y error
+  legible si la fuente no responde.
+- **Detalle del trabajo.** La sección "Character" muestra el
+  personaje de galería (miniatura + nombre + especie, toca
+  para abrir su detalle) o el de fuente (el tag como
+  `TagCard` + "on Derpibooru/e621", toca para buscar ese tag
+  — en el cliente activo, como cualquier tag de la app).
+- **Migración v20** (`storage.dart`): `requester_contact_id`,
+  `character_id`, `character_tag`, `character_source` en
+  `studio_works_table`, todas nulables (las filas viejas leen
+  como sin contacto y sin personaje). v20, no v18/v19: las
+  páginas útiles tomaron v18 y los contactos v19.
+- **Fricción con el agente de contactos.** Su repositorio
+  llegó antes que su modelo: `contact_repository.dart`
+  usaba `characterIds` cuando `Contact` aún no lo tenía (2
+  errores de compilación); el campo aterrizó durante la
+  sesión (`List<int>`, JSON en la columna `characters`) y
+  la fricción se resolvió sola. Su doc apunta a
+  `ContactRepository.linkedCharacters`, que aún no existe —
+  el editor resuelve los ids con `CharacterRepository.get`
+  y salta los que ya no existen.
+
+De paso, dos arreglos que los tests nuevos sacaron a la luz:
+los 6 `DropdownButtonFormField` del editor de Works (Template,
+Medio, Type, Software, Currency, Status) llevan
+`isExpanded: true` — Medio y Currency desbordaban en
+pantallas estrechas, el mismo bug que ya tenía el editor de
+referencias — y el harness de tests mockea el canal
+`flutter_keyboard_visibility` en `initializeTestApp()`:
+el `TypeAheadField` de `TagInput` se suscribe a él al
+construirse y en tests no hay implementación de plataforma,
+así que cualquier test que monte el editor fallaba de forma
+intermitente con `MissingPluginException`.
+
+Tests: `test/studio/data/source_character_test.dart`
+(búsqueda por fuente con Dio falso, solo tags de personaje,
+mínimo de 3 caracteres, error legible, `fromKey` y
+`SourceCharacterRef`), `test/studio/data/work_character_test.dart`
+(regla de Fan Art/YCH, `copyWith` con limpieza, round-trip
+en repositorio de ambas formas de personaje, fila pre-v20)
+y `test/studio/widget/work_character_test.dart` (pick de
+contacto, nombre libre, desvincular al editar, personaje
+vinculado → detalle, personal con/sin personaje, YCH y Fan
+Art bloqueados sin personaje, tag de fuente → detalle, request
+sin personaje). Verificación (2026-12-04): `dart format` sin
+cambios; `flutter analyze` limpio en los archivos tocados;
+tests nuevos 23/23 (source_character 6, work_character 6,
+widget 11). Verificación conjunta (2026-12-04): los 11
+archivos afectados corren juntos con 143 pasados y 2
+fallidos — los 2 son los preexistentes de `route_test.dart`
+(FakeAsync/Dio), sin crecimiento. El `flutter test
+test/studio` completo no cabe en esta VM mientras otro
+agente corre tests a la vez (el compilador muere por OOM
+con 6 GB compartidos); mapping final 538/552, arriba.
+
+De paso, el editor de Works ya no autoenfoca el campo Tags:
+`TagInput` autoenfoca por defecto y eso abría el cuadro de
+sugerencias al entrar al editor (y dejaba el teclado abierto
+en el móvil); el cuadro abierto al salir del editor disparaba
+un `setState() after dispose()` del paquete
+flutter_typeahead que hacía fallar los tests de forma
+determinista. Con `autofocus: false` el cuadro solo se abre
+al tocar el campo.
+
+### Quick-save "+" en el detalle del post (2026-12-04)
+
+En modo Gallery, al abrir un post aparece un botón "+" justo
+arriba del corazón (like). No es un speed-dial — 7 acciones
+tapando el post no caben — sino un menú emergente anclado al
+botón. El "+" se ve también como invitado (todo lo que guarda
+es local); el corazón sigue pidiendo sesión.
+
+- **Save to References.** Guarda el post como referencia
+  (`StudioReference` kind=link, path = URL canónica del post);
+  si ya está, avisa "Already in References" en vez de
+  duplicar.
+- **Save as YCH / Art Trade / Commission / Artwork / Fan Art.**
+  Guarda el post como obra manual (`ManualPublishedWork`) de
+  esa categoría; un mismo post puede estar en varias
+  categorías, pero no dos veces en la misma.
+- **Copy link.** Copia la URL canónica del post.
+- **URL canónica.** `postPageUrl` (`lib/studio/data/links.dart`):
+  Philomena `/images/<id>`, familia e621 `/posts/<id>`, FA
+  `/view/<id>`, Twitter = URL del status en x.com. No es la
+  forma del botón compartir (`withHost(post.link)`), que no
+  vuelve a resolverse como enlace de publicación en
+  Philomena. `manualTitleFromDescription` se movió a
+  `lib/studio/data/published.dart` para compartirla con el
+  diálogo de alta manual.
+
+Tests: `test/post/widget/detail/quick_save_test.dart` (10),
+`test/studio/data/post_page_url_test.dart` (6),
+`test/studio/data/published_test.dart` (17) y regresiones
+(`post_link`, likes). Verificación (2026-12-04): `dart
+format` sin cambios; `flutter analyze` limpio; 54/54.
+
+### Home del modo creador: secciones y eventos de arte (2026-12-04)
+
+La Home del modo creador ya no es solo "At a glance": ahora
+muestra, en orden, **At a glance → Urgent → Due this week →
+Recent por tipo → Recent activity**. Las secciones de
+recientes solo aparecen si tienen algo que mostrar.
+
+- **Urgent.** Trabajos abiertos (no terminados ni
+  publicados) con urgencia alta, el más próximo primero.
+  (`StudioWorkUrgency` no tiene valor "urgent": urgente =
+  alta.)
+- **Due this week.** Trabajos abiertos con fecha de entrega
+  de lunes a domingo de la semana en curso. Los vencidos no
+  entran aquí.
+- **Recent por tipo.** Grids de Commissions, Artworks, Art
+  Trades, Fan Arts y YCH (máx. 6, lo más nuevo primero,
+  respetando el filtro NSFW). Solo entradas manuales: los
+  posts de las fuentes no se resuelven en la Home — el "+"
+  de quick-save crea entradas manuales, así que esas sí
+  aparecen.
+- **Eventos de arte** (`lib/studio/data/art_events.dart`,
+  solo datos de referencia, nunca crean tareas ni trabajos):
+  Mermay (1–31 may), Pride Month (1–30 jun), ArtFight
+  (1–31 jul), Inktober (1–31 oct), Kinktober (1–31 oct),
+  Huevember (1–30 nov). El calendario de Tasks marca los
+  días de evento con un punto de color terciario y muestra
+  una sección "Art events" en el día seleccionado.
+
+La lógica de selección vive en `lib/studio/data/home_feed.dart`
+(pura, testeable); el tile manual (`ManualPublishedTile`) es
+público en `published.dart` y se reutiliza en la Home.
+
+Tests: `test/studio/data/home_feed_test.dart` (7),
+`test/studio/widget/creator_home_sections_test.dart` (4),
+`test/studio/widget/tasks_art_events_test.dart` (2),
+`test/studio/data/published_test.dart` (17) de regresión.
+Verificación (2026-12-04): `dart format` sin cambios;
+`flutter analyze` limpio en los 5 archivos; 30/30.
+
+### Useful Pages en grid, con favicon y descripción (2026-12-04)
+
+Useful Pages ya no es una lista: es un grid de 2 columnas
+(como el mosaico de Custom Templates) con el favicon del
+sitio, título, categoría y descripción en la tarjeta.
+
+- **Favicon.** Cada tarjeta carga `<host>/favicon.ico` con
+  `CachedNetworkImage`; si no carga, icono de enlace, nunca
+  una tarjeta rota. Sin servicio externo de favicons, a
+  propósito. `usefulPageFaviconUrl`
+  (`lib/studio/data/useful_page.dart`).
+- **Descripción.** Campo nuevo `UsefulPage.description`
+  (nulable, las filas viejas leen vacío; migración v18) con
+  su campo en el diálogo de edición.
+- **Editar/borrar** desde el menú de la tarjeta; los chips
+  de categoría y el estado vacío se mantienen.
+
+Dos bugs reales que sacaron los tests, ambos en
+`lib/studio/widget/useful_pages.dart`: (a) `_refresh` llamaba
+a `setState` con una flecha que devolvía el Future — ahora
+cuerpo de bloque, con comentario explicando la trampa (la
+asignación misma evalúa al Future); (b) los controladores
+del diálogo se creaban en `_showEditDialog` y se disponían
+al volver `showDialog`, pero la transición de salida del
+diálogo aún reconstruye sus campos — ahora el diálogo es un
+`_UsefulPageEditDialog` StatefulWidget que es dueño de sus
+tres controladores y los dispone solo al quitarse la ruta.
+
+Tests: `test/studio/widget/useful_pages_grid_test.dart` (5),
+`test/studio/data/feed_repository_test.dart` (13),
+`test/studio/data/round24_def_test.dart` (regresión).
+Verificación (2026-12-04): `dart format` sin cambios;
+`flutter analyze` limpio salvo 7 infos preexistentes en
+`round24_def_test.dart`; 47/47.
+
+### Contact List (2026-12-04)
+
+Entrada del drawer justo debajo de Useful Pages, en todos
+los modos: los contactos propios del usuario, en grid como
+Useful Pages.
+
+- **Modelo `Contact`** (`lib/studio/data/contact.dart`):
+  nombre, varios métodos (`ContactMethodEntry`: social /
+  email / teléfono, cada uno con enlace y/o @ / usuario /
+  gamertag), imagen (`CharacterImage`: archivo local o URL),
+  ids de personajes vinculados, categoría (friend / partner /
+  client / custom con etiqueta libre), fecha de creación.
+- **Tabla `contacts`** (`contactsTableV19Sql`): nombre,
+  métodos JSON, imagen JSON, `characters` JSON con los ids
+  de personajes vinculados, categoría, etiqueta, creación.
+- **Imagen** por archivo (con el fallback de bytes
+  `withData: true` para URIs de contenido en Android), por
+  URL de imagen, o por enlace de post de cualquier fuente —
+  el enlace se resuelve a la imagen del post con el helper
+  compartido `templateImageUrlForPaste`
+  (`lib/studio/data/post_link.dart`), nunca un segundo
+  resolvedor. Sin imagen, iniciales como placeholder.
+- **Tocar un método** abre el correo (email), el marcador
+  (teléfono), la URL del perfil (enlace social resoluble) o
+  copia el handle (Discord, Mastodon, redes desconocidas);
+  la fila muestra icono de abrir o de copiar según toque.
+- **Personajes vinculados:** se eligen de la galería de
+  Characters en el editor y se ven en el detalle (miniatura
+  + nombre, toca para abrir el personaje). El editor de
+  works los lee con `ContactRepository.linkedCharacters`
+  — los personajes del contacto en orden de galería, los
+  ids sin personaje se saltan.
+- **Detalle** como el perfil propio de la app (`UserPage`):
+  avatar circular grande arriba, nombre, categoría y la
+  lista de métodos, con editar/borrar.
+
+Tests: `test/studio/data/contact_repository_test.dart` (16:
+varios métodos, imagen, personajes vinculados, migración)
+y `test/studio/widget/contact_list_test.dart` (8: grid,
+filtro, diálogo, detalle, imagen por post).
+Verificación (2026-12-04): `dart format` sin cambios;
+`flutter analyze` limpio; 24/24.
+
+### Characters: filtro por fuente, Roleplay, Tasks y Stories, grid (2026-12-04)
+
+- **Filtro por fuente.** Segunda fila de chips bajo los de
+  tipo: All / F-List / Wolfery / Local. El origen se guarda
+  en el campo nuevo `profileSource` (`'f-list.net'` /
+  `'wolfery.com'` / null = Local, schema v17), que se fija
+  al pulsar "Apply to character" en el sync de perfil. Es
+  distinto de `tagSource`, que registra de dónde vinieron
+  los *tags* del personaje y que el sync de perfil no debe
+  tocar (un personaje puede tener tags de un enlace y
+  seguir siendo Local).
+- **`CharacterType.roleplay('Roleplay Character')`.** Un
+  personaje de rol puede llevar `roleplay_system` (columna,
+  schema v21; sugerencias: D&D 5e, Pathfinder 2e, Call of
+  Cthulhu, Vampire: The Masquerade, Freeform; texto libre,
+  vacío = sin sistema). El campo solo se muestra en el
+  editor para ese tipo y se ve como chip `System: …` en el
+  detalle; al cambiar de tipo, se limpia.
+- **Tasks en modo Characters** (`CharacterTasksPage`, ruta
+  `/tasks` en ese modo): dos pestañas. **Creation** (tareas
+  de creación de personajes, opcionalmente ligadas a un
+  personaje, con fecha límite opcional) y **Campaigns**
+  (cada campaña un ExpansionTile con su bitácora de
+  misiones pendientes; las misiones se marcan hechas y se
+  reordenan). Se guardan en tablas propias
+  (`character_creation_tasks_table`,
+  `character_campaigns_table`, `character_missions_table`,
+  schema v21), no en `studio_tasks_table`, para que nada
+  se filtre al modo creador.
+- **Stories** (drawer, solo modo Characters):
+  `character_stories_table`, `character_chapters_table`
+  (orden por `position`) y `character_story_cast_table`
+  (UNIQUE(story_id, character_id)). La lista filtra por
+  finished/unfinished y SFW/NSFW, y las NSFW se ocultan
+  con el filtro NSFW de la app. El detalle ordena los
+  capítulos con flechas y el elenco se elige de la galería.
+- **Grid.** La galería es un mosaico de 2 columnas como
+  Templates (aspecto 0.75, primera imagen como portada,
+  nombre + tipo debajo); sin imagen, baldosa con huella,
+  nunca rota.
+
+Tests: `test/studio/data/character_roleplay_test.dart` (7),
+`test/studio/data/character_stories_test.dart` (11),
+`test/studio/widget/character_tasks_test.dart` (4),
+`test/studio/widget/stories_test.dart` (6),
+`test/studio/widget/characters_grid_test.dart` (4),
+`test/studio/widget/characters_source_filter_test.dart` (6),
+más `character_test.dart` (13) y
+`character_profile_sync_test.dart` (19) de regresión.
+Verificación (2026-12-04): `dart format` sin cambios;
+`flutter analyze` limpio; 70/70.
+
+### Menú siempre visible, Materials solo en creador, iconos de modo, Custom Templates (2026-12-04)
+
+Tres correcciones de Okami sobre el menú, hechas a mano
+por Jack en este push:
+
+- **El botón de menú (☰) aparece siempre** en las
+  secciones, también en las abiertas con push: cuando una
+  página tiene drawer y se puede volver atrás, el leading
+  es la fila dual ☰ + ← (`getLeadingConfiguration`,
+  `leadingWidth: 88`). El drawer se añadió a 14 páginas
+  de sección (Works, Tasks de estudio, Journal, Materials,
+  Finished, Unfinished, Calculator, Characters, History de
+  estudio, Useful Pages, Custom Templates, Upload, Settings
+  y About); las páginas de detalle/editor no lo llevan a
+  propósito.
+- **Materials es solo del modo creador.** La entrada
+  `/materials` lleva `visible: _visibleInCreator`; Tasks e
+  History siguen compartidas (cola de descargas e historial
+  de navegación en los demás modos).
+- **Iconos de modo coloreados.** El activo toma el color
+  primario del tema — un solo color, no uno por modo — y
+  se fija también en el `Icon` mismo, no solo en el estilo
+  del botón (el estilo solo no se veía en el teléfono de
+  Okami).
+- **Custom Requests → Custom Templates.** El nombre del
+  drawer, el título de la página y la ruta
+  (`/custom-requests` → `/custom-templates`); la clase
+  interna `CustomRequestsPage` se mantiene.
+
+Verificación (2026-12-04): `dart format` sin cambios;
+`flutter analyze` limpio; `drawer_mode_test.dart` 7/7;
+`published_test.dart` 17/17 tras quitar los chips de tipo.
+
+### FurAffinity: la sesión sobrevive a Cloudflare (2026-12-04)
+
+El análisis del APK NOC (ver `hidden_files/noc-fa-analysis.md`)
+apuntaba bien en espíritu, pero la pérdida no estaba donde
+parecía: la captura ya copiaba todas las cookies. Las
+pérdidas reales estaban en otro lado:
+
+- **La captura solo preguntaba por el host pelado.** La
+  página de captura pedía las cookies de
+  `https://furaffinity.net` y la página de login vive en
+  `www.furaffinity.net` tras el redirect — las cookies
+  host-only de `www` son invisibles a una consulta del host
+  pelado. Un login podía funcionar y guardar un jar parcial
+  o vacío, que la página tragaba en silencio (`jar.isEmpty
+  → return`, la página se cierra sin avisar). Ahora la
+  captura recoge cookies del apex, de `www.` y de la URL
+  actual (`captureUrlsForHost`, puro y testeado).
+- **La clearance vieja no se curaba sola.** La cabecera
+  `Cookie` guardada es texto plano sin expiración; el fold
+  de `Set-Cookie` de Dio solo refresca la clearance cuando
+  una *respuesta* la trae, y una respuesta con challenge
+  nunca la trae. Además el jar del WebView oculto divergía
+  del de Dio: `PhilomenaWebView` carga la home en el jar del
+  SO (vivo, resuelto de nuevo) mientras Dio manda una copia
+  congelada — el fav (WebView) podía funcionar mientras la
+  búsqueda (Dio) daba 403.
+- **Un 403 plano fallaba en silencio.** `AvailabilityCheck`
+  solo ofrecía Resolve si `isCloudflareChallenge` coincidía;
+  un 403 sin esos marcadores caía en la rama `forbidden`
+  sin Resolve. Y el check de challenge tras la respuesta
+  era inalcanzable para 403s en `AccountClient.available()`
+  y `UserClient.get()` (Dio lanza en vez de devolver la
+  respuesta) — arreglado en ambos.
+- **El challenge era un callejón sin salida.** `_faGetDocument`,
+  el cliente de usuario y el fav lanzaban un
+  `UnsupportedError` con instrucciones manuales y sin camino
+  de reintento. Ahora es una excepción tipada
+  `FurAffinityChallengeException extends DioException`
+  (mensaje = el `furAffinityChallengeHelp` de siempre).
+- **Sin detección de login.** La captura dependía de que el
+  usuario tocara ✓ en el momento justo; tocar antes no
+  guardaba nada y no avisaba.
+
+Qué cambió (`lib/account/widget/cookie.dart`,
+`lib/shared/data/furaffinity.dart`, clientes y widgets):
+
+- La captura **limpia primero las cookies viejas de
+  Cloudflare** (las de sesión se quedan a propósito — a
+  diferencia del borrado total de NOC — así un WebView que
+  sigue logueado redirige a `/` y auto-guarda una clearance
+  fresca sin reescribir la contraseña).
+- **Auto-guarda al navegar a `/` o `/user/*`** con las
+  cookies de sesión presentes (nuevo parámetro
+  `sessionCookieNames`; el ✓ manual sigue como fallback).
+- `syncFurAffinityCloudflareCookiesFromWebView` copia solo
+  `cf_clearance`/`__cf_bm` del jar vivo del WebView a la
+  cabecera guardada (nunca `a`+`b`: la clearance es del
+  navegador, no de la cuenta). El WebView oculto sincroniza
+  su clearance viva al terminar de cargar la página (solo
+  hosts FA, best-effort).
+- Un 403 plano en un host FA ahora **borra las cookies
+  viejas de Cloudflare y ofrece Resolve** (los demás hosts
+  siguen fallando en silencio). Las decisiones son funciones
+  puras (`availabilityFailureNeedsResolve`,
+  `availabilityFailureDropsCloudflareCookies`).
+- `PostList` (búsqueda, home, favoritos) muestra un banner
+  "Sign in again" sobre la lista cuando el error actual es
+  un challenge: abre la página de login visible y reintenta
+  la consulta al volver.
+- `a`+`b` siguen siendo lo que prueba la sesión. No se
+  copió de NOC: ni backend/websocket, ni su user agent (se
+  mantiene el UA real de navegador), ni cambios en upload.
+
+Tests: `test/account/widget/cookie_test.dart` (13),
+`test/post/data/furaffinity_client_test.dart` (14),
+`test/account/data/availability_test.dart` (22),
+`test/post/data/furaffinity_test.dart` (29, regresión),
+`test/user/data/client_test.dart` (2, regresión).
+Verificación (2026-12-04): `dart format` sin cambios;
+`flutter analyze` limpio salvo 2 infos preexistentes
+(`dangling_library_doc_comments` en `furaffinity.dart` y
+`furaffinity_web.dart`, anteriores a estos cambios);
+80/80. No verificable en vivo desde la VM (Cloudflare la
+bloquea entera): la auto-guardado, el limpiar-primero, el
+sync del WebView oculto y el banner se prueban en el
+teléfono de Okami.
+
 ## Forums (2026-12-01)
 
 The drawer's Topics page on a Philomena host shows Derpibooru's

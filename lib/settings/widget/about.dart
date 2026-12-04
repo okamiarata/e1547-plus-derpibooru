@@ -22,6 +22,9 @@ class AboutPage extends StatelessWidget {
       appBar: const TransparentAppBar(
         child: DefaultAppBar(leading: CloseButton()),
       ),
+      // Sections keep the menu button: the drawer lives on this page.
+      // (The leading stays the close button; the drawer opens by edge swipe.)
+      drawer: const RouterDrawer(),
       body: LimitedWidthLayout.builder(
         builder: (context) => PullToRefresh(
           onRefresh: () async {

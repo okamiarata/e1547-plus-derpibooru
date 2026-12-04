@@ -4,6 +4,7 @@ import 'package:e1547/studio/data/currency.dart';
 import 'package:e1547/studio/data/material.dart';
 import 'package:e1547/studio/data/medium.dart';
 import 'package:e1547/studio/data/software.dart';
+import 'package:e1547/studio/data/source_character.dart';
 
 /// What kind of studio work this is.
 ///
@@ -80,6 +81,7 @@ class StudioWork {
     required this.title,
     this.kind = StudioWorkKind.request,
     this.requester = '',
+    this.requesterContactId,
     this.description = '',
     this.tags = const [],
     this.urgency = StudioWorkUrgency.medium,
@@ -96,6 +98,9 @@ class StudioWork {
     this.requestType = '',
     this.materials = const [],
     this.templateId,
+    this.characterId,
+    this.characterTag,
+    this.characterSource,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) : createdAt = createdAt ?? _epoch,
@@ -155,6 +160,9 @@ class StudioWork {
       title: row['title'] as String? ?? '',
       kind: StudioWorkKind.fromName(row['kind'] as String?),
       requester: row['requester'] as String? ?? '',
+      // Rows written before schema v20 have no requester /
+      // character columns and read as no contact, no character.
+      requesterContactId: row['requester_contact_id'] as int?,
       description: row['description'] as String? ?? '',
       tags: tags,
       urgency: StudioWorkUrgency.fromName(row['urgency'] as String?),
@@ -175,6 +183,9 @@ class StudioWork {
       requestType: row['request_type'] as String? ?? '',
       materials: materials,
       templateId: row['template_id'] as int?,
+      characterId: row['character_id'] as int?,
+      characterTag: row['character_tag'] as String?,
+      characterSource: row['character_source'] as String?,
       createdAt: parseDate(row['created_at']),
       updatedAt: parseDate(row['updated_at']),
     );
@@ -201,6 +212,12 @@ class StudioWork {
   /// Who asked for this work (requests and trades); empty for
   /// personal works and projects.
   final String requester;
+
+  /// The Contact List id of the requester ([requester] stays the
+  /// display name, so the detail view and the title/requester
+  /// search keep working unchanged). Null for a free-typed name
+  /// — a requester who is not a saved contact. Schema v20.
+  final int? requesterContactId;
 
   final String description;
 
@@ -262,6 +279,24 @@ class StudioWork {
   /// (`studio_templates_table` id).
   final int? templateId;
 
+  /// The Characters-gallery character this work is of — the
+  /// artist's own character, or one of the requester contact's
+  /// linked characters (`characters_table` id). Null when the
+  /// work has no gallery character. Schema v20.
+  final int? characterId;
+
+  /// A source character's canonical tag name — the alternative to
+  /// [characterId] for a character that lives on Derpibooru or
+  /// e621 instead of in the gallery. Only meaningful together
+  /// with [characterSource]; null when the work has no source
+  /// character. Schema v20.
+  final String? characterTag;
+
+  /// The source [characterTag] was picked from
+  /// (`SourceCharacterHost.key`: `'derpibooru'` or `'e621'`).
+  /// Null when the work has no source character. Schema v20.
+  final String? characterSource;
+
   final DateTime createdAt;
 
   final DateTime updatedAt;
@@ -274,6 +309,46 @@ class StudioWork {
   bool get isOpen =>
       status == StudioWorkStatus.pending ||
       status == StudioWorkStatus.inProgress;
+
+  /// Whether the work has a character at all — a gallery
+  /// character ([characterId]) or a complete source character
+  /// ([characterTag] + [characterSource]). A lone tag without a
+  /// source does not count.
+  bool get hasCharacter => characterId != null || sourceCharacter != null;
+
+  /// The source character as a reference, when the work's
+  /// character is a source tag rather than a gallery character.
+  /// Null when the work has no source character (or the stored
+  /// source key is unknown).
+  SourceCharacterRef? get sourceCharacter {
+    final String? tag = characterTag;
+    final SourceCharacterHost? host = SourceCharacterHost.fromKey(
+      characterSource,
+    );
+    if (tag == null || tag.trim().isEmpty || host == null) return null;
+    return SourceCharacterRef(tag: tag, host: host);
+  }
+
+  /// Whether a work of [requestType] needs a character: Fan Art
+  /// and YCH works are OF a character, so the editor must not
+  /// save one without it. The rule keys on the work's *type*
+  /// string (the editor's Type field — the built-in `YCH` type
+  /// or a custom type naming Fan Art / YCH): there is no
+  /// fanart/YCH *kind* on [StudioWorkKind], so a custom type
+  /// like `Animated YCH` or `Fan Art` counts too (the match is
+  /// case-insensitive, spaces ignored, substring). Every other
+  /// type keeps the character optional.
+  static bool requiresCharacterForType(String? requestType) {
+    final String normalized = (requestType ?? '')
+        .trim()
+        .toLowerCase()
+        .replaceAll(RegExp(r'\s+'), '');
+    return normalized.contains('ych') || normalized.contains('fanart');
+  }
+
+  /// Whether this work needs a character (see
+  /// [requiresCharacterForType]).
+  bool get requiresCharacter => requiresCharacterForType(requestType);
 
   /// True when [day] is this work's due date (calendar-day
   /// comparison, time of day ignored).
@@ -297,6 +372,7 @@ class StudioWork {
     'title': title,
     'kind': kind.name,
     'requester': requester,
+    'requester_contact_id': requesterContactId,
     'description': description,
     'tags': jsonEncode(tags),
     'urgency': urgency.name,
@@ -315,6 +391,9 @@ class StudioWork {
       materials.map((material) => material.toJson()).toList(),
     ),
     'template_id': templateId,
+    'character_id': characterId,
+    'character_tag': characterTag,
+    'character_source': characterSource,
     'created_at': createdAt.toIso8601String(),
     'updated_at': updatedAt.toIso8601String(),
   };
@@ -324,6 +403,7 @@ class StudioWork {
     String? title,
     StudioWorkKind? kind,
     String? requester,
+    int? requesterContactId,
     String? description,
     List<String>? tags,
     StudioWorkUrgency? urgency,
@@ -340,6 +420,9 @@ class StudioWork {
     String? requestType,
     List<WorkMaterial>? materials,
     int? templateId,
+    int? characterId,
+    String? characterTag,
+    String? characterSource,
     DateTime? createdAt,
     DateTime? updatedAt,
 
@@ -350,11 +433,20 @@ class StudioWork {
     /// Clears [currency] / [software] the same way.
     bool clearCurrency = false,
     bool clearSoftware = false,
+
+    /// Clears the requester contact link ([requesterContactId]).
+    bool clearRequesterContact = false,
+
+    /// Clears the work's character (all three character fields).
+    bool clearCharacter = false,
   }) => StudioWork(
     id: id ?? this.id,
     title: title ?? this.title,
     kind: kind ?? this.kind,
     requester: requester ?? this.requester,
+    requesterContactId: clearRequesterContact
+        ? null
+        : (requesterContactId ?? this.requesterContactId),
     description: description ?? this.description,
     tags: tags ?? this.tags,
     urgency: urgency ?? this.urgency,
@@ -371,6 +463,11 @@ class StudioWork {
     requestType: requestType ?? this.requestType,
     materials: materials ?? this.materials,
     templateId: templateId ?? this.templateId,
+    characterId: clearCharacter ? null : (characterId ?? this.characterId),
+    characterTag: clearCharacter ? null : (characterTag ?? this.characterTag),
+    characterSource: clearCharacter
+        ? null
+        : (characterSource ?? this.characterSource),
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
   );

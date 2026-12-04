@@ -69,6 +69,13 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
   );
   final TextEditingController _imageUrlController = TextEditingController();
 
+  /// The roleplay system, free text (see [kRoleplaySystems] for
+  /// the suggestions). Only shown — and only saved — for
+  /// [CharacterType.roleplay] characters; switching the type away
+  /// clears it on save.
+  late final TextEditingController _roleplaySystemController =
+      TextEditingController(text: widget.character?.roleplaySystem ?? '');
+
   late CharacterType _type = widget.character?.type ?? CharacterType.oc;
   late final List<CharacterImage> _images = List.of(
     widget.character?.images ?? [],
@@ -85,6 +92,13 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
   final List<String> _removedLocalImages = [];
 
   late String _tagSource = widget.character?.tagSource ?? 'manual';
+
+  /// Where this character's profile came from, when it was
+  /// applied from a roleplay site (`'f-list.net'` /
+  /// `'wolfery.com'`); null for a hand-created character. Kept
+  /// from the edited character so re-saving never loses it, and
+  /// set by [_syncProfile] when a profile is applied.
+  late String? _profileSource = widget.character?.profileSource;
 
   bool _saving = false;
 
@@ -117,6 +131,7 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
     _tagsController.dispose();
     _linkController.dispose();
     _imageUrlController.dispose();
+    _roleplaySystemController.dispose();
     super.dispose();
   }
 
@@ -251,6 +266,12 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
         for (final CharacterImage image in result.images) {
           if (!_images.contains(image)) _images.add(image);
         }
+        // Record where the profile came from, so the gallery's
+        // source filter can show this character under F-List or
+        // Wolfery (see `CharacterSource.of`). The tags are
+        // untouched: this is the profile origin, not the tag
+        // origin.
+        _profileSource = result.source;
         _profileSyncMessage =
             'Profile synced from ${result.source} — review the fields '
             'before saving.';
@@ -306,6 +327,10 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
         tagUpdated: link.isEmpty
             ? null
             : (_syncedAt ?? widget.character?.tagUpdated),
+        profileSource: _profileSource,
+        roleplaySystem: _type == CharacterType.roleplay
+            ? _roleplaySystemController.text.trim()
+            : '',
         createdAt: widget.character?.createdAt,
         updatedAt: widget.character?.updatedAt,
       );
@@ -368,6 +393,41 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
                   : (Set<CharacterType> value) =>
                         setState(() => _type = value.single),
             ),
+            if (_type == CharacterType.roleplay) ...[
+              const SizedBox(height: 16),
+              TextField(
+                controller: _roleplaySystemController,
+                decoration: const InputDecoration(
+                  labelText: 'Roleplay system',
+                  hintText: 'D&D 5e, Pathfinder 2e…',
+                  border: OutlineInputBorder(),
+                ),
+                enabled: !_saving,
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final String system in kRoleplaySystems)
+                    ActionChip(
+                      label: Text(system),
+                      onPressed: _saving
+                          ? null
+                          : () => setState(
+                              () => _roleplaySystemController.text = system,
+                            ),
+                    ),
+                ],
+              ),
+              const Padding(
+                padding: EdgeInsets.only(top: 8),
+                child: Text(
+                  'Leave it empty for no system; Freeform is for '
+                  'system-less or custom play.',
+                ),
+              ),
+            ],
             const SizedBox(height: 16),
             TextField(
               controller: _speciesController,

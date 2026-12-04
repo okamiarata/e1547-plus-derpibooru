@@ -1,0 +1,93 @@
+import 'package:e1547/post/post.dart';
+import 'package:e1547/studio/data/links.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../../_support/posts.dart';
+
+/// `postPageUrl`: the canonical page URL of a post, per source —
+/// the same per-host path shapes the app's link parsers
+/// recognise, so a saved URL round-trips through
+/// `parsePublishedPostUrl` and the References grid.
+void main() {
+  group('postPageUrl', () {
+    test('Philomena hosts use /images/<id>', () {
+      expect(
+        postPageUrl(post: samplePost(id: 3942850), host: 'derpibooru.org'),
+        'https://derpibooru.org/images/3942850',
+      );
+      expect(
+        postPageUrl(
+          post: samplePost(id: 3942850),
+          host: 'https://derpibooru.org',
+        ),
+        'https://derpibooru.org/images/3942850',
+      );
+      for (final String host in [
+        'furbooru.org',
+        'ponybooru.org',
+        'tantabus.ai',
+      ]) {
+        expect(
+          postPageUrl(post: samplePost(id: 3942850), host: host),
+          'https://$host/images/3942850',
+        );
+      }
+    });
+
+    test('e621-family hosts use /posts/<id>', () {
+      for (final String host in ['e621.net', 'e926.net', 'blep.art']) {
+        expect(
+          postPageUrl(post: samplePost(id: 123), host: host),
+          'https://$host/posts/123',
+        );
+      }
+      expect(
+        postPageUrl(post: samplePost(id: 123), host: 'https://e621.net'),
+        'https://e621.net/posts/123',
+      );
+    });
+
+    test('FurAffinity uses /view/<id>', () {
+      expect(
+        postPageUrl(post: samplePost(id: 456), host: 'furaffinity.net'),
+        'https://furaffinity.net/view/456',
+      );
+    });
+
+    test('Twitter uses the status URL from the post sources', () {
+      final Post post = samplePost(
+        id: 123456789,
+      ).copyWith(sources: const ['https://x.com/someone/status/123456789']);
+      expect(
+        postPageUrl(post: post, host: 'https://x.com'),
+        'https://x.com/someone/status/123456789',
+      );
+    });
+
+    test('Twitter without a status source falls back to /i/status/<id>', () {
+      expect(
+        postPageUrl(post: samplePost(id: 123456789), host: 'x.com'),
+        'https://x.com/i/status/123456789',
+      );
+    });
+
+    test('saved URLs round-trip through parsePublishedPostUrl', () {
+      for (final (String host, int id) in [
+        ('derpibooru.org', 3942850),
+        ('e621.net', 123),
+        ('blep.art', 123),
+        ('furaffinity.net', 456),
+      ]) {
+        final String url = postPageUrl(
+          post: samplePost(id: id),
+          host: host,
+        );
+        final parsed = parsePublishedPostUrl(url);
+        expect(parsed, isNotNull);
+        expect(parsed!.host, host);
+        expect(parsed.postId, id);
+        expect(parsed.url, url);
+      }
+    });
+  });
+}

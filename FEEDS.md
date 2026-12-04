@@ -85,6 +85,38 @@ Errors are `FeedParseException` with a message written for the UI
 ("That URL did not return an RSS or Atom feed", "The feed at …
 answered with HTTP 404", "Could not reach …"), never a stack trace.
 
+## The reader (in-app, 2026-12-04)
+
+Feeds are no longer a list of links to the browser: tapping an
+item opens it **inside the app**, with images, video and audio.
+
+- **Excerpts without CSS.** `_plainText` strips `<style>` and
+  `<script>` blocks *with their content* before stripping tags —
+  a MailPoet newsletter style (`@media screen and (max-width:
+  480px) {.mailpoet_button {width:100%!important;}}`) used to
+  leak into the FurryRefuge subtitles as raw text.
+- **Full content.** The parser keeps `FeedItem.content` (full
+  HTML), `mediaUrl` and `imageUrl` — no schema change, items
+  are still fetched live, never stored.
+- **`FeedReaderPage`** (`lib/studio/widget/feed_reader.dart`):
+  mobile/macOS render sanitized HTML in an embedded
+  `webview_flutter` view (scripts, `on*` attributes and
+  `javascript:` URLs stripped, loaded with `baseUrl` = the
+  article link); Windows/Linux open a `desktop_webview_window`
+  with a temp HTML file. YouTube items show the embed iframe,
+  audio/video enclosures get players. "Open in browser" stays
+  as an app-bar action. If the embedded view cannot load, the
+  page falls back to the article URL.
+- **Grid or list.** A toggle on the Feeds page switches between
+  the list and a 2-column grid of cards (item image or kind
+  icon); the choice persists as `Settings.feedLayout`
+  (SharedPreferences key `'feedLayout'`, default list).
+- **Drawer.** In feeds mode the drawer shows the 7 feed
+  categories as their own entries (`/feeds/news`, `/music`,
+  `/videos`, `/projects`, `/games`, `/community`, `/general`
+  — the same page pre-filtered) plus a **Wiki** entry
+  (`/feeds/wiki`, the search page on its wikis tab).
+
 ## Multimedia feeds (H2)
 
 The mode supports multimedia feeds through the same RSS/Atom pipe —
@@ -97,9 +129,9 @@ XML and shown as an icon + label on the item:
 | Audio | `media:content` / enclosure with an audio MIME type or `medium="audio"` |
 | Article | everything else |
 
-Tapping a video/audio item opens its link in the browser (or the
-matching app, via the system's link handling) — the app does not
-play media itself.
+Tapping an item opens it in the in-app reader (above), which
+plays its audio/video; "Open in browser" is still available
+from the reader.
 
 ### Vias investigated
 
@@ -122,8 +154,8 @@ itself (a `@handle` URL cannot be converted — YouTube's feed
 endpoint takes a channel ID, and resolving a handle needs the Data
 API with a key; the add form says so). **The workaround is
 RSS-Bridge's YoutubeBridge "By custom name" context, which resolves
-`@handle` / custom names — see below.** Thumbnails are parsed but
-not shown — items show a kind icon only.
+`@handle` / custom names — see below.** Thumbnails are shown on
+grid cards; list rows keep the kind icon.
 
 ## RSS-Bridge
 
@@ -308,7 +340,9 @@ modes (`/useful-pages`, group `_drawerSettingsGroup`). v1: add /
 edit / delete, title + URL + category (**Furry / Brony / Other**),
 category filter chips when more than one category is in use. The
 list **starts empty — no seed entries**: Okami said it will be
-configured later. Tapping a page opens its URL in the browser.
+configured later. Since 2026-12-04 it is a 2-column grid with the
+site's favicon on each card and a description per page (see
+PHILOMENA.md); tapping a page opens its URL in the browser.
 
 ## Tests
 
@@ -326,10 +360,16 @@ configured later. Tapping a page opens its URL in the browser.
   stubbed Dio.
 - `test/studio/data/feed_repository_test.dart` — CRUD for both
   tables on an in-memory database (fresh-install `onCreate` runs
-  the v16 SQL), unique-URL rule, category fallbacks.
+  the v21 SQL), unique-URL rule, category fallbacks.
 - `test/studio/widget/feeds_widget_test.dart` — empty states of
   `FeedsPage` (with and without the manage button),
-  `UsefulPagesPage`, and the `FeedsSearchPage` tabs.
+  `UsefulPagesPage`, and the `FeedsSearchPage` tabs; the
+  grid/list toggle and the drawer category entries.
+- `test/studio/widget/feed_reader_test.dart` — the in-app
+  reader: sanitized HTML, YouTube embed, audio/video
+  enclosures, fallback to the article URL.
+- `test/app/data/navigation_feeds_test.dart` — the feeds
+  drawer entries (7 categories + Wiki) and their routes.
 
 Fixtures live in `test/studio/data/fixtures/feeds/` — including
 `json-feed.json` (JSON Feed shaped on RSS-Bridge's Json output),
@@ -355,6 +395,15 @@ RSS-Bridge YoutubeBridge output, verified 2026-12-04).
 - Wiki search: "wolf" on WikiFur EN (summaries), "Twilight
   Sparkle" on the MLP wiki (titles + links, no summaries — that
   is the Fandom limit, not a bug).
+- Reader: open an article from the FurryRefuge feed — the
+  subtitle must not contain raw CSS; images, video or audio in
+  the article must play inside the app, not in the browser.
+- Grid/list: switch the Feeds page to grid, confirm the cards
+  show images (or kind icons), switch back, close and reopen
+  the app — the choice must stick.
+- Drawer in feeds mode: the 7 categories (News, Music, Videos,
+  Projects, Games, Community, General) plus Wiki, each opening
+  the right filtered view.
 - Useful Pages: add / edit / delete a page, confirm it opens in
   the browser, and confirm the entry sits just above Settings in
   every mode.
@@ -369,7 +418,7 @@ RSS-Bridge YoutubeBridge output, verified 2026-12-04).
   read/unread state, no offline cache of items.
 - YouTube: 15 latest uploads per channel feed; no handle
   resolution in-app (use RSS-Bridge's YoutubeBridge "By custom
-  name" for `@handle`); no thumbnails in the list.
+  name" for `@handle`).
 - SoundCloud: paste-your-own-feed-URL only, or follow a username
   through RSS-Bridge's SoundcloudBridge (fragile client_id
   scraping — see the RSS-Bridge caveats).
@@ -378,5 +427,6 @@ RSS-Bridge YoutubeBridge output, verified 2026-12-04).
   error as the feed's error card.
 - Fandom wikis return no summaries (TextExtracts disabled).
 - Wiki search is capped at 10 results per wiki per query.
-- Items open in the browser / matching app; the app has no media
-  player and no in-app article reader.
+- The reader needs a WebView: on desktop it uses the system
+  webview window; if that cannot open, the article URL is the
+  fallback.

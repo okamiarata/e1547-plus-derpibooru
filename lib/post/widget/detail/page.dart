@@ -1,6 +1,5 @@
 import 'dart:math';
 
-import 'package:e1547/client/client.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
@@ -116,9 +115,8 @@ class PostDetail extends StatelessWidget {
             floatingActionButtonLocation: Handedness.of(
               context,
             ).floatingActionButtonLocation,
-            floatingActionButton:
-                context.read<Client>().hasLogin && !isSkeleton(context)
-                ? DismissFade(child: PostDetailFab(post: post))
+            floatingActionButton: !isSkeleton(context)
+                ? DismissFade(child: PostDetailActions(post: post))
                 : null,
             body: MediaQuery.removeViewInsets(
               context: context,

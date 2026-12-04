@@ -1,0 +1,270 @@
+import 'dart:io';
+
+import 'package:dio/dio.dart';
+import 'package:e1547/post/post.dart';
+import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/data/links.dart';
+import 'package:e1547/studio/data/tag_sync.dart';
+
+/// The outcome of resolving a publication link to its post.
+///
+/// - [PublicationLinkUnsupported]: the URL is not a publication on
+///   a supported source (a board, a document, another site).
+/// - [PublicationLinkResolved]: the post was fetched — ready for a
+///   gallery tile and detail page, or for its image URL.
+/// - [PublicationLinkFailed]: the URL is a publication link, but
+///   the fetch failed.
+///
+/// This is the one shared link→post helper: the References grid,
+/// the template editor's image URL field and the character tag
+/// sync's link parsing all go through it (the tag sync predates
+/// it and still fetches tags itself — see [syncCharacterTagsFromLink]).
+sealed class PublicationLinkResolution {
+  const PublicationLinkResolution();
+}
+
+class PublicationLinkUnsupported extends PublicationLinkResolution {
+  const PublicationLinkUnsupported();
+}
+
+class PublicationLinkResolved extends PublicationLinkResolution {
+  const PublicationLinkResolved({
+    required this.post,
+    required this.host,
+    required this.kind,
+  });
+
+  /// The fetched post, ready for a gallery tile and detail page.
+  final Post post;
+
+  /// The host the post lives on (e.g. `derpibooru.org`).
+  final String host;
+
+  /// The site kind from [parseCharacterPublicationLink]
+  /// (`philomena`, `e621`, `furaffinity` or `twitter`).
+  final String kind;
+}
+
+class PublicationLinkFailed extends PublicationLinkResolution {
+  const PublicationLinkFailed(this.message);
+
+  final String message;
+}
+
+/// Fetches the post a publication link points at, reusing the tag
+/// sync's link parsing and public fetch pattern: a plain
+/// browser-like Dio (no identity attached — the link's host may
+/// differ from the active source, and the public post endpoints
+/// need no auth). FurAffinity may still demand the stored session
+/// cookies, passed as [furAffinityCookie] (see
+/// [furAffinitySessionCookie]).
+///
+/// Supported links (anything else is [PublicationLinkUnsupported]):
+/// Philomena `…/images/<id>` → `GET /api/v1/json/images/<id>`;
+/// e621 family `…/posts/<id>` → `GET /posts/<id>.json`;
+/// FurAffinity `…/view/<id>` → the submission page, parsed with
+/// the FA adapter's selectors; Twitter / X `…/status/<id>` → the
+/// tweet via the FxTwitter proxy.
+Future<PublicationLinkResolution> resolvePublicationLink(
+  String link, {
+  Dio? dio,
+  String? furAffinityCookie,
+}) async {
+  final CharacterPublicationLink? parsed = parseCharacterPublicationLink(link);
+  if (parsed == null) {
+    return const PublicationLinkUnsupported();
+  }
+  final Dio client = dio ?? _defaultDio();
+  try {
+    switch (parsed.kind) {
+      case 'philomena':
+        final Response response = await client.get(
+          'https://${parsed.host}/api/v1/json/images/${parsed.id}',
+        );
+        final Map<String, dynamic> data = response.data as Map<String, dynamic>;
+        return PublicationLinkResolved(
+          post: PhilomenaPost.fromJson(data['image']),
+          host: parsed.host,
+          kind: 'philomena',
+        );
+      case 'e621':
+        final Response response = await client.get(
+          'https://${parsed.host}/posts/${parsed.id}.json',
+        );
+        return PublicationLinkResolved(
+          post: E621Post.fromJson(response.data),
+          host: parsed.host,
+          kind: 'e621',
+        );
+      case 'furaffinity':
+        final Response response = await client.get(
+          'https://${parsed.host}/view/${parsed.id}',
+          options: Options(
+            responseType: ResponseType.plain,
+            // The stored session cookies ride on this request, not
+            // on the client: the same Dio may resolve links on
+            // other hosts, and the cookies belong to FurAffinity.
+            headers: furAffinityCookie == null
+                ? null
+                : {HttpHeaders.cookieHeader: furAffinityCookie},
+          ),
+        );
+        final Post post = furAffinitySubmissionPage(
+          furAffinityParseHtml(response.data as String),
+          id: parsed.id,
+          baseUrl: 'https://${parsed.host}',
+        ).post;
+        return PublicationLinkResolved(
+          post: post,
+          host: parsed.host,
+          kind: 'furaffinity',
+        );
+      case 'twitter':
+        final Response response = await client.get(
+          '$fxTwitterApiBase/2/status/${parsed.id}',
+        );
+        final Map<String, dynamic> data = response.data as Map<String, dynamic>;
+        final Map<String, dynamic>? status =
+            data['status'] as Map<String, dynamic>?;
+        if (status == null) {
+          return const PublicationLinkFailed(
+            'That tweet is unavailable (deleted, protected, or the '
+            'FxTwitter proxy could not read it).',
+          );
+        }
+        final Post post = twitterPostFromStatus(status);
+        if (post.uploaderName == null) {
+          return const PublicationLinkFailed(
+            'That tweet is unavailable (deleted, protected, or the '
+            'FxTwitter proxy could not read it).',
+          );
+        }
+        return PublicationLinkResolved(
+          post: post,
+          host: parsed.host,
+          kind: 'twitter',
+        );
+    }
+  } on DioException catch (e) {
+    return PublicationLinkFailed(_dioErrorMessage(e));
+  } on Object catch (e) {
+    return PublicationLinkFailed('Could not read that post: $e');
+  }
+  return const PublicationLinkFailed('Unsupported publication link.');
+}
+
+Dio _defaultDio() => Dio(
+  BaseOptions(
+    headers: {HttpHeaders.userAgentHeader: _browserUserAgent},
+    connectTimeout: const Duration(seconds: 30),
+    sendTimeout: const Duration(seconds: 30),
+    receiveTimeout: const Duration(seconds: 30),
+  ),
+);
+
+String _dioErrorMessage(DioException e) {
+  final int? status = e.response?.statusCode;
+  if (status == 404) {
+    return 'No post at that link (404). Check the link and try again.';
+  }
+  if (status == 403 || status == 429) {
+    return 'The site blocked this request (bot check, HTTP $status). '
+        'Open the post in your browser first, then try again.';
+  }
+  if (status != null) {
+    return 'The site answered with HTTP $status. Try again later.';
+  }
+  return 'Could not reach the site: ${e.message ?? e.type.name}. '
+      'Check your connection and try again.';
+}
+
+/// A generic browser user agent for the public fetches: the
+/// resolution reads public pages, and Derpibooru's Anubis wall
+/// denies the app's own agent on HTML pages outright.
+const String _browserUserAgent =
+    'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 '
+    '(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+
+/// The post's mosaic-cover image: the sample (medium)
+/// representation, falling back to the preview, then the full
+/// file — never the full original when a smaller one exists.
+/// `null` when the post has no image (a text-only tweet).
+String? publicationPostCoverUrl(Post post) =>
+    post.sample ?? post.preview ?? post.file;
+
+/// Resolves publication links to posts, caching each link's
+/// resolution in memory by link: a rebuild or a scroll back to
+/// the tile reuses the same Future and never re-fetches. Call
+/// [invalidate] when a link's target may have changed, so the
+/// next resolve fetches again.
+class PublicationLinkResolver {
+  PublicationLinkResolver({Dio Function()? createDio}) : _createDio = createDio;
+
+  final Dio Function()? _createDio;
+
+  final Map<String, Future<PublicationLinkResolution>> _cache = {};
+
+  Future<PublicationLinkResolution> resolve(
+    String link, {
+    String? furAffinityCookie,
+  }) {
+    return _cache.putIfAbsent(
+      link,
+      () => resolvePublicationLink(
+        link,
+        furAffinityCookie: furAffinityCookie,
+        dio: _createDio?.call(),
+      ),
+    );
+  }
+
+  void invalidate(String link) => _cache.remove(link);
+
+  void clear() => _cache.clear();
+}
+
+/// Resolves a pasted template-image URL to the image URL to store:
+/// a direct image URL is stored as-is; a publication link resolves
+/// to the post's sample (mosaic cover — an HTML post page can never
+/// render as an image); anything else throws
+/// [TemplateImageUrlException] with a dialog-ready message.
+Future<String> templateImageUrlForPaste(
+  String url, {
+  Dio? dio,
+  String? furAffinityCookie,
+}) async {
+  final String trimmed = url.trim();
+  if (isDirectImageUrl(trimmed)) return trimmed;
+  final PublicationLinkResolution result = await resolvePublicationLink(
+    trimmed,
+    dio: dio,
+    furAffinityCookie: furAffinityCookie,
+  );
+  return switch (result) {
+    PublicationLinkResolved(:final post) =>
+      publicationPostCoverUrl(post) ??
+          (throw const TemplateImageUrlException(
+            'That post has no image to use as a cover.',
+          )),
+    PublicationLinkFailed(:final message) => throw TemplateImageUrlException(
+      message,
+    ),
+    PublicationLinkUnsupported() => throw const TemplateImageUrlException(
+      'That is not an image link or a post link. Paste a direct '
+      'image URL, or the link of a post on Derpibooru, e621, '
+      'FurAffinity or Twitter.',
+    ),
+  };
+}
+
+/// A pasted template-image URL that cannot be stored (not a direct
+/// image URL, not a resolvable publication link, or the fetch
+/// failed) — [message] is shown in the dialog as-is.
+class TemplateImageUrlException implements Exception {
+  const TemplateImageUrlException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}

@@ -1,4 +1,6 @@
+import 'package:e1547/post/data/post.dart';
 import 'package:e1547/shared/data/danbooru.dart';
+import 'package:e1547/shared/data/twitter.dart';
 
 /// Hosts whose posts live under `/images/<id>`.
 const Set<String> _philomenaHosts = {
@@ -67,6 +69,56 @@ String uploaderSearchTag(String host, String username) =>
   return null;
 }
 
+/// The video id of a YouTube link (`watch?v=…`, `youtu.be/<id>`,
+/// `shorts/<id>`), or `null` when [url] is not a YouTube link.
+String? youTubeVideoId(String url) {
+  final Uri? uri = Uri.tryParse(url.trim());
+  if (uri == null || uri.host.isEmpty) return null;
+  final String host = uri.host.toLowerCase();
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  if (host == 'youtu.be') {
+    return segments.isNotEmpty ? segments.first : null;
+  }
+  if (host == 'youtube.com' ||
+      host == 'www.youtube.com' ||
+      host == 'music.youtube.com') {
+    if (segments.isNotEmpty && segments[0] == 'shorts') {
+      return segments.length >= 2 ? segments[1] : null;
+    }
+    final String? videoId = uri.queryParameters['v'];
+    return uri.path == '/watch' && videoId != null && videoId.isNotEmpty
+        ? videoId
+        : null;
+  }
+  return null;
+}
+
+/// Whether [url] is a direct image link: an http(s) URL whose
+/// path ends in an image extension. Such a URL renders as an image
+/// as-is (no fetch needed); anything else that is not a
+/// publication link cannot.
+bool isDirectImageUrl(String url) {
+  final Uri? uri = Uri.tryParse(url.trim());
+  if (uri == null ||
+      (uri.scheme != 'http' && uri.scheme != 'https') ||
+      uri.host.isEmpty) {
+    return false;
+  }
+  final String path = uri.path.toLowerCase();
+  final int dot = path.lastIndexOf('.');
+  if (dot < 0) return false;
+  return const {
+    'png',
+    'jpg',
+    'jpeg',
+    'gif',
+    'webp',
+    'bmp',
+  }.contains(path.substring(dot + 1));
+}
+
 /// Whether [url] is a YouTube video link: `youtube.com/watch?v=…`
 /// (including `music.youtube.com`), `youtu.be/<id>` or
 /// `youtube.com/shorts/<id>` — in each case a video id must be
@@ -109,4 +161,28 @@ String manualPublishedUrl({required String host, required int postId}) {
     return 'https://$bare/view/$postId';
   }
   return 'https://$bare/';
+}
+
+/// The canonical page URL of [post] on [host] (the active source's
+/// identity host — a full URL or a bare hostname): the same
+/// per-host path shapes as [manualPublishedUrl], so a saved URL
+/// round-trips through [parsePublishedPostUrl] and the References
+/// grid. The share action's `withHost(post.link)` (`/posts/<id>`
+/// on every host) does not round-trip — e.g.
+/// `derpibooru.org/posts/<id>` is not a Derpibooru post link —
+/// so it is not used here. Twitter is the exception: its
+/// canonical URL is the x.com status URL the post carries in
+/// [Post.sources] (`https://x.com/i/status/<id>` when the sources
+/// hold no status link for this post).
+String postPageUrl({required Post post, required String host}) {
+  if (isTwitterHost(host)) {
+    for (final String source in post.sources) {
+      final TwitterLink? link = parseTwitterLink(source);
+      if (link != null && link.kind == 'status' && link.statusId == post.id) {
+        return source;
+      }
+    }
+    return 'https://x.com/i/status/${post.id}';
+  }
+  return manualPublishedUrl(host: host, postId: post.id);
 }

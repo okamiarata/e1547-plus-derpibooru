@@ -76,6 +76,8 @@ class _JournalPageState extends State<JournalPage> {
       appBar: const TransparentAppBar(
         child: DefaultAppBar(title: Text('Journal / Notes')),
       ),
+      // Sections keep the menu button: the drawer lives on this page.
+      drawer: const RouterDrawer(),
       floatingActionButton: FloatingActionButton(
         onPressed: () => _openEditor(),
         tooltip: 'Add note',
@@ -383,9 +385,21 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
             FutureBuilder<List<StudioWork>>(
               future: _worksFuture,
               builder: (context, snapshot) {
-                final List<StudioWork> works = snapshot.data ?? [];
+                // The dropdown mounts only once the works are
+                // loaded: while they load, no item matches a
+                // pre-linked work id and the dropdown would
+                // assert that exactly one item has the value.
+                // The value is also clamped to a work that is
+                // actually in the list (a deleted work falls
+                // back to 'No work').
+                if (!snapshot.hasData) {
+                  return const LinearProgressIndicator();
+                }
+                final List<StudioWork> works = snapshot.data!;
                 return DropdownButtonFormField<int?>(
-                  initialValue: _workId,
+                  initialValue: works.any((work) => work.id == _workId)
+                      ? _workId
+                      : null,
                   decoration: const InputDecoration(
                     labelText: 'Linked work',
                     border: OutlineInputBorder(),

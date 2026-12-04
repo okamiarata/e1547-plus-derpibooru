@@ -233,8 +233,8 @@ final List<RouterDrawerDestination> rootDestintations = [
     visible: _visibleInCreator,
   ),
   NamedRouterDrawerDestination(
-    path: '/custom-requests',
-    name: 'Custom Requests',
+    path: '/custom-templates',
+    name: 'Custom Templates',
     icon: const Icon(Icons.request_page),
     builder: (context) => const CustomRequestsPage(),
     group: _drawerCreatorGroup,
@@ -298,13 +298,105 @@ final List<RouterDrawerDestination> rootDestintations = [
     visible: _visibleInCharacters,
   ),
   NamedRouterDrawerDestination(
+    path: '/stories',
+    name: 'Stories',
+    icon: const Icon(Icons.menu_book),
+    // Writing, continued by chapters, with a cast of characters
+    // — characters mode only, like the Characters gallery.
+    builder: (context) => const StoriesPage(),
+    group: _drawerCharactersGroup,
+    visible: _visibleInCharacters,
+  ),
+  NamedRouterDrawerDestination(
     path: '/feeds',
     name: 'Feeds',
     icon: const Icon(Icons.rss_feed),
     // The real feeds page (round 24, W3): subscribed RSS/Atom
     // feeds, aggregated items, manual refresh, and the wiki
-    // search from the feeds-mode Search.
+    // search from the feeds-mode Search. Unique, like the other
+    // top-level pages, so it shows as selected while open — the
+    // category entries below are the same page pre-filtered.
     builder: (context) => const FeedsPage(),
+    unique: true,
+    group: _drawerFeedsGroup,
+    visible: _visibleInFeeds,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/feeds/news',
+    name: 'News',
+    icon: const Icon(Icons.newspaper),
+    builder: (context) => const FeedsPage(initialCategory: FeedCategory.news),
+    unique: true,
+    group: _drawerFeedsGroup,
+    visible: _visibleInFeeds,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/feeds/music',
+    name: 'Music',
+    icon: const Icon(Icons.music_note),
+    builder: (context) => const FeedsPage(initialCategory: FeedCategory.music),
+    unique: true,
+    group: _drawerFeedsGroup,
+    visible: _visibleInFeeds,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/feeds/videos',
+    name: 'Videos',
+    icon: const Icon(Icons.ondemand_video),
+    builder: (context) => const FeedsPage(initialCategory: FeedCategory.videos),
+    unique: true,
+    group: _drawerFeedsGroup,
+    visible: _visibleInFeeds,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/feeds/projects',
+    name: 'Projects',
+    icon: const Icon(Icons.build),
+    builder: (context) =>
+        const FeedsPage(initialCategory: FeedCategory.projects),
+    unique: true,
+    group: _drawerFeedsGroup,
+    visible: _visibleInFeeds,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/feeds/games',
+    name: 'Games',
+    icon: const Icon(Icons.sports_esports),
+    builder: (context) => const FeedsPage(initialCategory: FeedCategory.games),
+    unique: true,
+    group: _drawerFeedsGroup,
+    visible: _visibleInFeeds,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/feeds/community',
+    name: 'Community',
+    icon: const Icon(Icons.groups),
+    builder: (context) =>
+        const FeedsPage(initialCategory: FeedCategory.community),
+    unique: true,
+    group: _drawerFeedsGroup,
+    visible: _visibleInFeeds,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/feeds/general',
+    name: 'General',
+    icon: const Icon(Icons.dashboard),
+    builder: (context) =>
+        const FeedsPage(initialCategory: FeedCategory.general),
+    unique: true,
+    group: _drawerFeedsGroup,
+    visible: _visibleInFeeds,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/feeds/wiki',
+    name: 'Wiki',
+    icon: const Icon(Icons.menu_book),
+    // The feeds search, opened straight on the Wikis tab
+    // (WikiFur EN/ES + MLP Fandom wiki) instead of the feed
+    // items tab the /search entry opens.
+    builder: (context) =>
+        const FeedsSearchPage(initialTab: FeedsSearchTab.wikis),
+    unique: true,
     group: _drawerFeedsGroup,
     visible: _visibleInFeeds,
   ),
@@ -330,24 +422,30 @@ final List<RouterDrawerDestination> rootDestintations = [
     name: 'Tasks',
     icon: const Icon(Icons.task_alt),
     // In creator mode this is the to-do list with a calendar; in
-    // the other modes it stays the download-jobs queue (see
-    // PHILOMENA.md round 18). The entry itself never moves — the
-    // bottom block is shared by all modes.
-    builder: (context) => _drawerMode(context) == DrawerMode.creator
-        ? const StudioTasksPage()
-        : const TasksPage(),
-    enabled: _nonRecursive<TasksPage>,
+    // characters mode it is the creation tasks + campaign
+    // bitácora (CharacterTasksPage); in the other modes it stays
+    // the download-jobs queue (see PHILOMENA.md round 18). The
+    // entry itself never moves — the bottom block is shared by
+    // all modes.
+    builder: (context) => switch (_drawerMode(context)) {
+      DrawerMode.creator => const StudioTasksPage(),
+      DrawerMode.characters => const CharacterTasksPage(),
+      _ => const TasksPage(),
+    },
+    enabled: (context) =>
+        _nonRecursive<TasksPage>(context) &&
+        _nonRecursive<CharacterTasksPage>(context),
     group: _drawerSettingsGroup,
   ),
   NamedRouterDrawerDestination(
     path: '/materials',
     name: 'Materials',
     icon: const Icon(Icons.inventory_2),
-    // The materials library (round 24): the artist's physical
-    // materials, for stock control and for traditional Custom
-    // Requests. Like Tasks it lives in the bottom block, shared
-    // by all modes — a material is needed whatever the artist is
-    // doing.
+    // The materials library (round 24) is a creator tool: the
+    // artist's physical materials, for stock control and for
+    // traditional Custom Templates. It is visible only in creator
+    // mode — in the other modes it has no use (2026-12-04).
+    visible: _visibleInCreator,
     builder: (context) => const MaterialsPage(),
     group: _drawerSettingsGroup,
   ),
@@ -359,6 +457,17 @@ final List<RouterDrawerDestination> rootDestintations = [
     // every mode, just above Settings and About — the bottom
     // block is shared by all modes, like Tasks and Materials.
     builder: (context) => const UsefulPagesPage(),
+    group: _drawerSettingsGroup,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/contact-list',
+    name: 'Contact List',
+    icon: const Icon(Icons.contacts),
+    // The user's own saved contacts (schema v19): friends,
+    // partners, clients and custom categories, by social
+    // network, email or phone. Like Useful Pages it lives in
+    // the bottom block, in every mode, just below it.
+    builder: (context) => const ContactListPage(),
     group: _drawerSettingsGroup,
   ),
   NamedRouterDrawerDestination(

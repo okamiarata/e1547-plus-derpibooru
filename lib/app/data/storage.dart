@@ -134,6 +134,148 @@ CREATE TABLE IF NOT EXISTS useful_pages (
 );
 ''';
 
+/// Character profile-source additions (schema v17): a nullable
+/// `profile_source` column on the characters table, recording
+/// where the character's profile was synced from (`'f-list.net'`
+/// or `'wolfery.com'`, see `CharacterProfileSyncResult.source`).
+/// Null = created by hand in the app, which the gallery reads as
+/// Local (see `CharacterSource.of`). Run after
+/// `studioTablesV16Sql` on fresh installs and under
+/// `if (from < 17)` on upgrade. Existing characters keep working:
+/// the column is absent-or-null for them, so they read as Local.
+const String charactersTableV17Sql = '''
+ALTER TABLE characters_table ADD COLUMN profile_source TEXT;
+''';
+
+/// Useful-pages description additions (schema v18): a nullable
+/// `description` column on `useful_pages`, a free-text note on
+/// what the page is. Null = no
+/// description, so every existing row reads as empty. Run after
+/// `charactersTableV17Sql` on fresh installs and under
+/// `if (from < 18)` on upgrade. v18, not v17: the Characters
+/// agent already took v17 for `profile_source` above.
+const String usefulPagesV18Sql = '''
+ALTER TABLE useful_pages ADD COLUMN description TEXT;
+''';
+
+/// Contact List additions (schema v19): the contacts table
+/// (see `Contact` — name, a JSON list of methods, an optional
+/// image as CharacterImage JSON, a JSON list of linked character
+/// ids, category, custom label, created date). The table starts
+/// empty: no seed entries. Run on fresh installs and under
+/// `if (from < 19)` on upgrade. v19, not v18: the Useful Pages
+/// agent already took v18 for the `description` column above,
+/// and the Characters agent took v17 for `profile_source`.
+const String contactsTableV19Sql = '''
+CREATE TABLE IF NOT EXISTS contacts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  methods TEXT NOT NULL DEFAULT '[]',
+  image TEXT,
+  characters TEXT NOT NULL DEFAULT '[]',
+  category TEXT NOT NULL DEFAULT 'friend',
+  custom_label TEXT,
+  created_at TEXT NOT NULL
+);
+''';
+
+/// Work requester + character additions (schema v20): a nullable
+/// `requester_contact_id` on `studio_works_table` (the Contact
+/// List id of the requester — the `requester` string stays the
+/// display name), and the work's character — either a gallery
+/// character id (`character_id`, a `characters_table` id: the
+/// artist's own character or one of the requester contact's
+/// linked characters) or a source character reference
+/// (`character_tag`, the canonical tag name, + `character_source`,
+/// `'derpibooru'` or `'e621'`). All nullable: existing rows read
+/// as no contact, no character. Run after `contactsTableV19Sql`
+/// on fresh installs and under `if (from < 20)` on upgrade. v20,
+/// not v19: the Contacts agent already took v19 for the contacts
+/// table above.
+const String worksCharacterV20Sql = '''
+ALTER TABLE studio_works_table ADD COLUMN requester_contact_id INTEGER;
+ALTER TABLE studio_works_table ADD COLUMN character_id INTEGER;
+ALTER TABLE studio_works_table ADD COLUMN character_tag TEXT;
+ALTER TABLE studio_works_table ADD COLUMN character_source TEXT;
+''';
+
+/// Characters roleplay / writing additions (schema v21): the
+/// roleplay-system column on the characters table, the
+/// characters-mode Tasks storage (creation tasks + campaigns
+/// with their mission bitácora), and the Stories storage
+/// (stories + chapters + cast join). See `CharacterCampaign`,
+/// `CharacterMission`, `CharacterCreationTask`,
+/// `CharacterStory` and `CharacterChapter`.
+///
+/// - `roleplay_system` is nullable: existing characters read as
+///   no system (the editor only shows the field for Roleplay
+///   Character types).
+/// - `character_creation_tasks_table.character_id` is nullable:
+///   a task can be about one character or general creation work.
+/// - `character_story_cast_table` is unique on
+///   (story_id, character_id): a character is either in a
+///   story's cast or not.
+///
+/// Run after `worksCharacterV20Sql` on fresh installs and under
+/// `if (from < 21)` on upgrade. v21, not v20: the Contacts
+/// agent already took v20 for the work character columns above.
+const String characterStoriesV21Sql = '''
+ALTER TABLE characters_table ADD COLUMN roleplay_system TEXT;
+CREATE TABLE IF NOT EXISTS character_campaigns_table (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  system TEXT NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS character_missions_table (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  campaign_id INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  notes TEXT NOT NULL DEFAULT '',
+  done INTEGER NOT NULL DEFAULT 0,
+  position INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS character_creation_tasks_table (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  character_id INTEGER,
+  title TEXT NOT NULL,
+  notes TEXT NOT NULL DEFAULT '',
+  due_date TEXT,
+  done INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS character_stories_table (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  synopsis TEXT NOT NULL DEFAULT '',
+  finished INTEGER NOT NULL DEFAULT 0,
+  nsfw INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS character_chapters_table (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  story_id INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL DEFAULT '',
+  position INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS character_story_cast_table (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  story_id INTEGER NOT NULL,
+  character_id INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(story_id, character_id)
+);
+''';
+
 /// Round 24 materials / custom-request v2 additions (schema
 /// v16): the materials library and its user-created categories,
 /// the user-created commission types, template images, and the
@@ -315,7 +457,7 @@ class AppDatabase extends $AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 16;
+  int get schemaVersion => 21;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -329,6 +471,11 @@ class AppDatabase extends $AppDatabase {
         await customStatement(studioTablesV15Sql);
         await customStatement(studioTablesV16Sql);
         await customStatement(feedsTablesV16Sql);
+        await customStatement(charactersTableV17Sql);
+        await customStatement(usefulPagesV18Sql);
+        await customStatement(contactsTableV19Sql);
+        await customStatement(worksCharacterV20Sql);
+        await customStatement(characterStoriesV21Sql);
         await customStatement('''
               CREATE TRIGGER delete_identity_follows
               AFTER DELETE ON identities_table
@@ -423,6 +570,21 @@ class AppDatabase extends $AppDatabase {
       if (from < 16) {
         await customStatement(studioTablesV16Sql);
         await customStatement(feedsTablesV16Sql);
+      }
+      if (from < 17) {
+        await customStatement(charactersTableV17Sql);
+      }
+      if (from < 18) {
+        await customStatement(usefulPagesV18Sql);
+      }
+      if (from < 19) {
+        await customStatement(contactsTableV19Sql);
+      }
+      if (from < 20) {
+        await customStatement(worksCharacterV20Sql);
+      }
+      if (from < 21) {
+        await customStatement(characterStoriesV21Sql);
       }
     },
     beforeOpen: (details) => customStatement('PRAGMA foreign_keys = ON'),

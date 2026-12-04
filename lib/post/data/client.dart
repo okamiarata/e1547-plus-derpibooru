@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:math';
 
 import 'package:collection/collection.dart';
@@ -190,7 +191,10 @@ class PostClient {
   }) async {
     Document parse(String html, Response response) {
       if (isCloudflareChallenge(response) || isFurAffinityChallengeHtml(html)) {
-        throw UnsupportedError(furAffinityChallengeHelp);
+        throw FurAffinityChallengeException(
+          requestOptions: response.requestOptions,
+          response: response,
+        );
       }
       final Document doc = furAffinityParseHtml(html);
       final String? systemMessage = furAffinitySystemMessage(doc);
@@ -226,7 +230,20 @@ class PostClient {
         return parse(bad.data as String, bad);
       }
       if (isCloudflareChallenge(e.response)) {
-        throw UnsupportedError(furAffinityChallengeHelp);
+        throw FurAffinityChallengeException(
+          requestOptions: e.requestOptions,
+          response: e.response,
+        );
+      }
+      // A plain 403 on a FurAffinity read is a refused clearance
+      // (or session) even without challenge markers: the stored
+      // session cannot fix itself, only a fresh browser sign-in
+      // can — so it is a challenge, not a fetch failure.
+      if (bad?.statusCode == HttpStatus.forbidden) {
+        throw FurAffinityChallengeException(
+          requestOptions: e.requestOptions,
+          response: e.response,
+        );
       }
       rethrow;
     }

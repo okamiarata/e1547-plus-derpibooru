@@ -1,0 +1,920 @@
+import 'dart:io';
+
+import 'package:dio/dio.dart';
+import 'package:e1547/studio/studio.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+
+/// The add/edit dialog for a contact: name, image (picked from
+/// the device, an image URL, or a post link — see
+/// [templateImageUrlForPaste]), the list of ways to reach them
+/// (added, edited and removed one by one), their linked
+/// characters from the gallery, and the category.
+/// Returns true when the contact was saved.
+///
+/// [imageDio] is only for tests: a fake Dio for the post-link
+/// resolution, so no live read happens.
+Future<bool?> showContactEditDialog(
+  BuildContext context,
+  ContactRepository repository, [
+  Contact? contact,
+  Dio? imageDio,
+]) {
+  return showDialog<bool>(
+    context: context,
+    builder: (context) => ContactEditDialog(
+      repository: repository,
+      contact: contact,
+      imageDio: imageDio,
+    ),
+  );
+}
+
+/// The add/edit dialog as a widget, so its [TextEditingController]s
+/// live in [State] and are disposed in [State.dispose] — when the
+/// dialog route is unmounted, after its exit animation. Disposing
+/// them when the `showDialog` future completes (at pop) is too
+/// early: the fields can still rebuild during the exit animation
+/// (losing focus marks them dirty), and a rebuild re-subscribes
+/// the field's merged focus/controller listenable to a disposed
+/// controller.
+class ContactEditDialog extends StatefulWidget {
+  const ContactEditDialog({
+    super.key,
+    required this.repository,
+    this.contact,
+    this.imageDio,
+  });
+
+  final ContactRepository repository;
+
+  final Contact? contact;
+
+  final Dio? imageDio;
+
+  @override
+  State<ContactEditDialog> createState() => _ContactEditDialogState();
+}
+
+class _ContactEditDialogState extends State<ContactEditDialog> {
+  late final TextEditingController _nameController = TextEditingController(
+    text: widget.contact?.name,
+  );
+  late final TextEditingController _customLabelController =
+      TextEditingController(text: widget.contact?.customLabel);
+  late final TextEditingController _imageUrlController = TextEditingController(
+    text: widget.contact?.image != null && !widget.contact!.image!.isLocal
+        ? widget.contact!.image!.path
+        : null,
+  );
+
+  late ContactCategory _category =
+      widget.contact?.category ?? ContactCategory.friend;
+  late final List<ContactMethodEntry> _methods = List.of(
+    widget.contact?.methods ?? const [],
+  );
+  late List<int> _characterIds = List.of(
+    widget.contact?.characterIds ?? const [],
+  );
+  late CharacterImage? _image = widget.contact?.image;
+  late final CharacterRepository _characterRepository = CharacterRepository(
+    database: widget.repository.database,
+  );
+
+  bool _showImageUrlField = false;
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _customLabelController.dispose();
+    _imageUrlController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Contact? contact = widget.contact;
+    final ContactRepository repository = widget.repository;
+    return AlertDialog(
+      title: Text(contact == null ? 'Add a contact' : 'Edit contact'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // The image: the avatar preview, then pick from the
+            // device, paste an image URL or a post link, use one
+            // of the linked characters' images, or remove it.
+            Row(
+              children: [
+                ContactAvatar(
+                  contact: Contact(
+                    name: _nameController.text.trim().isEmpty
+                        ? '?'
+                        : _nameController.text.trim(),
+                    image: _image,
+                  ),
+                  repository: repository,
+                  radius: 32,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      FilledButton.tonalIcon(
+                        onPressed: _busy
+                            ? null
+                            : () async {
+                                setState(() {
+                                  _busy = true;
+                                  _error = null;
+                                });
+                                final CharacterImage? picked = await _pickImage(
+                                  repository,
+                                  (message) => setState(() => _error = message),
+                                );
+                                if (!mounted) return;
+                                setState(() {
+                                  _busy = false;
+                                  if (picked != null) {
+                                    _image = picked;
+                                    _showImageUrlField = false;
+                                  }
+                                });
+                              },
+                        icon: const Icon(Icons.attach_file),
+                        label: const Text('Pick from device'),
+                      ),
+                      FilledButton.tonalIcon(
+                        onPressed: _busy
+                            ? null
+                            : () => setState(
+                                () => _showImageUrlField = !_showImageUrlField,
+                              ),
+                        icon: const Icon(Icons.link),
+                        label: const Text('Image or post link'),
+                      ),
+                      if (_characterIds.isNotEmpty)
+                        FilledButton.tonalIcon(
+                          onPressed: _busy
+                              ? null
+                              : () async {
+                                  final CharacterImage? chosen =
+                                      await _showCharacterImageDialog(
+                                        context,
+                                        repository,
+                                        _characterIds,
+                                      );
+                                  if (chosen != null) {
+                                    setState(() {
+                                      _image = chosen;
+                                      _showImageUrlField = false;
+                                    });
+                                  }
+                                },
+                          icon: const Icon(Icons.person),
+                          label: const Text('Character image'),
+                        ),
+                      if (_image != null)
+                        FilledButton.tonalIcon(
+                          onPressed: _busy
+                              ? null
+                              : () => setState(() {
+                                  _image = null;
+                                  _imageUrlController.clear();
+                                }),
+                          icon: const Icon(Icons.close),
+                          label: const Text('Remove'),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            if (_showImageUrlField) ...[
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _imageUrlController,
+                      decoration: const InputDecoration(
+                        labelText: 'Image URL or post link',
+                        hintText:
+                            'https://…/avatar.png or a Derpibooru / e621 / '
+                            'FurAffinity / Twitter post link',
+                        border: OutlineInputBorder(),
+                      ),
+                      keyboardType: TextInputType.url,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  IconButton(
+                    icon: const Icon(Icons.check),
+                    tooltip: 'Use this image',
+                    onPressed: () async {
+                      String url = _imageUrlController.text.trim();
+                      if (url.isEmpty || _busy) return;
+                      if (!url.startsWith('http://') &&
+                          !url.startsWith('https://')) {
+                        url = 'https://$url';
+                      }
+                      if (Uri.tryParse(url) == null) {
+                        setState(
+                          () => _error = 'That link does not look valid.',
+                        );
+                        return;
+                      }
+                      // One shared helper for both: a direct image
+                      // URL is stored as-is, a post link resolves
+                      // to the post's image first — an HTML post
+                      // page can never render as an image (same
+                      // as the template editor).
+                      setState(() {
+                        _busy = true;
+                        _error = null;
+                      });
+                      try {
+                        final String stored = await templateImageUrlForPaste(
+                          url,
+                          dio: widget.imageDio,
+                          furAffinityCookie: await _faCookie(context),
+                        );
+                        if (!mounted) return;
+                        setState(() {
+                          _busy = false;
+                          _image = CharacterImage.url(stored);
+                          _showImageUrlField = false;
+                          _error = null;
+                        });
+                      } on TemplateImageUrlException catch (e) {
+                        if (!mounted) return;
+                        setState(() {
+                          _busy = false;
+                          _error = e.message;
+                        });
+                      } on Object catch (e) {
+                        if (!mounted) return;
+                        setState(() {
+                          _busy = false;
+                          _error = 'Could not use that link ($e).';
+                        });
+                      }
+                    },
+                  ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 12),
+            TextField(
+              controller: _nameController,
+              decoration: const InputDecoration(
+                labelText: 'Name',
+                hintText: 'Juno',
+                border: OutlineInputBorder(),
+              ),
+              autofocus: contact == null,
+              textCapitalization: TextCapitalization.words,
+              onChanged: (_) => setState(() {}),
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<ContactCategory>(
+              initialValue: _category,
+              decoration: const InputDecoration(
+                labelText: 'Category',
+                border: OutlineInputBorder(),
+              ),
+              items: ContactCategory.values
+                  .map(
+                    (value) => DropdownMenuItem(
+                      value: value,
+                      child: Text(value.label),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (value) {
+                if (value != null) {
+                  setState(() => _category = value);
+                }
+              },
+            ),
+            if (_category == ContactCategory.custom) ...[
+              const SizedBox(height: 12),
+              TextField(
+                controller: _customLabelController,
+                decoration: const InputDecoration(
+                  labelText: 'Custom category',
+                  hintText: 'e.g. Roommate, Mod, Beta reader',
+                  border: OutlineInputBorder(),
+                ),
+                textCapitalization: TextCapitalization.words,
+              ),
+            ],
+            const SizedBox(height: 16),
+            Text('Characters', style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 4),
+            const Text(
+              'Their fursonas and OCs from the Characters gallery — '
+              'pick one of these when this contact requests a work.',
+            ),
+            const SizedBox(height: 8),
+            for (final int id in _characterIds)
+              FutureBuilder<StudioCharacter?>(
+                future: _characterRepository.get(id),
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState == ConnectionState.waiting) {
+                    return const Card(
+                      margin: EdgeInsets.only(bottom: 8),
+                      child: ListTile(
+                        dense: true,
+                        leading: SizedBox(
+                          width: 24,
+                          height: 24,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                        title: Text('Loading…'),
+                      ),
+                    );
+                  }
+                  final StudioCharacter? character = snapshot.data;
+                  return Card(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    child: ListTile(
+                      dense: true,
+                      leading: character == null
+                          ? const Icon(Icons.person_off_outlined)
+                          : character.images.isEmpty
+                          ? const Icon(Icons.person)
+                          : SizedBox(
+                              width: 40,
+                              height: 40,
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(4),
+                                child: CharacterImageView(
+                                  repository: _characterRepository,
+                                  image: character.images.first,
+                                  height: 40,
+                                  width: 40,
+                                ),
+                              ),
+                            ),
+                      title: Text(
+                        character?.name ?? 'Character no longer exists',
+                      ),
+                      subtitle: character == null
+                          ? const Text('It was deleted from the gallery.')
+                          : Text(character.type.label),
+                      trailing: IconButton(
+                        icon: const Icon(Icons.close),
+                        tooltip: 'Unlink character',
+                        onPressed: () =>
+                            setState(() => _characterIds.remove(id)),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            OutlinedButton.icon(
+              onPressed: _busy
+                  ? null
+                  : () async {
+                      final List<int>? picked =
+                          await _showCharacterPickerDialog(
+                            context,
+                            _characterRepository,
+                            _characterIds,
+                          );
+                      if (picked != null) {
+                        setState(() => _characterIds = picked);
+                      }
+                    },
+              icon: const Icon(Icons.add),
+              label: const Text('Link a character'),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              'Ways to reach them',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            if (_methods.isEmpty)
+              const Text('No methods yet — add at least one.'),
+            for (int i = 0; i < _methods.length; i++)
+              Card(
+                margin: const EdgeInsets.only(bottom: 8),
+                child: ListTile(
+                  dense: true,
+                  leading: Icon(_methodIcon(_methods[i].type)),
+                  title: Text(_methods[i].displayWithNetwork),
+                  subtitle: Text(_methods[i].type.label),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        icon: const Icon(Icons.edit),
+                        tooltip: 'Edit method',
+                        onPressed: () async {
+                          final ContactMethodEntry? edited =
+                              await _showMethodDialog(context, _methods[i]);
+                          if (edited != null) {
+                            setState(() => _methods[i] = edited);
+                          }
+                        },
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close),
+                        tooltip: 'Remove method',
+                        onPressed: () => setState(() => _methods.removeAt(i)),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            OutlinedButton.icon(
+              onPressed: () async {
+                final ContactMethodEntry? added = await _showMethodDialog(
+                  context,
+                  null,
+                );
+                if (added != null) {
+                  setState(() => _methods.add(added));
+                }
+              },
+              icon: const Icon(Icons.add),
+              label: const Text('Add method'),
+            ),
+            if (_busy) ...[
+              const SizedBox(height: 12),
+              const LinearProgressIndicator(),
+            ],
+            if (_error != null) ...[
+              const SizedBox(height: 12),
+              Text(
+                _error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () async {
+            final String name = _nameController.text.trim();
+            final String? customLabel = _category == ContactCategory.custom
+                ? _customLabelController.text.trim()
+                : null;
+            if (name.isEmpty) {
+              setState(() => _error = 'A name is needed.');
+              return;
+            }
+            if (_methods.isEmpty) {
+              setState(() => _error = 'Add at least one way to reach them.');
+              return;
+            }
+            if (_category == ContactCategory.custom &&
+                (customLabel == null || customLabel.isEmpty)) {
+              setState(() => _error = 'Name the custom category.');
+              return;
+            }
+            // Built fresh, not copyWith: switching the method
+            // list, the linked characters or the image must
+            // replace the old values, and copyWith cannot
+            // express an explicit null.
+            final Contact saved = Contact(
+              id: contact?.id,
+              name: name,
+              methods: _methods,
+              image: _image,
+              characterIds: _characterIds,
+              category: _category,
+              customLabel: customLabel,
+              createdAt: contact?.createdAt,
+            );
+            if (contact == null) {
+              await repository.insert(saved);
+            } else {
+              await repository.update(saved);
+            }
+            if (context.mounted) {
+              Navigator.of(context).pop(true);
+            }
+          },
+          child: const Text('Save'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Picks an image from the device and stores it as a local
+/// contact image. On Android the picker can return a content
+/// URI it cannot resolve to a path (`PlatformFile.path ==
+/// null`, e.g. picking from Google Photos): `withData` keeps
+/// the bytes so the file still saves instead of being silently
+/// dropped (same lesson as the template Pick-a-file fix).
+/// Returns null when the user cancels or the file cannot be
+/// read; in the second case the reason is reported through
+/// [onError] so the dialog can show it.
+Future<CharacterImage?> _pickImage(
+  ContactRepository repository,
+  void Function(String message) onError,
+) async {
+  final FilePickerResult? result = await FilePicker.platform.pickFiles(
+    dialogTitle: 'Pick a picture for this contact',
+    type: FileType.image,
+    withData: true,
+  );
+  final List<PlatformFile> picked = result?.files ?? [];
+  if (picked.isEmpty) return null;
+  try {
+    final PlatformFile file = picked.first;
+    final String stored;
+    if (file.path != null) {
+      stored = await repository.storeLocalImageFile(
+        File(file.path!),
+        file.name,
+      );
+    } else if (file.bytes != null) {
+      stored = await repository.storeLocalImageBytes(file.bytes!, file.name);
+    } else {
+      throw Exception('the picked file has no readable data');
+    }
+    return CharacterImage.local(stored);
+  } on Exception catch (e) {
+    onError('Could not save that image ($e). Try another file.');
+    return null;
+  }
+}
+
+/// The stored FurAffinity session cookies, for the post-link
+/// resolutions that need them (see [furAffinitySessionCookie]).
+Future<String?> _faCookie(BuildContext context) async {
+  try {
+    return await furAffinitySessionCookie(context);
+  } on Object {
+    return null;
+  }
+}
+
+/// Picks which gallery characters link to this contact: a list
+/// of every character with a checkbox per character, checked =
+/// linked. Returns the new list of ids, or null when cancelled.
+Future<List<int>?> _showCharacterPickerDialog(
+  BuildContext context,
+  CharacterRepository repository,
+  List<int> linked,
+) {
+  final Set<int> selected = linked.toSet();
+  return showDialog<List<int>>(
+    context: context,
+    builder: (context) => StatefulBuilder(
+      builder: (context, setDialogState) => AlertDialog(
+        title: const Text('Link characters'),
+        content: FutureBuilder<List<StudioCharacter>>(
+          future: repository.all(),
+          builder: (context, snapshot) {
+            if (snapshot.connectionState == ConnectionState.waiting) {
+              return const SizedBox(
+                width: 280,
+                height: 120,
+                child: Center(child: CircularProgressIndicator()),
+              );
+            }
+            final List<StudioCharacter> characters = snapshot.data ?? const [];
+            if (characters.isEmpty) {
+              return const SizedBox(
+                width: 280,
+                child: Text(
+                  'No characters in the gallery yet. Add one in '
+                  'Characters first.',
+                ),
+              );
+            }
+            return SizedBox(
+              width: 320,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final StudioCharacter character in characters)
+                      if (character.id != null)
+                        CheckboxListTile(
+                          value: selected.contains(character.id),
+                          onChanged: (value) => setDialogState(() {
+                            if (value ?? false) {
+                              selected.add(character.id!);
+                            } else {
+                              selected.remove(character.id!);
+                            }
+                          }),
+                          title: Text(character.name),
+                          subtitle: Text(character.type.label),
+                        ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(selected.toList()),
+            child: const Text('Done'),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+/// Picks one of the linked characters' images as the contact's
+/// avatar. Returns the chosen image, or null when cancelled (or
+/// when none of the linked characters has an image).
+Future<CharacterImage?> _showCharacterImageDialog(
+  BuildContext context,
+  ContactRepository repository,
+  List<int> characterIds,
+) {
+  final CharacterRepository characterRepository = CharacterRepository(
+    database: repository.database,
+  );
+  return showDialog<CharacterImage>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('Use a character image'),
+      content: FutureBuilder<List<StudioCharacter>>(
+        future: repository.linkedCharacters(
+          Contact(name: '', characterIds: characterIds),
+        ),
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const SizedBox(
+              width: 280,
+              height: 120,
+              child: Center(child: CircularProgressIndicator()),
+            );
+          }
+          final List<StudioCharacter> withImages = (snapshot.data ?? const [])
+              .where((character) => character.images.isNotEmpty)
+              .toList();
+          if (withImages.isEmpty) {
+            return const SizedBox(
+              width: 280,
+              child: Text('None of the linked characters has an image yet.'),
+            );
+          }
+          return SizedBox(
+            width: 320,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final StudioCharacter character in withImages)
+                    ListTile(
+                      leading: SizedBox(
+                        width: 40,
+                        height: 40,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(4),
+                          child: CharacterImageView(
+                            repository: characterRepository,
+                            image: character.images.first,
+                            height: 40,
+                            width: 40,
+                          ),
+                        ),
+                      ),
+                      title: Text(character.name),
+                      subtitle: Text(character.type.label),
+                      onTap: () =>
+                          Navigator.of(context).pop(character.images.first),
+                    ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+      ],
+    ),
+  );
+}
+
+IconData _methodIcon(ContactMethod method) => switch (method) {
+  ContactMethod.social => Icons.alternate_email,
+  ContactMethod.email => Icons.email,
+  ContactMethod.phone => Icons.phone,
+};
+
+/// The add/edit form for a single way to reach a contact:
+/// its type, the network (social only), and the value — a
+/// profile URL, an @handle, a username or a gamertag. Returns
+/// the method, or null when cancelled.
+Future<ContactMethodEntry?> _showMethodDialog(
+  BuildContext context,
+  ContactMethodEntry? method,
+) {
+  return showDialog<ContactMethodEntry>(
+    context: context,
+    builder: (context) => _MethodDialog(method: method),
+  );
+}
+
+/// The method form as a widget, so its [TextEditingController]s
+/// live in [State] and are disposed in [State.dispose] — see
+/// [ContactEditDialog] for why disposing them when the
+/// `showDialog` future completes is too early.
+class _MethodDialog extends StatefulWidget {
+  const _MethodDialog({this.method});
+
+  final ContactMethodEntry? method;
+
+  @override
+  State<_MethodDialog> createState() => _MethodDialogState();
+}
+
+class _MethodDialogState extends State<_MethodDialog> {
+  late final TextEditingController _valueController = TextEditingController(
+    text: widget.method?.value,
+  );
+  late final TextEditingController _networkController = TextEditingController();
+
+  late ContactMethod _type = widget.method?.type ?? ContactMethod.social;
+
+  // The network picker: a suggestion, or 'Other…' with a
+  // free-text field. A saved network that is not a suggestion
+  // opens as 'Other…' with its text filled in.
+  late String? _networkChoice = widget.method?.network;
+
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_networkChoice != null &&
+        !suggestedSocialNetworks.contains(_networkChoice)) {
+      _networkController.text = _networkChoice!;
+      _networkChoice = _otherNetwork;
+    }
+  }
+
+  @override
+  void dispose() {
+    _valueController.dispose();
+    _networkController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.method == null ? 'Add method' : 'Edit method'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          DropdownButtonFormField<ContactMethod>(
+            initialValue: _type,
+            decoration: const InputDecoration(
+              labelText: 'Contact method',
+              border: OutlineInputBorder(),
+            ),
+            items: ContactMethod.values
+                .map(
+                  (value) =>
+                      DropdownMenuItem(value: value, child: Text(value.label)),
+                )
+                .toList(),
+            onChanged: (value) {
+              if (value != null) {
+                setState(() => _type = value);
+              }
+            },
+          ),
+          if (_type == ContactMethod.social) ...[
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String>(
+              initialValue: _networkChoice,
+              decoration: const InputDecoration(
+                labelText: 'Network',
+                border: OutlineInputBorder(),
+              ),
+              items: [
+                for (final String network in suggestedSocialNetworks)
+                  DropdownMenuItem(value: network, child: Text(network)),
+                const DropdownMenuItem(
+                  value: _otherNetwork,
+                  child: Text('Other…'),
+                ),
+              ],
+              onChanged: (value) {
+                setState(() => _networkChoice = value);
+              },
+            ),
+            if (_networkChoice == _otherNetwork) ...[
+              const SizedBox(height: 12),
+              TextField(
+                controller: _networkController,
+                decoration: const InputDecoration(
+                  labelText: 'Network name',
+                  hintText: 'My network',
+                  border: OutlineInputBorder(),
+                ),
+                textCapitalization: TextCapitalization.words,
+              ),
+            ],
+          ],
+          const SizedBox(height: 12),
+          TextField(
+            controller: _valueController,
+            decoration: InputDecoration(
+              labelText: _valueLabel(_type),
+              hintText: _valueHint(_type),
+              border: const OutlineInputBorder(),
+            ),
+            keyboardType: _valueKeyboardType(_type),
+            autofocus: widget.method == null,
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: 12),
+            Text(
+              _error!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ],
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () {
+            final String value = _valueController.text.trim();
+            final String? network = _type == ContactMethod.social
+                ? (_networkChoice == _otherNetwork
+                      ? _networkController.text.trim()
+                      : _networkChoice)
+                : null;
+            if (value.isEmpty) {
+              setState(
+                () => _error =
+                    'A username, link, address or number '
+                    'is needed.',
+              );
+              return;
+            }
+            if (_type == ContactMethod.email && !value.contains('@')) {
+              setState(
+                () => _error = 'That email address does not look valid.',
+              );
+              return;
+            }
+            Navigator.of(context).pop(
+              ContactMethodEntry(type: _type, network: network, value: value),
+            );
+          },
+          child: const Text('Save'),
+        ),
+      ],
+    );
+  }
+}
+
+const String _otherNetwork = 'other';
+
+String _valueLabel(ContactMethod method) => switch (method) {
+  ContactMethod.social => 'Username or link',
+  ContactMethod.email => 'Email address',
+  ContactMethod.phone => 'Phone number',
+};
+
+String _valueHint(ContactMethod method) => switch (method) {
+  ContactMethod.social => '@handle or https://…',
+  ContactMethod.email => 'someone@example.com',
+  ContactMethod.phone => '+52 55 1234 5678',
+};
+
+TextInputType _valueKeyboardType(ContactMethod method) => switch (method) {
+  ContactMethod.social => TextInputType.text,
+  ContactMethod.email => TextInputType.emailAddress,
+  ContactMethod.phone => TextInputType.phone,
+};

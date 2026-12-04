@@ -17,7 +17,7 @@ import 'package:flutter/material.dart';
 /// Grouped and filtered by provider and by user-created
 /// category, searchable by name, tags, category or provider.
 /// Tap a material to edit it; the + button adds one. Materials
-/// picked here are the ones a traditional Custom Request can
+/// picked here are the ones a traditional Custom Template can
 /// list (see [WorkMaterialsPicker]).
 class MaterialsPage extends StatefulWidget {
   const MaterialsPage({super.key});
@@ -152,6 +152,8 @@ class _MaterialsPageState extends State<MaterialsPage> {
           ],
         ),
       ),
+      // Sections keep the menu button: the drawer lives on this page.
+      drawer: const RouterDrawer(),
       floatingActionButton: FloatingActionButton(
         onPressed: () => _editMaterial(),
         tooltip: 'Add material',

@@ -20,6 +20,8 @@ class SettingsPage extends StatelessWidget {
     return Consumer<Settings>(
       builder: (context, settings, child) => Scaffold(
         appBar: const DefaultAppBar(title: Text('Settings')),
+        // Sections keep the menu button: the drawer lives on this page.
+        drawer: const RouterDrawer(),
         body: LimitedWidthLayout.builder(
           builder: (context) => ListView(
             primary: true,

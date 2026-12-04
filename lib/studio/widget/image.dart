@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
+import 'package:provider/provider.dart';
 
 /// Shows one of a character's images: a local file from the
 /// characters folder, or a remote image (e.g. the linked
@@ -41,8 +43,12 @@ class CharacterImageView extends StatelessWidget {
         },
       );
     }
+    // The cache manager comes from the tree, like every other
+    // image in the app: the test cache manager serves no images,
+    // and the real one is the app's configured cache.
     return CachedNetworkImage(
       imageUrl: image.path,
+      cacheManager: context.read<BaseCacheManager>(),
       height: height,
       width: width,
       fit: fit,

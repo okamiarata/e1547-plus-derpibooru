@@ -139,7 +139,11 @@ class CharacterProfileSyncResult {
   /// Returns [existing] with the imported fields applied: a field
   /// is only overwritten when the result carries a non-empty
   /// value for it, and new image URLs are appended (never
-  /// replacing the local images). Tags are never applied.
+  /// replacing the local images). Tags are never applied. The
+  /// profile origin is always recorded on the character
+  /// (`profileSource`), so the character shows under this source
+  /// in the gallery filter — even when every other field was
+  /// already filled in.
   StudioCharacter applyTo(StudioCharacter existing) {
     final List<CharacterImage> images = List.of(existing.images);
     for (final CharacterImage image in this.images) {
@@ -154,6 +158,7 @@ class CharacterProfileSyncResult {
       pronouns: pronouns.isNotEmpty ? pronouns : null,
       lore: lore.isNotEmpty ? lore : null,
       images: images,
+      profileSource: source,
     );
   }
 }

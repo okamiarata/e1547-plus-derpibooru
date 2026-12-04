@@ -140,6 +140,8 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
       appBar: const TransparentAppBar(
         child: DefaultAppBar(title: Text('Tasks')),
       ),
+      // Sections keep the menu button: the drawer lives on this page.
+      drawer: const RouterDrawer(),
       floatingActionButton: FloatingActionButton(
         onPressed: () => _openEditor(null, _selectedDay),
         tooltip: 'Add task',
@@ -166,6 +168,11 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
                   _selectedDay,
                   tasks,
                   works,
+                );
+                // Art events are reference data, not due items: they
+                // get their own section under the day's dues.
+                final List<ArtEvent> selectedDayEvents = artEventsOn(
+                  _selectedDay,
                 );
                 return ListView(
                   padding: LimitedWidthLayout.of(
@@ -221,10 +228,29 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     const SizedBox(height: 8),
-                    if (selectedItems.isEmpty)
+                    if (selectedItems.isEmpty && selectedDayEvents.isEmpty)
                       const Text('Nothing due this day.')
                     else
                       for (final _DueItem item in selectedItems) _dueTile(item),
+                    if (selectedDayEvents.isNotEmpty) ...[
+                      const SizedBox(height: 16),
+                      Text(
+                        'Art events',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 8),
+                      for (final ArtEvent event in selectedDayEvents)
+                        Card(
+                          child: ListTile(
+                            leading: const Icon(Icons.palette),
+                            title: Text(event.name),
+                            subtitle: Text(
+                              '${event.dateLabel(_selectedDay.year)} • '
+                              '${event.blurb}',
+                            ),
+                          ),
+                        ),
+                    ],
                     const SizedBox(height: 16),
                     const Divider(),
                     Text(
@@ -319,6 +345,10 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
             final bool selected = day == _selectedDay;
             final bool isToday = day == today;
             final bool hasDue = _hasDue(day, tasks, works);
+            // Art events mark the day with a second dot in the
+            // theme's tertiary color — distinct from the primary
+            // dot of due works/tasks. A day can show both.
+            final bool hasEvent = artEventsOn(day).isNotEmpty;
             return InkWell(
               onTap: () => setState(() => _selectedDay = day),
               customBorder: const CircleBorder(),
@@ -344,11 +374,24 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
                   ),
                   SizedBox(
                     height: 6,
-                    child: hasDue
-                        ? Icon(
-                            Icons.circle,
-                            size: 5,
-                            color: Theme.of(context).colorScheme.primary,
+                    child: (hasDue || hasEvent)
+                        ? Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (hasDue)
+                                Icon(
+                                  Icons.circle,
+                                  size: 5,
+                                  color: Theme.of(context).colorScheme.primary,
+                                ),
+                              if (hasDue && hasEvent) const SizedBox(width: 2),
+                              if (hasEvent)
+                                Icon(
+                                  Icons.circle,
+                                  size: 5,
+                                  color: Theme.of(context).colorScheme.tertiary,
+                                ),
+                            ],
                           )
                         : null,
                   ),

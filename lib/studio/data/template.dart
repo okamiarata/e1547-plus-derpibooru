@@ -5,7 +5,7 @@ import 'package:e1547/studio/data/currency.dart';
 import 'package:e1547/studio/data/material.dart';
 import 'package:e1547/studio/data/software.dart';
 
-/// One saved commission template ("Custom Request") — a
+/// One saved commission template ("Custom Template") — a
 /// reusable price for one kind of commission, in one medium.
 ///
 /// The artist sets their own cost; no price is hard-coded here.

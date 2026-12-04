@@ -36,6 +36,7 @@
 /// the hidden-WebView executor runs the same GET instead (see
 /// `FurAffinityWebExecutor`).
 
+import 'package:dio/dio.dart';
 import 'package:intl/intl.dart';
 
 /// Whether [host] (a full URL such as `https://furaffinity.net`,
@@ -303,6 +304,28 @@ const String furAffinityChallengeHelp =
     'FurAffinity asked for a browser check. Sign in on the website '
     'again to refresh it: open this account, tap Edit, then '
     '"Website session", and sign in (tick "Remember me").';
+
+/// Thrown when FurAffinity answers a request with a Cloudflare
+/// challenge (or a plain 403 from it) instead of content: the
+/// stored `cf_clearance` is stale or missing, and only a fresh
+/// sign-in in a real browser mints a new one — Dio can never mint
+/// one itself, so this is not a plain fetch failure. The UI treats
+/// it as a re-login prompt (visible WebView sign-in, then retry),
+/// not as "host unavailable": the site is up, the clearance is
+/// what died.
+///
+/// A [DioException] so the existing `on ClientException` paths
+/// (availability check, error surfacing) keep catching it.
+class FurAffinityChallengeException extends DioException {
+  FurAffinityChallengeException({required super.requestOptions, super.response})
+    : super(message: furAffinityChallengeHelp);
+
+  /// Builds the exception for a request that never got a
+  /// [Response] (e.g. the hidden-WebView fav toggle, which only
+  /// reports a status code).
+  factory FurAffinityChallengeException.forPath(String path) =>
+      FurAffinityChallengeException(requestOptions: RequestOptions(path: path));
+}
 
 /// Parses a FurAffinity file-size string (`1.2 MB`, `345 KB`,
 /// `2.1 GB`, `123 bytes`) into bytes, or `null` when it cannot be

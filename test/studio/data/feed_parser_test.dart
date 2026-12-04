@@ -352,6 +352,149 @@ void main() {
     });
   });
 
+  group('parseFeedXml — summaries strip style and script blocks', () {
+    test('a newsletter stylesheet never reaches the summary', () {
+      // Shaped on the FurryRefuge news feed Okami screenshotted
+      // (2026-12-04): a MailPoet <style> block inside the CDATA
+      // description leaked its whole CSS into the item subtitle.
+      const String xml = '''
+        <rss version="2.0"><channel><title>FurryRefuge News</title>
+          <item><title>Yesterday in the Furry Fandom</title>
+            <link>https://news.furryrefuge.com/yesterday</link>
+            <description><![CDATA[<style type="text/css">@media screen and (max-width: 480px) { .mailpoet_button {width:100% !important;} } @media screen and (max-width: 480px) { .mailpoet_text {width:100% !important;} }</style><p>Yesterday in the Furry Fandom</p><p>The news of the day.</p>]]></description>
+            <pubDate>Mon, 30 Nov 2026 12:00:00 +0000</pubDate>
+          </item>
+        </channel></rss>
+      ''';
+      final FeedParseResult result = parseFeedXml(
+        xml,
+        feedUrl: 'https://news.furryrefuge.com/',
+      );
+      final FeedItem item = result.items.single;
+      expect(item.summary, contains('The news of the day.'));
+      expect(item.summary, isNot(contains('mailpoet')));
+      expect(item.summary, isNot(contains('@media')));
+      expect(item.summary, isNot(contains('480px')));
+      expect(item.summary, isNot(contains('!important')));
+    });
+
+    test('script blocks are stripped the same way', () {
+      const String xml = '''
+        <rss version="2.0"><channel><title>T</title>
+          <item><title>Scripted</title><link>https://example.com/a</link>
+            <description><![CDATA[<script>track('x');</script><p>Real text.</p>]]></description>
+          </item>
+        </channel></rss>
+      ''';
+      final FeedItem item = parseFeedXml(
+        xml,
+        feedUrl: 'https://example.com/feed',
+      ).items.single;
+      expect(item.summary, 'Real text.');
+      expect(item.summary, isNot(contains('track')));
+    });
+  });
+
+  group('parseFeedXml — content, media and images', () {
+    test('RSS keeps the enclosure media URL and wraps plain bodies', () {
+      final FeedParseResult result = parseFeedXml(
+        loadXml('rss-podcast.xml'),
+        feedUrl: 'https://example.com/furryfm/rss',
+      );
+      expect(result.items[0].mediaUrl, 'https://example.com/furryfm/ep42.mp3');
+      expect(result.items[1].mediaUrl, 'https://example.com/furryfm/ep41.mp4');
+      expect(result.items[2].mediaUrl, 'https://example.com/furryfm/ep40.mp3');
+      // A plain-text description becomes a paragraph body.
+      expect(
+        result.items[0].content,
+        '<p>How to stay cool in a full suit.</p>',
+      );
+    });
+
+    test('RSS content:encoded is the body, description the fallback', () {
+      final FeedParseResult result = parseFeedXml(
+        loadXml('rss-flayrah.xml'),
+        feedUrl: feedUrl,
+      );
+      expect(
+        result.items[0].content,
+        contains('One thousand furries attended'),
+      );
+      expect(
+        result.items[1].content,
+        contains('Grand Theft Auto game (GTA 6)'),
+      );
+    });
+
+    test('Atom keeps the thumbnail as the image and no flash media URL', () {
+      final FeedParseResult result = parseFeedXml(
+        loadXml('atom-youtube.xml'),
+        feedUrl:
+            'https://www.youtube.com/feeds/videos.xml?channel_id=UC_x5XG1OV2P6uZZ5FSM9Ttw',
+      );
+      expect(
+        result.items[0].imageUrl,
+        'https://i4.ytimg.com/vi/o4SSoURPODY/hqdefault.jpg',
+      );
+      // The YouTube media:content is a Flash player URL, not the
+      // video — the reader embeds from the watch link instead.
+      expect(result.items[0].mediaUrl, isNull);
+      expect(result.items[1].imageUrl, isNull);
+    });
+
+    test('RSS-Bridge Atom keeps thumbnails and enclosure links', () {
+      final FeedParseResult result = parseFeedXml(
+        loadXml('atom-rssbridge.xml'),
+        feedUrl: 'https://rss-bridge.org/bridge01/',
+      );
+      expect(
+        result.items[0].imageUrl,
+        'https://img.youtube.com/vi/GaPpzKrdoLk/0.jpg',
+      );
+      expect(result.items[1].mediaUrl, 'https://example.com/ep42.mp3');
+    });
+
+    test('the first image in the body becomes the image', () {
+      const String xml = '''
+        <rss version="2.0"><channel><title>T</title>
+          <item><title>Pic</title><link>https://example.com/pic</link>
+            <description><![CDATA[<p>Look at this</p><img src="https://example.com/pic.jpg" alt="pic">]]></description>
+          </item>
+        </channel></rss>
+      ''';
+      final FeedItem item = parseFeedXml(
+        xml,
+        feedUrl: 'https://example.com/feed',
+      ).items.single;
+      expect(item.imageUrl, 'https://example.com/pic.jpg');
+      expect(item.content, contains('<img src="https://example.com/pic.jpg"'));
+    });
+  });
+
+  group('parseFeed — JSON Feed content and media', () {
+    test('content_html, attachments and plain-text wrapping', () {
+      final FeedParseResult result = parseFeed(
+        File(
+          'test/studio/data/fixtures/feeds/json-feed.json',
+        ).readAsStringSync(),
+        feedUrl: 'https://rss-bridge.org/bridge01/',
+      );
+      expect(result.items[0].mediaUrl, 'https://example.com/medgemma.mp4');
+      expect(
+        result.items[0].content,
+        '<p>Healthcare workers in hospitals face high patient volumes.</p>',
+      );
+      expect(result.items[1].mediaUrl, 'https://example.com/ep42.mp3');
+      expect(
+        result.items[1].content,
+        '<p>How to stay cool in a full suit. Shownotes inside.</p>',
+      );
+      expect(result.items[2].content, '<p>Plain text shownotes.</p>');
+      expect(result.items[2].mediaUrl, isNull);
+      expect(result.items[2].imageUrl, isNull);
+    });
+  });
+
   group('FeedCategory / FeedItemKind', () {
     test('unknown names fall back to the defaults', () {
       expect(FeedCategory.fromName('mystery'), FeedCategory.general);

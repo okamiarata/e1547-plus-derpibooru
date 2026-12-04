@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:drift/drift.dart';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/studio/data/character.dart';
+import 'package:e1547/studio/data/character_campaign.dart';
+import 'package:e1547/studio/data/character_story.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -16,6 +18,11 @@ import 'package:path_provider/path_provider.dart';
 /// `characters/` folder; the table only keeps their file names.
 /// Deleting a character deletes its local image files too (remote
 /// `url` images are never touched).
+///
+/// This repository also stores the characters-mode writing
+/// data (schema v21): the creation tasks and campaigns with
+/// their mission bitácora, and the stories with their chapters
+/// and cast — all local tables, same raw-SQL pattern.
 ///
 /// [version] is static on purpose: every repository instance —
 /// every page — shares it, so a write from an editor refreshes
@@ -49,6 +56,8 @@ class CharacterRepository {
     'tag_source',
     'tag_link',
     'tag_updated',
+    'profile_source',
+    'roleplay_system',
     'created_at',
     'updated_at',
   ];
@@ -71,6 +80,8 @@ class CharacterRepository {
     character.tagSource,
     character.tagLink,
     character.tagUpdated?.toIso8601String(),
+    character.profileSource,
+    character.roleplaySystem,
     character.createdAt.toIso8601String(),
     character.updatedAt.toIso8601String(),
   ];
@@ -145,6 +156,565 @@ class CharacterRepository {
         }
       }
     }
+    version.value++;
+  }
+
+  // ------------------------------------------------------- campaigns
+
+  static const List<String> _campaignColumns = [
+    'name',
+    'system',
+    'notes',
+    'created_at',
+    'updated_at',
+  ];
+
+  List<Object?> _campaignValues(CharacterCampaign campaign) => [
+    campaign.name,
+    campaign.system,
+    campaign.notes,
+    campaign.createdAt.toIso8601String(),
+    campaign.updatedAt.toIso8601String(),
+  ];
+
+  Future<List<CharacterCampaign>> allCampaigns() async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT * FROM character_campaigns_table ORDER BY updated_at DESC',
+        )
+        .get();
+    return rows.map((row) => CharacterCampaign.fromRow(row.data)).toList();
+  }
+
+  /// Inserts [campaign] and returns its new id.
+  Future<int> insertCampaign(CharacterCampaign campaign) async {
+    final DateTime now = DateTime.now();
+    final CharacterCampaign stored = campaign.copyWith(
+      createdAt: now,
+      updatedAt: now,
+    );
+    final String placeholders = List.filled(
+      _campaignColumns.length,
+      '?',
+    ).join(', ');
+    await database.customStatement(
+      'INSERT INTO character_campaigns_table (${_campaignColumns.join(', ')}) '
+      'VALUES ($placeholders)',
+      _campaignValues(stored),
+    );
+    final QueryRow row = await database
+        .customSelect('SELECT last_insert_rowid() AS id')
+        .getSingle();
+    version.value++;
+    return row.read<int>('id');
+  }
+
+  Future<void> updateCampaign(CharacterCampaign campaign) async {
+    final int? id = campaign.id;
+    if (id == null) {
+      throw ArgumentError('Cannot update a campaign without an id.');
+    }
+    final CharacterCampaign stored = campaign.copyWith(
+      updatedAt: DateTime.now(),
+    );
+    final String assignments = _campaignColumns
+        .map((column) => '$column = ?')
+        .join(', ');
+    await database.customStatement(
+      'UPDATE character_campaigns_table SET $assignments WHERE id = ?',
+      [..._campaignValues(stored), id],
+    );
+    version.value++;
+  }
+
+  /// Deletes the campaign and its missions (no foreign-key
+  /// cascade is declared on the tables — see storage.dart v21).
+  Future<void> deleteCampaign(int id) async {
+    await database.customStatement(
+      'DELETE FROM character_missions_table WHERE campaign_id = ?',
+      [id],
+    );
+    await database.customStatement(
+      'DELETE FROM character_campaigns_table WHERE id = ?',
+      [id],
+    );
+    version.value++;
+  }
+
+  // -------------------------------------------------------- missions
+
+  static const List<String> _missionColumns = [
+    'campaign_id',
+    'title',
+    'notes',
+    'done',
+    'position',
+    'created_at',
+    'updated_at',
+  ];
+
+  List<Object?> _missionValues(CharacterMission mission) => [
+    mission.campaignId,
+    mission.title,
+    mission.notes,
+    if (mission.done) 1 else 0,
+    mission.position,
+    mission.createdAt.toIso8601String(),
+    mission.updatedAt.toIso8601String(),
+  ];
+
+  /// The campaign's missions in bitácora order (position).
+  Future<List<CharacterMission>> missionsForCampaign(int campaignId) async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT * FROM character_missions_table WHERE campaign_id = ? '
+          'ORDER BY position ASC, id ASC',
+          variables: [Variable.withInt(campaignId)],
+        )
+        .get();
+    return rows.map((row) => CharacterMission.fromRow(row.data)).toList();
+  }
+
+  /// Inserts [mission] at the end of its campaign and returns its
+  /// new id.
+  Future<int> insertMission(CharacterMission mission) async {
+    final QueryRow row = await database
+        .customSelect(
+          'SELECT COALESCE(MAX(position), -1) + 1 AS next '
+          'FROM character_missions_table WHERE campaign_id = ?',
+          variables: [Variable.withInt(mission.campaignId)],
+        )
+        .getSingle();
+    final DateTime now = DateTime.now();
+    final CharacterMission stored = mission.copyWith(
+      position: row.read<int>('next'),
+      createdAt: now,
+      updatedAt: now,
+    );
+    final String placeholders = List.filled(
+      _missionColumns.length,
+      '?',
+    ).join(', ');
+    await database.customStatement(
+      'INSERT INTO character_missions_table (${_missionColumns.join(', ')}) '
+      'VALUES ($placeholders)',
+      _missionValues(stored),
+    );
+    final QueryRow idRow = await database
+        .customSelect('SELECT last_insert_rowid() AS id')
+        .getSingle();
+    version.value++;
+    return idRow.read<int>('id');
+  }
+
+  Future<void> updateMission(CharacterMission mission) async {
+    final int? id = mission.id;
+    if (id == null) {
+      throw ArgumentError('Cannot update a mission without an id.');
+    }
+    final CharacterMission stored = mission.copyWith(updatedAt: DateTime.now());
+    final String assignments = _missionColumns
+        .map((column) => '$column = ?')
+        .join(', ');
+    await database.customStatement(
+      'UPDATE character_missions_table SET $assignments WHERE id = ?',
+      [..._missionValues(stored), id],
+    );
+    version.value++;
+  }
+
+  /// Flips only the done flag (no activity entry — checking a
+  /// mission off is not history worth keeping).
+  Future<void> setMissionDone(CharacterMission mission, bool done) async {
+    final int? id = mission.id;
+    if (id == null) {
+      throw ArgumentError('Cannot update a mission without an id.');
+    }
+    await database.customStatement(
+      'UPDATE character_missions_table SET done = ?, updated_at = ? '
+      'WHERE id = ?',
+      [if (done) 1 else 0, DateTime.now().toIso8601String(), id],
+    );
+    version.value++;
+  }
+
+  Future<void> deleteMission(int id) async {
+    await database.customStatement(
+      'DELETE FROM character_missions_table WHERE id = ?',
+      [id],
+    );
+    version.value++;
+  }
+
+  /// Moves [mission] one step up (`up: true`) or down in its
+  /// campaign, swapping positions with its neighbour. A no-op
+  /// at the ends.
+  Future<void> moveMission(CharacterMission mission, {required bool up}) async {
+    final List<CharacterMission> missions = await missionsForCampaign(
+      mission.campaignId,
+    );
+    final int index = missions.indexWhere((m) => m.id == mission.id);
+    final int swapIndex = up ? index - 1 : index + 1;
+    if (index < 0 || swapIndex < 0 || swapIndex >= missions.length) return;
+    final CharacterMission other = missions[swapIndex];
+    await database.customStatement(
+      'UPDATE character_missions_table SET position = ? WHERE id = ?',
+      [other.position, mission.id],
+    );
+    await database.customStatement(
+      'UPDATE character_missions_table SET position = ? WHERE id = ?',
+      [mission.position, other.id],
+    );
+    version.value++;
+  }
+
+  // -------------------------------------------------- creation tasks
+
+  static const List<String> _creationTaskColumns = [
+    'character_id',
+    'title',
+    'notes',
+    'due_date',
+    'done',
+    'created_at',
+    'updated_at',
+  ];
+
+  List<Object?> _creationTaskValues(CharacterCreationTask task) => [
+    task.characterId,
+    task.title,
+    task.notes,
+    task.dueDate?.toIso8601String(),
+    if (task.done) 1 else 0,
+    task.createdAt.toIso8601String(),
+    task.updatedAt.toIso8601String(),
+  ];
+
+  Future<List<CharacterCreationTask>> allCreationTasks() async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT * FROM character_creation_tasks_table ORDER BY '
+          'done ASC, due_date IS NULL ASC, due_date ASC, updated_at DESC',
+        )
+        .get();
+    return rows.map((row) => CharacterCreationTask.fromRow(row.data)).toList();
+  }
+
+  /// Inserts [task] and returns its new id.
+  Future<int> insertCreationTask(CharacterCreationTask task) async {
+    final DateTime now = DateTime.now();
+    final CharacterCreationTask stored = task.copyWith(
+      createdAt: now,
+      updatedAt: now,
+    );
+    final String placeholders = List.filled(
+      _creationTaskColumns.length,
+      '?',
+    ).join(', ');
+    await database.customStatement(
+      'INSERT INTO character_creation_tasks_table '
+      '(${_creationTaskColumns.join(', ')}) VALUES ($placeholders)',
+      _creationTaskValues(stored),
+    );
+    final QueryRow row = await database
+        .customSelect('SELECT last_insert_rowid() AS id')
+        .getSingle();
+    version.value++;
+    return row.read<int>('id');
+  }
+
+  Future<void> updateCreationTask(CharacterCreationTask task) async {
+    final int? id = task.id;
+    if (id == null) {
+      throw ArgumentError('Cannot update a creation task without an id.');
+    }
+    final CharacterCreationTask stored = task.copyWith(
+      updatedAt: DateTime.now(),
+    );
+    final String assignments = _creationTaskColumns
+        .map((column) => '$column = ?')
+        .join(', ');
+    await database.customStatement(
+      'UPDATE character_creation_tasks_table SET $assignments WHERE id = ?',
+      [..._creationTaskValues(stored), id],
+    );
+    version.value++;
+  }
+
+  /// Flips only the done flag (no activity entry — checking a
+  /// task off is not history worth keeping).
+  Future<void> setCreationTaskDone(
+    CharacterCreationTask task,
+    bool done,
+  ) async {
+    final int? id = task.id;
+    if (id == null) {
+      throw ArgumentError('Cannot update a creation task without an id.');
+    }
+    await database.customStatement(
+      'UPDATE character_creation_tasks_table SET done = ?, updated_at = ? '
+      'WHERE id = ?',
+      [if (done) 1 else 0, DateTime.now().toIso8601String(), id],
+    );
+    version.value++;
+  }
+
+  Future<void> deleteCreationTask(int id) async {
+    await database.customStatement(
+      'DELETE FROM character_creation_tasks_table WHERE id = ?',
+      [id],
+    );
+    version.value++;
+  }
+
+  // ---------------------------------------------------------- stories
+
+  static const List<String> _storyColumns = [
+    'title',
+    'synopsis',
+    'finished',
+    'nsfw',
+    'created_at',
+    'updated_at',
+  ];
+
+  List<Object?> _storyValues(CharacterStory story) => [
+    story.title,
+    story.synopsis,
+    if (story.finished) 1 else 0,
+    if (story.nsfw) 1 else 0,
+    story.createdAt.toIso8601String(),
+    story.updatedAt.toIso8601String(),
+  ];
+
+  Future<List<CharacterStory>> allStories() async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT * FROM character_stories_table ORDER BY updated_at DESC',
+        )
+        .get();
+    return rows.map((row) => CharacterStory.fromRow(row.data)).toList();
+  }
+
+  Future<CharacterStory?> getStory(int id) async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT * FROM character_stories_table WHERE id = ?',
+          variables: [Variable.withInt(id)],
+        )
+        .get();
+    if (rows.isEmpty) return null;
+    return CharacterStory.fromRow(rows.single.data);
+  }
+
+  /// Inserts [story] and returns its new id.
+  Future<int> insertStory(CharacterStory story) async {
+    final DateTime now = DateTime.now();
+    final CharacterStory stored = story.copyWith(
+      createdAt: now,
+      updatedAt: now,
+    );
+    final String placeholders = List.filled(
+      _storyColumns.length,
+      '?',
+    ).join(', ');
+    await database.customStatement(
+      'INSERT INTO character_stories_table (${_storyColumns.join(', ')}) '
+      'VALUES ($placeholders)',
+      _storyValues(stored),
+    );
+    final QueryRow row = await database
+        .customSelect('SELECT last_insert_rowid() AS id')
+        .getSingle();
+    version.value++;
+    return row.read<int>('id');
+  }
+
+  Future<void> updateStory(CharacterStory story) async {
+    final int? id = story.id;
+    if (id == null) {
+      throw ArgumentError('Cannot update a story without an id.');
+    }
+    final CharacterStory stored = story.copyWith(updatedAt: DateTime.now());
+    final String assignments = _storyColumns
+        .map((column) => '$column = ?')
+        .join(', ');
+    await database.customStatement(
+      'UPDATE character_stories_table SET $assignments WHERE id = ?',
+      [..._storyValues(stored), id],
+    );
+    version.value++;
+  }
+
+  /// Deletes the story, its chapters and its cast rows (no
+  /// foreign-key cascade is declared on the tables — see
+  /// storage.dart v21).
+  Future<void> deleteStory(int id) async {
+    await database.customStatement(
+      'DELETE FROM character_chapters_table WHERE story_id = ?',
+      [id],
+    );
+    await database.customStatement(
+      'DELETE FROM character_story_cast_table WHERE story_id = ?',
+      [id],
+    );
+    await database.customStatement(
+      'DELETE FROM character_stories_table WHERE id = ?',
+      [id],
+    );
+    version.value++;
+  }
+
+  // --------------------------------------------------------- chapters
+
+  static const List<String> _chapterColumns = [
+    'story_id',
+    'title',
+    'body',
+    'position',
+    'created_at',
+    'updated_at',
+  ];
+
+  List<Object?> _chapterValues(CharacterChapter chapter) => [
+    chapter.storyId,
+    chapter.title,
+    chapter.body,
+    chapter.position,
+    chapter.createdAt.toIso8601String(),
+    chapter.updatedAt.toIso8601String(),
+  ];
+
+  /// The story's chapters in reading order (position).
+  Future<List<CharacterChapter>> chaptersForStory(int storyId) async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT * FROM character_chapters_table WHERE story_id = ? '
+          'ORDER BY position ASC, id ASC',
+          variables: [Variable.withInt(storyId)],
+        )
+        .get();
+    return rows.map((row) => CharacterChapter.fromRow(row.data)).toList();
+  }
+
+  /// Inserts [chapter] at the end of its story and returns its
+  /// new id.
+  Future<int> insertChapter(CharacterChapter chapter) async {
+    final QueryRow row = await database
+        .customSelect(
+          'SELECT COALESCE(MAX(position), -1) + 1 AS next '
+          'FROM character_chapters_table WHERE story_id = ?',
+          variables: [Variable.withInt(chapter.storyId)],
+        )
+        .getSingle();
+    final DateTime now = DateTime.now();
+    final CharacterChapter stored = chapter.copyWith(
+      position: row.read<int>('next'),
+      createdAt: now,
+      updatedAt: now,
+    );
+    final String placeholders = List.filled(
+      _chapterColumns.length,
+      '?',
+    ).join(', ');
+    await database.customStatement(
+      'INSERT INTO character_chapters_table (${_chapterColumns.join(', ')}) '
+      'VALUES ($placeholders)',
+      _chapterValues(stored),
+    );
+    final QueryRow idRow = await database
+        .customSelect('SELECT last_insert_rowid() AS id')
+        .getSingle();
+    version.value++;
+    return idRow.read<int>('id');
+  }
+
+  Future<void> updateChapter(CharacterChapter chapter) async {
+    final int? id = chapter.id;
+    if (id == null) {
+      throw ArgumentError('Cannot update a chapter without an id.');
+    }
+    final CharacterChapter stored = chapter.copyWith(updatedAt: DateTime.now());
+    final String assignments = _chapterColumns
+        .map((column) => '$column = ?')
+        .join(', ');
+    await database.customStatement(
+      'UPDATE character_chapters_table SET $assignments WHERE id = ?',
+      [..._chapterValues(stored), id],
+    );
+    version.value++;
+  }
+
+  Future<void> deleteChapter(int id) async {
+    await database.customStatement(
+      'DELETE FROM character_chapters_table WHERE id = ?',
+      [id],
+    );
+    version.value++;
+  }
+
+  /// Moves [chapter] one step up (`up: true`) or down in its
+  /// story, swapping positions with its neighbour. A no-op at
+  /// the ends.
+  Future<void> moveChapter(CharacterChapter chapter, {required bool up}) async {
+    final List<CharacterChapter> chapters = await chaptersForStory(
+      chapter.storyId,
+    );
+    final int index = chapters.indexWhere((c) => c.id == chapter.id);
+    final int swapIndex = up ? index - 1 : index + 1;
+    if (index < 0 || swapIndex < 0 || swapIndex >= chapters.length) return;
+    final CharacterChapter other = chapters[swapIndex];
+    await database.customStatement(
+      'UPDATE character_chapters_table SET position = ? WHERE id = ?',
+      [other.position, chapter.id],
+    );
+    await database.customStatement(
+      'UPDATE character_chapters_table SET position = ? WHERE id = ?',
+      [chapter.position, other.id],
+    );
+    version.value++;
+  }
+
+  // ------------------------------------------------------------- cast
+
+  /// The characters in [storyId]'s cast ("elenco"), in gallery
+  /// order. Cast rows whose character was deleted since are
+  /// skipped, never thrown on.
+  Future<List<StudioCharacter>> storyCast(int storyId) async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT character_id FROM character_story_cast_table '
+          'WHERE story_id = ? ORDER BY id ASC',
+          variables: [Variable.withInt(storyId)],
+        )
+        .get();
+    final List<StudioCharacter> cast = [];
+    for (final QueryRow row in rows) {
+      final StudioCharacter? character = await get(
+        row.read<int>('character_id'),
+      );
+      if (character != null) cast.add(character);
+    }
+    return cast;
+  }
+
+  /// Adds [characterId] to [storyId]'s cast. A no-op when it is
+  /// already there (the table is unique on the pair).
+  Future<void> addToCast(int storyId, int characterId) async {
+    await database.customStatement(
+      'INSERT OR IGNORE INTO character_story_cast_table '
+      '(story_id, character_id, created_at) VALUES (?, ?, ?)',
+      [storyId, characterId, DateTime.now().toIso8601String()],
+    );
+    version.value++;
+  }
+
+  Future<void> removeFromCast(int storyId, int characterId) async {
+    await database.customStatement(
+      'DELETE FROM character_story_cast_table '
+      'WHERE story_id = ? AND character_id = ?',
+      [storyId, characterId],
+    );
     version.value++;
   }
 

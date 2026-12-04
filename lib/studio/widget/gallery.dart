@@ -3,12 +3,16 @@ import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:flutter/material.dart';
 
-/// The character gallery: the user's own characters (OCs, fursonas
-/// and ponysonas), stored locally on the device.
+/// The character gallery: the user's own characters (OCs, fursonas,
+/// ponysonas and roleplay characters), stored locally on the device.
 ///
-/// A grid of main image + name, filterable by type and searchable
-/// by name, species or tags. Tap a character to open its detail
-/// page; the + button adds a new one.
+/// A mosaic like the Custom Templates one: each card shows the
+/// character's first image (its main image) as the cover, with the
+/// name and the type below — a placeholder tile (paw icon) when
+/// the character has no image, never a broken tile. Filterable by
+/// type and by profile source (All / F-List / Wolfery / Local),
+/// and searchable by name, species or tags. Tap a character to
+/// open its detail page; the + button adds a new one.
 class CharactersPage extends StatefulWidget {
   const CharactersPage({super.key});
 
@@ -27,6 +31,11 @@ class _CharactersPageState extends State<CharactersPage> {
 
   CharacterType? _typeFilter;
 
+  /// Source filter: F-List / Wolfery / Local (or all). Like the
+  /// type filter, it composes with the search query in
+  /// [_filtered] — a character must pass all three to show.
+  CharacterSource? _sourceFilter;
+
   String _query = '';
 
   @override
@@ -44,12 +53,18 @@ class _CharactersPageState extends State<CharactersPage> {
 
   void _refresh() {
     if (!mounted) return;
-    setState(() => _charactersFuture = _repository.all());
+    setState(() {
+      _charactersFuture = _repository.all();
+    });
   }
 
   List<StudioCharacter> _filtered(List<StudioCharacter> characters) {
     return characters.where((character) {
       if (_typeFilter != null && character.type != _typeFilter) {
+        return false;
+      }
+      if (_sourceFilter != null &&
+          CharacterSource.of(character) != _sourceFilter) {
         return false;
       }
       return characterMatchesQuery(character, _query);
@@ -78,6 +93,8 @@ class _CharactersPageState extends State<CharactersPage> {
       appBar: const TransparentAppBar(
         child: DefaultAppBar(title: Text('Characters')),
       ),
+      // Sections keep the menu button: the drawer lives on this page.
+      drawer: const RouterDrawer(),
       floatingActionButton: FloatingActionButton(
         onPressed: () => _openEditor(),
         tooltip: 'Add character',
@@ -127,88 +144,114 @@ class _CharactersPageState extends State<CharactersPage> {
                       ),
                     ),
                     const SizedBox(height: 8),
+                    // Source filter (like the galleries' source
+                    // picker): where the character's profile came
+                    // from — F-List, Wolfery, or Local when it was
+                    // created by hand in the app.
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          ChoiceChip(
+                            label: const Text('All'),
+                            selected: _sourceFilter == null,
+                            onSelected: (_) =>
+                                setState(() => _sourceFilter = null),
+                          ),
+                          for (final CharacterSource source
+                              in CharacterSource.values) ...[
+                            const SizedBox(width: 8),
+                            ChoiceChip(
+                              label: Text(source.label),
+                              selected: _sourceFilter == source,
+                              onSelected: (_) =>
+                                  setState(() => _sourceFilter = source),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 8),
                   ],
                 ),
               ),
               Expanded(
                 child: ValueListenableBuilder<int>(
                   valueListenable: CharacterRepository.version,
-                  builder: (context, _, _) =>
-                      FutureBuilder<List<StudioCharacter>>(
-                        future: _charactersFuture,
-                        builder: (context, snapshot) {
-                          if (snapshot.connectionState ==
-                              ConnectionState.waiting) {
-                            return const Center(
-                              child: HexagonalLoadingIndicator(),
-                            );
-                          }
-                          if (snapshot.hasError) {
-                            return const IconMessage(
-                              icon: Icon(Icons.warning_amber),
-                              title: Text('Failed to load characters'),
-                            );
-                          }
-                          final List<StudioCharacter> characters = _filtered(
-                            snapshot.data ?? [],
-                          );
-                          if (characters.isEmpty) {
-                            return Center(
-                              child: Padding(
-                                padding: const EdgeInsets.all(32),
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Icon(Icons.pets, size: 48),
-                                    const SizedBox(height: 16),
-                                    Text(
-                                      (snapshot.data ?? []).isEmpty
-                                          ? 'No characters yet'
-                                          : 'No characters match',
-                                      style: Theme.of(
-                                        context,
-                                      ).textTheme.titleLarge,
-                                      textAlign: TextAlign.center,
-                                    ),
-                                    const SizedBox(height: 8),
-                                    Text(
-                                      (snapshot.data ?? []).isEmpty
-                                          ? 'Add your OCs, fursonas and '
-                                                'ponysonas — with their stories, '
-                                                'lore and details.'
-                                          : 'Try a different search or filter.',
-                                      textAlign: TextAlign.center,
-                                    ),
-                                    if ((snapshot.data ?? []).isEmpty) ...[
-                                      const SizedBox(height: 16),
-                                      FilledButton.icon(
-                                        onPressed: () => _openEditor(),
-                                        icon: const Icon(Icons.add),
-                                        label: const Text('Add character'),
-                                      ),
-                                    ],
-                                  ],
+                  builder: (context, _, _) => FutureBuilder<List<StudioCharacter>>(
+                    future: _charactersFuture,
+                    builder: (context, snapshot) {
+                      if (snapshot.connectionState == ConnectionState.waiting) {
+                        return const Center(child: HexagonalLoadingIndicator());
+                      }
+                      if (snapshot.hasError) {
+                        return const IconMessage(
+                          icon: Icon(Icons.warning_amber),
+                          title: Text('Failed to load characters'),
+                        );
+                      }
+                      final List<StudioCharacter> characters = _filtered(
+                        snapshot.data ?? [],
+                      );
+                      if (characters.isEmpty) {
+                        return Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(32),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.pets, size: 48),
+                                const SizedBox(height: 16),
+                                Text(
+                                  (snapshot.data ?? []).isEmpty
+                                      ? 'No characters yet'
+                                      : 'No characters match',
+                                  style: Theme.of(context).textTheme.titleLarge,
+                                  textAlign: TextAlign.center,
                                 ),
-                              ),
-                            );
-                          }
-                          return GridView.builder(
-                            padding: LimitedWidthLayout.of(
-                              context,
-                            ).padding.add(defaultActionListPadding),
-                            gridDelegate:
-                                const SliverGridDelegateWithFixedCrossAxisCount(
-                                  crossAxisCount: 2,
-                                  mainAxisSpacing: 8,
-                                  crossAxisSpacing: 8,
-                                  childAspectRatio: 0.8,
+                                const SizedBox(height: 8),
+                                Text(
+                                  (snapshot.data ?? []).isEmpty
+                                      ? 'Add your OCs, fursonas, '
+                                            'ponysonas and roleplay '
+                                            'characters — with their stories, '
+                                            'lore and details.'
+                                      : 'Try a different search or filter.',
+                                  textAlign: TextAlign.center,
                                 ),
-                            itemCount: characters.length,
-                            itemBuilder: (context, index) =>
-                                _characterTile(characters[index]),
-                          );
-                        },
-                      ),
+                                if ((snapshot.data ?? []).isEmpty) ...[
+                                  const SizedBox(height: 16),
+                                  FilledButton.icon(
+                                    onPressed: () => _openEditor(),
+                                    icon: const Icon(Icons.add),
+                                    label: const Text('Add character'),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        );
+                      }
+                      // A mosaic, not a list, like the Custom
+                      // Templates one: same 2-column grid and
+                      // card proportions.
+                      return GridView.builder(
+                        padding: LimitedWidthLayout.of(
+                          context,
+                        ).padding.add(defaultActionListPadding),
+                        gridDelegate:
+                            const SliverGridDelegateWithFixedCrossAxisCount(
+                              crossAxisCount: 2,
+                              mainAxisSpacing: 8,
+                              crossAxisSpacing: 8,
+                              childAspectRatio: 0.75,
+                            ),
+                        itemCount: characters.length,
+                        itemBuilder: (context, index) =>
+                            _characterTile(characters[index]),
+                      );
+                    },
+                  ),
                 ),
               ),
             ],
@@ -218,6 +261,14 @@ class _CharactersPageState extends State<CharactersPage> {
     );
   }
 
+  /// One mosaic card: the character's first image as the cover,
+  /// with the name and the type below — like a Custom Template
+  /// card (name, type, cost). The image view stays
+  /// [CharacterImageView], not `TemplateImageView`: template
+  /// images resolve local files from the templates folder, while
+  /// a character's local images live in the characters folder.
+  /// No image means a placeholder tile (paw icon), never a
+  /// broken tile.
   Widget _characterTile(StudioCharacter character) {
     final CharacterImage? mainImage = character.mainImage;
     return Card(
@@ -248,14 +299,13 @@ class _CharactersPageState extends State<CharactersPage> {
                   Text(
                     character.name,
                     style: Theme.of(context).textTheme.titleMedium,
+                    maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
                   Text(
-                    [
-                      character.type.label,
-                      if (character.species.isNotEmpty) character.species,
-                    ].join(' • '),
+                    character.type.label,
                     style: Theme.of(context).textTheme.bodySmall,
+                    maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
                 ],

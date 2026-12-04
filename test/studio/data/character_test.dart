@@ -31,6 +31,7 @@ void main() {
         tagSource: 'derpibooru.org',
         tagLink: 'https://derpibooru.org/images/3942193',
         tagUpdated: DateTime.utc(2026, 12, 3),
+        profileSource: 'f-list.net',
       );
       final StudioCharacter restored = StudioCharacter.fromRow(
         character.toJson(),
@@ -52,6 +53,7 @@ void main() {
       expect(restored.tagSource, 'derpibooru.org');
       expect(restored.tagLink, 'https://derpibooru.org/images/3942193');
       expect(restored.tagUpdated, DateTime.utc(2026, 12, 3));
+      expect(restored.profileSource, 'f-list.net');
     });
 
     test('tolerates malformed images/tags JSON', () {

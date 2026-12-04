@@ -1,7 +1,10 @@
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/app/app.dart';
+import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 
 /// Icon for a feed item kind: what "multimedia" looks like in
 /// the list. Articles get a text icon, videos a play icon,
@@ -39,18 +42,34 @@ class _FeedsData {
 ///
 /// Feeds are fetched live on open and on manual refresh only —
 /// there is no background refresh (see FEEDS.md). Tapping an
-/// item opens its link in the browser (or the matching app for a
-/// video/audio link). [manage] controls the manage-feeds button:
+/// item opens the in-app reader ([FeedReaderPage]) instead of
+/// the browser. [manage] controls the manage-feeds button:
 /// the `/feeds` route shows it, the Home route does not (Home is
 /// the reading view; managing lives on the Feeds page).
+/// [initialCategory] pre-filters the page to one category — the
+/// drawer category entries (`/feeds/news` and friends) open the
+/// page this way, while the plain `/feeds` entry shows all.
 class FeedsPage extends StatefulWidget {
-  const FeedsPage({super.key, this.manage = true, this.client});
+  const FeedsPage({
+    super.key,
+    this.manage = true,
+    this.client,
+    this.initialCategory,
+    this.readerContentBuilder,
+  });
 
   final bool manage;
 
   /// Test seam: a client answering with fixtures instead of the
   /// network. Production passes nothing and gets a real client.
   final FeedClient? client;
+
+  final FeedCategory? initialCategory;
+
+  /// Test seam: builds the reader's content area instead of the
+  /// platform WebView. Forwarded to [FeedReaderPage].
+  final Widget Function(BuildContext context, FeedItem item)?
+  readerContentBuilder;
 
   @override
   State<FeedsPage> createState() => _FeedsPageState();
@@ -94,7 +113,23 @@ class _FeedsPageState extends State<FeedsPage> {
   @override
   void initState() {
     super.initState();
+    _filter = widget.initialCategory;
     FeedRepository.version.addListener(_refresh);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // The drawer entry for this page: the category routes all
+    // build FeedsPage, so the type lookup in setDrawerSelection
+    // cannot tell them apart — select by route path instead
+    // (the plain /feeds entry, /feeds/news, ...). Only the
+    // first route on the stack owns the selection.
+    final ModalRoute<Object?>? route = ModalRoute.of(context);
+    final String? path = route?.settings.name;
+    if (route != null && route.isFirst && path != null) {
+      context.read<RouterDrawerController?>()?.setDrawerSelectionPath(path);
+    }
   }
 
   @override
@@ -105,7 +140,13 @@ class _FeedsPageState extends State<FeedsPage> {
 
   void _refresh() {
     if (!mounted) return;
-    setState(() => _dataFuture = _load());
+    // Block body: the arrow form `() => _dataFuture = _load()`
+    // returns the Future, and setState asserts its callback
+    // does not return one (thrown whenever a feed update
+    // notifies the repository version listener).
+    setState(() {
+      _dataFuture = _load();
+    });
   }
 
   @override
@@ -115,6 +156,21 @@ class _FeedsPageState extends State<FeedsPage> {
         child: DefaultAppBar(
           title: const Text('Feeds'),
           actions: [
+            ValueListenableBuilder<FeedLayout>(
+              valueListenable: context.watch<Settings>().feedLayout,
+              builder: (context, layout, _) => IconButton(
+                icon: Icon(
+                  layout == FeedLayout.list ? Icons.grid_view : Icons.list,
+                ),
+                tooltip: layout == FeedLayout.list
+                    ? 'Show as grid'
+                    : 'Show as list',
+                onPressed: () => context.read<Settings>().feedLayout.value =
+                    layout == FeedLayout.list
+                    ? FeedLayout.grid
+                    : FeedLayout.list,
+              ),
+            ),
             IconButton(
               icon: const Icon(Icons.refresh),
               tooltip: 'Refresh feeds',
@@ -166,30 +222,35 @@ class _FeedsPageState extends State<FeedsPage> {
                   .map((feed) => feed.category)
                   .toSet()
                   .toList();
-              return ListView(
-                padding: LimitedWidthLayout.of(
-                  context,
-                ).padding.add(defaultActionListPadding),
-                children: [
-                  if (present.length > 1) _filterChips(present),
-                  for (final _FeedLoad load in visible) ...[
-                    _groupHeader(context, load),
-                    if (load.error != null)
-                      _errorCard(load)
-                    else if (load.items.isEmpty)
-                      const Card(
-                        child: ListTile(
-                          leading: Icon(Icons.inbox),
-                          title: Text('No items yet'),
-                          subtitle: Text(
-                            'This feed published nothing the app could read.',
+              return ValueListenableBuilder<FeedLayout>(
+                valueListenable: context.watch<Settings>().feedLayout,
+                builder: (context, layout, _) => ListView(
+                  padding: LimitedWidthLayout.of(
+                    context,
+                  ).padding.add(defaultActionListPadding),
+                  children: [
+                    if (present.length > 1) _filterChips(present),
+                    for (final _FeedLoad load in visible) ...[
+                      _groupHeader(context, load),
+                      if (load.error != null)
+                        _errorCard(load)
+                      else if (load.items.isEmpty)
+                        const Card(
+                          child: ListTile(
+                            leading: Icon(Icons.inbox),
+                            title: Text('No items yet'),
+                            subtitle: Text(
+                              'This feed published nothing the app could read.',
+                            ),
                           ),
-                        ),
-                      )
-                    else
-                      for (final FeedItem item in load.items) _itemCard(item),
+                        )
+                      else if (layout == FeedLayout.grid)
+                        _itemGrid(load.items)
+                      else
+                        for (final FeedItem item in load.items) _itemCard(item),
+                    ],
                   ],
-                ],
+                ),
               );
             },
           ),
@@ -304,6 +365,91 @@ class _FeedsPageState extends State<FeedsPage> {
     );
   }
 
+  void _openReader(BuildContext context, FeedItem item) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => FeedReaderPage(
+          item: item,
+          contentBuilder: widget.readerContentBuilder,
+        ),
+      ),
+    );
+  }
+
+  /// One feed's items as a grid of cards (the grid layout): the
+  /// item image on top when the feed provides one, else the kind
+  /// icon — never a broken tile — with the title and date below.
+  Widget _itemGrid(List<FeedItem> items) {
+    return GridView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      padding: EdgeInsets.zero,
+      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+        maxCrossAxisExtent: 240,
+        mainAxisExtent: 250,
+        mainAxisSpacing: 8,
+        crossAxisSpacing: 8,
+      ),
+      itemCount: items.length,
+      itemBuilder: (context, index) => _gridCard(items[index]),
+    );
+  }
+
+  Widget _gridCard(FeedItem item) {
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => _openReader(context, item),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: item.imageUrl != null
+                  ? CachedNetworkImage(
+                      imageUrl: item.imageUrl!,
+                      fit: BoxFit.cover,
+                      cacheManager: context.read<BaseCacheManager>(),
+                      placeholder: (context, url) => _gridIcon(item),
+                      errorWidget: (context, url, error) => _gridIcon(item),
+                    )
+                  : _gridIcon(item),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    item.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    [
+                      if (item.published != null)
+                        DateFormatting.named(item.published!),
+                      item.kind.label,
+                    ].join(' • '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _gridIcon(FeedItem item) => ColoredBox(
+    color: Theme.of(context).colorScheme.surfaceContainerHighest,
+    child: Icon(feedItemKindIcon(item.kind), size: 40),
+  );
+
   Widget _itemCard(FeedItem item) {
     return Card(
       child: ListTile(
@@ -318,7 +464,7 @@ class _FeedsPageState extends State<FeedsPage> {
           maxLines: 3,
           overflow: TextOverflow.ellipsis,
         ),
-        onTap: () => launch(item.link),
+        onTap: () => _openReader(context, item),
       ),
     );
   }
