@@ -1,0 +1,461 @@
+import 'package:e1547/app/app.dart';
+import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/studio.dart';
+import 'package:flutter/material.dart';
+
+/// The feeds-mode Search (`/search` in feeds mode).
+///
+/// Two tabs, because the two searches work differently — that is
+/// the documented decision (see FEEDS.md):
+///
+/// - **Feed items** searches what is already subscribed: it
+///   fetches the feeds once per query and filters their items
+///   locally (title, summary, feed name), with the same
+///   every-word-must-match rule as the creator search
+///   ([studioMatchesQuery]).
+/// - **Wikis** searches the wiki APIs remotely (WikiFur EN/ES,
+///   MLP Fandom wiki): one request per selected wiki, results
+///   with title, summary and link.
+///
+/// The query field is shared; switching tabs with a query typed
+/// searches the new tab automatically.
+class FeedsSearchPage extends StatefulWidget {
+  const FeedsSearchPage({super.key, this.feedClient, this.wikiClient});
+
+  /// Test seams: clients answering with fixtures instead of the
+  /// network. Production passes nothing.
+  final FeedClient? feedClient;
+
+  final WikiClient? wikiClient;
+
+  @override
+  State<FeedsSearchPage> createState() => _FeedsSearchPageState();
+}
+
+class _FeedsSearchPageState extends State<FeedsSearchPage> {
+  final TextEditingController _searchController = TextEditingController();
+
+  String _query = '';
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return DefaultTabController(
+      length: 2,
+      child: Scaffold(
+        appBar: const TransparentAppBar(
+          child: DefaultAppBar(title: Text('Search feeds')),
+        ),
+        body: LimitedWidthLayout.builder(
+          builder: (context) => Column(
+            children: [
+              // The tabs live in the body, not the app bar:
+              // DefaultAppBar has no bottom slot.
+              const TabBar(
+                tabs: [
+                  Tab(text: 'Feed items'),
+                  Tab(text: 'Wikis'),
+                ],
+              ),
+              Padding(
+                padding: LimitedWidthLayout.of(
+                  context,
+                ).padding.add(defaultActionListPadding),
+                child: TextField(
+                  controller: _searchController,
+                  decoration: const InputDecoration(
+                    prefixIcon: Icon(Icons.search),
+                    hintText: 'Search feed items and wikis',
+                    border: OutlineInputBorder(),
+                  ),
+                  textInputAction: TextInputAction.search,
+                  onSubmitted: (value) => setState(() => _query = value.trim()),
+                  onChanged: (value) {
+                    // Clearing the field clears the results.
+                    if (value.trim().isEmpty && _query.isNotEmpty) {
+                      setState(() => _query = '');
+                    }
+                  },
+                ),
+              ),
+              Expanded(
+                child: TabBarView(
+                  children: [
+                    _FeedItemsTab(query: _query, client: widget.feedClient),
+                    _WikiTab(query: _query, client: widget.wikiClient),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FeedItemsTab extends StatefulWidget {
+  const _FeedItemsTab({required this.query, this.client});
+
+  final String query;
+
+  final FeedClient? client;
+
+  @override
+  State<_FeedItemsTab> createState() => _FeedItemsTabState();
+}
+
+class _FeedItemsTabState extends State<_FeedItemsTab> {
+  late final FeedRepository _repository = FeedRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+
+  late final FeedClient _client = widget.client ?? FeedClient();
+
+  List<FeedItem> _items = const [];
+
+  bool _loading = false;
+
+  String? _error;
+
+  String _searchedQuery = '';
+
+  @override
+  void didUpdateWidget(_FeedItemsTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.query != oldWidget.query) {
+      _search();
+    }
+  }
+
+  Future<void> _search() async {
+    final String query = widget.query;
+    if (query.isEmpty) {
+      setState(() {
+        _items = const [];
+        _error = null;
+        _loading = false;
+        _searchedQuery = '';
+      });
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _error = null;
+      _searchedQuery = query;
+    });
+    try {
+      final List<FeedSubscription> feeds = await _repository.all();
+      final List<List<FeedItem>> fetched = await Future.wait(
+        feeds.map((feed) async {
+          try {
+            final FeedParseResult result = await _client.fetchFeed(feed.url);
+            return result.items;
+          } on FeedParseException {
+            // A dead feed contributes nothing to this search; the
+            // Feeds page itself is where its error is shown.
+            return const <FeedItem>[];
+          }
+        }),
+      );
+      if (!mounted) return;
+      setState(() {
+        _items = fetched
+            .expand((items) => items)
+            .where(
+              (item) => studioMatchesQuery(query, [
+                item.title,
+                item.summary ?? '',
+                item.feedTitle,
+              ]),
+            )
+            .toList();
+        _loading = false;
+      });
+    } on Object catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'Could not search the feeds — check the connection.';
+        _loading = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.query.isEmpty) {
+      return const _SearchHint(
+        icon: Icons.rss_feed,
+        title: 'Search your feeds',
+        body:
+            'Items from your subscribed feeds — type a query above '
+            'to filter them by title or text.',
+      );
+    }
+    if (_loading) {
+      return const Center(child: HexagonalLoadingIndicator());
+    }
+    if (_error != null) {
+      return IconMessage(
+        icon: const Icon(Icons.warning_amber),
+        title: Text(_error!),
+      );
+    }
+    if (_items.isEmpty) {
+      return _SearchHint(
+        icon: Icons.search_off,
+        title: 'No matches',
+        body: 'Nothing in your feeds matches "$_searchedQuery".',
+      );
+    }
+    return ListView(
+      padding: LimitedWidthLayout.of(
+        context,
+      ).padding.add(defaultActionListPadding),
+      children: [
+        for (final FeedItem item in _items)
+          Card(
+            child: ListTile(
+              leading: Icon(feedItemKindIcon(item.kind)),
+              title: Text(
+                item.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              subtitle: Text(
+                [
+                  item.feedTitle,
+                  if (item.published != null)
+                    DateFormatting.named(item.published!),
+                  if (item.summary != null) item.summary!,
+                ].join(' • '),
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+              ),
+              onTap: () => launch(item.link),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _WikiTab extends StatefulWidget {
+  const _WikiTab({required this.query, this.client});
+
+  final String query;
+
+  final WikiClient? client;
+
+  @override
+  State<_WikiTab> createState() => _WikiTabState();
+}
+
+class _WikiTabState extends State<_WikiTab> {
+  late final WikiClient _client = widget.client ?? WikiClient();
+
+  WikiSite? _wiki;
+
+  List<WikiSearchResult> _results = const [];
+
+  /// Per-wiki errors from the last search: one failing wiki must
+  /// not hide the others, so its error is shown as a card above
+  /// the results instead of failing the whole search.
+  Map<WikiSite, String> _errors = const {};
+
+  bool _loading = false;
+
+  String? _error;
+
+  String _searchedQuery = '';
+
+  @override
+  void didUpdateWidget(_WikiTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.query != oldWidget.query) {
+      _search();
+    }
+  }
+
+  Future<void> _search() async {
+    final String query = widget.query;
+    if (query.isEmpty) {
+      setState(() {
+        _results = const [];
+        _errors = const {};
+        _error = null;
+        _loading = false;
+        _searchedQuery = '';
+      });
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _error = null;
+      _searchedQuery = query;
+    });
+    try {
+      final List<WikiSite> wikis = _wiki == null ? wikiSites : [_wiki!];
+      final Map<WikiSite, String> errors = {};
+      final List<List<WikiSearchResult>> fetched = await Future.wait(
+        wikis.map((wiki) async {
+          try {
+            return await _client.search(wiki, query);
+          } on WikiSearchException catch (error) {
+            errors[wiki] = error.message;
+            return const <WikiSearchResult>[];
+          }
+        }),
+      );
+      if (!mounted) return;
+      setState(() {
+        _results = fetched.expand((results) => results).toList();
+        _errors = errors;
+        _loading = false;
+      });
+    } on Object catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'Could not search the wikis — check the connection.';
+        _loading = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Padding(
+          padding: LimitedWidthLayout.of(
+            context,
+          ).padding.add(defaultActionListPadding),
+          child: Wrap(
+            spacing: 8,
+            children: [
+              ChoiceChip(
+                label: const Text('All wikis'),
+                selected: _wiki == null,
+                onSelected: (_) {
+                  setState(() => _wiki = null);
+                  _search();
+                },
+              ),
+              for (final WikiSite wiki in wikiSites)
+                ChoiceChip(
+                  label: Text(wiki.name),
+                  selected: _wiki == wiki,
+                  onSelected: (_) {
+                    setState(() => _wiki = wiki);
+                    _search();
+                  },
+                ),
+            ],
+          ),
+        ),
+        Expanded(child: _resultsView()),
+      ],
+    );
+  }
+
+  Widget _resultsView() {
+    if (widget.query.isEmpty) {
+      return const _SearchHint(
+        icon: Icons.menu_book,
+        title: 'Search the wikis',
+        body:
+            'WikiFur (English and Español) and the MLP Fandom wiki — '
+            'type a query above to search their articles.',
+      );
+    }
+    if (_loading) {
+      return const Center(child: HexagonalLoadingIndicator());
+    }
+    if (_error != null) {
+      return IconMessage(
+        icon: const Icon(Icons.warning_amber),
+        title: Text(_error!),
+      );
+    }
+    if (_results.isEmpty && _errors.isEmpty) {
+      return _SearchHint(
+        icon: Icons.search_off,
+        title: 'No matches',
+        body: 'No wiki article matches "$_searchedQuery".',
+      );
+    }
+    return ListView(
+      padding: LimitedWidthLayout.of(
+        context,
+      ).padding.add(defaultActionListPadding),
+      children: [
+        for (final MapEntry<WikiSite, String> error in _errors.entries)
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.warning_amber),
+              title: Text(error.key.name),
+              subtitle: Text(error.value),
+            ),
+          ),
+        for (final WikiSearchResult result in _results)
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.article),
+              title: Text(result.title),
+              subtitle: Text(
+                [
+                  result.wiki.name,
+                  if (result.summary.isNotEmpty) result.summary,
+                ].join(' • '),
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+              ),
+              onTap: () => launch(result.url),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _SearchHint extends StatelessWidget {
+  const _SearchHint({
+    required this.icon,
+    required this.title,
+    required this.body,
+  });
+
+  final IconData icon;
+
+  final String title;
+
+  final String body;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 48),
+            const SizedBox(height: 16),
+            Text(
+              title,
+              style: const TextStyle(fontSize: 20),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 8),
+            Text(body, textAlign: TextAlign.center),
+          ],
+        ),
+      ),
+    );
+  }
+}

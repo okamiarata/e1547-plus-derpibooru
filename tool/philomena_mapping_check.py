@@ -45,7 +45,13 @@ mapping can be checked without Flutter installed:
   ``TWITTER.md``). Live FxTwitter checks run at the end; the Nitter
   live check asserts the VM-expected bot challenge (403), the same
   pattern as the FurAffinity ``/submit/`` check — search itself is
-  only provable on a real device.
+  only provable on a real device. Round 24 adds the Twitter lists
+  in Pools (``twitterListsFromHtml`` in
+  ``lib/post/data/twitter.dart``, ``searchTwitterLists`` /
+  ``twitterListTimeline`` in ``lib/pool/data/client.dart``):
+  static symbol checks plus live ``f=lists`` and ``/i/lists/{id}``
+  checks against the default instance, and a live check that the
+  per-user lists page is still "Unsupported feature" in Nitter.
 
 Run from the repo root: ``python3 tool/philomena_mapping_check.py``.
 Exit code is 0 only if every check passes. Network access to
@@ -2181,8 +2187,8 @@ def main() -> int:
         (root / "test/post/data/fixtures/fa").glob("*.html"),
     )
     check("source: FurAffinity fixtures are real captured pages "
-          "(9 files) with a Dart test",
-          len(fa_fixtures) == 9
+          "(22 files) with a Dart test",
+          len(fa_fixtures) == 22
           and (root / "test/post/data/furaffinity_test.dart").exists()
           and "furAffinitySubmissionPage" in
           (root / "test/post/data/furaffinity_test.dart").read_text())
@@ -2193,13 +2199,15 @@ def main() -> int:
 
     # --- round 23: Twitter / X read-only source (Nitter search +
     # FxTwitter profiles/tweets/trends) ---
-    # No live Nitter checks are possible from this machine: every
-    # instance challenges the datacenter IP (403), so the search
-    # parser's ground truth is the Dart fixture tests
-    # (test/post/data/twitter_test.dart, hand-built Nitter HTML from
-    # tweet.nim plus real captured FxTwitter JSON) and this mirror
-    # only pins the search translation. FxTwitter IS reachable from
-    # here — the live checks at the end prove it.
+    # Live Nitter checks ARE possible from this machine since round
+    # 24: the default instance nohup.cz answers 200 with a real
+    # timeline (the other instances still challenge the datacenter
+    # IP with 403). The search parser's ground truth is the Dart
+    # fixture tests (test/post/data/twitter_test.dart, hand-built
+    # Nitter HTML from tweet.nim plus real captured FxTwitter JSON
+    # and a real nohup.cz search page) and this mirror only pins
+    # the search translation. FxTwitter IS reachable from here —
+    # the live checks at the end prove it.
     twitter_cases = [
         ("furry art", ("furry art", "tweets")),
         ("user:NASA furry", ("from:NASA furry", "tweets")),
@@ -2246,6 +2254,106 @@ def main() -> int:
           and "still-image" in twitter_parser
           and "video-download" in twitter_parser
           and "show-more" in twitter_parser)
+    # --- round 24: Nitter images fix — Nitter serves media through
+    # relative `/pic/…` and `/vid/…` proxy URLs, which the parser
+    # used to store verbatim (no host, so no image ever loaded).
+    # The instance base is now threaded client -> page parser ->
+    # item parser and every media URL is resolved against it; the
+    # default instance is the one Okami verified on their phone
+    # (nohup.cz — jaydenha.uk answers 403 from this VM but works
+    # on Okami's phone, so it stays suggested). Ground truth: the
+    # fixture (test/post/data/fixtures/twitter/search-nohup-real.html).
+    twitter_default = (root / "lib/shared/data/twitter.dart").read_text()
+    check("round24 nitter: default instance is nohup.cz (verified "
+          "by Okami on their phone) and jaydenha.uk stays suggested",
+          "twitterDefaultNitterInstance = 'https://nohup.cz'" in twitter_default
+          and twitter_default.index("'https://nohup.cz'")
+          < twitter_default.index("'https://nitter.jaydenha.uk'"))
+    check("round24 nitter: parser threads the instance through and "
+          "absolutizes relative /pic/ and /vid/ URLs",
+          "twitterSearchPageFromHtml(\n  String html,\n  String instance,"
+          in twitter_parser
+          and "twitterPostFromNitterItem(Element item, String instance)"
+          in twitter_parser
+          and "_nitterAbsoluteUrl" in twitter_parser
+          and "_nitterPicVariantUrl" in twitter_parser
+          and "/pic/orig/" in twitter_parser
+          and "twitterSearchPageFromHtml(html, instance)" in
+          (root / "lib/post/data/client.dart").read_text())
+    check("round24 nitter: real nohup.cz search fixture is present "
+          "and parsed to absolute URLs by the Dart tests",
+          (root / "test/post/data/fixtures/twitter/search-nohup-real.html")
+          .exists()
+          and "search-nohup-real.html" in
+          (root / "test/post/data/twitter_test.dart").read_text()
+          and "https://nohup.cz/pic/orig/media%2FHYpcDPJXQAAgwgC.jpg" in
+          (root / "test/post/data/twitter_test.dart").read_text())
+    # --- round 24: Twitter lists in Pools — Twitter has no comics
+    # (no universal comic hashtag exists to search for), so the
+    # Pools page lists Twitter lists instead. The list search is
+    # `GET {instance}/search?f=lists&q=...` (a list is a
+    # `div.timeline-item.list-result`); a list's timeline is `GET
+    # {instance}/i/lists/{id}`, a standard Nitter timeline parsed
+    # with the search parser. The per-user page `/{handle}/lists`
+    # does NOT exist in Nitter (it answers "Unsupported feature"),
+    # so there is no per-user lists route. Ground truth: real
+    # pages fetched fresh from https://nohup.cz with a browser UA
+    # (2026-12-04) in test/post/data/fixtures/twitter/
+    # (lists-search-furry.html, list-timeline.html — trimmed to
+    # the first 8 items + the "Load more" link — and
+    # lists-unsupported.html).
+    check("round24 lists: parser maps Nitter list-search pages "
+          "(name, id, owner, members, description, banner)",
+          "class TwitterList" in twitter_parser
+          and "twitterListsFromHtml" in twitter_parser
+          and "twitterListFromNitterItem" in twitter_parser
+          and "div.timeline-item.list-result" in twitter_parser
+          and "a.list-name" in twitter_parser
+          and "/i/lists/(\\d+)" in twitter_parser
+          and "list-members" in twitter_parser
+          and "list-result-context" in twitter_parser
+          and "list-result-description" in twitter_parser
+          and "list-result-banner" in twitter_parser
+          and "show-more" in twitter_parser)
+    twitter_pool_client = (root / "lib/pool/data/client.dart").read_text()
+    check("round24 lists: PoolClient searches lists (f=lists) and "
+          "reads list timelines (/i/lists/{id}) through Nitter",
+          "searchTwitterLists" in twitter_pool_client
+          and "twitterListTimeline" in twitter_pool_client
+          and "'f': 'lists'" in twitter_pool_client
+          and "/i/lists/" in twitter_pool_client
+          and "twitterListsFromHtml(html, instance)" in twitter_pool_client
+          and "twitterSearchPageFromHtml(html, instance)"
+          in twitter_pool_client
+          and "_twitterNitterInstance" in twitter_pool_client
+          and "_twitterNitterError" in twitter_pool_client)
+    twitter_pools_page = (root / "lib/pool/widget/pools.dart").read_text()
+    twitter_lists_widget = (root / "lib/pool/widget/twitter.dart").read_text()
+    check("round24 lists: Pools page shows Twitter lists instead "
+          "of pools on a Twitter source, with a list timeline page",
+          "isTwitterHost(client.host)" in twitter_pools_page
+          and "TwitterListsPage" in twitter_pools_page
+          and "class TwitterListsPage" in twitter_lists_widget
+          and "class TwitterListTile" in twitter_lists_widget
+          and "class TwitterListPage" in twitter_lists_widget
+          and "searchTwitterLists" in twitter_lists_widget
+          and "twitterListTimeline" in twitter_lists_widget)
+    check("round24 lists: real nohup.cz list fixtures are present "
+          "and parsed by the Dart tests",
+          (root / "test/post/data/fixtures/twitter/lists-search-furry.html")
+          .exists()
+          and (root / "test/post/data/fixtures/twitter/list-timeline.html")
+          .exists()
+          and (root / "test/post/data/fixtures/twitter/lists-unsupported.html")
+          .exists()
+          and "lists-search-furry.html" in
+          (root / "test/post/data/twitter_test.dart").read_text()
+          and "list-timeline.html" in
+          (root / "test/post/data/twitter_test.dart").read_text()
+          and "lists-unsupported.html" in
+          (root / "test/post/data/twitter_test.dart").read_text()
+          and "Furry & Animal Games" in
+          (root / "test/post/data/twitter_test.dart").read_text())
     nitter_ref = Path.home() / "workspace" / "nitter-ref"
     nitter_tweet = nitter_ref / "src" / "views" / "tweet.nim"
     if nitter_tweet.exists():
@@ -2465,12 +2573,13 @@ def main() -> int:
           and "maybePop" in unavailable_src
           and "_isResolved" in unavailable_src
           and "available()" in unavailable_src)
-    check("source: FA Resolve re-checks the stored a + b session, "
-          "not available() (which passes signed out)",
-          "hasFurAffinitySession(client.identity.headers)"
-          in unavailable_src
+    check("source: FA Resolve re-runs available() for every host "
+          "(round 24: trusting stored a + b passed with an expired "
+          "session or clearance)",
+          "hasFurAffinitySession" not in unavailable_src
+          and "client.accounts.available()" in unavailable_src
           and "isFurAffinityHost(client.identity.host)"
-          in unavailable_src)
+          not in unavailable_src)
 
     # --- round 16: three-mode drawer shell (viewer / creator /
     # characters) ---
@@ -2496,19 +2605,21 @@ def main() -> int:
     check("source: mode switcher has image/brush/paw icons under the "
           "profile and refreshes the drawer on tap",
           "DrawerModeSwitcher" in drawer_src
-          and "Icons.image" in drawer_src
-          and "Icons.brush" in drawer_src
-          and "Icons.pets" in drawer_src
+          and "Icons.image" in mode_src
+          and "Icons.brush" in mode_src
+          and "Icons.pets" in mode_src
           and "drawerMode.value = value" in drawer_src
           and ".refresh()" in drawer_src)
     check("source: viewer menu is the current drawer (6 viewer-only, "
-          "2 viewer-or-creator entries)",
+          "1 viewer-or-creator entry — /timeline; /search is per-mode "
+          "since round 24)",
           nav_src.count("visible: _visibleInViewer,") == 6
-          and nav_src.count("visible: _visibleInViewerOrCreator,") == 2)
-    check("source: creator menu has 13 creator-only entries and "
-          "characters has 1",
-          nav_src.count("visible: _visibleInCreator,") == 13
-          and nav_src.count("visible: _visibleInCharacters,") == 1)
+          and nav_src.count("visible: _visibleInViewerOrCreator,") == 1)
+    check("source: creator menu has 14 creator-only entries "
+          "(YCH joined in round 24), characters has 1 and feeds has 1",
+          nav_src.count("visible: _visibleInCreator,") == 14
+          and nav_src.count("visible: _visibleInCharacters,") == 1
+          and nav_src.count("visible: _visibleInFeeds,") == 1)
     # Round 18 replaced the creator placeholders with real pages
     # (see the round-18 checks below); the routes and Submit are
     # unchanged.
@@ -2547,8 +2658,8 @@ def main() -> int:
     gallery_src = (root / "lib/studio/widget/gallery.dart").read_text()
     editor_src = (root / "lib/studio/widget/editor.dart").read_text()
     check("source: characters table is raw SQL in the app database "
-          "(schema v15, created on fresh installs and upgrades)",
-          "int get schemaVersion => 15" in storage_src
+          "(schema v16, created on fresh installs and upgrades)",
+          "int get schemaVersion => 16" in storage_src
           and "charactersTableSql" in storage_src
           and "CREATE TABLE IF NOT EXISTS characters_table" in storage_src
           and "if (from < 10)" in storage_src)
@@ -3125,7 +3236,7 @@ def main() -> int:
     links_src = (root / "lib/studio/data/links.dart").read_text()
     check("source: schema v15 adds the manual, drafts and work-links "
           "tables plus the reference and work columns",
-          "schemaVersion => 15" in storage_src
+          "schemaVersion => 16" in storage_src
           and "studioTablesV12Sql" in storage_src
           and "CREATE TABLE IF NOT EXISTS studio_manual_published_table"
           in storage_src
@@ -3271,13 +3382,15 @@ def main() -> int:
           and "currency = 'USD'" in quote_src
           and "_attach()" in calculator_widget_src
           and "'% of subtotal'" in calculator_widget_src
-          and "formatAmount(quote.subtotal, quote.currency)"
+          and "formatCurrencyAmount(quote.subtotal, quote.currency)"
           in calculator_widget_src)
     check("source: round 22 item 10 — the work editor shows Price "
           "for requests and Budget for projects, with a Calculate "
           "button",
-          "'Price: ${formatAmount(work.price!, 'USD')}'" in works_src
-          and "'Budget: ${formatAmount(work.budget!, 'USD')}'" in works_src
+          "formatCurrencyAmount(work.price!, work.currency?.code)"
+          in works_src
+          and "formatCurrencyAmount(work.budget!, work.currency?.code)"
+          in works_src
           and "'Calculate budget'" in works_src
           and "'Calculate price'" in works_src)
     check("source: round 22 item 10 tests cover the template types, "
@@ -3285,7 +3398,7 @@ def main() -> int:
           (root / "test/studio/data/round22_pricing_test.dart").exists()
           and "StudioTemplateType" in pricing_test_src
           and "StudioQuote" in pricing_test_src
-          and "expect(StudioTemplateType.values.length, 14)"
+          and "expect(StudioTemplateType.values.length, 15)"
           in pricing_test_src)
 
     # --- round 22 published-works UI: the Commissions / Artworks /
@@ -3317,7 +3430,7 @@ def main() -> int:
           "PopupMenuButton<_MarkMenuAction>" in published_widget_src
           and "Icons.swap_horiz" in published_widget_src
           and "_cycleMark" not in published_widget_src
-          and "allowUnmarked" in published_widget_src)
+          and "allowUncategorized" in published_widget_src)
     check("source: round 22 published UI — one section per identity "
           "with its own client, plus a Manual section",
           "_createClientForIdentity" in published_widget_src
@@ -3358,8 +3471,8 @@ def main() -> int:
           in published_widget_src
           and "Icons.favorite" in published_widget_src)
     check("source: round 22 published UI — marks and manual works "
-          "carry an NSFW flag (schema v14, current v15)",
-          "schemaVersion => 15" in storage_src
+          "carry an NSFW flag (schema v14, current v16)",
+          "schemaVersion => 16" in storage_src
           and "studioTablesV14Sql" in storage_src
           and "ALTER TABLE studio_published_table ADD COLUMN nsfw"
           in storage_src
@@ -3378,11 +3491,11 @@ def main() -> int:
           and "hideNsfwPublished" in published_widget_src
           and "onToggleNsfw" in published_widget_src
           and "rating != Rating.s" in published_src)
-    check("source: round 22 published UI — the badge menu lists five "
-          "categories plus a checkable NSFW row",
+    check("source: round 22 published UI — the badge menu lists six "
+          "categories (YCH joined in round 24) plus a checkable NSFW row",
           "PopupMenuButton<_MarkMenuAction>" in published_widget_src
           and "toggleNsfw" in published_widget_src
-          and "allowUnmarked" in published_widget_src
+          and "allowUncategorized" in published_widget_src
           and "_cycleMark" not in published_widget_src)
 
     # --- round 22 medium: every published work, request/project
@@ -3420,7 +3533,7 @@ def main() -> int:
           in storage_src
           and "ALTER TABLE studio_references_table ADD COLUMN medium TEXT;"
           in storage_src
-          and "int get schemaVersion => 15;" in storage_src
+          and "int get schemaVersion => 16;" in storage_src
           and "if (from < 15)" in storage_src)
     check("source: round 22 medium — the repository persists the "
           "column on marks, manual entries, works and references",
@@ -3532,13 +3645,19 @@ def main() -> int:
     refs_widget_src = (root / "lib/studio/widget/references.dart").read_text()
     finished_src = (root / "lib/studio/widget/finished.dart").read_text()
     unfinished_src = (root / "lib/studio/widget/unfinished.dart").read_text()
-    check("round22-ui: active drawer mode is a filled icon on full "
-          "primary with onPrimary, inactive is outlined onSurfaceVariant",
-          "Icons.image_outlined" in drawer_src
-          and "Icons.brush_outlined" in drawer_src
-          and "Icons.pets_outlined" in drawer_src
-          and "colorScheme.primary," in drawer_src
-          and "colorScheme.onPrimary," in drawer_src
+    # Round 24 superseded the active style below: the active mode
+    # is now its filled icon in the theme's primary color on a tint
+    # of that color (see the round-24 checks at the end of the offline
+    # section), so the full-primary background is gone. The icons
+    # themselves moved to the DrawerMode getters in round 24, so
+    # the outlined icons are checked in the mode source, not the
+    # switcher.
+    mode_icons_src = (root / "lib/app/data/drawer_mode.dart").read_text()
+    check("round22-ui: inactive drawer modes are outlined "
+          "onSurfaceVariant (active style moved to round 24)",
+          "Icons.image_outlined" in mode_icons_src
+          and "Icons.brush_outlined" in mode_icons_src
+          and "Icons.pets_outlined" in mode_icons_src
           and "colorScheme.onSurfaceVariant," in drawer_src
           and "colorScheme.primaryContainer" not in drawer_src)
     check("round22-ui: video references take a device file, a post "
@@ -3596,6 +3715,480 @@ def main() -> int:
           and "unfinishedWorks" in
           (root / "test/studio/widget/round22_ui_test.dart").read_text())
 
+
+    # --- round 24 (A/B/C): mode colors, source switcher hidden
+    # outside viewer mode, per-mode Home/Search. ---
+    mode24_src = (root / "lib/app/data/drawer_mode.dart").read_text()
+    drawer24_src = (root / "lib/user/widget/drawer.dart").read_text()
+    appbar_src = (root / "lib/shared/widget/appbar.dart").read_text()
+    creator_home_src = (
+        root / "lib/studio/widget/creator_home.dart").read_text()
+    creator_search_src = (
+        root / "lib/studio/widget/creator_search.dart").read_text()
+    characters_home_src = (
+        root / "lib/studio/widget/characters_home.dart").read_text()
+    characters_search_src = (
+        root / "lib/studio/widget/characters_search.dart").read_text()
+    feeds_src = (root / "lib/studio/widget/feeds.dart").read_text()
+    feeds_search_src = (
+        root / "lib/studio/widget/feeds_search.dart").read_text()
+    character_src = (root / "lib/studio/data/character.dart").read_text()
+    gallery_src = (root / "lib/studio/widget/gallery.dart").read_text()
+    check("round24-A: DrawerMode has feeds, and every mode has an "
+          "icon, outlined icon and label — no color per mode",
+          all((f"  {m}," in mode24_src or f"  {m};" in mode24_src)
+              for m in ("viewer", "creator", "characters", "feeds"))
+          and "Color get color" not in mode24_src
+          and "0xFF29ABE2" not in mode24_src
+          and "0xFFFB8C00" not in mode24_src
+          and "0xFFEC407A" not in mode24_src
+          and "0xFF43A047" not in mode24_src
+          and "IconData get icon" in mode24_src
+          and "IconData get outlinedIcon" in mode24_src
+          and "String get label" in mode24_src
+          and "Icons.rss_feed" in mode24_src
+          and "Icons.rss_feed_outlined" in mode24_src)
+    check("round24-A: the switcher shows all four modes, active as "
+          "the filled icon in the theme primary, inactive outlined",
+          "DrawerMode.values.map" in drawer24_src
+          and "value.icon" in drawer24_src
+          and "value.outlinedIcon" in drawer24_src
+          and "value.color" not in drawer24_src
+          and "value.label" in drawer24_src
+          and "colorScheme.primary" in drawer24_src
+          and "colorScheme.onSurfaceVariant" in drawer24_src)
+    check("round24-B: the source switcher only shows in viewer mode, "
+          "in both app bars, and the call-site opt-out still applies",
+          appbar_src.count(
+              "context.watch<Settings>().drawerMode.value"
+              " == DrawerMode.viewer") == 2
+          and "showIdentitySwitcher &&" in appbar_src
+          and "IdentitySwitcherButton" in appbar_src)
+    check("round24-C: Home branches per mode (viewer feed, creator "
+          "studio feed, characters summary, feeds page)",
+          "DrawerMode.creator => const CreatorHomePage()" in nav_src
+          and "DrawerMode.characters => const CharactersHomePage()"
+          in nav_src
+          and "DrawerMode.feeds => const FeedsPage(manage: false)"
+          in nav_src
+          and "DrawerMode.viewer => const HomePage()" in nav_src)
+    check("round24-C: Search branches per mode (viewer posts, "
+          "creator local search, characters search, feeds search)",
+          "DrawerMode.creator => const CreatorSearchPage()" in nav_src
+          and "DrawerMode.characters => const CharactersSearchPage()"
+          in nav_src
+          and "DrawerMode.feeds => const FeedsSearchPage()" in nav_src
+          and "DrawerMode.viewer => const PostsPage()" in nav_src)
+    check("round24-C: feeds has its own drawer entry and the mode "
+          "pages are exported from the studio barrel",
+          "'/feeds'" in nav_src
+          and "FeedsPage" in nav_src
+          and "FeedsSearchPage" in nav_src
+          and "class CreatorHomePage" in creator_home_src
+          and "class CreatorSearchPage" in creator_search_src
+          and "class CharactersHomePage" in characters_home_src
+          and "class CharactersSearchPage" in characters_search_src
+          and "class FeedsPage" in feeds_src
+          and "class FeedsSearchPage" in feeds_search_src
+          and "FeedsPlaceholderPage" not in nav_src
+          and not (root /
+                   "lib/studio/widget/feeds_placeholder.dart").exists()
+          and all(f"export '{f}'" in
+                  (root / "lib/studio/widget/widget.dart").read_text()
+                  for f in ("creator_home.dart", "creator_search.dart",
+                            "characters_home.dart", "characters_search.dart",
+                            "feeds.dart", "feeds_search.dart")))
+    check("round24-C: creator home/search are local only and the "
+          "materials table is wired in (extension point consumed)",
+          "allActivity()" in creator_home_src
+          and "allWorks()" in creator_home_src
+          and "allMaterials()" in creator_home_src
+          and "studioMatchesQuery" in creator_search_src
+          and "allReferences()" in creator_search_src
+          and "allNotes()" in creator_search_src
+          and "allMaterials()" in creator_search_src
+          and "materialMatchesQuery" in creator_search_src
+          and "EXTENSION POINT" not in creator_home_src
+          and "MaterialsPage" in creator_home_src
+          and "MaterialsPage" in creator_search_src)
+    check("round24-C: gallery and characters search share one "
+          "matcher, and the search pages reuse the detail pages",
+          "characterMatchesQuery" in character_src
+          and "characterMatchesQuery(character, _query)" in gallery_src
+          and "characterMatchesQuery(character, _query)"
+          in characters_search_src
+          and "WorkDetailPage(workId: work.id!)" in creator_search_src
+          and "CharacterDetailPage(characterId: character.id!)"
+          in characters_home_src)
+    check("round24: tests cover the mode icons and the theme-primary "
+          "switcher rule, and the two local search matchers",
+          (root / "test/app/data/drawer_mode_test.dart").exists()
+          and "DrawerModeSwitcher" in
+          (root / "test/app/data/drawer_mode_test.dart").read_text()
+          and "the active mode icon takes the theme primary color" in
+          (root / "test/app/data/drawer_mode_test.dart").read_text()
+          and "inactive modes are outlined in onSurfaceVariant" in
+          (root / "test/app/data/drawer_mode_test.dart").read_text()
+          and "0xFF29ABE2" not in
+          (root / "test/app/data/drawer_mode_test.dart").read_text()
+          and "0xFF43A047" not in
+          (root / "test/app/data/drawer_mode_test.dart").read_text()
+          and (root / "test/studio/data/mode_search_test.dart").exists()
+          and "characterMatchesQuery" in
+          (root / "test/studio/data/mode_search_test.dart").read_text()
+          and "studioMatchesQuery" in
+          (root / "test/studio/data/mode_search_test.dart").read_text())
+
+    # --- round 24 (D/E/F): Custom Requests v2, Materials and
+    # YCH / Uncategorized. Source checks only; the behaviour needs
+    # a real device (see PHILOMENA.md).
+    currency_src = (root / "lib/studio/data/currency.dart").read_text()
+    software_src = (root / "lib/studio/data/software.dart").read_text()
+    material_src = (root / "lib/studio/data/material.dart").read_text()
+    custom_type_src = (
+        root / "lib/studio/data/custom_type.dart"
+    ).read_text()
+    template_src = (root / "lib/studio/data/template.dart").read_text()
+    work_src = (root / "lib/studio/data/work.dart").read_text()
+    quote_src = (root / "lib/studio/data/quote.dart").read_text()
+    templates_widget_src = (
+        root / "lib/studio/widget/templates.dart"
+    ).read_text()
+    materials_widget_src = (
+        root / "lib/studio/widget/materials.dart"
+    ).read_text()
+    round24_def_test_src = (
+        root / "test/studio/data/round24_def_test.dart"
+    ).read_text()
+    check("round24-D: twelve currencies, ISO code stored, symbol + "
+          "code shown, never converted",
+          "mxn('MXN'" in currency_src
+          and "usd('USD'" in currency_src
+          and "eur('EUR', '€')" in currency_src
+          and "gbp('GBP', '£')" in currency_src
+          and "brl('BRL'" in currency_src
+          and "pen('PEN', 'S/')" in currency_src
+          and "jpy('JPY', '¥')" in currency_src
+          and "StudioCurrency.values.length, 12" in round24_def_test_src
+          and "formatCurrencyAmount" in currency_src
+          and "String get displayLabel" in currency_src
+          and "currency = StudioCurrency.mxn" in template_src
+          and "DropdownButtonFormField<StudioCurrency>" in templates_widget_src
+          and "DropdownButtonFormField<StudioCurrency>"
+          in (root / "lib/studio/widget/calculator.dart").read_text())
+    check("round24-D: template types gain Other, saved as a custom "
+          "type that reappears in the dropdown",
+          "other('Other (custom)')" in template_src
+          and "StudioTemplateType.values.length, 15" in round24_def_test_src
+          and "studio_custom_types_table" in storage_src
+          and "class StudioCustomType" in custom_type_src
+          and "allCustomTypes" in studio_repo_src
+          and "insertCustomType" in studio_repo_src
+          and "deleteCustomType" in studio_repo_src
+          and "Custom type" in templates_widget_src
+          and "customType" in template_src
+          and "requestType" in work_src)
+    check("round24-D: digital software picker on templates and "
+          "requests, shown in the detail",
+          "clipStudioPaint('Clip Studio Paint')" in software_src
+          and "procraft('Procraft')" in software_src
+          and "goPaint('GoPaint')" in software_src
+          and "other('Other')" in software_src
+          and "digitalSoftwareLabel" in software_src
+          and "StudioSoftware? software" in template_src
+          and "StudioSoftware? software" in work_src
+          and "displaySoftware" in templates_widget_src
+          and "DropdownButtonFormField<StudioSoftware>"
+          in templates_widget_src)
+    check("round24-D: templates carry images and the Custom Requests "
+          "list is a mosaic with the image as the cover",
+          "CharacterImage" in template_src
+          and "mainImage" in template_src
+          and "GridView.builder" in templates_widget_src
+          and "SliverGridDelegateWithFixedCrossAxisCount" in templates_widget_src
+          and "TemplateImageView" in templates_widget_src
+          and "_TemplateDetailDialog" in templates_widget_src
+          and "storeLocalTemplateFile" in studio_repo_src)
+    check("round24-D: the work editor applies a template (type, "
+          "price, currency, medium, software, materials)",
+          "_applyTemplate" in works_widget_src
+          and "Use a Custom Request template" in works_widget_src
+          and "template.displayType" in works_widget_src
+          and "Use as new Request" in templates_widget_src
+          and "template.currency" in templates_widget_src)
+    check("round24-E: materials library with categories, provider, "
+          "link, contact, stock, tags and images (schema v16)",
+          "CREATE TABLE IF NOT EXISTS studio_materials_table"
+          in storage_src
+          and "CREATE TABLE IF NOT EXISTS "
+          "studio_material_categories_table" in storage_src
+          and "stock INTEGER NOT NULL DEFAULT 0" in storage_src
+          and "class StudioMaterial" in material_src
+          and "materialProviderPresets" in material_src
+          and "materialMatchesQuery" in material_src
+          and "allMaterials" in studio_repo_src
+          and "allMaterialCategories" in studio_repo_src
+          and "renameMaterialCategory" in studio_repo_src
+          and "setMaterialStock" in studio_repo_src
+          and "storeLocalMaterialFile" in studio_repo_src)
+    check("round24-E: Materials is a drawer destination below Tasks "
+          "in the bottom block, and the page filters by provider "
+          "and category with search",
+          "'/materials'" in nav_src
+          and "MaterialsPage" in nav_src
+          and nav_src.index("'/materials'") > nav_src.index("'/tasks'")
+          and "class MaterialsPage" in materials_widget_src
+          and "Manage categories" in materials_widget_src
+          and "All providers" in materials_widget_src
+          and "All categories" in materials_widget_src
+          and "Out of stock" in materials_widget_src)
+    check("round24-E: materials are picked into templates/requests "
+          "with a per-material include-price checkbox, on by "
+          "default, and the list is for stock control first",
+          "class WorkMaterial" in material_src
+          and "includePrice = true" in material_src
+          and "WorkMaterialsPicker" in materials_widget_src
+          and "Include its price in the cost" in materials_widget_src
+          and "workMaterialsTotalsByCurrency" in material_src
+          and "stock control" in material_src
+          and "Materials" in works_widget_src)
+    check("round24-E: the calculator sums included library materials "
+          "in the request currency and groups other currencies "
+          "instead of converting",
+          "totalsByCurrency" in quote_src
+          and "hasMixedCurrencies" in quote_src
+          and "Mixed currencies" in
+          (root / "lib/studio/widget/calculator.dart").read_text()
+          and "From the materials library" in
+          (root / "lib/studio/widget/calculator.dart").read_text()
+          and "includeInTotal" in quote_src)
+    check("round24-F: YCH is a fifth published kind with its own "
+          "page, and Unmarked is renamed Uncategorized",
+          "ych('YCH')" in published_src
+          and "ych('YCH')" in published_widget_src
+          and "uncategorized('Uncategorized')" in published_widget_src
+          and "'/ych'" in nav_src
+          and "PublishedWorkKind.ych" in nav_src
+          and "PublishedWorkFilter.ych" in published_widget_src
+          and "allowUncategorized" in published_widget_src
+          and "Unmarked" not in published_widget_src)
+    check("round24-D/E/F: schema v16 carries the new tables and "
+          "columns, and tests cover them",
+          "int get schemaVersion => 16" in storage_src
+          and "studioTablesV16Sql" in storage_src
+          and "if (from < 16)" in storage_src
+          and "CREATE TABLE IF NOT EXISTS studio_custom_types_table"
+          in storage_src
+          and "ALTER TABLE studio_templates_table ADD COLUMN currency"
+          in storage_src
+          and "ALTER TABLE studio_works_table ADD COLUMN materials"
+          in storage_src
+          and (root / "test/studio/data/round24_def_test.dart").exists()
+          and "StudioCurrency" in round24_def_test_src
+          and "WorkMaterial" in round24_def_test_src
+          and "hasMixedCurrencies" in round24_def_test_src
+          and "schema v16 migration" in round24_def_test_src)
+
+    # --- round 24 (H/I): Feeds mode (RSS/Atom/RDF/JSON Feed,
+    # categories, YouTube, wiki search, RSS-Bridge as plain URLs)
+    # and Useful Pages. Source checks only; fetching needs a
+    # real device (see FEEDS.md). ---
+    feed_src = (root / "lib/studio/data/feed.dart").read_text()
+    feed_parser_src = (
+        root / "lib/studio/data/feed_parser.dart").read_text()
+    feed_client_src = (
+        root / "lib/studio/data/feed_client.dart").read_text()
+    wiki_src = (root / "lib/studio/data/wiki.dart").read_text()
+    feeds_widget_src = (root / "lib/studio/widget/feeds.dart").read_text()
+    feeds_search_widget_src = (
+        root / "lib/studio/widget/feeds_search.dart").read_text()
+    useful_page_src = (
+        root / "lib/studio/data/useful_page.dart").read_text()
+    useful_pages_widget_src = (
+        root / "lib/studio/widget/useful_pages.dart").read_text()
+    check("round24-H: feeds and useful_pages tables live in schema v16",
+          "CREATE TABLE IF NOT EXISTS feeds (" in storage_src
+          and "CREATE TABLE IF NOT EXISTS useful_pages (" in storage_src
+          and "int get schemaVersion => 16" in storage_src)
+    check("round24-H: seven feed categories with labels, falling "
+          "back to General, and three item kinds",
+          "news('News')" in feed_src
+          and "music('Music')" in feed_src
+          and "videos('Videos')" in feed_src
+          and "projects('Projects')" in feed_src
+          and "games('Games')" in feed_src
+          and "community('Community')" in feed_src
+          and "general('General')" in feed_src
+          and "orElse: () => FeedCategory.general" in feed_src
+          and "article('Article')" in feed_src
+          and "video('Video')" in feed_src
+          and "audio('Audio')" in feed_src)
+    check("round24-H: the feed parser dispatches by document and "
+          "detects the item kind (YouTube, video/audio enclosures)",
+          "FeedParseResult parseFeed(" in feed_parser_src
+          and "parseFeedJson" in feed_parser_src
+          and "parseFeedXml" in feed_parser_src
+          and "yt:videoId" in feed_parser_src
+          and "FeedItemKind" in feed_parser_src
+          and "class FeedClient" in feed_client_src
+          and "String? youTubeFeedUrlFrom(String input)" in feed_client_src)
+    check("round24-H: wiki search covers WikiFur EN/ES and the MLP "
+          "Fandom wiki via MediaWiki generator=search",
+          "WikiFur (English)" in wiki_src
+          and "WikiFur (Español)" in wiki_src
+          and "MLP Wiki (Fandom)" in wiki_src
+          and "generator=search" in wiki_src
+          and "gsrsearch" in wiki_src
+          and "class WikiClient" in wiki_src)
+    check("round24-H/I: Feeds has its own drawer entry, Useful Pages "
+          "sits just above Settings, and FEEDS.md documents the "
+          "reference repos",
+          "'/feeds'" in nav_src
+          and "FeedsPage" in nav_src
+          and "'/useful-pages'" in nav_src
+          and "UsefulPagesPage" in nav_src
+          and nav_src.index("'/useful-pages'")
+          > nav_src.index("'/tasks'")
+          and nav_src.index("'/useful-pages'")
+          < nav_src.index("'/settings'")
+          and "class UsefulPage" in useful_page_src
+          and "class UsefulPagesPage" in useful_pages_widget_src
+          and "_emptyState" in useful_pages_widget_src
+          and "RSS-Bridge" in (root / "FEEDS.md").read_text()
+          and "jpmonette" in (root / "FEEDS.md").read_text()
+          and "FeedKit" in (root / "FEEDS.md").read_text())
+
+    # --- round 24 (G): character profile sync from f-list
+    # (public page, no login) and Wolfery (own characters only),
+    # plus the RP/writing proposals for Okami to choose from. ---
+    profile_sync_src = (
+        root / "lib/studio/data/character_profile_sync.dart"
+    ).read_text()
+    check("round24-G: f-list sync reads the public profile page "
+          "with the warning cookie, never kinks, with a preview",
+          "syncFListCharacterFromLink" in profile_sync_src
+          and "'warning=1'" in profile_sync_src
+          and "StudioCharacter applyTo(StudioCharacter existing)"
+          in profile_sync_src
+          and "showCharacterProfileSyncDialog" in
+          (root / "lib/studio/widget/profile_sync.dart").read_text()
+          and "f-list" in (root / "CHARACTERS_SYNC.md").read_text())
+    check("round24-G: Wolfery sync is Resgate over WebSocket, own "
+          "characters only, image rid kept without guessing a URL",
+          "listWolferyOwnCharacters" in profile_sync_src
+          and "syncWolferyCharacter" in profile_sync_src
+          and "wolferyPasswordHash" in profile_sync_src
+          and "imageRid" in profile_sync_src
+          and "Wolfery" in (root / "CHARACTERS_SYNC.md").read_text())
+    check("round24-G: the RP/writing proposals list exists for "
+          "Okami to choose from (fichas, sessions, stories) and "
+          "a partner finder is explicitly NOT proposed",
+          "Propuestas: herramientas de roleplay" in
+          (root / "CHARACTERS_SYNC.md").read_text()
+          and "Fichas de roleplay por personaje" in
+          (root / "CHARACTERS_SYNC.md").read_text()
+          and "(No propuesto) Buscador de partners" in
+          (root / "CHARACTERS_SYNC.md").read_text())
+
+    # --- round 24 (J): DeviantArt via public RSS + oEmbed and
+    # yerf as read-only guest sources; anthro.art stays
+    # unimplemented (no public API). ---
+    da_shared_src = (
+        root / "lib/shared/data/deviantart.dart").read_text()
+    da_post_src = (root / "lib/post/data/deviantart.dart").read_text()
+    yerf_shared_src = (root / "lib/shared/data/yerf.dart").read_text()
+    yerf_post_src = (root / "lib/post/data/yerf.dart").read_text()
+    presets_src = (root / "lib/identity/data/presets.dart").read_text()
+    check("round24-J: DeviantArt RSS + oEmbed adapter (guest, no "
+          "OAuth) with search, user gallery and detail",
+          "isDeviantArtHost" in da_shared_src
+          and "deviantArtRssBase" in da_shared_src
+          and "deviantArtOEmbedBase" in da_shared_src
+          and "deviantArtSearchQuery" in da_shared_src
+          and "deviantArtRating" in da_shared_src
+          and "deviantArtParseDate" in da_shared_src
+          and "parseDeviantArtLink" in da_shared_src
+          and "deviantArtRssFeed" in da_post_src
+          and "deviantArtPostFromRssItem" in da_post_src
+          and "deviantArtPostFromOEmbed" in da_post_src
+          and "deviantArtFirstRssItem" in da_post_src
+          and "DeviantArt (RSS)" in presets_src
+          and "isDeviantArtHost" in
+          (root / "lib/identity/data/status.dart").read_text()
+          and "OAuth" in (root / "NEW_SOURCES.md").read_text())
+    check("round24-J: yerf archive adapter (guest, browse by "
+          "artist) with a favicon, and anthro.art documented as "
+          "not viable, not implemented",
+          "isYerfHost" in yerf_shared_src
+          and "yerfPostId" in yerf_shared_src
+          and "parseYerfLink" in yerf_shared_src
+          and "yerfWorkUrl" in yerf_shared_src
+          and "yerfGalleryUrl" in yerf_shared_src
+          and "yerfArtistsFromHtml" in yerf_post_src
+          and "yerfListPageFromHtml" in yerf_post_src
+          and "yerfPostFromItem" in yerf_post_src
+          and "yerfArtistNameFromHtml" in yerf_post_src
+          and "Yerf Archive" in presets_src
+          and (root / "assets/icon/favicons/yerf.metafur.org.png").exists()
+          and "anthro.art — not viable, not implemented" in
+          (root / "NEW_SOURCES.md").read_text()
+          and not (root / "lib/shared/data/anthroart.dart").exists()
+          and "anthro.art" not in presets_src)
+
+    # --- round 24 (status): Twitter availability also proves the
+    # Nitter instance, and FurAffinity availability proves the
+    # session instead of trusting stored cookies. ---
+    account_client_src = (
+        root / "lib/account/data/client.dart").read_text()
+    status_src = (root / "lib/identity/data/status.dart").read_text()
+    unavailable_src = (
+        root / "lib/account/widget/unavailable.dart").read_text()
+    check("round24-status: Twitter availability probes the Nitter "
+          "instance too, and a dead instance drops the dot to amber",
+          "TwitterNitterUnavailableException" in account_client_src
+          and "nitterAvailable" in account_client_src
+          and "identityStatusWithAvailability" in status_src
+          and "TwitterNitterInstanceWarning" in
+          (root / "lib/identity/widget/session.dart").read_text()
+          and "TwitterNitterInstanceWarning" in drawer24_src)
+    check("round24-status: FurAffinity availability proves a real "
+          "signed-in session, and Resolve re-checks instead of "
+          "trusting stored a+b cookies",
+          "FurAffinitySessionExpiredException" in account_client_src
+          and "furAffinityLoggedInUser" in account_client_src
+          and "hasFurAffinitySession" not in unavailable_src
+          and "client.accounts.available()" in unavailable_src)
+
+    # --- round 24 (FA diff vs Ceylo): feed pagination follows
+    # Next, search sends the six type checkboxes, 400-with-body
+    # parses, browser headers and Set-Cookie folding. ---
+    fa_post_src = (root / "lib/post/data/furaffinity.dart").read_text()
+    fa_shared_src = (root / "lib/shared/data/furaffinity.dart").read_text()
+    check("round24-FA: feed pagination follows Next (not the first "
+          "submission link), and search sends all six type-* "
+          "checkboxes like the site form",
+          "startsWith('Next')" in fa_post_src
+          and "furAffinitySearchPageInfo" in fa_post_src
+          and "furAffinitySystemMessage" in fa_post_src
+          and "'type-$type': '1'" in fa_shared_src
+          and all(f"'{t}'" in fa_shared_src for t in (
+              "art", "music", "flash", "story", "photo", "poetry"))
+          and "sec-fetch-dest" in
+          (root / "lib/client/data/dio.dart").read_text()
+          and "bad.statusCode == 400" in
+          (root / "lib/post/data/client.dart").read_text())
+
+    # --- round 24 (Profile): the viewer drawer shows a Profile
+    # entry right after Search, opening the same page as the
+    # drawer header avatar; hidden for guests. ---
+    check("round24-profile: Profile sits after Search in the viewer "
+          "menu and opens the current user's profile page",
+          "'/profile'" in nav_src
+          and "UserLoadingPage.name(" in nav_src
+          and "Icons.person" in nav_src
+          and "identity.username != null" in nav_src
+          and nav_src.index("'/profile'") > nav_src.index("'/search'")
+          and nav_src.index("'/profile'") < nav_src.index("'/favorites'"))
 
     # --- live: Anubis denies the app's user agent on HTML pages,
     # while a generic browser-like agent gets the JS challenge.
@@ -4656,27 +5249,95 @@ def main() -> int:
           f"{len(fx_trends.get('trends') or [])} trends")
 
     def nitter_search_probe() -> tuple[int, str]:
+        # nohup.cz rate-limits search (429) after a burst of probes
+        # from one IP (this script makes several); one retry after
+        # 30 s separates "rate-limited right now" from "dead".
         import subprocess
+        import time
 
-        out = subprocess.run(
-            ["curl", "-s", "-D", "-", "-w", "\\n%{http_code}", "--max-time",
-             "30", "-A", HEADERS["User-Agent"],
-             "https://nitter.jaydenha.uk/search/?q=furry&f=tweets"],
-            capture_output=True, timeout=40, check=False,
-        )
-        text = out.stdout.decode("utf-8", errors="replace")
-        head_and_body, _, code = text.rpartition("\n")
-        return int(code.strip() or 0), head_and_body
+        for _attempt in (1, 2):
+            out = subprocess.run(
+                ["curl", "-s", "-D", "-", "-w", "\\n%{http_code}",
+                 "--max-time", "30", "-A", HEADERS["User-Agent"],
+                 "https://nohup.cz/search/?q=furry&f=tweets"],
+                capture_output=True, timeout=40, check=False,
+            )
+            text = out.stdout.decode("utf-8", errors="replace")
+            head_and_body, _, code = text.rpartition("\n")
+            if int(code.strip() or 0) != 429 or _attempt == 2:
+                return int(code.strip() or 0), head_and_body
+            time.sleep(30)
+        return 0, ""
 
     nitter_status, nitter_body = nitter_search_probe()
-    check("twitter live: Nitter answers 403 with the bot challenge "
-          "from this VM (search only provable on a real device)",
-          nitter_status == 403
-          and ("Checking your browser" in nitter_body
-               or "/__shield" in nitter_body
-               or "Anubis" in nitter_body
-               or "Prove You're Human" in nitter_body),
+    check("twitter live: Nitter (nohup.cz, the default instance) "
+          "answers 200 with a real timeline from this VM (the "
+          "other instances still 403 with the bot challenge)",
+          nitter_status == 200
+          and "timeline-item" in nitter_body
+          and "still-image" in nitter_body,
           f"HTTP {nitter_status}")
+
+    # --- live: round 24 — Twitter lists in Pools (f=lists search
+    # + /i/lists/{id} timeline, both on the default instance
+    # nohup.cz) and the per-user lists page that Nitter does not
+    # have (/{handle}/lists answers "Unsupported feature").
+    def nitter_probe(url: str) -> tuple[int, str]:
+        # Same 429 retry as nitter_search_probe above: the instance
+        # rate-limits bursts from one IP, and a single retry after
+        # 30 s separates that from a dead instance.
+        import subprocess
+        import time
+
+        for _attempt in (1, 2):
+            out = subprocess.run(
+                ["curl", "-s", "-D", "-", "-w", "\\n%{http_code}",
+                 "--max-time", "30", "-A", HEADERS["User-Agent"], url],
+                capture_output=True, timeout=40, check=False,
+            )
+            text = out.stdout.decode("utf-8", errors="replace")
+            head_and_body, _, code = text.rpartition("\n")
+            if int(code.strip() or 0) != 429 or _attempt == 2:
+                return int(code.strip() or 0), head_and_body
+            time.sleep(30)
+        return 0, ""
+
+    lists_status, lists_body = nitter_probe(
+        "https://nohup.cz/search/?q=furry&f=lists")
+    check("twitter live lists: Nitter f=lists search answers 200 "
+          "with list results from this VM",
+          lists_status == 200
+          and "list-result" in lists_body
+          and "list-name" in lists_body
+          and "/i/lists/" in lists_body,
+          f"HTTP {lists_status}")
+    # The list id is the first result of the live f=lists search
+    # above ("Furry & Animal Games", by @GamingFurever); the
+    # fixture list-timeline.html is the same page, trimmed.
+    timeline_status, timeline_body = nitter_probe(
+        "https://nohup.cz/i/lists/1786910973544050847")
+    check("twitter live lists: a Nitter list page answers 200 with "
+          "a real timeline from this VM",
+          timeline_status == 200
+          and "timeline-item" in timeline_body
+          and "tweet-date" in timeline_body,
+          f"HTTP {timeline_status}")
+    user_lists_status, user_lists_body = nitter_probe(
+        "https://nohup.cz/NASA/lists")
+    check("twitter live lists: the per-user lists page is still "
+          "unsupported in Nitter (no route to implement)",
+          user_lists_status == 200
+          and "Unsupported feature" in user_lists_body,
+          f"HTTP {user_lists_status}")
+    # Round 24 status fix: availability also probes the configured
+    # Nitter instance root — a dead instance 403s the root too, so
+    # this is the check that would have caught the dead default
+    # (jaydenha.uk) before Okami hit "Failed to load posts".
+    nitter_root_status, _ = nitter_probe("https://nohup.cz/")
+    check("twitter live status: the default Nitter instance root "
+          "answers 200 from this VM",
+          nitter_root_status == 200,
+          f"HTTP {nitter_root_status}")
 
     # --- live: round 17 — the tag sync's Philomena path reads a
     # real image's tags (image 3942193, the one Okami reported the

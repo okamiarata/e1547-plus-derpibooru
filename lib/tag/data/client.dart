@@ -31,6 +31,22 @@ class TagClient {
         'no tag system.',
       );
     }
+    if (isDeviantArtHost(dio.options.baseUrl)) {
+      // DeviantArt tags only exist per deviation (via oEmbed), so
+      // tag lists cannot be loaded.
+      throw UnsupportedError(
+        'Tag lists are not available on DeviantArt (RSS): tags '
+        'only exist on deviations.',
+      );
+    }
+    if (isYerfHost(dio.options.baseUrl)) {
+      // Yerf has no tag system at all, so tag lists cannot be
+      // loaded.
+      throw UnsupportedError(
+        'Tag lists are not available on Yerf: the archive has no '
+        'tag system.',
+      );
+    }
     return dio
         .get(
           '/tags.json',
@@ -50,6 +66,14 @@ class TagClient {
     }
     if (isTwitterHost(dio.options.baseUrl)) {
       throw UnsupportedError('Tag previews are not available on Twitter / X.');
+    }
+    if (isDeviantArtHost(dio.options.baseUrl)) {
+      throw UnsupportedError(
+        'Tag previews are not available on DeviantArt (RSS).',
+      );
+    }
+    if (isYerfHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Tag previews are not available on Yerf.');
     }
     return dio
         .post(
@@ -85,6 +109,12 @@ class TagClient {
     if (isTwitterHost(dio.options.baseUrl)) {
       // Twitter has no tag autocomplete either: search is free
       // text (`/2/typeahead` is out of v1).
+      return [];
+    }
+    if (isDeviantArtHost(dio.options.baseUrl) ||
+        isYerfHost(dio.options.baseUrl)) {
+      // DeviantArt tags only exist per deviation (via oEmbed) and
+      // yerf has no tags at all: there is nothing to complete.
       return [];
     }
     if (search.contains(':')) return [];
@@ -149,6 +179,14 @@ class TagClient {
     }
     if (isTwitterHost(dio.options.baseUrl)) {
       throw UnsupportedError('Tag aliases are not available on Twitter / X.');
+    }
+    if (isDeviantArtHost(dio.options.baseUrl)) {
+      throw UnsupportedError(
+        'Tag aliases are not available on DeviantArt (RSS).',
+      );
+    }
+    if (isYerfHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Tag aliases are not available on Yerf.');
     }
     return dio
         .get(

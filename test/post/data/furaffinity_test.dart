@@ -230,6 +230,14 @@ void main() {
       expect(params['rating-general'], '1');
       expect(params['rating-mature'], '1');
       expect(params['rating-adult'], '1');
+      // The site's form always sends all six type checkboxes on
+      // (round 24 FA diff vs Ceylo).
+      expect(params['type-art'], '1');
+      expect(params['type-music'], '1');
+      expect(params['type-flash'], '1');
+      expect(params['type-story'], '1');
+      expect(params['type-photo'], '1');
+      expect(params['type-poetry'], '1');
     });
 
     test('rating tokens restrict the checkboxes', () {
@@ -256,6 +264,185 @@ void main() {
         'score:>=20 dragon',
       );
       expect(params['q'], '@keywords dragon');
+    });
+  });
+
+  group('feed pagination (Prev/Next)', () {
+    test('middle page follows Next, not Prev', () {
+      final ({List<Post> posts, String? nextUrl}) page = furAffinityListPage(
+        furAffinityParseHtml(loadFixture('feed-middlepage.html')),
+        baseUrl: baseUrl,
+      );
+      expect(page.posts.length, 72);
+      // The middle page links both windows; the "Prev. 72" link
+      // points at new~60097041 (the first page) and "Next 72" at
+      // new~57208617. Taking the first href used to send the pager
+      // backwards, so page 3 re-fetched page 1.
+      expect(
+        page.nextUrl,
+        'https://furaffinity.net/msg/submissions/new~57208617@72/',
+      );
+    });
+
+    test('last page has 10 posts and no next window', () {
+      final ({List<Post> posts, String? nextUrl}) page = furAffinityListPage(
+        furAffinityParseHtml(loadFixture('feed-lastpage.html')),
+        baseUrl: baseUrl,
+      );
+      expect(page.posts.length, 10);
+      // Only a "Prev. 72" link is left; it used to be taken as the
+      // next page, so the pager never ended.
+      expect(page.nextUrl, isNull);
+    });
+
+    test('scraps page links the next numbered page', () {
+      final ({List<Post> posts, String? nextUrl}) page = furAffinityListPage(
+        furAffinityParseHtml(loadFixture('scraps.html')),
+        baseUrl: baseUrl,
+      );
+      expect(page.posts.length, 72);
+      expect(page.nextUrl, 'https://furaffinity.net/scraps/tiaamaito/2/');
+    });
+
+    test('empty gallery parses with no posts and no next page', () {
+      final ({List<Post> posts, String? nextUrl}) page = furAffinityListPage(
+        furAffinityParseHtml(loadFixture('gallery-empty.html')),
+        baseUrl: baseUrl,
+      );
+      expect(page.posts, isEmpty);
+      expect(page.nextUrl, isNull);
+    });
+  });
+
+  group('submission pages (new fixtures)', () {
+    test('audio submission uses the download file and cover preview', () {
+      final ({Post post, String favUrl, bool isFavorited}) parsed =
+          furAffinitySubmissionPage(
+            furAffinityParseHtml(loadFixture('view-audio.html')),
+            id: 57658790,
+            baseUrl: baseUrl,
+          );
+      expect(
+        parsed.post.file,
+        'https://d.furaffinity.net/download/art/baumarius/music/'
+        '1722994974/1722994974.baumarius_fading_light.mp3',
+      );
+      expect(parsed.post.ext, 'mp3');
+      expect(
+        parsed.post.preview,
+        'https://t.furaffinity.net/57658790@600-1722994974.jpg',
+      );
+      expect(parsed.post.favCount, 6);
+      expect(parsed.post.commentCount, 2);
+      expect(parsed.post.tags['general']!.length, 12);
+    });
+
+    test('story submissions use the document download as the file', () {
+      final text = furAffinitySubmissionPage(
+        furAffinityParseHtml(loadFixture('view-story-text.html')),
+        id: 65390484,
+        baseUrl: baseUrl,
+      ).post;
+      expect(
+        text.file,
+        'https://d.furaffinity.net/download/art/botsu1x/stories/'
+        '1781809267/1781809267.botsu1x_prepared_with_the_fall_out___1_.docx',
+      );
+      expect(text.ext, 'docx');
+      expect(text.favCount, 2);
+      expect(text.tags['general']!.length, 12);
+
+      final pdf = furAffinitySubmissionPage(
+        furAffinityParseHtml(loadFixture('view-story-pdf.html')),
+        id: 65394772,
+        baseUrl: baseUrl,
+      ).post;
+      expect(
+        pdf.file,
+        'https://d.furaffinity.net/download/art/vixyyfox/stories/'
+        '1781832277/1781832277.vixyyfox_3000_-redfurythings.pdf',
+      );
+      expect(pdf.ext, 'pdf');
+      expect(pdf.favCount, 5);
+      expect(pdf.commentCount, 8);
+      expect(pdf.tags['general']!.length, 7);
+    });
+
+    test('commented submissions map fav and comment counts', () {
+      final comments = furAffinitySubmissionPage(
+        furAffinityParseHtml(loadFixture('view-comments.html')),
+        id: 48519387,
+        baseUrl: baseUrl,
+      ).post;
+      expect(
+        comments.file,
+        startsWith('https://d.furaffinity.net/art/terriniss/1660265303/'),
+      );
+      expect(comments.file, endsWith('.jpg'));
+      expect(comments.width, 1280);
+      expect(comments.height, 603);
+      expect(comments.favCount, 27);
+      expect(comments.commentCount, 10);
+
+      final hidden = furAffinitySubmissionPage(
+        furAffinityParseHtml(loadFixture('view-hidden-comment.html')),
+        id: 49917619,
+        baseUrl: baseUrl,
+      ).post;
+      expect(hidden.favCount, 24);
+      expect(hidden.commentCount, 12);
+
+      final disabled = furAffinitySubmissionPage(
+        furAffinityParseHtml(loadFixture('view-disabled-comments.html')),
+        id: 52209828,
+        baseUrl: baseUrl,
+      ).post;
+      expect(disabled.favCount, 10);
+      expect(disabled.commentCount, 2);
+    });
+  });
+
+  group('system error/message pages', () {
+    test('disabled user reports the site message', () {
+      expect(
+        furAffinitySystemMessage(
+          furAffinityParseHtml(loadFixture('user-disabled.html')),
+        ),
+        contains('Access has been disabled'),
+      );
+    });
+
+    test('pending-deletion user reports the site message', () {
+      expect(
+        furAffinitySystemMessage(
+          furAffinityParseHtml(loadFixture('user-pending-deletion.html')),
+        ),
+        contains('pending deletion'),
+      );
+    });
+
+    test('unknown user reports the full error body, not the header', () {
+      expect(
+        furAffinitySystemMessage(
+          furAffinityParseHtml(loadFixture('user-system-error.html')),
+        ),
+        contains('This user cannot be found'),
+      );
+    });
+  });
+
+  group('search page info', () {
+    test('empty-query search falls back to recent uploads', () {
+      final (
+        :displayingRecentUploads,
+        :allowedRatings,
+      ) = furAffinitySearchPageInfo(
+        furAffinityParseHtml(loadFixture('search.html')),
+      );
+      expect(displayingRecentUploads, isTrue);
+      // The fixture was captured on a General-only account: FA
+      // renders the Mature/Adult rating checkboxes `disabled`.
+      expect(allowedRatings, {Rating.s});
     });
   });
 

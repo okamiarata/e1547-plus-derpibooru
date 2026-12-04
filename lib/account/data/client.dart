@@ -8,7 +8,64 @@ import 'package:e1547/traits/traits.dart';
 import 'package:e1547/user/user.dart';
 import 'package:flutter/foundation.dart';
 
-class AccountClient {
+/// Thrown by [AccountClient.available] when the Twitter Nitter
+/// instance configured for the identity does not answer: the
+/// instance is down, rate-limited, or serving a bot challenge.
+/// The source itself is not dead — trends and profiles go through
+/// FxTwitter and still work — so the availability check turns this
+/// into a warning (yellow dot, drawer warning) instead of a
+/// blocking "host unavailable" page.
+class TwitterNitterUnavailableException extends DioException {
+  TwitterNitterUnavailableException({
+    required super.requestOptions,
+    super.response,
+    required String instance,
+    String? reason,
+    super.error,
+  }) : instance = instance,
+       reason = reason,
+       super(
+         message:
+             'The Nitter instance $instance did not answer the availability check'
+             '${reason == null ? '' : ' ($reason)'}. '
+             '$twitterNitterInstanceHelp',
+       );
+
+  /// The Nitter instance that did not answer.
+  final String instance;
+
+  /// Why it did not answer, when known (HTTP status, challenge
+  /// page, connection error).
+  final String? reason;
+}
+
+/// Thrown by [AccountClient.available] when FurAffinity answers but
+/// the stored website session is not signed in (anymore): the home
+/// page carries no logged-in user, so the session cookies are
+/// expired or revoked. The fix is the same Resolve flow as a
+/// Cloudflare challenge — sign in on the website again.
+///
+/// Only a missing user throws: a signed-in user with a different
+/// name than the identity does not, because the identity's username
+/// is typed by hand when the account is added and a typo must not
+/// block the app on every launch.
+class FurAffinitySessionExpiredException extends DioException {
+  FurAffinitySessionExpiredException({
+    required super.requestOptions,
+    super.response,
+    required String username,
+  }) : username = username,
+       super(
+         message:
+             'FurAffinity is not signed in as $username anymore. '
+             '$furAffinityChallengeHelp',
+       );
+
+  /// The username the stored session should belong to.
+  final String username;
+}
+
+class AccountClient with Disposable {
   AccountClient({
     required this.dio,
     required this.identity,
@@ -20,6 +77,21 @@ class AccountClient {
   final Identity identity;
   final ValueNotifier<Traits> traits;
   final PostClient postsService;
+
+  /// Whether the configured Nitter instance answered the last
+  /// availability check: `true` when it answered, `false` when it
+  /// did not, `null` when it has not been checked yet. Only Twitter
+  /// identities ever set this — it is what the source switcher's
+  /// status dot and the drawer warning read, because the local
+  /// [identityStatus] cannot know whether the instance answers
+  /// (see `identityStatusWithAvailability`).
+  final ValueNotifier<bool?> nitterAvailable = ValueNotifier<bool?>(null);
+
+  @override
+  void dispose() {
+    nitterAvailable.dispose();
+    super.dispose();
+  }
 
   Future<void> available() async {
     if (isPhilomenaHost(identity.host)) {
@@ -64,6 +136,24 @@ class AccountClient {
           response: response,
         );
       }
+      // A signed-in identity must actually be signed in: the home
+      // page carries the logged-in user in its mobile navigation,
+      // so no user there means the stored `a` + `b` cookies are
+      // expired or revoked — the green dot and the 200 above both
+      // lie about it (round 24). A guest identity has no session
+      // to check and keeps the old behavior: the host answering
+      // is enough.
+      if (identity.username != null &&
+          furAffinityLoggedInUser(
+                furAffinityParseHtml(response.data as String? ?? ''),
+              ) ==
+              null) {
+        throw FurAffinitySessionExpiredException(
+          requestOptions: response.requestOptions,
+          response: response,
+          username: identity.username!,
+        );
+      }
       return;
     }
     if (isTwitterHost(identity.host)) {
@@ -71,6 +161,62 @@ class AccountClient {
       // proxy answers the probe instead of x.com itself (the app
       // never contacts x.com).
       await dio.get('$fxTwitterApiBase/2/trends');
+      // ...but search — everything past the trends home — runs
+      // through the configured Nitter instance, and FxTwitter
+      // being up says nothing about it (round 24: the trends home
+      // loaded while every search failed with a green dot, because
+      // the default instance answered 403). Probe the instance
+      // root: it is the cheapest request that proves the instance
+      // answers at all — a dead instance 403s the root too, and a
+      // challenging one serves its shield page here as well as on
+      // search. A failure is not a dead source, so it throws a
+      // typed error the availability check turns into a warning
+      // instead of a blocking page, and records it for the dot.
+      final String instance = twitterNitterInstance(identity.headers);
+      try {
+        final Response probe = await dio.get(
+          '$instance/',
+          options: Options(responseType: ResponseType.plain),
+        );
+        if (isNitterChallengeHtml(probe.data as String? ?? '')) {
+          throw TwitterNitterUnavailableException(
+            requestOptions: probe.requestOptions,
+            response: probe,
+            instance: instance,
+            reason: 'challenge page',
+          );
+        }
+        nitterAvailable.value = true;
+      } on TwitterNitterUnavailableException {
+        nitterAvailable.value = false;
+        rethrow;
+      } on DioException catch (e) {
+        nitterAvailable.value = false;
+        throw TwitterNitterUnavailableException(
+          requestOptions: e.requestOptions,
+          response: e.response,
+          instance: instance,
+          reason: e.message,
+          error: e,
+        );
+      }
+      return;
+    }
+    if (isDeviantArtHost(identity.host)) {
+      // DeviantArt is guest-only and has no account: a text
+      // search against the public RSS backend proves it answers
+      // (the app never contacts www.deviantart.com itself).
+      await dio.get(
+        '$deviantArtRssBase/rss.xml',
+        queryParameters: {'type': 'deviation', 'q': 'sort:time art meta:all'},
+        options: Options(responseType: ResponseType.plain),
+      );
+      return;
+    }
+    if (isYerfHost(identity.host)) {
+      // Yerf is guest-only and has no account at all: the front
+      // page proves the archive answers.
+      await dio.get('/', options: Options(responseType: ResponseType.plain));
       return;
     }
     await dio.head('/posts.json', queryParameters: {'limit': 1});
@@ -87,6 +233,10 @@ class AccountClient {
     if (isFurAffinityHost(identity.host)) return;
     // Twitter has no account at all: there is nothing to push.
     if (isTwitterHost(identity.host)) return;
+    // DeviantArt (RSS) and yerf have no account at all: there is
+    // nothing to push.
+    if (isDeviantArtHost(identity.host)) return;
+    if (isYerfHost(identity.host)) return;
     try {
       if (!listEquals(previous.denylist, traits.denylist)) {
         Map<String, dynamic> body = {

@@ -90,7 +90,11 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
 
   bool _syncing = false;
 
+  bool _syncingProfile = false;
+
   String? _syncMessage;
+
+  String? _profileSyncMessage;
 
   /// When the tags were last synced in this session, if they were.
   DateTime? _syncedAt;
@@ -211,6 +215,48 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
       setState(() => _syncMessage = e.toString());
     } finally {
       if (mounted) setState(() => _syncing = false);
+    }
+  }
+
+  Future<void> _syncProfile() async {
+    setState(() {
+      _syncingProfile = true;
+      _profileSyncMessage = null;
+    });
+    try {
+      final CharacterProfileSyncResult? result =
+          await showCharacterProfileSyncDialog(context);
+      if (!mounted || result == null) return;
+      setState(() {
+        // The dialog already showed a preview and the user
+        // confirmed it: fill the fields, to be reviewed once
+        // more and saved with the character.
+        if (result.name.isNotEmpty) _nameController.text = result.name;
+        if (result.species.isNotEmpty) {
+          _speciesController.text = result.species;
+        }
+        if (result.genderIdentity.isNotEmpty) {
+          _genderIdentityController.text = result.genderIdentity;
+        }
+        if (result.sexuality.isNotEmpty) {
+          _sexualityController.text = result.sexuality;
+        }
+        if (result.pronouns.isNotEmpty) {
+          _pronounsController.text = result.pronouns;
+        }
+        if (result.description.isNotEmpty) {
+          _descriptionController.text = result.description;
+        }
+        if (result.lore.isNotEmpty) _loreController.text = result.lore;
+        for (final CharacterImage image in result.images) {
+          if (!_images.contains(image)) _images.add(image);
+        }
+        _profileSyncMessage =
+            'Profile synced from ${result.source} — review the fields '
+            'before saving.';
+      });
+    } finally {
+      if (mounted) setState(() => _syncingProfile = false);
     }
   }
 
@@ -499,6 +545,37 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
             if (_syncMessage != null) ...[
               const SizedBox(height: 8),
               Text(_syncMessage!),
+            ],
+            const SizedBox(height: 16),
+            const Divider(),
+            const Text(
+              'Profile sync',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+            const Padding(
+              padding: EdgeInsets.only(top: 4),
+              child: Text(
+                'Import safe profile fields (name, species, gender, '
+                'description, avatar) from an F-List profile link or '
+                'from your own Wolfery characters. You get a preview '
+                'first — nothing is applied until you confirm it.',
+              ),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                FilledButton.tonalIcon(
+                  onPressed: _syncingProfile || _saving ? null : _syncProfile,
+                  icon: const Icon(Icons.sync),
+                  label: Text(
+                    _syncingProfile ? 'Syncing…' : 'Sync from f-list / Wolfery',
+                  ),
+                ),
+              ],
+            ),
+            if (_profileSyncMessage != null) ...[
+              const SizedBox(height: 8),
+              Text(_profileSyncMessage!),
             ],
             if (_formError != null) ...[
               const SizedBox(height: 16),

@@ -28,6 +28,16 @@ class SourcePreset {
   /// through a Nitter instance, profiles/tweets through FxTwitter
   /// v2 — no account, no sign-in).
   bool get isTwitter => isTwitterHost(host);
+
+  /// Whether the site is DeviantArt (read-only, guest-only: public
+  /// RSS gallery/search plus oEmbed detail — no account, no
+  /// sign-in, no OAuth).
+  bool get isDeviantArt => isDeviantArtHost(host);
+
+  /// Whether the site is the Yerf Historical Archive (read-only,
+  /// guest-only: static HTML artist galleries — no account at
+  /// all, no sign-in).
+  bool get isYerf => isYerfHost(host);
 }
 
 /// The sites the app supports, in picker order.
@@ -51,6 +61,17 @@ const List<SourcePreset> sourcePresets = [
   // profiles, tweets, threads and trends through FxTwitter v2, so
   // isTwitter is true for it and there is no sign-in.
   SourcePreset(name: 'Twitter / X', host: 'https://x.com'),
+  // DeviantArt is read-only and guest-only: galleries and text
+  // search go through the public RSS backend
+  // (backend.deviantart.com) and the detail page through oEmbed —
+  // no account, no sign-in, no OAuth (pending Okami's decision
+  // on the registered app, see NEW_SOURCES.md).
+  SourcePreset(name: 'DeviantArt (RSS)', host: 'https://deviantart.com'),
+  // Yerf is a frozen historical archive (1996–2004), read-only
+  // and guest-only: static HTML artist galleries, no search, no
+  // account at all — so isYerf is true for it and there is no
+  // sign-in.
+  SourcePreset(name: 'Yerf Archive', host: 'https://yerf.metafur.org'),
 ];
 
 /// The preset for [host] (a full URL or a bare hostname), or `null`

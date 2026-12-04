@@ -1901,6 +1901,479 @@ by hand.
   in the editor and on the detail page, and a reference medium
   in the editor and on the References page.
 
+### Round 24 — A/B/C (modos: switcher, home/search por modo) (2026-12-03)
+
+Worker 1 of round 24 (this workstream only — studio, feeds,
+characters-sync and new source adapters belong to other
+workers). Three parts, all on the mode system from round 16:
+
+- **A. Iconos de modo con el color primario del tema.**
+  CORRECCIÓN de Okami (2026-12-03): la primera versión de este
+  punto daba a cada modo un color propio (viewer `#29ABE2`,
+  creator `#FB8C00`, characters `#EC407A`, feeds `#43A047` en
+  `DrawerMode.color`) y eso NO es lo que Okami quiere — el
+  problema que reportó es que el icono activo solo se rellenaba
+  (filled) sin colorearse. La regla correcta: los iconos de modo
+  NO llevan un color distinto cada uno; todos usan UN SOLO color
+  de activo, el primario/acento del tema. El icono del modo activo
+  CAMBIA DE COLOR: el glifo mismo toma `colorScheme.primary`
+  (relleno + color), sobre un tinte de ese mismo primario (16% de
+  opacidad) que ayuda a la legibilidad. Los inactivos quedan en su
+  variante outlined, sin color (`onSurfaceVariant`). El 4º modo
+  Feeds sigue la misma regla. El getter `color` por modo se
+  eliminó de `DrawerMode` (no lo usaba nada más) para no dejar
+  código muerto; quedan los getters `icon`, `outlinedIcon` y
+  `label`, que usa el `DrawerModeSwitcher`. Añadido
+  `DrawerMode.feeds` (icono `Icons.rss_feed` /
+  `Icons.rss_feed_outlined` — la variante outlined sí existe).
+  El comentario del enum y el de `Settings.drawerMode` se
+  actualizan: los modos ya no "solo cambian el menú del drawer"
+  — también deciden qué Home/Search abre cada ruta y si se
+  muestra el selector de fuente.
+- **B. Selector de fuente oculto fuera del modo viewer.** En
+  creator, characters y feeds el `IdentitySwitcherButton` no
+  aparece ni en Home ni en el resto de páginas; en viewer sigue
+  exactamente igual. Se resuelve en `DefaultAppBar` y
+  `DefaultSliverAppBar` (`lib/shared/widget/appbar.dart`):
+  `showSwitcher = showIdentitySwitcher && drawerMode == viewer`,
+  así la regla cubre todas las páginas sin tocar cada call-site,
+  y el opt-out explícito actual (home, add/edit account,
+  selection-mode, etc.) se respeta: el switcher solo aparece en
+  viewer Y cuando el call-site no lo desactiva. El título del
+  Home de viewer (el switcher como título) no necesita un caso
+  especial: en los demás modos el Home es otra página.
+- **C. Home y Search por modo.** Ramificación por modo al abrir
+  la ruta, mismo patrón que `/tasks` y `/history` (la rama se
+  decide en el `builder` del destino en
+  `lib/app/data/navigation.dart`):
+  - Viewer sin cambios: Home = `HomePage` (feed de la fuente),
+    Search = `PostsPage`.
+  - Creator: Home = `CreatorHomePage` (nueva,
+    `lib/studio/widget/creator_home.dart`) — panel local del
+    estudio: "At a glance" con obras abiertas, terminadas,
+    referencias y notas (cada tarjeta abre su sección) y
+    actividad reciente (`StudioRepository.allActivity`, 15
+    últimas, mismo mapeo sección → icono que
+    `StudioHistoryPage`). Search = `CreatorSearchPage` (nueva)
+    — búsqueda local por título/requester/descripción/técnica/
+    tags en works, título/nota en referencias y título/cuerpo en
+    notas (`studioMatchesQuery`: todas las palabras deben
+    aparecer); un work abre su detalle, una referencia o nota
+    abre su sección. Nada toca la fuente. La detección de
+    subidas del usuario en sus fuentes en modo creador YA EXISTE
+    (Commissions/Artworks multi-fuente, ronda 22): no se rehace.
+  - Characters: Home = `CharactersHomePage` (nueva) — vista
+    resumida, no una segunda galería: contadores por tipo, 6
+    personajes actualizados recientemente y botón a la galería
+    completa. Search = `CharactersSearchPage` (nueva) — por
+    nombre/especie/tags/tipo, mismo criterio que la galería: el
+    matcher se extrajo a `characterMatchesQuery` en
+    `lib/studio/data/character.dart` y la galería lo reutiliza.
+    Ambas páginas comparten el `CharacterListTile` (fila con
+    imagen principal, nombre y tipo • especie; abre el detalle).
+  - Feeds: Home y Search apuntan a `FeedsPlaceholderPage`
+    (nueva, `lib/studio/widget/feeds_placeholder.dart`), un
+    envoltorio fino de `StudioPlaceholderPage`, y el menú del
+    modo feeds tiene solo la entrada Feeds (`/feeds`, grupo
+    `'feeds'`) + el bloque inferior compartido. LA PÁGINA FEEDS
+    REAL LA HACE OTRO TRABAJADOR (W3): para sustituir el
+    placeholder basta cambiar los builders en
+    `navigation.dart` de `FeedsPlaceholderPage` a la página real
+    y borrar `feeds_placeholder.dart`, sin tocar la ramificación.
+- **Salvedad conocida (branch-on-open).** Igual que `/tasks` y
+  `/history`: cambiar de modo estando en la página mantiene la
+  página vieja hasta navegar fuera y volver — la rama se decide
+  al abrir la ruta, no al cambiar el modo. Lo mismo vale para el
+  switcher de fuente (B): las app bars sí reaccionan al cambio
+  de modo porque hacen `watch` del setting, pero la página en sí
+  (Home/Search) no cambia hasta reabrir la ruta.
+- **Punto de extensión para materiales.** La tabla de materiales
+  la crea OTRO trabajador en esta misma ronda; no se toca ni se
+  referencia todavía. El feed del creador se construye solo con
+  lo que ya existe en `lib/studio` (works, requests, projects,
+  finished, references, notes, activity). `CreatorHomePage`
+  lleva un comentario `EXTENSION POINT` marcando dónde añadir el
+  contador de materiales y sus entradas recientes cuando la
+  tabla exista.
+- **Archivos tocados:** `lib/app/data/drawer_mode.dart` (feeds +
+  getters), `lib/settings/data/settings.dart` (comentario),
+  `lib/user/widget/drawer.dart` (switcher: activo en primario
+  del tema),
+  `lib/shared/widget/appbar.dart` (switcher solo en viewer),
+  `lib/app/data/navigation.dart` (ramas Home/Search, destino
+  `/feeds`), `lib/studio/data/character.dart`
+  (`characterMatchesQuery`), `lib/studio/widget/gallery.dart`
+  (usa el matcher), nuevos `lib/studio/widget/creator_home.dart`,
+  `creator_search.dart`, `characters_home.dart`,
+  `characters_search.dart`, `feeds_placeholder.dart` (exportados
+  en `widget.dart`); `tool/philomena_mapping_check.py` (11
+  checks round 24 + actualización de 2 checks antiguos que
+  contaban el menú y el estilo del switcher de la ronda 22).
+  No se tocan `lib/app/data/storage.dart` (schema),
+  `lib/studio/` fuera de lo listado, ni
+  `lib/identity/data/presets.dart`.
+- **Tests** (nuevos): `test/app/data/drawer_mode_test.dart` (7
+  tests: feeds con sus iconos, relleno ≠ outlined en cada modo,
+  labels, y 3 widget tests del switcher: el activo toma el
+  primario del tema sobre un tinte de ese color, los inactivos
+  son outlined en `onSurfaceVariant`, y al tocar un modo se
+  recolorea él y se descolorea el anterior) y
+  `test/studio/data/mode_search_test.dart` (7 tests:
+  `characterMatchesQuery` y `studioMatchesQuery`).
+  `test/app` + `test/studio`: 192 tests, todos pasan.
+- **Verificación:** `python3 tool/philomena_mapping_check.py`
+  516/516 (los 11 checks round 24 en verde; el check live de
+  tendencias de FxTwitter falló una vez por inestabilidad del
+  servicio y pasó en la segunda corrida); `flutter analyze`
+  limpio en los archivos tocados; `dart format` aplicado a los
+  Dart cambiados no generados.
+- **Corrección del punto A (2026-12-03, tras la revisión de
+  Okami):** los colores por modo se eliminan (ver punto A
+  arriba); re-verificado tras la corrección:
+  `python3 tool/philomena_mapping_check.py` 527/527 (los 3
+  checks round 24 del punto A actualizados a la nueva regla),
+  `flutter analyze` limpio en los archivos tocados, `dart format`
+  sin cambios, `flutter test test/app/data/drawer_mode_test.dart`
+  7/7.
+- **Untested live:** el color del icono activo en temas claro /
+  oscuro / AMOLED en un dispositivo real; que el selector de
+  fuente desaparezca al cambiar a creator/characters/feeds y
+  vuelva en viewer; las páginas nuevas de Home/Search con datos
+  reales (estudio vacío y con contenido); la salvedad de
+  branch-on-open (cambiar de modo en la página y volver).
+- **Pendiente para W3:** la página real de feeds (lectura de
+  items suscritos y búsqueda dentro de ellos) sustituyendo a
+  `FeedsPlaceholderPage` en los tres builders de
+  `navigation.dart` (`/`, `/search`, `/feeds`).
+
+### Round 24 — D/E/F (custom requests v2, materiales, YCH) (2026-12-03)
+
+Worker 2 of round 24 (this workstream only — feeds, páginas útiles,
+personajes-sync y adaptadores de fuentes nuevas pertenecen a otros
+trabajadores). Schema 15 → 16 (`studioTablesV16Sql`, `if (from < 16)`
+en `onUpgrade`, mismo patrón que los bloques v14/v15).
+
+- **D. Custom Requests v2.**
+  - **D1 — Usar plantilla en el editor de Request:** el editor
+    (`WorkEditorPage`) tiene un selector "Use a Custom Request
+    template" que autorrellena tipo, precio/presupuesto, moneda,
+    medio, software y materiales de la plantilla (el título y el
+    solicitante quedan en manos del artista). "Use as new Request /
+    Project" desde la plantilla hace lo mismo al crear el trabajo.
+  - **D2 — Tipos personalizados:** `StudioTemplateType` gana
+    `other('Other (custom)')` (15 tipos en total). Al elegirlo se
+    escribe el tipo y se guarda en `studio_custom_types_table`
+    (`StudioRepository.insertCustomType`, deduplicado sin
+    distinguir mayúsculas — la UNIQUE de SQLite sí distingue, así
+    que se comprueba antes con `COLLATE NOCASE`), y después aparece
+    en el desplegable de tipo de la plantilla y del editor de
+    trabajo (`StudioWork.requestType` guarda la etiqueta visible).
+  - **D3 — Moneda:** `StudioCurrency` con 12 monedas (MXN, USD,
+    COP, EUR, GBP, BRL, ARS, CLP, PEN, JPY, CAD, AUD); solo se
+    guarda el código ISO y se muestra símbolo + código (varias
+    comparten `$`, así que el código es lo que desambigua:
+    `$ 45.00 MXN`). Selector en plantilla, request y calculadora.
+    Las plantillas nuevas son MXN por defecto; las existentes
+    conservan su moneda y leen USD donde no la tienen (columna
+    ausente pre-v16). La calculadora totaliza en la moneda del
+    request/plantilla.
+  - **D4 — Software digital:** `StudioSoftware` (Clip Studio Paint,
+    Photoshop, Krita, Procreate, Procraft, GoPaint, Affinity, GIMP,
+    Blender, Figma, MediBang, ibisPaint, Other personalizable con
+    texto libre). Se guarda por plantilla/request, solo se ofrece
+    cuando el medio es digital, y se muestra en el detalle de la
+    plantilla y del trabajo.
+  - **D5 — Plantillas con imágenes y mosaico:** la plantilla puede
+    tener imágenes (archivo del dispositivo, copiado a
+    `studio_templates/`, o URL — mismo patrón `CharacterImage` que
+    los personajes). La lista de Custom Requests es un mosaico
+    (`GridView`, 2 columnas, primera imagen como portada); el
+    detalle (diálogo) muestra todas las imágenes, tipo, coste,
+    software y materiales.
+  - **D6 — Materiales en tradicional:** plantilla/request
+    tradicional lista materiales de la biblioteca (`WorkMaterial`:
+    instantánea de nombre/precio/moneda en el momento de elegir,
+    no referencia viva — cambiar el precio en la biblioteca no
+    reescribe comisiones viejas).
+- **E. Materiales y Proveedores.**
+  - Nueva sección "Materials" (`/materials`, icono
+    `Icons.inventory_2`) justo debajo de Tasks en el bloque
+    inferior del drawer, en todos los modos (grupo settings).
+  - Tablas v16: `studio_materials_table` (nombre, categoría,
+    imágenes local/URL, tags JSON, precio + moneda, proveedor/
+    página, enlace, contacto, stock) y
+    `studio_material_categories_table` (el usuario crea/renombra/
+    borra categorías; renombrar actualiza los materiales,
+    borrarla solo la quita de la lista — los materiales conservan
+    su texto de categoría). Página con búsqueda por nombre/tags/
+    categoría/proveedor, filtros por proveedor y por categoría,
+    alta/edición/borrado, y gestión de categorías. Los tags de
+    materiales se buscan en el modo creador: `CreatorSearchPage`
+    tiene sección Materials (por nombre/tags/categoría/proveedor)
+    y `CreatorHomePage` muestra el contador de materiales y su
+    actividad (se consume el EXTENSION POINT que dejó W1).
+  - **Casilla de precio del material:** cada material elegido
+    lleva "Include its price in the cost", activada por defecto.
+    La intención principal de la lista es el control de stock y
+    saber qué se necesita para cada comisión — el cobro es el
+    valor por defecto, no el motivo de la lista (documentado en
+    `WorkMaterial` y en `WorkMaterialsPicker`, no solo aquí).
+  - **Regla de moneda mezclada (calculadora):** no hay tipos de
+    cambio ni conversión inventada. `StudioQuote.total`/`subtotal`
+    cubren solo la moneda de la cotización; `totalsByCurrency`
+    agrupa lo demás por moneda y la calculadora muestra cada total
+    con una advertencia ("Mixed currencies — totals are grouped
+    by currency, nothing is converted"). Las líneas de material
+    sin incluir (`includeInTotal: false`) no suman en ningún
+    total. La calculadora además añade materiales desde la
+    biblioteca (con su moneda) y su casilla de inclusión.
+- **F. Categorías de obras publicadas.** `PublishedWorkKind` gana
+  `ych('YCH')`, con página propia (`/ych`, drawer de creador) y
+  filtro propio. El filtro queda: All, Commissions, Artworks,
+  Art Trades, Fan Arts, YCH, Uncategorized — la chip "Unmarked"
+  se renombra a "Uncategorized" (también en el menú de la insignia
+  y en `allowUncategorized`). Se mantiene la separación por fuente
+  y los filtros SFW/NSFW y de medio.
+- **Archivos tocados:** nuevos `lib/studio/data/currency.dart`,
+  `software.dart`, `material.dart`, `custom_type.dart`,
+  `lib/studio/widget/materials.dart`,
+  `test/studio/data/round24_def_test.dart`;
+  `lib/studio/data/{template,work,quote,published}.dart`,
+  `lib/studio/data/data.dart`, `lib/studio/data/studio_repository.dart`,
+  `lib/app/data/storage.dart` (schema 16),
+  `lib/app/data/navigation.dart` (`/materials` bajo Tasks, `/ych`),
+  `lib/studio/widget/{templates,works,calculator,creator_home,creator_search,history,published,widget}.dart`,
+  `tool/philomena_mapping_check.py` (11 checks D/E/F nuevos; 6
+  checks viejos actualizados: menú de creador 13→14, tipos 14→15,
+  formato de moneda en chips/calculadora, `allowUnmarked`→
+  `allowUncategorized`, schema 15→16), `test/studio/data/
+  {round22_pricing,medium,fanart_nsfw}_test.dart` y
+  `test/studio/widget/published_test.dart` (expectativas
+  actualizadas a los cambios intencionales).
+- **Tests** (nuevos, 29 en `round24_def_test.dart`): monedas (12
+  códigos, símbolo + código, fallback USD), software (13 valores,
+  etiqueta personalizada), tipo Other y `displayType`, round-trip
+  de plantilla/trabajo con los campos nuevos y lectura legacy,
+  materiales (modelo, matcher, CRUD/filtros/stock, categorías,
+  tipos personalizados, actividad), cotización con monedas
+  mezcladas, YCH/Uncategorized, y migración v15→v16 en base
+  real en memoria (tablas y columnas nuevas; la plantilla vieja
+  sigue leyendo con su coste y USD). `test/studio`: 173 tests,
+  todos pasan; `test/app`: 48, todos pasan.
+- **Verificación:** `python3 tool/philomena_mapping_check.py`
+  527/527 (516 previas + 11 nuevas); `flutter analyze` limpio en
+  `lib/studio/`, `lib/app/data/storage.dart` y
+  `lib/app/data/navigation.dart`; `dart format` aplicado a los
+  Dart cambiados no generados.
+- **Untested live:** el mosaico de plantillas y el detalle con
+  imágenes reales, el selector de plantilla en el editor con
+  datos reales, la página de Materiales en un dispositivo (cámara/
+  selector de archivos), y la página YCH con subidas reales.
+- **Decisiones donde la especificación dejaba huecos:**
+  - La moneda mezclada se agrupa por moneda, no se convierte
+    (no hay fuente de tipos de cambio en la app; inventar uno
+    sería peor que mostrar dos totales).
+  - Los materiales de una plantilla/request son instantáneas,
+    no referencias vivas, para no reescribir costes viejos.
+  - La casilla de precio es por material (no global por request):
+    una comisión puede necesitar papel que se cobra y un regalo
+    que no.
+  - El tipo personalizado se guarda como etiqueta de texto en el
+    trabajo (`requestType`), no como enum, para que sobreviva
+    aunque el tipo se borre de la lista.
+
+### Round 24 — Nitter images fix (2026-12-03)
+
+Fix pequeño e independiente: las imágenes de la búsqueda de
+Nitter no cargaban. Causa: Nitter sirve su media con URLs
+relativas de su proxy (`/pic/orig/…`, `/vid/…`) y el parser las
+guardaba tal cual, sin host. El fix pasa la base de la instancia
+por el hilo (cliente → `twitterSearchPageFromHtml(html, instance)`
+→ `twitterPostFromNitterItem(item, instance)`) y absolutiza
+`file`/`sample`/`preview` y los URLs de vídeo (`a.video-download`,
+`video source`, `video poster`); las variantes small/medium se
+derivan de `/pic/orig/…` como las codifica el propio `<img>` de
+Nitter. Instancia por defecto → `https://nohup.cz` (la primera
+que Okami verificó en su teléfono; `nitter.jaydenha.uk` da 403
+desde la VM y queda en sugerencias — ver la subsección de
+instancias abajo). Evidencia: HTML real de
+`https://nohup.cz/search/?q=furry+art&f=tweets` (curl con UA de
+navegador, 200, 18 timeline-items) guardado como fixture
+permanente `test/post/data/fixtures/twitter/search-nohup-real.html`;
+detalle y pruebas en TWITTER.md (sección «Round 24 fix»).
+Verificación: `python3 tool/philomena_mapping_check.py` (checks
+nuevos round 24 en verde, incluido el live check de nohup.cz con
+200), `flutter test test/post/data/twitter_test.dart` 32/32,
+`flutter analyze` limpio en los archivos tocados.
+
+### Round 24 — H/I: modo Feeds y Páginas útiles (2026-12-03)
+
+Cuarto modo (`DrawerMode.feeds`, icono `rss_feed`): la página
+Feeds agrega items de los feeds RSS/Atom/RDF/JSON Feed suscritos
+(tabla `feeds`, schema v16), con categorías News, Music, Videos,
+Projects, Games, Community y General; refresco manual, errores
+legibles por feed, tap abre el enlace en el navegador. El parser
+(`lib/studio/data/feed_parser.dart`, paquete `xml`) soporta RSS
+2.0, Atom, RDF y JSON Feed 1.0, detecta el kind por item
+(article/video/audio) y usa `jpmonette/feed` como referencia de
+formatos y `nmdias/FeedKit` como referencia de parsing. Vías
+multimedia sin claves personales: RSS de canales de YouTube
+(`youtube.com/feeds/videos.xml?channel_id=…`; `@handle` no se
+resuelve en la app) y URLs de RSS-Bridge pegadas como un feed
+normal (su salida Atom/JSON ya la parsea el parser; verificado en
+vivo contra `rss-bridge.org/bridge01/`, YoutubeBridge con 10 items
+reales; sin servidor propio en esta ronda). Búsqueda de artículos
+de wikis en el modo Feeds (tabs "Feed items" / "Wikis"):
+WikiFur EN/ES y MLP Wiki (Fandom) por MediaWiki
+`action=query&generator=search` (10 resultados por wiki; Fandom
+no devuelve resúmenes porque TextExtracts está desactivado allí).
+FurryRefuge NO es una wiki (servidor de Minecraft) y FurryDatos
+no se encontró como wiki — el cliente es genérico, añadir una
+wiki es una entrada `WikiSite`. Páginas útiles: sección "Useful
+Pages" en el drawer justo arriba de Settings y About, en todos
+los modos (tabla `useful_pages`, schema v16; título + URL +
+categoría Furry/Brony/Other; empieza vacía, sin seeds, por
+decisión de Okami). Límites: sin refresco en segundo plano, sin
+caché offline, sin leído/no-leído, sin reproductor in-app. Detalle
+completo en FEEDS.md.
+
+### Round 24 — G: sync de personajes con f-list y Wolfery (2026-12-03)
+
+Nuevo archivo `lib/studio/data/character_profile_sync.dart` (sin
+tocar `tag_sync.dart`): diálogo "Sync from f-list / Wolfery" en
+el editor/detalle del personaje, con vista previa antes de
+aplicar; solo campos seguros (nombre, especie, género,
+descripción, avatar); credenciales transitorias, nunca guardadas;
+solo lectura. **f-list**: los endpoints JSON de personaje
+inferidos dan 404 (no se inventó ninguno); la v1 lee la página
+pública `/c/<nombre>` sin login con la cookie `warning=1`
+(verificado en vivo: infotags, descripción, avatar). Los kinks
+nunca se leen por construcción. **Wolfery**: cliente Resgate
+mínimo sobre `dart:io` WebSocket (`wss://api.wolfery.com`,
+handshake 101 verificado); login por contraseña
+(`base64(sha256(pass))`) o bot token; solo personajes propios
+(`getPlayer` → `player.chars` → `char.<id>.details`), sin
+búsqueda global ni URL pública de perfil; el `rid` de imagen se
+guarda como `imageRid` sin inventar URL. El flujo Resgate está
+implementado siguiendo el ejemplo oficial pero SIN probar end to
+end con cuenta real (pendiente). Propuestas RP/escritura (SOLO
+propuestas, para que Okami elija — NO construidas):
+CHARACTERS_SYNC.md §6 — fichas de roleplay, seguimiento de
+sesiones/partners, historias/capítulos, relaciones entre
+personajes, línea de tiempo/lore, starters, modo escritura,
+export/import JSON, historial tras sync, galería f-list; buscador
+de partners explícitamente NO propuesto (privacidad). Detalle y
+límites en CHARACTERS_SYNC.md.
+
+### Round 24 — J: DeviantArt por RSS y yerf (2026-12-03)
+
+Dos adaptadores mínimos de solo lectura, invitados, sin OAuth:
+**DeviantArt (RSS)** — `backend.deviantart.com/rss.xml` sin auth
+(galería por usuario, búsqueda, offset en pasos de 60) + oEmbed
+para imagen a resolución útil, tags y stats (el RSS no trae
+tags); preset `DeviantArt (RSS)`, dot verde. Correcciones a la
+investigación inicial, verificadas en vivo: el autor sale de
+`media:credit` (no `dc:creator`); el rating no siempre es
+`nonadult` (hay `adult` en el RSS anónimo); el RSS sí trae
+`media:content` ~894 px. Sin favs/likes/subida/comentarios.
+OAuth oficial sigue BLOQUEADO, pendiente de la decisión de
+Okami sobre la app registrada. **yerf** — archivo histórico
+congelado, HTML estático sin auth: portada, índice de 590
+artistas, galería por artista (30/pág.), detalle con imagen
+completa y fecha real por obra; preset `Yerf Archive`, favicon
+nuevo. Sin búsqueda/tags/favs. **anthro.art: no viable, no
+implementado** (SPA Vue sin API pública, sin listado para
+invitados, última noticia oct 2023). Detalle en NEW_SOURCES.md.
+
+### Round 24 — status: la disponibilidad prueba lo que el dot no decía (2026-12-03)
+
+Reporte de Okami: Twitter con dot verde y "Failed to load posts".
+Diagnóstico: la captura NO era la home de Trends (FxTwitter,
+que cargaba bien) sino una búsqueda tras tocar un trend — la
+búsqueda Nitter contra la instancia default muerta
+(`nitter.jaydenha.uk`, 403). `available()` solo sondeaba
+`/2/trends` y `identityStatus` es local. Fix: `available()` de
+Twitter ahora también sondea la raíz de la instancia Nitter
+configurada; si no responde, `AccountClient.nitterAvailable`
+queda en `false`, el dot baja a ámbar
+(`identityStatusWithAvailability`) y el drawer muestra
+`TwitterNitterInstanceWarning` ("…did not answer — search will
+not load", abre Edit account). Sin página bloqueante: Trends y
+perfiles siguen funcionando por FxTwitter. **FurAffinity**:
+`available()` ahora prueba sesión real (usuario logueado en el
+nav móvil de la home `/`), no solo el 200: sin usuario lanza
+`FurAffinitySessionExpiredException` y el check ofrece Resolve.
+El re-check de Resolve re-ejecuta `available()` para todos los
+hosts (antes bastaba con que existieran las cookies `a`+`b`,
+devolviendo al usuario al feed roto con clearance expirado).
+Decisión deliberada: no se exige que el usuario logueado
+coincida con el username de la identidad (se teclea a mano; un
+typo bloquearía la app). Textos y checks propuestos en el reporte
+del worker; checks añadidos al mapping script en esta ronda.
+
+### Round 24 — diff FurAffinity contra Ceylo (2026-12-03)
+
+Okami confirmó "No cargan los posts en furaffinity" y que la app
+de Ceylo SÍ funciona. Diff sistemático contra un clon fresco de
+Ceylo (`b060c5d`, 2026-11-29): los 9 fixtures originales son
+byte-idénticos a los actuales — el HTML no derivó, el código sí.
+Reparado: **paginación del feed** (el link "Prev. 72" precedía a
+"Next", la pág. 3 recargaba la pág. 1 y el feed ciclaba 1→2→1→2
+— la causa más probable del reporte); detección de System
+Error/Message (usuario deshabilitado/pendiente de borrado
+devolvía `null`); 400 con cuerpo aceptado como 200; headers
+completos de navegador en page requests FA; folding de
+`Set-Cookie` (`a`/`b`/`cf_clearance` persistidos, `__cf_bm` solo
+en memoria); scope de figuras de búsqueda; `type-*`: la búsqueda
+ahora envía los seis checkboxes de tipo que el form del sitio
+siempre manda (este fix se aplicó en la verificación de la
+ronda, en `furAffinitySearchParams`). NO reparado (build mayor):
+el reintento transparente de challenge de Ceylo (WebView →
+reintento → fallback WebView-fetch). Si el diff no explica el
+fallo de Okami, el log de la app en su teléfono
+(Settings → Logs) tiene el error exacto. Tabla completa del diff
+y pruebas en FURAFFINITY.md (sección "Round 24").
+
+### Round 24 — Listas de Twitter en Pools (2026-12-03)
+
+En Twitter no hay cómics (sin hashtag universal verificable), así
+que en Pools con fuente Twitter aparecen Listas en vez de
+cómics/series. Verificado en vivo en nohup.cz: la búsqueda de
+listas `f=lists` funciona (9 listas para `furry`, con nombre,
+dueño, miembros, descripción y banner) y el timeline de lista
+`/i/lists/{id}` funciona (101 tweets, markup estándar de
+timeline); la página por usuario `/{handle}/lists` NO existe en
+Nitter ("Unsupported feature") — pendiente hasta que Nitter la
+añada. Flujo: campo de búsqueda por nombre de lista → resultados
+→ tocar una abre su timeline cronológico con fotos/vídeos y
+"Load more" por cursor, reutilizando el parser de timeline de
+Nitter (con la absolutización de media del fix de imágenes).
+`PoolClient` de Twitter ya no lanza error para listas (sigue
+lanzando para pools numéricos, que Twitter no tiene). Detalle en
+TWITTER.md.
+
+### Round 24 — Profile en el drawer (viewer) (2026-12-03)
+
+Okami: el perfil solo se abría tocando el avatar del drawer
+header (oculto). Nueva entrada "Profile" (icono persona) en el
+menú viewer justo después de Search (Home, Hot, Search, Profile,
+Favorites, …), que abre la misma página
+(`UserLoadingPage.name(username)`) que el avatar; oculta para
+invitados, igual que el tap del avatar está deshabilitado sin
+username. Solo en modo viewer.
+
+### Round 24 — instancias Nitter: solo las 8 verificadas por Okami (2026-12-03)
+
+La lista de sugerencias es EXACTAMENTE el conjunto que Okami
+probó en su teléfono con Nitterium: default `https://nohup.cz` y
+sugerencias `nohup.cz`, `shitter.thepixora.com`, `xitter.cf`,
+`nitter.click`, `nitter.netbub.com`, `nitter.jaydenha.uk`,
+`xnologin.com`, `shi.meowing.de`. Se quitaron las 10 no probadas
+de la lista original. No se verifica nada desde la VM (la IP de
+datacenter recibe 403 incluso de instancias que funcionan); la
+fuente de verdad es la prueba de Okami en su teléfono. TWITTER.md
+actualizado para no anunciar instancias muertas.
+
 ## Forums (2026-12-01)
 
 The drawer's Topics page on a Philomena host shows Derpibooru's
@@ -2433,6 +2906,34 @@ renderer already handles.
   three-step flow, flood surfacing, host/session refusal);
   `tool/philomena_mapping_check.py`: round-21 source + live
   checks (426/426).
+- Round 24 (2026-12-03/04) — A/B/C: `lib/app/data/drawer_mode.dart`
+  (`DrawerMode.feeds`, single-primary active color),
+  `lib/user/widget/drawer.dart` (switcher, Profile entry),
+  `lib/app/data/navigation.dart` (per-mode Home/Search, Profile,
+  Materials, Useful Pages), `lib/studio/widget/creator_home.dart`,
+  `creator_search.dart`, `characters_home.dart`,
+  `characters_search.dart` (new); D/E/F: `lib/studio/data/currency.dart`,
+  `software.dart`, `material.dart`, `custom_type.dart`,
+  `materials.dart` (new), `template.dart`, `work.dart`, `quote.dart`,
+  `published.dart` (YCH + Uncategorized), `lib/app/data/storage.dart`
+  (schema 15→16), `lib/studio/widget/materials.dart` (new);
+  H/I: `lib/studio/data/feed.dart`, `feed_parser.dart`,
+  `feed_client.dart`, `wiki.dart`, `useful_page.dart`,
+  `feed_repository.dart` (new), `lib/studio/widget/feeds.dart`,
+  `feeds_search.dart`, `useful_pages.dart` (new), `FEEDS.md` (new);
+  G: `lib/studio/data/character_profile_sync.dart`,
+  `lib/studio/widget/profile_sync.dart` (new),
+  `CHARACTERS_SYNC.md` (new); J: `lib/shared/data/deviantart.dart`,
+  `yerf.dart`, `lib/post/data/deviantart.dart`, `yerf.dart` (new),
+  `NEW_SOURCES.md` (new); Nitter fix + lists + status + FA diff:
+  `lib/post/data/twitter.dart`, `lib/post/data/furaffinity.dart`,
+  `lib/post/data/client.dart`, `lib/client/data/dio.dart`,
+  `lib/account/data/client.dart`, `lib/identity/data/status.dart`,
+  `lib/identity/widget/session.dart`, `lib/pool/data/client.dart`,
+  `lib/pool/widget/twitter.dart` (new), `pubspec.yaml` (`xml`
+  direct dependency); `tool/philomena_mapping_check.py`: 552
+  checks (550/552 — the 2 live Nitter search checks fail with
+  HTTP 429, the instance rate-limiting this VM's IP; root is 200).
 
 ## Verification
 

@@ -146,6 +146,8 @@ class _StudioHistoryPageState extends State<StudioHistoryPage> {
       'reference' => (Icons.collections_bookmark, _verb(entry.action)),
       'note' => (Icons.note, _verb(entry.action)),
       'task' => (Icons.task_alt, _verb(entry.action)),
+      'material' => (Icons.inventory_2, _verb(entry.action)),
+      'template' => (Icons.request_page, _verb(entry.action)),
       'published' => (Icons.publish, _verb(entry.action)),
       _ => (Icons.history, _verb(entry.action)),
     };

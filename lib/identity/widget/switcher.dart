@@ -1,3 +1,4 @@
+import 'package:e1547/client/client.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
@@ -28,6 +29,58 @@ class IdentityStatusDot extends StatelessWidget {
         shape: BoxShape.circle,
         border: Border.all(color: Theme.of(context).canvasColor, width: 1.5),
       ),
+    );
+  }
+}
+
+/// The status badge for an identity, reflecting the last
+/// availability check when this is the active identity: a Twitter
+/// identity whose Nitter instance did not answer shows amber
+/// instead of green (see `identityStatusWithAvailability` and
+/// `AccountClient.nitterAvailable`). Other identities — which have
+/// no client and no check result — show their local
+/// [identityStatus], and so does the active identity until its
+/// first check runs.
+class IdentityStatusBadgeForIdentity extends StatelessWidget {
+  const IdentityStatusBadgeForIdentity({
+    super.key,
+    required this.identity,
+    required this.child,
+  });
+
+  final Identity identity;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    Client? client;
+    try {
+      client = context.watch<Client?>();
+    } on Object catch (_) {
+      client = null;
+    }
+    bool isActive;
+    try {
+      isActive = context.watch<IdentityClient?>()?.identity.id == identity.id;
+    } on Object catch (_) {
+      isActive = false;
+    }
+    if (client == null || !isActive || !isTwitterHost(identity.host)) {
+      return IdentityStatusBadge(
+        status: identityStatus(identity),
+        child: child,
+      );
+    }
+    return ValueListenableBuilder<bool?>(
+      valueListenable: client.accounts.nitterAvailable,
+      builder: (context, nitterAvailable, child) => IdentityStatusBadge(
+        status: identityStatusWithAvailability(
+          identity,
+          nitterAvailable: nitterAvailable,
+        ),
+        child: child!,
+      ),
+      child: child,
     );
   }
 }
@@ -86,8 +139,8 @@ class IdentitySwitcherButton extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            IdentityStatusBadge(
-              status: identityStatus(identity),
+            IdentityStatusBadgeForIdentity(
+              identity: identity,
               child: SiteFavicon(url: identity.host, size: 26),
             ),
             const SizedBox(width: 2),
@@ -217,8 +270,8 @@ class IdentitySwitcherSheet extends StatelessWidget {
     final bool selected = context.watch<IdentityClient>().identity == identity;
     final bool pinned = pins.contains(identity.id.toString());
     return ListTile(
-      leading: IdentityStatusBadge(
-        status: identityStatus(identity),
+      leading: IdentityStatusBadgeForIdentity(
+        identity: identity,
         child: SiteFavicon(url: identity.host, size: 32),
       ),
       title: Text(identity.usernameOrAnon),

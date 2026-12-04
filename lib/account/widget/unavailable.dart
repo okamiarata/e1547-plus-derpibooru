@@ -37,15 +37,15 @@ class HostUnavailablePage extends StatelessWidget {
     }
   }
 
-  /// Whether the host is usable now. FurAffinity's session IS its
-  /// `a` + `b` cookies — the home page answers 200 even signed out,
-  /// so `available()` cannot prove a login there; the stored headers
-  /// are the check. Other hosts re-run the availability check.
+  /// Whether the host is usable now. FurAffinity used to be
+  /// checked by stored headers alone (`a` + `b` present), but that
+  /// passes with an expired session or an expired Cloudflare
+  /// clearance — the user would land back in the app with the same
+  /// broken feed (round 24). Every host now re-runs the
+  /// availability check, which for FurAffinity proves the session
+  /// is really signed in (see `AccountClient.available`).
   Future<bool> _isResolved(BuildContext context) async {
     final Client client = context.read<Client>();
-    if (isFurAffinityHost(client.identity.host)) {
-      return hasFurAffinitySession(client.identity.headers);
-    }
     try {
       await client.accounts.available();
       return true;

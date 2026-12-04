@@ -54,6 +54,22 @@ class CharacterImage {
   int get hashCode => Object.hash(kind, path);
 }
 
+/// Whether a character matches a search query: every word of the
+/// query (case-insensitive) must appear in the name, the species
+/// or the tags. Shared by the gallery filter
+/// (`CharactersPage._filtered`) and the characters-mode search page
+/// (`CharactersSearchPage`), so both search the same way.
+bool characterMatchesQuery(StudioCharacter character, String query) {
+  final String trimmed = query.trim().toLowerCase();
+  if (trimmed.isEmpty) return true;
+  final String haystack = [
+    character.name,
+    character.species,
+    ...character.tags,
+  ].join(' ').toLowerCase();
+  return trimmed.split(RegExp(r'\s+')).every((word) => haystack.contains(word));
+}
+
 /// One of the user's own characters (OC, fursona or ponysona).
 ///
 /// Stored locally in the app's Drift database (`characters_table`,

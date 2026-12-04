@@ -4,8 +4,10 @@ import 'dart:io';
 import 'package:drift/drift.dart';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/studio/data/activity.dart';
+import 'package:e1547/studio/data/character.dart';
 import 'package:e1547/studio/data/draft.dart';
 import 'package:e1547/studio/data/manual_published.dart';
+import 'package:e1547/studio/data/material.dart';
 import 'package:e1547/studio/data/medium.dart';
 import 'package:e1547/studio/data/note.dart';
 import 'package:e1547/studio/data/published.dart';
@@ -77,6 +79,11 @@ class StudioRepository {
     'published_urls',
     'price',
     'budget',
+    'currency',
+    'software',
+    'software_custom',
+    'request_type',
+    'materials',
     'template_id',
     'created_at',
     'updated_at',
@@ -96,6 +103,11 @@ class StudioRepository {
     jsonEncode(work.publishedUrls),
     work.price,
     work.budget,
+    work.currency?.code,
+    work.software?.name,
+    work.softwareCustom,
+    work.requestType,
+    jsonEncode(work.materials.map((material) => material.toJson()).toList()),
     work.templateId,
     work.createdAt.toIso8601String(),
     work.updatedAt.toIso8601String(),
@@ -1204,8 +1216,14 @@ class StudioRepository {
   static const List<String> _templateColumns = [
     'name',
     'type',
+    'custom_type',
     'cost',
+    'currency',
     'medium',
+    'software',
+    'software_custom',
+    'images',
+    'materials',
     'created_at',
     'updated_at',
   ];
@@ -1213,8 +1231,16 @@ class StudioRepository {
   List<Object?> _templateValues(StudioTemplate template) => [
     template.name,
     template.type.name,
+    template.customType,
     template.cost,
+    template.currency.code,
     template.medium.name,
+    template.software?.name,
+    template.softwareCustom,
+    jsonEncode(template.images.map((image) => image.toJson()).toList()),
+    jsonEncode(
+      template.materials.map((material) => material.toJson()).toList(),
+    ),
     template.createdAt.toIso8601String(),
     template.updatedAt.toIso8601String(),
   ];
@@ -1287,8 +1313,354 @@ class StudioRepository {
       [id],
     );
     if (template != null) {
+      for (final CharacterImage image in template.images) {
+        if (image.isLocal) {
+          await deleteLocalTemplateFile(image.path);
+        }
+      }
       await _log(action: 'deleted', section: 'template', target: template.name);
     }
+    _bump();
+  }
+
+  /// Folder that holds the templates' local images.
+  Future<Directory> templatesDirectory() async {
+    final Directory dir = Directory(
+      p.join((await getApplicationSupportDirectory()).path, 'studio_templates'),
+    );
+    if (!dir.existsSync()) {
+      await dir.create(recursive: true);
+    }
+    return dir;
+  }
+
+  /// Copies [source] into the templates folder and returns the
+  /// file name to store on the template.
+  Future<String> storeLocalTemplateFile(File source, String fileName) async {
+    final Directory dir = await templatesDirectory();
+    final String safe = fileName.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+    final String name = '${DateTime.now().microsecondsSinceEpoch}_$safe';
+    await source.copy(p.join(dir.path, name));
+    return name;
+  }
+
+  /// The local template file for [fileName], if it still exists.
+  Future<File?> localTemplateFile(String fileName) async {
+    final File file = File(p.join((await templatesDirectory()).path, fileName));
+    return file.existsSync() ? file : null;
+  }
+
+  /// Deletes a local template file; never throws (a missing file
+  /// is already gone).
+  Future<void> deleteLocalTemplateFile(String fileName) async {
+    try {
+      final File? file = await localTemplateFile(fileName);
+      await file?.delete();
+    } on FileSystemException {
+      return;
+    }
+  }
+
+  // ---------------------------------------------------------- custom types
+
+  /// The user-created commission types, A–Z. Names are unique;
+  /// inserting a name that already exists (case-insensitive)
+  /// returns the existing row's id.
+  Future<List<String>> allCustomTypes() async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT name FROM studio_custom_types_table ORDER BY name COLLATE NOCASE ASC',
+        )
+        .get();
+    return rows.map((row) => row.read<String>('name')).toList();
+  }
+
+  Future<int> insertCustomType(String name) async {
+    final String trimmed = name.trim();
+    if (trimmed.isEmpty) {
+      throw ArgumentError('A custom type needs a name.');
+    }
+    // SQLite's UNIQUE is case-sensitive, so check first with
+    // NOCASE — otherwise 'YCH' and 'ych' would be two rows and
+    // the lookup below would find both.
+    final List<QueryRow> existing = await database
+        .customSelect(
+          'SELECT id FROM studio_custom_types_table WHERE name = ? COLLATE NOCASE',
+          variables: [Variable.withString(trimmed)],
+        )
+        .get();
+    if (existing.isNotEmpty) {
+      return existing.single.read<int>('id');
+    }
+    await database.customStatement(
+      'INSERT INTO studio_custom_types_table (name, created_at) '
+      'VALUES (?, ?)',
+      [trimmed, DateTime.now().toIso8601String()],
+    );
+    final QueryRow row = await database
+        .customSelect('SELECT last_insert_rowid() AS id')
+        .getSingle();
+    _bump();
+    return row.read<int>('id');
+  }
+
+  Future<void> deleteCustomType(String name) async {
+    await database.customStatement(
+      'DELETE FROM studio_custom_types_table WHERE name = ? COLLATE NOCASE',
+      [name],
+    );
+    _bump();
+  }
+
+  // ------------------------------------------------------------- materials
+
+  static const List<String> _materialColumns = [
+    'name',
+    'category',
+    'images',
+    'tags',
+    'price',
+    'currency',
+    'provider',
+    'link',
+    'contact',
+    'stock',
+    'created_at',
+    'updated_at',
+  ];
+
+  List<Object?> _materialValues(StudioMaterial material) => [
+    material.name,
+    material.category,
+    jsonEncode(material.images.map((image) => image.toJson()).toList()),
+    jsonEncode(material.tags),
+    material.price,
+    material.currency.code,
+    material.provider,
+    material.link,
+    material.contact,
+    material.stock,
+    material.createdAt.toIso8601String(),
+    material.updatedAt.toIso8601String(),
+  ];
+
+  Future<List<StudioMaterial>> allMaterials({
+    String? category,
+    String? provider,
+  }) async {
+    final List<String> conditions = [];
+    final List<Object?> variables = [];
+    if (category != null && category.isNotEmpty) {
+      conditions.add('category = ?');
+      variables.add(category);
+    }
+    if (provider != null && provider.isNotEmpty) {
+      conditions.add('provider = ?');
+      variables.add(provider);
+    }
+    final String where = conditions.isEmpty
+        ? ''
+        : ' WHERE ${conditions.join(' AND ')}';
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT * FROM studio_materials_table$where '
+          'ORDER BY name COLLATE NOCASE ASC',
+          variables: variables.map(Variable.new).toList(),
+        )
+        .get();
+    return rows.map((row) => StudioMaterial.fromRow(row.data)).toList();
+  }
+
+  Future<StudioMaterial?> getMaterial(int id) async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT * FROM studio_materials_table WHERE id = ?',
+          variables: [Variable.withInt(id)],
+        )
+        .get();
+    if (rows.isEmpty) return null;
+    return StudioMaterial.fromRow(rows.single.data);
+  }
+
+  Future<int> insertMaterial(StudioMaterial material) async {
+    final DateTime now = DateTime.now();
+    final StudioMaterial stored = material.copyWith(
+      createdAt: now,
+      updatedAt: now,
+    );
+    final String placeholders = List.filled(
+      _materialColumns.length,
+      '?',
+    ).join(', ');
+    await database.customStatement(
+      'INSERT INTO studio_materials_table '
+      '(${_materialColumns.join(', ')}) VALUES ($placeholders)',
+      _materialValues(stored),
+    );
+    final QueryRow row = await database
+        .customSelect('SELECT last_insert_rowid() AS id')
+        .getSingle();
+    final int id = row.read<int>('id');
+    await _log(action: 'created', section: 'material', target: material.name);
+    _bump();
+    return id;
+  }
+
+  Future<void> updateMaterial(StudioMaterial material) async {
+    final int? id = material.id;
+    if (id == null) {
+      throw ArgumentError('Cannot update a material without an id.');
+    }
+    final StudioMaterial stored = material.copyWith(updatedAt: DateTime.now());
+    final String assignments = _materialColumns
+        .map((column) => '$column = ?')
+        .join(', ');
+    await database.customStatement(
+      'UPDATE studio_materials_table SET $assignments WHERE id = ?',
+      [..._materialValues(stored), id],
+    );
+    await _log(action: 'updated', section: 'material', target: material.name);
+    _bump();
+  }
+
+  /// Changes only the stock count (no activity entry — taking a
+  /// sheet of paper is not history worth keeping).
+  Future<void> setMaterialStock(StudioMaterial material, int stock) async {
+    final int? id = material.id;
+    if (id == null) {
+      throw ArgumentError('Cannot update a material without an id.');
+    }
+    await database.customStatement(
+      'UPDATE studio_materials_table SET stock = ?, updated_at = ? '
+      'WHERE id = ?',
+      [stock, DateTime.now().toIso8601String(), id],
+    );
+    _bump();
+  }
+
+  Future<void> deleteMaterial(int id) async {
+    final StudioMaterial? material = await getMaterial(id);
+    await database.customStatement(
+      'DELETE FROM studio_materials_table WHERE id = ?',
+      [id],
+    );
+    if (material != null) {
+      for (final CharacterImage image in material.images) {
+        if (image.isLocal) {
+          await deleteLocalMaterialFile(image.path);
+        }
+      }
+      await _log(action: 'deleted', section: 'material', target: material.name);
+    }
+    _bump();
+  }
+
+  /// Folder that holds the materials' local images.
+  Future<Directory> materialsDirectory() async {
+    final Directory dir = Directory(
+      p.join((await getApplicationSupportDirectory()).path, 'studio_materials'),
+    );
+    if (!dir.existsSync()) {
+      await dir.create(recursive: true);
+    }
+    return dir;
+  }
+
+  /// Copies [source] into the materials folder and returns the
+  /// file name to store on the material.
+  Future<String> storeLocalMaterialFile(File source, String fileName) async {
+    final Directory dir = await materialsDirectory();
+    final String safe = fileName.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+    final String name = '${DateTime.now().microsecondsSinceEpoch}_$safe';
+    await source.copy(p.join(dir.path, name));
+    return name;
+  }
+
+  /// The local material file for [fileName], if it still exists.
+  Future<File?> localMaterialFile(String fileName) async {
+    final File file = File(p.join((await materialsDirectory()).path, fileName));
+    return file.existsSync() ? file : null;
+  }
+
+  /// Deletes a local material file; never throws (a missing file
+  /// is already gone).
+  Future<void> deleteLocalMaterialFile(String fileName) async {
+    try {
+      final File? file = await localMaterialFile(fileName);
+      await file?.delete();
+    } on FileSystemException {
+      return;
+    }
+  }
+
+  // -------------------------------------------- material categories
+
+  /// The user-created material categories, A–Z. Deleting a
+  /// category only removes it from the list — materials that used
+  /// it keep their category string (see [StudioMaterial]).
+  Future<List<String>> allMaterialCategories() async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT name FROM studio_material_categories_table '
+          'ORDER BY name COLLATE NOCASE ASC',
+        )
+        .get();
+    return rows.map((row) => row.read<String>('name')).toList();
+  }
+
+  Future<int> insertMaterialCategory(String name) async {
+    final String trimmed = name.trim();
+    if (trimmed.isEmpty) {
+      throw ArgumentError('A category needs a name.');
+    }
+    // Same case-sensitivity note as [insertCustomType]: check
+    // first with NOCASE.
+    final List<QueryRow> existing = await database
+        .customSelect(
+          'SELECT id FROM studio_material_categories_table '
+          'WHERE name = ? COLLATE NOCASE',
+          variables: [Variable.withString(trimmed)],
+        )
+        .get();
+    if (existing.isNotEmpty) {
+      return existing.single.read<int>('id');
+    }
+    await database.customStatement(
+      'INSERT INTO studio_material_categories_table '
+      '(name, created_at) VALUES (?, ?)',
+      [trimmed, DateTime.now().toIso8601String()],
+    );
+    final QueryRow row = await database
+        .customSelect('SELECT last_insert_rowid() AS id')
+        .getSingle();
+    _bump();
+    return row.read<int>('id');
+  }
+
+  Future<void> renameMaterialCategory(String oldName, String newName) async {
+    final String trimmed = newName.trim();
+    if (trimmed.isEmpty) {
+      throw ArgumentError('A category needs a name.');
+    }
+    await database.customStatement(
+      'UPDATE studio_material_categories_table SET name = ? '
+      'WHERE name = ? COLLATE NOCASE',
+      [trimmed, oldName],
+    );
+    // Materials keep following the category by name.
+    await database.customStatement(
+      'UPDATE studio_materials_table SET category = ? WHERE category = ?',
+      [trimmed, oldName],
+    );
+    _bump();
+  }
+
+  Future<void> deleteMaterialCategory(String name) async {
+    await database.customStatement(
+      'DELETE FROM studio_material_categories_table '
+      'WHERE name = ? COLLATE NOCASE',
+      [name],
+    );
     _bump();
   }
 

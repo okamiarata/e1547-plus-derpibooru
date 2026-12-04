@@ -31,11 +31,28 @@ import '../../_support/harness.dart';
 ///   archived zedeus/nitter): a photo search page (with an
 ///   unavailable item and a "Load more" cursor), a video search
 ///   page (last page), an empty search, and a bot-challenge page.
-///   No live Nitter reads are possible from this machine: every
-///   instance challenges the datacenter IP (403), so these
-///   fixtures are the only ground truth the search parser is
-///   verified against. Real-device testing on a phone is still
-///   required (see TWITTER.md).
+///   Plus a relative-URL video page (round 24: the instance
+///   proxies media through relative `/vid/…` and `/pic/…` URLs)
+///   and a real search page captured live from the default
+///   instance `https://nohup.cz` (`search-nohup-real.html`, fetched
+///   2026-12-03 with a browser UA: `GET /search/?q=furry+art&f=tweets`,
+///   HTTP 200, 18 timeline-items). No live Nitter reads were
+///   possible from this machine before nohup.cz: every other
+///   instance challenges the datacenter IP (403), so the hand-built
+///   fixtures are the only ground truth the search parser was
+///   verified against until then. Real-device testing on a phone is
+///   still required (see TWITTER.md).
+/// - Three list files (round 24, Twitter lists in Pools): a real
+///   list-search page (`lists-search-furry.html`, `GET
+///   /search/?q=furry&f=lists` from `https://nohup.cz`, fetched
+///   2026-12-04 with a browser UA: HTTP 200, 9 lists), a real
+///   list timeline (`list-timeline.html`, `GET
+///   /i/lists/1786910973544050847` from `https://nohup.cz`,
+///   fetched 2026-12-04: HTTP 200, 101 timeline-items, trimmed to
+///   the first 8 + the "Load more" link), and the per-user lists
+///   page (`lists-unsupported.html`, `GET /NASA/lists` from
+///   `https://nohup.cz`: HTTP 200 with Nitter's "Unsupported
+///   feature" page — that route does not exist in Nitter).
 void main() {
   setUpAll(() async {
     // The Nitter date title is parsed with an English DateFormat
@@ -213,6 +230,9 @@ void main() {
     test('maps a photo search page and its cursor', () {
       final (:posts, :nextCursor) = twitterSearchPageFromHtml(
         loadHtml('search-photo.html'),
+        // Absolute pbs.twimg.com URLs stay absolute whatever the
+        // instance is — the instance only resolves relative URLs.
+        'https://nitter.jaydenha.uk',
       );
       // The unavailable item is skipped: one post, not two.
       expect(posts, hasLength(1));
@@ -253,6 +273,7 @@ void main() {
     test('maps a video search page with no next cursor', () {
       final (:posts, :nextCursor) = twitterSearchPageFromHtml(
         loadHtml('search-video.html'),
+        twitterDefaultNitterInstance,
       );
       expect(posts, hasLength(1));
       final Post post = posts.first;
@@ -273,6 +294,7 @@ void main() {
     test('maps an empty search page', () {
       final (:posts, :nextCursor) = twitterSearchPageFromHtml(
         loadHtml('search-empty.html'),
+        twitterDefaultNitterInstance,
       );
       expect(posts, isEmpty);
       expect(nextCursor, isNull);
@@ -281,13 +303,237 @@ void main() {
     test('finds no tweets in a challenge page', () {
       final String html = loadHtml('search-challenge.html');
       expect(isNitterChallengeHtml(html), isTrue);
-      final (:posts, :nextCursor) = twitterSearchPageFromHtml(html);
+      final (:posts, :nextCursor) = twitterSearchPageFromHtml(
+        html,
+        twitterDefaultNitterInstance,
+      );
       expect(posts, isEmpty);
       expect(nextCursor, isNull);
     });
 
     test('does not mistake a results page for a challenge', () {
       expect(isNitterChallengeHtml(loadHtml('search-photo.html')), isFalse);
+    });
+  });
+
+  group('Nitter relative /pic/ and /vid/ URLs (round 24)', () {
+    // Cause: Nitter serves its media through relative proxy URLs
+    // (`/pic/orig/…`, `/vid/…`), which the parser used to store
+    // verbatim — no host, so the image loader had nowhere to go
+    // and search images never loaded. The parser now resolves
+    // them against the instance it searched.
+    test('resolves a real nohup.cz search page to absolute URLs', () {
+      final (:posts, :nextCursor) = twitterSearchPageFromHtml(
+        loadHtml('search-nohup-real.html'),
+        'https://nohup.cz',
+      );
+      // The real page has 18 timeline-items, 17 with a photo and
+      // one text-only (SYN3RGY_NE, 2128651509747642458).
+      expect(posts, hasLength(18));
+      final Post first = posts.first;
+      // The first item is a retweet: `span.tweet-date a` matches
+      // the retweet-date link first, so the id is the retweeter's
+      // status (2128654797045944369, RelaxedSodaa), while the
+      // author and media are the original tweet's (_Kirichu_,
+      // 2128614993092596005). Pre-existing retweet behaviour, not
+      // this fix — only the media URLs are asserted here.
+      expect(first.id, int.parse('2128654797045944369'));
+      expect(first.uploaderName, '_Kirichu_');
+      expect(
+        first.file,
+        'https://nohup.cz/pic/orig/media%2FHYpcDPJXQAAgwgC.jpg',
+      );
+      // The small variant is exactly Nitter's own <img> src,
+      // resolved against the instance; medium is the same shape.
+      expect(
+        first.preview,
+        'https://nohup.cz/pic/media%2FHYpcDPJXQAAgwgC.jpg'
+        '%3Fname%3Dsmall%26format%3Dwebp',
+      );
+      expect(
+        first.sample,
+        'https://nohup.cz/pic/media%2FHYpcDPJXQAAgwgC.jpg'
+        '%3Fname%3Dmedium%26format%3Dwebp',
+      );
+      expect(first.ext, 'jpg');
+      // Every photo post resolves to absolute nohup.cz URLs.
+      final Iterable<Post> withPhoto = posts.where((post) => post.file != null);
+      expect(withPhoto, hasLength(17));
+      for (final Post post in withPhoto) {
+        expect(post.file, startsWith('https://nohup.cz/pic/'));
+        expect(post.preview, startsWith('https://nohup.cz/pic/'));
+        expect(post.sample, startsWith('https://nohup.cz/pic/'));
+      }
+      // The text-only tweet still parses, with no file.
+      final Post textOnly = posts.firstWhere(
+        (post) => post.uploaderName == 'SYN3RGY_NE',
+      );
+      expect(textOnly.file, isNull);
+      expect(textOnly.preview, isNull);
+      expect(nextCursor, isNotNull);
+      expect(nextCursor, startsWith('DAADDAAB'));
+    });
+
+    test('resolves relative video URLs against the instance', () {
+      final (:posts, :nextCursor) = twitterSearchPageFromHtml(
+        loadHtml('search-video-relative.html'),
+        'https://nohup.cz',
+      );
+      expect(posts, hasLength(1));
+      final Post post = posts.first;
+      expect(post.id, videoTweetId);
+      expect(post.ext, 'mp4');
+      expect(
+        post.file,
+        'https://nohup.cz/vid/2127855498821042176/vid/avc1/'
+        '1920x1080/NdNoHtQ3V_XAcFUf.mp4?tag=16',
+      );
+      expect(post.preview, 'https://nohup.cz/pic/media%2FHYepeBHWsAAgYHz.jpg');
+      expect(post.variants, {'400x400': post.file});
+      expect(nextCursor, isNull);
+    });
+
+    test('keeps absolute pbs.twimg.com URLs off the instance', () {
+      // The hand-built photo fixture's absolute URLs must not be
+      // rewritten to the instance, whatever instance searched.
+      final (:posts, :nextCursor) = twitterSearchPageFromHtml(
+        loadHtml('search-photo.html'),
+        'https://nohup.cz',
+      );
+      expect(posts, hasLength(1));
+      expect(
+        posts.first.file,
+        'https://pbs.twimg.com/media/HYkFs7FXIAA3AU5.jpg?name=orig',
+      );
+      expect(
+        posts.first.preview,
+        'https://pbs.twimg.com/media/HYkFs7FXIAA3AU5.jpg?name=small',
+      );
+      expect(nextCursor, isNotNull);
+    });
+  });
+
+  group('Nitter Twitter lists (round 24)', () {
+    // Twitter has no comics, so the Pools page lists Twitter
+    // lists instead: the list search (`f=lists`) is the discovery
+    // surface and a list's timeline (`/i/lists/{id}`) is a
+    // standard Nitter timeline parsed with the search parser.
+    // Ground truth: real pages fetched fresh from the default
+    // instance https://nohup.cz with a browser UA (2026-12-04).
+    test('parses a real lists search page', () {
+      final (:lists, :nextCursor) = twitterListsFromHtml(
+        loadHtml('lists-search-furry.html'),
+        'https://nohup.cz',
+      );
+      expect(lists, hasLength(9));
+      final TwitterList first = lists.first;
+      expect(first.id, int.parse('1786910973544050847'));
+      expect(first.name, 'Furry & Animal Games');
+      expect(first.ownerHandle, 'GamingFurever');
+      expect(first.ownerName, 'Gaming Furever');
+      expect(first.memberCount, 281);
+      expect(
+        first.description,
+        'Developers of games with furry or animal influence.',
+      );
+      expect(
+        first.bannerUrl,
+        'https://nohup.cz/pic/list_banner_img%2F1788370341686853634'
+        '%2F0qcwb4ZY%3Fformat%3Djpg%26name%3Dorig',
+      );
+      final TwitterList second = lists[1];
+      expect(second.id, int.parse('1547001275497123841'));
+      expect(second.name, 'AMAZING furry artists');
+      expect(second.ownerHandle, 'Wolfee_y');
+      expect(second.memberCount, 72);
+      expect(second.description, isNull);
+      final TwitterList third = lists[2];
+      expect(third.name, 'Furry artists');
+      expect(third.ownerHandle, 'Graves_Buckley');
+      expect(third.memberCount, 55);
+      expect(
+        third.description,
+        'I might commission these when I get enough money, idk',
+      );
+      // Two lists in the fixture carry no owner block at all:
+      // the handle and display name are null, not an error.
+      final TwitterList ownerless = lists[3];
+      expect(ownerless.name, '💞🎨 ARTIST I LOVE 🎨💞');
+      expect(ownerless.ownerHandle, isNull);
+      expect(ownerless.ownerName, isNull);
+      expect(ownerless.memberCount, 87);
+      expect(ownerless.description, contains('my favorite sonic'));
+      expect(lists[4].name, 'Fursuit makers');
+      expect(lists[4].ownerHandle, isNull);
+      expect(lists[4].memberCount, 119);
+      final TwitterList last = lists.last;
+      expect(last.id, int.parse('2117262355382014444'));
+      expect(last.name, 'fav furry artists(sfw)');
+      expect(last.ownerHandle, 'Mc_Starfox');
+      expect(last.memberCount, 39);
+      // Every banner resolves to an absolute nohup.cz URL, even
+      // the ones that are plain media images instead of
+      // list_banner_img URLs.
+      for (final TwitterList list in lists) {
+        expect(list.bannerUrl, startsWith('https://nohup.cz/pic/'));
+      }
+      expect(
+        nextCursor,
+        'DAAHCgABHYqEnyf___8LAAIAAAAkV3pBdU1Dd3lNVEUzTWpZeU16VTFNemd5TURFME5EUTBYUT09CAADAAAAAgAA',
+      );
+    });
+
+    test('parses a list timeline with the search parser', () {
+      final (:posts, :nextCursor) = twitterSearchPageFromHtml(
+        loadHtml('list-timeline.html'),
+        'https://nohup.cz',
+      );
+      expect(posts, hasLength(8));
+      final Post first = posts.first;
+      // The first item is a retweet: the id is the retweeter's
+      // status (same pre-existing retweet behaviour as the
+      // search page — see the nohup.cz search test above).
+      expect(first.id, int.parse('2128656665377452122'));
+      expect(first.uploaderName, 'x103p');
+      expect(first.ext, 'mp4');
+      expect(first.file, startsWith('https://nohup.cz/video/'));
+      // A text-only tweet in the timeline still parses, with no
+      // file.
+      expect(posts[1].uploaderName, 'MrAwolf');
+      expect(posts[1].file, isNull);
+      final Post photo = posts[2];
+      expect(photo.id, int.parse('2128655731201359884'));
+      expect(photo.uploaderName, 'radtwoob');
+      expect(
+        photo.file,
+        'https://nohup.cz/pic/orig/media%2FHYp68nVaUAATtO0.jpg',
+      );
+      expect(
+        photo.preview,
+        'https://nohup.cz/pic/media%2FHYp68nVaUAATtO0.jpg'
+        '%3Fname%3Dsmall%26format%3Dwebp',
+      );
+      expect(
+        photo.sample,
+        'https://nohup.cz/pic/media%2FHYp68nVaUAATtO0.jpg'
+        '%3Fname%3Dmedium%26format%3Dwebp',
+      );
+      expect(nextCursor, 'DAABCgABHYqEqUf__6cKAAIdiguogddBgggAAwAAAAIAAA');
+    });
+
+    test('finds no lists in the unsupported per-user lists page', () {
+      // `/{handle}/lists` does not exist in Nitter: the instance
+      // answers 200 with an "Unsupported feature" overlay, so
+      // there is no per-user lists route to implement — the
+      // `f=lists` search is the only way to find lists.
+      final String html = loadHtml('lists-unsupported.html');
+      expect(html, contains('Unsupported feature'));
+      final (:lists, :nextCursor) = twitterListsFromHtml(
+        html,
+        'https://nohup.cz',
+      );
+      expect(lists, isEmpty);
+      expect(nextCursor, isNull);
     });
   });
 
@@ -422,6 +668,16 @@ void main() {
   });
 
   group('Nitter instance config', () {
+    test('defaults to the instance Okami verified (nohup.cz)', () {
+      expect(twitterDefaultNitterInstance, 'https://nohup.cz');
+      expect(twitterNitterInstanceSuggestions.first, 'https://nohup.cz');
+      // The old default stays as a fallback suggestion.
+      expect(
+        twitterNitterInstanceSuggestions,
+        contains('https://nitter.jaydenha.uk'),
+      );
+    });
+
     test('normalizes user-typed instances', () {
       expect(
         normalizeTwitterNitterInstance('nitter.jaydenha.uk'),
@@ -519,6 +775,12 @@ void main() {
       final List<Post> page1 = await client.page(query: {'tags': 'furry'});
       expect(page1, hasLength(1));
       expect(page1.first.id, photoTweetId);
+      // The client threads the instance through to the parser:
+      // absolute media URLs survive it untouched.
+      expect(
+        page1.first.file,
+        'https://pbs.twimg.com/media/HYkFs7FXIAA3AU5.jpg?name=orig',
+      );
       final List<Post> page2 = await client.page(
         page: 2,
         query: {'tags': 'furry'},
@@ -544,6 +806,143 @@ void main() {
             contains('Nitter instance'),
           ),
         ),
+      );
+    });
+  });
+
+  group('PoolClient Twitter lists through a local Nitter instance', () {
+    late HttpServer server;
+    late PoolClient client;
+
+    setUp(() async {
+      // A local Nitter stand-in: the list search serves the real
+      // lists fixture, a list page the real timeline fixture, and
+      // any cursor page the empty search (no more results).
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((HttpRequest request) async {
+        request.response.headers.contentType = ContentType.html;
+        final String path = request.uri.path;
+        final String? cursor = request.uri.queryParameters['cursor'];
+        if (path == '/search' && request.uri.queryParameters['f'] == 'lists') {
+          request.response.write(
+            loadHtml(
+              cursor == null ? 'lists-search-furry.html' : 'search-empty.html',
+            ),
+          );
+        } else if (path == '/i/lists/1786910973544050847') {
+          request.response.write(
+            loadHtml(
+              cursor == null ? 'list-timeline.html' : 'search-empty.html',
+            ),
+          );
+        } else {
+          request.response.statusCode = HttpStatus.notFound;
+        }
+        await request.response.close();
+      });
+      final Identity identity = Identity(
+        id: 1,
+        host: 'https://x.com',
+        username: null,
+        headers: {
+          twitterNitterInstanceHeader: 'http://127.0.0.1:${server.port}',
+        },
+      );
+      client = PoolClient(dio: createDefaultDio(identity), identity: identity);
+    });
+
+    tearDown(() async {
+      await server.close(force: true);
+      client.dio.close();
+    });
+
+    test('searches lists by name and walks the cursor', () async {
+      final (:lists, :nextCursor) = await client.searchTwitterLists(
+        query: 'furry',
+      );
+      expect(lists, hasLength(9));
+      expect(lists.first.name, 'Furry & Animal Games');
+      expect(lists.first.id, int.parse('1786910973544050847'));
+      expect(nextCursor, isNotNull);
+      final (lists: more, nextCursor: end) = await client.searchTwitterLists(
+        query: 'furry',
+        cursor: nextCursor,
+      );
+      expect(more, isEmpty);
+      expect(end, isNull);
+    });
+
+    test('returns no lists for an empty query', () async {
+      final (:lists, :nextCursor) = await client.searchTwitterLists(
+        query: '   ',
+      );
+      expect(lists, isEmpty);
+      expect(nextCursor, isNull);
+    });
+
+    test('reads a list timeline and walks its cursor', () async {
+      final (:posts, :nextCursor) = await client.twitterListTimeline(
+        id: int.parse('1786910973544050847'),
+      );
+      expect(posts, hasLength(8));
+      expect(posts.first.id, int.parse('2128656665377452122'));
+      expect(posts.first.uploaderName, 'x103p');
+      expect(nextCursor, isNotNull);
+      final (posts: more, nextCursor: end) = await client.twitterListTimeline(
+        id: int.parse('1786910973544050847'),
+        cursor: nextCursor,
+      );
+      expect(more, isEmpty);
+      expect(end, isNull);
+    });
+
+    test('throws a readable error when the instance is down', () async {
+      await server.close(force: true);
+      expect(
+        () => client.searchTwitterLists(query: 'furry'),
+        throwsA(
+          isA<UnsupportedError>().having(
+            (e) => e.message,
+            'message',
+            contains('Nitter instance'),
+          ),
+        ),
+      );
+      expect(
+        () => client.twitterListTimeline(id: int.parse('1786910973544050847')),
+        throwsA(
+          isA<UnsupportedError>().having(
+            (e) => e.message,
+            'message',
+            contains('Nitter instance'),
+          ),
+        ),
+      );
+    });
+
+    test('refuses lists on a non-Twitter host', () async {
+      final PoolClient e621 = PoolClient(
+        dio: Dio(),
+        identity: const Identity(
+          id: 1,
+          host: 'https://e621.net',
+          username: null,
+          headers: null,
+        ),
+      );
+      expect(
+        () => e621.searchTwitterLists(query: 'furry'),
+        throwsA(
+          isA<UnsupportedError>().having(
+            (e) => e.message,
+            'message',
+            contains('only available on Twitter'),
+          ),
+        ),
+      );
+      expect(
+        () => e621.twitterListTimeline(id: 1),
+        throwsA(isA<UnsupportedError>()),
       );
     });
   });

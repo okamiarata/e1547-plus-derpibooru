@@ -108,6 +108,79 @@ CREATE TABLE IF NOT EXISTS studio_history_table (
 );
 ''';
 
+/// Round 24 feeds additions (schema v16): the subscribed feeds
+/// (RSS/Atom URLs, with a category per feed) and the useful-pages
+/// list (user-saved links with a category). Same version as
+/// `studioTablesV16Sql` — run after it on fresh installs and
+/// under `if (from < 16)` on upgrade. Both tables start empty:
+/// no seed entries (Okami configures them later, see FEEDS.md).
+/// Read through `FeedRepository` / `UsefulPagesRepository` with
+/// `customSelect`/`customStatement`, like the other raw-SQL
+/// studio tables.
+const String feedsTablesV16Sql = '''
+CREATE TABLE IF NOT EXISTS feeds (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  url TEXT NOT NULL UNIQUE,
+  title TEXT,
+  category TEXT NOT NULL DEFAULT 'general',
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS useful_pages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  url TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT 'other',
+  created_at TEXT NOT NULL
+);
+''';
+
+/// Round 24 materials / custom-request v2 additions (schema
+/// v16): the materials library and its user-created categories,
+/// the user-created commission types, template images, and the
+/// new columns on templates and works (currency, software,
+/// custom type, materials). Run after `studioTablesV15Sql` on
+/// fresh installs and under `if (from < 16)` on upgrade.
+/// Existing templates keep their cost and read as USD where the
+/// currency column is absent (see `StudioTemplate.fromRow`).
+const String studioTablesV16Sql = '''
+CREATE TABLE IF NOT EXISTS studio_materials_table (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT '',
+  images TEXT NOT NULL DEFAULT '[]',
+  tags TEXT NOT NULL DEFAULT '[]',
+  price REAL NOT NULL DEFAULT 0,
+  currency TEXT NOT NULL DEFAULT 'MXN',
+  provider TEXT NOT NULL DEFAULT '',
+  link TEXT NOT NULL DEFAULT '',
+  contact TEXT NOT NULL DEFAULT '',
+  stock INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS studio_material_categories_table (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS studio_custom_types_table (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL
+);
+ALTER TABLE studio_templates_table ADD COLUMN currency TEXT;
+ALTER TABLE studio_templates_table ADD COLUMN custom_type TEXT;
+ALTER TABLE studio_templates_table ADD COLUMN software TEXT;
+ALTER TABLE studio_templates_table ADD COLUMN software_custom TEXT;
+ALTER TABLE studio_templates_table ADD COLUMN images TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE studio_templates_table ADD COLUMN materials TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE studio_works_table ADD COLUMN currency TEXT;
+ALTER TABLE studio_works_table ADD COLUMN software TEXT;
+ALTER TABLE studio_works_table ADD COLUMN software_custom TEXT;
+ALTER TABLE studio_works_table ADD COLUMN request_type TEXT;
+ALTER TABLE studio_works_table ADD COLUMN materials TEXT NOT NULL DEFAULT '[]';
+''';
+
 /// Round 22 medium additions (schema v15): a nullable `medium`
 /// column on published-post marks, manually recorded works, works
 /// (requests/projects) and references, so everything in the
@@ -242,7 +315,7 @@ class AppDatabase extends $AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 15;
+  int get schemaVersion => 16;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -254,6 +327,8 @@ class AppDatabase extends $AppDatabase {
         await customStatement(studioTablesV13Sql);
         await customStatement(studioTablesV14Sql);
         await customStatement(studioTablesV15Sql);
+        await customStatement(studioTablesV16Sql);
+        await customStatement(feedsTablesV16Sql);
         await customStatement('''
               CREATE TRIGGER delete_identity_follows
               AFTER DELETE ON identities_table
@@ -344,6 +419,10 @@ class AppDatabase extends $AppDatabase {
       }
       if (from < 15) {
         await customStatement(studioTablesV15Sql);
+      }
+      if (from < 16) {
+        await customStatement(studioTablesV16Sql);
+        await customStatement(feedsTablesV16Sql);
       }
     },
     beforeOpen: (details) => customStatement('PRAGMA foreign_keys = ON'),

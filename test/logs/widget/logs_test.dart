@@ -41,6 +41,17 @@ Finder tileOf(String event) =>
 
 void main() {
   group('LogPage follows the newest entry', () {
+    // DefaultAppBar reads Settings.drawerMode (round 24: the
+    // IdentitySwitcher is hidden outside viewer mode), so the page
+    // needs a Settings provider even for tests that do not touch
+    // the verbose-logs setting.
+    late Settings settings;
+
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({});
+      settings = await Settings.getInstance();
+    });
+
     testWidgets('holds the scroll position while entries are added', (
       tester,
     ) async {
@@ -48,7 +59,14 @@ void main() {
       for (int i = 0; i < 40; i++) {
         source.add('entry $i');
       }
-      await tester.pumpWidget(wrap(LogPage(source: source)));
+      await tester.pumpWidget(
+        wrap(
+          Provider<Settings>.value(
+            value: settings,
+            child: LogPage(source: source),
+          ),
+        ),
+      );
 
       await tester.drag(scrollView(), const Offset(0, 300));
       await tester.pumpAndSettle();
@@ -69,7 +87,14 @@ void main() {
       for (int i = 0; i < 40; i++) {
         source.add('entry $i');
       }
-      await tester.pumpWidget(wrap(LogPage(source: source)));
+      await tester.pumpWidget(
+        wrap(
+          Provider<Settings>.value(
+            value: settings,
+            child: LogPage(source: source),
+          ),
+        ),
+      );
 
       await tester.drag(scrollView(), const Offset(0, 300));
       await tester.pumpAndSettle();
@@ -89,7 +114,14 @@ void main() {
       for (int i = 0; i < 3; i++) {
         source.add('entry $i');
       }
-      await tester.pumpWidget(wrap(LogPage(source: source)));
+      await tester.pumpWidget(
+        wrap(
+          Provider<Settings>.value(
+            value: settings,
+            child: LogPage(source: source),
+          ),
+        ),
+      );
 
       await tester.tap(tileOf('entry 2'));
       await tester.pumpAndSettle();

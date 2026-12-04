@@ -83,6 +83,28 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
     }
   }
 
+  Future<void> _syncProfile(StudioCharacter character) async {
+    setState(() {
+      _syncing = true;
+      _syncMessage = null;
+    });
+    try {
+      final CharacterProfileSyncResult? result =
+          await showCharacterProfileSyncDialog(context);
+      if (!mounted || result == null) return;
+      // The dialog already showed a preview and the user
+      // confirmed it: apply the imported fields and save.
+      await _repository.update(result.applyTo(character));
+      if (!mounted) return;
+      setState(() => _syncMessage = 'Profile synced from ${result.source}.');
+    } on Object catch (e) {
+      if (!mounted) return;
+      setState(() => _syncMessage = e.toString());
+    } finally {
+      if (mounted) setState(() => _syncing = false);
+    }
+  }
+
   Future<void> _resync(StudioCharacter character) async {
     final String? link = character.tagLink;
     if (link == null || link.isEmpty) return;
@@ -297,6 +319,45 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
               ),
             ),
           ],
+          const SizedBox(height: 16),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'Profile sync',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'Import safe profile fields from an F-List profile '
+                    'link or from your own Wolfery characters — with a '
+                    'preview first.',
+                  ),
+                  if (_syncMessage != null) ...[
+                    const SizedBox(height: 8),
+                    Text(_syncMessage!),
+                  ],
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      FilledButton.tonalIcon(
+                        onPressed: _syncing
+                            ? null
+                            : () => _syncProfile(character),
+                        icon: const Icon(Icons.sync),
+                        label: Text(
+                          _syncing ? 'Syncing…' : 'Sync from f-list / Wolfery',
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
           const SizedBox(height: 16),
         ],
       ),

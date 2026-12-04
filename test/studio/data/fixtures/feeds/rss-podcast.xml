@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/">
+  <channel>
+    <title>Furry FM — weekly show</title>
+    <link>https://example.com/furryfm</link>
+    <description>A weekly furry podcast</description>
+    <item>
+      <title>Episode 42: Fursuits in summer</title>
+      <link>https://example.com/furryfm/ep42</link>
+      <description>How to stay cool in a full suit.</description>
+      <enclosure url="https://example.com/furryfm/ep42.mp3" length="12345678" type="audio/mpeg"/>
+      <pubDate>Mon, 30 Nov 2026 12:00:00 +0000</pubDate>
+    </item>
+    <item>
+      <title>Episode 41 (video): con vlog</title>
+      <link>https://example.com/furryfm/ep41</link>
+      <description>The video version of last week.</description>
+      <enclosure url="https://example.com/furryfm/ep41.mp4" length="98765432" type="video/mp4"/>
+      <pubDate>Mon, 23 Nov 2026 12:00:00 +0000</pubDate>
+    </item>
+    <item>
+      <title>Episode 40: shownotes only</title>
+      <link>https://example.com/furryfm/ep40</link>
+      <description>Shownotes with links, no media attached.</description>
+      <media:content url="https://example.com/furryfm/ep40.mp3" type="audio/mpeg" medium="audio"/>
+      <pubDate>Mon, 16 Nov 2026 12:00:00 +0000</pubDate>
+    </item>
+  </channel>
+</rss>

@@ -1,6 +1,7 @@
 import 'package:e1547/app/data/drawer_mode.dart';
 import 'package:e1547/follow/follow.dart';
 import 'package:e1547/history/history.dart';
+import 'package:e1547/identity/identity.dart';
 import 'package:e1547/pool/pool.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/settings/settings.dart';
@@ -10,6 +11,7 @@ import 'package:e1547/task/task.dart';
 import 'package:e1547/topic/topic.dart';
 import 'package:e1547/traits/traits.dart';
 import 'package:e1547/upload/upload.dart';
+import 'package:e1547/user/user.dart';
 import 'package:flutter/material.dart';
 
 const String _drawerSearchGroup = 'search';
@@ -17,6 +19,7 @@ const String _drawerFollowsGroup = 'follows';
 const String _drawerCollectionsGroup = 'collections';
 const String _drawerCreatorGroup = 'creator';
 const String _drawerCharactersGroup = 'characters';
+const String _drawerFeedsGroup = 'feeds';
 const String _drawerSettingsGroup = 'settings';
 
 /// The drawer mode the [RouterDrawer] menu is currently showing.
@@ -35,6 +38,9 @@ bool _visibleInCreator(BuildContext context) =>
 bool _visibleInCharacters(BuildContext context) =>
     _drawerMode(context) == DrawerMode.characters;
 
+bool _visibleInFeeds(BuildContext context) =>
+    _drawerMode(context) == DrawerMode.feeds;
+
 bool _visibleInViewerOrCreator(BuildContext context) =>
     _drawerMode(context) != DrawerMode.characters;
 
@@ -43,7 +49,20 @@ final List<RouterDrawerDestination> rootDestintations = [
     path: '/',
     name: 'Home',
     icon: const Icon(Icons.home),
-    builder: (context) => const HomePage(),
+    // Home is per-mode, like /tasks and /history below: the viewer
+    // home is the source feed, the creator home is a local feed of
+    // the studio, the characters home is a summary of the gallery,
+    // and the feeds home is the aggregated items of the subscribed
+    // feeds (read-only — managing lives on the Feeds page). The
+    // branch is decided when the route opens — switching modes
+    // while on the page keeps the old page until navigating away
+    // and back.
+    builder: (context) => switch (_drawerMode(context)) {
+      DrawerMode.viewer => const HomePage(),
+      DrawerMode.creator => const CreatorHomePage(),
+      DrawerMode.characters => const CharactersHomePage(),
+      DrawerMode.feeds => const FeedsPage(manage: false),
+    },
     unique: true,
     group: _drawerSearchGroup,
   ),
@@ -60,9 +79,36 @@ final List<RouterDrawerDestination> rootDestintations = [
     path: '/search',
     name: 'Search',
     icon: const Icon(Icons.search),
-    builder: (context) => const PostsPage(),
+    // Search is per-mode, like Home above: the viewer search
+    // queries the source, the creator search only searches the
+    // local studio (works, references, notes), the characters
+    // search only searches characters, and the feeds search
+    // searches within the subscribed feeds and the wikis (two
+    // tabs — see FeedsSearchPage). Same branch-on-open caveat as
+    // Home.
+    builder: (context) => switch (_drawerMode(context)) {
+      DrawerMode.viewer => const PostsPage(),
+      DrawerMode.creator => const CreatorSearchPage(),
+      DrawerMode.characters => const CharactersSearchPage(),
+      DrawerMode.feeds => const FeedsSearchPage(),
+    },
     group: _drawerSearchGroup,
-    visible: _visibleInViewerOrCreator,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/profile',
+    name: 'Profile',
+    icon: const Icon(Icons.person),
+    // Same page the drawer header avatar opens
+    // (CurrentIdentityTile): the current user's profile. Hidden
+    // for guests, exactly like the avatar tap is disabled without
+    // a username (round 24, Okami's request).
+    builder: (context) =>
+        UserLoadingPage.name(context.read<IdentityClient>().identity.username!),
+    unique: true,
+    group: _drawerSearchGroup,
+    visible: (context) =>
+        _visibleInViewer(context) &&
+        context.watch<IdentityClient>().identity.username != null,
   ),
   NamedRouterDrawerDestination(
     path: '/favorites',
@@ -151,6 +197,14 @@ final List<RouterDrawerDestination> rootDestintations = [
     icon: const Icon(Icons.favorite),
     builder: (context) =>
         const PublishedWorksPage(kind: PublishedWorkKind.fanArt),
+    group: _drawerCreatorGroup,
+    visible: _visibleInCreator,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/ych',
+    name: 'YCH',
+    icon: const Icon(Icons.auto_awesome),
+    builder: (context) => const PublishedWorksPage(kind: PublishedWorkKind.ych),
     group: _drawerCreatorGroup,
     visible: _visibleInCreator,
   ),
@@ -244,6 +298,17 @@ final List<RouterDrawerDestination> rootDestintations = [
     visible: _visibleInCharacters,
   ),
   NamedRouterDrawerDestination(
+    path: '/feeds',
+    name: 'Feeds',
+    icon: const Icon(Icons.rss_feed),
+    // The real feeds page (round 24, W3): subscribed RSS/Atom
+    // feeds, aggregated items, manual refresh, and the wiki
+    // search from the feeds-mode Search.
+    builder: (context) => const FeedsPage(),
+    group: _drawerFeedsGroup,
+    visible: _visibleInFeeds,
+  ),
+  NamedRouterDrawerDestination(
     path: '/history',
     name: 'History',
     icon: const Icon(Icons.history),
@@ -272,6 +337,28 @@ final List<RouterDrawerDestination> rootDestintations = [
         ? const StudioTasksPage()
         : const TasksPage(),
     enabled: _nonRecursive<TasksPage>,
+    group: _drawerSettingsGroup,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/materials',
+    name: 'Materials',
+    icon: const Icon(Icons.inventory_2),
+    // The materials library (round 24): the artist's physical
+    // materials, for stock control and for traditional Custom
+    // Requests. Like Tasks it lives in the bottom block, shared
+    // by all modes — a material is needed whatever the artist is
+    // doing.
+    builder: (context) => const MaterialsPage(),
+    group: _drawerSettingsGroup,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/useful-pages',
+    name: 'Useful Pages',
+    icon: const Icon(Icons.bookmark_add),
+    // The user's own saved links (round 24): a local list in
+    // every mode, just above Settings and About — the bottom
+    // block is shared by all modes, like Tasks and Materials.
+    builder: (context) => const UsefulPagesPage(),
     group: _drawerSettingsGroup,
   ),
   NamedRouterDrawerDestination(

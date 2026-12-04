@@ -18,45 +18,28 @@ class UserDrawerHeader extends StatelessWidget {
           DrawerModeSwitcher(),
           PhilomenaWebSessionWarning(),
           FurAffinityWebSessionWarning(),
+          TwitterNitterInstanceWarning(),
         ],
       ),
     );
   }
 }
 
-/// The three drawer modes (viewer / creator / characters) as icons
-/// under the profile image. Tapping one switches the drawer menu to
-/// that mode; the active mode is highlighted. The mode is stored in
-/// settings, so it survives restarts. Modes only change the drawer
-/// menu — never the active source.
+/// The four drawer modes (viewer / creator / characters / feeds)
+/// as icons under the profile image. Tapping one switches the
+/// drawer menu to that mode; the active mode shows its filled icon
+/// in the theme's primary color on a tint of that same color, so
+/// the mode is readable at a glance in every theme — the glyph
+/// itself changes color, it is not just filled in. Inactive modes
+/// use the outlined variant with `onSurfaceVariant` foreground.
+/// The mode is stored in settings, so it survives restarts. Modes
+/// never change the active source.
 class DrawerModeSwitcher extends StatelessWidget {
   const DrawerModeSwitcher({super.key});
 
-  // The active mode must be unmistakable in every theme: a filled
-  // icon on a full `primary` background with `onPrimary`
-  // foreground. Inactive modes use the outlined variant with
-  // `onSurfaceVariant` foreground — the old `primaryContainer` /
-  // `onPrimaryContainer` pair read as unmarked in some themes.
-  static const Map<DrawerMode, IconData> _activeIcons = {
-    DrawerMode.viewer: Icons.image,
-    DrawerMode.creator: Icons.brush,
-    DrawerMode.characters: Icons.pets,
-  };
-
-  static const Map<DrawerMode, IconData> _inactiveIcons = {
-    DrawerMode.viewer: Icons.image_outlined,
-    DrawerMode.creator: Icons.brush_outlined,
-    DrawerMode.characters: Icons.pets_outlined,
-  };
-
-  static const Map<DrawerMode, String> _labels = {
-    DrawerMode.viewer: 'Viewer',
-    DrawerMode.creator: 'Creator',
-    DrawerMode.characters: 'Characters',
-  };
-
   @override
   Widget build(BuildContext context) {
+    final ColorScheme colorScheme = Theme.of(context).colorScheme;
     return ValueListenableBuilder<DrawerMode>(
       valueListenable: context.read<Settings>().drawerMode,
       builder: (context, mode, child) => Padding(
@@ -68,25 +51,21 @@ class DrawerModeSwitcher extends StatelessWidget {
             return Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4),
               child: IconButton(
-                tooltip: _labels[value],
-                icon: Icon(
-                  active ? _activeIcons[value] : _inactiveIcons[value],
-                ),
+                tooltip: value.label,
+                icon: Icon(active ? value.icon : value.outlinedIcon),
                 onPressed: () {
                   context.read<Settings>().drawerMode.value = value;
                   context.read<RouterDrawerController>().refresh();
                 },
                 style: active
                     ? IconButton.styleFrom(
-                        backgroundColor: Theme.of(context).colorScheme.primary,
-                        foregroundColor: Theme.of(
-                          context,
-                        ).colorScheme.onPrimary,
+                        backgroundColor: colorScheme.primary.withValues(
+                          alpha: 0.16,
+                        ),
+                        foregroundColor: colorScheme.primary,
                       )
                     : IconButton.styleFrom(
-                        foregroundColor: Theme.of(
-                          context,
-                        ).colorScheme.onSurfaceVariant,
+                        foregroundColor: colorScheme.onSurfaceVariant,
                       ),
               ),
             );

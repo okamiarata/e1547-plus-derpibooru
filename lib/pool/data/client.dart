@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/pool/pool.dart';
+import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/tag/tag.dart';
 import 'package:flutter/foundation.dart';
@@ -20,8 +21,18 @@ class PoolClient {
   bool get _isFurAffinity => isFurAffinityHost(identity.host);
 
   /// Whether this client talks to Twitter / X instead of an
-  /// e621/Danbooru host. Twitter has no pools.
+  /// e621/Danbooru host. Twitter has no pools — the Pools page
+  /// lists Twitter lists instead (see [searchTwitterLists] and
+  /// TWITTER.md).
   bool get _isTwitter => isTwitterHost(identity.host);
+
+  /// Whether this client talks to DeviantArt instead of an
+  /// e621/Danbooru host. DeviantArt has no pools.
+  bool get _isDeviantArt => isDeviantArtHost(identity.host);
+
+  /// Whether this client talks to the Yerf Historical Archive
+  /// instead of an e621/Danbooru host. Yerf has no pools.
+  bool get _isYerf => isYerfHost(identity.host);
 
   /// Query parameters authenticating a Philomena request, or empty
   /// when anonymous.
@@ -46,6 +57,14 @@ class PoolClient {
       // Twitter has no pools.
       throw UnsupportedError('Pools are not available on Twitter / X.');
     }
+    if (_isDeviantArt) {
+      // DeviantArt has no pools.
+      throw UnsupportedError('Pools are not available on DeviantArt (RSS).');
+    }
+    if (_isYerf) {
+      // Yerf has no pools.
+      throw UnsupportedError('Pools are not available on Yerf.');
+    }
     if (_isFurAffinity) {
       // FurAffinity has no pools (its folders are not pools).
       throw UnsupportedError('Pools are not available on FurAffinity.');
@@ -66,6 +85,12 @@ class PoolClient {
   }) {
     if (_isTwitter) {
       throw UnsupportedError('Pools are not available on Twitter / X.');
+    }
+    if (_isDeviantArt) {
+      throw UnsupportedError('Pools are not available on DeviantArt (RSS).');
+    }
+    if (_isYerf) {
+      throw UnsupportedError('Pools are not available on Yerf.');
     }
     if (_isFurAffinity) {
       throw UnsupportedError('Pools are not available on FurAffinity.');
@@ -115,6 +140,113 @@ class PoolClient {
       query: {'search[id]': ids.join(',')},
       cancelToken: cancelToken,
     );
+  }
+
+  /// The Nitter instance this identity searches Twitter through.
+  String get _twitterNitterInstance => twitterNitterInstance(identity.headers);
+
+  /// Twitter lists: `GET {instance}/search?f=lists&q=...`, the
+  /// Nitter instance's HTML parsed back into lists (see
+  /// [twitterListsFromHtml]).
+  ///
+  /// Twitter has no comics, so the Pools page lists these instead
+  /// of pools: a list is a user-curated timeline, the closest
+  /// Twitter equivalent of a comic/series. The search is by list
+  /// name — there is no "everything" search and no per-user lists
+  /// page (`/{handle}/lists` answers Nitter's "Unsupported
+  /// feature" page, see TWITTER.md). Pages walk forward with the
+  /// instance's `cursor` (the "Load more" link), like the post
+  /// search. A bot-challenge page, a refusal, or a server error
+  /// becomes a readable error telling the user the instance did
+  /// not answer and can be changed in the source's settings.
+  Future<({List<TwitterList> lists, String? nextCursor})> searchTwitterLists({
+    required String query,
+    String? cursor,
+    CancelToken? cancelToken,
+  }) async {
+    if (!_isTwitter) {
+      throw UnsupportedError(
+        'Twitter lists are only available on Twitter / X.',
+      );
+    }
+    final String q = query.trim();
+    // An empty query matches nothing on Twitter (there is no
+    // "everything" search), so it returns no lists instead of
+    // erroring — the same rule as the post search.
+    if (q.isEmpty) return (lists: const <TwitterList>[], nextCursor: null);
+    final String instance = _twitterNitterInstance;
+    try {
+      final Response response = await dio.get(
+        '$instance/search',
+        queryParameters: {
+          'f': 'lists',
+          'q': q,
+          if (cursor != null) 'cursor': cursor,
+        },
+        options: Options(responseType: ResponseType.plain),
+        cancelToken: cancelToken,
+      );
+      final String html = response.data as String? ?? '';
+      if (isNitterChallengeHtml(html)) {
+        throw UnsupportedError(twitterNitterInstanceHelp);
+      }
+      return twitterListsFromHtml(html, instance);
+    } on DioException catch (e) {
+      throw UnsupportedError(_twitterNitterError(e, instance));
+    }
+  }
+
+  /// The timeline of a Twitter list: `GET {instance}/i/lists/{id}`.
+  /// A list page is a standard Nitter timeline, so its items are
+  /// parsed with the search parser ([twitterSearchPageFromHtml]) —
+  /// media URLs included (the round 24 relative-URL fix applies
+  /// here too). Pages walk forward with the instance's `cursor`
+  /// (the "Load more" link), like the post search. Errors are the
+  /// same readable instance errors as [searchTwitterLists].
+  Future<({List<Post> posts, String? nextCursor})> twitterListTimeline({
+    required int id,
+    String? cursor,
+    CancelToken? cancelToken,
+  }) async {
+    if (!_isTwitter) {
+      throw UnsupportedError(
+        'Twitter lists are only available on Twitter / X.',
+      );
+    }
+    final String instance = _twitterNitterInstance;
+    try {
+      final Response response = await dio.get(
+        '$instance/i/lists/$id',
+        queryParameters: {if (cursor != null) 'cursor': cursor},
+        options: Options(responseType: ResponseType.plain),
+        cancelToken: cancelToken,
+      );
+      final String html = response.data as String? ?? '';
+      if (isNitterChallengeHtml(html)) {
+        throw UnsupportedError(twitterNitterInstanceHelp);
+      }
+      return twitterSearchPageFromHtml(html, instance);
+    } on DioException catch (e) {
+      throw UnsupportedError(_twitterNitterError(e, instance));
+    }
+  }
+
+  /// A readable error for a Nitter request that did not answer:
+  /// the instance is down, rate-limited, or challenging, and the
+  /// user can switch instances in the source's settings. Mirrors
+  /// `PostClient._twitterSearchError`.
+  String _twitterNitterError(DioException e, String instance) {
+    final int? status = e.response?.statusCode;
+    if (status == 403 || status == 429) {
+      return 'The Nitter instance refused the request (HTTP $status, '
+          'bot check). $twitterNitterInstanceHelp';
+    }
+    if (status != null) {
+      return 'The Nitter instance answered with HTTP $status. '
+          '$twitterNitterInstanceHelp';
+    }
+    return 'Could not reach the Nitter instance $instance: '
+        '${e.message ?? e.type.name}. $twitterNitterInstanceHelp';
   }
 
   /// Philomena has no pools, so the Pools page lists `comic:` and

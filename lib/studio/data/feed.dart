@@ -1,0 +1,144 @@
+import 'package:flutter/foundation.dart';
+
+/// What a subscribed feed is about. The category is the user's
+/// own label for the feed (picked when adding it) — it is not
+/// detected from the feed, and it is what the Feeds page filters
+/// and groups by. A feed about a furry news site is `news`; a
+/// YouTube channel or podcast feed is usually `videos` or
+/// `music`, whatever the user picks.
+enum FeedCategory {
+  news('News'),
+  music('Music'),
+  videos('Videos'),
+  projects('Projects'),
+  games('Games'),
+  community('Community'),
+  general('General');
+
+  const FeedCategory(this.label);
+
+  final String label;
+
+  static FeedCategory fromName(String? name) => FeedCategory.values.firstWhere(
+    (category) => category.name == name,
+    orElse: () => FeedCategory.general,
+  );
+}
+
+/// What kind of item a feed entry is. Detected from the feed XML
+/// by the parser (see `parseFeedXml`): a YouTube Atom entry or an
+/// enclosure with a video type is `video`, an audio enclosure or
+/// `media:content` with an audio type is `audio`, everything else
+/// is an `article`. The kind decides the icon on the item and is
+/// what "multimedia" means in the Feeds mode — the item itself
+/// still just opens its link in the browser / matching app.
+enum FeedItemKind {
+  article('Article'),
+  video('Video'),
+  audio('Audio');
+
+  const FeedItemKind(this.label);
+
+  final String label;
+
+  static FeedItemKind fromName(String? name) => FeedItemKind.values.firstWhere(
+    (kind) => kind.name == name,
+    orElse: () => FeedItemKind.article,
+  );
+}
+
+/// One subscribed feed: an RSS/Atom URL saved locally (table
+/// `feeds`, schema v16). `title` is filled in from the feed
+/// itself when the feed is added (and refreshed on every manual
+/// refresh); it falls back to the URL when the feed has no title.
+@immutable
+class FeedSubscription {
+  FeedSubscription({
+    this.id,
+    required this.url,
+    this.title,
+    this.category = FeedCategory.general,
+    DateTime? createdAt,
+  }) : createdAt = createdAt ?? _epoch;
+
+  factory FeedSubscription.fromRow(Map<String, dynamic> row) =>
+      FeedSubscription(
+        id: row['id'] as int?,
+        url: row['url'] as String? ?? '',
+        title: row['title'] as String?,
+        category: FeedCategory.fromName(row['category'] as String?),
+        createdAt: DateTime.tryParse(row['created_at'] as String? ?? ''),
+      );
+
+  static final DateTime _epoch = DateTime.fromMillisecondsSinceEpoch(0);
+
+  final int? id;
+
+  final String url;
+
+  final String? title;
+
+  final FeedCategory category;
+
+  final DateTime createdAt;
+
+  /// Display name: the feed title when known, else the URL.
+  String get displayTitle =>
+      (title != null && title!.trim().isNotEmpty) ? title!.trim() : url;
+
+  FeedSubscription copyWith({
+    int? id,
+    String? url,
+    String? title,
+    FeedCategory? category,
+    DateTime? createdAt,
+  }) => FeedSubscription(
+    id: id ?? this.id,
+    url: url ?? this.url,
+    title: title ?? this.title,
+    category: category ?? this.category,
+    createdAt: createdAt ?? this.createdAt,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'url': url,
+    'title': title,
+    'category': category.name,
+    'created_at': createdAt.toIso8601String(),
+  };
+}
+
+/// One item from a feed: a news article, a video, a podcast
+/// episode, a project update — whatever the feed publishes.
+/// Items are never stored: they are fetched live from the
+/// subscribed feeds on every manual refresh (see `FeedClient`),
+/// so there is no items table.
+@immutable
+class FeedItem {
+  const FeedItem({
+    required this.title,
+    required this.link,
+    this.summary,
+    this.published,
+    this.kind = FeedItemKind.article,
+    required this.feedTitle,
+    required this.feedUrl,
+  });
+
+  final String title;
+
+  final String link;
+
+  final String? summary;
+
+  final DateTime? published;
+
+  final FeedItemKind kind;
+
+  /// Title of the feed this item came from (for grouping).
+  final String feedTitle;
+
+  /// URL of the feed this item came from (stable key for grouping).
+  final String feedUrl;
+}

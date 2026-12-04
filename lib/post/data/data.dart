@@ -1,5 +1,6 @@
 export 'actions.dart';
 export 'client.dart';
+export 'deviantart.dart';
 export 'editing.dart';
 export 'filter.dart';
 export 'furaffinity.dart';
@@ -13,3 +14,4 @@ export 'philomena_web.dart';
 export 'post.dart';
 export 'query.dart';
 export 'twitter.dart';
+export 'yerf.dart';

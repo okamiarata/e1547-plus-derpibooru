@@ -3,22 +3,59 @@ import 'dart:convert';
 /// One named line of a price quote — a service/add-on or a
 /// material — with its own cost. JSON-encoded inside
 /// `StudioQuote` (`services` / `materials` columns).
+///
+/// [currency] is the line's own currency code, or '' when it is
+/// priced in the quote's currency. [includeInTotal] is the
+/// per-material checkbox (round 24, E): a material line counts
+/// towards the total only when it is on — services always count.
 class QuoteLine {
-  const QuoteLine({this.label = '', this.amount = 0});
+  const QuoteLine({
+    this.label = '',
+    this.amount = 0,
+    this.currency = '',
+    this.includeInTotal = true,
+  });
 
   factory QuoteLine.fromJson(Map<String, dynamic> json) => QuoteLine(
     label: json['label'] as String? ?? '',
     amount: (json['amount'] as num?)?.toDouble() ?? 0,
+    currency: json['currency'] as String? ?? '',
+    includeInTotal: json['include_in_total'] as bool? ?? true,
   );
 
   final String label;
 
   final double amount;
 
-  Map<String, dynamic> toJson() => {'label': label, 'amount': amount};
+  /// The line's currency code, or '' for the quote's currency.
+  final String currency;
 
-  QuoteLine copyWith({String? label, double? amount}) =>
-      QuoteLine(label: label ?? this.label, amount: amount ?? this.amount);
+  /// Whether this line counts towards the quote's totals.
+  final bool includeInTotal;
+
+  /// The currency this line is priced in, given the quote's
+  /// [quoteCurrency]: its own code when set, else the quote's.
+  String currencyIn(String quoteCurrency) =>
+      currency.trim().isEmpty ? quoteCurrency : currency.trim();
+
+  Map<String, dynamic> toJson() => {
+    'label': label,
+    'amount': amount,
+    'currency': currency,
+    'include_in_total': includeInTotal,
+  };
+
+  QuoteLine copyWith({
+    String? label,
+    double? amount,
+    String? currency,
+    bool? includeInTotal,
+  }) => QuoteLine(
+    label: label ?? this.label,
+    amount: amount ?? this.amount,
+    currency: currency ?? this.currency,
+    includeInTotal: includeInTotal ?? this.includeInTotal,
+  );
 }
 
 /// One saved price calculation — the price calculator's estimate
@@ -133,11 +170,63 @@ class StudioQuote {
   /// True when this quote is a project's budget estimate.
   bool get isProject => kind == 'project';
 
-  /// Base + services + materials, before rush and shipping.
-  double get subtotal =>
-      baseAmount +
-      services.fold(0.0, (sum, line) => sum + line.amount) +
-      materials.fold(0.0, (sum, line) => sum + line.amount);
+  /// Whether any included line is priced in a currency other
+  /// than the quote's — when true, [total] only covers the
+  /// quote-currency part and the other currencies are listed
+  /// separately in [totalsByCurrency] (no conversion, ever).
+  bool get hasMixedCurrencies => [...services, ...materials].any(
+    (line) =>
+        line.includeInTotal &&
+        line.currency.trim().isNotEmpty &&
+        line.currency.trim() != currency.trim(),
+  );
+
+  /// The included lines' amounts, grouped by currency code.
+  /// The base, the services in the quote's currency and the
+  /// shipping land in the quote's own currency; a material (or
+  /// service) priced in another currency lands in its own group.
+  /// Nothing is converted — a total per currency is the honest
+  /// answer when currencies are mixed.
+  Map<String, double> get totalsByCurrency {
+    // The rush fee is priced in the quote's own currency (it is
+    // a flat amount or a percentage of the quote-currency
+    // subtotal), so it joins that group.
+    final Map<String, double> totals = {
+      currency: baseAmount + shipping + rushAmount,
+    };
+    void add(QuoteLine line) {
+      if (!line.includeInTotal) return;
+      final String code = line.currencyIn(currency);
+      totals.update(
+        code,
+        (total) => total + line.amount,
+        ifAbsent: () => line.amount,
+      );
+    }
+
+    for (final QuoteLine line in services) {
+      add(line);
+    }
+    for (final QuoteLine line in materials) {
+      add(line);
+    }
+    return totals;
+  }
+
+  /// The total in the quote's own currency (base + services +
+  /// materials priced in it, before rush and shipping are added
+  /// in — see [total]). Lines in another currency, and lines
+  /// whose `includeInTotal` is off, are not in here; they show
+  /// in [totalsByCurrency] instead.
+  double get subtotal {
+    double sum = baseAmount;
+    for (final QuoteLine line in [...services, ...materials]) {
+      if (line.includeInTotal && line.currencyIn(currency) == currency) {
+        sum += line.amount;
+      }
+    }
+    return sum;
+  }
 
   /// The rush/urgent fee: the flat amount, or [rushValue] percent
   /// of the subtotal.

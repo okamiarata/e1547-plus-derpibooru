@@ -1,0 +1,401 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:e1547/studio/studio.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+/// A profile page in the shape f-list.net actually serves (live
+/// structure verified 2026-12-03 with curl): the sidebar statbox
+/// with `<span class="taglabel">Gender</span>: Male`, the Info
+/// tab with `<span class="taglabel">Gender:</span> Male`, the
+/// description in `#tabs-1 .FormattedBlock` with `<br />`
+/// separators and HTML entities, and the 100×100 avatar.
+const String _fListProfileHtml = '''
+<html><head><title>F-list - Taiji</title></head><body>
+<div class="statbox">
+<span class="taglabel">Age</span>: 24<br/>
+<span class="taglabel">Gender</span>: Male<br/>
+<span class="taglabel">Orientation</span>: Pansexual<br/>
+<span class="taglabel">Species</span>: Kangaroo<br/>
+</div>
+<div id="tabs-1" class="StyledForm">
+<div class='FormattedBlock' style='word-wrap:break-word;'>Hello there. My name is Taiji Zenfold.<br /> <br />I come from a small tribe &amp; I&#039;m a kangaroo.</div>
+</div>
+<div id="tabs-2" class="StyledForm">
+<div class="infodatabox"><div class='itgroup'>
+<span class="taglabel">Gender:</span> Male<br/>
+<span class="taglabel">Species:</span> Kangaroo<br/>
+<span class="taglabel">Pronouns:</span> he/him<br/>
+</div></div>
+</div>
+<img src="https://static.f-list.net/images/avatar/taiji.png" width="100" height="100"/>
+<img src="https://static.f-list.net/images/avatar/alex roo.png"/>
+</body></html>
+''';
+
+void main() {
+  group('parseFListProfileLink', () {
+    test('accepts profile links with and without www', () {
+      expect(parseFListProfileLink('https://www.f-list.net/c/taiji'), 'taiji');
+      expect(parseFListProfileLink('https://f-list.net/c/taiji/'), 'taiji');
+      expect(
+        parseFListProfileLink('https://www.f-list.net/c/sabrina%20lunus'),
+        'sabrina lunus',
+      );
+    });
+
+    test('rejects anything that is not a profile link', () {
+      expect(parseFListProfileLink(''), isNull);
+      expect(parseFListProfileLink('not a link'), isNull);
+      expect(parseFListProfileLink('https://www.f-list.net/c/'), isNull);
+      expect(parseFListProfileLink('https://www.f-list.net/'), isNull);
+      expect(parseFListProfileLink('https://example.com/c/taiji'), isNull);
+    });
+
+    test('builds the canonical profile URL', () {
+      expect(
+        fListProfileUrl('sabrina lunus'),
+        'https://www.f-list.net/c/sabrina%20lunus',
+      );
+    });
+  });
+
+  group('parseFListCharacterHtml', () {
+    test('reads infotags, description and avatar', () {
+      final CharacterProfileSyncResult result = parseFListCharacterHtml(
+        _fListProfileHtml,
+        'taiji',
+      );
+      expect(result.name, 'taiji');
+      expect(result.source, 'f-list.net');
+      expect(result.link, 'https://www.f-list.net/c/taiji');
+      expect(result.genderIdentity, 'Male');
+      expect(result.species, 'Kangaroo');
+      expect(result.sexuality, 'Pansexual');
+      expect(result.pronouns, 'he/him');
+      expect(
+        result.description,
+        'Hello there. My name is Taiji Zenfold.\n\n'
+        "I come from a small tribe & I'm a kangaroo.",
+      );
+      expect(result.images, [
+        const CharacterImage(
+          kind: 'url',
+          path: 'https://static.f-list.net/images/avatar/taiji.png',
+        ),
+      ]);
+      expect(result.hasImportableFields, isTrue);
+    });
+
+    test('rejects the 18+ warning interstitial', () {
+      expect(
+        () => parseFListCharacterHtml(
+          '<html><head><title>F-list - Warning</title></head><body>The page you are about to enter may contain adult material.</body></html>',
+          'taiji',
+        ),
+        throwsA(
+          isA<CharacterProfileSyncException>().having(
+            (e) => e.message,
+            'message',
+            contains('warning'),
+          ),
+        ),
+      );
+    });
+
+    test('rejects a 404 page', () {
+      expect(
+        () => parseFListCharacterHtml(
+          '<html><head><title>F-list - Error 404</title></head></html>',
+          'nosuchchar',
+        ),
+        throwsA(
+          isA<CharacterProfileSyncException>().having(
+            (e) => e.message,
+            'message',
+            contains('nosuchchar'),
+          ),
+        ),
+      );
+    });
+
+    test('rejects a profile with no safe fields', () {
+      expect(
+        () => parseFListCharacterHtml(
+          '<html><head><title>F-list - Empty</title></head><body><div id="tabs-1"></div></body></html>',
+          'empty',
+        ),
+        throwsA(isA<CharacterProfileSyncException>()),
+      );
+    });
+
+    test('never touches kinks: a page full of them parses the same', () {
+      final CharacterProfileSyncResult result = parseFListCharacterHtml(
+        _fListProfileHtml.replaceFirst(
+          '</body>',
+          '<div class="kinks">Favorite kink: something explicit</div></body>',
+        ),
+        'taiji',
+      );
+      expect(result.description, isNot(contains('kink')));
+      expect(result.species, 'Kangaroo');
+    });
+  });
+
+  group('CharacterProfileSyncResult.applyTo', () {
+    test('fills only non-empty fields and appends new images', () {
+      final StudioCharacter existing = StudioCharacter(
+        name: 'Old name',
+        species: 'Wolf',
+        lore: 'Kept lore.',
+        images: const [
+          CharacterImage(kind: 'url', path: 'https://example.com/old.png'),
+        ],
+        tags: const ['wolf'],
+      );
+      const CharacterProfileSyncResult result = CharacterProfileSyncResult(
+        name: 'Taiji',
+        species: 'Kangaroo',
+        description: 'A kangaroo.',
+        genderIdentity: 'Male',
+        images: [
+          CharacterImage(
+            kind: 'url',
+            path: 'https://static.f-list.net/images/avatar/taiji.png',
+          ),
+          CharacterImage(kind: 'url', path: 'https://example.com/old.png'),
+        ],
+        tags: ['rp-tag'],
+        source: 'f-list.net',
+        link: 'https://www.f-list.net/c/taiji',
+      );
+      final StudioCharacter applied = result.applyTo(existing);
+      expect(applied.name, 'Taiji');
+      expect(applied.species, 'Kangaroo');
+      expect(applied.description, 'A kangaroo.');
+      expect(applied.genderIdentity, 'Male');
+      // Empty in the result: kept from the character.
+      expect(applied.lore, 'Kept lore.');
+      // The avatar was appended; the duplicate URL was not.
+      expect(applied.images.map((image) => image.path), [
+        'https://example.com/old.png',
+        'https://static.f-list.net/images/avatar/taiji.png',
+      ]);
+      // Roleplay tags are preview-only: never applied.
+      expect(applied.tags, ['wolf']);
+    });
+  });
+
+  group('wolferyPasswordHash', () {
+    test('matches the standard SHA-256 vectors', () {
+      // SHA-256('') and SHA-256('abc'), base64-encoded.
+      expect(
+        wolferyPasswordHash(''),
+        '47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=',
+      );
+      expect(
+        wolferyPasswordHash('abc'),
+        'ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0=',
+      );
+    });
+
+    test('keeps the trailing = padding', () {
+      expect(wolferyPasswordHash('mysecret').endsWith('='), isTrue);
+    });
+  });
+
+  group('parseWolferyPlayerModel', () {
+    test('reads the own characters, skipping malformed entries', () {
+      expect(
+        parseWolferyPlayerModel({
+          'chars': [
+            {'id': 'c19f610t874d7outfco0', 'name': 'Okami'},
+            {'id': 'c2', 'name': 'Taiji'},
+            {'id': '', 'name': 'Nameless'},
+            {'name': 'No id'},
+            'not a map',
+          ],
+        }),
+        [
+          (id: 'c19f610t874d7outfco0', name: 'Okami'),
+          (id: 'c2', name: 'Taiji'),
+        ],
+      );
+      expect(parseWolferyPlayerModel({}), isEmpty);
+    });
+  });
+
+  group('parseWolferyCharacterDetails', () {
+    test('maps the details model, keeping an image rid unresolved', () {
+      final CharacterProfileSyncResult result = parseWolferyCharacterDetails({
+        'id': 'c19f610t874d7outfco0',
+        'name': 'Okami',
+        'gender': 'Female',
+        'species': 'Wolf',
+        'desc': 'A wolf, coyote and Japanese dragon.',
+        'about': 'Loves drawing and indie rock.',
+        'tags': ['furry', 'artist'],
+        'avatar': '',
+        'image': {'rid': 'core.char.img.abc123'},
+        'idle': false,
+        'state': 'awake',
+      });
+      expect(result.name, 'Okami');
+      expect(result.source, 'wolfery.com');
+      expect(result.link, '');
+      expect(result.genderIdentity, 'Female');
+      expect(result.species, 'Wolf');
+      expect(result.description, 'A wolf, coyote and Japanese dragon.');
+      expect(result.lore, 'Loves drawing and indie rock.');
+      expect(result.tags, ['furry', 'artist']);
+      expect(result.images, isEmpty);
+      expect(result.imageRid, 'core.char.img.abc123');
+      expect(result.hasImportableFields, isTrue);
+    });
+
+    test('imports a real avatar URL when the profile has one', () {
+      final CharacterProfileSyncResult result = parseWolferyCharacterDetails({
+        'name': 'Okami',
+        'gender': '',
+        'species': 'Wolf',
+        'desc': '',
+        'avatar': 'https://example.com/avatar.png',
+      });
+      expect(result.images, [
+        const CharacterImage(
+          kind: 'url',
+          path: 'https://example.com/avatar.png',
+        ),
+      ]);
+      expect(result.imageRid, isNull);
+    });
+  });
+
+  group('WolferyResgateClient', () {
+    late HttpServer server;
+    late String url;
+
+    // A fake Resgate server speaking just enough of the protocol
+    // for the sync flow: auth, getPlayer, player get, details get.
+    setUp(() async {
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      url = 'ws://127.0.0.1:${server.port}';
+      server.listen((HttpRequest request) async {
+        // The fake server socket lives until the server is closed
+        // in tearDown.
+        // ignore: close_sinks
+        final WebSocket socket = await WebSocketTransformer.upgrade(request);
+        socket.listen((dynamic data) {
+          final Map<String, dynamic> message =
+              jsonDecode(data as String) as Map<String, dynamic>;
+          final int id = message['id'] as int;
+          final String method = message['method'] as String;
+          final Map<String, dynamic> params =
+              message['params'] as Map<String, dynamic>;
+          Map<String, dynamic> reply;
+          if (method == 'auth') {
+            final Map<String, dynamic> authParams =
+                params['params'] as Map<String, dynamic>;
+            if (authParams['pass'] == wolferyPasswordHash('correct')) {
+              reply = {'id': id, 'result': <String, dynamic>{}};
+            } else {
+              reply = {
+                'id': id,
+                'error': {
+                  'code': 'system.invalidAuth',
+                  'message': 'Invalid login',
+                },
+              };
+            }
+          } else if (method == 'call') {
+            reply = {
+              'id': id,
+              'result': {'rid': 'player.test1'},
+            };
+          } else {
+            final String rid = params['rid'] as String;
+            if (rid == 'player.test1') {
+              reply = {
+                'id': id,
+                'result': {
+                  'models': {
+                    'player.test1': {
+                      'chars': [
+                        {'id': 'c1', 'name': 'Okami'},
+                      ],
+                    },
+                  },
+                },
+              };
+            } else if (rid == 'core.char.c1.details') {
+              reply = {
+                'id': id,
+                'result': {
+                  'models': {
+                    'core.char.c1.details': {
+                      'name': 'Okami',
+                      'gender': 'Female',
+                      'species': 'Wolf',
+                      'desc': 'A wolf.',
+                      'about': '',
+                      'tags': <String>[],
+                    },
+                  },
+                },
+              };
+            } else {
+              reply = {
+                'id': id,
+                'error': {'code': 'system.notFound', 'message': 'No such'},
+              };
+            }
+          }
+          socket.add(jsonEncode(reply));
+        });
+      });
+    });
+
+    tearDown(() async {
+      await server.close(force: true);
+    });
+
+    test('lists own characters and reads details over Resgate', () async {
+      final WolferyResgateClient client = WolferyResgateClient(url: url);
+      await client.connect();
+      await client.authenticateWithPassword(name: 'okami', password: 'correct');
+      expect(await client.getOwnCharacters(), [(id: 'c1', name: 'Okami')]);
+      final CharacterProfileSyncResult details = await client
+          .getCharacterDetails('c1');
+      expect(details.name, 'Okami');
+      expect(details.species, 'Wolf');
+      expect(details.description, 'A wolf.');
+      await client.close();
+    });
+
+    test('a wrong password surfaces as a readable login error', () async {
+      final WolferyResgateClient client = WolferyResgateClient(url: url);
+      await client.connect();
+      await expectLater(
+        client.authenticateWithPassword(name: 'okami', password: 'wrong'),
+        throwsA(
+          isA<CharacterProfileSyncException>().having(
+            (e) => e.message,
+            'message',
+            contains('log in'),
+          ),
+        ),
+      );
+      await client.close();
+    });
+
+    test('an unreachable server surfaces as a readable error', () async {
+      final WolferyResgateClient client = WolferyResgateClient(
+        url: 'ws://127.0.0.1:1',
+      );
+      await expectLater(
+        client.connect(),
+        throwsA(isA<CharacterProfileSyncException>()),
+      );
+    });
+  });
+}

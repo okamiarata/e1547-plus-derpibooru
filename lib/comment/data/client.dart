@@ -19,6 +19,29 @@ class CommentClient {
   /// the detail page hides it, and every call here throws.
   bool get _isTwitter => isTwitterHost(identity.host);
 
+  /// Whether this client talks to DeviantArt instead of an
+  /// e621/Danbooru host. The RSS backend has no comments, so every
+  /// call here throws.
+  bool get _isDeviantArt => isDeviantArtHost(identity.host);
+
+  /// Whether this client talks to the Yerf Historical Archive
+  /// instead of an e621/Danbooru host. The archive has no
+  /// comments, so every call here throws.
+  bool get _isYerf => isYerfHost(identity.host);
+
+  /// Throws when this host has no comments at all.
+  void _throwIfNoComments() {
+    if (_isTwitter) {
+      throw UnsupportedError('Comments are not available on Twitter / X.');
+    }
+    if (_isDeviantArt) {
+      throw UnsupportedError('Comments are not available on DeviantArt (RSS).');
+    }
+    if (_isYerf) {
+      throw UnsupportedError('Comments are not available on Yerf.');
+    }
+  }
+
   /// Query parameters authenticating a Philomena request, or empty
   /// when anonymous.
   Map<String, String> get _philomenaAuth =>
@@ -45,12 +68,10 @@ class CommentClient {
   }
 
   Future<Comment> get({required int id, CancelToken? cancelToken}) async {
-    if (_isTwitter) {
-      // Twitter replies are not a comments section: the detail page
-      // hides it, and the thread endpoint is not wired to comments
-      // in v1.
-      throw UnsupportedError('Comments are not available on Twitter / X.');
-    }
+    // Twitter replies are not a comments section: the detail page
+    // hides it, and the thread endpoint is not wired to comments
+    // in v1.
+    _throwIfNoComments();
     if (_isPhilomena) {
       final Response response = await dio.get(
         '/api/v1/json/comments/$id',
@@ -72,9 +93,7 @@ class CommentClient {
     QueryMap? query,
     CancelToken? cancelToken,
   }) {
-    if (_isTwitter) {
-      throw UnsupportedError('Comments are not available on Twitter / X.');
-    }
+    _throwIfNoComments();
     if (_isPhilomena) {
       return _pagePhilomena(
         page: page,
@@ -154,9 +173,7 @@ class CommentClient {
   }
 
   Future<void> create({required int postId, required String content}) async {
-    if (_isTwitter) {
-      throw UnsupportedError('Comments are not available on Twitter / X.');
-    }
+    _throwIfNoComments();
     if (_isPhilomena) {
       return _philomenaCommentWrite(postId: postId, content: content);
     }
@@ -174,9 +191,7 @@ class CommentClient {
     required int postId,
     required String content,
   }) async {
-    if (_isTwitter) {
-      throw UnsupportedError('Comments are not available on Twitter / X.');
-    }
+    _throwIfNoComments();
     if (_isPhilomena) {
       // The website's update action answers a redirect on success,
       // which the website-write helper reads as an expired session,
@@ -251,9 +266,7 @@ class CommentClient {
     required bool upvote,
     required bool replace,
   }) {
-    if (_isTwitter) {
-      throw UnsupportedError('Comments are not available on Twitter / X.');
-    }
+    _throwIfNoComments();
     if (_isPhilomena) {
       // Derpibooru comments have no votes: there is no vote endpoint
       // in the JSON API, and none on the website either.

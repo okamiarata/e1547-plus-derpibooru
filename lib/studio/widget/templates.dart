@@ -1,15 +1,22 @@
+import 'dart:io';
+
 import 'package:e1547/app/app.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 /// The Custom Requests page (creator mode): the artist's saved
 /// commission templates — one reusable price per commission type
 /// and medium.
 ///
-/// Each template lists its name, type, cost and medium. Add, edit
-/// and delete from here; "Use as new Request" opens the work
-/// editor pre-filled from the template (title, price, technique,
+/// The list is a mosaic: each template is a card with its first
+/// image as the cover (round 24, D5), its name, type and cost.
+/// Tap a card for the detail view (images, software, materials)
+/// and to start a request or a project from it; the menu edits
+/// or deletes it. Add, edit and delete from here; "Use as new
+/// Request" opens the work editor pre-filled from the template
+/// (type, price, currency, medium, software, materials and the
 /// template link), and "Use as new Project" does the same for a
 /// project — with the cost as the project's budget instead of a
 /// price. The artist sets every cost; no price is hard-coded.
@@ -47,11 +54,27 @@ class _CustomRequestsPageState extends State<CustomRequestsPage> {
   }
 
   Future<void> _editTemplate([StudioTemplate? template]) async {
+    final (List<String> customTypes, List<StudioMaterial> materials) = await (
+      _repository.allCustomTypes(),
+      _repository.allMaterials(),
+    ).wait;
+    if (!mounted) return;
     final StudioTemplate? saved = await showDialog<StudioTemplate>(
       context: context,
-      builder: (context) => _TemplateDialog(template: template),
+      builder: (context) => _TemplateDialog(
+        template: template,
+        customTypes: customTypes,
+        materials: materials,
+        repository: _repository,
+      ),
     );
     if (saved == null) return;
+    // A newly typed "Other" type is saved as a custom type so
+    // it shows up in the dropdown afterwards (round 24, D2).
+    if (saved.type == StudioTemplateType.other &&
+        saved.customType.trim().isNotEmpty) {
+      await _repository.insertCustomType(saved.customType.trim());
+    }
     if (saved.id == null) {
       await _repository.insertTemplate(saved);
     } else {
@@ -88,9 +111,10 @@ class _CustomRequestsPageState extends State<CustomRequestsPage> {
   }
 
   /// Opens the work editor pre-filled from [template]: the
-  /// template's name as the title, its cost as the price (or the
-  /// budget, for a project), its medium as the technique, and the
-  /// template link kept on the new work.
+  /// template's name as the title, its type, its cost as the
+  /// price (or the budget, for a project), its currency, medium,
+  /// software and materials, and the template link kept on the
+  /// new work.
   Future<void> _useAsWork(StudioTemplate template, StudioWorkKind kind) async {
     final bool isProject = kind == StudioWorkKind.project;
     await Navigator.of(context).push(
@@ -100,12 +124,35 @@ class _CustomRequestsPageState extends State<CustomRequestsPage> {
             title: template.name,
             kind: kind,
             technique: template.medium.label,
+            medium: template.medium == StudioTemplateMedium.digital
+                ? StudioMedium.digital
+                : StudioMedium.traditional,
             price: isProject ? null : template.cost,
             budget: isProject ? template.cost : null,
+            currency: template.currency,
+            software: template.software,
+            softwareCustom: template.softwareCustom,
+            requestType: template.displayType,
+            materials: template.materials
+                .map((material) => material.copyWith())
+                .toList(),
             templateId: template.id,
           ),
           allowedKinds: [kind],
         ),
+      ),
+    );
+    _refresh();
+  }
+
+  Future<void> _showDetail(StudioTemplate template) async {
+    await showDialog<void>(
+      context: context,
+      builder: (context) => _TemplateDetailDialog(
+        template: template,
+        repository: _repository,
+        onEdit: () => _editTemplate(template),
+        onUseAsWork: (StudioWorkKind kind) => _useAsWork(template, kind),
       ),
     );
     _refresh();
@@ -170,13 +217,21 @@ class _CustomRequestsPageState extends State<CustomRequestsPage> {
                   ),
                 );
               }
-              return ListView.builder(
+              // A mosaic, not a list: the template's first image
+              // is the card's cover (round 24, D5).
+              return GridView.builder(
                 padding: LimitedWidthLayout.of(
                   context,
                 ).padding.add(defaultActionListPadding),
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 2,
+                  mainAxisSpacing: 8,
+                  crossAxisSpacing: 8,
+                  childAspectRatio: 0.75,
+                ),
                 itemCount: templates.length,
                 itemBuilder: (context, index) =>
-                    _templateTile(templates[index]),
+                    _templateCard(templates[index]),
               );
             },
           ),
@@ -185,63 +240,237 @@ class _CustomRequestsPageState extends State<CustomRequestsPage> {
     );
   }
 
-  Widget _templateTile(StudioTemplate template) {
+  Widget _templateCard(StudioTemplate template) {
+    final CharacterImage? image = template.mainImage;
     return Card(
-      child: ListTile(
-        leading: const Icon(Icons.request_page),
-        title: Text(template.name),
-        subtitle: Text(
-          [template.type.label, template.medium.label].join(' • '),
-        ),
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => _showDetail(template),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              formatAmount(template.cost, 'USD'),
-              style: Theme.of(context).textTheme.titleMedium,
+            Expanded(
+              child: image == null
+                  ? ColoredBox(
+                      color: Theme.of(
+                        context,
+                      ).colorScheme.surfaceContainerHighest,
+                      child: const Icon(Icons.request_page, size: 48),
+                    )
+                  : TemplateImageView(image: image, repository: _repository),
             ),
-            PopupMenuButton<String>(
-              tooltip: 'Template actions',
-              onSelected: (String action) {
-                switch (action) {
-                  case 'edit':
-                    _editTemplate(template);
-                  case 'delete':
-                    _confirmDelete(template);
-                  case 'request':
-                    _useAsWork(template, StudioWorkKind.request);
-                  case 'project':
-                    _useAsWork(template, StudioWorkKind.project);
-                }
-              },
-              itemBuilder: (context) => const [
-                PopupMenuItem(
-                  value: 'request',
-                  child: Text('Use as new Request'),
-                ),
-                PopupMenuItem(
-                  value: 'project',
-                  child: Text('Use as new Project'),
-                ),
-                PopupMenuItem(value: 'edit', child: Text('Edit')),
-                PopupMenuItem(value: 'delete', child: Text('Delete')),
-              ],
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          template.name,
+                          style: Theme.of(context).textTheme.titleMedium,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      PopupMenuButton<String>(
+                        tooltip: 'Template actions',
+                        onSelected: (String action) {
+                          switch (action) {
+                            case 'edit':
+                              _editTemplate(template);
+                            case 'delete':
+                              _confirmDelete(template);
+                            case 'request':
+                              _useAsWork(template, StudioWorkKind.request);
+                            case 'project':
+                              _useAsWork(template, StudioWorkKind.project);
+                          }
+                        },
+                        itemBuilder: (context) => const [
+                          PopupMenuItem(
+                            value: 'request',
+                            child: Text('Use as new Request'),
+                          ),
+                          PopupMenuItem(
+                            value: 'project',
+                            child: Text('Use as new Project'),
+                          ),
+                          PopupMenuItem(value: 'edit', child: Text('Edit')),
+                          PopupMenuItem(value: 'delete', child: Text('Delete')),
+                        ],
+                      ),
+                    ],
+                  ),
+                  Text(
+                    template.displayType,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    formatCurrencyAmount(template.cost, template.currency.code),
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ],
+              ),
             ),
           ],
         ),
-        onTap: () => _editTemplate(template),
       ),
     );
   }
 }
 
-/// Add/edit dialog for one template: name, commission type,
-/// cost and medium. The cost is the artist's own price — the
+/// The detail view of one template: all its images, its type,
+/// cost and currency, medium, software and materials, with the
+/// actions to start a request or a project from it.
+class _TemplateDetailDialog extends StatelessWidget {
+  const _TemplateDetailDialog({
+    required this.template,
+    required this.repository,
+    required this.onEdit,
+    required this.onUseAsWork,
+  });
+
+  final StudioTemplate template;
+
+  final StudioRepository repository;
+
+  final VoidCallback onEdit;
+
+  final void Function(StudioWorkKind kind) onUseAsWork;
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(template.name),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (template.images.isNotEmpty) ...[
+                SizedBox(
+                  height: 180,
+                  child: ListView.builder(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: template.images.length,
+                    itemBuilder: (context, index) => Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: TemplateImageView(
+                          image: template.images[index],
+                          repository: repository,
+                          width: 180,
+                          height: 180,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+              ],
+              _row('Type', template.displayType),
+              _row(
+                'Cost',
+                formatCurrencyAmount(template.cost, template.currency.code),
+              ),
+              _row('Medium', template.medium.label),
+              if (template.displaySoftware.isNotEmpty)
+                _row('Software', template.displaySoftware),
+              if (template.materials.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                const Text(
+                  'Materials',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                for (final WorkMaterial material in template.materials)
+                  ListTile(
+                    leading: const Icon(Icons.inventory_2),
+                    title: Text(material.label),
+                    subtitle: Text(
+                      material.includePrice
+                          ? 'Included in the price'
+                          : 'Not charged to the client',
+                    ),
+                    trailing: Text(
+                      formatCurrencyAmount(
+                        material.price,
+                        material.currency.code,
+                      ),
+                    ),
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                  ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: onEdit, child: const Text('Edit')),
+        FilledButton.tonalIcon(
+          onPressed: () {
+            Navigator.of(context).pop();
+            onUseAsWork(StudioWorkKind.request);
+          },
+          icon: const Icon(Icons.markunread_mailbox),
+          label: const Text('New Request'),
+        ),
+        FilledButton.tonalIcon(
+          onPressed: () {
+            Navigator.of(context).pop();
+            onUseAsWork(StudioWorkKind.project);
+          },
+          icon: const Icon(Icons.folder),
+          label: const Text('New Project'),
+        ),
+      ],
+    );
+  }
+
+  Widget _row(String label, String value) => Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(
+            label,
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
+        ),
+        Text(value),
+      ],
+    ),
+  );
+}
+
+/// Add/edit dialog for one template: name, commission type
+/// (built-in, a saved custom type, or "Other" with a typed name
+/// that is saved as a new custom type), cost and currency,
+/// medium, software for digital work, images, and materials for
+/// traditional work. The cost is the artist's own price — the
 /// field starts at 0 and is never pre-filled from anywhere else.
 class _TemplateDialog extends StatefulWidget {
-  const _TemplateDialog({this.template});
+  const _TemplateDialog({
+    this.template,
+    required this.customTypes,
+    required this.materials,
+    required this.repository,
+  });
 
   final StudioTemplate? template;
+
+  final List<String> customTypes;
+
+  final List<StudioMaterial> materials;
+
+  final StudioRepository repository;
 
   @override
   State<_TemplateDialog> createState() => _TemplateDialogState();
@@ -256,19 +485,76 @@ class _TemplateDialogState extends State<_TemplateDialog> {
         ? ''
         : widget.template!.cost.toStringAsFixed(2),
   );
+  late final TextEditingController _customTypeController =
+      TextEditingController(text: widget.template?.customType ?? '');
+  late final TextEditingController _softwareCustomController =
+      TextEditingController(text: widget.template?.softwareCustom ?? '');
+  late final TextEditingController _urlController = TextEditingController();
 
-  late StudioTemplateType _type =
-      widget.template?.type ?? StudioTemplateType.iconHeadshot;
+  late String? _typeChoice = _initialTypeChoice(widget.template);
   late StudioTemplateMedium _medium =
       widget.template?.medium ?? StudioTemplateMedium.digital;
+  late StudioCurrency _currency =
+      widget.template?.currency ?? StudioCurrency.mxn;
+  late StudioSoftware? _software = widget.template?.software;
+  late List<CharacterImage> _images = List<CharacterImage>.of(
+    widget.template?.images ?? [],
+  );
+  late List<WorkMaterial> _materials = List<WorkMaterial>.of(
+    widget.template?.materials ?? [],
+  );
 
+  bool _busy = false;
   String? _error;
+
+  /// The type dropdown's value: the built-in type's name, or
+  /// 'custom' when the template carries a custom type (built-in
+  /// labels and saved custom types are offered as items too).
+  static String? _initialTypeChoice(StudioTemplate? template) {
+    if (template == null) return StudioTemplateType.iconHeadshot.name;
+    if (template.type == StudioTemplateType.other) return 'custom';
+    return template.type.name;
+  }
 
   @override
   void dispose() {
     _nameController.dispose();
     _costController.dispose();
+    _customTypeController.dispose();
+    _softwareCustomController.dispose();
+    _urlController.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickFile() async {
+    final FilePickerResult? result = await FilePicker.platform.pickFiles(
+      dialogTitle: 'Pick an image for this template',
+      type: FileType.image,
+    );
+    final List<PlatformFile> picked = (result?.files ?? [])
+        .where((file) => file.path != null)
+        .toList();
+    if (picked.isEmpty || !mounted) return;
+    setState(() => _busy = true);
+    final PlatformFile file = picked.first;
+    final String stored = await widget.repository.storeLocalTemplateFile(
+      File(file.path!),
+      file.name,
+    );
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _images = [..._images, CharacterImage.local(stored)];
+    });
+  }
+
+  void _addUrl() {
+    final String url = _urlController.text.trim();
+    if (url.isEmpty) return;
+    setState(() {
+      _images = [..._images, CharacterImage.url(url)];
+      _urlController.clear();
+    });
   }
 
   void _save() {
@@ -284,13 +570,37 @@ class _TemplateDialogState extends State<_TemplateDialog> {
       setState(() => _error = 'The cost must be a number (0 or more).');
       return;
     }
+    final bool isCustom = _typeChoice == 'custom';
+    final bool isOther = _typeChoice == StudioTemplateType.other.name;
+    final String customType = isCustom
+        ? _customTypeController.text.trim()
+        : isOther
+        ? _customTypeController.text.trim()
+        : '';
+    if ((isCustom || isOther) && customType.isEmpty) {
+      setState(() => _error = 'Type the custom type name.');
+      return;
+    }
+    final StudioTemplateType type = isCustom
+        ? StudioTemplateType.other
+        : StudioTemplateType.fromName(_typeChoice);
     Navigator.of(context).pop(
       StudioTemplate(
         id: widget.template?.id,
         name: name,
-        type: _type,
+        type: type,
+        customType: customType,
         cost: cost,
+        currency: _currency,
         medium: _medium,
+        software: _medium == StudioTemplateMedium.digital ? _software : null,
+        softwareCustom: _medium == StudioTemplateMedium.digital
+            ? _softwareCustomController.text.trim()
+            : '',
+        images: _images,
+        materials: _medium == StudioTemplateMedium.traditional
+            ? _materials
+            : const [],
         createdAt: widget.template?.createdAt,
         updatedAt: widget.template?.updatedAt,
       ),
@@ -320,8 +630,8 @@ class _TemplateDialogState extends State<_TemplateDialog> {
                 },
               ),
               const SizedBox(height: 16),
-              DropdownButtonFormField<StudioTemplateType>(
-                initialValue: _type,
+              DropdownButtonFormField<String>(
+                initialValue: _typeChoice,
                 decoration: const InputDecoration(
                   labelText: 'Type',
                   border: OutlineInputBorder(),
@@ -329,25 +639,89 @@ class _TemplateDialogState extends State<_TemplateDialog> {
                 items: [
                   for (final StudioTemplateType type
                       in StudioTemplateType.values)
-                    DropdownMenuItem(value: type, child: Text(type.label)),
+                    DropdownMenuItem(value: type.name, child: Text(type.label)),
+                  for (final String custom in widget.customTypes)
+                    DropdownMenuItem(
+                      value: 'custom:$custom',
+                      child: Text(custom),
+                    ),
                 ],
-                onChanged: (StudioTemplateType? value) =>
-                    setState(() => _type = value ?? _type),
+                onChanged: (String? value) => setState(() {
+                  if (value != null && value.startsWith('custom:')) {
+                    _typeChoice = 'custom';
+                    _customTypeController.text = value.substring(
+                      'custom:'.length,
+                    );
+                  } else {
+                    _typeChoice = value;
+                  }
+                }),
               ),
+              if (_typeChoice == 'custom' ||
+                  _typeChoice == StudioTemplateType.other.name) ...[
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _customTypeController,
+                  decoration: const InputDecoration(
+                    labelText: 'Custom type *',
+                    hintText: 'e.g. Animated YCH',
+                    border: OutlineInputBorder(),
+                  ),
+                  onChanged: (_) {
+                    if (_error != null) setState(() => _error = null);
+                  },
+                ),
+                const Padding(
+                  padding: EdgeInsets.only(top: 4),
+                  child: Text(
+                    'Saved as a new type — it will show up in this '
+                    'dropdown afterwards.',
+                  ),
+                ),
+              ],
               const SizedBox(height: 16),
-              TextField(
-                controller: _costController,
-                decoration: const InputDecoration(
-                  labelText: 'Cost',
-                  hintText: 'Your price for this commission',
-                  border: OutlineInputBorder(),
-                ),
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                onChanged: (_) {
-                  if (_error != null) setState(() => _error = null);
-                },
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _costController,
+                      decoration: const InputDecoration(
+                        labelText: 'Cost',
+                        hintText: 'Your price for this commission',
+                        border: OutlineInputBorder(),
+                      ),
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      onChanged: (_) {
+                        if (_error != null) setState(() => _error = null);
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    width: 130,
+                    child: DropdownButtonFormField<StudioCurrency>(
+                      initialValue: _currency,
+                      decoration: const InputDecoration(
+                        labelText: 'Currency',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: [
+                        for (final StudioCurrency currency
+                            in StudioCurrency.values)
+                          DropdownMenuItem(
+                            value: currency,
+                            child: Text(currency.displayLabel),
+                          ),
+                      ],
+                      onChanged: (StudioCurrency? value) => setState(
+                        () => _currency = value ?? StudioCurrency.mxn,
+                      ),
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 16),
               const Text(
@@ -365,6 +739,123 @@ class _TemplateDialogState extends State<_TemplateDialog> {
                 onSelectionChanged: (Set<StudioTemplateMedium> value) =>
                     setState(() => _medium = value.single),
               ),
+              if (_medium == StudioTemplateMedium.digital) ...[
+                const SizedBox(height: 16),
+                DropdownButtonFormField<StudioSoftware>(
+                  initialValue: _software,
+                  decoration: const InputDecoration(
+                    labelText: 'Software',
+                    hintText: 'What you draw in (digital work)',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: [
+                    for (final StudioSoftware software in StudioSoftware.values)
+                      DropdownMenuItem(
+                        value: software,
+                        child: Text(software.label),
+                      ),
+                  ],
+                  onChanged: (StudioSoftware? value) =>
+                      setState(() => _software = value),
+                ),
+                if (_software == StudioSoftware.other) ...[
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _softwareCustomController,
+                    decoration: const InputDecoration(
+                      labelText: 'Custom software',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ],
+              ],
+              const SizedBox(height: 16),
+              const Text(
+                'Images',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'Visual references for this template — the first '
+                'one is the cover in the mosaic.',
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (int i = 0; i < _images.length; i++)
+                    Stack(
+                      children: [
+                        SizedBox(
+                          width: 72,
+                          height: 72,
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(8),
+                            child: TemplateImageView(
+                              image: _images[i],
+                              repository: widget.repository,
+                            ),
+                          ),
+                        ),
+                        Positioned(
+                          top: 0,
+                          right: 0,
+                          child: InkWell(
+                            onTap: () => setState(
+                              () =>
+                                  _images = List<CharacterImage>.of(_images)
+                                    ..removeAt(i),
+                            ),
+                            child: const CircleAvatar(
+                              radius: 10,
+                              child: Icon(Icons.close, size: 14),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _urlController,
+                      decoration: const InputDecoration(
+                        labelText: 'Image URL',
+                        border: OutlineInputBorder(),
+                      ),
+                      keyboardType: TextInputType.url,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton.tonal(
+                    onPressed: _addUrl,
+                    child: const Text('Add'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              FilledButton.tonalIcon(
+                onPressed: _busy ? null : _pickFile,
+                icon: const Icon(Icons.file_open),
+                label: const Text('Pick a file'),
+              ),
+              if (_busy) ...[
+                const SizedBox(height: 8),
+                const LinearProgressIndicator(),
+              ],
+              if (_medium == StudioTemplateMedium.traditional) ...[
+                const SizedBox(height: 16),
+                WorkMaterialsPicker(
+                  materials: widget.materials,
+                  selected: _materials,
+                  onChanged: (List<WorkMaterial> value) =>
+                      setState(() => _materials = value),
+                ),
+              ],
               if (_error != null) ...[
                 const SizedBox(height: 8),
                 Text(

@@ -143,8 +143,67 @@ Dio createDefaultDio(
           if (isFurAffinityHost(options.uri.host) &&
               options.responseType != ResponseType.stream) {
             await furAffinityRequestSlot();
+            // Ceylo's `browserHeaders`: the site's pages are fetched
+            // as a browser navigation, not an API call. Cloudflare
+            // scores the request partly on these headers, and a bare
+            // Dio request (no Accept, no sec-fetch-*) looks nothing
+            // like one. Deliberately no `sec-ch-ua*` client hints:
+            // they must agree with the UA or Cloudflare reads the
+            // contradiction as a bot signal, so Ceylo omits them
+            // entirely — and so do we.
+            options.headers.addAll(const {
+              'Accept':
+                  'text/html,application/xhtml+xml,application/xml;q=0.9,'
+                  'image/avif,image/webp,image/apng,*/*;q=0.8,'
+                  'application/signed-exchange;v=b3;q=0.7',
+              'Accept-Language': 'en-US,en;q=0.9',
+              'sec-fetch-dest': 'document',
+              'sec-fetch-mode': 'navigate',
+              'sec-fetch-site': 'none',
+              'sec-fetch-user': '?1',
+              'Upgrade-Insecure-Requests': '1',
+            });
           }
           handler.next(options);
+        },
+      ),
+    );
+    // FurAffinity rotates its session and transport cookies via
+    // `Set-Cookie`, and the stored `Cookie` header is otherwise
+    // frozen at capture time: a rotated `b` (or a fresh
+    // `cf_clearance`) the app ignores is a session that silently
+    // stops working, while Ceylo's transports re-read the live
+    // cookie jar on every request. Fold them in like Philomena's
+    // rotation (see [refreshPhilomenaSessionCookies]) — in memory
+    // on every change, persisted only when the session itself or
+    // the clearance changed (see [_refreshFurAffinityCookies]).
+    void foldSetCookies(Response? response) {
+      if (response == null) return;
+      if (!isFurAffinityHost(response.requestOptions.uri.host)) return;
+      final String? current =
+          dio.options.headers[HttpHeaders.cookieHeader] as String?;
+      final String? refreshed = _refreshFurAffinityCookies(
+        current,
+        response.headers[HttpHeaders.setCookieHeader],
+      );
+      if (refreshed == null) return;
+      dio.options.headers[HttpHeaders.cookieHeader] = refreshed;
+      if (_furAffinitySessionCookiesChanged(current, refreshed)) {
+        final Map<String, String> persisted = Map.of(identity.headers ?? {});
+        persisted[HttpHeaders.cookieHeader] = refreshed;
+        onHeadersChanged?.call(persisted);
+      }
+    }
+
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onResponse: (response, handler) {
+          foldSetCookies(response);
+          handler.next(response);
+        },
+        onError: (error, handler) {
+          foldSetCookies(error.response);
+          handler.next(error);
         },
       ),
     );
@@ -154,4 +213,78 @@ Dio createDefaultDio(
   }
   dio.queryIdentity = identity.id;
   return dio;
+}
+
+/// FurAffinity cookies a `Set-Cookie` response may refresh: the
+/// session cookies `a` + `b` and the Cloudflare transport cookies
+/// `cf_clearance` + `__cf_bm`.
+const Set<String> _furAffinityRefreshableCookies = {
+  'a',
+  'b',
+  'cf_clearance',
+  '__cf_bm',
+};
+
+/// Merges the `Set-Cookie` values of a FurAffinity response into an
+/// existing `Cookie` header value, keeping only
+/// [_furAffinityRefreshableCookies].
+///
+/// Returns the new `Cookie` header value, or `null` when no
+/// refreshable cookie was set or nothing changed (so callers can
+/// skip persisting). Non-session cookies in the existing header are
+/// preserved untouched.
+///
+/// Only refreshes a session the app already holds: when the stored
+/// header has no `a` + `b` at all, an incoming cookie is an
+/// anonymous mint, not a rotation of the user's session — the same
+/// guard as [refreshPhilomenaSessionCookies].
+String? _refreshFurAffinityCookies(
+  String? currentCookieHeader,
+  List<String>? setCookieValues,
+) {
+  if (setCookieValues == null || setCookieValues.isEmpty) return null;
+  final Map<String, String> current = parseCookieHeader(currentCookieHeader);
+  if (!furAffinitySessionCookieNames.every(current.containsKey)) return null;
+  final Map<String, String> updated = {};
+  for (final String raw in setCookieValues) {
+    final int split = raw.indexOf('=');
+    if (split <= 0) continue;
+    final String name = raw.substring(0, split).trim();
+    if (!_furAffinityRefreshableCookies.contains(name)) continue;
+    // The value runs up to the first ';' (attributes follow it).
+    final String rest = raw.substring(split + 1);
+    final int end = rest.indexOf(';');
+    updated[name] = (end < 0 ? rest : rest.substring(0, end)).trim();
+  }
+  if (updated.isEmpty) return null;
+  final Map<String, String> cookies = parseCookieHeader(currentCookieHeader);
+  bool changed = false;
+  for (final MapEntry<String, String> entry in updated.entries) {
+    if (cookies[entry.key] != entry.value) {
+      cookies[entry.key] = entry.value;
+      changed = true;
+    }
+  }
+  if (!changed) return null;
+  return cookies.entries
+      .map((entry) => '${entry.key}=${entry.value}')
+      .join('; ');
+}
+
+/// Whether the session itself (`a` / `b`) or the Cloudflare
+/// clearance changed between two `Cookie` header values.
+///
+/// `__cf_bm` is excluded on purpose: it rotates constantly, and
+/// persisting it would rebuild the whole client (see
+/// [createDefaultDio]'s `onHeadersChanged`) on every page. It is
+/// still folded in memory by [_refreshFurAffinityCookies], so the
+/// requests this Dio sends always carry the fresh one.
+bool _furAffinitySessionCookiesChanged(String? oldHeader, String newHeader) {
+  final Map<String, String> oldCookies = parseCookieHeader(oldHeader);
+  final Map<String, String> newCookies = parseCookieHeader(newHeader);
+  return const {
+    'a',
+    'b',
+    'cf_clearance',
+  }.any((name) => oldCookies[name] != newCookies[name]);
 }

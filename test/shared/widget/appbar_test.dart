@@ -1,6 +1,8 @@
+import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:notified_preferences/notified_preferences.dart';
 
 void main() {
   testWidgets(
@@ -8,23 +10,30 @@ void main() {
     (tester) async {
       int backs = 0;
       int actions = 0;
+      // DefaultAppBar reads Settings.drawerMode (round 24: the
+      // IdentitySwitcher is hidden outside viewer mode).
+      SharedPreferences.setMockInitialValues({});
+      final settings = await Settings.getInstance();
       await tester.pumpWidget(
         MaterialApp(
-          home: Skeletonizer(
-            ignorePointers: false,
-            child: Scaffold(
-              appBar: DefaultAppBar(
-                leading: IconButton(
-                  icon: const Icon(Icons.arrow_back),
-                  onPressed: () => backs++,
-                ),
-                title: const Text('title'),
-                actions: [
-                  IconButton(
-                    icon: const Icon(Icons.info_outline),
-                    onPressed: () => actions++,
+          home: Provider<Settings>.value(
+            value: settings,
+            child: Skeletonizer(
+              ignorePointers: false,
+              child: Scaffold(
+                appBar: DefaultAppBar(
+                  leading: IconButton(
+                    icon: const Icon(Icons.arrow_back),
+                    onPressed: () => backs++,
                   ),
-                ],
+                  title: const Text('title'),
+                  actions: [
+                    IconButton(
+                      icon: const Icon(Icons.info_outline),
+                      onPressed: () => actions++,
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

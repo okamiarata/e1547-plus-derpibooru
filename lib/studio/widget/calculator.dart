@@ -6,26 +6,38 @@ import 'package:flutter/material.dart';
 /// One editable quote line (a service/add-on or a material):
 /// a name and a cost, each with its own controller.
 class _EditableLine {
-  _EditableLine({String label = '', double amount = 0})
+  _EditableLine({String label = '', double amount = 0, this.currency = ''})
     : labelController = TextEditingController(text: label),
       amountController = TextEditingController(
         text: amount == 0 ? '' : amount.toStringAsFixed(2),
-      );
+      ),
+      included = true;
 
   _EditableLine.fromLine(QuoteLine line)
     : labelController = TextEditingController(text: line.label),
       amountController = TextEditingController(
         text: line.amount == 0 ? '' : line.amount.toStringAsFixed(2),
-      );
+      ),
+      currency = line.currency,
+      included = line.includeInTotal;
 
   final TextEditingController labelController;
 
   final TextEditingController amountController;
 
+  /// The line's currency code, or '' for the quote's currency.
+  final String currency;
+
+  /// Whether the line counts towards the total (the per-material
+  /// checkbox, round 24 E).
+  bool included;
+
   QuoteLine get line => QuoteLine(
     label: labelController.text.trim(),
     amount:
         double.tryParse(amountController.text.trim().replaceAll(',', '.')) ?? 0,
+    currency: currency,
+    includeInTotal: included,
   );
 
   void dispose() {
@@ -81,9 +93,9 @@ class _PriceCalculatorPageState extends State<PriceCalculatorPage> {
     database: context.read<AppStorage>().sqlite,
   );
 
-  late final TextEditingController _currencyController = TextEditingController(
-    text: 'USD',
-  );
+  /// The quote's currency (round 24, D3): a picker, not free
+  /// text — the code is stored, the symbol + code is shown.
+  late StudioCurrency _currency = widget.work?.currency ?? StudioCurrency.mxn;
   late final TextEditingController _baseLabelController =
       TextEditingController();
   late final TextEditingController _baseAmountController =
@@ -137,7 +149,7 @@ class _PriceCalculatorPageState extends State<PriceCalculatorPage> {
     if (quotes.isEmpty || !mounted) return;
     final StudioQuote quote = quotes.first;
     setState(() {
-      _currencyController.text = quote.currency;
+      _currency = StudioCurrency.fromCode(quote.currency);
       _baseLabelController.text = quote.baseLabel;
       _baseAmountController.text = quote.baseAmount == 0
           ? ''
@@ -157,7 +169,6 @@ class _PriceCalculatorPageState extends State<PriceCalculatorPage> {
   @override
   void dispose() {
     StudioRepository.version.removeListener(_refresh);
-    _currencyController.dispose();
     _baseLabelController.dispose();
     _baseAmountController.dispose();
     _rushValueController.dispose();
@@ -184,9 +195,7 @@ class _PriceCalculatorPageState extends State<PriceCalculatorPage> {
   StudioQuote get _currentQuote => StudioQuote(
     workId: widget.work?.id ?? _selectedWorkId,
     kind: _isProject ? 'project' : 'request',
-    currency: _currencyController.text.trim().isEmpty
-        ? 'USD'
-        : _currencyController.text.trim(),
+    currency: _currency.code,
     baseLabel: _baseLabelController.text.trim(),
     baseAmount: _parse(_baseAmountController),
     services: _services.map((line) => line.line).toList(),
@@ -208,6 +217,7 @@ class _PriceCalculatorPageState extends State<PriceCalculatorPage> {
         if (template != null) {
           _baseLabelController.text = template.name;
           _baseAmountController.text = template.cost.toStringAsFixed(2);
+          _currency = template.currency;
         }
       } else if (key.startsWith('type:')) {
         final StudioTemplateType type = StudioTemplateType.fromName(
@@ -220,6 +230,61 @@ class _PriceCalculatorPageState extends State<PriceCalculatorPage> {
 
   void _addLine(List<_EditableLine> lines, String label) {
     setState(() => lines.add(_EditableLine(label: label)));
+  }
+
+  /// Adds a material from the library, priced in its own
+  /// currency and included in the total by default (round 24, E).
+  Future<void> _addLibraryMaterial() async {
+    final List<StudioMaterial> materials = await _repository.allMaterials();
+    if (!mounted) return;
+    final StudioMaterial? picked = await showDialog<StudioMaterial>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Add a material from the library'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: materials.isEmpty
+              ? const Text(
+                  'No materials in the library yet — add them '
+                  'from the Materials page first.',
+                )
+              : ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: materials.length,
+                  itemBuilder: (context, index) {
+                    final StudioMaterial material = materials[index];
+                    return ListTile(
+                      leading: const Icon(Icons.inventory_2),
+                      title: Text(material.name),
+                      subtitle: Text(
+                        formatCurrencyAmount(
+                          material.price,
+                          material.currency.code,
+                        ),
+                      ),
+                      onTap: () => Navigator.of(context).pop(material),
+                    );
+                  },
+                ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
+        ],
+      ),
+    );
+    if (picked == null) return;
+    setState(
+      () => _materials.add(
+        _EditableLine(
+          label: picked.name,
+          amount: picked.price,
+          currency: picked.currency.code,
+        ),
+      ),
+    );
   }
 
   void _removeLine(List<_EditableLine> lines, _EditableLine line) {
@@ -334,14 +399,22 @@ class _PriceCalculatorPageState extends State<PriceCalculatorPage> {
                 style: Theme.of(context).textTheme.titleMedium,
               ),
             const SizedBox(height: 16),
-            TextField(
-              controller: _currencyController,
+            DropdownButtonFormField<StudioCurrency>(
+              initialValue: _currency,
               decoration: const InputDecoration(
                 labelText: 'Currency',
-                hintText: 'USD — a label only, never converted',
+                hintText: 'Symbol + code — a label only, never converted',
                 border: OutlineInputBorder(),
               ),
-              onChanged: (_) => setState(() {}),
+              items: [
+                for (final StudioCurrency currency in StudioCurrency.values)
+                  DropdownMenuItem(
+                    value: currency,
+                    child: Text(currency.displayLabel),
+                  ),
+              ],
+              onChanged: (StudioCurrency? value) =>
+                  setState(() => _currency = value ?? StudioCurrency.mxn),
             ),
             const SizedBox(height: 16),
             const Text('Base', style: TextStyle(fontWeight: FontWeight.bold)),
@@ -366,7 +439,7 @@ class _PriceCalculatorPageState extends State<PriceCalculatorPage> {
                         value: 'template:${template.id}',
                         child: Text(
                           'Template: ${template.name} '
-                          '(${formatAmount(template.cost, 'USD')})',
+                          '(${formatCurrencyAmount(template.cost, template.currency.code)})',
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
@@ -424,6 +497,7 @@ class _PriceCalculatorPageState extends State<PriceCalculatorPage> {
               lines: _materials,
               suggestions: _materialSuggestions,
               addLabel: 'Add material',
+              onAddLibrary: _addLibraryMaterial,
             ),
             const SizedBox(height: 16),
             const Text(
@@ -474,22 +548,36 @@ class _PriceCalculatorPageState extends State<PriceCalculatorPage> {
                   children: [
                     _totalRow(
                       'Subtotal',
-                      formatAmount(quote.subtotal, quote.currency),
+                      formatCurrencyAmount(quote.subtotal, quote.currency),
                     ),
                     _totalRow(
                       'Rush fee',
-                      formatAmount(quote.rushAmount, quote.currency),
+                      formatCurrencyAmount(quote.rushAmount, quote.currency),
                     ),
                     _totalRow(
                       'Shipping',
-                      formatAmount(quote.shipping, quote.currency),
+                      formatCurrencyAmount(quote.shipping, quote.currency),
                     ),
                     const Divider(),
                     _totalRow(
                       'Total',
-                      formatAmount(quote.total, quote.currency),
+                      formatCurrencyAmount(quote.total, quote.currency),
                       bold: true,
                     ),
+                    if (quote.hasMixedCurrencies) ...[
+                      const SizedBox(height: 8),
+                      const Text(
+                        'Mixed currencies — totals are grouped by '
+                        'currency, nothing is converted:',
+                      ),
+                      for (final MapEntry<String, double> entry
+                          in quote.totalsByCurrency.entries)
+                        _totalRow(
+                          'Total (${entry.key})',
+                          formatCurrencyAmount(entry.value, entry.key),
+                          bold: entry.key == quote.currency,
+                        ),
+                    ],
                     if (_isProject) ...[
                       const Divider(),
                       _totalRow(
@@ -566,6 +654,7 @@ class _PriceCalculatorPageState extends State<PriceCalculatorPage> {
     required List<_EditableLine> lines,
     required List<String> suggestions,
     required String addLabel,
+    VoidCallback? onAddLibrary,
   }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -575,38 +664,60 @@ class _PriceCalculatorPageState extends State<PriceCalculatorPage> {
         for (final _EditableLine line in lines)
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
-            child: Row(
+            child: Column(
               children: [
-                Expanded(
-                  child: TextField(
-                    controller: line.labelController,
-                    decoration: const InputDecoration(
-                      labelText: 'Name',
-                      border: OutlineInputBorder(),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: line.labelController,
+                        decoration: const InputDecoration(
+                          labelText: 'Name',
+                          border: OutlineInputBorder(),
+                        ),
+                        onChanged: (_) => setState(() {}),
+                      ),
                     ),
-                    onChanged: (_) => setState(() {}),
+                    const SizedBox(width: 8),
+                    SizedBox(
+                      width: 110,
+                      child: TextField(
+                        controller: line.amountController,
+                        decoration: const InputDecoration(
+                          labelText: 'Cost',
+                          border: OutlineInputBorder(),
+                        ),
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        onChanged: (_) => setState(() {}),
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.delete),
+                      tooltip: 'Remove line',
+                      onPressed: () => _removeLine(lines, line),
+                    ),
+                  ],
+                ),
+                if (line.currency.isNotEmpty)
+                  Row(
+                    children: [
+                      Checkbox(
+                        value: line.included,
+                        onChanged: (bool? value) =>
+                            setState(() => line.included = value ?? true),
+                      ),
+                      Expanded(
+                        child: Text(
+                          line.included
+                              ? 'Included in the total — priced in '
+                                    '${line.currency}'
+                              : 'Not charged — priced in ${line.currency}',
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-                const SizedBox(width: 8),
-                SizedBox(
-                  width: 110,
-                  child: TextField(
-                    controller: line.amountController,
-                    decoration: const InputDecoration(
-                      labelText: 'Cost',
-                      border: OutlineInputBorder(),
-                    ),
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    onChanged: (_) => setState(() {}),
-                  ),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.delete),
-                  tooltip: 'Remove line',
-                  onPressed: () => _removeLine(lines, line),
-                ),
               ],
             ),
           ),
@@ -623,6 +734,11 @@ class _PriceCalculatorPageState extends State<PriceCalculatorPage> {
               label: Text('+ $addLabel'),
               onPressed: () => _addLine(lines, ''),
             ),
+            if (onAddLibrary != null)
+              ActionChip(
+                label: const Text('+ From the materials library'),
+                onPressed: onAddLibrary,
+              ),
           ],
         ),
       ],

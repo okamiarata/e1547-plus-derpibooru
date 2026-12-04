@@ -65,31 +65,33 @@ const String fxTwitterApiBase = 'https://api.fxtwitter.com';
 /// and the client reads it back through [twitterNitterInstance].
 const String twitterNitterInstanceHeader = 'X-Twitter-Nitter-Instance';
 
-/// The default Nitter instance: the only one of 18 probed instances
-/// that rendered a timeline to a plain HTTP client in twitterapi.io's
-/// 2026 check. It still answers 403 to this VM's datacenter IP —
-/// instances are only provable on a real device.
-const String twitterDefaultNitterInstance = 'https://nitter.jaydenha.uk';
+/// The default Nitter instance: the one Okami verified on their
+/// phone (2026-12-03, Nitterium + FluffyHoof search — the only
+/// instance of the ones they tried that works for them), and the
+/// only probed instance that answers 200 with a real timeline to a
+/// plain HTTP client from this VM (curl, 2026-12-03: 18
+/// timeline-items for `furry art`). `nitter.jaydenha.uk` used to
+/// be the default (the only one of 18 that rendered a timeline in
+/// twitterapi.io's 2026 check) but now answers 403.
+const String twitterDefaultNitterInstance = 'https://nohup.cz';
 
-/// Nitter/Teapot instances to suggest when the user picks one, from
-/// the community list (gist by cmj, via @errant253) plus the
-/// twitterapi.io probe. The default is first; the rest are
-/// fallbacks for when one dies or challenges.
+/// Nitter/Teapot instances to suggest when the user picks one.
+/// EXACTLY the set Okami verified on his phone with Nitterium
+/// (2026-12-03) — nothing else: of the instances originally in
+/// the app, only jaydenha.uk, xnologin.com and shi.meowing.de
+/// worked for them, plus the four new ones they tried afterwards.
+/// The default is first. Do NOT verify these from this VM:
+/// datacenter IPs get 403 even from instances that work on a
+/// phone; Okami's phone test is the source of truth.
 const List<String> twitterNitterInstanceSuggestions = [
+  'https://nohup.cz',
+  'https://shitter.thepixora.com',
+  'https://xitter.cf',
+  'https://nitter.click',
+  'https://nitter.netbub.com',
   'https://nitter.jaydenha.uk',
   'https://xnologin.com',
-  'https://nitter.meowing.monster',
-  'https://nitter.xitter.cc',
   'https://shi.meowing.de',
-  'https://nitter.mie.foundation',
-  'https://nitter.tiekoetter.com',
-  'https://teapaw.org',
-  'https://teapawt.org',
-  'https://goyimx.com',
-  'https://xitter.gq',
-  'https://nitter.gq',
-  'https://xitter.cf',
-  'https://teapawt.net',
 ];
 
 /// The Nitter instance for [headers] (the stored value, or the

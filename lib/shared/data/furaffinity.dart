@@ -255,6 +255,18 @@ Map<String, String> furAffinitySearchParams(String tags) {
     'range': 'all',
     'mode': 'extended',
     for (final String rating in ratings) 'rating-$rating': '1',
+    // The site's search form always sends all six type checkboxes
+    // on by default; without them the search misses submissions
+    // (round 24 FA diff vs Ceylo).
+    for (final String type in [
+      'art',
+      'music',
+      'flash',
+      'story',
+      'photo',
+      'poetry',
+    ])
+      'type-$type': '1',
   };
 }
 

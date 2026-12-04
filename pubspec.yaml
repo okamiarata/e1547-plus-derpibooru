@@ -94,6 +94,7 @@ dependencies:
   media_scanner: ^2.2.0
   saf_stream: ^0.12.0
   saf_util: ^0.11.0
+  xml: ^7.1.0
 
 dev_dependencies:
   flutter_test:

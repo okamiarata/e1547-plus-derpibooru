@@ -86,14 +86,19 @@ class _AccountFormState extends State<AccountForm> {
   /// switches to sign-in mode (and hides Guest) as soon as its host
   /// is typed or picked. Twitter is the opposite — guest-only, no
   /// sign-in — so the form switches to Guest (and hides Sign in)
-  /// as soon as its host is typed or picked.
+  /// as soon as its host is typed or picked. DeviantArt (RSS) and
+  /// yerf are guest-only too.
   void _onHostChanged() {
     if (!isEditing &&
         isFurAffinityHost(hostController.text) &&
         withAuth != true) {
       setState(() => withAuth = true);
     }
-    if (!isEditing && isTwitterHost(hostController.text) && withAuth != false) {
+    if (!isEditing &&
+        (isTwitterHost(hostController.text) ||
+            isDeviantArtHost(hostController.text) ||
+            isYerfHost(hostController.text)) &&
+        withAuth != false) {
       setState(() => withAuth = false);
     }
   }
@@ -253,7 +258,7 @@ class _AccountFormState extends State<AccountForm> {
                           uri.host.isEmpty ||
                           !uri.host.contains('.')) {
                         return 'Enter a valid instance URL, e.g. '
-                            'https://nitter.jaydenha.uk';
+                            'https://nohup.cz';
                       }
                       return null;
                     },
@@ -284,8 +289,12 @@ class _AccountFormState extends State<AccountForm> {
               withAuth: withAuth,
               // FurAffinity is login-only: there is no guest mode.
               showGuest: !isFurAffinityHost(hostController.text),
-              // Twitter is guest-only: there is no sign-in.
-              showSignIn: !isTwitterHost(hostController.text),
+              // Twitter, DeviantArt (RSS) and yerf are guest-only:
+              // there is no sign-in.
+              showSignIn:
+                  !isTwitterHost(hostController.text) &&
+                  !isDeviantArtHost(hostController.text) &&
+                  !isYerfHost(hostController.text),
               onChanged: (value) => setState(() {
                 withAuth = value;
                 error = null;

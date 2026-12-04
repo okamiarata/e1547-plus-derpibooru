@@ -459,16 +459,20 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                       Chip(label: Text('Medio: ${work.medium!.label}')),
                     if (work.technique.isNotEmpty)
                       Chip(label: Text(work.technique)),
+                    if (work.requestType.isNotEmpty)
+                      Chip(label: Text(work.requestType)),
+                    if (work.displaySoftware.isNotEmpty)
+                      Chip(label: Text(work.displaySoftware)),
                     if (work.price != null)
                       Chip(
                         label: Text(
-                          'Price: ${formatAmount(work.price!, 'USD')}',
+                          'Price: ${formatCurrencyAmount(work.price!, work.currency?.code)}',
                         ),
                       ),
                     if (work.budget != null)
                       Chip(
                         label: Text(
-                          'Budget: ${formatAmount(work.budget!, 'USD')}',
+                          'Budget: ${formatCurrencyAmount(work.budget!, work.currency?.code)}',
                         ),
                       ),
                   ],
@@ -500,6 +504,38 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                         Chip(label: Text(tag)),
                     ],
                   ),
+                ],
+                if (work.materials.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  const Text(
+                    'Materials',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 8),
+                  for (final WorkMaterial material in work.materials)
+                    ListTile(
+                      leading: const Icon(Icons.inventory_2),
+                      title: Text(material.label),
+                      subtitle: Text(
+                        material.includePrice
+                            ? 'Included in the price'
+                            : 'Not charged to the client',
+                      ),
+                      trailing: Text(
+                        formatCurrencyAmount(
+                          material.price,
+                          material.currency.code,
+                        ),
+                      ),
+                    ),
+                  if (work.materialsTotalsByCurrency.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        'Materials in the price: ${work.materialsTotalsByCurrency.entries.map((entry) => formatCurrencyAmount(entry.value, entry.key)).join(' + ')}',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ),
                 ],
                 const SizedBox(height: 16),
                 const Divider(),
@@ -722,6 +758,7 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                     PublishedWorkKind.artTrade => Icons.swap_horiz,
                     PublishedWorkKind.artwork => Icons.image,
                     PublishedWorkKind.fanArt => Icons.favorite,
+                    PublishedWorkKind.ych => Icons.auto_awesome,
                   }),
                   title: Text(link.title),
                   subtitle: Text([link.host, link.kind.label].join(' • ')),
@@ -978,6 +1015,7 @@ class _AddWorkLinkDialogState extends State<_AddWorkLinkDialog> {
                               PublishedWorkKind.artTrade => Icons.swap_horiz,
                               PublishedWorkKind.artwork => Icons.image,
                               PublishedWorkKind.fanArt => Icons.favorite,
+                              PublishedWorkKind.ych => Icons.auto_awesome,
                             }),
                             title: Text(
                               'Post #${entry.postId} on ${entry.host}',
@@ -1060,9 +1098,137 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
       widget.work?.status ?? StudioWorkStatus.pending;
   late DateTime? _dueDate = widget.work?.dueDate;
 
+  /// The currency of the price/budget (round 24, D3).
+  late StudioCurrency _currency = widget.work?.currency ?? StudioCurrency.mxn;
+
+  /// The software, when the medium is digital (round 24, D4).
+  late StudioSoftware? _software = widget.work?.software;
+
+  late final TextEditingController _softwareCustomController =
+      TextEditingController(text: widget.work?.softwareCustom ?? '');
+
+  /// The commission type label (round 24, D1/D2): a built-in
+  /// label, a saved custom type, or the `other` label with the
+  /// typed name in [_customTypeController].
+  late String? _typeChoice = _initialTypeChoice(widget.work?.requestType);
+  late final TextEditingController _customTypeController =
+      TextEditingController(text: _initialCustomType(widget.work?.requestType));
+
+  /// The materials picked for this work (round 24, D6).
+  late List<WorkMaterial> _materials = List<WorkMaterial>.of(
+    widget.work?.materials ?? [],
+  );
+
+  /// The template this work was created from, if any.
+  late int? _templateId = widget.work?.templateId;
+
+  List<StudioTemplate> _templates = [];
+  List<String> _customTypes = [];
+  List<StudioMaterial> _libraryMaterials = [];
+
+  static String? _initialTypeChoice(String? requestType) {
+    if (requestType == null || requestType.isEmpty) return null;
+    for (final StudioTemplateType type in StudioTemplateType.values) {
+      if (type.label == requestType) return type.label;
+    }
+    // A custom name: show the Other choice with the name typed.
+    return StudioTemplateType.other.label;
+  }
+
+  static String _initialCustomType(String? requestType) {
+    if (requestType == null || requestType.isEmpty) return '';
+    for (final StudioTemplateType type in StudioTemplateType.values) {
+      if (type.label == requestType) return '';
+    }
+    return requestType;
+  }
+
   bool _saving = false;
 
   String? _formError;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadLookups();
+  }
+
+  Future<void> _loadLookups() async {
+    final (
+      List<StudioTemplate> templates,
+      List<String> customTypes,
+      List<StudioMaterial> materials,
+    ) = await (
+      _repository.allTemplates(),
+      _repository.allCustomTypes(),
+      _repository.allMaterials(),
+    ).wait;
+    if (!mounted) return;
+    setState(() {
+      _templates = templates;
+      _customTypes = customTypes;
+      _libraryMaterials = materials;
+      // A saved custom type that matches the work's type is a
+      // choice, not an "Other" — re-resolve after loading.
+      final String? requestType = widget.work?.requestType;
+      if (requestType != null &&
+          requestType.isNotEmpty &&
+          _typeChoice == StudioTemplateType.other.label &&
+          customTypes.contains(requestType)) {
+        _typeChoice = requestType;
+        _customTypeController.text = '';
+      }
+    });
+  }
+
+  /// Applies [template] to the new work (round 24, D1): its type,
+  /// cost (as price or budget), currency, medium, software and
+  /// materials. The title and requester stay the artist's own.
+  void _applyTemplate(StudioTemplate template) {
+    final bool isProject = _kind == StudioWorkKind.project;
+    setState(() {
+      _templateId = template.id;
+      _typeChoice = template.type.label;
+      _customTypeController.text = template.customType;
+      if (isProject) {
+        _budgetController.text = template.cost.toStringAsFixed(2);
+      } else {
+        _priceController.text = template.cost.toStringAsFixed(2);
+      }
+      _currency = template.currency;
+      _medium = template.medium == StudioTemplateMedium.digital
+          ? StudioMedium.digital
+          : StudioMedium.traditional;
+      _software = template.software;
+      _softwareCustomController.text = template.softwareCustom;
+      _materials = template.materials
+          .map((material) => material.copyWith())
+          .toList();
+    });
+  }
+
+  /// The type dropdown's value: the choice, or null while a
+  /// saved custom type is still loading (the value must be one
+  /// of the items, or the dropdown throws).
+  String? get _typeDropdownValue {
+    final String? choice = _typeChoice;
+    if (choice == null) return null;
+    final Set<String> values = {
+      for (final StudioTemplateType type in StudioTemplateType.values)
+        type.label,
+      ..._customTypes,
+    };
+    return values.contains(choice) ? choice : null;
+  }
+
+  /// The type label to store: the typed name for "Other", the
+  /// chosen label otherwise, '' when nothing is picked.
+  String get _requestTypeToSave {
+    if (_typeChoice == StudioTemplateType.other.label) {
+      return _customTypeController.text.trim();
+    }
+    return _typeChoice ?? '';
+  }
 
   @override
   void dispose() {
@@ -1073,6 +1239,8 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
     _tagsController.dispose();
     _priceController.dispose();
     _budgetController.dispose();
+    _softwareCustomController.dispose();
+    _customTypeController.dispose();
     super.dispose();
   }
 
@@ -1135,6 +1303,16 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
       });
       return;
     }
+    // A newly typed "Other" type is saved as a custom type so
+    // it shows up in the dropdown afterwards (round 24, D2).
+    if (_typeChoice == StudioTemplateType.other.label &&
+        _customTypeController.text.trim().isNotEmpty) {
+      try {
+        await _repository.insertCustomType(_customTypeController.text.trim());
+      } on Object {
+        // The name is already saved — keep saving the work.
+      }
+    }
     try {
       // Built directly (not copyWith) so clearing the due date
       // really clears it — copyWith cannot set a nullable field
@@ -1153,7 +1331,14 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
         status: _status,
         price: price,
         budget: budget,
-        templateId: widget.work?.templateId,
+        currency: _currency,
+        software: _medium == StudioMedium.digital ? _software : null,
+        softwareCustom: _medium == StudioMedium.digital
+            ? _softwareCustomController.text.trim()
+            : '',
+        requestType: _requestTypeToSave,
+        materials: _medium == StudioMedium.traditional ? _materials : const [],
+        templateId: _templateId,
         createdAt: widget.work?.createdAt,
         updatedAt: widget.work?.updatedAt,
       );
@@ -1205,6 +1390,39 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
               enabled: !_saving,
             ),
             const SizedBox(height: 16),
+            if (_templates.isNotEmpty) ...[
+              DropdownButtonFormField<StudioTemplate>(
+                decoration: const InputDecoration(
+                  labelText: 'Use a Custom Request template',
+                  hintText: 'Pick a template to fill in this request',
+                  border: OutlineInputBorder(),
+                ),
+                items: [
+                  for (final StudioTemplate template in _templates)
+                    DropdownMenuItem(
+                      value: template,
+                      child: Text(
+                        '${template.name} — ${template.displayType} '
+                        '(${formatCurrencyAmount(template.cost, template.currency.code)})',
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: _saving
+                    ? null
+                    : (StudioTemplate? value) {
+                        if (value != null) _applyTemplate(value);
+                      },
+              ),
+              const Padding(
+                padding: EdgeInsets.only(top: 4),
+                child: Text(
+                  'Fills in the type, price, currency, medium, '
+                  'software and materials from the template.',
+                ),
+              ),
+              const SizedBox(height: 16),
+            ],
             const Text('Kind', style: TextStyle(fontWeight: FontWeight.bold)),
             const SizedBox(height: 8),
             SegmentedButton<StudioWorkKind>(
@@ -1294,32 +1512,145 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
               enabled: !_saving,
             ),
             const SizedBox(height: 16),
-            if (_kind == StudioWorkKind.project)
+            DropdownButtonFormField<String>(
+              key: ValueKey(_customTypes.length),
+              initialValue: _typeDropdownValue,
+              decoration: const InputDecoration(
+                labelText: 'Type',
+                hintText: 'What kind of commission is this?',
+                border: OutlineInputBorder(),
+              ),
+              items: [
+                for (final StudioTemplateType type in StudioTemplateType.values)
+                  DropdownMenuItem(value: type.label, child: Text(type.label)),
+                for (final String custom in _customTypes)
+                  if (!StudioTemplateType.values
+                      .map((type) => type.label)
+                      .contains(custom))
+                    DropdownMenuItem(value: custom, child: Text(custom)),
+              ],
+              onChanged: _saving
+                  ? null
+                  : (String? value) => setState(() => _typeChoice = value),
+            ),
+            if (_typeChoice == StudioTemplateType.other.label) ...[
+              const SizedBox(height: 8),
               TextField(
-                controller: _budgetController,
+                controller: _customTypeController,
                 decoration: const InputDecoration(
-                  labelText: 'Budget',
-                  hintText: 'Planned budget for this project (optional)',
+                  labelText: 'Custom type *',
+                  hintText: 'e.g. Animated YCH',
                   border: OutlineInputBorder(),
-                ),
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                enabled: !_saving,
-              )
-            else
-              TextField(
-                controller: _priceController,
-                decoration: const InputDecoration(
-                  labelText: 'Price',
-                  hintText: 'Price for this request (optional)',
-                  border: OutlineInputBorder(),
-                ),
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
                 ),
                 enabled: !_saving,
               ),
+              const Padding(
+                padding: EdgeInsets.only(top: 4),
+                child: Text(
+                  'Saved as a new type — it will show up in this '
+                  'dropdown afterwards.',
+                ),
+              ),
+            ],
+            if (_medium == StudioMedium.digital) ...[
+              const SizedBox(height: 16),
+              DropdownButtonFormField<StudioSoftware>(
+                initialValue: _software,
+                decoration: const InputDecoration(
+                  labelText: 'Software',
+                  hintText: 'What you draw in (digital work)',
+                  border: OutlineInputBorder(),
+                ),
+                items: [
+                  for (final StudioSoftware software in StudioSoftware.values)
+                    DropdownMenuItem(
+                      value: software,
+                      child: Text(software.label),
+                    ),
+                ],
+                onChanged: _saving
+                    ? null
+                    : (StudioSoftware? value) =>
+                          setState(() => _software = value),
+              ),
+              if (_software == StudioSoftware.other) ...[
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _softwareCustomController,
+                  decoration: const InputDecoration(
+                    labelText: 'Custom software',
+                    border: OutlineInputBorder(),
+                  ),
+                  enabled: !_saving,
+                ),
+              ],
+            ],
+            if (_medium == StudioMedium.traditional) ...[
+              const SizedBox(height: 16),
+              WorkMaterialsPicker(
+                materials: _libraryMaterials,
+                selected: _materials,
+                onChanged: (List<WorkMaterial> value) =>
+                    setState(() => _materials = value),
+              ),
+            ],
+            const SizedBox(height: 16),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: _kind == StudioWorkKind.project
+                      ? TextField(
+                          controller: _budgetController,
+                          decoration: const InputDecoration(
+                            labelText: 'Budget',
+                            hintText: 'Planned budget (optional)',
+                            border: OutlineInputBorder(),
+                          ),
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          enabled: !_saving,
+                        )
+                      : TextField(
+                          controller: _priceController,
+                          decoration: const InputDecoration(
+                            labelText: 'Price',
+                            hintText: 'Price for this request (optional)',
+                            border: OutlineInputBorder(),
+                          ),
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          enabled: !_saving,
+                        ),
+                ),
+                const SizedBox(width: 8),
+                SizedBox(
+                  width: 140,
+                  child: DropdownButtonFormField<StudioCurrency>(
+                    initialValue: _currency,
+                    decoration: const InputDecoration(
+                      labelText: 'Currency',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: [
+                      for (final StudioCurrency currency
+                          in StudioCurrency.values)
+                        DropdownMenuItem(
+                          value: currency,
+                          child: Text(currency.displayLabel),
+                        ),
+                    ],
+                    onChanged: _saving
+                        ? null
+                        : (StudioCurrency? value) => setState(
+                            () => _currency = value ?? StudioCurrency.mxn,
+                          ),
+                  ),
+                ),
+              ],
+            ),
             const SizedBox(height: 16),
             ListTile(
               leading: const Icon(Icons.calendar_today),

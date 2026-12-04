@@ -26,10 +26,11 @@ class Settings extends NotifiedSettings {
     values: AppTheme.values,
   );
 
-  /// Which drawer mode is shown (viewer / creator / characters).
-  /// Stored by enum name, so adding modes later never moves a saved
-  /// value. Modes only change the drawer menu, never the active
-  /// source.
+  /// Which drawer mode is shown (viewer / creator / characters /
+  /// feeds). Stored by enum name, so adding modes later never moves
+  /// a saved value. Modes change the drawer menu and which page
+  /// the `/` (Home) and `/search` routes open; they never change
+  /// the active source.
   late final ValueNotifier<DrawerMode> drawerMode = createEnumSetting(
     key: 'drawerMode',
     initialValue: DrawerMode.viewer,

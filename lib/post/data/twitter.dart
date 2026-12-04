@@ -1,6 +1,6 @@
 /// Twitter / X post and page parsing.
 ///
-/// Two read paths (see TWITTER.md for the design and the live
+/// Three read paths (see TWITTER.md for the design and the live
 /// verification):
 ///
 /// - **FxTwitter v2** (`https://api.fxtwitter.com`, no auth) for
@@ -12,9 +12,19 @@
 ///   The selectors mirror the instance's own markup
 ///   (`src/views/tweet.nim` in the archived zedeus/nitter, and
 ///   `src/views/timeline.nim` for the `cursor` "Load more" link).
-///   Nitter search pages are only provable on a real device (every
-///   instance challenges this VM's datacenter IP), so the search
-///   fixtures are hand-built from that markup, never invented.
+///   Nitter serves its media through relative `/pic/…` and `/vid/…`
+///   proxy URLs, so the parser resolves them against the instance
+///   it searched (round 24 fix — see TWITTER.md). The search
+///   fixtures are hand-built from that markup, plus one real page
+///   captured live from `https://nohup.cz` (the default instance)
+///   in `test/post/data/fixtures/twitter/search-nohup-real.html`.
+/// - **Nitter HTML** for Twitter lists (`GET
+///   {instance}/search?f=lists&q=...` for the list search, `GET
+///   {instance}/i/lists/{id}` for a list's timeline — round 24,
+///   see TWITTER.md). A list's timeline is a standard Nitter
+///   timeline, so its items are parsed with
+///   [twitterSearchPageFromHtml]; only the list search has its own
+///   parser ([twitterListsFromHtml]).
 ///
 /// Everything here is defensive: FxTwitter is a third-party proxy
 /// that can break or change shape without notice, and a Nitter
@@ -307,6 +317,49 @@ String _twitterMediaExtension(String url) {
   return ext;
 }
 
+/// Resolves a possibly-relative Nitter URL against the search
+/// instance ([instance], e.g. `https://nohup.cz`). Nitter serves
+/// its media through its own `/pic/…` (and `/vid/…`) proxy with
+/// relative URLs, so a bare `/pic/orig/…` has no host for the image
+/// loader — this is what made Nitter search images not load at
+/// all (round 24 fix). Absolute URLs (direct `pbs.twimg.com` /
+/// `video.twimg.com` links, which some instances serve instead)
+/// pass through unchanged; with no usable instance the URL is
+/// returned as-is.
+String _nitterAbsoluteUrl(String url, String instance) {
+  if (url.isEmpty) return url;
+  final Uri? uri = Uri.tryParse(url);
+  if (uri == null) return url;
+  if (uri.hasScheme) return url;
+  final Uri? base = Uri.tryParse(instance);
+  if (base == null || !base.hasScheme || base.host.isEmpty) return url;
+  return base.resolveUri(uri).toString();
+}
+
+/// The `small`/`medium` variant of a Nitter `/pic/orig/…` photo
+/// URL: the proxy path without `orig/`, with the variant encoded
+/// the way Nitter's own `<img>` does it —
+///
+/// `/pic/media%2FHYpcDPJXQAAgwgC.jpg%3Fname%3Dsmall%26format%3Dwebp`
+///
+/// (the `?name=small&format=webp` is percent-encoded *inside* the
+/// last path segment, not a real query string). Returns `null`
+/// when [absoluteUrl] is not a `/pic/orig/…` URL, so the caller
+/// falls back to [twitterPreviewVariantUrl] (direct
+/// `pbs.twimg.com` links).
+String? _nitterPicVariantUrl(String absoluteUrl, String variant) {
+  final Uri? uri = Uri.tryParse(absoluteUrl);
+  if (uri == null || !uri.hasScheme) return null;
+  // Use `path` (still percent-encoded), not `pathSegments` (which
+  // decodes `%2F` and would split the media id into segments).
+  const String prefix = '/pic/orig/';
+  if (!uri.path.startsWith(prefix)) return null;
+  final String rest = uri.path.substring(prefix.length);
+  if (rest.isEmpty) return null;
+  return '${uri.scheme}://${uri.authority}/pic/$rest'
+      '%3Fname%3D$variant%26format%3Dwebp';
+}
+
 /// The `?name=<variant>` variant of a `pbs.twimg.com` media URL
 /// (`thumb`, `small`, `medium`, `large`, `orig`, `900x900`).
 /// Other hosts (e.g. `video.twimg.com` thumbnails) are returned
@@ -325,13 +378,19 @@ String twitterPreviewVariantUrl(String url, String variant) {
 /// `renderMore` in `src/views/timeline.nim`; the value itself is
 /// the GraphQL bottom cursor, or `maxid:<id>` when the search used
 /// `until`).
+///
+/// [instance] is the base URL of the Nitter instance the page was
+/// fetched from: Nitter serves media through relative `/pic/…` and
+/// `/vid/…` proxy URLs, which are resolved against it (see
+/// [_nitterAbsoluteUrl]).
 ({List<Post> posts, String? nextCursor}) twitterSearchPageFromHtml(
   String html,
+  String instance,
 ) {
   final Document doc = parse(html);
   final List<Post> posts = doc
       .querySelectorAll('div.timeline-item')
-      .map(twitterPostFromNitterItem)
+      .map((item) => twitterPostFromNitterItem(item, instance))
       .whereType<Post>()
       .toList();
   String? nextCursor;
@@ -350,7 +409,17 @@ String twitterPreviewVariantUrl(String url, String variant) {
 /// `renderTweet` in `src/views/tweet.nim`), or `null` when the item
 /// cannot be parsed (an unavailable tweet, or markup the parser
 /// does not recognize — a malformed item must not break the grid).
-Post? twitterPostFromNitterItem(Element item) {
+///
+/// [instance] is the base URL of the Nitter instance the page was
+/// fetched from: media URLs in the markup are relative (`/pic/…`,
+/// `/vid/…`) and are resolved against it.
+///
+/// The author avatar (`a.tweet-avatar img`, also a relative
+/// `/pic/profile_images/…` URL) is intentionally not parsed: [Post]
+/// carries no author-avatar field — the avatar shown on the detail
+/// page and profile comes from the FxTwitter profile, whose
+/// `avatar_url` is an absolute `pbs.twimg.com` URL.
+Post? twitterPostFromNitterItem(Element item, String instance) {
   try {
     if (item.classes.contains('unavailable')) return null;
     final String username = item.attributes['data-username']?.trim() ?? '';
@@ -397,35 +466,53 @@ Post? twitterPostFromNitterItem(Element item) {
     Map<String, String?>? variants;
     // Video first: `a.video-download` is the best mp4 (see
     // `getVideoDownloadUrl`), `video[poster]` its thumbnail.
-    final String? videoUrl = item
-        .querySelector('a.video-download')
-        ?.attributes['href'];
-    final String? videoSource = item
-        .querySelector('video source[type="video/mp4"]')
-        ?.attributes['src'];
-    final String? videoPoster = item
-        .querySelector('video')
-        ?.attributes['poster'];
-    if (videoUrl != null && videoUrl.isNotEmpty) {
+    // All three can be relative (`/vid/…`, `/pic/…`) on a Nitter
+    // instance that proxies media, so they are resolved against
+    // the instance just like photos.
+    final String videoUrl = _nitterAbsoluteUrl(
+      item.querySelector('a.video-download')?.attributes['href'] ?? '',
+      instance,
+    );
+    final String videoSource = _nitterAbsoluteUrl(
+      item.querySelector('video source[type="video/mp4"]')?.attributes['src'] ??
+          '',
+      instance,
+    );
+    final String videoPoster = _nitterAbsoluteUrl(
+      item.querySelector('video')?.attributes['poster'] ?? '',
+      instance,
+    );
+    if (videoUrl.isNotEmpty) {
       file = videoUrl;
       ext = 'mp4';
-      preview = videoPoster;
+      preview = videoPoster.isEmpty ? null : videoPoster;
       variants = {'${width}x$height': file};
-    } else if (videoSource != null && videoSource.isNotEmpty) {
+    } else if (videoSource.isNotEmpty) {
       file = videoSource;
       ext = 'mp4';
-      preview = videoPoster;
+      preview = videoPoster.isEmpty ? null : videoPoster;
       variants = {'${width}x$height': file};
     } else {
       // Photo: `a.still-image` is the orig URL, its `img` the
-      // thumb (see `renderPhotoAttachment`).
+      // thumb (see `renderPhotoAttachment`). On a Nitter instance
+      // that proxies media the href is relative
+      // (`/pic/orig/media%2F….jpg`), so it is resolved against
+      // the instance, and the small/medium variants are derived
+      // from that `/pic/orig/…` path the way Nitter's own `<img>`
+      // encodes them (see `_nitterPicVariantUrl`). A direct
+      // `pbs.twimg.com` href keeps the old `?name=` rewriting.
       final Element? still = item.querySelector('a.still-image');
-      final String? photoUrl = still?.attributes['href'];
-      if (photoUrl != null && photoUrl.isNotEmpty) {
+      final String? photoHref = still?.attributes['href'];
+      if (photoHref != null && photoHref.isNotEmpty) {
+        final String photoUrl = _nitterAbsoluteUrl(photoHref, instance);
         file = photoUrl;
         ext = _twitterMediaExtension(photoUrl);
-        sample = twitterPreviewVariantUrl(photoUrl, 'medium');
-        preview = twitterPreviewVariantUrl(photoUrl, 'small');
+        sample =
+            _nitterPicVariantUrl(photoUrl, 'medium') ??
+            twitterPreviewVariantUrl(photoUrl, 'medium');
+        preview =
+            _nitterPicVariantUrl(photoUrl, 'small') ??
+            twitterPreviewVariantUrl(photoUrl, 'small');
       }
     }
     preview ??= file;
@@ -503,6 +590,167 @@ resolveTwitterStatusLink(Dio dio, String link) async {
     preview: post.preview,
     tags: post.tags['general'] ?? const [],
   );
+}
+
+/// A Twitter list, as returned by Nitter's list search (`GET
+/// {instance}/search?f=lists&q=...`).
+///
+/// Twitter has no comics, so the Pools page lists these instead
+/// (see TWITTER.md). A list has no posts of its own: its timeline
+/// lives at `GET {instance}/i/lists/{id}` and is parsed with
+/// [twitterSearchPageFromHtml].
+class TwitterList {
+  const TwitterList({
+    required this.id,
+    required this.name,
+    this.ownerHandle,
+    this.ownerName,
+    this.memberCount,
+    this.description,
+    this.bannerUrl,
+  });
+
+  /// The list id (a 64-bit snowflake, from the `/i/lists/<id>`
+  /// link).
+  final int id;
+
+  /// The list name, e.g. `Furry & Animal Games`.
+  final String name;
+
+  /// The list owner's handle (without the `@`), or `null` when
+  /// the search result carries no owner block — some lists in the
+  /// fixture have none.
+  final String? ownerHandle;
+
+  /// The list owner's display name, or `null` with no owner block.
+  final String? ownerName;
+
+  /// The member count from the `· 281 members` label, or `null`
+  /// when the result carries none.
+  final int? memberCount;
+
+  /// The list description, or `null` when the list has none.
+  final String? description;
+
+  /// The banner image URL, resolved against the instance (see
+  /// [_nitterAbsoluteUrl]) — or `null` when the list has no
+  /// banner. The banner is sometimes a `list_banner_img` proxy
+  /// URL and sometimes a plain media image.
+  final String? bannerUrl;
+}
+
+/// A parsed Nitter list-search page: the lists on it, and the
+/// `cursor` of the "Load more" link when the page has one (the
+/// next page is fetched with the same `q` plus `cursor=<cursor>`,
+/// like [twitterSearchPageFromHtml]).
+///
+/// [instance] is the base URL of the Nitter instance the page was
+/// fetched from: banner URLs are relative (`/pic/…`) and are
+/// resolved against it (see [_nitterAbsoluteUrl]).
+///
+/// Selectors mirror the instance's own markup
+/// (`src/views/search.nim` in the archived zedeus/nitter):
+/// each list is `div.timeline-item.list-result`, with
+/// `a.list-name.fullname[href="/i/lists/<id>"]`,
+/// `span.list-members`, the owner in `.list-result-context`
+/// (`a.fullname` + `a.username`), an optional
+/// `.list-result-description`, and an `a.list-result-banner img`.
+({List<TwitterList> lists, String? nextCursor}) twitterListsFromHtml(
+  String html,
+  String instance,
+) {
+  final Document doc = parse(html);
+  final List<TwitterList> lists = doc
+      .querySelectorAll('div.timeline-item.list-result')
+      .map((item) => twitterListFromNitterItem(item, instance))
+      .whereType<TwitterList>()
+      .toList();
+  String? nextCursor;
+  final Element? moreLink = doc.querySelector(
+    'div.show-more a[href*="cursor="]',
+  );
+  final String? href = moreLink?.attributes['href'];
+  if (href != null && href.isNotEmpty) {
+    nextCursor = Uri.tryParse(href)?.queryParameters['cursor'];
+    if (nextCursor != null && nextCursor.isEmpty) nextCursor = null;
+  }
+  return (lists: lists, nextCursor: nextCursor);
+}
+
+/// One parsed Nitter list-search item
+/// (`div.timeline-item.list-result`), or `null` when the item
+/// cannot be parsed (no list id or no name — a malformed item
+/// must not break the list).
+///
+/// [instance] is the base URL of the Nitter instance the page was
+/// fetched from: the banner URL is relative (`/pic/…`) and is
+/// resolved against it.
+TwitterList? twitterListFromNitterItem(Element item, String instance) {
+  try {
+    // The list link is `/i/lists/<id>`; the id is the list id.
+    final Element? nameLink = item.querySelector('a.list-name');
+    final String listHref = nameLink?.attributes['href'] ?? '';
+    final RegExpMatch? idMatch = RegExp(r'/i/lists/(\d+)').firstMatch(listHref);
+    final int? id = int.tryParse(idMatch?.group(1) ?? '');
+    if (id == null) return null;
+    final String name = nameLink?.text.trim() ?? '';
+    if (name.isEmpty) return null;
+
+    // `· 281 members` — digits only.
+    final String membersText = item.querySelector('.list-members')?.text ?? '';
+    final String digits = membersText.replaceAll(RegExp(r'[^0-9]'), '');
+    final int? memberCount = int.tryParse(digits);
+
+    // The owner block is absent on some lists (2 of 9 in the
+    // fixture), so the handle and display name are optional. The
+    // handle comes from the `@handle` text first, else from the
+    // owner's profile link (`/<handle>`).
+    final Element? ownerNameLink = item.querySelector(
+      '.list-result-context a.fullname',
+    );
+    final Element? ownerHandleLink = item.querySelector(
+      '.list-result-context a.username',
+    );
+    String? ownerHandle = ownerHandleLink?.text.trim();
+    if (ownerHandle != null && ownerHandle.startsWith('@')) {
+      ownerHandle = ownerHandle.substring(1);
+    }
+    if (ownerHandle == null || ownerHandle.isEmpty) {
+      final String ownerHref =
+          ownerNameLink?.attributes['href'] ??
+          ownerHandleLink?.attributes['href'] ??
+          '';
+      final List<String> segments = ownerHref
+          .split('/')
+          .where((segment) => segment.isNotEmpty)
+          .toList();
+      ownerHandle = segments.isEmpty ? null : segments.first;
+    }
+    if (ownerHandle != null && ownerHandle.isEmpty) ownerHandle = null;
+    final String? ownerName = ownerNameLink?.text.trim().nullWhenEmpty;
+
+    final String? description = item
+        .querySelector('.list-result-description')
+        ?.text
+        .trim()
+        .nullWhenEmpty;
+
+    final String bannerSrc =
+        item.querySelector('a.list-result-banner img')?.attributes['src'] ?? '';
+    final String bannerUrl = _nitterAbsoluteUrl(bannerSrc, instance);
+    return TwitterList(
+      id: id,
+      name: name,
+      ownerHandle: ownerHandle,
+      ownerName: ownerName,
+      memberCount: memberCount,
+      description: description,
+      bannerUrl: bannerUrl.isEmpty ? null : bannerUrl,
+    );
+  } on Object catch (e) {
+    _logger.debug('Skipping unparseable Nitter list item', {'error': e});
+    return null;
+  }
 }
 
 /// Parses HTML text into a [Document]. Separated for tests.

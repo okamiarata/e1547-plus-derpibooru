@@ -23,8 +23,8 @@ class _MigrationTestUser extends QueryExecutorUser {
 
 void main() {
   group('StudioTemplateType', () {
-    test('has exactly the 14 types Okami named', () {
-      expect(StudioTemplateType.values.length, 14);
+    test('has exactly the 14 types Okami named, plus Other (round 24)', () {
+      expect(StudioTemplateType.values.length, 15);
       expect(StudioTemplateType.values.map((type) => type.name), [
         'iconHeadshot',
         'bust',
@@ -40,6 +40,7 @@ void main() {
         'sketch',
         'characterDesign',
         'badge',
+        'other',
       ]);
     });
 

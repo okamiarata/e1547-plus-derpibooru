@@ -30,17 +30,32 @@ session nothing loads.
   clearance to the agent it was solved under.
 - Status dot: green = `a` + `b` present, yellow = anything else
   (guest included — a guest FurAffinity identity can do nothing).
-  There is no red state for FurAffinity.
+  There is no red state for FurAffinity. The dot only proves
+  cookies are stored, not that the session is alive — see the
+  availability bullet below.
 - The add form hides the API key field and the Guest segment for
   FurAffinity (login-only) and requires only a username; the submit
   passes `apikey: null` so no Authorization header is stored (an
   empty string there would store a Basic header with an empty
   password — see `LoginLoadingDialog`).
-- `AccountClient.available()` fetches `/`: a challenge response is
-  thrown so the resolver is offered; a 200 says nothing about the
-  account (the home page is the login form without a session), so
-  the read layer itself refuses unsigned requests with a plain
-  "you are not signed in" message.
+- Availability proves the session, not just the host (round 24):
+  `AccountClient.available` fetches the home page (`GET /`) and
+  reads the logged-in user from its mobile navigation
+  (`furAffinityLoggedInUser`). A signed-in identity with no user on
+  the page — expired or revoked `a` + `b` cookies — throws
+  `FurAffinitySessionExpiredException`, and the availability check
+  offers the same Resolve flow as a Cloudflare challenge (sign in
+  on the website again). Guest identities are unchanged: the host
+  answering is enough, since there is no session to check. Only a
+  missing user throws: a signed-in user with a different name than
+  the identity does not, because the identity's username is typed
+  by hand when the account is added and a typo must not block the
+  app on every launch. The Resolve re-check
+  (`HostUnavailablePage._isResolved`) re-runs `available()` instead
+  of trusting stored `a` + `b` cookies, so leaving Resolve without
+  actually signing in — or with an expired clearance and stale
+  cookies — keeps the page up instead of returning to the same
+  broken feed.
 
 ## Reads (Dio + HTML parsing)
 
@@ -378,3 +393,126 @@ phone (and, for desktop, his computer):
     after the previous FA upload). Cancel mid-upload and Retry
     on a failed target. If a flood or CAPTCHA error shows up,
     report its exact wording.
+
+## Round 24: systematic diff vs current Ceylo + repairs (2026-12-03)
+
+Okami reported "No cargan los posts en furaffinity", while
+Ceylo's FurAffinityApp loads them fine with the same account.
+Fresh clone of Ceylo at `b060c5d` (2026-11-29) compared against
+this adapter. All 9 original fixtures are byte-identical to
+Ceylo's current ones — the HTML did not drift; the code did.
+
+### Diff table (aspect | Ceylo | this adapter | verdict)
+
+| Aspect | Ceylo (current) | This adapter | Verdict |
+|---|---|---|---|
+| Home feed endpoint | `GET /msg/submissions/new@72`, sid windows `new~<sid>@72` (`FAURLs.latest72SubmissionsUrl`) | Same URL | Match |
+| Home feed pagination | Prev/Next `<a>` buttons in `div.aligncenter`, picked by text (`starts with "Prev"` / `"Next"`) | First `a[href*="/msg/submissions/new~"]` in document order | **BUG — repaired.** The Prev link (`"Prev. 72"`, `new~60097041@72`) sorts before Next, so page 3 re-fetched page 1's window and the last page never ended: the feed cycled 1 → 2 → 1 → 2. Now picked by text `startsWith('Next')`, like Ceylo. |
+| Search figures | `section#gallery-search-results figure` (`FASearchPage`, June 2026) | Every `figure[id^="sid-"]` on the page | Diverged — repaired: scoped selector first, global fallback. Same 72 on the fixture; the scope guards against non-result figures. |
+| Search params | `q`, `order-by=relevancy`, `range=5years`, `rating-*=1` ×3, **`type-*=1` ×6** (art/music/flash/story/photo/poetry), `mode=extended`, `page`, `perpage=72` | `q`, `order-by=date`, `range=all`, `rating-*=1` ×3, `mode=extended`, `page`, `perpage` — **no `type-*` at all** | **Diverged — fix pending in a file this round may not touch (see below).** The site's form always submits all six type checkboxes checked; a search with none sent is not a request the site's own form ever makes. |
+| Search page info | `displayingRecentUploads` (`#search-results.query-not-provided`), `allowedRatings` from disabled `rating-*` inputs | Not parsed | Parity added: `furAffinitySearchPageInfo` (parser + tests; the client does not surface it yet). |
+| Submission figure | `figure b u a img`, `data-width`/`data-height` required, caption links, `r-*` class | Same selectors, 400 fallback dimensions | Match |
+| Submission page | `data-preview-src`/`data-fullview-src`, fav button text `+Fav`/`-Fav`, stats divs, content-stats, tags via `.tag-block[data-tag-name]` / `.tag-invalid`, audio stream from `audio#c-musicPlayer_inner` | Same, except no audio stream URL (no audio post type) and no title field (no title on the model) | Match (documented gaps only) |
+| System Error/Message | `FASystemErrorPage` (`body > section > div.section-header` == "System Error", message = `div.section-body`) + `FASystemMessagePage` (`section.notice-message`, message = `div.redirect-message` or `p.link-override`) | Only "System Error" header text, and only a redirect starting "Error encountered" | **BUG — repaired.** Disabled/pending-deletion users returned `null` (parsed as empty users) and unknown users reported just "System Error". Now mirrors Ceylo's two parsers. The user client also checks it now (it didn't before). |
+| 400 with a body | Accepted on both transports: `(200...299) \|\| (400 && !body.isEmpty)` | Dio throws on any non-2xx | **Diverged — repaired** in `_faGetDocument` and the fav toggle: a 400 with a body is parsed like a 200. |
+| Request headers | Full browser set per page request: `Accept: text/html,…`, `Accept-Language`, `sec-fetch-dest: document`, `sec-fetch-mode: navigate`, `sec-fetch-site: none`, `sec-fetch-user: ?1`, `Upgrade-Insecure-Requests: 1`; no `sec-ch-ua*` hints | Only UA + Cookie (bare Dio request) | **Diverged — repaired** in the FA Dio interceptor (page requests only, same scope as the pacing). |
+| Cookies | Live jar re-read per request (`cf_clearance` rotates on every re-solve); auth (`a`/`b`) kept apart from transport (`cf_clearance`) | Stored `Cookie` header frozen at capture; `Set-Cookie` never read | **Diverged — repaired in part:** FA responses now fold `Set-Cookie` `a`/`b`/`cf_clearance`/`__cf_bm` into the Dio header in memory (guard: only when a session is already stored), and persist via `onHeadersChanged` only when `a`/`b`/`cf_clearance` changed — `__cf_bm` rotates constantly and persisting it would rebuild the client on every page. |
+| Challenge handling | `cf-mitigated: challenge` → await resolution (WebView solve) → retry once → WebView-fetch fallback for pages | Throws `furAffinityChallengeHelp` (manual re-sign-in via Resolve) | Diverged, **not repaired**: transparent retry needs the challenge coordinator + WebView fallback, which is a bigger build. If the stored clearance is stale, our loads still fail where Ceylo's self-heal. |
+| Session establishment | Session from the feed/homepage, first feed call served from the prefetch | `available()` fetches `/`; feed is a separate request | Minor divergence (extra request only). |
+| Host | Always `https://www.furaffinity.net` | Preset/bare `https://furaffinity.net` (redirects to www) | Cosmetic divergence; FA redirects bare → www. |
+| Images | Pages and images share one transport (same UA + cookies) | Thumbs load through the image cache, not the FA Dio | Not compared in depth this round; thumbs are public CDN URLs. |
+
+### What was repaired this round (allowed files)
+
+- `lib/post/data/furaffinity.dart`: feed Next-link by text
+  (the paging bug); search figure scoping +
+  `furAffinitySearchPageInfo`; system error/message parsers
+  mirroring Ceylo's two pages.
+- `lib/post/data/client.dart`: 400-with-body accepted in
+  `_faGetDocument` and in the fav toggle.
+- `lib/client/data/dio.dart`: browser navigation headers on FA
+  page requests; `Set-Cookie` folding for FA (`a`/`b`/
+  `cf_clearance`/`__cf_bm`, persist only on session/clearance
+  change).
+- `lib/user/data/client.dart`: user fetch now throws the
+  System Error/Message instead of returning an empty user.
+- Tests: 13 new fixtures copied byte-for-byte from Ceylo's
+  current suite (feed middle/last pages, scraps, empty gallery,
+  audio/story-text/story-pdf/comments/disabled-comments/
+  hidden-comment views, disabled/pending-deletion/system-error
+  users); `furaffinity_test.dart` +11 tests;
+  `furaffinity_client_test.dart` (new: 400 paths, disabled-user
+  throw, browser headers, cookie folding/persistence rules).
+  Verification: `flutter test test/post/data/
+  test/post/data/furaffinity_client_test.dart` 38/38 green;
+  `flutter test test/post/data/ test/user/
+  test/upload/data/client_test.dart` 222/222 green;
+  `flutter analyze` clean on touched files (1 pre-existing info:
+  dangling doc comment at `furaffinity.dart:1`);
+  `dart format` clean on changed Dart files. Note for tests:
+  Dio 5.9.2 runs `onResponse` interceptors only for
+  `resolve(..., true)` / adapter responses — a plain
+  `handler.resolve()` in a test interceptor skips them.
+
+### What is left to apply (prohibited files this round)
+
+Exact fix for `furAffinitySearchParams` in
+`lib/shared/data/furaffinity.dart` — add the six content-type
+checkboxes the site's form always sends (all on by default),
+so a search is the request the site itself makes:
+
+```dart
+return {
+  'q': operators.join(' '),
+  'order-by': orderBy,
+  'order-direction': orderDirection,
+  'range': 'all',
+  'mode': 'extended',
+  for (final String rating in ratings) 'rating-$rating': '1',
+  // NEW: the site's search form always submits all six type
+  // checkboxes checked; without them the search is not what the
+  // form produces (Ceylo emits type-art/music/flash/story/photo/
+  // poetry=1 for the default query — see FAURLs.searchUrl).
+  for (final String type in [
+    'art', 'music', 'flash', 'story', 'photo', 'poetry',
+  ])
+    'type-$type': '1',
+};
+```
+
+(Deliberately NOT changed: `range=all` instead of Ceylo's
+`5years` — `all` is a valid form value and hides nothing — and
+`order-by=date` instead of `relevancy`, also valid. Only the
+missing `type-*` params are a request the form never makes.)
+After applying, update the `furAffinitySearchParams` tests in
+`test/post/data/furaffinity_test.dart` to expect the six
+`type-*` keys (they currently assert the old map, which has
+none). Nothing else in the prohibited files was found to need
+a change: `lib/account/data/client.dart`'s FA `available()`
+already checks the logged-in user on `/` (round 24, parallel
+worker), and `lib/shared/data/furaffinity.dart`'s session,
+rating, date and challenge helpers all match Ceylo.
+
+### What Okami must test on the phone (round-24 build)
+
+1. Home feed: scroll past the first 72 — page 2 must show
+   *new* posts (not the first page again), and scrolling to
+   the end must stop instead of cycling. This is the bug most
+   likely behind "no cargan los posts".
+2. Search (Explore): a tag search must return results (the
+   missing `type-*` params need the fix above applied first —
+   if search still returns nothing after it, say so: it means
+   the site treats the params differently than Ceylo's form).
+3. Open a submission: full image, tags, fav count, author;
+   open an audio submission and a story — file + cover show.
+4. Favorites: heart on/off, and the favorites list pages past
+   72.
+5. Profile: own profile and another user's; a disabled user's
+   page must now show the site's message instead of an empty
+   profile.
+6. If anything still fails to load, check Settings → Logs in
+   the app and report the exact error: if this diff does not
+   explain the failure, the log has the exact error (challenge
+   vs signed-out vs HTTP status), and that decides the next
+   step — most likely the transparent challenge retry Ceylo has
+   and this adapter still lacks.

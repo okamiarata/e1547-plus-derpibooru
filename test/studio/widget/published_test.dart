@@ -89,7 +89,7 @@ void main() {
 
     test('matchesPost filters by mark, artTrade included', () {
       const Map<PublishedWorkKind?, PublishedWorkFilter> cases = {
-        null: PublishedWorkFilter.unmarked,
+        null: PublishedWorkFilter.uncategorized,
         PublishedWorkKind.commission: PublishedWorkFilter.commission,
         PublishedWorkKind.artwork: PublishedWorkFilter.artwork,
         PublishedWorkKind.artTrade: PublishedWorkFilter.artTrade,
@@ -111,9 +111,9 @@ void main() {
       );
     });
 
-    test('matchesManual never matches unmarked', () {
+    test('matchesManual never matches uncategorized', () {
       for (final PublishedWorkKind kind in PublishedWorkKind.values) {
-        expect(PublishedWorkFilter.unmarked.matchesManual(kind), isFalse);
+        expect(PublishedWorkFilter.uncategorized.matchesManual(kind), isFalse);
         expect(PublishedWorkFilter.all.matchesManual(kind), isTrue);
         expect(PublishedWorkFilter.fromKind(kind).matchesManual(kind), isTrue);
       }
@@ -128,7 +128,12 @@ void main() {
       expect(PublishedWorkFilter.commission.label, 'Commissions');
       expect(PublishedWorkFilter.artwork.label, 'Artworks');
       expect(PublishedWorkFilter.artTrade.label, 'Art Trades');
-      expect(PublishedWorkFilter.unmarked.label, 'Unmarked');
+      expect(PublishedWorkFilter.uncategorized.label, 'Uncategorized');
+      expect(PublishedWorkFilter.ych.label, 'YCH');
+      expect(
+        PublishedWorkFilter.fromKind(PublishedWorkKind.ych),
+        PublishedWorkFilter.ych,
+      );
     });
   });
 
@@ -359,9 +364,24 @@ void main() {
         isTrue,
       );
       expect(
-        PublishedWorkFilter.unmarked.matchesManual(PublishedWorkKind.fanArt),
+        PublishedWorkFilter.uncategorized.matchesManual(
+          PublishedWorkKind.fanArt,
+        ),
         isFalse,
       );
+      expect(
+        PublishedWorkFilter.ych.matchesPost(PublishedWorkKind.ych),
+        isTrue,
+      );
+      expect(
+        PublishedWorkFilter.ych.matchesManual(PublishedWorkKind.ych),
+        isTrue,
+      );
+      expect(
+        PublishedWorkFilter.ych.matchesPost(PublishedWorkKind.fanArt),
+        isFalse,
+      );
+      expect(PublishedWorkFilter.uncategorized.matchesPost(null), isTrue);
     });
   });
 }

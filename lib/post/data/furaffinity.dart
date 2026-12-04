@@ -113,12 +113,23 @@ Post? furAffinityPostFromFigure(Element figure) {
 ///
 /// Search pages have no next URL here: they paginate with the
 /// `page` query parameter, which the caller passes.
+///
+/// Search figures are scoped to `section#gallery-search-results`
+/// when the page has one (Ceylo's `FASearchPage`, June 2026):
+/// a search page can carry other figures outside the results, and
+/// only the ones inside the section are results. Other list pages
+/// have no such section and fall back to every `sid-` figure.
 ({List<Post> posts, String? nextUrl}) furAffinityListPage(
   Document doc, {
   required String baseUrl,
 }) {
-  final List<Post> posts = doc
-      .querySelectorAll('figure[id^="sid-"]')
+  final List<Element> scoped = doc.querySelectorAll(
+    'section#gallery-search-results figure',
+  );
+  final List<Element> figures = scoped.isNotEmpty
+      ? scoped
+      : doc.querySelectorAll('figure[id^="sid-"]');
+  final List<Post> posts = figures
       .map(furAffinityPostFromFigure)
       .whereType<Post>()
       .toList();
@@ -137,17 +148,70 @@ Post? furAffinityPostFromFigure(Element figure) {
       break;
     }
   }
-  // Watched-submissions feed: a link to the next sid window
-  // (`/msg/submissions/new~<sid>@72`).
+  // Watched-submissions feed: a "Next 72" link to the next sid
+  // window (`/msg/submissions/new~<sid>@72`). The link is picked
+  // by its text, not by its href: the page also links the
+  // *previous* window (`/msg/submissions/new~<sid>@72` with the
+  // text "Prev. 72"), and taking the first such href sent the
+  // pager backwards — page 3 re-fetched page 1's window, so the
+  // feed cycled 1 → 2 → 1 → 2 and never advanced (Ceylo reads
+  // the Prev/Next `<a>` buttons the same way).
   if (nextUrl == null) {
-    final String? href = doc
-        .querySelector('a[href*="/msg/submissions/new~"]')
-        ?.attributes['href'];
-    if (href != null && href.isNotEmpty) {
-      nextUrl = href.startsWith('http') ? href : '$baseUrl$href';
+    for (final Element link in doc.querySelectorAll(
+      'a[href*="/msg/submissions/new~"]',
+    )) {
+      if (link.text.trim().startsWith('Next')) {
+        final String? href = link.attributes['href'];
+        if (href != null && href.isNotEmpty) {
+          nextUrl = href.startsWith('http') ? href : '$baseUrl$href';
+        }
+        break;
+      }
     }
   }
   return (posts: posts, nextUrl: nextUrl);
+}
+
+/// What Ceylo's `FASearchPage` reads off a `/search/` page besides
+/// the results: whether the site fell back to recent uploads
+/// (`#search-results.query-not-provided` — the query was empty
+/// after translation, so these are not search results), and the
+/// ratings the account is allowed to search (FA renders the
+/// sidebar rating checkboxes `disabled` for the ones it restricts,
+/// e.g. General-only accounts can't toggle Mature/Adult).
+({bool displayingRecentUploads, Set<Rating> allowedRatings})
+furAffinitySearchPageInfo(Document doc) {
+  final Element? results = doc.querySelector('#search-results');
+  final bool displayingRecentUploads =
+      results?.classes.contains('query-not-provided') ?? false;
+  final List<Element> ratingInputs = doc.querySelectorAll(
+    'input[name^="rating-"]',
+  );
+  if (ratingInputs.isEmpty) {
+    // Defensive: no rating inputs found → stay optimistic.
+    return (
+      displayingRecentUploads: displayingRecentUploads,
+      allowedRatings: {...Rating.values},
+    );
+  }
+  final Set<Rating> allowed = {};
+  for (final Element input in ratingInputs) {
+    if (input.attributes.containsKey('disabled')) continue;
+    // The checkbox name is `rating-general` / `rating-mature` /
+    // `rating-adult` (Ceylo's `Rating(searchParamName:)`).
+    switch (input.attributes['name']) {
+      case 'rating-general':
+        allowed.add(Rating.s);
+      case 'rating-mature':
+        allowed.add(Rating.q);
+      case 'rating-adult':
+        allowed.add(Rating.e);
+    }
+  }
+  return (
+    displayingRecentUploads: displayingRecentUploads,
+    allowedRatings: allowed,
+  );
 }
 
 /// A parsed FurAffinity submission page (`/view/:id`): the post,
@@ -563,17 +627,45 @@ Map<String, int> _userStats(Document doc) {
 /// The message of a FurAffinity system error/message page, or `null`
 /// when the page is a normal page. FurAffinity renders failures
 /// (deleted submissions, disabled users, bad requests) as HTML
-/// pages with a "System Error" header instead of an HTTP error.
+/// pages with a "System Error" header or a "System Message" notice
+/// instead of an HTTP error. Mirrors Ceylo's `FASystemErrorPage`
+/// and `FASystemMessagePage` (both June 2025, still current):
+///
+/// - System Error: `body > section > div.section-header` reads
+///   "System Error" and the message is the `div.section-body`
+///   text ("This user cannot be found…"). The old code returned
+///   the header text itself ("System Error"), which said nothing.
+/// - System Message: `div#standardpage > section.notice-message >
+///   div.section-body` has an `h2` reading "System Message" and
+///   the message is the `div.redirect-message` text (a disabled
+///   account, a page pending deletion), or the
+///   `div.section-body p.link-override` text when there is no
+///   redirect message. The old code missed these pages entirely
+///   (it only looked for a redirect starting "Error encountered"),
+///   so a disabled user parsed as a normal — empty — user page.
 String? furAffinitySystemMessage(Document doc) {
-  final String? title = doc.querySelector('head title')?.text.trim();
-  final Element? header = doc.querySelector('div.section-header');
-  final String headerText = header?.text.trim() ?? '';
-  final Element? redirect = doc.querySelector('div.redirect-message');
-  final String redirectText = redirect?.text.trim() ?? '';
-  if (title == 'System Error' || headerText == 'System Error') {
-    final String message = redirectText.isNotEmpty ? redirectText : headerText;
+  final Element? errorHeader = doc.querySelector(
+    'body > section > div.section-header',
+  );
+  if (errorHeader?.text.trim() == 'System Error') {
+    final String message =
+        doc.querySelector('body > section > div.section-body')?.text.trim() ??
+        '';
     return message.isEmpty ? 'System Error' : message;
   }
+  final Element? noticeBody = doc.querySelector(
+    'div#standardpage > section.notice-message > div.section-body',
+  );
+  if (noticeBody?.querySelector('h2')?.text.trim() == 'System Message') {
+    final String redirect =
+        noticeBody?.querySelector('div.redirect-message')?.text.trim() ?? '';
+    if (redirect.isNotEmpty) return redirect;
+    final String override =
+        noticeBody?.querySelector('p.link-override')?.text.trim() ?? '';
+    if (override.isNotEmpty) return override;
+  }
+  final Element? redirect = doc.querySelector('div.redirect-message');
+  final String redirectText = redirect?.text.trim() ?? '';
   if (redirectText.startsWith('Error encountered')) {
     return redirectText;
   }

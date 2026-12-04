@@ -2,16 +2,19 @@ import 'package:e1547/post/data/post.dart';
 import 'package:e1547/studio/data/medium.dart';
 
 /// What a published post is marked as on the Commissions /
-/// Artworks / Art Trades / Fan Arts pages: a commission, a
-/// (non-commission) artwork, an art trade, or a fan art. An
-/// unmarked post has no row at all — the mark lives only in the
-/// local database (`studio_published_table`, raw SQL; see
-/// StudioRepository), never on the source.
+/// Artworks / Art Trades / Fan Arts / YCH pages: a commission, a
+/// (non-commission) artwork, an art trade, a fan art, or a YCH
+/// ("Your Character Here" — a pre-made slot the buyer claims
+/// with their character). An unmarked post has no row at all —
+/// the mark lives only in the local database
+/// (`studio_published_table`, raw SQL; see StudioRepository),
+/// never on the source.
 enum PublishedWorkKind {
   commission('Commission'),
   artwork('Artwork'),
   artTrade('Art Trade'),
-  fanArt('Fan Art');
+  fanArt('Fan Art'),
+  ych('YCH');
 
   const PublishedWorkKind(this.label);
 

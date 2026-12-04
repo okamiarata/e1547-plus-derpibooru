@@ -38,6 +38,24 @@ class _AvailabilityCheckState extends State<AvailabilityCheck> {
     try {
       await client.accounts.available();
       scope.info('Client is available');
+    } on TwitterNitterUnavailableException catch (e) {
+      // The Nitter instance is down, but the source itself is not:
+      // trends and profiles still load through FxTwitter, and
+      // search already explains itself with a readable error. No
+      // blocking page — the yellow dot and the drawer warning
+      // carry this (see `AccountClient.nitterAvailable`).
+      scope.warn('Nitter instance did not answer, search unavailable', {
+        'instance': e.instance,
+      });
+    } on FurAffinitySessionExpiredException catch (e) {
+      // FurAffinity answers, but the stored session is not signed
+      // in anymore: nothing on the source loads without it, so the
+      // Resolve flow is offered — signing in on the website again
+      // mints a fresh session.
+      scope.warn('FurAffinity session expired, resolving', {
+        'username': e.username,
+      });
+      offerResolve = true;
     } on ClientException catch (e, stacktrace) {
       if (CancelToken.isCancel(e)) {
         scope.debug('Availability check cancelled');

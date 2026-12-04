@@ -51,6 +51,19 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
   @override
   Widget build(BuildContext context) {
     final client = context.watch<Client>();
+    if (isTwitterHost(client.host)) {
+      // Twitter has no pools: the Pools page lists Twitter lists
+      // instead (see TWITTER.md and TwitterListsPage) — no pool
+      // query, galleries switch, or pool search sheet applies.
+      return AdaptiveScaffold(
+        appBar: const DefaultAppBar(
+          title: Text('Pools'),
+          actions: [ContextDrawerButton()],
+        ),
+        drawer: const RouterDrawer(),
+        body: LimitedWidthLayout(child: const TwitterListsPage()),
+      );
+    }
     return ChangeNotifierProvider(
       create: (_) => PoolParamsController(widget.search),
       child: ChangeNotifierProvider(

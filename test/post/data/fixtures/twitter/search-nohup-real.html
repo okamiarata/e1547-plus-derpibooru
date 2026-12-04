@@ -1,0 +1,692 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <link rel="stylesheet" type="text/css" href="/css/style.css?v=107" />
+    <link rel="stylesheet" type="text/css" href="/css/fontello.css?v=7" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
+    <link rel="manifest" href="/site.webmanifest" />
+    <link rel="mask-icon" href="/safari-pinned-tab.svg" color="#ff6c60" />
+    <link rel="search" type="application/opensearchdescription+xml" title="nohup.cz" href="https://nohup.cz/opensearch" />
+    <link rel="alternate" href="https://x.com/search/?f=live&amp;q=include%3Anativeretweets+furry+art&amp;src=typed_query" title="View on X" />
+    <link rel="alternate" type="application/rss+xml" href="/search/rss?f=tweets&amp;q=furry+art" title="RSS feed" />
+    <title>Search (furry art) | nohup.cz</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="referrer" content="same-origin" />
+    <meta name="theme-color" content="#1F1F1F" />
+    <meta property="og:type" content="object" />
+    <meta property="og:title" content="Search (furry art)" />
+    <meta property="og:description" content="" />
+    <meta property="og:site_name" content="Nitter" />
+    <meta property="og:locale" content="en_US" />
+    <link rel="preload" type="font/woff2" as="font" href="/fonts/fontello.woff2?59696369" crossorigin="anonymous" />
+  </head>
+  <body class="fixed-nav">
+    <nav><div class="inner-nav">
+        <div class="nav-head">
+          <a class="site-name" href="/">nohup.cz</a>
+          <a href="/"><img class="site-logo" src="/logo.png" alt="Logo" /></a>
+          <label class="nav-toggle-label" for="nav-toggle">Menu</label>
+        </div>
+        <input id="nav-toggle" class="nav-toggle" type="checkbox" />
+        <div class="nav-links">
+          <a class="nav-link" href="/">Home</a>
+          <a class="nav-link" href="/search">Search</a>
+          <a class="nav-link" href="/i/communitynotes">Community Notes</a>
+          <a class="nav-link" href="/search/rss?f=tweets&amp;q=furry+art">RSS Feed</a>
+          <a class="nav-link" href="/mysession">My session</a>
+          <a class="nav-link" href="/contribute">Contribute</a>
+          <a class="nav-link" href="/panel">Manage</a>
+          <a class="nav-link" href="/about">About</a>
+          <a class="nav-link" href="/settings?referer=%2Fsearch%2F%3Fq%3Dfurry%2Bart%26f%3Dtweets">Preferences</a>
+        </div>
+      </div></nav>
+    <div class="container"><div class="timeline-container">
+        <div class="timeline-header"><form class="search-field" method="get" action="/search" autocomplete="off">
+            <input name="f" value="tweets" style="display: none; " />
+            <div class="pref-group pref-input pref-inline" title="q"><input name="q" type="text" placeholder="Enter search..." value="furry art" /></div>
+            <button type="submit"><div class="icon-container"><span class="icon-search" title=""></span></div></button>
+            <input id="search-panel-toggle" type="checkbox" />
+            <label for="search-panel-toggle"><div class="icon-container"><span class="icon-down" title=""></span></div></label>
+            <div class="search-panel">
+              <span class="search-title">Filter</span>
+              <div class="search-toggles">
+                <label class="pref-group checkbox-container" title="f-nativeretweets">Retweets<input name="f-nativeretweets" type="checkbox" /><span class="checkbox"></span></label>
+                <label class="pref-group checkbox-container" title="f-media">Media<input name="f-media" type="checkbox" /><span class="checkbox"></span></label>
+                <label class="pref-group checkbox-container" title="f-videos">Videos<input name="f-videos" type="checkbox" /><span class="checkbox"></span></label>
+                <label class="pref-group checkbox-container" title="f-news">News<input name="f-news" type="checkbox" /><span class="checkbox"></span></label>
+                <label class="pref-group checkbox-container" title="f-native_video">Native videos<input name="f-native_video" type="checkbox" /><span class="checkbox"></span></label>
+                <label class="pref-group checkbox-container" title="f-replies">Replies<input name="f-replies" type="checkbox" /><span class="checkbox"></span></label>
+                <label class="pref-group checkbox-container" title="f-links">Links<input name="f-links" type="checkbox" /><span class="checkbox"></span></label>
+                <label class="pref-group checkbox-container" title="f-images">Images<input name="f-images" type="checkbox" /><span class="checkbox"></span></label>
+                <label class="pref-group checkbox-container" title="f-quote">Quotes<input name="f-quote" type="checkbox" /><span class="checkbox"></span></label>
+                <label class="pref-group checkbox-container" title="f-spaces">Spaces<input name="f-spaces" type="checkbox" /><span class="checkbox"></span></label>
+              </div>
+              <span class="search-title">Exclude</span>
+              <div class="search-toggles">
+                <label class="pref-group checkbox-container" title="e-nativeretweets">Retweets<input name="e-nativeretweets" type="checkbox" /><span class="checkbox"></span></label>
+                <label class="pref-group checkbox-container" title="e-media">Media<input name="e-media" type="checkbox" /><span class="checkbox"></span></label>
+                <label class="pref-group checkbox-container" title="e-videos">Videos<input name="e-videos" type="checkbox" /><span class="checkbox"></span></label>
+                <label class="pref-group checkbox-container" title="e-news">News<input name="e-news" type="checkbox" /><span class="checkbox"></span></label>
+                <label class="pref-group checkbox-container" title="e-native_video">Native videos<input name="e-native_video" type="checkbox" /><span class="checkbox"></span></label>
+                <label class="pref-group checkbox-container" title="e-replies">Replies<input name="e-replies" type="checkbox" /><span class="checkbox"></span></label>
+                <label class="pref-group checkbox-container" title="e-links">Links<input name="e-links" type="checkbox" /><span class="checkbox"></span></label>
+                <label class="pref-group checkbox-container" title="e-images">Images<input name="e-images" type="checkbox" /><span class="checkbox"></span></label>
+                <label class="pref-group checkbox-container" title="e-quote">Quotes<input name="e-quote" type="checkbox" /><span class="checkbox"></span></label>
+                <label class="pref-group checkbox-container" title="e-spaces">Spaces<input name="e-spaces" type="checkbox" /><span class="checkbox"></span></label>
+              </div>
+              <div class="search-row">
+                <div>
+                  <span class="search-title">Time range</span>
+                  <div class="date-range">
+                    <span class="date-input">
+                      <input name="since" type="date" value="" />
+                      <div class="icon-container"><span class="icon-calendar" title=""></span></div>
+                    </span>
+                    <span class="search-title">-</span>
+                    <span class="date-input">
+                      <input name="until" type="date" value="" />
+                      <div class="icon-container"><span class="icon-calendar" title=""></span></div>
+                    </span>
+                  </div>
+                </div>
+                <div>
+                  <span class="search-title">Minimum likes</span>
+                  <div class="pref-group pref-input "><input name="min_faves" type="number" placeholder="Number..." value="" min="0" step="1" /></div>
+                </div>
+              </div>
+            </div>
+          </form></div>
+        <ul class="tab">
+          <li class="tab-item"><a href="?f=top&amp;q=furry+art">Top</a></li>
+          <li class="tab-item active"><a href="?f=tweets&amp;q=furry+art">Latest</a></li>
+          <li class="tab-item"><a href="?f=media&amp;q=furry+art">Media</a></li>
+          <li class="tab-item"><a href="?f=users&amp;q=furry+art">Users</a></li>
+          <li class="tab-item"><a href="?f=lists&amp;q=furry+art">Lists</a></li>
+        </ul>
+        <div class="timeline">
+          <div class="timeline-item " data-username="_Kirichu_">
+            <a class="tweet-link" href="/_Kirichu_/status/2128614993092596005#m"></a>
+            <div class="tweet-body">
+              <div>
+                <div class="retweet-header">
+                  <a href="/RelaxedSodaa"><div class="icon-container"><span class="icon-retweet" title=""></span> ☃️ Merry Magpie! retweeted</div></a>
+                  <span class="tweet-date retweet-date">
+                    <span class="retweet-date-sep"> · </span>
+                    <a href="/RelaxedSodaa/status/2128654797045944369#m" title="Dec 4, 2026 · 12:57 AM UTC">14s</a>
+                  </span>
+                </div>
+                <div class="tweet-header"><a class="tweet-avatar" href="/_Kirichu_"><img class="avatar round" src="/pic/profile_images%2F2088950753612165120%2FSkeADDyN_bigger.jpg" alt="" loading="lazy" /></a><div class="tweet-name-row">
+                    <div class="fullname-and-username"><a class="fullname" href="/_Kirichu_" title="Kiri ~ comms open!">Kiri ~ comms open!</a><a class="username" href="/_Kirichu_" title="@_Kirichu_">@_Kirichu_</a></div>
+                    <span class="tweet-date"><a href="/_Kirichu_/status/2128614993092596005#m" title="Dec 3, 2026 · 10:18 PM UTC">2h</a></span>
+                  </div></div>
+              </div>
+              <div class="tweet-content media-body" dir="auto">Obligatory furry art post that will get no attention 🫡</div>
+              <div class="attachments"><div class="gallery-row" style=""><div class="attachment"><a class="still-image" href="/pic/orig/media%2FHYpcDPJXQAAgwgC.jpg" target="_blank"><img src="/pic/media%2FHYpcDPJXQAAgwgC.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div></div></div>
+              <div class="tweet-stats">
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-comment" title=""></span> 2</div></span>
+                <a class="tweet-stat" href="/_Kirichu_/status/2128614993092596005/retweets" title="Retweets"><div class="icon-container"><span class="icon-retweet" title=""></span> 6</div></a>
+                <a class="tweet-stat" href="/_Kirichu_/status/2128614993092596005/quotes" title="Quote Tweets"><div class="icon-container"><span class="icon-quote" title=""></span></div></a>
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-heart" title=""></span> 28</div></span>
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-views" title=""></span> 290</div></span>
+                <span class="tweet-stat source">Android</span>
+              </div>
+            </div>
+          </div>
+          <div class="timeline-item " data-username="MintCashew">
+            <a class="tweet-link" href="/MintCashew/status/2075008812139041240#m"></a>
+            <div class="tweet-body">
+              <div>
+                <div class="retweet-header">
+                  <a href="/Jacki_The_Corgi"><div class="icon-container"><span class="icon-retweet" title=""></span> Jacki retweeted</div></a>
+                  <span class="tweet-date retweet-date">
+                    <span class="retweet-date-sep"> · </span>
+                    <a href="/Jacki_The_Corgi/status/2128654737574953219#m" title="Dec 4, 2026 · 12:56 AM UTC">28s</a>
+                  </span>
+                </div>
+                <div class="tweet-header"><a class="tweet-avatar" href="/MintCashew"><img class="avatar round" src="/pic/profile_images%2F1970142955060285441%2FVcK99aud_bigger.jpg" alt="" loading="lazy" /></a><div class="tweet-name-row">
+                    <div class="fullname-and-username"><a class="fullname" href="/MintCashew" title="Cashew 🔜 FURUM">Cashew 🔜 FURUM</a><a class="username" href="/MintCashew" title="@MintCashew">@MintCashew</a></div>
+                    <span class="tweet-date"><a href="/MintCashew/status/2075008812139041240#m" title="Jul 9, 2026 · 12:07 AM UTC">Jul 9</a></span>
+                  </div></div>
+              </div>
+              <div class="tweet-content media-body" dir="auto">Animals in furry art</div>
+              <div class="attachments"><div class="gallery-row" style=""><div class="attachment"><a class="still-image" href="/pic/orig/media%2FHMvpg_ybYAArbwV.jpg" target="_blank"><img src="/pic/media%2FHMvpg_ybYAArbwV.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div></div></div>
+              <div class="quote quote-big"><a class="quote-link" href="/MintCashew/status/2074877486580858989#m"></a><div class="tweet-name-row">
+                  <div class="fullname-and-username"><img class="avatar round mini" src="/pic/profile_images%2F1970142955060285441%2FVcK99aud_mini.jpg" alt="" loading="lazy" /><a class="fullname" href="/MintCashew" title="Cashew 🔜 FURUM">Cashew 🔜 FURUM</a><a class="username" href="/MintCashew" title="@MintCashew">@MintCashew</a></div>
+                  <span class="tweet-date"><a href="/MintCashew/status/2074877486580858989#m" title="Jul 8, 2026 · 3:25 PM UTC">Jul 8</a></span>
+                </div><div class="quote-text" dir="auto">A visit to the vet</div><div class="quote-media-container"><div class="attachments"><div class="gallery-row" style=""><div class="attachment"><a class="still-image" href="/pic/orig/media%2FHMtyEcRa8AAEIQl.jpg" target="_blank"><img src="/pic/media%2FHMtyEcRa8AAEIQl.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div></div></div></div></div>
+              <div class="tweet-stats">
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-comment" title=""></span> 203</div></span>
+                <a class="tweet-stat" href="/MintCashew/status/2075008812139041240/retweets" title="Retweets"><div class="icon-container"><span class="icon-retweet" title=""></span> 15,593</div></a>
+                <a class="tweet-stat" href="/MintCashew/status/2075008812139041240/quotes" title="Quote Tweets"><div class="icon-container"><span class="icon-quote" title=""></span> 100</div></a>
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-heart" title=""></span> 284,024</div></span>
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-views" title=""></span> 3,500,153</div></span>
+                <span class="tweet-stat source">iPhone</span>
+              </div>
+            </div>
+          </div>
+          <div class="timeline-item " data-username="_lil_sirius">
+            <a class="tweet-link" href="/_lil_sirius/status/2124136066424656233#m"></a>
+            <div class="tweet-body">
+              <div>
+                <div class="retweet-header">
+                  <a href="/CollapsedArchie"><div class="icon-container"><span class="icon-retweet" title=""></span> Archie retweeted</div></a>
+                  <span class="tweet-date retweet-date">
+                    <span class="retweet-date-sep"> · </span>
+                    <a href="/CollapsedArchie/status/2128654687524024624#m" title="Dec 4, 2026 · 12:56 AM UTC">40s</a>
+                  </span>
+                </div>
+                <div class="tweet-header"><a class="tweet-avatar" href="/_lil_sirius"><img class="avatar round" src="/pic/profile_images%2F2051267428731039744%2F-I-Tv-c4_bigger.jpg" alt="" loading="lazy" /></a><div class="tweet-name-row">
+                    <div class="fullname-and-username"><a class="fullname" href="/_lil_sirius" title="Lil Sirius | comms open on Vgen">Lil Sirius | comms open on Vgen</a><a class="username" href="/_lil_sirius" title="@_lil_sirius">@_lil_sirius</a></div>
+                    <span class="tweet-date"><a href="/_lil_sirius/status/2124136066424656233#m" title="Nov 21, 2026 · 1:41 PM UTC">Nov 21</a></span>
+                  </div></div>
+              </div>
+              <div class="tweet-content media-body" dir="auto">Sketchy and sketch style of furry art open! Really good for simple fursona designs! Here I have the refs side by side for easy comparison! Let me bring your Sona to life!
+<a href="/search?f=tweets&q=%23furry">#furry</a> <a href="/search?f=tweets&q=%23furryart">#furryart</a></div>
+              <div class="attachments">
+                <div class="gallery-row" style="">
+                  <div class="attachment"><a class="still-image" href="/pic/orig/media%2FHXpyc2PXcAARN-8.jpg" target="_blank"><img src="/pic/media%2FHXpyc2PXcAARN-8.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div>
+                  <div class="attachment"><a class="still-image" href="/pic/orig/media%2FHXpyddRWoAAQXwG.jpg" target="_blank"><img src="/pic/media%2FHXpyddRWoAAQXwG.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div>
+                  <div class="attachment"><a class="still-image" href="/pic/orig/media%2FHXpyeByXwAAp-zS.jpg" target="_blank"><img src="/pic/media%2FHXpyeByXwAAp-zS.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div>
+                </div>
+                <div class="gallery-row" style="margin-top: .25em; ">
+                  <div class="attachment"><a class="still-image" href="/pic/orig/media%2FHXpyekfWgAAvjTQ.jpg" target="_blank"><img src="/pic/media%2FHXpyekfWgAAvjTQ.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div>
+                  <div class="attachment"><a class="still-image" href="/pic/orig/media%2FHXpyfFjXEAASu0o.jpg" target="_blank"><img src="/pic/media%2FHXpyfFjXEAASu0o.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div>
+                </div>
+              </div>
+              <div class="tweet-stats">
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-comment" title=""></span> 1</div></span>
+                <a class="tweet-stat" href="/_lil_sirius/status/2124136066424656233/retweets" title="Retweets"><div class="icon-container"><span class="icon-retweet" title=""></span> 8</div></a>
+                <a class="tweet-stat" href="/_lil_sirius/status/2124136066424656233/quotes" title="Quote Tweets"><div class="icon-container"><span class="icon-quote" title=""></span> 2</div></a>
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-heart" title=""></span> 25</div></span>
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-views" title=""></span> 1,103</div></span>
+                <span class="tweet-stat source">Android</span>
+              </div>
+            </div>
+          </div>
+          <div class="timeline-item " data-username="Goobert_Offical">
+            <a class="tweet-link" href="/Goobert_Offical/status/2128654542355206611#m"></a>
+            <div class="tweet-body">
+              <div><div class="tweet-header"><a class="tweet-avatar" href="/Goobert_Offical"><img class="avatar round" src="/pic/profile_images%2F2127160519660285952%2FBoT_Rkqp_bigger.jpg" alt="" loading="lazy" /></a><div class="tweet-name-row">
+                    <div class="fullname-and-username"><a class="fullname" href="/Goobert_Offical" title="Goobert smoothie">Goobert smoothie</a><a class="username" href="/Goobert_Offical" title="@Goobert_Offical">@Goobert_Offical</a></div>
+                    <span class="tweet-date"><a href="/Goobert_Offical/status/2128654542355206611#m" title="Dec 4, 2026 · 12:56 AM UTC">1m</a></span>
+                  </div></div></div>
+              <div class="tweet-content media-body" dir="auto">Another Celeste thing ig
+
+<a href="/search?f=tweets&q=%23furry">#furry</a> <a href="/search?f=tweets&q=%23furryart">#furryart</a> <a href="/search?f=tweets&q=%23OC">#OC</a> <a href="/search?f=tweets&q=%23art">#art</a> <a href="/search?f=tweets&q=%23digitalart">#digitalart</a> <a href="/search?f=tweets&q=%23anthroart">#anthroart</a></div>
+              <div class="attachments"><div class="gallery-row" style=""><div class="attachment"><a class="still-image" href="/pic/orig/media%2FHYqAAOrXEAAQbu2.jpg" target="_blank"><img src="/pic/media%2FHYqAAOrXEAAQbu2.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div></div></div>
+              <div class="tweet-stats">
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-comment" title=""></span></div></span>
+                <a class="tweet-stat" href="/Goobert_Offical/status/2128654542355206611/retweets" title="Retweets"><div class="icon-container"><span class="icon-retweet" title=""></span></div></a>
+                <a class="tweet-stat" href="/Goobert_Offical/status/2128654542355206611/quotes" title="Quote Tweets"><div class="icon-container"><span class="icon-quote" title=""></span></div></a>
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-heart" title=""></span></div></span>
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-views" title=""></span> 5</div></span>
+                <span class="tweet-stat source"></span>
+              </div>
+            </div>
+          </div>
+          <div class="timeline-item " data-username="Something_wol">
+            <a class="tweet-link" href="/Something_wol/status/2128634717809627534#m"></a>
+            <div class="tweet-body">
+              <div>
+                <div class="retweet-header">
+                  <a href="/PezSqueaksune"><div class="icon-container"><span class="icon-retweet" title=""></span> Pez Squeaksune@NextCon?? retweeted</div></a>
+                  <span class="tweet-date retweet-date">
+                    <span class="retweet-date-sep"> · </span>
+                    <a href="/PezSqueaksune/status/2128654380928782662#m" title="Dec 4, 2026 · 12:55 AM UTC">1m</a>
+                  </span>
+                </div>
+                <div class="tweet-header"><a class="tweet-avatar" href="/Something_wol"><img class="avatar round" src="/pic/profile_images%2F2035685357346574336%2FRjpWe4UT_bigger.jpg" alt="" loading="lazy" /></a><div class="tweet-name-row">
+                    <div class="fullname-and-username"><a class="fullname" href="/Something_wol" title="BwolT">BwolT</a><a class="username" href="/Something_wol" title="@Something_wol">@Something_wol</a></div>
+                    <span class="tweet-date"><a href="/Something_wol/status/2128634717809627534#m" title="Dec 3, 2026 · 11:37 PM UTC">1h</a></span>
+                  </div></div>
+              </div>
+              <div class="tweet-content media-body" dir="auto">Adorable Expie in a blue scarf for <a href="/Da_Trash_Panda" title="🌙VenetianServal☀️">@Da_Trash_Panda</a> !
+
+<a href="/search?f=tweets&q=%23art">#art</a> <a href="/search?f=tweets&q=%23artmoots">#artmoots</a> <a href="/search?f=tweets&q=%23furry">#furry</a> <a href="/search?f=tweets&q=%23scavprototype">#scavprototype</a> <a href="/search?f=tweets&q=%23casualtiesunknown">#casualtiesunknown</a></div>
+              <div class="attachments"><div class="gallery-row" style=""><div class="attachment"><a class="still-image" href="/pic/orig/media%2FHYps81nbEAAAHd8.jpg" target="_blank"><img src="/pic/media%2FHYps81nbEAAAHd8.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div></div></div>
+              <div class="tweet-stats">
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-comment" title=""></span> 1</div></span>
+                <a class="tweet-stat" href="/Something_wol/status/2128634717809627534/retweets" title="Retweets"><div class="icon-container"><span class="icon-retweet" title=""></span> 6</div></a>
+                <a class="tweet-stat" href="/Something_wol/status/2128634717809627534/quotes" title="Quote Tweets"><div class="icon-container"><span class="icon-quote" title=""></span></div></a>
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-heart" title=""></span> 43</div></span>
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-views" title=""></span> 339</div></span>
+                <span class="tweet-stat source">Android</span>
+              </div>
+            </div>
+          </div>
+          <div class="timeline-item " data-username="Kuro_Kwookie">
+            <a class="tweet-link" href="/Kuro_Kwookie/status/2081684576330735896#m"></a>
+            <div class="tweet-body">
+              <div>
+                <div class="retweet-header">
+                  <a href="/YoshiTheWolf"><div class="icon-container"><span class="icon-retweet" title=""></span> Yoshi The Wolf retweeted</div></a>
+                  <span class="tweet-date retweet-date">
+                    <span class="retweet-date-sep"> · </span>
+                    <a href="/YoshiTheWolf/status/2128654044696612930#m" title="Dec 4, 2026 · 12:54 AM UTC">3m</a>
+                  </span>
+                </div>
+                <div class="tweet-header"><a class="tweet-avatar" href="/Kuro_Kwookie"><img class="avatar round" src="/pic/profile_images%2F2093139387081195520%2FhP0yHJKy_bigger.jpg" alt="" loading="lazy" /></a><div class="tweet-name-row">
+                    <div class="fullname-and-username"><a class="fullname" href="/Kuro_Kwookie" title="Kurooo">Kurooo</a><a class="username" href="/Kuro_Kwookie" title="@Kuro_Kwookie">@Kuro_Kwookie</a></div>
+                    <span class="tweet-date"><a href="/Kuro_Kwookie/status/2081684576330735896#m" title="Jul 27, 2026 · 10:14 AM UTC">Jul 27</a></span>
+                  </div></div>
+              </div>
+              <div class="tweet-content media-body" dir="auto">Rushed Fennix render ^^ 
+
+made it in an hour lowk 
+
+<a href="/search?f=tweets&q=%23Fennix">#Fennix</a> <a href="/search?f=tweets&q=%23Fortnite">#Fortnite</a> <a href="/search?f=tweets&q=%23Furry">#Furry</a> <a href="/search?f=tweets&q=%23FortniteArt">#FortniteArt</a> <a href="/search?f=tweets&q=%23Art">#Art</a>  <a href="/search?f=tweets&q=%23BrakePipes">#BrakePipes</a></div>
+              <div class="attachments"><div class="gallery-row" style=""><div class="attachment"><a class="still-image" href="/pic/orig/media%2FHOOhFtfasAA7tnT.jpg" target="_blank"><img src="/pic/media%2FHOOhFtfasAA7tnT.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div></div></div>
+              <div class="tweet-stats">
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-comment" title=""></span> 1</div></span>
+                <a class="tweet-stat" href="/Kuro_Kwookie/status/2081684576330735896/retweets" title="Retweets"><div class="icon-container"><span class="icon-retweet" title=""></span> 44</div></a>
+                <a class="tweet-stat" href="/Kuro_Kwookie/status/2081684576330735896/quotes" title="Quote Tweets"><div class="icon-container"><span class="icon-quote" title=""></span></div></a>
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-heart" title=""></span> 543</div></span>
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-views" title=""></span> 6,140</div></span>
+                <span class="tweet-stat source">Android</span>
+              </div>
+            </div>
+          </div>
+          <div class="timeline-item " data-username="Kuro_Kwookie">
+            <a class="tweet-link" href="/Kuro_Kwookie/status/2104535789355122823#m"></a>
+            <div class="tweet-body">
+              <div>
+                <div class="retweet-header">
+                  <a href="/YoshiTheWolf"><div class="icon-container"><span class="icon-retweet" title=""></span> Yoshi The Wolf retweeted</div></a>
+                  <span class="tweet-date retweet-date">
+                    <span class="retweet-date-sep"> · </span>
+                    <a href="/YoshiTheWolf/status/2128653367266443762#m" title="Dec 4, 2026 · 12:51 AM UTC">5m</a>
+                  </span>
+                </div>
+                <div class="tweet-header"><a class="tweet-avatar" href="/Kuro_Kwookie"><img class="avatar round" src="/pic/profile_images%2F2093139387081195520%2FhP0yHJKy_bigger.jpg" alt="" loading="lazy" /></a><div class="tweet-name-row">
+                    <div class="fullname-and-username"><a class="fullname" href="/Kuro_Kwookie" title="Kurooo">Kurooo</a><a class="username" href="/Kuro_Kwookie" title="@Kuro_Kwookie">@Kuro_Kwookie</a></div>
+                    <span class="tweet-date"><a href="/Kuro_Kwookie/status/2104535789355122823#m" title="Sep 28, 2026 · 11:36 AM UTC">Sep 28</a></span>
+                  </div></div>
+              </div>
+              <div class="tweet-content media-body" dir="auto">Fennix !!
+
+This model isn’t even finished 😭
+
+<a href="/search?f=tweets&q=%23Fennix">#Fennix</a> <a href="/search?f=tweets&q=%23Fortnite">#Fortnite</a> <a href="/search?f=tweets&q=%23Furry">#Furry</a> <a href="/search?f=tweets&q=%23Art">#Art</a> <a href="/search?f=tweets&q=%23FortniteArt">#FortniteArt</a> <a href="/search?f=tweets&q=%23FortniteFurry">#FortniteFurry</a></div>
+              <div class="attachments"><div class="gallery-row" style=""><div class="attachment"><a class="still-image" href="/pic/orig/media%2FHTTQJULbQAADKY2.jpg" target="_blank"><img src="/pic/media%2FHTTQJULbQAADKY2.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div></div></div>
+              <div class="tweet-stats">
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-comment" title=""></span> 5</div></span>
+                <a class="tweet-stat" href="/Kuro_Kwookie/status/2104535789355122823/retweets" title="Retweets"><div class="icon-container"><span class="icon-retweet" title=""></span> 74</div></a>
+                <a class="tweet-stat" href="/Kuro_Kwookie/status/2104535789355122823/quotes" title="Quote Tweets"><div class="icon-container"><span class="icon-quote" title=""></span> 1</div></a>
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-heart" title=""></span> 649</div></span>
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-views" title=""></span> 6,253</div></span>
+                <span class="tweet-stat source">Android</span>
+              </div>
+            </div>
+          </div>
+          <div class="timeline-item " data-username="furonlyX">
+            <a class="tweet-link" href="/furonlyX/status/2122390022380806539#m"></a>
+            <div class="tweet-body">
+              <div>
+                <div class="retweet-header">
+                  <a href="/YoshiTheWolf"><div class="icon-container"><span class="icon-retweet" title=""></span> Yoshi The Wolf retweeted</div></a>
+                  <span class="tweet-date retweet-date">
+                    <span class="retweet-date-sep"> · </span>
+                    <a href="/YoshiTheWolf/status/2128653256809427285#m" title="Dec 4, 2026 · 12:50 AM UTC">6m</a>
+                  </span>
+                </div>
+                <div class="tweet-header"><a class="tweet-avatar" href="/furonlyX"><img class="avatar round" src="/pic/profile_images%2F2062068224414339072%2Fp4MqSTO-_bigger.jpg" alt="" loading="lazy" /></a><div class="tweet-name-row">
+                    <div class="fullname-and-username"><a class="fullname" href="/furonlyX" title="Only Furries">Only Furries</a><a class="username" href="/furonlyX" title="@furonlyX">@furonlyX</a></div>
+                    <span class="tweet-date"><a href="/furonlyX/status/2122390022380806539#m" title="Nov 16, 2026 · 6:03 PM UTC">Nov 16</a></span>
+                  </div></div>
+              </div>
+              <div class="tweet-content media-body" dir="auto">Art by 🎨<a href="/toastking0210" title="吐司王 ToastKing">@toastking0210</a> 
+<a href="/search?f=tweets&q=%23furry">#furry</a> <a href="/search?f=tweets&q=%23furryart">#furryart</a> <a href="/search?f=tweets&q=%23artwork">#artwork</a></div>
+              <div class="attachments"><div class="gallery-row" style=""><div class="attachment"><a class="still-image" href="/pic/orig/media%2FHXQ-ekWWUAAJZqM.jpg" target="_blank"><img src="/pic/media%2FHXQ-ekWWUAAJZqM.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div></div></div>
+              <div class="tweet-stats">
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-comment" title=""></span></div></span>
+                <a class="tweet-stat" href="/furonlyX/status/2122390022380806539/retweets" title="Retweets"><div class="icon-container"><span class="icon-retweet" title=""></span> 141</div></a>
+                <a class="tweet-stat" href="/furonlyX/status/2122390022380806539/quotes" title="Quote Tweets"><div class="icon-container"><span class="icon-quote" title=""></span></div></a>
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-heart" title=""></span> 2,635</div></span>
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-views" title=""></span> 13,926</div></span>
+                <span class="tweet-stat source">Android</span>
+              </div>
+            </div>
+          </div>
+          <div class="timeline-item " data-username="FurryAshton">
+            <a class="tweet-link" href="/FurryAshton/status/2128578893842182585#m"></a>
+            <div class="tweet-body">
+              <div>
+                <div class="retweet-header">
+                  <a href="/Omegalizard2000"><div class="icon-container"><span class="icon-retweet" title=""></span> Omegalizard2000 retweeted</div></a>
+                  <span class="tweet-date retweet-date">
+                    <span class="retweet-date-sep"> · </span>
+                    <a href="/Omegalizard2000/status/2128653101221429413#m" title="Dec 4, 2026 · 12:50 AM UTC">6m</a>
+                  </span>
+                </div>
+                <div class="tweet-header"><a class="tweet-avatar" href="/FurryAshton"><img class="avatar round" src="/pic/profile_images%2F2076127222184767488%2F-BwLoeSl_bigger.jpg" alt="" loading="lazy" /></a><div class="tweet-name-row">
+                    <div class="fullname-and-username">
+                      <a class="fullname" href="/FurryAshton" title="FluffyAshton 🫍🐉✨">FluffyAshton 🫍🐉✨</a>
+                      <div class="verified-icon blue">
+                        <div class="icon-container"><span class="icon-circle verified-icon-circle" title="Verified blue account"></span></div>
+                        <div class="icon-container"><span class="icon-ok verified-icon-check" title="Verified blue account"></span></div>
+                      </div>
+                      <a class="username" href="/FurryAshton" title="@FurryAshton">@FurryAshton</a>
+                    </div>
+                    <span class="tweet-date"><a href="/FurryAshton/status/2128578893842182585#m" title="Dec 3, 2026 · 7:55 PM UTC">5h</a></span>
+                  </div></div>
+              </div>
+              <div class="tweet-content media-body" dir="auto"><a href="/search?f=tweets&q=%23furry">#furry</a> <a href="/search?f=tweets&q=%23furryart">#furryart</a> <a href="/search?f=tweets&q=%23bara">#bara</a> 
+
+Ryujin Art Summary (2)</div>
+              <div class="attachments">
+                <div class="gallery-row" style="">
+                  <div class="attachment"><a class="still-image" href="/pic/orig/media%2FHYo7K7mWcAAwEzx.jpg" target="_blank"><img src="/pic/media%2FHYo7K7mWcAAwEzx.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div>
+                  <div class="attachment"><a class="still-image" href="/pic/orig/media%2FHYo7K7mXQAAXkSh.jpg" target="_blank"><img src="/pic/media%2FHYo7K7mXQAAXkSh.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div>
+                </div>
+                <div class="gallery-row" style="margin-top: .25em; ">
+                  <div class="attachment"><a class="still-image" href="/pic/orig/media%2FHYo7K7pW0AAHXPn.jpg" target="_blank"><img src="/pic/media%2FHYo7K7pW0AAHXPn.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div>
+                  <div class="attachment"><a class="still-image" href="/pic/orig/media%2FHYo7K7pWUAAwJ3K.jpg" target="_blank"><img src="/pic/media%2FHYo7K7pWUAAwJ3K.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div>
+                </div>
+              </div>
+              <div class="tweet-stats">
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-comment" title=""></span> 4</div></span>
+                <a class="tweet-stat" href="/FurryAshton/status/2128578893842182585/retweets" title="Retweets"><div class="icon-container"><span class="icon-retweet" title=""></span> 20</div></a>
+                <a class="tweet-stat" href="/FurryAshton/status/2128578893842182585/quotes" title="Quote Tweets"><div class="icon-container"><span class="icon-quote" title=""></span></div></a>
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-heart" title=""></span> 182</div></span>
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-views" title=""></span> 1,497</div></span>
+                <span class="tweet-stat source">Android</span>
+              </div>
+            </div>
+          </div>
+          <div class="timeline-item " data-username="LirazArtMi">
+            <a class="tweet-link" href="/LirazArtMi/status/2128590763185385694#m"></a>
+            <div class="tweet-body">
+              <div>
+                <div class="retweet-header">
+                  <a href="/LirazArtMi"><div class="icon-container"><span class="icon-retweet" title=""></span> Liraz retweeted</div></a>
+                  <span class="tweet-date retweet-date">
+                    <span class="retweet-date-sep"> · </span>
+                    <a href="/LirazArtMi/status/2128652883931643971#m" title="Dec 4, 2026 · 12:49 AM UTC">7m</a>
+                  </span>
+                </div>
+                <div class="tweet-header"><a class="tweet-avatar" href="/LirazArtMi"><img class="avatar round" src="/pic/profile_images%2F2112241520229167104%2FGzYFs5X2_bigger.jpg" alt="" loading="lazy" /></a><div class="tweet-name-row">
+                    <div class="fullname-and-username"><a class="fullname" href="/LirazArtMi" title="Liraz">Liraz</a><a class="username" href="/LirazArtMi" title="@LirazArtMi">@LirazArtMi</a></div>
+                    <span class="tweet-date"><a href="/LirazArtMi/status/2128590763185385694#m" title="Dec 3, 2026 · 8:42 PM UTC">4h</a></span>
+                  </div></div>
+              </div>
+              <div class="tweet-content media-body" dir="auto">—Ese demonio tiene un halo muy largo.
+
+—Un momento, ¿un halo?
+<a href="/search?f=tweets&q=%23art">#art</a> <a href="/search?f=tweets&q=%23digitalart">#digitalart</a> <a href="/search?f=tweets&q=%23furry">#furry</a> <a href="/search?f=tweets&q=%23furryart">#furryart</a></div>
+              <div class="attachments"><div class="gallery-row" style=""><div class="attachment"><a class="still-image" href="/pic/orig/media%2FHYpGBENXkAARcjp.jpg" target="_blank"><img src="/pic/media%2FHYpGBENXkAARcjp.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div></div></div>
+              <div class="tweet-stats">
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-comment" title=""></span> 1</div></span>
+                <a class="tweet-stat" href="/LirazArtMi/status/2128590763185385694/retweets" title="Retweets"><div class="icon-container"><span class="icon-retweet" title=""></span> 1</div></a>
+                <a class="tweet-stat" href="/LirazArtMi/status/2128590763185385694/quotes" title="Quote Tweets"><div class="icon-container"><span class="icon-quote" title=""></span></div></a>
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-heart" title=""></span> 14</div></span>
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-views" title=""></span> 182</div></span>
+                <span class="tweet-stat source">Android</span>
+              </div>
+            </div>
+          </div>
+          <div class="timeline-item " data-username="Slo1kaSFW">
+            <a class="tweet-link" href="/Slo1kaSFW/status/2128371388973228459#m"></a>
+            <div class="tweet-body">
+              <div>
+                <div class="retweet-header">
+                  <a href="/VenusMoonfang"><div class="icon-container"><span class="icon-retweet" title=""></span> 𝒱 𝐸 𝒩 𝒰 𝒮 🔜 FWA2027 (1ST FURRY CON!!) retweeted</div></a>
+                  <span class="tweet-date retweet-date">
+                    <span class="retweet-date-sep"> · </span>
+                    <a href="/VenusMoonfang/status/2128652361627505001#m" title="Dec 4, 2026 · 12:47 AM UTC">9m</a>
+                  </span>
+                </div>
+                <div class="tweet-header"><a class="tweet-avatar" href="/Slo1kaSFW"><img class="avatar round" src="/pic/profile_images%2F2125434432878489600%2FX744pPJu_bigger.jpg" alt="" loading="lazy" /></a><div class="tweet-name-row">
+                    <div class="fullname-and-username"><a class="fullname" href="/Slo1kaSFW" title="🌿SLO1KA (SFW)">🌿SLO1KA (SFW)</a><a class="username" href="/Slo1kaSFW" title="@Slo1kaSFW">@Slo1kaSFW</a></div>
+                    <span class="tweet-date"><a href="/Slo1kaSFW/status/2128371388973228459#m" title="Dec 3, 2026 · 6:10 AM UTC">18h</a></span>
+                  </div></div>
+              </div>
+              <div class="tweet-content media-body" dir="auto">love this colorful art🧡</div>
+              <div class="attachments"><div class="gallery-row" style=""><div class="attachment"><a class="still-image" href="/pic/orig/media%2FHYl-Z7BagAEWLtD.jpg" target="_blank"><img src="/pic/media%2FHYl-Z7BagAEWLtD.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div></div></div>
+              <div class="tweet-stats">
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-comment" title=""></span> 3</div></span>
+                <a class="tweet-stat" href="/Slo1kaSFW/status/2128371388973228459/retweets" title="Retweets"><div class="icon-container"><span class="icon-retweet" title=""></span> 21</div></a>
+                <a class="tweet-stat" href="/Slo1kaSFW/status/2128371388973228459/quotes" title="Quote Tweets"><div class="icon-container"><span class="icon-quote" title=""></span></div></a>
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-heart" title=""></span> 324</div></span>
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-views" title=""></span> 2,752</div></span>
+                <span class="tweet-stat source">Android</span>
+              </div>
+            </div>
+          </div>
+          <div class="timeline-item " data-username="SiggiMagenta">
+            <a class="tweet-link" href="/SiggiMagenta/status/2128127757808750692#m"></a>
+            <div class="tweet-body">
+              <div>
+                <div class="retweet-header">
+                  <a href="/timtimwaynie"><div class="icon-container"><span class="icon-retweet" title=""></span> timtimtim retweeted</div></a>
+                  <span class="tweet-date retweet-date">
+                    <span class="retweet-date-sep"> · </span>
+                    <a href="/timtimwaynie/status/2128651773724512265#m" title="Dec 4, 2026 · 12:45 AM UTC">12m</a>
+                  </span>
+                </div>
+                <div class="tweet-header"><a class="tweet-avatar" href="/SiggiMagenta"><img class="avatar round" src="/pic/profile_images%2F2012148162799001601%2FBRZ47505_bigger.jpg" alt="" loading="lazy" /></a><div class="tweet-name-row">
+                    <div class="fullname-and-username"><a class="fullname" href="/SiggiMagenta" title="Siggi">Siggi</a><a class="username" href="/SiggiMagenta" title="@SiggiMagenta">@SiggiMagenta</a></div>
+                    <span class="tweet-date"><a href="/SiggiMagenta/status/2128127757808750692#m" title="Dec 2, 2026 · 2:02 PM UTC">Dec 2</a></span>
+                  </div></div>
+              </div>
+              <div class="tweet-content media-body" dir="auto">Reminded I can in fact post up to 20 photos. 
+
+So here’s a collection of the kingdom hearts furry art I have done</div>
+              <div class="attachments">
+                <div class="gallery-row" style="">
+                  <div class="attachment"><a class="still-image" href="/pic/orig/media%2FHYig5ziXcAA8mt2.jpg" target="_blank"><img src="/pic/media%2FHYig5ziXcAA8mt2.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div>
+                  <div class="attachment"><a class="still-image" href="/pic/orig/media%2FHYig5zeWwAAnLvs.jpg" target="_blank"><img src="/pic/media%2FHYig5zeWwAAnLvs.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div>
+                  <div class="attachment"><a class="still-image" href="/pic/orig/media%2FHYig5zeWsAAS9nO.jpg" target="_blank"><img src="/pic/media%2FHYig5zeWsAAS9nO.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div>
+                  <div class="attachment"><a class="still-image" href="/pic/orig/media%2FHYig5zeWUAAGA1Z.jpg" target="_blank"><img src="/pic/media%2FHYig5zeWUAAGA1Z.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div>
+                  <div class="attachment"><a class="still-image" href="/pic/orig/media%2FHYig5zgWwAARIXY.jpg" target="_blank"><img src="/pic/media%2FHYig5zgWwAARIXY.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div>
+                  <div class="attachment"><a class="still-image" href="/pic/orig/media%2FHYig5zdWYAEHTu-.jpg" target="_blank"><img src="/pic/media%2FHYig5zdWYAEHTu-.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div>
+                  <div class="attachment"><a class="still-image" href="/pic/orig/media%2FHYig5zkW8AABeRA.jpg" target="_blank"><img src="/pic/media%2FHYig5zkW8AABeRA.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div>
+                  <div class="attachment"><a class="still-image" href="/pic/orig/media%2FHYig5zgWoAAW09-.jpg" target="_blank"><img src="/pic/media%2FHYig5zgWoAAW09-.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div>
+                  <div class="attachment"><a class="still-image" href="/pic/orig/media%2FHYig5zbXkAA3EYd.jpg" target="_blank"><img src="/pic/media%2FHYig5zbXkAA3EYd.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div>
+                </div>
+                <div class="gallery-row" style="margin-top: .25em; ">
+                  <div class="attachment"><a class="still-image" href="/pic/orig/media%2FHYig5ziXQAIXbRk.jpg" target="_blank"><img src="/pic/media%2FHYig5ziXQAIXbRk.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div>
+                  <div class="attachment"><a class="still-image" href="/pic/orig/media%2FHYig5zwWoAASPDp.jpg" target="_blank"><img src="/pic/media%2FHYig5zwWoAASPDp.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div>
+                  <div class="attachment"><a class="still-image" href="/pic/orig/media%2FHYig5zgXIAAMMQP.jpg" target="_blank"><img src="/pic/media%2FHYig5zgXIAAMMQP.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div>
+                  <div class="attachment"><a class="still-image" href="/pic/orig/media%2FHYig5zcXIAAWzur.jpg" target="_blank"><img src="/pic/media%2FHYig5zcXIAAWzur.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div>
+                  <div class="attachment"><a class="still-image" href="/pic/orig/media%2FHYig5zeW8AITaPw.jpg" target="_blank"><img src="/pic/media%2FHYig5zeW8AITaPw.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div>
+                  <div class="attachment"><a class="still-image" href="/pic/orig/media%2FHYig5znXMAAi4--.jpg" target="_blank"><img src="/pic/media%2FHYig5znXMAAi4--.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div>
+                  <div class="attachment"><a class="still-image" href="/pic/orig/media%2FHYig5zhWMAA4vgp.jpg" target="_blank"><img src="/pic/media%2FHYig5zhWMAA4vgp.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div>
+                  <div class="attachment"><a class="still-image" href="/pic/orig/media%2FHYig52pXUAA2bG3.jpg" target="_blank"><img src="/pic/media%2FHYig52pXUAA2bG3.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div>
+                  <div class="attachment"><a class="still-image" href="/pic/orig/media%2FHYig5zhWEAEvN0d.jpg" target="_blank"><img src="/pic/media%2FHYig5zhWEAEvN0d.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div>
+                </div>
+              </div>
+              <div class="tweet-stats">
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-comment" title=""></span> 57</div></span>
+                <a class="tweet-stat" href="/SiggiMagenta/status/2128127757808750692/retweets" title="Retweets"><div class="icon-container"><span class="icon-retweet" title=""></span> 1,754</div></a>
+                <a class="tweet-stat" href="/SiggiMagenta/status/2128127757808750692/quotes" title="Quote Tweets"><div class="icon-container"><span class="icon-quote" title=""></span> 19</div></a>
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-heart" title=""></span> 10,493</div></span>
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-views" title=""></span> 111,108</div></span>
+                <span class="tweet-stat source">iPhone</span>
+              </div>
+            </div>
+          </div>
+          <div class="timeline-item " data-username="SYN3RGY_NE">
+            <a class="tweet-link" href="/SYN3RGY_NE/status/2128651509747642458#m"></a>
+            <div class="tweet-body">
+              <div><div class="tweet-header"><a class="tweet-avatar" href="/SYN3RGY_NE"><img class="avatar round" src="/pic/profile_images%2F2042861069597839361%2FqLu67Wfi_bigger.jpg" alt="" loading="lazy" /></a><div class="tweet-name-row">
+                    <div class="fullname-and-username"><a class="fullname" href="/SYN3RGY_NE" title="SYN3RGY｜Furry ケモノ VN &amp; Art">SYN3RGY｜Furry ケモノ VN &amp; Art</a><a class="username" href="/SYN3RGY_NE" title="@SYN3RGY_NE">@SYN3RGY_NE</a></div>
+                    <span class="tweet-date"><a href="/SYN3RGY_NE/status/2128651509747642458#m" title="Dec 4, 2026 · 12:44 AM UTC">13m</a></span>
+                  </div></div></div>
+              <div class="tweet-content media-body" dir="auto">I was holding off posting stuff, especially art, because I was worried about posts being incorrectly labeled and shadow bans. I got a search ban not that long ago but it got lifted eventually. But I had to remove posts for it to go away 😭 Maybe now it's safe</div>
+              <div class="quote quote-big"><a class="quote-link" href="/michaelo/status/2128513561333002339#m"></a><div class="tweet-name-row">
+                  <div class="fullname-and-username">
+                    <img class="avatar round mini" src="/pic/profile_images%2F2116787003388002304%2F-KAOz96j_mini.jpg" alt="" loading="lazy" />
+                    <a class="fullname" href="/michaelo" title="Michael O'Herlihy">Michael O&#x27;Herlihy</a>
+                    <div class="verified-icon blue">
+                      <div class="icon-container"><span class="icon-circle verified-icon-circle" title="Verified blue account"></span></div>
+                      <div class="icon-container"><span class="icon-ok verified-icon-check" title="Verified blue account"></span></div>
+                    </div>
+                    <a class="username" href="/michaelo" title="@michaelo">@michaelo</a>
+                  </div>
+                  <span class="tweet-date"><a href="/michaelo/status/2128513561333002339#m" title="Dec 3, 2026 · 3:35 PM UTC">9h</a></span>
+                </div><div class="quote-text" dir="auto">Update on the sensitive media labels: our automation was incorrectly treating some suggestive posts as adult content, and the label was applied too broadly. We’ve fixed the automation behind it, and we’re working through affected accounts.
+
+Most people who got labeled want to follow the rules, and we need to be clearer about what triggers the label and what you can do about it. We’re working on that. Follow <a href="/Safety" title="Safety">@Safety</a> for updates.</div></div>
+              <div class="tweet-stats">
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-comment" title=""></span></div></span>
+                <a class="tweet-stat" href="/SYN3RGY_NE/status/2128651509747642458/retweets" title="Retweets"><div class="icon-container"><span class="icon-retweet" title=""></span></div></a>
+                <a class="tweet-stat" href="/SYN3RGY_NE/status/2128651509747642458/quotes" title="Quote Tweets"><div class="icon-container"><span class="icon-quote" title=""></span></div></a>
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-heart" title=""></span></div></span>
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-views" title=""></span> 4</div></span>
+                <span class="tweet-stat source"></span>
+              </div>
+            </div>
+          </div>
+          <div class="timeline-item " data-username="Kuro_Kwookie">
+            <a class="tweet-link" href="/Kuro_Kwookie/status/2099344437730316720#m"></a>
+            <div class="tweet-body">
+              <div>
+                <div class="retweet-header">
+                  <a href="/YoshiTheWolf"><div class="icon-container"><span class="icon-retweet" title=""></span> Yoshi The Wolf retweeted</div></a>
+                  <span class="tweet-date retweet-date">
+                    <span class="retweet-date-sep"> · </span>
+                    <a href="/YoshiTheWolf/status/2128651360593916131#m" title="Dec 4, 2026 · 12:43 AM UTC">13m</a>
+                  </span>
+                </div>
+                <div class="tweet-header"><a class="tweet-avatar" href="/Kuro_Kwookie"><img class="avatar round" src="/pic/profile_images%2F2093139387081195520%2FhP0yHJKy_bigger.jpg" alt="" loading="lazy" /></a><div class="tweet-name-row">
+                    <div class="fullname-and-username"><a class="fullname" href="/Kuro_Kwookie" title="Kurooo">Kurooo</a><a class="username" href="/Kuro_Kwookie" title="@Kuro_Kwookie">@Kuro_Kwookie</a></div>
+                    <span class="tweet-date"><a href="/Kuro_Kwookie/status/2099344437730316720#m" title="Sep 14, 2026 · 3:48 AM UTC">Sep 14</a></span>
+                  </div></div>
+              </div>
+              <div class="tweet-content media-body" dir="auto">Render gift for <a href="/CerberusReskin" title="Is there a Cerberus Reskin Yet?">@CerberusReskin</a> 
+
+<a href="/search?f=tweets&q=%23Cerberus">#Cerberus</a> <a href="/search?f=tweets&q=%23Fortnite">#Fortnite</a> <a href="/search?f=tweets&q=%23Furry">#Furry</a> <a href="/search?f=tweets&q=%23FortniteFurry">#FortniteFurry</a> <a href="/search?f=tweets&q=%23FortniteArt">#FortniteArt</a> <a href="/search?f=tweets&q=%23Art">#Art</a></div>
+              <div class="attachments"><div class="gallery-row" style=""><div class="attachment"><a class="still-image" href="/pic/orig/media%2FHSJeozVacAAJ6Ca.jpg" target="_blank"><img src="/pic/media%2FHSJeozVacAAJ6Ca.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div></div></div>
+              <div class="tweet-stats">
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-comment" title=""></span> 4</div></span>
+                <a class="tweet-stat" href="/Kuro_Kwookie/status/2099344437730316720/retweets" title="Retweets"><div class="icon-container"><span class="icon-retweet" title=""></span> 60</div></a>
+                <a class="tweet-stat" href="/Kuro_Kwookie/status/2099344437730316720/quotes" title="Quote Tweets"><div class="icon-container"><span class="icon-quote" title=""></span></div></a>
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-heart" title=""></span> 508</div></span>
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-views" title=""></span> 5,198</div></span>
+                <span class="tweet-stat source">Android</span>
+              </div>
+            </div>
+          </div>
+          <div class="timeline-item " data-username="BonkHeeler">
+            <a class="tweet-link" href="/BonkHeeler/status/2127342194595868778#m"></a>
+            <div class="tweet-body">
+              <div>
+                <div class="retweet-header">
+                  <a href="/CollapsedArchie"><div class="icon-container"><span class="icon-retweet" title=""></span> Archie retweeted</div></a>
+                  <span class="tweet-date retweet-date">
+                    <span class="retweet-date-sep"> · </span>
+                    <a href="/CollapsedArchie/status/2128650931768090808#m" title="Dec 4, 2026 · 12:41 AM UTC">15m</a>
+                  </span>
+                </div>
+                <div class="tweet-header"><a class="tweet-avatar" href="/BonkHeeler"><img class="avatar round" src="/pic/profile_images%2F2110126022385717248%2FPqMJ9aWR_bigger.jpg" alt="" loading="lazy" /></a><div class="tweet-name-row">
+                    <div class="fullname-and-username">
+                      <a class="fullname" href="/BonkHeeler" title="Ryder">Ryder</a>
+                      <div class="verified-icon blue">
+                        <div class="icon-container"><span class="icon-circle verified-icon-circle" title="Verified blue account"></span></div>
+                        <div class="icon-container"><span class="icon-ok verified-icon-check" title="Verified blue account"></span></div>
+                      </div>
+                      <a class="username" href="/BonkHeeler" title="@BonkHeeler">@BonkHeeler</a>
+                    </div>
+                    <span class="tweet-date"><a href="/BonkHeeler/status/2127342194595868778#m" title="Nov 30, 2026 · 10:01 AM UTC">Nov 30</a></span>
+                  </div></div>
+              </div>
+              <div class="tweet-content media-body" dir="auto">PEAK art i received for artfight 2026 from Sigma.virus on tiktok!
+
+<a href="/search?f=tweets&q=%23furry">#furry</a> <a href="/search?f=tweets&q=%23fursona">#fursona</a> <a href="/search?f=tweets&q=%23furryart">#furryart</a> <a href="/search?f=tweets&q=%23furryfandom">#furryfandom</a> <a href="/search?f=tweets&q=%23fursonaart">#fursonaart</a> <a href="/search?f=tweets&q=%23artfight">#artfight</a></div>
+              <div class="attachments"><div class="gallery-row" style=""><div class="attachment"><a class="still-image" href="/pic/orig/media%2FHYXLovTWwAAVB-d.jpg" target="_blank"><img src="/pic/media%2FHYXLovTWwAAVB-d.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div></div></div>
+              <div class="tweet-stats">
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-comment" title=""></span> 1</div></span>
+                <a class="tweet-stat" href="/BonkHeeler/status/2127342194595868778/retweets" title="Retweets"><div class="icon-container"><span class="icon-retweet" title=""></span> 4</div></a>
+                <a class="tweet-stat" href="/BonkHeeler/status/2127342194595868778/quotes" title="Quote Tweets"><div class="icon-container"><span class="icon-quote" title=""></span></div></a>
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-heart" title=""></span> 38</div></span>
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-views" title=""></span> 659</div></span>
+                <span class="tweet-stat source">Android</span>
+              </div>
+            </div>
+          </div>
+          <div class="timeline-item " data-username="Kuro_Kwookie">
+            <a class="tweet-link" href="/Kuro_Kwookie/status/2093044676794458409#m"></a>
+            <div class="tweet-body">
+              <div>
+                <div class="retweet-header">
+                  <a href="/YoshiTheWolf"><div class="icon-container"><span class="icon-retweet" title=""></span> Yoshi The Wolf retweeted</div></a>
+                  <span class="tweet-date retweet-date">
+                    <span class="retweet-date-sep"> · </span>
+                    <a href="/YoshiTheWolf/status/2128650815447421004#m" title="Dec 4, 2026 · 12:41 AM UTC">16m</a>
+                  </span>
+                </div>
+                <div class="tweet-header"><a class="tweet-avatar" href="/Kuro_Kwookie"><img class="avatar round" src="/pic/profile_images%2F2093139387081195520%2FhP0yHJKy_bigger.jpg" alt="" loading="lazy" /></a><div class="tweet-name-row">
+                    <div class="fullname-and-username"><a class="fullname" href="/Kuro_Kwookie" title="Kurooo">Kurooo</a><a class="username" href="/Kuro_Kwookie" title="@Kuro_Kwookie">@Kuro_Kwookie</a></div>
+                    <span class="tweet-date"><a href="/Kuro_Kwookie/status/2093044676794458409#m" title="Aug 27, 2026 · 6:35 PM UTC">Aug 27</a></span>
+                  </div></div>
+              </div>
+              <div class="tweet-content media-body" dir="auto">Cerberus 
+
+<a href="/search?f=tweets&q=%23Cerberus">#Cerberus</a> <a href="/search?f=tweets&q=%23Fortnite">#Fortnite</a> <a href="/search?f=tweets&q=%23Furry">#Furry</a> <a href="/search?f=tweets&q=%23FortniteArt">#FortniteArt</a> <a href="/search?f=tweets&q=%23Art">#Art</a></div>
+              <div class="attachments"><div class="gallery-row" style=""><div class="attachment"><a class="still-image" href="/pic/orig/media%2FHQv9CiCbwAAC6Zz.jpg" target="_blank"><img src="/pic/media%2FHQv9CiCbwAAC6Zz.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div></div></div>
+              <div class="tweet-stats">
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-comment" title=""></span> 5</div></span>
+                <a class="tweet-stat" href="/Kuro_Kwookie/status/2093044676794458409/retweets" title="Retweets"><div class="icon-container"><span class="icon-retweet" title=""></span> 81</div></a>
+                <a class="tweet-stat" href="/Kuro_Kwookie/status/2093044676794458409/quotes" title="Quote Tweets"><div class="icon-container"><span class="icon-quote" title=""></span></div></a>
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-heart" title=""></span> 705</div></span>
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-views" title=""></span> 10,239</div></span>
+                <span class="tweet-stat source">Android</span>
+              </div>
+            </div>
+          </div>
+          <div class="timeline-item " data-username="SOScomics">
+            <a class="tweet-link" href="/SOScomics/status/2128650333643776372#m"></a>
+            <div class="tweet-body">
+              <div><div class="tweet-header"><a class="tweet-avatar" href="/SOScomics"><img class="avatar round" src="/pic/profile_images%2F1077649289831038976%2FaGOZAcsz_bigger.jpg" alt="" loading="lazy" /></a><div class="tweet-name-row">
+                    <div class="fullname-and-username"><a class="fullname" href="/SOScomics" title="Shane Asher">Shane Asher</a><a class="username" href="/SOScomics" title="@SOScomics">@SOScomics</a></div>
+                    <span class="tweet-date"><a href="/SOScomics/status/2128650333643776372#m" title="Dec 4, 2026 · 12:39 AM UTC">17m</a></span>
+                  </div></div></div>
+              <div class="tweet-content media-body" dir="auto">Day 3 of the 25 Christmas Ornaments.  Day 3 is my very own, Jessie.  <a href="/search?f=tweets&q=%23art">#art</a> <a href="/search?f=tweets&q=%23christmas">#christmas</a> <a href="/search?f=tweets&q=%23furry">#furry</a></div>
+              <div class="attachments"><div class="gallery-row" style=""><div class="attachment"><a class="still-image" href="/pic/orig/media%2FHYp8J4RXcAAHizl.jpg" target="_blank"><img src="/pic/media%2FHYp8J4RXcAAHizl.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div></div></div>
+              <div class="tweet-stats">
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-comment" title=""></span></div></span>
+                <a class="tweet-stat" href="/SOScomics/status/2128650333643776372/retweets" title="Retweets"><div class="icon-container"><span class="icon-retweet" title=""></span></div></a>
+                <a class="tweet-stat" href="/SOScomics/status/2128650333643776372/quotes" title="Quote Tweets"><div class="icon-container"><span class="icon-quote" title=""></span></div></a>
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-heart" title=""></span> 1</div></span>
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-views" title=""></span> 17</div></span>
+                <span class="tweet-stat source"></span>
+              </div>
+            </div>
+          </div>
+          <div class="timeline-item " data-username="furonlyX">
+            <a class="tweet-link" href="/furonlyX/status/2128323371708420556#m"></a>
+            <div class="tweet-body">
+              <div>
+                <div class="retweet-header">
+                  <a href="/PoliticalDeamon"><div class="icon-container"><span class="icon-retweet" title=""></span> The Political Demon retweeted</div></a>
+                  <span class="tweet-date retweet-date">
+                    <span class="retweet-date-sep"> · </span>
+                    <a href="/PoliticalDeamon/status/2128649976708223486#m" title="Dec 4, 2026 · 12:37 AM UTC">19m</a>
+                  </span>
+                </div>
+                <div class="tweet-header"><a class="tweet-avatar" href="/furonlyX"><img class="avatar round" src="/pic/profile_images%2F2062068224414339072%2Fp4MqSTO-_bigger.jpg" alt="" loading="lazy" /></a><div class="tweet-name-row">
+                    <div class="fullname-and-username"><a class="fullname" href="/furonlyX" title="Only Furries">Only Furries</a><a class="username" href="/furonlyX" title="@furonlyX">@furonlyX</a></div>
+                    <span class="tweet-date"><a href="/furonlyX/status/2128323371708420556#m" title="Dec 3, 2026 · 3:00 AM UTC">21h</a></span>
+                  </div></div>
+              </div>
+              <div class="tweet-content media-body" dir="auto">Art by 🎨<a href="/sirCaicyo" title="🎃𝓒𝓪𝓲𝓬𝔂𝓸 🍁">@sirCaicyo</a> 
+<a href="/search?f=tweets&q=%23furry">#furry</a> <a href="/search?f=tweets&q=%23furryart">#furryart</a> <a href="/search?f=tweets&q=%23artwork">#artwork</a></div>
+              <div class="attachments"><div class="gallery-row" style=""><div class="attachment"><a class="still-image" href="/pic/orig/media%2FHYlS05iXoAAV1mx.jpg" target="_blank"><img src="/pic/media%2FHYlS05iXoAAV1mx.jpg%3Fname%3Dsmall%26format%3Dwebp" alt="" loading="lazy" /></a></div></div></div>
+              <div class="tweet-stats">
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-comment" title=""></span> 1</div></span>
+                <a class="tweet-stat" href="/furonlyX/status/2128323371708420556/retweets" title="Retweets"><div class="icon-container"><span class="icon-retweet" title=""></span> 8</div></a>
+                <a class="tweet-stat" href="/furonlyX/status/2128323371708420556/quotes" title="Quote Tweets"><div class="icon-container"><span class="icon-quote" title=""></span></div></a>
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-heart" title=""></span> 284</div></span>
+                <span class="tweet-stat"><div class="icon-container"><span class="icon-views" title=""></span> 2,183</div></span>
+                <span class="tweet-stat source">Web App</span>
+              </div>
+            </div>
+          </div>
+          <div class="show-more"><a href="?f=tweets&amp;q=furry+art&amp;cursor=DAADDAABCgABHYqAQoNa0DEKAAIdinvgMNZR_gAIAAIAAAACCAADAAAAAAgABAAAAAAKAAUdioBPCoAnEAoABh2KgE8Kf9jwCwAHAAAA8EVtUEM2d0FBQWZRL2dHSk4wdkdwL0FBQUFCUWRpbjZGRk50QVF4MktmcmVzVmtDbEhZcCs5WjNiQWZJZGlvQkNnMXJRTVIyS2ZuN1cyc0NrSFlwOHZvN1hZTGdkaW55amVaYlFUQjJLZlNKbTJqRGpIWXA5UlNFYmNGb2RpbjJDbDFyUUNSMktmK0dnMXRGR0hZcCtDM2tha1drZGlvQUhOcHFSMHgyS2ZETkwycUYwSFlwKzIrWWFzVlVkaW4rVFY5Y1FRaDJLZ0RTcW00RURIWXA3NEREV1VmNGRpbjNlRGRyUWxoMktnQ2tEVnZFdwAA">Load more</a></div>
+          <div class="top-ref"><div class="icon-container"><a class="icon-down" title="" href="#"></a></div></div>
+        </div>
+      </div></div>
+  </body>
+</html>

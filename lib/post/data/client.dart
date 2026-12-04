@@ -38,6 +38,18 @@ class PostClient {
   /// and trends through FxTwitter v2 (see `twitter.dart`).
   bool get _isTwitter => isTwitterHost(identity.host);
 
+  /// Whether this client talks to DeviantArt instead of an
+  /// e621/Danbooru host. DeviantArt has no usable API for the app:
+  /// galleries and text search go through the public RSS backend
+  /// and the detail page through oEmbed (see `deviantart.dart`).
+  bool get _isDeviantArt => isDeviantArtHost(identity.host);
+
+  /// Whether this client talks to the Yerf Historical Archive
+  /// instead of an e621/Danbooru host. Yerf is frozen static
+  /// HTML: artist galleries and the front page, parsed back into
+  /// posts (see `yerf.dart`).
+  bool get _isYerf => isYerfHost(identity.host);
+
   /// The Nitter instance this identity searches Twitter through.
   String get _twitterNitterInstance => twitterNitterInstance(identity.headers);
 
@@ -66,6 +78,20 @@ class PostClient {
   /// page. Filled as pages are fetched; the infinite scroll fetches
   /// pages in order, so a walk is normally a single hop.
   final Map<String, Map<int, String>> _faNextPages = {};
+
+  /// DeviantArt list posts by deviation id, cached when a gallery
+  /// or search page is fetched: the detail fetch needs the
+  /// deviation's canonical URL for the oEmbed call, and the id
+  /// alone cannot be turned back into a URL. The oEmbed response
+  /// is merged onto the cached list post.
+  final Map<int, Post> _deviantArtListPosts = {};
+
+  /// Yerf works by (hashed) id, cached when a front page or
+  /// artist gallery is fetched: the id is a hash of
+  /// `<slug>/<file>` and cannot be turned back into a URL, so the
+  /// detail page only works for a work already listed in this
+  /// run.
+  final Map<int, Post> _yerfPosts = {};
 
   /// The stored Philomena API key for this identity, or `null` when
   /// browsing anonymously. Sent as the `key` query parameter Philomena
@@ -105,6 +131,24 @@ class PostClient {
     }
   }
 
+  void _throwIfDeviantArt(String action) {
+    if (_isDeviantArt) {
+      throw UnsupportedError(
+        '$action is not supported on DeviantArt (RSS): the source '
+        'is read-only and has no account.',
+      );
+    }
+  }
+
+  void _throwIfYerf(String action) {
+    if (_isYerf) {
+      throw UnsupportedError(
+        '$action is not supported on Yerf: the archive is '
+        'read-only and has no account.',
+      );
+    }
+  }
+
   /// Throws when a FurAffinity action needs a signed-in identity.
   /// FurAffinity has no guest browsing at all: without a session
   /// every page is the login form.
@@ -134,19 +178,17 @@ class PostClient {
   /// Fetches a FurAffinity HTML page and parses it, throwing a
   /// readable error when the site answers with a Cloudflare
   /// challenge or a system error page instead of content.
+  ///
+  /// A 400 with a body is parsed like a 200: Ceylo's transports
+  /// accept `(200...299) || (400 && !body.isEmpty)` on both
+  /// platforms — the site answers some pages with a 400 that
+  /// still carries the page — while Dio throws on any non-2xx.
   Future<Document> _faGetDocument(
     String path, {
     Map<String, dynamic>? queryParameters,
     CancelToken? cancelToken,
   }) async {
-    try {
-      final Response response = await dio.get(
-        path,
-        queryParameters: queryParameters?.toQuery(),
-        options: Options(responseType: ResponseType.plain),
-        cancelToken: cancelToken,
-      );
-      final String html = response.data as String? ?? '';
+    Document parse(String html, Response response) {
       if (isCloudflareChallenge(response) || isFurAffinityChallengeHtml(html)) {
         throw UnsupportedError(furAffinityChallengeHelp);
       }
@@ -165,7 +207,24 @@ class PostClient {
         );
       }
       return doc;
+    }
+
+    try {
+      final Response response = await dio.get(
+        path,
+        queryParameters: queryParameters?.toQuery(),
+        options: Options(responseType: ResponseType.plain),
+        cancelToken: cancelToken,
+      );
+      return parse(response.data as String? ?? '', response);
     } on DioException catch (e) {
+      final Response? bad = e.response;
+      if (bad != null &&
+          bad.statusCode == 400 &&
+          bad.data is String &&
+          (bad.data as String).isNotEmpty) {
+        return parse(bad.data as String, bad);
+      }
       if (isCloudflareChallenge(e.response)) {
         throw UnsupportedError(furAffinityChallengeHelp);
       }
@@ -281,12 +340,11 @@ class PostClient {
       if (favUrl == null || current == null || current == favorite) return;
     }
     bool challenged = false;
-    try {
-      final Response response = await dio.get(
-        favUrl,
-        options: Options(responseType: ResponseType.plain),
-        cancelToken: cancelToken,
-      );
+    // The response of a fav-toggle GET: a challenge means the
+    // WebView executor runs it instead; anything else is the
+    // submission page re-parsed for the new state. A 400 with a
+    // body is accepted like a 200 (see [_faGetDocument]).
+    Future<void> acceptResponse(Response response) async {
       if (response.realUri.path.startsWith('/login')) {
         throw UnsupportedError(
           'Your FurAffinity session has expired. '
@@ -296,23 +354,39 @@ class PostClient {
       final String html = response.data as String? ?? '';
       if (isCloudflareChallenge(response) || isFurAffinityChallengeHtml(html)) {
         challenged = true;
-      } else {
-        final parsed = furAffinitySubmissionPage(
-          furAffinityParseHtml(html),
-          id: id,
-          baseUrl: _faBaseUrl,
-        );
-        _faFavUrls[id] = parsed.favUrl;
-        _faFavStates[id] = parsed.isFavorited;
-        if (parsed.isFavorited != favorite) {
-          throw UnsupportedError(
-            'The favorite did not change on FurAffinity. Try again.',
-          );
-        }
         return;
       }
+      final parsed = furAffinitySubmissionPage(
+        furAffinityParseHtml(html),
+        id: id,
+        baseUrl: _faBaseUrl,
+      );
+      _faFavUrls[id] = parsed.favUrl;
+      _faFavStates[id] = parsed.isFavorited;
+      if (parsed.isFavorited != favorite) {
+        throw UnsupportedError(
+          'The favorite did not change on FurAffinity. Try again.',
+        );
+      }
+    }
+
+    try {
+      final Response response = await dio.get(
+        favUrl,
+        options: Options(responseType: ResponseType.plain),
+        cancelToken: cancelToken,
+      );
+      await acceptResponse(response);
+      if (!challenged) return;
     } on DioException catch (e) {
-      if (isCloudflareChallenge(e.response)) {
+      final Response? bad = e.response;
+      if (bad != null &&
+          bad.statusCode == 400 &&
+          bad.data is String &&
+          (bad.data as String).isNotEmpty) {
+        await acceptResponse(bad);
+        if (!challenged) return;
+      } else if (isCloudflareChallenge(e.response)) {
         challenged = true;
       } else {
         rethrow;
@@ -392,6 +466,49 @@ class PostClient {
   }
 
   Future<Post> get({required int id, CancelToken? cancelToken}) async {
+    if (_isDeviantArt) {
+      // The detail page, via oEmbed: the canonical URL comes from
+      // the cached list post (the id alone cannot be turned back
+      // into a URL), and the oEmbed response fills in the tags and
+      // counts the RSS does not carry.
+      final Post? listPost = _deviantArtListPosts[id];
+      final String? canonicalUrl = listPost?.sources.firstOrNull;
+      if (listPost == null || canonicalUrl == null) {
+        throw UnsupportedError(
+          'That deviation is not loaded yet. Open it from a '
+          'gallery or a search first — DeviantArt has no lookup '
+          'by id, so the app needs the deviation link.',
+        );
+      }
+      try {
+        final Response response = await dio.get(
+          '$deviantArtOEmbedBase/oembed',
+          queryParameters: {'url': canonicalUrl},
+          cancelToken: cancelToken,
+        );
+        final Map<String, dynamic> data = response.data as Map<String, dynamic>;
+        return deviantArtPostFromOEmbed(
+          data,
+          listPost: listPost,
+          canonicalUrl: canonicalUrl,
+        );
+      } on DioException catch (e) {
+        throw UnsupportedError(_deviantArtOEmbedError(e));
+      }
+    }
+    if (_isYerf) {
+      // The id is a hash of `<slug>/<file>` and cannot be turned
+      // back into a URL: the detail page serves the cached listed
+      // post (which already carries the full image).
+      final Post? cached = _yerfPosts[id];
+      if (cached == null) {
+        throw UnsupportedError(
+          'That yerf work is not loaded yet. Open it from an '
+          'artist gallery or the front page first.',
+        );
+      }
+      return cached;
+    }
     if (_isTwitter) {
       // A single tweet, via FxTwitter v2.
       try {
@@ -456,11 +573,13 @@ class PostClient {
     QueryMap? query,
     CancelToken? cancelToken,
   }) {
-    if (_isTwitter) {
+    if (_isTwitter || _isDeviantArt || _isYerf) {
       // Text-only tweets have no file (the tile shows the
       // unavailable icon and the detail page shows the text), so
       // the file-null filter would drop them: only Flash posts
-      // are filtered out here.
+      // are filtered out here. The same holds for DeviantArt
+      // text deviations and yerf works (whose file is always
+      // present, but the shared branch keeps the rule uniform).
       return _search(
         page: page,
         limit: limit,
@@ -493,6 +612,22 @@ class PostClient {
     QueryMap? query,
     CancelToken? cancelToken,
   }) {
+    if (_isDeviantArt) {
+      return _searchDeviantArt(
+        page: page,
+        limit: limit,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isYerf) {
+      return _searchYerf(
+        page: page,
+        limit: limit,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
     if (_isTwitter) {
       return _searchTwitter(
         page: page,
@@ -688,6 +823,20 @@ class PostClient {
     CancelToken? cancelToken,
   }) async {
     if (ids.isEmpty) return [];
+    if (_isDeviantArt || _isYerf) {
+      // Neither source has a bulk lookup: one detail fetch per
+      // id, skipping unavailable ones instead of failing the whole
+      // batch. `hidden` has no equivalent and is ignored.
+      final List<Post> found = [];
+      for (final int id in ids) {
+        try {
+          found.add(await get(id: id, cancelToken: cancelToken));
+        } on Object catch (_) {
+          continue;
+        }
+      }
+      return found;
+    }
     if (_isTwitter) {
       // FxTwitter has no bulk lookup: one status fetch per id,
       // skipping unavailable ones instead of failing the whole
@@ -751,6 +900,8 @@ class PostClient {
     _throwIfPhilomena('Artist recommendations');
     _throwIfFurAffinity('Artist recommendations');
     _throwIfTwitter('Artist recommendations');
+    _throwIfDeviantArt('Artist recommendations');
+    _throwIfYerf('Artist recommendations');
     return dio
         .get(
           '/posts/$id/similar/artist.json',
@@ -807,6 +958,8 @@ class PostClient {
     _throwIfPhilomena('Editing posts');
     _throwIfFurAffinity('Editing posts');
     _throwIfTwitter('Editing posts');
+    _throwIfDeviantArt('Editing posts');
+    _throwIfYerf('Editing posts');
     return dio.put('/posts/$id.json', data: FormData.fromMap(data));
   }
 
@@ -818,6 +971,8 @@ class PostClient {
     // FurAffinity has no votes at all (no up/down on submissions).
     _throwIfFurAffinity('Voting');
     _throwIfTwitter('Voting');
+    _throwIfDeviantArt('Voting');
+    _throwIfYerf('Voting');
     if (_isPhilomena) {
       // Philomena votes live on the website, not in the JSON API
       // (there is no vote route under /api/v1/json — verified live:
@@ -855,6 +1010,8 @@ class PostClient {
     // Twitter is guest-only and read-only: there is no account,
     // so there are no server-side favorites.
     _throwIfTwitter('Server-side favorites');
+    _throwIfDeviantArt('Server-side favorites');
+    _throwIfYerf('Server-side favorites');
     if (_isPhilomena) {
       // Philomena's server-side favorites are the `my:faves` search,
       // which only works with an API key (anonymous it is a 400).
@@ -901,6 +1058,8 @@ class PostClient {
 
   Future<void> addFavorite(int postId) {
     _throwIfTwitter('Adding server-side favorites');
+    _throwIfDeviantArt('Adding server-side favorites');
+    _throwIfYerf('Adding server-side favorites');
     if (_isPhilomena) {
       // `POST /images/:id/fave` on the website — the JSON API has no
       // fave route (verified live: POST /api/v1/json/images/:id/fave
@@ -920,6 +1079,8 @@ class PostClient {
 
   Future<void> removeFavorite(int postId) {
     _throwIfTwitter('Removing server-side favorites');
+    _throwIfDeviantArt('Removing server-side favorites');
+    _throwIfYerf('Removing server-side favorites');
     if (_isPhilomena) {
       _throwIfPhilomenaAnonymous('Removing server-side favorites');
       _throwIfPhilomenaNoWebSession('Removing server-side favorites');
@@ -1001,7 +1162,7 @@ class PostClient {
       if (isNitterChallengeHtml(html)) {
         throw UnsupportedError(twitterNitterInstanceHelp);
       }
-      return twitterSearchPageFromHtml(html);
+      return twitterSearchPageFromHtml(html, instance);
     } on DioException catch (e) {
       throw UnsupportedError(_twitterSearchError(e, instance));
     }
@@ -1079,6 +1240,228 @@ class PostClient {
       return twitterThreadFromJson(response.data as Map<String, dynamic>);
     } on DioException catch (e) {
       throw UnsupportedError(_twitterFxError(e, 'thread'));
+    }
+  }
+
+  // ----------------------------------------------------------------
+  // DeviantArt (RSS + oEmbed)
+  // ----------------------------------------------------------------
+
+  /// DeviantArt search: one RSS fetch per page.
+  ///
+  /// A lone `user:<name>` query is a gallery lookup for that
+  /// user; anything else is a text search (`sort:time <terms>
+  /// meta:all` — the results are not chronological despite the
+  /// prefix, see `deviantart.dart`). An empty query is the
+  /// identity's own gallery when it has a username, and no posts
+  /// otherwise (there is no "everything" feed in the RSS).
+  /// Pages are `offset=(page-1)*60`.
+  Future<List<Post>> _searchDeviantArt({
+    int? page,
+    int? limit,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final String tags = query?['tags'] ?? '';
+    final DeviantArtSearchQuery translated = deviantArtSearchQuery(tags);
+    final int pageNumber = page ?? 1;
+    final int offset = (pageNumber - 1) * deviantArtRssPageSize;
+    final Map<String, dynamic> params;
+    if (translated.galleryUser != null) {
+      params = {
+        'q': 'gallery:${translated.galleryUser}',
+        'type': 'deviation',
+        'offset': offset,
+      };
+    } else if (translated.q.trim().isEmpty) {
+      final String? username = identity.username?.trim();
+      if (username == null || username.isEmpty) return [];
+      params = {
+        'q': 'gallery:$username',
+        'type': 'deviation',
+        'offset': offset,
+      };
+    } else {
+      params = {
+        'type': 'deviation',
+        'q': 'sort:time ${translated.q} meta:all',
+        'offset': offset,
+      };
+    }
+    return _fetchDeviantArtRss(params, cancelToken: cancelToken);
+  }
+
+  /// Fetches one DeviantArt RSS page and parses it, caching every
+  /// list post by id for the oEmbed detail fetch. A backend that
+  /// does not answer (or answers with something that is not RSS)
+  /// becomes a readable error telling the user the backend is
+  /// occasionally unavailable.
+  Future<List<Post>> _fetchDeviantArtRss(
+    Map<String, dynamic> params, {
+    CancelToken? cancelToken,
+  }) async {
+    try {
+      final Response response = await dio.get(
+        '$deviantArtRssBase/rss.xml',
+        queryParameters: params,
+        options: Options(responseType: ResponseType.plain),
+        cancelToken: cancelToken,
+      );
+      final String xml = response.data as String? ?? '';
+      final List<Post> posts = deviantArtRssFeed(xml);
+      for (final Post post in posts) {
+        _deviantArtListPosts[post.id] = post;
+      }
+      return posts;
+    } on DioException catch (e) {
+      throw UnsupportedError(_deviantArtRssError(e));
+    } on FormatException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  /// A readable error for a DeviantArt RSS fetch that did not
+  /// answer.
+  String _deviantArtRssError(DioException e) {
+    final int? status = e.response?.statusCode;
+    if (status != null) {
+      return 'DeviantArt answered with HTTP $status. $deviantArtRssHelp';
+    }
+    return 'Could not reach DeviantArt: ${e.message ?? e.type.name}. '
+        '$deviantArtRssHelp';
+  }
+
+  /// A readable error for an oEmbed fetch that did not answer.
+  String _deviantArtOEmbedError(DioException e) {
+    final int? status = e.response?.statusCode;
+    if (status == 404) {
+      return 'That deviation is unavailable on DeviantArt (deleted '
+          'or private).';
+    }
+    if (status != null) {
+      return 'DeviantArt answered with HTTP $status while loading '
+          'that deviation. Try again later.';
+    }
+    return 'Could not reach DeviantArt: ${e.message ?? e.type.name}. '
+        'Check your connection and try again.';
+  }
+
+  // ----------------------------------------------------------------
+  // yerf
+  // ----------------------------------------------------------------
+
+  /// yerf "search": there is no search on the site, so a query is
+  /// an artist lookup.
+  ///
+  /// - Empty query: the front page (24 featured works), page 1
+  ///   only — there is no page 2 of the front page.
+  /// - `user:<slug>` or a single free token: that artist's
+  ///   gallery, `?page=<N>` (30 works per page).
+  /// - Anything else (several free terms, a phrase): an error
+  ///   saying yerf has no search — it would match nothing, and
+  ///   silently returning the front page would be a lie.
+  Future<List<Post>> _searchYerf({
+    int? page,
+    int? limit,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final String tags = query?['tags'] ?? '';
+    final int pageNumber = page ?? 1;
+    String? slug;
+    for (final String token in tags.split(RegExp(r'\s+'))) {
+      if (token.isEmpty) continue;
+      String body = token;
+      if (body.startsWith('-') || body.startsWith('~')) {
+        body = body.substring(1);
+      }
+      if (body.isEmpty) continue;
+      if (body.startsWith('user:')) {
+        slug = body.substring('user:'.length);
+        continue;
+      }
+      if (body.contains(':')) continue;
+      if (slug != null) {
+        throw UnsupportedError(
+          'Yerf has no search: open an artist instead — search '
+          'with a single artist name, e.g. "user:mincmary".',
+        );
+      }
+      slug = body;
+    }
+    if (slug == null || slug.isEmpty) {
+      if (pageNumber > 1) return [];
+      return _fetchYerfPage('/', cancelToken: cancelToken);
+    }
+    return _fetchYerfPage('/$slug', page: pageNumber, cancelToken: cancelToken);
+  }
+
+  /// Fetches one yerf page (the front page or an artist gallery)
+  /// and parses it, caching every work by id for the detail page.
+  /// A gallery past its last page parses to an empty list; a site
+  /// that does not answer becomes a readable error.
+  Future<List<Post>> _fetchYerfPage(
+    String path, {
+    int page = 1,
+    CancelToken? cancelToken,
+  }) async {
+    try {
+      final Response response = await dio.get(
+        path,
+        queryParameters: page > 1 ? {'page': page} : null,
+        options: Options(responseType: ResponseType.plain),
+        cancelToken: cancelToken,
+      );
+      final String html = response.data as String? ?? '';
+      final List<Post> posts = yerfListPageFromHtml(
+        html,
+        baseUrl: yerfBaseUrl,
+      ).posts;
+      for (final Post post in posts) {
+        _yerfPosts[post.id] = post;
+      }
+      return posts;
+    } on DioException catch (e) {
+      final int? status = e.response?.statusCode;
+      if (status == 404) return [];
+      if (status != null) {
+        throw UnsupportedError(
+          'Yerf answered with HTTP $status. $yerfUnavailableHelp',
+        );
+      }
+      throw UnsupportedError(
+        'Could not reach Yerf: ${e.message ?? e.type.name}. '
+        '$yerfUnavailableHelp',
+      );
+    }
+  }
+
+  /// The yerf artist index (`GET /yerfartists`): every artist's
+  /// slug and display name, in page order. Implemented for tests
+  /// and callers; no UI lists it in v1 (the search box takes an
+  /// artist slug directly).
+  Future<List<YerfArtist>> yerfArtists({CancelToken? cancelToken}) async {
+    if (!_isYerf) {
+      throw UnsupportedError('The artist index is only available on Yerf.');
+    }
+    try {
+      final Response response = await dio.get(
+        '/yerfartists',
+        options: Options(responseType: ResponseType.plain),
+        cancelToken: cancelToken,
+      );
+      return yerfArtistsFromHtml(response.data as String? ?? '');
+    } on DioException catch (e) {
+      final int? status = e.response?.statusCode;
+      if (status != null) {
+        throw UnsupportedError(
+          'Yerf answered with HTTP $status. $yerfUnavailableHelp',
+        );
+      }
+      throw UnsupportedError(
+        'Could not reach Yerf: ${e.message ?? e.type.name}. '
+        '$yerfUnavailableHelp',
+      );
     }
   }
 }

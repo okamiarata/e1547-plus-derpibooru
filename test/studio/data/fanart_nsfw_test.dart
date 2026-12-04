@@ -23,6 +23,7 @@ void main() {
         PublishedWorkKind.artwork,
         PublishedWorkKind.artTrade,
         PublishedWorkKind.fanArt,
+        PublishedWorkKind.ych,
       ]);
       final ManualPublishedWork manual = ManualPublishedWork(
         host: 'derpibooru.org',
@@ -267,7 +268,7 @@ void main() {
     test('a fresh in-memory database has the nsfw columns', () async {
       final AppDatabase sqlite = AppDatabase(NativeDatabase.memory());
       addTearDown(sqlite.close);
-      expect(sqlite.schemaVersion, 15);
+      expect(sqlite.schemaVersion, 16);
       final List<QueryRow> markColumns = await sqlite
           .customSelect('PRAGMA table_info(studio_published_table)')
           .get();

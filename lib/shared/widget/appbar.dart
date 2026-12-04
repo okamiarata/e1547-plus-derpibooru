@@ -1,4 +1,6 @@
+import 'package:e1547/app/data/drawer_mode.dart';
 import 'package:e1547/identity/widget/switcher.dart';
+import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
 
@@ -118,6 +120,12 @@ class DefaultAppBar extends StatelessWidget implements PreferredSizeWidget {
   /// action, so the active source can be changed from any page.
   /// Turn off where switching makes no sense: the add/edit account
   /// pages, the accounts list, and the selection-mode app bar.
+  /// The switcher also only shows in viewer mode: in creator,
+  /// characters and feeds mode the source is irrelevant to the
+  /// page, so it is hidden even when this is left on (see
+  /// PHILOMENA.md round 24). The call-site opt-out is still
+  /// respected — the switcher appears only in viewer mode AND
+  /// when this is true.
   final bool showIdentitySwitcher;
 
   @override
@@ -125,6 +133,14 @@ class DefaultAppBar extends StatelessWidget implements PreferredSizeWidget {
 
   @override
   Widget build(BuildContext context) {
+    // The source switcher belongs to the viewer: the creator,
+    // characters and feeds pages are local, so switching sources
+    // there would do nothing. Resolved here (not at the call
+    // sites) so every page gets the rule, including pages opened
+    // by URL while another mode is active.
+    final bool showSwitcher =
+        showIdentitySwitcher &&
+        context.watch<Settings>().drawerMode.value == DrawerMode.viewer;
     return LayoutBuilder(
       builder: (context, constraints) {
         AppBarLeadingConfiguration leadingConfig = getLeadingConfiguration(
@@ -135,12 +151,12 @@ class DefaultAppBar extends StatelessWidget implements PreferredSizeWidget {
         );
         final bool skeleton = isSkeleton(context);
         List<Widget>? effectiveActions = actions;
-        if (actions != null || showIdentitySwitcher) {
+        if (actions != null || showSwitcher) {
           effectiveActions = [
             if (actions != null)
               for (final Widget action in actions!)
                 Skeleton.keep(child: SkeletonIgnore(child: action)),
-            if (showIdentitySwitcher)
+            if (showSwitcher)
               const Skeleton.keep(
                 child: SkeletonIgnore(child: IdentitySwitcherButton()),
               ),
@@ -301,18 +317,24 @@ class DefaultSliverAppBar extends StatelessWidget {
   final ScrollController? scrollController;
 
   /// Shows the source switcher ([IdentitySwitcherButton]) as the last
-  /// action — see [DefaultAppBar.showIdentitySwitcher].
+  /// action — see [DefaultAppBar.showIdentitySwitcher]. Like there,
+  /// it only shows in viewer mode, and the call-site opt-out is
+  /// still respected.
   final bool showIdentitySwitcher;
 
   @override
   Widget build(BuildContext context) {
+    // See DefaultAppBar: the switcher belongs to the viewer.
+    final bool showSwitcher =
+        showIdentitySwitcher &&
+        context.watch<Settings>().drawerMode.value == DrawerMode.viewer;
     List<Widget>? effectiveActions = actions;
-    if (actions != null || showIdentitySwitcher) {
+    if (actions != null || showSwitcher) {
       effectiveActions = [
         if (actions != null)
           for (final Widget action in actions!)
             Skeleton.keep(child: SkeletonIgnore(child: action)),
-        if (showIdentitySwitcher)
+        if (showSwitcher)
           const Skeleton.keep(
             child: SkeletonIgnore(child: IdentitySwitcherButton()),
           ),

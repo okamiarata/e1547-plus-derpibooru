@@ -20,7 +20,8 @@ enum PublishedWorkFilter {
   artwork('Artworks'),
   artTrade('Art Trades'),
   fanArt('Fan Arts'),
-  unmarked('Unmarked');
+  ych('YCH'),
+  uncategorized('Uncategorized');
 
   const PublishedWorkFilter(this.label);
 
@@ -32,6 +33,7 @@ enum PublishedWorkFilter {
     PublishedWorkKind.artwork => PublishedWorkFilter.artwork,
     PublishedWorkKind.artTrade => PublishedWorkFilter.artTrade,
     PublishedWorkKind.fanArt => PublishedWorkFilter.fanArt,
+    PublishedWorkKind.ych => PublishedWorkFilter.ych,
   };
 
   /// Whether a post carrying [mark] (`null` = unmarked) passes
@@ -42,7 +44,8 @@ enum PublishedWorkFilter {
     PublishedWorkFilter.artwork => mark == PublishedWorkKind.artwork,
     PublishedWorkFilter.artTrade => mark == PublishedWorkKind.artTrade,
     PublishedWorkFilter.fanArt => mark == PublishedWorkKind.fanArt,
-    PublishedWorkFilter.unmarked => mark == null,
+    PublishedWorkFilter.ych => mark == PublishedWorkKind.ych,
+    PublishedWorkFilter.uncategorized => mark == null,
   };
 
   /// Whether a manual entry of [kind] passes this filter. A
@@ -54,7 +57,8 @@ enum PublishedWorkFilter {
     PublishedWorkFilter.artwork => kind == PublishedWorkKind.artwork,
     PublishedWorkFilter.artTrade => kind == PublishedWorkKind.artTrade,
     PublishedWorkFilter.fanArt => kind == PublishedWorkKind.fanArt,
-    PublishedWorkFilter.unmarked => false,
+    PublishedWorkFilter.ych => kind == PublishedWorkKind.ych,
+    PublishedWorkFilter.uncategorized => false,
   };
 }
 
@@ -83,6 +87,7 @@ IconData publishedWorkKindIcon(PublishedWorkKind? kind) => switch (kind) {
   PublishedWorkKind.artwork => Icons.palette,
   PublishedWorkKind.artTrade => Icons.swap_horiz,
   PublishedWorkKind.fanArt => Icons.favorite,
+  PublishedWorkKind.ych => Icons.auto_awesome,
 };
 
 /// The title stored for a manually added post when the post could
@@ -161,8 +166,9 @@ Future<(TraitsClient traits, Client client)> _createClientForIdentity({
 }
 
 /// The Commissions page (`kind: commission`), the Artworks page
-/// (`kind: artwork`), the Art Trades page (`kind: artTrade`) and
-/// the Fan Arts page (`kind: fanArt`): the user's own published
+/// (`kind: artwork`), the Art Trades page (`kind: artTrade`), the
+/// Fan Arts page (`kind: fanArt`) and the YCH page (`kind: ych`):
+/// the user's own published
 /// posts on every configured source, each with a local mark, plus
 /// manually added works.
 ///
@@ -174,8 +180,8 @@ Future<(TraitsClient traits, Client client)> _createClientForIdentity({
 /// hosts, are skipped. The filter chips apply across all sections.
 /// The mark lives only in the local database
 /// (`studio_published_table`): tap a tile's badge and pick a
-/// category from the menu (Unmarked / Commission / Artwork /
-/// Art Trade / Fan Art), or flip the NSFW row there — the flag is
+/// category from the menu (Uncategorized / Commission / Artwork /
+/// Art Trade / Fan Art / YCH), or flip the NSFW row there — the flag is
 /// stored on the mark (or on the manual row) and does not change
 /// the category. The chips filter the loaded posts by mark (the
 /// filter is client-side, over the pages already loaded). The
@@ -191,12 +197,12 @@ Future<(TraitsClient traits, Client client)> _createClientForIdentity({
 /// [effectivePublishedNsfw]); a manual entry is NSFW only when
 /// its own flag says so. When Settings' `hideNsfwPublished` is
 /// on, NSFW works disappear from every section and from the
-/// manual group, on all four pages — creator mode doubles as a
+/// manual group, on all five pages — creator mode doubles as a
 /// portable portfolio to show clients.
 ///
 /// The "Manual" section lists works added by hand (by post URL or
 /// by file, via the + button); those carry their kind on the row
-/// itself, so the same badge menu re-categorizes them (no Unmarked
+/// itself, so the same badge menu re-categorizes them (no Uncategorized
 /// option — a manual entry always has a kind) and the delete
 /// button removes the row and its local file.
 class PublishedWorksPage extends StatefulWidget {
@@ -349,6 +355,7 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
       PublishedWorkKind.artwork => 'Artworks',
       PublishedWorkKind.artTrade => 'Art Trades',
       PublishedWorkKind.fanArt => 'Fan Arts',
+      PublishedWorkKind.ych => 'YCH',
     };
     return AdaptiveScaffold(
       appBar: DefaultAppBar(
@@ -825,9 +832,10 @@ typedef _MarkMenuAction = ({
 
 /// The badge on a published post's tile: an outlined bookmark when
 /// unmarked, a handshake for a commission, a palette for an
-/// artwork, a swap for an art trade, a heart for a fan art. Tap it
-/// for a menu listing all five options and pick one directly —
-/// Unmarked clears the mark — plus a checkable NSFW row at the
+/// artwork, a swap for an art trade, a heart for a fan art, a
+/// sparkle for a YCH. Tap it for a menu listing all six options
+/// and pick one directly — Uncategorized clears the mark — plus a
+/// checkable NSFW row at the
 /// bottom that flips the stored flag without changing the
 /// category, and a Medio section (Digital / Tradicional / Mixed
 /// Media / Sin definir) that sets the stored medium the same way.
@@ -844,7 +852,7 @@ class _MarkBadge extends StatelessWidget {
     this.nsfw = false,
     this.onToggleNsfw,
     this.onMediumSelected,
-    this.allowUnmarked = true,
+    this.allowUncategorized = true,
   });
 
   final PublishedWorkKind? mark;
@@ -865,12 +873,12 @@ class _MarkBadge extends StatelessWidget {
   final void Function(StudioMedium? medium)? onMediumSelected;
 
   /// Manual entries always have a kind, so their menu hides
-  /// Unmarked.
-  final bool allowUnmarked;
+  /// Uncategorized.
+  final bool allowUncategorized;
 
   @override
   Widget build(BuildContext context) {
-    final String current = mark?.label ?? 'Unmarked';
+    final String current = mark?.label ?? 'Uncategorized';
     return Material(
       color: Theme.of(context).colorScheme.surface.withAlpha(200),
       shape: const CircleBorder(),
@@ -886,7 +894,7 @@ class _MarkBadge extends StatelessWidget {
           }
         },
         itemBuilder: (context) => [
-          if (allowUnmarked)
+          if (allowUncategorized)
             PopupMenuItem<_MarkMenuAction>(
               value: (
                 kind: null,
@@ -896,7 +904,7 @@ class _MarkBadge extends StatelessWidget {
               ),
               child: _MarkMenuRow(
                 icon: publishedWorkKindIcon(null),
-                label: 'Unmarked',
+                label: 'Uncategorized',
                 selected: mark == null,
               ),
             ),
@@ -1185,7 +1193,7 @@ class _ManualTile extends StatelessWidget {
             mark: entry.kind,
             medium: entry.medium,
             nsfw: entry.nsfw,
-            allowUnmarked: false,
+            allowUncategorized: false,
             onSelected: (kind) {
               if (kind != null) {
                 repository.updateManualPublished(entry.copyWith(kind: kind));

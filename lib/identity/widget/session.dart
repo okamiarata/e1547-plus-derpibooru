@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:e1547/account/account.dart';
+import 'package:e1547/client/client.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
@@ -329,6 +330,62 @@ class FurAffinityWebSessionSection extends StatelessWidget {
             style: Theme.of(context).textTheme.bodySmall,
           ),
       ],
+    );
+  }
+}
+
+/// Amber warning shown under the profile in the drawer when the
+/// active Twitter identity's Nitter instance did not answer the
+/// last availability check: search is dead even though the trends
+/// home still loads (FxTwitter is up), so the dot alone would not
+/// say why. Tapping it opens the Edit account page, where the
+/// "Nitter instance" can be changed. Hidden on other hosts, and
+/// until the first check has run (or the instance answers again).
+class TwitterNitterInstanceWarning extends StatelessWidget {
+  const TwitterNitterInstanceWarning({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    Client? client;
+    try {
+      client = context.watch<Client?>();
+    } on Object catch (_) {
+      client = null;
+    }
+    if (client == null || !isTwitterHost(client.identity.host)) {
+      return const SizedBox.shrink();
+    }
+    final Client activeClient = client;
+    return ValueListenableBuilder<bool?>(
+      valueListenable: activeClient.accounts.nitterAvailable,
+      builder: (context, nitterAvailable, child) {
+        if (nitterAvailable != false) return const SizedBox.shrink();
+        final Identity identity = activeClient.identity;
+        final String instance = twitterNitterInstance(identity.headers);
+        return InkWell(
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (context) => IdentityPage(identity: identity),
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            child: Row(
+              children: [
+                Icon(Icons.warning_amber, size: 20, color: Colors.amber[700]),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'The Nitter instance $instance did not answer — '
+                    'search will not load. Tap to change instance.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }

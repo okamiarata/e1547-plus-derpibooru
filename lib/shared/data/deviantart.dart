@@ -1,0 +1,269 @@
+/// DeviantArt (deviantart.com) support, via the public RSS backend.
+///
+/// DeviantArt has no usable official API for the app: the OAuth2
+/// API needs a registered application (`client_id` /
+/// `client_secret`), and the `client_secret` cannot stay secret
+/// inside a public APK — that decision is still pending with
+/// Okami, so no OAuth is implemented here (see NEW_SOURCES.md).
+///
+/// What the adapter does use is the public RSS backend, which
+/// answers without any auth (verified live 2026-12-03):
+///
+/// - **Gallery by user:** `GET {rssBase}/rss.xml?q=gallery:<user>`
+///   `&type=deviation&offset=<n*60>` — 60 deviations per page.
+/// - **Text search:** `GET {rssBase}/rss.xml?type=deviation`
+///   `&q=sort:time <terms> meta:all` — the results are *not*
+///   chronologically ordered despite `sort:time`; they read as
+///   relevance/popularity order.
+/// - **Detail:** `GET {oembedBase}/oembed?url=<canonical-url>` —
+///   the JSON that fills what the RSS does not carry: tags,
+///   statistics (views/favorites/comments) and a usable-size
+///   image URL. The RSS itself already carries a `media:content`
+///   "pre" image (~894 px in the captured fixture), so a list item
+///   is displayable without oEmbed; the detail fetch only adds
+///   tags and counts.
+///
+/// The source is read-only and guest-only: there is no account, no
+/// likes, no upload, no comments. The identity's status dot is
+/// always green — a guest DeviantArt identity is fully set up,
+/// exactly like Twitter.
+///
+/// Two things the caller must respect, both from the live
+/// verification: image URLs carry a `?token=` that probably
+/// expires, so **never cache them long-term** — store the
+/// deviation id (and its canonical URL while the app runs) and
+/// re-resolve through RSS/oEmbed when needed; and the anonymous
+/// RSS only ever showed `nonadult` items, so mature content is
+/// probably excluded (or at least indistinguishable) here — any
+/// other rating value is treated as NSFW until verified.
+
+/// Whether [host] (a full URL such as `https://deviantart.com`,
+/// or a bare hostname) is a DeviantArt host.
+bool isDeviantArtHost(String host) {
+  final String name = _normalizedHostName(host);
+  return name == 'deviantart.com';
+}
+
+String _normalizedHostName(String host) {
+  String name = host.trim().toLowerCase();
+  final Uri? uri = Uri.tryParse(name);
+  if (uri != null && uri.host.isNotEmpty) {
+    name = uri.host;
+  } else {
+    // Bare hostname without a scheme: Uri puts it in the path.
+    name = name.split('/').first;
+  }
+  if (name.startsWith('www.')) {
+    name = name.substring(4);
+  }
+  return name;
+}
+
+/// The public RSS backend (no auth). The app never contacts
+/// `www.deviantart.com` itself for reads.
+const String deviantArtRssBase = 'https://backend.deviantart.com';
+
+/// The oEmbed endpoint (no auth, JSON by default).
+const String deviantArtOEmbedBase = 'https://backend.deviantart.com';
+
+/// DeviantArt page hosts whose links resolve inside the app.
+const Set<String> deviantArtLinkHosts = {
+  'deviantart.com',
+  'www.deviantart.com',
+  'fav.me',
+  'sta.sh',
+};
+
+/// Deviations per RSS page (verified live: `offset=60` is page 2).
+const int deviantArtRssPageSize = 60;
+
+/// Message shown when the RSS backend does not answer: it is a
+/// legacy, undocumented endpoint that third parties report as
+/// occasionally unavailable, so the fix is to try again later.
+const String deviantArtRssHelp =
+    'DeviantArt did not answer (its public RSS backend is '
+    'occasionally unavailable). Try again later.';
+
+/// A parsed DeviantArt link: a deviation or a user gallery.
+typedef DeviantArtLink = ({String kind, int? deviationId, String? username});
+
+/// Parses a DeviantArt link into a deviation id or a username, or
+/// `null` when the link is not a DeviantArt deviation/gallery link.
+///
+/// Hosts: deviantart.com (incl. www.), fav.me, sta.sh. Paths:
+/// `/<user>/art/<slug>-<id>` (the id is the trailing number after
+/// the last `-`), `/<user>` (a gallery). Query strings and
+/// fragments are ignored.
+DeviantArtLink? parseDeviantArtLink(String link) {
+  final Uri? uri = Uri.tryParse(link.trim());
+  if (uri == null || uri.host.isEmpty) return null;
+  if (!deviantArtLinkHosts.contains(_normalizedHostName(uri.host))) {
+    return null;
+  }
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  if (segments.isEmpty) return null;
+  // `/<user>/art/<slug>-<id>` (extra segments, e.g. a trailing
+  // `/` handled by pathSegments, are ignored — the id is what
+  // matters).
+  if (segments.length >= 3 && segments[1] == 'art') {
+    final String last = segments[2];
+    final int dash = last.lastIndexOf('-');
+    final int? id = int.tryParse(dash >= 0 ? last.substring(dash + 1) : last);
+    if (id == null) return null;
+    return (kind: 'deviation', deviationId: id, username: segments[0]);
+  }
+  if (segments.length == 1) {
+    // A bare username — but only on deviantart.com itself:
+    // fav.me/sta.sh short links are a single deviation code, not
+    // a gallery, and the id cannot be recovered from it.
+    if (_normalizedHostName(uri.host) != 'deviantart.com') return null;
+    return (kind: 'gallery', deviationId: null, username: segments[0]);
+  }
+  return null;
+}
+
+/// The canonical DeviantArt URL of a deviation.
+String deviantArtDeviationUrl(String username, int id) =>
+    'https://www.deviantart.com/$username/art/$id';
+
+/// A translated DeviantArt search: the RSS `q` value, and the
+/// gallery username when the query is a user gallery instead of a
+/// text search (or `null` for a text search).
+typedef DeviantArtSearchQuery = ({String q, String? galleryUser});
+
+/// Translates an e621-style tag query into a DeviantArt RSS
+/// search.
+///
+/// - `user:<name>` alone (plus `order:` tokens) becomes a gallery
+///   lookup for that user (`galleryUser` is set, `q` is empty).
+/// - `user:<name>` together with other terms becomes a text search
+///   with the documented `by:<name>` author scope.
+/// - `order:` tokens are dropped: the RSS ignores ordering
+///   anyway (results are not chronological despite `sort:time`).
+/// - A leading `-` stays a `-` (the RSS search honors exclusion).
+/// - Leading `~` tokens lose the `~`: the RSS has no per-token
+///   OR, so an OR search becomes an AND search (documented
+///   approximation, see NEW_SOURCES.md).
+/// - Any other `name:value` metatag (`rating:`, `score:`, `id:`,
+///   `pool:`, `fav:`, ...) is dropped: it matches nothing in the
+///   RSS, and leaving it in `q` would empty the search.
+/// - Anything else passes through as free text. The `meta:all`
+///   scope and the `sort:time` prefix are added by the caller.
+DeviantArtSearchQuery deviantArtSearchQuery(String tags) {
+  String? galleryUser;
+  final List<String> terms = [];
+  for (final String token in tags.split(RegExp(r'\s+'))) {
+    if (token.isEmpty) continue;
+    String body = token;
+    bool negated = false;
+    if (body.startsWith('-')) {
+      negated = true;
+      body = body.substring(1);
+    } else if (body.startsWith('~')) {
+      // Dropped: the RSS has no per-token OR (see above).
+      body = body.substring(1);
+    }
+    if (body.isEmpty) continue;
+    if (body.startsWith('user:')) {
+      final String name = body.substring('user:'.length);
+      if (name.isNotEmpty) {
+        galleryUser ??= name;
+        terms.add('${negated ? '-' : ''}by:$name');
+      }
+      continue;
+    }
+    if (body.startsWith('order:')) continue;
+    if (body.contains(':')) continue;
+    terms.add('${negated ? '-' : ''}$body');
+  }
+  // A lone `user:<name>` is a gallery, not a text search: the
+  // `by:` term is only meaningful alongside other terms.
+  if (terms.length == 1 &&
+      galleryUser != null &&
+      terms.first == 'by:$galleryUser') {
+    return (q: '', galleryUser: galleryUser);
+  }
+  return (q: terms.join(' '), galleryUser: null);
+}
+
+/// DeviantArt rating from an RSS `media:rating` / oEmbed `safety`
+/// value (`nonadult`, `mature`, ...). Returns `'s'`, `'q'` or
+/// `'e'`. Only `nonadult` is verified live; anything else is
+/// treated as NSFW until verified (`mature` as `q`, unknown values
+/// as `e` — hidden under the default denylist rather than shown).
+String deviantArtRating(String? value) {
+  final String text = (value ?? '').trim().toLowerCase();
+  if (text == 'nonadult' || text == 'safe') return 's';
+  if (text == 'mature') return 'q';
+  return 'e';
+}
+
+/// Parses a DeviantArt RSS `pubDate` (RFC 822, e.g.
+/// `Sat, 11 Apr 2026 07:44:48 PDT`), or `null` when it cannot be
+/// parsed. Named US zones are mapped to their offsets; a numeric
+/// `+0000` offset is honored; with no usable zone the time is
+/// taken as UTC.
+DateTime? deviantArtParseDate(String? text) {
+  if (text == null) return null;
+  final String trimmed = text.trim();
+  if (trimmed.isEmpty) return null;
+  final RegExpMatch? match = RegExp(
+    r'^\w{3},\s+(\d{1,2})\s+(\w{3})\s+(\d{4})\s+'
+    r'(\d{2}):(\d{2}):(\d{2})(?:\s+([A-Z]{3,5}|[+-]\d{4}))?$',
+  ).firstMatch(trimmed);
+  if (match == null) return DateTime.tryParse(trimmed);
+  const Map<String, int> months = {
+    'Jan': 1,
+    'Feb': 2,
+    'Mar': 3,
+    'Apr': 4,
+    'May': 5,
+    'Jun': 6,
+    'Jul': 7,
+    'Aug': 8,
+    'Sep': 9,
+    'Oct': 10,
+    'Nov': 11,
+    'Dec': 12,
+  };
+  final int? month = months[match.group(2)];
+  if (month == null) return null;
+  final DateTime local = DateTime.utc(
+    int.parse(match.group(3)!),
+    month,
+    int.parse(match.group(1)!),
+    int.parse(match.group(4)!),
+    int.parse(match.group(5)!),
+    int.parse(match.group(6)!),
+  );
+  final String? zone = match.group(7);
+  if (zone == null) return local;
+  const Map<String, int> zoneOffsetsMinutes = {
+    'UTC': 0,
+    'GMT': 0,
+    'EST': -5 * 60,
+    'EDT': -4 * 60,
+    'CST': -6 * 60,
+    'CDT': -5 * 60,
+    'MST': -7 * 60,
+    'MDT': -6 * 60,
+    'PST': -8 * 60,
+    'PDT': -7 * 60,
+  };
+  final int? offsetMinutes = zoneOffsetsMinutes[zone];
+  if (offsetMinutes != null) {
+    return local.subtract(Duration(minutes: offsetMinutes));
+  }
+  final RegExpMatch? numeric = RegExp(
+    r'^([+-])(\d{2})(\d{2})$',
+  ).firstMatch(zone);
+  if (numeric != null) {
+    final int minutes =
+        int.parse(numeric.group(2)!) * 60 + int.parse(numeric.group(3)!);
+    final int signed = numeric.group(1) == '-' ? -minutes : minutes;
+    return local.subtract(Duration(minutes: signed));
+  }
+  return local;
+}

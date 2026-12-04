@@ -1,0 +1,1162 @@
+import 'dart:io';
+
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:e1547/app/app.dart';
+import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/studio.dart';
+import 'package:e1547/tag/tag.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+
+/// The Materials page (round 24, E): the artist's library of
+/// physical materials — what it is, where to buy it, what it
+/// costs and how much is left.
+///
+/// The list exists first of all for stock control and for
+/// knowing what each commission needs; the price is secondary.
+/// Grouped and filtered by provider and by user-created
+/// category, searchable by name, tags, category or provider.
+/// Tap a material to edit it; the + button adds one. Materials
+/// picked here are the ones a traditional Custom Request can
+/// list (see [WorkMaterialsPicker]).
+class MaterialsPage extends StatefulWidget {
+  const MaterialsPage({super.key});
+
+  @override
+  State<MaterialsPage> createState() => _MaterialsPageState();
+}
+
+class _MaterialsPageState extends State<MaterialsPage> {
+  late final StudioRepository _repository = StudioRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+
+  late Future<List<StudioMaterial>> _materialsFuture = _loadMaterials();
+  late Future<List<String>> _categoriesFuture = _loadCategories();
+
+  final TextEditingController _searchController = TextEditingController();
+
+  String _query = '';
+  String? _providerFilter;
+  String? _categoryFilter;
+
+  Future<List<StudioMaterial>> _loadMaterials() => _repository.allMaterials();
+
+  Future<List<String>> _loadCategories() => _repository.allMaterialCategories();
+
+  @override
+  void initState() {
+    super.initState();
+    StudioRepository.version.addListener(_refresh);
+  }
+
+  @override
+  void dispose() {
+    StudioRepository.version.removeListener(_refresh);
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  void _refresh() {
+    if (!mounted) return;
+    setState(() {
+      _materialsFuture = _loadMaterials();
+      _categoriesFuture = _loadCategories();
+    });
+  }
+
+  List<StudioMaterial> _filtered(List<StudioMaterial> materials) {
+    return materials.where((material) {
+      if (_providerFilter != null && material.provider != _providerFilter) {
+        return false;
+      }
+      if (_categoryFilter != null) {
+        if (_categoryFilter == '') {
+          if (material.category.isNotEmpty) return false;
+        } else if (material.category != _categoryFilter) {
+          return false;
+        }
+      }
+      return materialMatchesQuery(material, _query);
+    }).toList();
+  }
+
+  Future<void> _editMaterial([StudioMaterial? material]) async {
+    final List<String> categories = await _repository.allMaterialCategories();
+    if (!mounted) return;
+    final StudioMaterial? saved = await showDialog<StudioMaterial>(
+      context: context,
+      builder: (context) => _MaterialDialog(
+        material: material,
+        categories: categories,
+        repository: _repository,
+      ),
+    );
+    if (saved == null) return;
+    if (saved.id == null) {
+      await _repository.insertMaterial(saved);
+    } else {
+      await _repository.updateMaterial(saved);
+    }
+    _refresh();
+  }
+
+  Future<void> _confirmDelete(StudioMaterial material) async {
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Delete ${material.name}?'),
+        content: const Text(
+          'This deletes the material from the library. Requests '
+          'that already list it keep their snapshot — only the '
+          'library entry is gone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed ?? false) {
+      await _repository.deleteMaterial(material.id!);
+      _refresh();
+    }
+  }
+
+  Future<void> _manageCategories() async {
+    await showDialog<void>(
+      context: context,
+      builder: (context) => _CategoriesDialog(repository: _repository),
+    );
+    _refresh();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: TransparentAppBar(
+        child: DefaultAppBar(
+          title: const Text('Materials'),
+          actions: [
+            IconButton(
+              icon: const Icon(Icons.category),
+              tooltip: 'Manage categories',
+              onPressed: _manageCategories,
+            ),
+          ],
+        ),
+      ),
+      floatingActionButton: FloatingActionButton(
+        onPressed: () => _editMaterial(),
+        tooltip: 'Add material',
+        child: const Icon(Icons.add),
+      ),
+      body: LimitedWidthLayout.builder(
+        builder: (context) => Column(
+          children: [
+            Padding(
+              padding: LimitedWidthLayout.of(
+                context,
+              ).padding.add(defaultActionListPadding),
+              child: Column(
+                children: [
+                  TextField(
+                    controller: _searchController,
+                    decoration: const InputDecoration(
+                      prefixIcon: Icon(Icons.search),
+                      hintText: 'Search name, tags, category or provider',
+                      border: OutlineInputBorder(),
+                    ),
+                    onChanged: (value) => setState(() => _query = value),
+                  ),
+                  const SizedBox(height: 8),
+                  FutureBuilder<List<StudioMaterial>>(
+                    future: _materialsFuture,
+                    builder: (context, snapshot) {
+                      final List<StudioMaterial> materials =
+                          snapshot.data ?? [];
+                      final List<String> providers = {
+                        for (final StudioMaterial material in materials)
+                          if (material.provider.isNotEmpty) material.provider,
+                      }.toList()..sort();
+                      return SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            ChoiceChip(
+                              label: const Text('All providers'),
+                              selected: _providerFilter == null,
+                              onSelected: (_) =>
+                                  setState(() => _providerFilter = null),
+                            ),
+                            for (final String provider in providers) ...[
+                              const SizedBox(width: 8),
+                              ChoiceChip(
+                                label: Text(provider),
+                                selected: _providerFilter == provider,
+                                onSelected: (_) =>
+                                    setState(() => _providerFilter = provider),
+                              ),
+                            ],
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  FutureBuilder<List<String>>(
+                    future: _categoriesFuture,
+                    builder: (context, snapshot) {
+                      final List<String> categories = snapshot.data ?? [];
+                      return SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            ChoiceChip(
+                              label: const Text('All categories'),
+                              selected: _categoryFilter == null,
+                              onSelected: (_) =>
+                                  setState(() => _categoryFilter = null),
+                            ),
+                            const SizedBox(width: 8),
+                            ChoiceChip(
+                              label: const Text('Uncategorized'),
+                              selected: _categoryFilter == '',
+                              onSelected: (_) =>
+                                  setState(() => _categoryFilter = ''),
+                            ),
+                            for (final String category in categories) ...[
+                              const SizedBox(width: 8),
+                              ChoiceChip(
+                                label: Text(category),
+                                selected: _categoryFilter == category,
+                                onSelected: (_) =>
+                                    setState(() => _categoryFilter = category),
+                              ),
+                            ],
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: ValueListenableBuilder<int>(
+                valueListenable: StudioRepository.version,
+                builder: (context, _, _) => FutureBuilder<List<StudioMaterial>>(
+                  future: _materialsFuture,
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState == ConnectionState.waiting) {
+                      return const Center(child: HexagonalLoadingIndicator());
+                    }
+                    if (snapshot.hasError) {
+                      return const IconMessage(
+                        icon: Icon(Icons.warning_amber),
+                        title: Text('Failed to load materials'),
+                      );
+                    }
+                    final List<StudioMaterial> materials = _filtered(
+                      snapshot.data ?? [],
+                    );
+                    if (materials.isEmpty) {
+                      return Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(32),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.inventory_2, size: 48),
+                              const SizedBox(height: 16),
+                              Text(
+                                (snapshot.data ?? []).isEmpty
+                                    ? 'No materials yet'
+                                    : 'No materials match',
+                                style: Theme.of(context).textTheme.titleLarge,
+                                textAlign: TextAlign.center,
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                (snapshot.data ?? []).isEmpty
+                                    ? 'Keep track of what you have, where '
+                                          'to buy more, and what each '
+                                          'commission needs.'
+                                    : 'Try a different search or filter.',
+                                textAlign: TextAlign.center,
+                              ),
+                              if ((snapshot.data ?? []).isEmpty) ...[
+                                const SizedBox(height: 16),
+                                FilledButton.icon(
+                                  onPressed: () => _editMaterial(),
+                                  icon: const Icon(Icons.add),
+                                  label: const Text('Add one'),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      );
+                    }
+                    return ListView.builder(
+                      padding: LimitedWidthLayout.of(
+                        context,
+                      ).padding.add(defaultActionListPadding),
+                      itemCount: materials.length,
+                      itemBuilder: (context, index) =>
+                          _materialTile(materials[index]),
+                    );
+                  },
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _materialTile(StudioMaterial material) {
+    final CharacterImage? image = material.mainImage;
+    return Card(
+      child: ListTile(
+        leading: SizedBox(
+          width: 48,
+          height: 48,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: image == null
+                ? ColoredBox(
+                    color: Theme.of(
+                      context,
+                    ).colorScheme.surfaceContainerHighest,
+                    child: const Icon(Icons.inventory_2),
+                  )
+                : MaterialImageView(image: image, repository: _repository),
+          ),
+        ),
+        title: Text(material.name),
+        subtitle: Text(
+          [
+            if (material.category.isNotEmpty) material.category,
+            if (material.provider.isNotEmpty) material.provider,
+            if (material.stock <= 0)
+              'Out of stock'
+            else
+              'Stock: ${material.stock}',
+          ].join(' • '),
+        ),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              formatCurrencyAmount(material.price, material.currency.code),
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            PopupMenuButton<String>(
+              tooltip: 'Material actions',
+              onSelected: (String action) {
+                switch (action) {
+                  case 'edit':
+                    _editMaterial(material);
+                  case 'delete':
+                    _confirmDelete(material);
+                }
+              },
+              itemBuilder: (context) => const [
+                PopupMenuItem(value: 'edit', child: Text('Edit')),
+                PopupMenuItem(value: 'delete', child: Text('Delete')),
+              ],
+            ),
+          ],
+        ),
+        onTap: () => _editMaterial(material),
+      ),
+    );
+  }
+}
+
+/// Shows one material image: a local file from the materials
+/// folder, or a remote image through the app's image cache — the
+/// same pattern as characters (`CharacterImageView`).
+class MaterialImageView extends StatelessWidget {
+  const MaterialImageView({
+    super.key,
+    required this.image,
+    required this.repository,
+    this.height,
+    this.width,
+    this.fit = BoxFit.cover,
+  });
+
+  final CharacterImage image;
+
+  final StudioRepository repository;
+
+  final double? height;
+
+  final double? width;
+
+  final BoxFit fit;
+
+  @override
+  Widget build(BuildContext context) {
+    if (image.isLocal) {
+      return FutureBuilder<File?>(
+        future: repository.localMaterialFile(image.path),
+        builder: (context, snapshot) {
+          final File? file = snapshot.data;
+          if (file == null) return _placeholder(context);
+          return Image.file(file, height: height, width: width, fit: fit);
+        },
+      );
+    }
+    return CachedNetworkImage(
+      imageUrl: image.path,
+      height: height,
+      width: width,
+      fit: fit,
+      placeholder: (context, url) => _placeholder(context),
+      errorWidget: (context, url, error) => _placeholder(context),
+    );
+  }
+
+  Widget _placeholder(BuildContext context) => Container(
+    height: height,
+    width: width,
+    color: Theme.of(context).colorScheme.surfaceContainerHighest,
+    child: const Icon(Icons.image_outlined, size: 32),
+  );
+}
+
+/// Shows one template image: a local file from the templates
+/// folder, or a remote image — the same pattern as
+/// [MaterialImageView].
+class TemplateImageView extends StatelessWidget {
+  const TemplateImageView({
+    super.key,
+    required this.image,
+    required this.repository,
+    this.height,
+    this.width,
+    this.fit = BoxFit.cover,
+  });
+
+  final CharacterImage image;
+
+  final StudioRepository repository;
+
+  final double? height;
+
+  final double? width;
+
+  final BoxFit fit;
+
+  @override
+  Widget build(BuildContext context) {
+    if (image.isLocal) {
+      return FutureBuilder<File?>(
+        future: repository.localTemplateFile(image.path),
+        builder: (context, snapshot) {
+          final File? file = snapshot.data;
+          if (file == null) return _placeholder(context);
+          return Image.file(file, height: height, width: width, fit: fit);
+        },
+      );
+    }
+    return CachedNetworkImage(
+      imageUrl: image.path,
+      height: height,
+      width: width,
+      fit: fit,
+      placeholder: (context, url) => _placeholder(context),
+      errorWidget: (context, url, error) => _placeholder(context),
+    );
+  }
+
+  Widget _placeholder(BuildContext context) => Container(
+    height: height,
+    width: width,
+    color: Theme.of(context).colorScheme.surfaceContainerHighest,
+    child: const Icon(Icons.image_outlined, size: 32),
+  );
+}
+
+/// Picks the materials of one template or request from the
+/// library (round 24, D6/E): each picked material keeps a
+/// checkbox for whether its price counts towards the
+/// commission's cost (on by default — see [WorkMaterial]).
+class WorkMaterialsPicker extends StatelessWidget {
+  const WorkMaterialsPicker({
+    super.key,
+    required this.materials,
+    required this.selected,
+    required this.onChanged,
+  });
+
+  final List<StudioMaterial> materials;
+
+  final List<WorkMaterial> selected;
+
+  final void Function(List<WorkMaterial> selected) onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    if (materials.isEmpty) {
+      return const Card(
+        child: ListTile(
+          leading: Icon(Icons.inventory_2),
+          title: Text('No materials in the library yet'),
+          subtitle: Text(
+            'Add materials from the Materials page first, then '
+            'pick them here.',
+          ),
+        ),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Materials (traditional work)',
+          style: TextStyle(fontWeight: FontWeight.bold),
+        ),
+        const SizedBox(height: 4),
+        const Text(
+          'The list is for stock control and knowing what the '
+          'commission needs — a material is charged by default, '
+          'untick it to leave its price out.',
+        ),
+        const SizedBox(height: 8),
+        for (final StudioMaterial material in materials)
+          _pickerRow(context, material),
+      ],
+    );
+  }
+
+  Widget _pickerRow(BuildContext context, StudioMaterial material) {
+    final int index = selected.indexWhere(
+      (entry) => entry.materialId == material.id,
+    );
+    final bool picked = index >= 0;
+    final WorkMaterial? entry = picked ? selected[index] : null;
+    return Card(
+      child: Column(
+        children: [
+          CheckboxListTile(
+            title: Text(material.name),
+            subtitle: Text(
+              [
+                if (material.category.isNotEmpty) material.category,
+                formatCurrencyAmount(material.price, material.currency.code),
+                if (material.stock <= 0) 'Out of stock',
+              ].join(' • '),
+            ),
+            value: picked,
+            onChanged: (bool? value) {
+              final List<WorkMaterial> next = List<WorkMaterial>.of(selected);
+              if (value ?? false) {
+                next.add(WorkMaterial.fromMaterial(material));
+              } else {
+                next.removeAt(index);
+              }
+              onChanged(next);
+            },
+            controlAffinity: ListTileControlAffinity.leading,
+          ),
+          if (picked)
+            CheckboxListTile(
+              title: const Text('Include its price in the cost'),
+              value: entry!.includePrice,
+              dense: true,
+              onChanged: (bool? value) {
+                final List<WorkMaterial> next = List<WorkMaterial>.of(selected);
+                next[index] = entry.copyWith(includePrice: value ?? true);
+                onChanged(next);
+              },
+              controlAffinity: ListTileControlAffinity.leading,
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Add/edit dialog for one material: name, category (existing
+/// or a new one, created on save), image (device file or URL),
+/// tags, price + currency, provider (presets or free text),
+/// link, contact and stock.
+class _MaterialDialog extends StatefulWidget {
+  const _MaterialDialog({
+    this.material,
+    required this.categories,
+    required this.repository,
+  });
+
+  final StudioMaterial? material;
+
+  final List<String> categories;
+
+  final StudioRepository repository;
+
+  @override
+  State<_MaterialDialog> createState() => _MaterialDialogState();
+}
+
+class _MaterialDialogState extends State<_MaterialDialog> {
+  late final TextEditingController _nameController = TextEditingController(
+    text: widget.material?.name ?? '',
+  );
+  late final TextEditingController _tagsController = TextEditingController(
+    text: (widget.material?.tags ?? []).join(' '),
+  );
+  late final TextEditingController _priceController = TextEditingController(
+    text: widget.material == null
+        ? ''
+        : widget.material!.price.toStringAsFixed(2),
+  );
+  late final TextEditingController _providerController = TextEditingController(
+    text: widget.material?.provider ?? '',
+  );
+  late final TextEditingController _linkController = TextEditingController(
+    text: widget.material?.link ?? '',
+  );
+  late final TextEditingController _contactController = TextEditingController(
+    text: widget.material?.contact ?? '',
+  );
+  late final TextEditingController _urlController = TextEditingController();
+  late final TextEditingController _newCategoryController =
+      TextEditingController();
+
+  late String? _category = widget.material?.category.isEmpty ?? true
+      ? null
+      : widget.material!.category;
+  late StudioCurrency _currency =
+      widget.material?.currency ?? StudioCurrency.mxn;
+  late int _stock = widget.material?.stock ?? 0;
+  late List<CharacterImage> _images = List<CharacterImage>.of(
+    widget.material?.images ?? [],
+  );
+
+  String? _error;
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _tagsController.dispose();
+    _priceController.dispose();
+    _providerController.dispose();
+    _linkController.dispose();
+    _contactController.dispose();
+    _urlController.dispose();
+    _newCategoryController.dispose();
+    super.dispose();
+  }
+
+  List<String> _parseTags(String text) {
+    final List<String> tags = [];
+    final Set<String> seen = {};
+    for (final String tag in text.split(RegExp(r'\s+'))) {
+      final String trimmed = tag.trim();
+      if (trimmed.isNotEmpty && seen.add(trimmed)) tags.add(trimmed);
+    }
+    return tags;
+  }
+
+  Future<void> _pickFile() async {
+    final FilePickerResult? result = await FilePicker.platform.pickFiles(
+      dialogTitle: 'Pick an image for this material',
+      type: FileType.image,
+    );
+    final List<PlatformFile> picked = (result?.files ?? [])
+        .where((file) => file.path != null)
+        .toList();
+    if (picked.isEmpty || !mounted) return;
+    setState(() => _busy = true);
+    final PlatformFile file = picked.first;
+    final String stored = await widget.repository.storeLocalMaterialFile(
+      File(file.path!),
+      file.name,
+    );
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _images = [..._images, CharacterImage.local(stored)];
+    });
+  }
+
+  void _addUrl() {
+    final String url = _urlController.text.trim();
+    if (url.isEmpty) return;
+    setState(() {
+      _images = [..._images, CharacterImage.url(url)];
+      _urlController.clear();
+    });
+  }
+
+  Future<void> _save() async {
+    final String name = _nameController.text.trim();
+    if (name.isEmpty) {
+      setState(() => _error = 'Give the material a name.');
+      return;
+    }
+    final double? price = double.tryParse(
+      _priceController.text.trim().replaceAll(',', '.'),
+    );
+    if (_priceController.text.trim().isNotEmpty &&
+        (price == null || price < 0)) {
+      setState(() => _error = 'The price must be a number (0 or more).');
+      return;
+    }
+    String category = _category ?? '';
+    final String newCategory = _newCategoryController.text.trim();
+    if (newCategory.isNotEmpty) {
+      category = newCategory;
+      await widget.repository.insertMaterialCategory(newCategory);
+    }
+    if (!mounted) return;
+    Navigator.of(context).pop(
+      StudioMaterial(
+        id: widget.material?.id,
+        name: name,
+        category: category,
+        images: _images,
+        tags: _parseTags(_tagsController.text),
+        price: price ?? 0,
+        currency: _currency,
+        provider: _providerController.text.trim(),
+        link: _linkController.text.trim(),
+        contact: _contactController.text.trim(),
+        stock: _stock,
+        createdAt: widget.material?.createdAt,
+        updatedAt: widget.material?.updatedAt,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.material == null ? 'New material' : 'Edit material'),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: _nameController,
+                decoration: const InputDecoration(
+                  labelText: 'Name *',
+                  hintText: 'e.g. Watercolor paper A4',
+                  border: OutlineInputBorder(),
+                ),
+                onChanged: (_) {
+                  if (_error != null) setState(() => _error = null);
+                },
+              ),
+              const SizedBox(height: 16),
+              DropdownButtonFormField<String?>(
+                initialValue: _category,
+                decoration: const InputDecoration(
+                  labelText: 'Category',
+                  border: OutlineInputBorder(),
+                ),
+                items: [
+                  const DropdownMenuItem<String?>(child: Text('Uncategorized')),
+                  for (final String category in widget.categories)
+                    DropdownMenuItem(value: category, child: Text(category)),
+                ],
+                onChanged: (String? value) => setState(() => _category = value),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _newCategoryController,
+                decoration: const InputDecoration(
+                  labelText: 'Or a new category',
+                  hintText: 'Created when you save',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'Images',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (int i = 0; i < _images.length; i++)
+                    Stack(
+                      children: [
+                        SizedBox(
+                          width: 72,
+                          height: 72,
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(8),
+                            child: MaterialImageView(
+                              image: _images[i],
+                              repository: widget.repository,
+                            ),
+                          ),
+                        ),
+                        Positioned(
+                          top: 0,
+                          right: 0,
+                          child: InkWell(
+                            onTap: () => setState(
+                              () =>
+                                  _images = List<CharacterImage>.of(_images)
+                                    ..removeAt(i),
+                            ),
+                            child: const CircleAvatar(
+                              radius: 10,
+                              child: Icon(Icons.close, size: 14),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _urlController,
+                      decoration: const InputDecoration(
+                        labelText: 'Image URL',
+                        border: OutlineInputBorder(),
+                      ),
+                      keyboardType: TextInputType.url,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton.tonal(
+                    onPressed: _addUrl,
+                    child: const Text('Add'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              FilledButton.tonalIcon(
+                onPressed: _busy ? null : _pickFile,
+                icon: const Icon(Icons.file_open),
+                label: const Text('Pick a file'),
+              ),
+              if (_busy) ...[
+                const SizedBox(height: 8),
+                const LinearProgressIndicator(),
+              ],
+              const SizedBox(height: 16),
+              TagInput(controller: _tagsController, labelText: 'Tags'),
+              const SizedBox(height: 16),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _priceController,
+                      decoration: const InputDecoration(
+                        labelText: 'Price',
+                        border: OutlineInputBorder(),
+                      ),
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    width: 130,
+                    child: DropdownButtonFormField<StudioCurrency>(
+                      initialValue: _currency,
+                      decoration: const InputDecoration(
+                        labelText: 'Currency',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: [
+                        for (final StudioCurrency currency
+                            in StudioCurrency.values)
+                          DropdownMenuItem(
+                            value: currency,
+                            child: Text(currency.displayLabel),
+                          ),
+                      ],
+                      onChanged: (StudioCurrency? value) => setState(
+                        () => _currency = value ?? StudioCurrency.mxn,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _providerController,
+                decoration: const InputDecoration(
+                  labelText: 'Provider / shop',
+                  hintText: 'Amazon, AliExpress, …',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final String preset in materialProviderPresets)
+                    ActionChip(
+                      label: Text(preset),
+                      onPressed: () =>
+                          setState(() => _providerController.text = preset),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _linkController,
+                decoration: const InputDecoration(
+                  labelText: 'Link (optional)',
+                  hintText: 'Shop page URL',
+                  border: OutlineInputBorder(),
+                ),
+                keyboardType: TextInputType.url,
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _contactController,
+                decoration: const InputDecoration(
+                  labelText: 'Contact (optional)',
+                  hintText: 'Seller, shop phone, …',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Stock',
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.remove),
+                    tooltip: 'One less',
+                    onPressed: _stock > 0
+                        ? () => setState(() => _stock -= 1)
+                        : null,
+                  ),
+                  Text(_stock.toString()),
+                  IconButton(
+                    icon: const Icon(Icons.add),
+                    tooltip: 'One more',
+                    onPressed: () => setState(() => _stock += 1),
+                  ),
+                ],
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  _error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(onPressed: _save, child: const Text('Save')),
+      ],
+    );
+  }
+}
+
+/// Manages the user-created material categories: add, rename
+/// and delete. Deleting a category only removes it from the
+/// list — materials that used it keep their category string.
+class _CategoriesDialog extends StatefulWidget {
+  const _CategoriesDialog({required this.repository});
+
+  final StudioRepository repository;
+
+  @override
+  State<_CategoriesDialog> createState() => _CategoriesDialogState();
+}
+
+class _CategoriesDialogState extends State<_CategoriesDialog> {
+  late Future<List<String>> _categoriesFuture = widget.repository
+      .allMaterialCategories();
+
+  final TextEditingController _newController = TextEditingController();
+
+  @override
+  void dispose() {
+    _newController.dispose();
+    super.dispose();
+  }
+
+  void _refresh() {
+    setState(
+      () => _categoriesFuture = widget.repository.allMaterialCategories(),
+    );
+  }
+
+  Future<void> _add() async {
+    final String name = _newController.text.trim();
+    if (name.isEmpty) return;
+    await widget.repository.insertMaterialCategory(name);
+    _newController.clear();
+    _refresh();
+  }
+
+  Future<void> _rename(String oldName) async {
+    final TextEditingController controller = TextEditingController(
+      text: oldName,
+    );
+    final String? renamed = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Rename category'),
+        content: TextField(
+          controller: controller,
+          decoration: const InputDecoration(
+            labelText: 'Name',
+            border: OutlineInputBorder(),
+          ),
+          autofocus: true,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(controller.text.trim()),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (renamed == null || renamed.isEmpty || renamed == oldName) return;
+    await widget.repository.renameMaterialCategory(oldName, renamed);
+    _refresh();
+  }
+
+  Future<void> _delete(String name) async {
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Delete "$name"?'),
+        content: const Text(
+          'Materials in this category keep their category name — '
+          'only the category itself is removed from the list.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed ?? false) {
+      await widget.repository.deleteMaterialCategory(name);
+      _refresh();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Material categories'),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _newController,
+                    decoration: const InputDecoration(
+                      labelText: 'New category',
+                      border: OutlineInputBorder(),
+                    ),
+                    onSubmitted: (_) => _add(),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(onPressed: _add, child: const Text('Add')),
+              ],
+            ),
+            const SizedBox(height: 16),
+            FutureBuilder<List<String>>(
+              future: _categoriesFuture,
+              builder: (context, snapshot) {
+                final List<String> categories = snapshot.data ?? [];
+                if (categories.isEmpty) {
+                  return const Text('No categories yet.');
+                }
+                return Flexible(
+                  child: ListView.builder(
+                    shrinkWrap: true,
+                    itemCount: categories.length,
+                    itemBuilder: (context, index) {
+                      final String category = categories[index];
+                      return ListTile(
+                        title: Text(category),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              icon: const Icon(Icons.edit),
+                              tooltip: 'Rename',
+                              onPressed: () => _rename(category),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.delete),
+                              tooltip: 'Delete',
+                              onPressed: () => _delete(category),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Done'),
+        ),
+      ],
+    );
+  }
+}

@@ -1,9 +1,9 @@
 import 'package:dio/dio.dart';
 import 'package:e1547/identity/identity.dart';
-import 'package:e1547/post/data/furaffinity.dart';
-import 'package:e1547/post/data/twitter.dart';
+import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/user/user.dart';
+import 'package:xml/xml.dart';
 
 class UserClient {
   UserClient({required this.dio, required this.identity});
@@ -26,8 +26,36 @@ class UserClient {
   /// so users are only ever looked up by handle.
   bool get _isTwitter => isTwitterHost(identity.host);
 
+  /// Whether this client talks to DeviantArt instead of an
+  /// e621/Danbooru host. Profiles come from the public RSS
+  /// gallery: the first item carries the author name and avatar.
+  /// There is no numeric user id to look up.
+  bool get _isDeviantArt => isDeviantArtHost(identity.host);
+
+  /// Whether this client talks to the Yerf Historical Archive
+  /// instead of an e621/Danbooru host. Profiles are artist
+  /// gallery pages (`/<slug>`); there is no numeric user id.
+  bool get _isYerf => isYerfHost(identity.host);
+
   // Technically missing users()
   Future<User> get({required int id, CancelToken? cancelToken}) {
+    if (_isDeviantArt) {
+      // DeviantArt user ids are not exposed by the RSS backend:
+      // there is no integer id to look up. Use [getByName]
+      // instead.
+      throw UnsupportedError(
+        'DeviantArt users cannot be looked up by numeric id. '
+        'Use the username instead.',
+      );
+    }
+    if (_isYerf) {
+      // Yerf has no user ids at all: artists are looked up by
+      // slug. Use [getByName] instead.
+      throw UnsupportedError(
+        'Yerf artists cannot be looked up by numeric id. '
+        'Use the artist name instead.',
+      );
+    }
     if (_isTwitter) {
       // FxTwitter has no user-by-id endpoint: there is no integer
       // id to look up. Use [getByName] instead.
@@ -64,6 +92,117 @@ class UserClient {
     required String name,
     CancelToken? cancelToken,
   }) async {
+    if (_isDeviantArt) {
+      // The RSS gallery's first item carries the author name and
+      // avatar; the gallery is empty (or the backend is down) when
+      // there is no first item, so the user cannot be confirmed.
+      try {
+        final Response response = await dio.get(
+          '$deviantArtRssBase/rss.xml',
+          queryParameters: {
+            'q': 'gallery:$name',
+            'type': 'deviation',
+            'offset': 0,
+          },
+          options: Options(responseType: ResponseType.plain),
+          cancelToken: cancelToken,
+        );
+        final String xml = response.data as String? ?? '';
+        final XmlElement? first = deviantArtFirstRssItem(xml);
+        if (first == null) {
+          throw UnsupportedError(
+            'Could not load user $name on DeviantArt: the gallery '
+            'is empty or the user does not exist.',
+          );
+        }
+        final Post? post = deviantArtPostFromRssItem(first);
+        return User(
+          id: 0,
+          name: post?.uploaderName ?? name,
+          avatarId: null,
+          avatarUrl: deviantArtAvatarFromRssItem(first),
+          about: const UserAbout(bio: null, comission: null),
+          stats: const UserStats(
+            createdAt: null,
+            levelString: null,
+            favoriteCount: null,
+            postUpdateCount: null,
+            postUploadCount: null,
+            forumPostCount: null,
+            commentCount: null,
+            poolUpdateCount: null,
+            artistUpdateCount: null,
+            wikiUpdateCount: null,
+            noteUpdateCount: null,
+            uploadKarma: null,
+            uploadSlots: null,
+            positiveFeedbackCount: null,
+            neutralFeedbackCount: null,
+            negativeFeedbackCount: null,
+          ),
+        );
+      } on DioException catch (e) {
+        throw UnsupportedError(
+          'Could not load user $name on DeviantArt: '
+          '${e.message ?? e.type.name}. $deviantArtRssHelp',
+        );
+      }
+    }
+    if (_isYerf) {
+      // The artist's gallery page names the artist in its
+      // `<title>`; an unknown slug is a 404 (or an empty page),
+      // so the artist cannot be confirmed.
+      try {
+        final Response response = await dio.get(
+          '/$name',
+          options: Options(responseType: ResponseType.plain),
+          cancelToken: cancelToken,
+        );
+        final String html = response.data as String? ?? '';
+        final String? artistName = yerfArtistNameFromHtml(html);
+        if (artistName == null) {
+          throw UnsupportedError(
+            'Could not load artist $name on Yerf: the artist does '
+            'not exist.',
+          );
+        }
+        return User(
+          id: 0,
+          name: artistName,
+          avatarId: null,
+          about: const UserAbout(bio: null, comission: null),
+          stats: const UserStats(
+            createdAt: null,
+            levelString: null,
+            favoriteCount: null,
+            postUpdateCount: null,
+            postUploadCount: null,
+            forumPostCount: null,
+            commentCount: null,
+            poolUpdateCount: null,
+            artistUpdateCount: null,
+            wikiUpdateCount: null,
+            noteUpdateCount: null,
+            uploadKarma: null,
+            uploadSlots: null,
+            positiveFeedbackCount: null,
+            neutralFeedbackCount: null,
+            negativeFeedbackCount: null,
+          ),
+        );
+      } on DioException catch (e) {
+        if (e.response?.statusCode == 404) {
+          throw UnsupportedError(
+            'Could not load artist $name on Yerf: the artist does '
+            'not exist.',
+          );
+        }
+        throw UnsupportedError(
+          'Could not load artist $name on Yerf: '
+          '${e.message ?? e.type.name}. $yerfUnavailableHelp',
+        );
+      }
+    }
     if (_isTwitter) {
       // The profile endpoint carries the avatar, bio, follower
       // count and join date. It is flaky (verified live: the same
@@ -118,7 +257,17 @@ class UserClient {
       if (isCloudflareChallenge(response) || isFurAffinityChallengeHtml(html)) {
         throw UnsupportedError(furAffinityChallengeHelp);
       }
-      return furAffinityUserPage(furAffinityParseHtml(html), name: name);
+      // A disabled, deleted or pending-deletion user answers with
+      // a System Error/Message page, not a user page (Ceylo checks
+      // these on every parse — see [furAffinitySystemMessage]):
+      // parsing it as a user would return an empty user instead of
+      // the site's message.
+      final doc = furAffinityParseHtml(html);
+      final String? systemMessage = furAffinitySystemMessage(doc);
+      if (systemMessage != null) {
+        throw UnsupportedError('FurAffinity: $systemMessage');
+      }
+      return furAffinityUserPage(doc, name: name);
     }
     if (_isPhilomena) {
       // Philomena profiles are looked up by numeric id, and the JSON
@@ -147,6 +296,24 @@ class UserClient {
       // (only `GET /profiles/:id`), so user lists cannot be loaded.
       throw UnsupportedError(
         'User lists are not available on Philomena hosts: the API has '
+        'no user search endpoint.',
+      );
+    }
+    if (_isDeviantArt) {
+      // The RSS backend has no user list or user search endpoint
+      // (only galleries by username), so user lists cannot be
+      // loaded.
+      throw UnsupportedError(
+        'User lists are not available on DeviantArt (RSS): the '
+        'backend has no user search endpoint.',
+      );
+    }
+    if (_isYerf) {
+      // Yerf has no user list endpoint in the app's sense: the
+      // artist index exists, but it is a plain page, not a user
+      // search — see [PostClient.yerfArtists].
+      throw UnsupportedError(
+        'User lists are not available on Yerf: the archive has '
         'no user search endpoint.',
       );
     }

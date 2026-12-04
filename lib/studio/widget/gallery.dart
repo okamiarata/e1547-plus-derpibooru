@@ -48,20 +48,11 @@ class _CharactersPageState extends State<CharactersPage> {
   }
 
   List<StudioCharacter> _filtered(List<StudioCharacter> characters) {
-    final String query = _query.trim().toLowerCase();
     return characters.where((character) {
       if (_typeFilter != null && character.type != _typeFilter) {
         return false;
       }
-      if (query.isEmpty) return true;
-      final String haystack = [
-        character.name,
-        character.species,
-        ...character.tags,
-      ].join(' ').toLowerCase();
-      return query
-          .split(RegExp(r'\s+'))
-          .every((word) => haystack.contains(word));
+      return characterMatchesQuery(character, _query);
     }).toList();
   }
 
