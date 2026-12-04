@@ -976,7 +976,11 @@ bool _isImagePath(String path) {
 /// resolved post, but its live actions (favorites, votes,
 /// comments) go through the active source, like any gallery page
 /// opened without its own source.
-void _pushResolvedPostDetail(BuildContext context, Post post) {
+///
+/// Public so the manual published-works tile can open its
+/// resolved posts the same way instead of duplicating the route
+/// boilerplate.
+void pushResolvedPostDetail(BuildContext context, Post post) {
   final int? cacheSize = context.read<ImageCacheSize?>()?.size;
   final PostFilter? filter = context.read<PostFilter?>();
   Navigator.of(context).push(
@@ -1501,7 +1505,7 @@ class _ResolvedLinkTile extends StatelessWidget {
             child: PostImageTile(
               post: post,
               bottomBar: _ReferenceCaption(reference: reference),
-              onTap: () => _pushResolvedPostDetail(context, post),
+              onTap: () => pushResolvedPostDetail(context, post),
             ),
           ),
           PublicationLinkFailed(:final message) => _ReferenceTileShell(

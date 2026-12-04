@@ -242,7 +242,11 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
 
   void _refreshData() {
     if (!mounted) return;
-    setState(() => _dataFuture = _loadData());
+    // Block body, not an arrow: `() => _dataFuture = _loadData()`
+    // returns the Future and trips setState's assertion.
+    setState(() {
+      _dataFuture = _loadData();
+    });
   }
 
   Future<void> _setMark(String host, Post post, PublishedWorkKind? kind) async {
@@ -668,6 +672,36 @@ class _SourceSectionState extends State<_SourceSection> {
                       isLoading: state.paging.isLoading,
                       hasNextPage: state.paging.hasNextPage,
                     );
+                    // A source with nothing to show hides itself
+                    // (2026-12-04, Okami's rule): once the query
+                    // is fully loaded and error-free with every
+                    // page empty after the kind/medium/NSFW filter,
+                    // the whole section — header and grid —
+                    // disappears instead of showing a header plus
+                    // 'No posts'. The loading state (header +
+                    // spinner) and the error state (header +
+                    // 'Failed to load posts' + Try again) still
+                    // show: an error is not "no uploads".
+                    //
+                    // Note: `hasNextPage` is deliberately NOT part
+                    // of this condition. The success status's
+                    // `hasNextPage` field stays true after an empty
+                    // first page (cached_query computes it from the
+                    // data *before* that page lands, so it reads the
+                    // previous — null — data and reports a next
+                    // page), while the grid itself never fetches a
+                    // next page from an empty list (there is nothing
+                    // to scroll), so nothing reachable is lost by
+                    // hiding on "loaded, no error, all pages empty".
+                    final List<List<Post>>? pages = filtered.pages;
+                    final bool empty =
+                        !filtered.isLoading &&
+                        filtered.error == null &&
+                        pages != null &&
+                        pages.every((page) => page.isEmpty);
+                    if (empty) {
+                      return const SliverMainAxisGroup(slivers: []);
+                    }
                     return SliverMainAxisGroup(
                       slivers: [
                         header,
@@ -1023,42 +1057,94 @@ class _ManualSection extends StatelessWidget {
 /// One manually added work: its thumbnail (or the local file, or
 /// a placeholder), title and host at the bottom, the kind badge
 /// menu at the top right and a delete button at the top left.
-/// Tap a post URL entry to open it in the browser; tap a local
-/// file to view it full-screen.
+/// Tap a post URL entry to open it in the gallery post detail
+/// when the link resolves ([pushResolvedPostDetail]); when the
+/// link does not resolve — or is not a post link at all — it
+/// falls back to the browser. Tap a local file to view it
+/// full-screen. While a link resolves, the tile shows a spinner.
 ///
 /// Public (not `_ManualTile`) because the creator Home reuses
 /// this exact tile — same look, same tap behavior — for its
 /// "Recent <kind>" grids.
-class ManualPublishedTile extends StatelessWidget {
+class ManualPublishedTile extends StatefulWidget {
   const ManualPublishedTile({
     super.key,
     required this.entry,
     required this.repository,
+    this.linkResolver,
   });
 
   final ManualPublishedWork entry;
 
   final StudioRepository repository;
 
-  void _open(BuildContext context) {
+  /// The cached link resolver, injected by tests; the shared
+  /// [resolvePublicationLink] is used when none is given.
+  final PublicationLinkResolver? linkResolver;
+
+  @override
+  State<ManualPublishedTile> createState() => _ManualPublishedTileState();
+}
+
+class _ManualPublishedTileState extends State<ManualPublishedTile> {
+  bool _resolving = false;
+
+  /// The stored FurAffinity session cookies, for the resolutions
+  /// that need them (see [furAffinitySessionCookie]); null when
+  /// there is no FA session or the load fails.
+  Future<String?> _faCookie() async {
+    try {
+      return await furAffinitySessionCookie(context);
+    } on Object {
+      return null;
+    }
+  }
+
+  Future<void> _open() async {
+    final ManualPublishedWork entry = widget.entry;
     if (entry.url.isNotEmpty) {
-      launch(entry.url);
+      if (_resolving) return;
+      setState(() => _resolving = true);
+      try {
+        // The cookies only ride on FurAffinity resolutions: the
+        // same resolver may resolve links on other hosts, and the
+        // cookies belong to FurAffinity.
+        final String? cookie = isFurAffinityHost(entry.host)
+            ? await _faCookie()
+            : null;
+        final PublicationLinkResolution result =
+            await (widget.linkResolver?.resolve(
+                  entry.url,
+                  furAffinityCookie: cookie,
+                ) ??
+                resolvePublicationLink(entry.url, furAffinityCookie: cookie));
+        if (!mounted) return;
+        switch (result) {
+          case PublicationLinkResolved(:final post):
+            pushResolvedPostDetail(context, post);
+          case PublicationLinkFailed():
+          case PublicationLinkUnsupported():
+            await launch(entry.url);
+        }
+      } finally {
+        if (mounted) setState(() => _resolving = false);
+      }
       return;
     }
     final String? localFile = entry.localFile;
     if (localFile == null) return;
-    repository.localManualFile(localFile).then((File? file) {
-      if (file == null || !context.mounted) return;
-      Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (context) =>
-              _ManualLocalImagePage(file: file, title: entry.title),
-        ),
-      );
-    });
+    final File? file = await widget.repository.localManualFile(localFile);
+    if (file == null || !mounted) return;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) =>
+            _ManualLocalImagePage(file: file, title: entry.title),
+      ),
+    );
   }
 
   Future<void> _confirmDelete(BuildContext context) async {
+    final ManualPublishedWork entry = widget.entry;
     final bool? confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -1081,16 +1167,17 @@ class ManualPublishedTile extends StatelessWidget {
       ),
     );
     if (confirmed == true && entry.id != null) {
-      await repository.deleteManualPublished(entry.id!);
+      await widget.repository.deleteManualPublished(entry.id!);
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final ManualPublishedWork entry = widget.entry;
     final Widget image;
     if (entry.localFile != null) {
       image = FutureBuilder<File?>(
-        future: repository.localManualFile(entry.localFile!),
+        future: widget.repository.localManualFile(entry.localFile!),
         builder: (context, snapshot) {
           final File? file = snapshot.data;
           if (file == null) {
@@ -1113,31 +1200,37 @@ class ManualPublishedTile extends StatelessWidget {
     return Stack(
       fit: StackFit.expand,
       children: [
-        InkWell(onTap: () => _open(context), child: image),
+        InkWell(onTap: _open, child: image),
+        if (_resolving) const Center(child: CircularProgressIndicator()),
         Positioned(
           left: 0,
           right: 0,
           bottom: 0,
-          child: Container(
-            color: Colors.black54,
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  entry.title.isEmpty ? 'Untitled' : entry.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Colors.white),
-                ),
-                Text(
-                  subtitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Colors.white70, fontSize: 12),
-                ),
-              ],
+          // The caption is only text: let taps fall through to
+          // the tile's InkWell below, or tapping the title
+          // would do nothing.
+          child: IgnorePointer(
+            child: Container(
+              color: Colors.black54,
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    entry.title.isEmpty ? 'Untitled' : entry.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white),
+                  ),
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white70, fontSize: 12),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -1167,15 +1260,18 @@ class ManualPublishedTile extends StatelessWidget {
             allowUncategorized: false,
             onSelected: (kind) {
               if (kind != null) {
-                repository.updateManualPublished(entry.copyWith(kind: kind));
+                widget.repository.updateManualPublished(
+                  entry.copyWith(kind: kind),
+                );
               }
             },
-            onToggleNsfw: () => repository.updateManualPublished(
+            onToggleNsfw: () => widget.repository.updateManualPublished(
               entry.copyWith(nsfw: !entry.nsfw),
             ),
-            onMediumSelected: (medium) => repository.updateManualPublished(
-              entry.copyWith(medium: medium, clearMedium: medium == null),
-            ),
+            onMediumSelected: (medium) =>
+                widget.repository.updateManualPublished(
+                  entry.copyWith(medium: medium, clearMedium: medium == null),
+                ),
           ),
         ),
       ],
@@ -1315,27 +1411,51 @@ class _AddManualDialogState extends State<_AddManualDialog> {
     final FilePickerResult? result = await FilePicker.platform.pickFiles(
       dialogTitle: 'Pick a file to add',
       type: FileType.image,
+      // On Android the picker can return a content URI it cannot
+      // resolve to a path (PlatformFile.path == null, e.g. picking
+      // from Google Photos): withData keeps the bytes so the file
+      // still saves instead of being silently dropped.
+      withData: true,
     );
-    final List<PlatformFile> picked = (result?.files ?? [])
-        .where((file) => file.path != null)
-        .toList();
+    final List<PlatformFile> picked = result?.files ?? [];
     if (picked.isEmpty || !mounted) return;
-    final PlatformFile file = picked.first;
-    setState(() => _busy = true);
-    final String stored = await widget.repository.storeLocalManualFile(
-      File(file.path!),
-      file.name,
-    );
-    await widget.repository.insertManualPublished(
-      ManualPublishedWork(
-        title: p.basenameWithoutExtension(file.name),
-        kind: _kind,
-        nsfw: _nsfw,
-        medium: _medium,
-        localFile: stored,
-      ),
-    );
-    if (mounted) Navigator.of(context).pop();
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final PlatformFile file = picked.first;
+      final String stored;
+      if (file.path != null) {
+        stored = await widget.repository.storeLocalManualFile(
+          File(file.path!),
+          file.name,
+        );
+      } else if (file.bytes != null) {
+        stored = await widget.repository.storeLocalManualFileBytes(
+          file.bytes!,
+          file.name,
+        );
+      } else {
+        throw Exception('the picked file has no readable data');
+      }
+      await widget.repository.insertManualPublished(
+        ManualPublishedWork(
+          title: p.basenameWithoutExtension(file.name),
+          kind: _kind,
+          nsfw: _nsfw,
+          medium: _medium,
+          localFile: stored,
+        ),
+      );
+      if (mounted) Navigator.of(context).pop();
+    } on Exception catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = 'Could not save that image ($e). Try another file.';
+      });
+    }
   }
 
   @override

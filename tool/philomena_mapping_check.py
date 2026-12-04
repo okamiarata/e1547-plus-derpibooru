@@ -3687,7 +3687,10 @@ def main() -> int:
           and "allMarks" in works_widget_src
           and "manualPublishedUrl" in works_widget_src
           and "Post #" in works_widget_src
-          and "Published URLs" in works_widget_src
+          # The plain published URLs live in the same grid as the
+          # linked posts now (fix round 2026-12-04) — there is no
+          # separate "Published URLs" label any more.
+          and "work.publishedUrls" in works_widget_src
           and "deleteWorkLink" in works_widget_src)
     check("round22-ui: Unfinished lists only open works and is "
           "exported from the widget barrel",

@@ -210,11 +210,20 @@ class StudioRepository {
   }
 
   /// Sets only the status (logs a `status` entry, e.g. "Done").
+  /// The published-works marks follow the transition: marking a
+  /// work published marks each of its linked posts with the
+  /// link's kind (so they show on that kind's page), and leaving
+  /// published clears those marks again — unless the user
+  /// re-marked a post to another kind by hand (see
+  /// [clearWorkLinkMark]). The previous status is read back from
+  /// the database, never trusted from the passed-in snapshot.
   Future<void> setWorkStatus(StudioWork work, StudioWorkStatus status) async {
     final int? id = work.id;
     if (id == null) {
       throw ArgumentError('Cannot update a work without an id.');
     }
+    final StudioWork? current = await getWork(id);
+    final bool wasPublished = current?.status == StudioWorkStatus.published;
     await database.customStatement(
       'UPDATE studio_works_table SET status = ?, updated_at = ? '
       'WHERE id = ?',
@@ -226,6 +235,11 @@ class StudioRepository {
       target: work.title,
       detail: status.label,
     );
+    if (status == StudioWorkStatus.published) {
+      await _syncWorkLinkMarks(id, published: true);
+    } else if (wasPublished) {
+      await _syncWorkLinkMarks(id, published: false);
+    }
     _bump();
   }
 
@@ -276,6 +290,9 @@ class StudioRepository {
       target: work.title,
       detail: StudioWorkStatus.published.label,
     );
+    // The work just became published: its linked posts get
+    // their marks, like a status change to published.
+    await _syncWorkLinkMarks(id, published: true);
     _bump();
   }
 
@@ -736,6 +753,43 @@ class StudioRepository {
     _bump();
   }
 
+  /// Marks a work's linked post with the link's kind, so it shows
+  /// on that kind's published page while the work is published.
+  /// A link without a host or post id (a plain URL) has no post
+  /// to mark and is skipped.
+  Future<void> setWorkLinkMark(StudioWorkLink link) async {
+    if (link.host.isEmpty || link.postId == null) return;
+    await setMark(link.host, link.postId!, link.kind);
+  }
+
+  /// Clears a work's linked post's mark when the work stops being
+  /// published — but only when the mark still carries the link's
+  /// kind. A post the user re-marked to another kind by hand on
+  /// the published page keeps the manual mark.
+  Future<void> clearWorkLinkMark(StudioWorkLink link) async {
+    if (link.host.isEmpty || link.postId == null) return;
+    final PublishedWorkMark? mark = await getMark(link.host, link.postId!);
+    if (mark?.kind == link.kind) {
+      await clearMark(link.host, link.postId!);
+    }
+  }
+
+  /// Keeps the published-works marks in step with a work's linked
+  /// posts: while the work is published each linked post carries
+  /// a mark of the link's kind; when it stops being published the
+  /// marks go away (unless re-marked by hand — see
+  /// [clearWorkLinkMark]).
+  Future<void> _syncWorkLinkMarks(int workId, {required bool published}) async {
+    final List<StudioWorkLink> links = await allWorkLinks(workId);
+    for (final StudioWorkLink link in links) {
+      if (published) {
+        await setWorkLinkMark(link);
+      } else {
+        await clearWorkLinkMark(link);
+      }
+    }
+  }
+
   // ---------------------------------------------------------------- tasks
 
   static const List<String> _taskColumns = [
@@ -973,6 +1027,22 @@ class StudioRepository {
     final String safe = fileName.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
     final String name = '${DateTime.now().microsecondsSinceEpoch}_$safe';
     await source.copy(p.join(dir.path, name));
+    return name;
+  }
+
+  /// Writes [bytes] into the manual folder and returns the file
+  /// name to store on the manual entry — the fallback when the
+  /// picker returns a file without a readable path (Android
+  /// content URIs, e.g. picking from Google Photos), mirroring
+  /// [storeLocalReferenceBytes].
+  Future<String> storeLocalManualFileBytes(
+    Uint8List bytes,
+    String fileName,
+  ) async {
+    final Directory dir = await manualDirectory();
+    final String safe = fileName.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+    final String name = '${DateTime.now().microsecondsSinceEpoch}_$safe';
+    await File(p.join(dir.path, name)).writeAsBytes(bytes);
     return name;
   }
 
@@ -1613,6 +1683,22 @@ class StudioRepository {
     final String safe = fileName.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
     final String name = '${DateTime.now().microsecondsSinceEpoch}_$safe';
     await source.copy(p.join(dir.path, name));
+    return name;
+  }
+
+  /// Writes [bytes] into the materials folder and returns the
+  /// file name to store on the material — the fallback when the
+  /// picker returns a file without a readable path (Android
+  /// content URIs, e.g. picking from Google Photos), mirroring
+  /// [storeLocalReferenceBytes].
+  Future<String> storeLocalMaterialFileBytes(
+    Uint8List bytes,
+    String fileName,
+  ) async {
+    final Directory dir = await materialsDirectory();
+    final String safe = fileName.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+    final String name = '${DateTime.now().microsecondsSinceEpoch}_$safe';
+    await File(p.join(dir.path, name)).writeAsBytes(bytes);
     return name;
   }
 

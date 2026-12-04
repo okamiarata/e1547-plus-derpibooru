@@ -1,10 +1,17 @@
+import 'dart:io';
+import 'dart:math';
+
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/identity/identity.dart';
+import 'package:e1547/post/post.dart';
+import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:e1547/tag/tag.dart';
 import 'package:e1547/upload/upload.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 
 /// The Requests page (commission requests, art trades and personal
 /// works) and the Projects page (personal projects) share this
@@ -14,15 +21,36 @@ import 'package:flutter/material.dart';
 /// the Finished page) → Delivered / Published. Tap a work to open
 /// its detail page; the + button adds a new one.
 class WorksPage extends StatefulWidget {
-  const WorksPage({super.key, required this.kinds, required this.title});
+  const WorksPage({
+    super.key,
+    required this.kinds,
+    required this.title,
+    this.linkResolver,
+  });
 
   final List<StudioWorkKind> kinds;
 
   final String title;
 
+  /// Resolves attachment thumbnails for the list strip (tests
+  /// inject a fake; the app uses the shared resolver).
+  final PublicationLinkResolver? linkResolver;
+
   @override
   State<WorksPage> createState() => _WorksPageState();
 }
+
+/// One thumbnail for the list strip: a local file or a remote
+/// image URL (a reference file, a reference image URL, or a
+/// resolved post's preview).
+typedef _AttachmentPreview = ({File? file, String? url});
+
+/// A work's attachments for the list strip: the total count
+/// (references + published works) and the first few thumbnails.
+typedef _WorkAttachments = ({int total, List<_AttachmentPreview> previews});
+
+/// Thumbnails shown in a list row's attachment strip at most.
+const int _maxStripThumbs = 3;
 
 class _WorksPageState extends State<WorksPage> {
   late final StudioRepository _repository = StudioRepository(
@@ -57,7 +85,98 @@ class _WorksPageState extends State<WorksPage> {
 
   void _refresh() {
     if (!mounted) return;
-    setState(() => _worksFuture = _load());
+    setState(() {
+      _worksFuture = _load();
+      _attachmentsCache.clear();
+    });
+  }
+
+  /// One cached attachments load per work id, so list rebuilds
+  /// (search, filters, version bumps) never re-fetch or
+  /// re-resolve. Cleared on [_refresh].
+  final Map<int, Future<_WorkAttachments>> _attachmentsCache = {};
+
+  late final PublicationLinkResolver _linkResolver =
+      widget.linkResolver ?? PublicationLinkResolver();
+
+  /// The stored FurAffinity session cookies, loaded once for the
+  /// link resolutions that need them (see
+  /// [furAffinitySessionCookie]).
+  Future<String?>? _faCookieFuture;
+
+  Future<String?> _faCookie() {
+    _faCookieFuture ??= _loadFaCookie();
+    return _faCookieFuture!;
+  }
+
+  Future<String?> _loadFaCookie() async {
+    try {
+      return await furAffinitySessionCookie(context);
+    } on Object {
+      return null;
+    }
+  }
+
+  /// A work's attachments for the list strip: its references and
+  /// published-work links, with thumbnails for the first few.
+  /// The resolver is cached per link, so scrolling never
+  /// re-fetches; a link that does not resolve simply has no
+  /// thumbnail — it still counts in the total.
+  Future<_WorkAttachments> _loadAttachments(int workId) async {
+    final List<StudioReference> references = await _repository.allReferences(
+      workId: workId,
+    );
+    final List<StudioWorkLink> links = await _repository.allWorkLinks(workId);
+    final int total = references.length + links.length;
+    final List<_AttachmentPreview> previews = [];
+    for (final StudioReference reference in references) {
+      if (previews.length >= _maxStripThumbs) break;
+      final _AttachmentPreview? preview = await _referencePreview(reference);
+      if (preview != null) previews.add(preview);
+    }
+    for (final StudioWorkLink link in links) {
+      if (previews.length >= _maxStripThumbs) break;
+      final _AttachmentPreview? preview = await _linkPreview(link);
+      if (preview != null) previews.add(preview);
+    }
+    return (total: total, previews: previews);
+  }
+
+  Future<_AttachmentPreview?> _referencePreview(
+    StudioReference reference,
+  ) async {
+    switch (reference.kind) {
+      case StudioReferenceKind.file:
+        final File? file = await _repository.localReferenceFile(reference.path);
+        return file == null ? null : (file: file, url: null);
+      case StudioReferenceKind.url:
+        return (file: null, url: reference.path);
+      case StudioReferenceKind.link:
+      case StudioReferenceKind.video:
+        if (parseCharacterPublicationLink(reference.path) == null) {
+          return null;
+        }
+        return _resolvedPreview(reference.path);
+    }
+  }
+
+  Future<_AttachmentPreview?> _linkPreview(StudioWorkLink link) async {
+    if (link.url.isEmpty) return null;
+    return _resolvedPreview(link.url);
+  }
+
+  Future<_AttachmentPreview?> _resolvedPreview(String url) async {
+    final Uri? uri = Uri.tryParse(url);
+    final String? cookie = uri != null && isFurAffinityHost(uri.host)
+        ? await _faCookie()
+        : null;
+    final PublicationLinkResolution result = await _linkResolver.resolve(
+      url,
+      furAffinityCookie: cookie,
+    );
+    if (result is! PublicationLinkResolved) return null;
+    final String? thumbnail = result.post.preview ?? result.post.sample;
+    return thumbnail == null ? null : (file: null, url: thumbnail);
   }
 
   List<StudioWork> _filtered(List<StudioWork> works) {
@@ -265,25 +384,95 @@ class _WorksPageState extends State<WorksPage> {
 
   Widget _workTile(StudioWork work) {
     return Card(
-      child: ListTile(
-        leading: Icon(
-          work.kind == StudioWorkKind.project
-              ? Icons.folder
-              : Icons.markunread_mailbox,
-        ),
-        title: Text(work.title),
-        subtitle: Text(
-          [
-            work.kind.label,
-            if (work.medium != null) work.medium!.label,
-            if (work.requester.isNotEmpty) 'for ${work.requester}',
-            if (work.dueDate != null)
-              'due ${DateFormatting.named(work.dueDate!)}',
-          ].join(' • '),
-        ),
-        trailing: Chip(label: Text(work.status.label)),
-        onTap: () => _openDetail(work),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ListTile(
+            leading: Icon(
+              work.kind == StudioWorkKind.project
+                  ? Icons.folder
+                  : Icons.markunread_mailbox,
+            ),
+            title: Text(work.title),
+            subtitle: Text(
+              [
+                work.kind.label,
+                if (work.medium != null) work.medium!.label,
+                if (work.requester.isNotEmpty) 'for ${work.requester}',
+                if (work.dueDate != null)
+                  'due ${DateFormatting.named(work.dueDate!)}',
+              ].join(' • '),
+            ),
+            trailing: Chip(label: Text(work.status.label)),
+            onTap: () => _openDetail(work),
+          ),
+          if (work.id != null)
+            FutureBuilder<_WorkAttachments>(
+              future: _attachmentsCache.putIfAbsent(
+                work.id!,
+                () => _loadAttachments(work.id!),
+              ),
+              builder: (context, snapshot) {
+                final _WorkAttachments? attachments = snapshot.data;
+                if (attachments == null || attachments.total == 0) {
+                  return const SizedBox.shrink();
+                }
+                return Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                  child: _attachmentStrip(attachments),
+                );
+              },
+            ),
+        ],
       ),
+    );
+  }
+
+  /// The row's attachment strip: up to three 48x48 thumbnails of
+  /// the work's references and published works, plus a count chip.
+  /// `+N` when there are more attachments than thumbnails shown;
+  /// when no thumbnail could be shown at all, the chip carries
+  /// the total count instead, so the attachments stay visible.
+  /// Rows with no attachments show no strip.
+  Widget _attachmentStrip(_WorkAttachments attachments) {
+    final int shown = attachments.previews.length;
+    final Widget? countChip = shown == 0
+        ? Chip(
+            avatar: const Icon(Icons.attach_file, size: 16),
+            label: Text('${attachments.total}'),
+          )
+        : attachments.total > shown
+        ? Chip(label: Text('+${attachments.total - shown}'))
+        : null;
+    return Row(
+      children: [
+        for (final _AttachmentPreview preview in attachments.previews)
+          Padding(
+            padding: const EdgeInsets.only(right: 6),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: SizedBox(
+                width: 48,
+                height: 48,
+                child: preview.file != null
+                    ? Image.file(preview.file!, fit: BoxFit.cover)
+                    : CachedNetworkImage(
+                        imageUrl: preview.url!,
+                        cacheManager: context.read<BaseCacheManager>(),
+                        fit: BoxFit.cover,
+                        placeholder: (context, url) => ColoredBox(
+                          color: Theme.of(
+                            context,
+                          ).colorScheme.surfaceContainerHighest,
+                        ),
+                        errorWidget: (context, url, error) =>
+                            const Icon(Icons.broken_image),
+                      ),
+              ),
+            ),
+          ),
+        if (countChip != null) countChip,
+      ],
     );
   }
 }
@@ -292,9 +481,13 @@ class _WorksPageState extends State<WorksPage> {
 /// actions, its linked references and notes, and — once it is
 /// done — the way to Submit (publish) it.
 class WorkDetailPage extends StatefulWidget {
-  const WorkDetailPage({super.key, required this.workId});
+  const WorkDetailPage({super.key, required this.workId, this.linkResolver});
 
   final int workId;
+
+  /// Resolves linked posts for the gallery detail (tests inject
+  /// a fake; the app uses the shared resolver).
+  final PublicationLinkResolver? linkResolver;
 
   @override
   State<WorkDetailPage> createState() => _WorkDetailPageState();
@@ -327,6 +520,95 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
   late Future<List<StudioWorkLink>> _linksFuture = _repository.allWorkLinks(
     widget.workId,
   );
+
+  late final PublicationLinkResolver _linkResolver =
+      widget.linkResolver ?? PublicationLinkResolver();
+
+  /// One cached resolution Future per reference id (same as the
+  /// References page): tile rebuilds reuse it, so scrolling never
+  /// re-fetches.
+  final Map<int, Future<PublicationLinkResolution>> _linkResolutions = {};
+
+  /// One cached resolution Future per work-link URL, for the same
+  /// reason.
+  final Map<String, Future<PublicationLinkResolution>> _workLinkResolutions =
+      {};
+
+  /// The stored FurAffinity session cookies, loaded once for the
+  /// link resolutions that need them (see
+  /// [furAffinitySessionCookie]).
+  Future<String?>? _faCookieFuture;
+
+  Future<String?> _faCookie() {
+    _faCookieFuture ??= _loadFaCookie();
+    return _faCookieFuture!;
+  }
+
+  Future<String?> _loadFaCookie() async {
+    try {
+      return await furAffinitySessionCookie(context);
+    } on Object {
+      return null;
+    }
+  }
+
+  /// The cached resolution for [reference]: the same Future on
+  /// every build, so a tile rebuild or a scroll back never
+  /// re-fetches. Links that are not publications short-circuit
+  /// without touching the network (or the FurAffinity cookies);
+  /// the cookies are awaited once, up front, and then baked into
+  /// the cached Future.
+  Future<PublicationLinkResolution> _linkResolution(StudioReference reference) {
+    if (parseCharacterPublicationLink(reference.path) == null) {
+      return Future.value(const PublicationLinkUnsupported());
+    }
+    final int? id = reference.id;
+    if (id == null) {
+      return _linkResolver.resolve(reference.path);
+    }
+    return _linkResolutions.putIfAbsent(id, () async {
+      final String? cookie = await _faCookie();
+      return _linkResolver.resolve(reference.path, furAffinityCookie: cookie);
+    });
+  }
+
+  /// The cached resolution for a work [link], same caching as
+  /// [_linkResolution] but keyed by URL (links have no stable id
+  /// for the cache until they are stored).
+  Future<PublicationLinkResolution> _linkResolutionForWorkLink(
+    StudioWorkLink link,
+  ) {
+    return _workLinkResolutions.putIfAbsent(link.url, () async {
+      final String? cookie = await _faCookie();
+      return _linkResolver.resolve(link.url, furAffinityCookie: cookie);
+    });
+  }
+
+  /// Drops the cached resolution for [reference] (after its fetch
+  /// failed, or its URL changed) and rebuilds, so the tile
+  /// resolves again.
+  void _retryLink(StudioReference reference) {
+    _linkResolver.invalidate(reference.path);
+    final int? id = reference.id;
+    if (id != null) _linkResolutions.remove(id);
+    setState(() {});
+  }
+
+  Future<void> _openReferenceEditor([StudioReference? reference]) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => ReferenceEditorPage(reference: reference),
+      ),
+    );
+    final int? id = reference?.id;
+    if (reference != null) {
+      // The URL may have changed: drop the cached resolution so
+      // the tile resolves the new link.
+      _linkResolver.invalidate(reference.path);
+      if (id != null) _linkResolutions.remove(id);
+    }
+    _refresh();
+  }
 
   @override
   void initState() {
@@ -691,32 +973,7 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                 ),
                 const SizedBox(height: 16),
                 const Divider(),
-                _linkedSection<StudioReference>(
-                  title: 'References',
-                  future: _referencesFuture,
-                  emptyText: 'No references linked yet.',
-                  tile: (reference) => ListTile(
-                    leading: Icon(
-                      reference.kind == StudioReferenceKind.file
-                          ? Icons.image
-                          : Icons.link,
-                    ),
-                    title: Text(reference.title),
-                    subtitle: reference.note.isNotEmpty
-                        ? Text(reference.note)
-                        : null,
-                    onTap: () async {
-                      await Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (context) =>
-                              ReferenceEditorPage(reference: reference),
-                        ),
-                      );
-                      _refresh();
-                    },
-                  ),
-                  onAdd: () => _addReference(work),
-                ),
+                _referencesGridSection(work),
                 const SizedBox(height: 16),
                 _publishedWorksSection(work),
                 const SizedBox(height: 16),
@@ -814,10 +1071,15 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
     );
     if (link == null) return;
     await _repository.insertWorkLink(link);
+    if (work.status == StudioWorkStatus.published) {
+      // A post linked to an already-published work appears on
+      // its kind's page at once.
+      await _repository.setWorkLinkMark(link);
+    }
     _refresh();
   }
 
-  Future<void> _confirmDeleteLink(StudioWorkLink link) async {
+  Future<void> _confirmDeleteLink(StudioWork work, StudioWorkLink link) async {
     final bool? confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -840,13 +1102,76 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
     );
     if (confirmed ?? false) {
       await _repository.deleteWorkLink(link.id!);
+      if (work.status == StudioWorkStatus.published) {
+        // The mark goes away with the link — unless the user
+        // re-marked the post to another kind by hand.
+        await _repository.clearWorkLinkMark(link);
+      }
       _refresh();
     }
   }
 
+  /// The work's references as a grid of image thumbnails — the
+  /// same tile look and sizing as the References page — instead
+  /// of a list. Tap a tile opens the reference editor, exactly
+  /// as the list row did.
+  Widget _referencesGridSection(StudioWork work) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Row(
+        children: [
+          const Expanded(
+            child: Text(
+              'References',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.add),
+            tooltip: 'Add references',
+            onPressed: () => _addReference(work),
+          ),
+        ],
+      ),
+      FutureBuilder<List<StudioReference>>(
+        future: _referencesFuture,
+        builder: (context, snapshot) {
+          final List<StudioReference> references = snapshot.data ?? [];
+          if (references.isEmpty) {
+            return const Text('No references linked yet.');
+          }
+          return _DetailTileLayout(
+            child: Builder(
+              builder: (context) => GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: TileLayout.of(context).crossAxisCount,
+                  childAspectRatio: 1 / TileLayout.of(context).tileHeightFactor,
+                ),
+                itemCount: references.length,
+                itemBuilder: (context, index) {
+                  final StudioReference reference = references[index];
+                  return _WorkReferenceTile(
+                    reference: reference,
+                    repository: _repository,
+                    resolveLink: _linkResolution,
+                    onEdit: () => _openReferenceEditor(reference),
+                    onRetryLink: () => _retryLink(reference),
+                  );
+                },
+              ),
+            ),
+          );
+        },
+      ),
+    ],
+  );
+
   /// The work's linked published posts, plus the published URLs
-  /// recorded when the work was marked published — both open in
-  /// the browser.
+  /// recorded when the work was marked published. A linked post
+  /// opens in the gallery detail (browser fallback); the plain
+  /// published URLs still open in the browser.
   Widget _publishedWorksSection(StudioWork work) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
@@ -872,51 +1197,34 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
           if (links.isEmpty && work.publishedUrls.isEmpty) {
             return const Text('No published works linked yet.');
           }
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              for (final StudioWorkLink link in links)
-                ListTile(
-                  leading: Icon(switch (link.kind) {
-                    PublishedWorkKind.commission => Icons.badge,
-                    PublishedWorkKind.artTrade => Icons.swap_horiz,
-                    PublishedWorkKind.artwork => Icons.image,
-                    PublishedWorkKind.fanArt => Icons.favorite,
-                    PublishedWorkKind.ych => Icons.auto_awesome,
-                  }),
-                  title: Text(link.title),
-                  subtitle: Text([link.host, link.kind.label].join(' • ')),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      IconButton(
-                        icon: const Icon(Icons.open_in_new),
-                        tooltip: 'Open post',
-                        onPressed: () => launch(link.url),
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.delete),
-                        tooltip: 'Remove link',
-                        onPressed: () => _confirmDeleteLink(link),
-                      ),
-                    ],
-                  ),
-                  onTap: () => launch(link.url),
+          return _DetailTileLayout(
+            child: Builder(
+              builder: (context) => GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: TileLayout.of(context).crossAxisCount,
+                  childAspectRatio: 1 / TileLayout.of(context).tileHeightFactor,
                 ),
-              if (work.publishedUrls.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                const Text(
-                  'Published URLs',
-                  style: TextStyle(fontWeight: FontWeight.bold),
-                ),
-                for (final String url in work.publishedUrls)
-                  ListTile(
-                    leading: const Icon(Icons.link),
-                    title: Text(url, overflow: TextOverflow.ellipsis),
+                itemCount: links.length + work.publishedUrls.length,
+                itemBuilder: (context, index) {
+                  if (index < links.length) {
+                    final StudioWorkLink link = links[index];
+                    return _WorkLinkTile(
+                      link: link,
+                      resolveLink: _linkResolutionForWorkLink,
+                      onDelete: () => _confirmDeleteLink(work, link),
+                    );
+                  }
+                  final String url = work.publishedUrls[index - links.length];
+                  return _WorkGridTileShell(
+                    title: url,
+                    media: _workGridPlaceholder(context, Icons.link),
                     onTap: () => launch(url),
-                  ),
-              ],
-            ],
+                  );
+                },
+              ),
+            ),
           );
         },
       ),
@@ -965,6 +1273,360 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
 /// published posts, listed across every identity host. The title
 /// is `Post #<id> on <host>` when the post's title is unknown —
 /// no post is fetched to find it.
+/// Like [TileLayout] but for a grid inside a vertically
+/// scrolling page: the height is unbounded there, so
+/// [TileLayout]'s main-axis count (`maxHeight / tileSize`)
+/// throws on infinity. Only the width decides the column
+/// count of a shrink-wrapped grid, so the main-axis count is
+/// 1 and the quilt setting rides through untouched.
+class _DetailTileLayout extends StatelessWidget {
+  const _DetailTileLayout({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<int>(
+      valueListenable: context.watch<Settings>().tileSize,
+      builder: (context, tileSize, child) => ValueListenableBuilder<GridQuilt>(
+        valueListenable: context.watch<Settings>().quilt,
+        builder: (context, stagger, child) => LayoutBuilder(
+          builder: (context, constraints) {
+            final int crossAxisCount = max(
+              1,
+              constraints.maxWidth / tileSize,
+            ).round();
+            return TileLayoutData(
+              tileHeightFactor: 1.2,
+              tileSize: tileSize,
+              mainAxisCount: 1,
+              crossAxisCount: crossAxisCount,
+              stagger: stagger,
+              child: this.child,
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+/// The shared tile frame for the work detail grids: a card with
+/// the media filling the tile and the title caption below it —
+/// the same look as the References page tiles.
+class _WorkGridTileShell extends StatelessWidget {
+  const _WorkGridTileShell({
+    required this.title,
+    required this.media,
+    this.onTap,
+    this.trailing,
+  });
+
+  final String title;
+
+  final Widget media;
+
+  final VoidCallback? onTap;
+
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(child: media),
+            _WorkGridCaption(title: title, trailing: trailing),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The caption under a grid tile's media: the title, one line.
+class _WorkGridCaption extends StatelessWidget {
+  const _WorkGridCaption({required this.title, this.trailing});
+
+  final String title;
+
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    return ColoredBox(
+      color: Theme.of(context).cardColor,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
+            ),
+            if (trailing != null) trailing!,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A tile's media when there is no image to show: a muted panel
+/// with an icon.
+Widget _workGridPlaceholder(BuildContext context, IconData icon) => ColoredBox(
+  color: Theme.of(context).colorScheme.surfaceContainerHighest,
+  child: Center(child: Icon(icon, size: 40)),
+);
+
+/// One reference on the work detail page, as a grid tile: a local
+/// file or image URL shows the image, a link to a post on a
+/// supported source resolves to the real post and shows its
+/// gallery tile, anything else shows an icon tile. Tap opens the
+/// reference editor, exactly as the list row did.
+class _WorkReferenceTile extends StatelessWidget {
+  const _WorkReferenceTile({
+    required this.reference,
+    required this.repository,
+    required this.resolveLink,
+    required this.onEdit,
+    required this.onRetryLink,
+  });
+
+  final StudioReference reference;
+
+  final StudioRepository repository;
+
+  /// The detail page's cached link resolution (see
+  /// [_WorkDetailPageState._linkResolution]).
+  final Future<PublicationLinkResolution> Function(StudioReference) resolveLink;
+
+  final VoidCallback onEdit;
+
+  final VoidCallback onRetryLink;
+
+  @override
+  Widget build(BuildContext context) {
+    switch (reference.kind) {
+      case StudioReferenceKind.file:
+        return FutureBuilder<File?>(
+          future: repository.localReferenceFile(reference.path),
+          builder: (context, snapshot) {
+            final File? file = snapshot.data;
+            final Widget media = file != null
+                ? Image.file(
+                    file,
+                    fit: BoxFit.cover,
+                    width: double.infinity,
+                    height: double.infinity,
+                  )
+                : _workGridPlaceholder(context, Icons.image_not_supported);
+            return _WorkGridTileShell(
+              title: reference.title,
+              media: media,
+              onTap: onEdit,
+            );
+          },
+        );
+      case StudioReferenceKind.url:
+        return _WorkGridTileShell(
+          title: reference.title,
+          media: CachedNetworkImage(
+            imageUrl: reference.path,
+            // The app's cache manager, like the gallery: the
+            // default manager would open its own cache directory.
+            cacheManager: context.read<BaseCacheManager>(),
+            fit: BoxFit.cover,
+            width: double.infinity,
+            height: double.infinity,
+            placeholder: (context, url) =>
+                const Center(child: CircularProgressIndicator()),
+            errorWidget: (context, url, error) =>
+                _workGridPlaceholder(context, Icons.image_not_supported),
+          ),
+          onTap: onEdit,
+        );
+      case StudioReferenceKind.link:
+        return _linkTile(context);
+      case StudioReferenceKind.video:
+        return _videoTile(context);
+    }
+  }
+
+  Widget _linkTile(BuildContext context) {
+    if (parseCharacterPublicationLink(reference.path) == null) {
+      return _WorkGridTileShell(
+        title: reference.title,
+        media: _workGridPlaceholder(context, Icons.link),
+        onTap: onEdit,
+      );
+    }
+    return FutureBuilder<PublicationLinkResolution>(
+      future: resolveLink(reference),
+      builder: (context, snapshot) {
+        return switch (snapshot.data) {
+          PublicationLinkResolved(:final post) => PostImageTile(
+            post: post,
+            bottomBar: _WorkGridCaption(title: reference.title),
+            onTap: onEdit,
+          ),
+          PublicationLinkFailed() => _WorkGridTileShell(
+            title: reference.title,
+            media: _workGridPlaceholder(context, Icons.link_off),
+            onTap: onRetryLink,
+            trailing: IconButton(
+              icon: const Icon(Icons.refresh),
+              tooltip: 'Retry',
+              onPressed: onRetryLink,
+            ),
+          ),
+          PublicationLinkUnsupported() => _WorkGridTileShell(
+            title: reference.title,
+            media: _workGridPlaceholder(context, Icons.link),
+            onTap: onEdit,
+          ),
+          null => _WorkGridTileShell(
+            title: reference.title,
+            media: snapshot.hasError
+                ? _workGridPlaceholder(context, Icons.link_off)
+                : const Center(child: CircularProgressIndicator()),
+            onTap: onEdit,
+          ),
+        };
+      },
+    );
+  }
+
+  Widget _videoTile(BuildContext context) {
+    // A local video file (path is a file name, not a URL) and
+    // remote videos without a post to resolve show a play tile;
+    // a post link resolves to the real post like a link.
+    final Uri? uri = Uri.tryParse(reference.path.trim());
+    final bool isUrl =
+        uri != null &&
+        (uri.scheme == 'http' || uri.scheme == 'https') &&
+        uri.host.isNotEmpty;
+    if (isUrl && parseCharacterPublicationLink(reference.path) != null) {
+      return _linkTile(context);
+    }
+    return _WorkGridTileShell(
+      title: reference.title,
+      media: _workGridPlaceholder(context, Icons.play_circle_outline),
+      onTap: onEdit,
+    );
+  }
+}
+
+/// One linked published post on the work detail page, as a grid
+/// tile: the resolved post's gallery tile (tap opens the post in
+/// the gallery detail, browser fallback when the link does not
+/// resolve — the same behaviour as the manual published-works
+/// tiles), with a small delete button overlaid at the top-right.
+/// An unresolvable link shows a placeholder tile instead.
+class _WorkLinkTile extends StatefulWidget {
+  const _WorkLinkTile({
+    required this.link,
+    required this.resolveLink,
+    required this.onDelete,
+  });
+
+  final StudioWorkLink link;
+
+  /// The detail page's cached link resolution (see
+  /// [_WorkDetailPageState._linkResolutionForWorkLink]).
+  final Future<PublicationLinkResolution> Function(StudioWorkLink) resolveLink;
+
+  final VoidCallback onDelete;
+
+  @override
+  State<_WorkLinkTile> createState() => _WorkLinkTileState();
+}
+
+class _WorkLinkTileState extends State<_WorkLinkTile> {
+  bool _resolving = false;
+
+  Future<void> _open() async {
+    final StudioWorkLink link = widget.link;
+    final String url = link.url;
+    if (url.isEmpty) return;
+    setState(() => _resolving = true);
+    try {
+      final PublicationLinkResolution result = await widget.resolveLink(link);
+      if (!mounted) return;
+      switch (result) {
+        case PublicationLinkResolved(:final post):
+          pushResolvedPostDetail(context, post);
+        case PublicationLinkFailed():
+        case PublicationLinkUnsupported():
+          await launch(url);
+      }
+    } finally {
+      if (mounted) setState(() => _resolving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final StudioWorkLink link = widget.link;
+    return FutureBuilder<PublicationLinkResolution>(
+      future: widget.resolveLink(link),
+      builder: (context, snapshot) {
+        final PublicationLinkResolution? result = snapshot.data;
+        final Widget tile = switch (result) {
+          PublicationLinkResolved(:final post) => PostImageTile(
+            post: post,
+            bottomBar: _WorkGridCaption(title: link.title),
+            onTap: _open,
+          ),
+          PublicationLinkFailed() ||
+          PublicationLinkUnsupported() => _WorkGridTileShell(
+            title: link.title,
+            media: _workGridPlaceholder(context, Icons.link_off),
+            onTap: _open,
+          ),
+          null => _WorkGridTileShell(
+            title: link.title,
+            media: snapshot.hasError
+                ? _workGridPlaceholder(context, Icons.link_off)
+                : const Center(child: CircularProgressIndicator()),
+            onTap: _open,
+          ),
+        };
+        return Stack(
+          children: [
+            tile,
+            Positioned(top: 4, right: 4, child: _deleteButton(context)),
+            if (_resolving) const Center(child: CircularProgressIndicator()),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _deleteButton(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: Theme.of(context).colorScheme.surface.withValues(alpha: 0.85),
+      shape: BoxShape.circle,
+    ),
+    child: IconButton(
+      icon: const Icon(Icons.delete),
+      iconSize: 18,
+      tooltip: 'Remove link',
+      onPressed: widget.onDelete,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+    ),
+  );
+}
+
 class _AddWorkLinkDialog extends StatefulWidget {
   const _AddWorkLinkDialog({required this.workId});
 

@@ -2497,6 +2497,68 @@ El `flutter test test/studio` completo y el conteo de
 en ese momento por ediciones en curso de otro agente
 (`availability.dart` sin el import de dio).
 
+### Phone fixes: pick-a-file, manual tiles, empty sections, link marks, grids (2026-12-04)
+
+Okami probó el joint build en su teléfono y reportó cuatro
+cosas, todas en las páginas de obras publicadas y del trabajo:
+
+- **Pick a file no hacía nada (diálogo manual, materiales y
+  editor de personaje).** En Android, `FilePicker` devuelve
+  `PlatformFile` con `path == null` (content URI, p. ej. desde
+  Google Photos) y los bytes solo llegan con `withData: true`.
+  Los tres pickers ya usan ese patrón (el mismo de
+  `templates.dart` y `contact_editor.dart`): aceptan path o
+  bytes, guardan los bytes con `storeLocalManualFileBytes` /
+  `storeLocalMaterialFileBytes` / `storeLocalImageBytes`
+  (mismo sanitizado + nombre con timestamp que los
+  `storeLocal*` de archivo) y muestran un error visible
+  (`Could not save that image ($e). Try another file.`) cuando
+  el archivo no trae nada legible — nunca vuelven en silencio.
+  El editor de personaje además previsualiza los bytes con
+  `Image.memory` y el guardado los escribe con
+  `storeLocalImageBytes`.
+- **Los tiles manuales abrían el navegador.** Tocar un post
+  añadido a mano (por enlace) resolvía la URL y abría el
+  detalle normal de la galería (`PostDetail`) con
+  `pushResolvedPostDetail`, el mismo helper de la grid de
+  References; solo cuando el enlace no resuelve (o no es de
+  una fuente conocida) se abre el navegador como antes. Hay un
+  spinner mientras resuelve y el archivo local sigue abriendo
+  el visor a pantalla completa. El mismo comportamiento aplica
+  a las filas de posts enlazados del detalle del trabajo.
+- **Secciones vacías ya no aparecen.** Una sección de fuente
+  en las páginas de obras publicadas se esconde cuando su
+  búsqueda de uploader vuelve vacía después del filtro de
+  tipo/medio/NSFW (sin header ni "No posts"). El estado de
+  carga (header + spinner) y el de error (header + "Failed to
+  load posts" + Try again) se quedan visibles: un error no es
+  "sin uploads". La sección Manual ya se escondía sola.
+- **El estado "published" del trabajo ahora marca los posts.**
+  Las páginas de Commissions/Artworks/etc. filtran los
+  uploads de la fuente por marca, pero nada escribía esa marca
+  para los posts enlazados a un trabajo. Ahora, al marcar un
+  trabajo como publicado, cada uno de sus enlaces pone la
+  marca de su tipo en el post; al quitarle el publicado, la
+  marca se borra solo si sigue siendo del mismo tipo — si el
+  usuario la cambió a mano en la página de publicados, su
+  marca se respeta. Enlazar un post a un trabajo ya publicado
+  lo marca al momento; quitar el enlace lo desmarca con la
+  misma condición.
+- **No más listas para referencias, imágenes o posts.**
+  El detalle del trabajo muestra References y Published works
+  como grids con miniaturas (mismo `TileLayout` y aspecto de
+  la grid de References), con botón "+" para añadir y botón de
+  borrar sobre el tile de cada post enlazado. Las notas siguen
+  en lista (texto) y los materiales siguen en lista (líneas
+  con precio). En la lista de requests/projects, cada fila
+  muestra una tira de miniaturas de sus referencias y posts
+  enlazados sin abrirla: hasta 3 miniaturas de 48×48 px y un
+  chip `+N` con el resto; si ningún adjunto tiene miniatura,
+  un chip con icono de adjunto y el total; las filas sin
+  adjuntos no muestran nada extra. La tira usa los loaders por
+  trabajo que ya usa el detalle, con una pequeña caché por
+  trabajo que se limpia al refrescar la lista.
+
 ### Requested by: contactos + personaje del trabajo (2026-12-04)
 
 El editor de Works ahora liga cada trabajo a quién lo pidió y

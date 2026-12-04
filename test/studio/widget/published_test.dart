@@ -1,11 +1,24 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:dio/dio.dart';
 import 'package:drift/native.dart';
 import 'package:e1547/app/app.dart';
+import 'package:e1547/client/client.dart';
+import 'package:e1547/identity/identity.dart';
+import 'package:e1547/post/post.dart';
+import 'package:e1547/query/query.dart';
+import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:notified_preferences/notified_preferences.dart';
+
+import '../../_support/environment.dart';
+import '../../_support/harness.dart';
 
 /// Round 22 published-works UI: the pure logic behind
 /// PublishedWorksPage — the per-host uploader search tag (the e621
@@ -384,4 +397,527 @@ void main() {
       expect(PublishedWorkFilter.uncategorized.matchesPost(null), isTrue);
     });
   });
+
+  /// The 2026-12-04 phone bugs, widget level: pick-a-file must
+  /// store a bytes-only pick (Android content URIs, e.g. Google
+  /// Photos) instead of silently dropping it, and tapping a
+  /// manual post tile must open the gallery detail when the link
+  /// resolves (browser fallback otherwise). No live reads: the
+  /// picker is faked, link resolution answers from a fake Dio,
+  /// the browser launch is recorded on the url_launcher channel.
+  group('manual dialog pick-a-file and tile tap (phone fixes)', () {
+    late TestEnvironment env;
+    late AppStorage storage;
+    late StudioRepository repository;
+    late IdentityClient identities;
+    late RouterDrawerController drawerController;
+    late Directory supportDir;
+
+    setUpAll(() async {
+      await initializeTestApp();
+      env = await TestEnvironment.start();
+      storage = AppStorage(
+        preferences: await SharedPreferences.getInstance(),
+        temporaryFiles: '.',
+        queryCache: CachedQuery.asNewInstance(),
+        sqlite: env.sqlite,
+      );
+      repository = StudioRepository(database: env.sqlite);
+      identities = IdentityClient(database: env.sqlite);
+      drawerController = RouterDrawerController(
+        destinations: rootDestintations,
+      );
+      supportDir = await Directory.systemTemp.createTemp('published-phone');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('plugins.flutter.io/path_provider'),
+            (MethodCall call) async {
+              if (call.method == 'getApplicationSupportDirectory') {
+                return supportDir.path;
+              }
+              return null;
+            },
+          );
+    });
+
+    tearDownAll(() async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('plugins.flutter.io/path_provider'),
+            null,
+          );
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('plugins.flutter.io/url_launcher'),
+            null,
+          );
+      identities.dispose();
+      await env.dispose();
+      await supportDir.delete(recursive: true);
+    });
+
+    setUp(() async {
+      for (final ManualPublishedWork entry
+          in await repository.allManualPublished()) {
+        await repository.deleteManualPublished(entry.id!);
+      }
+    });
+
+    Widget wrapPage() => env.app(
+      const PublishedWorksPage(kind: PublishedWorkKind.commission),
+      providers: [
+        ChangeNotifierProvider<RouterDrawerController>.value(
+          value: drawerController,
+        ),
+        ChangeNotifierProvider<IdentityClient>.value(value: identities),
+        Provider<AppStorage>.value(value: storage),
+        // The sections build their own client per identity: point
+        // it at the fake server while the identity keeps its
+        // real host, so the section exists and searches the fake.
+        Provider<ClientFactory>.value(
+          value: _FakeHostClientFactory(env.fake.url),
+        ),
+      ],
+    );
+
+    Widget wrapTile(
+      ManualPublishedWork entry, {
+      PublicationLinkResolver? linkResolver,
+    }) => env.app(
+      Material(
+        child: Center(
+          child: SizedBox(
+            width: 200,
+            height: 200,
+            child: ManualPublishedTile(
+              entry: entry,
+              repository: repository,
+              linkResolver: linkResolver,
+            ),
+          ),
+        ),
+      ),
+      providers: [Provider<AppStorage>.value(value: storage)],
+    );
+
+    /// The link resolver, answering the one Philomena link from a
+    /// fake Dio (the same inline image as the references tests).
+    PublicationLinkResolver fakeResolver() {
+      final Dio dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            if (options.uri.toString() ==
+                'https://derpibooru.org/api/v1/json/images/3942193') {
+              handler.resolve(
+                Response(
+                  requestOptions: options,
+                  statusCode: 200,
+                  data: {
+                    'image': {
+                      'id': 3942193,
+                      'width': 1200,
+                      'height': 900,
+                      'mime_type': 'image/png',
+                      'format': 'png',
+                      'tags': ['oc', 'safe'],
+                      'representations': {
+                        'full':
+                            'https://derpicdn.net/img/view/2026/1/1/3942193__full.png',
+                        'medium':
+                            'https://derpicdn.net/img/view/2026/1/1/3942193__medium.png',
+                        'thumb':
+                            'https://derpicdn.net/img/view/2026/1/1/3942193__thumb.png',
+                      },
+                      'uploader': 'okamiarata',
+                      'created_at': '2026-01-01T00:00:00Z',
+                      'score': 42,
+                      'faves': 10,
+                      'comment_count': 3,
+                    },
+                  },
+                ),
+              );
+              return;
+            }
+            handler.reject(
+              DioException(
+                requestOptions: options,
+                response: Response(requestOptions: options, statusCode: 404),
+                type: DioExceptionType.badResponse,
+              ),
+            );
+          },
+        ),
+      );
+      return PublicationLinkResolver(createDio: () => dio);
+    }
+
+    Future<void> openAddDialog(WidgetTester tester) async {
+      await tester.pumpWidget(wrapPage());
+      await env.settle(tester, animating: true);
+      await tester.tap(find.byTooltip('Add manually'));
+      await env.settle(tester, animating: true);
+      // The dialog title repeats the page button's label, so
+      // assert the dialog by its own pick button instead.
+      expect(find.text('Pick a file'), findsOneWidget);
+    }
+
+    testWidgets('bytes-only pick stores the entry', (tester) async {
+      final _FakeFilePicker picker = _FakeFilePicker([
+        PlatformFile(
+          name: 'owo.png',
+          size: testPngBytes.length,
+          bytes: testPngBytes,
+        ),
+      ]);
+      FilePicker.platform = picker;
+
+      await openAddDialog(tester);
+      await tester.tap(find.text('Pick a file'));
+      await env.settle(tester, animating: true);
+
+      expect(picker.withDataRequested, isTrue);
+      // The dialog saved and popped; the page is back.
+      expect(find.text('Commissions'), findsOneWidget);
+      // Repository + file reads at the end of the body run in
+      // runAsync: with no pump after them, the fake async zone
+      // never delivers their results.
+      await tester.runAsync(() async {
+        final List<ManualPublishedWork> manual = await repository
+            .allManualPublished();
+        expect(manual.length, 1);
+        expect(manual.single.localFile, isNotNull);
+        final File? stored = await repository.localManualFile(
+          manual.single.localFile!,
+        );
+        expect(stored, isNotNull);
+        expect(await stored!.readAsBytes(), testPngBytes);
+      });
+    });
+
+    testWidgets('a pick with a path still stores the entry', (tester) async {
+      final File real = File('${supportDir.path}/real.png');
+      // Real file IO in a test body needs runAsync: without a
+      // pump after it, the fake async zone never delivers it.
+      await tester.runAsync(() => real.writeAsBytes(testPngBytes));
+      final _FakeFilePicker picker = _FakeFilePicker([
+        PlatformFile(
+          name: 'real.png',
+          size: testPngBytes.length,
+          path: real.path,
+        ),
+      ]);
+      FilePicker.platform = picker;
+
+      await openAddDialog(tester);
+      await tester.tap(find.text('Pick a file'));
+      await env.settle(tester, animating: true);
+
+      // Repository + file reads at the end of the body run in
+      // runAsync: with no pump after them, the fake async zone
+      // never delivers their results.
+      await tester.runAsync(() async {
+        final List<ManualPublishedWork> manual = await repository
+            .allManualPublished();
+        expect(manual.length, 1);
+        final File? stored = await repository.localManualFile(
+          manual.single.localFile!,
+        );
+        expect(stored, isNotNull);
+        expect(await stored!.readAsBytes(), testPngBytes);
+      });
+    });
+
+    testWidgets('a pick with neither path nor bytes shows an error', (
+      tester,
+    ) async {
+      FilePicker.platform = _FakeFilePicker([
+        PlatformFile(name: 'ghost.png', size: 0),
+      ]);
+
+      await openAddDialog(tester);
+      await tester.tap(find.text('Pick a file'));
+      await env.settle(tester, animating: true);
+
+      // The dialog stays open with a visible error instead of
+      // silently dropping the pick. (The dialog title repeats
+      // the page button's label, so the open dialog is asserted
+      // by its own pick button.)
+      expect(find.text('Pick a file'), findsOneWidget);
+      expect(find.textContaining('Could not save that image'), findsOneWidget);
+      expect(
+        await tester.runAsync(() => repository.allManualPublished()),
+        isEmpty,
+      );
+    });
+
+    testWidgets('a resolved tile opens the gallery detail', (tester) async {
+      final ManualPublishedWork entry = ManualPublishedWork(
+        host: 'derpibooru.org',
+        postId: 3942193,
+        kind: PublishedWorkKind.commission,
+        title: 'Link owo',
+        url: 'https://derpibooru.org/images/3942193',
+        thumbnailUrl: 'https://example.com/thumb.jpg',
+      );
+      await tester.pumpWidget(wrapTile(entry, linkResolver: fakeResolver()));
+      await env.settle(tester, animating: true);
+      await tester.tap(find.text('Link owo'));
+      await env.settle(tester, animating: true);
+
+      expect(find.byType(PostDetail), findsOneWidget);
+      // PostDetail schedules timers on dispose: tear the tree
+      // down inside the test.
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets('the tile shows a spinner while the link resolves', (
+      tester,
+    ) async {
+      final Completer<void> release = Completer<void>();
+      final Dio dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) async {
+            await release.future;
+            handler.resolve(
+              Response(
+                requestOptions: options,
+                statusCode: 200,
+                data:
+                    jsonDecode(
+                          '{"image": {"id": 3942193, "width": 1200, "height": 900,'
+                          ' "mime_type": "image/png", "format": "png",'
+                          ' "tags": ["oc", "safe"],'
+                          ' "representations": {"full":'
+                          ' "https://derpicdn.net/img/view/2026/1/1/3942193__full.png",'
+                          ' "medium":'
+                          ' "https://derpicdn.net/img/view/2026/1/1/3942193__medium.png",'
+                          ' "thumb":'
+                          ' "https://derpicdn.net/img/view/2026/1/1/3942193__thumb.png"},'
+                          ' "uploader": "okamiarata",'
+                          ' "created_at": "2026-01-01T00:00:00Z",'
+                          ' "score": 42, "faves": 10, "comment_count": 3}}',
+                        )
+                        as Map<String, dynamic>,
+              ),
+            );
+          },
+        ),
+      );
+      final ManualPublishedWork entry = ManualPublishedWork(
+        host: 'derpibooru.org',
+        postId: 3942193,
+        kind: PublishedWorkKind.commission,
+        title: 'Link owo',
+        url: 'https://derpibooru.org/images/3942193',
+        thumbnailUrl: 'https://example.com/thumb.jpg',
+      );
+      await tester.pumpWidget(
+        wrapTile(
+          entry,
+          linkResolver: PublicationLinkResolver(createDio: () => dio),
+        ),
+      );
+      await env.settle(tester, animating: true);
+      await tester.tap(find.text('Link owo'));
+      await tester.pump();
+
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      release.complete();
+      await env.settle(tester, animating: true);
+      expect(find.byType(PostDetail), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets('an unresolvable tile falls back to the browser', (
+      tester,
+    ) async {
+      final List<String> launched = [];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('plugins.flutter.io/url_launcher'),
+            (MethodCall call) async {
+              if (call.method == 'launch') {
+                launched.add((call.arguments as Map)['url'] as String);
+                return true;
+              }
+              return null;
+            },
+          );
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+              const MethodChannel('plugins.flutter.io/url_launcher'),
+              null,
+            ),
+      );
+      final ManualPublishedWork entry = ManualPublishedWork(
+        host: 'example.com',
+        kind: PublishedWorkKind.commission,
+        title: 'Elsewhere owo',
+        url: 'https://example.com/some-post',
+        thumbnailUrl: 'https://example.com/thumb.jpg',
+      );
+      await tester.pumpWidget(wrapTile(entry));
+      await env.settle(tester, animating: true);
+      await tester.tap(find.text('Elsewhere owo'));
+      await env.settle(tester, animating: true);
+
+      expect(launched, ['https://example.com/some-post']);
+      expect(find.byType(PostDetail), findsNothing);
+    });
+
+    testWidgets('a local-file tile still opens the full-screen image', (
+      tester,
+    ) async {
+      // Real file IO in a test body needs runAsync (see above).
+      final String stored = (await tester.runAsync(
+        () => repository.storeLocalManualFileBytes(testPngBytes, 'owo.png'),
+      ))!;
+      final ManualPublishedWork entry = ManualPublishedWork(
+        kind: PublishedWorkKind.commission,
+        title: 'Local owo',
+        localFile: stored,
+      );
+      await tester.pumpWidget(wrapTile(entry));
+      await env.settle(tester, animating: true);
+      await tester.tap(find.text('Local owo'));
+      await env.settle(tester, animating: true);
+
+      expect(find.byType(InteractiveViewer), findsOneWidget);
+    });
+
+    /// Waits until [isSettled] is true (or the rounds run out):
+    /// the section clients are not the environment's client, so
+    /// `env.settle` cannot see their requests, and the loading
+    /// spinner may not be on screen yet when the wait starts —
+    /// watching the spinner alone can break out before the
+    /// query even begins.
+    Future<void> settleSections(
+      WidgetTester tester,
+      bool Function() isSettled,
+    ) async {
+      await tester.runAsync(() async {
+        for (int i = 0; i < 60; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+          if (isSettled()) break;
+        }
+      });
+      await tester.pump();
+    }
+
+    /// Tears the page down inside the test: the sections leave a
+    /// 5-minute CachedQuery delete timer behind on dispose, and
+    /// the test fails on the pending timer if the tree is still
+    /// mounted at teardown.
+    Future<void> disposePage(WidgetTester tester) async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(minutes: 5, seconds: 1));
+    }
+
+    testWidgets('a section with no uploads hides its header', (tester) async {
+      await identities.add(
+        const IdentityRequest(host: 'https://e621.net', username: 'okamiarata'),
+      );
+      // The fake server knows no 'okamiarata', so the uploader
+      // search answers zero posts.
+      await tester.pumpWidget(wrapPage());
+      await env.settle(tester, animating: true);
+      await settleSections(
+        tester,
+        () =>
+            find.text('e621.net — okamiarata').evaluate().isEmpty ||
+            find.text('Failed to load posts').evaluate().isNotEmpty,
+      );
+
+      expect(find.text('e621.net — okamiarata'), findsNothing);
+      expect(find.text('No posts'), findsNothing);
+      expect(find.text('Failed to load posts'), findsNothing);
+      await disposePage(tester);
+    });
+
+    testWidgets('a section with uploads still shows its header', (
+      tester,
+    ) async {
+      await identities.add(
+        const IdentityRequest(host: 'https://e926.net', username: 'user_34'),
+      );
+      // The fake server's first fixture post belongs to no known
+      // user: point it at user_34 (id 3044) and mark it a
+      // commission so the Commissions page's filter keeps it.
+      env.fake.state.posts[0]['uploader_id'] = 3044;
+      await repository.setMark('e926.net', 1000, PublishedWorkKind.commission);
+      await tester.pumpWidget(wrapPage());
+      await env.settle(tester, animating: true);
+      await settleSections(
+        tester,
+        () => find.byType(PostTile).evaluate().isNotEmpty,
+      );
+
+      expect(find.text('e926.net — user_34'), findsOneWidget);
+      expect(find.byType(PostTile), findsOneWidget);
+      await disposePage(tester);
+    });
+  });
+}
+
+/// A 1x1 PNG, the bytes a bytes-only pick from Android would
+/// carry (same image as the references tests store).
+final Uint8List testPngBytes = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4'
+  'z9DwHwAGAAJ/IQJzOwAAAABJRU5ErkJggg==',
+);
+
+/// A [FilePicker] that returns a fixed list of files, recording
+/// whether the caller asked for the bytes (withData) — the bit
+/// that matters on Android content URIs.
+class _FakeFilePicker extends FilePicker {
+  _FakeFilePicker(this.files);
+
+  final List<PlatformFile> files;
+
+  bool? withDataRequested;
+
+  @override
+  Future<FilePickerResult?> pickFiles({
+    String? dialogTitle,
+    String? initialDirectory,
+    FileType type = FileType.any,
+    List<String>? allowedExtensions,
+    Function(FilePickerStatus)? onFileLoading,
+    bool allowCompression = false,
+    int compressionQuality = 0,
+    bool allowMultiple = false,
+    bool withData = false,
+    bool withReadStream = false,
+    bool lockParentWindow = false,
+    bool readSequential = false,
+  }) async {
+    withDataRequested = withData;
+    return FilePickerResult(files);
+  }
+}
+
+/// A [ClientFactory] that builds section clients against the
+/// fake server instead of the identity's real host, so a section
+/// can run its uploader search without live reads — the identity
+/// keeps its real host, so the section still exists and its
+/// header still names that host.
+class _FakeHostClientFactory extends ClientFactory {
+  _FakeHostClientFactory(this.fakeUrl);
+
+  final String fakeUrl;
+
+  @override
+  Client create(ClientConfig config) => Client(
+    identity: config.identity.copyWith(host: fakeUrl),
+    traits: config.traits,
+    storage: config.storage,
+    onHeadersChanged: config.onHeadersChanged,
+  );
 }

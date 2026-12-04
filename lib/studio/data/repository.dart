@@ -739,6 +739,19 @@ class CharacterRepository {
     return name;
   }
 
+  /// Writes [bytes] into the characters folder and returns the
+  /// file name to store on the character — the fallback when the
+  /// picker returns a file without a readable path (Android
+  /// content URIs, e.g. picking from Google Photos), mirroring
+  /// the bytes fallback in StudioRepository.
+  Future<String> storeLocalImageBytes(Uint8List bytes, String fileName) async {
+    final Directory dir = await charactersDirectory();
+    final String safe = fileName.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+    final String name = '${DateTime.now().microsecondsSinceEpoch}_$safe';
+    await File(p.join(dir.path, name)).writeAsBytes(bytes);
+    return name;
+  }
+
   /// The local image file for [fileName], if it still exists.
   Future<File?> localImageFile(String fileName) async {
     final File file = File(

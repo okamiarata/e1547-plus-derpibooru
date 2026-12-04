@@ -150,10 +150,13 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
       dialogTitle: 'Pick images for this character',
       type: FileType.image,
       allowMultiple: true,
+      // On Android the picker can return a content URI it cannot
+      // resolve to a path (PlatformFile.path == null, e.g. picking
+      // from Google Photos): withData keeps the bytes so the file
+      // still saves instead of being silently dropped.
+      withData: true,
     );
-    final List<PlatformFile> picked = (result?.files ?? [])
-        .where((file) => file.path != null)
-        .toList();
+    final List<PlatformFile> picked = result?.files ?? [];
     if (picked.isEmpty || !mounted) return;
     setState(() => _pendingImages.addAll(picked));
   }
@@ -294,10 +297,20 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
     try {
       final List<CharacterImage> images = List.of(_images);
       for (final PlatformFile file in _pendingImages) {
-        final String stored = await _repository.storeLocalImage(
-          File(file.path!),
-          file.name,
-        );
+        final String stored;
+        if (file.path != null) {
+          stored = await _repository.storeLocalImage(
+            File(file.path!),
+            file.name,
+          );
+        } else if (file.bytes != null) {
+          stored = await _repository.storeLocalImageBytes(
+            file.bytes!,
+            file.name,
+          );
+        } else {
+          throw Exception('the picked file has no readable data');
+        }
         images.add(CharacterImage.local(stored));
       }
       for (final String fileName in _removedLocalImages) {
@@ -679,6 +692,8 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
       final PlatformFile file = _pendingImages[index];
       preview = file.path != null
           ? Image.file(File(file.path!), fit: BoxFit.cover)
+          : file.bytes != null
+          ? Image.memory(file.bytes!, fit: BoxFit.cover)
           : ColoredBox(
               color: Theme.of(context).colorScheme.surfaceContainerHighest,
               child: const Icon(Icons.image_outlined),

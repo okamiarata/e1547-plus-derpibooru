@@ -676,22 +676,46 @@ class _MaterialDialogState extends State<_MaterialDialog> {
     final FilePickerResult? result = await FilePicker.platform.pickFiles(
       dialogTitle: 'Pick an image for this material',
       type: FileType.image,
+      // On Android the picker can return a content URI it cannot
+      // resolve to a path (PlatformFile.path == null, e.g. picking
+      // from Google Photos): withData keeps the bytes so the file
+      // still saves instead of being silently dropped.
+      withData: true,
     );
-    final List<PlatformFile> picked = (result?.files ?? [])
-        .where((file) => file.path != null)
-        .toList();
+    final List<PlatformFile> picked = result?.files ?? [];
     if (picked.isEmpty || !mounted) return;
-    setState(() => _busy = true);
-    final PlatformFile file = picked.first;
-    final String stored = await widget.repository.storeLocalMaterialFile(
-      File(file.path!),
-      file.name,
-    );
-    if (!mounted) return;
     setState(() {
-      _busy = false;
-      _images = [..._images, CharacterImage.local(stored)];
+      _busy = true;
+      _error = null;
     });
+    try {
+      final PlatformFile file = picked.first;
+      final String stored;
+      if (file.path != null) {
+        stored = await widget.repository.storeLocalMaterialFile(
+          File(file.path!),
+          file.name,
+        );
+      } else if (file.bytes != null) {
+        stored = await widget.repository.storeLocalMaterialFileBytes(
+          file.bytes!,
+          file.name,
+        );
+      } else {
+        throw Exception('the picked file has no readable data');
+      }
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _images = [..._images, CharacterImage.local(stored)];
+      });
+    } on Exception catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = 'Could not save that image ($e). Try another file.';
+      });
+    }
   }
 
   void _addUrl() {
@@ -884,6 +908,11 @@ class _MaterialDialogState extends State<_MaterialDialog> {
                     width: 130,
                     child: DropdownButtonFormField<StudioCurrency>(
                       initialValue: _currency,
+                      // The box is fixed-width and the selected
+                      // label ('Mex$ MXN') is wider than the
+                      // button row without this: it overflows
+                      // instead of ellipsizing.
+                      isExpanded: true,
                       decoration: const InputDecoration(
                         labelText: 'Currency',
                         border: OutlineInputBorder(),
