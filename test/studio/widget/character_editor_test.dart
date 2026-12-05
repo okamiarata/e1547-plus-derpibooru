@@ -228,6 +228,69 @@ void main() {
       expect(await stored!.readAsBytes(), pngBytes);
     });
   });
+
+  testWidgets('a stale path with bytes still previews and saves', (
+    tester,
+  ) async {
+    // Android content URIs can come back with a path that is
+    // already gone AND the bytes: the preview and the save must
+    // use the bytes instead of the dead path, or the pick looks
+    // dead and the save fails.
+    final _FakeFilePicker picker = _FakeFilePicker([
+      PlatformFile(
+        name: 'stale.png',
+        size: pngBytes.length,
+        path: '${supportDir.path}/gone.png',
+        bytes: pngBytes,
+      ),
+    ]);
+    FilePicker.platform = picker;
+
+    await openEditor(tester);
+    await tester.enterText(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is TextField && widget.decoration?.labelText == 'Name *',
+      ),
+      'Luna',
+    );
+    await tester.scrollUntilVisible(
+      find.text('Add from device'),
+      100,
+      scrollable: find
+          .descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await tester.tap(find.text('Add from device'));
+    await env.settle(tester, animating: true);
+
+    expect(picker.withDataRequested, isTrue);
+    // The bytes preview, not a blank tile from the dead path.
+    expect(
+      find.byWidgetPredicate(
+        (widget) => widget is Image && widget.image is MemoryImage,
+      ),
+      findsOneWidget,
+    );
+    // The grid tile shows the file name below the image.
+    expect(find.text('stale.png'), findsOneWidget);
+    await tester.tap(find.byTooltip('Save character'));
+    await env.settle(tester, animating: true);
+
+    await tester.runAsync(() async {
+      final List<StudioCharacter> characters = await repository.all();
+      expect(characters.length, 1);
+      expect(characters.single.images.length, 1);
+      final File? stored = await repository.localImageFile(
+        characters.single.images.single.path,
+      );
+      expect(stored, isNotNull);
+      expect(await stored!.readAsBytes(), pngBytes);
+    });
+  });
 }
 
 /// A [FilePicker] that returns a fixed list of files, recording

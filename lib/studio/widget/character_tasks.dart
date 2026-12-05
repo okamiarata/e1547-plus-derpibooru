@@ -145,7 +145,17 @@ class _CreationTasksTabState extends State<_CreationTasksTab> {
                     for (final StudioCharacter character in characters)
                       DropdownMenuItem<int?>(
                         value: character.id,
-                        child: Text(character.name),
+                        child: Row(
+                          children: [
+                            CharacterAvatar(
+                              character: character,
+                              repository: _repository,
+                              radius: 12,
+                            ),
+                            const SizedBox(width: 8),
+                            Flexible(child: Text(character.name)),
+                          ],
+                        ),
                       ),
                   ],
                   onChanged: (value) =>

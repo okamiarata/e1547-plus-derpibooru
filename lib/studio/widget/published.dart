@@ -1504,15 +1504,27 @@ class _AddManualDialogState extends State<_AddManualDialog> {
   }
 
   Future<void> _pickFile() async {
-    final FilePickerResult? result = await FilePicker.platform.pickFiles(
-      dialogTitle: 'Pick a file to add',
-      type: FileType.image,
-      // On Android the picker can return a content URI it cannot
-      // resolve to a path (PlatformFile.path == null, e.g. picking
-      // from Google Photos): withData keeps the bytes so the file
-      // still saves instead of being silently dropped.
-      withData: true,
-    );
+    // A picker failure (no app to handle the pick, a denied
+    // permission, a plugin error) shows an error instead of
+    // silently leaving the dialog open — the reference editor
+    // already does this, and the store below only catches its
+    // own failures.
+    final FilePickerResult? result;
+    try {
+      result = await FilePicker.platform.pickFiles(
+        dialogTitle: 'Pick a file to add',
+        type: FileType.image,
+        // On Android the picker can return a content URI it cannot
+        // resolve to a path (PlatformFile.path == null, e.g. picking
+        // from Google Photos): withData keeps the bytes so the file
+        // still saves instead of being silently dropped.
+        withData: true,
+      );
+    } on Object catch (e) {
+      if (!mounted) return;
+      setState(() => _error = 'Could not pick a file: $e');
+      return;
+    }
     final List<PlatformFile> picked = result?.files ?? [];
     if (picked.isEmpty || !mounted) return;
     setState(() {

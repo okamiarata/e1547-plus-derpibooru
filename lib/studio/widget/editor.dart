@@ -448,14 +448,19 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
       final List<CharacterImage> images = List.of(_images);
       for (final PlatformFile file in _pendingImages) {
         final String stored;
-        if (file.path != null) {
-          stored = await _repository.storeLocalImage(
-            File(file.path!),
-            file.name,
-          );
-        } else if (file.bytes != null) {
+        // The bytes are the reliable copy: a path from the picker
+        // can point at a file that is already gone (Android
+        // content URIs resolve through a cache the system may
+        // clean), and copying it would fail the whole save even
+        // though the bytes are right there.
+        if (file.bytes != null) {
           stored = await _repository.storeLocalImageBytes(
             file.bytes!,
+            file.name,
+          );
+        } else if (file.path != null) {
+          stored = await _repository.storeLocalImage(
+            File(file.path!),
             file.name,
           );
         } else {
@@ -744,6 +749,9 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
                   crossAxisCount: 3,
                   mainAxisSpacing: 8,
                   crossAxisSpacing: 8,
+                  // The tile is the image plus its file name
+                  // below it, so the cell is taller than square.
+                  childAspectRatio: 0.8,
                 ),
                 itemCount: _images.length + _pendingImages.length,
                 itemBuilder: (context, index) {
@@ -999,14 +1007,25 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
     final Widget preview;
     if (pending) {
       final PlatformFile file = _pendingImages[index];
-      preview = file.path != null
-          ? Image.file(File(file.path!), fit: BoxFit.cover)
-          : file.bytes != null
-          ? Image.memory(file.bytes!, fit: BoxFit.cover)
-          : ColoredBox(
-              color: Theme.of(context).colorScheme.surfaceContainerHighest,
-              child: const Icon(Icons.image_outlined),
-            );
+      // The bytes are the reliable copy: a path from the picker
+      // can be stale (Android content URIs), and Image.file on
+      // a dead path paints nothing — the pick then looks dead
+      // even though the file is right there in memory.
+      preview = file.bytes != null
+          ? Image.memory(
+              file.bytes!,
+              fit: BoxFit.cover,
+              errorBuilder: (context, error, stackTrace) =>
+                  _previewPlaceholder(context),
+            )
+          : file.path != null
+          ? Image.file(
+              File(file.path!),
+              fit: BoxFit.cover,
+              errorBuilder: (context, error, stackTrace) =>
+                  _previewPlaceholder(context),
+            )
+          : _previewPlaceholder(context);
     } else {
       preview = CharacterImageView(
         repository: _repository,
@@ -1019,45 +1038,83 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
     // stored ones on save) — otherwise the star would do nothing
     // visible, so it is hidden.
     final bool canStar = !pending || _images.isEmpty;
-    return Stack(
-      fit: StackFit.expand,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        ClipRRect(borderRadius: BorderRadius.circular(8), child: preview),
-        Positioned(
-          top: 2,
-          right: 2,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
+        Expanded(
+          child: Stack(
+            fit: StackFit.expand,
             children: [
-              if (canStar)
-                if (!isMain)
-                  InkWell(
-                    onTap: () => _makeMain(index, pending: pending),
-                    child: const CircleAvatar(
-                      radius: 14,
-                      child: Icon(Icons.star_border, size: 16),
+              ClipRRect(borderRadius: BorderRadius.circular(8), child: preview),
+              Positioned(
+                top: 2,
+                right: 2,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (canStar)
+                      if (!isMain)
+                        InkWell(
+                          onTap: () => _makeMain(index, pending: pending),
+                          child: const CircleAvatar(
+                            radius: 14,
+                            child: Icon(Icons.star_border, size: 16),
+                          ),
+                        )
+                      else
+                        const CircleAvatar(
+                          radius: 14,
+                          child: Icon(Icons.star, size: 16),
+                        ),
+                    const SizedBox(width: 4),
+                    InkWell(
+                      onTap: () => _removeImage(index, pending: pending),
+                      child: const CircleAvatar(
+                        radius: 14,
+                        child: Icon(Icons.close, size: 16),
+                      ),
                     ),
-                  )
-                else
-                  const CircleAvatar(
-                    radius: 14,
-                    child: Icon(Icons.star, size: 16),
-                  ),
-              const SizedBox(width: 4),
-              InkWell(
-                onTap: () => _removeImage(index, pending: pending),
-                child: const CircleAvatar(
-                  radius: 14,
-                  child: Icon(Icons.close, size: 16),
+                  ],
                 ),
               ),
             ],
           ),
         ),
+        const SizedBox(height: 4),
+        Text(
+          _imageTileName(index, pending: pending),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
       ],
     );
   }
+
+  /// The file name under an image tile: the picked file's own
+  /// name while it is pending, the stored file's name (without
+  /// the timestamp prefix the store adds) once saved, or the
+  /// last URL segment for a remote image.
+  String _imageTileName(int index, {required bool pending}) {
+    if (pending) return _pendingImages[index].name;
+    final CharacterImage image = _images[index];
+    if (image.isLocal) return _storedDisplayName(image.path);
+    return Uri.tryParse(image.path)?.pathSegments.lastOrNull ?? image.path;
+  }
+
+  Widget _previewPlaceholder(BuildContext context) => ColoredBox(
+    color: Theme.of(context).colorScheme.surfaceContainerHighest,
+    child: const Icon(Icons.image_outlined),
+  );
 }
+
+/// The display name of a stored local file: the store prefixes
+/// every file name with a microsecond timestamp
+/// (`<timestamp>_<original>`), which is an implementation detail
+/// — the tile shows the original name.
+String _storedDisplayName(String stored) =>
+    stored.replaceFirst(RegExp(r'^\d+_'), '');
 
 /// Relation-kind suggestions for a character relationship
 /// (see [CharacterRelationship.relation]): at minimum

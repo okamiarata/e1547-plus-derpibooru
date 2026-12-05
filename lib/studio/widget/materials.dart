@@ -492,6 +492,86 @@ class TemplateImageView extends StatelessWidget {
   );
 }
 
+/// The name a stored local file shows as in an editor: the
+/// store prefixes every file with its save timestamp
+/// (`<microseconds>_<original name>`), which is an
+/// implementation detail — the user picked the original name.
+String studioStoredFileDisplayName(String storedName) =>
+    storedName.replaceFirst(RegExp(r'^\d+_'), '');
+
+/// The name one attached image shows under its tile: a local
+/// file's stored name without its timestamp prefix, or a remote
+/// image's last URL segment.
+String studioEditorImageDisplayName(CharacterImage image) {
+  if (image.isLocal) return studioStoredFileDisplayName(image.path);
+  final List<String> segments = Uri.tryParse(image.path)?.pathSegments ?? [];
+  return segments.isEmpty ? image.path : segments.last;
+}
+
+/// One attached image in an editor dialog: the image itself in
+/// a grid tile, a delete button on top, and the file name below
+/// — the grid-preview pattern every editor's pending/attached
+/// files use (images in a grid, never a list row; see the
+/// References grid). [image] is the already-resolved image
+/// widget (e.g. [MaterialImageView]); the tile only frames it.
+class StudioEditorImageTile extends StatelessWidget {
+  const StudioEditorImageTile({
+    super.key,
+    required this.image,
+    required this.fileName,
+    required this.onDelete,
+    this.onTap,
+  });
+
+  final Widget image;
+
+  final String fileName;
+
+  final VoidCallback onDelete;
+
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: InkWell(onTap: onTap, child: image),
+                ),
+              ),
+              Positioned(
+                top: 0,
+                right: 0,
+                child: InkWell(
+                  onTap: onDelete,
+                  child: const CircleAvatar(
+                    radius: 10,
+                    child: Icon(Icons.close, size: 14),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          fileName,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ],
+    );
+  }
+}
+
 /// Picks the materials of one template or request from the
 /// library (round 24, D6/E): each picked material keeps a
 /// checkbox for whether its price counts towards the
@@ -895,43 +975,33 @@ class _MaterialDialogState extends State<_MaterialDialog> {
                 style: TextStyle(fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (int i = 0; i < _images.length; i++)
-                    Stack(
-                      children: [
-                        SizedBox(
-                          width: 72,
-                          height: 72,
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(8),
-                            child: MaterialImageView(
-                              image: _images[i],
-                              repository: widget.repository,
-                            ),
-                          ),
-                        ),
-                        Positioned(
-                          top: 0,
-                          right: 0,
-                          child: InkWell(
-                            onTap: () => setState(
-                              () =>
-                                  _images = List<CharacterImage>.of(_images)
-                                    ..removeAt(i),
-                            ),
-                            child: const CircleAvatar(
-                              radius: 10,
-                              child: Icon(Icons.close, size: 14),
-                            ),
-                          ),
-                        ),
-                      ],
+              // Attached images in a grid, never a list: the
+              // image itself, a delete button on top, and the
+              // file name below (see [StudioEditorImageTile]).
+              if (_images.isNotEmpty)
+                GridView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 3,
+                    mainAxisSpacing: 8,
+                    crossAxisSpacing: 8,
+                    childAspectRatio: 0.8,
+                  ),
+                  itemCount: _images.length,
+                  itemBuilder: (context, i) => StudioEditorImageTile(
+                    image: MaterialImageView(
+                      image: _images[i],
+                      repository: widget.repository,
                     ),
-                ],
-              ),
+                    fileName: studioEditorImageDisplayName(_images[i]),
+                    onDelete: () => setState(
+                      () =>
+                          _images = List<CharacterImage>.of(_images)
+                            ..removeAt(i),
+                    ),
+                  ),
+                ),
               const SizedBox(height: 8),
               Row(
                 children: [

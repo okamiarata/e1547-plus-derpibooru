@@ -95,6 +95,20 @@ final List<RouterDrawerDestination> rootDestintations = [
     group: _drawerSearchGroup,
   ),
   NamedRouterDrawerDestination(
+    path: '/yerf/artists',
+    name: 'Artists',
+    icon: const Icon(Icons.people),
+    // The Yerf artist index: a people list, like Contacts —
+    // circle avatar + name, no thumbnails. Visible only in
+    // viewer mode while the active identity is Yerf.
+    builder: (context) => const YerfArtistsPage(),
+    unique: true,
+    group: _drawerSearchGroup,
+    visible: (context) =>
+        _visibleInViewer(context) &&
+        isYerfHost(context.watch<IdentityClient>().identity.host),
+  ),
+  NamedRouterDrawerDestination(
     path: '/profile',
     name: 'Profile',
     icon: const Icon(Icons.person),

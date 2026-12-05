@@ -3035,7 +3035,8 @@ class _ContactPickerDialogState extends State<_ContactPickerDialog> {
 }
 
 /// Picks a character from the Characters gallery: search by name
-/// or species, one row per character (thumbnail, name, type).
+/// or species, one row per character — a contact-style row
+/// ([CharacterAvatar], name, type • species/franchise).
 /// Returns null when dismissed.
 class _GalleryCharacterPickerDialog extends StatefulWidget {
   const _GalleryCharacterPickerDialog({
@@ -3112,23 +3113,12 @@ class _GalleryCharacterPickerDialogState
                           character.id != null &&
                           character.id == widget.selectedId;
                       return ListTile(
-                        leading: character.mainImage == null
-                            ? const Icon(Icons.pets)
-                            : ClipRRect(
-                                borderRadius: BorderRadius.circular(8),
-                                child: CharacterImageView(
-                                  repository: widget.repository,
-                                  image: character.mainImage!,
-                                  width: 40,
-                                  height: 40,
-                                ),
-                              ),
-                        title: Text(character.name),
-                        subtitle: Text(
-                          character.species.isEmpty
-                              ? character.type.label
-                              : '${character.type.label} • ${character.species}',
+                        leading: CharacterAvatar(
+                          character: character,
+                          repository: widget.repository,
                         ),
+                        title: Text(character.name),
+                        subtitle: Text(characterPickerSubtitle(character)),
                         trailing: selected ? const Icon(Icons.check) : null,
                         onTap: () => Navigator.of(context).pop(character),
                       );

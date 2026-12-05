@@ -273,9 +273,15 @@ class _JournalMarkCardState extends State<_JournalMarkCard> {
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Card(
-            child: ListTile(
-              leading: Icon(Icons.note),
-              title: Text('Loading journal…'),
+            child: Padding(
+              padding: EdgeInsets.all(12),
+              child: Row(
+                children: [
+                  Icon(Icons.note),
+                  SizedBox(width: 12),
+                  Text('Loading journal…'),
+                ],
+              ),
             ),
           );
         }
@@ -285,10 +291,27 @@ class _JournalMarkCardState extends State<_JournalMarkCard> {
           // mark outlived it. Show the saved title instead of
           // dropping the row silently.
           return Card(
-            child: ListTile(
-              leading: const Icon(Icons.note),
-              title: Text(widget.mark.title ?? 'Journal'),
-              subtitle: const Text('This journal was deleted.'),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.note),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          widget.mark.title ?? 'Journal',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  const Text('This journal was deleted.'),
+                ],
+              ),
             ),
           );
         }

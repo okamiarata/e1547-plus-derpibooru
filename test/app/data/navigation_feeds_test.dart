@@ -24,6 +24,8 @@ void main() {
   late AppStorage storage;
   late RouterDrawerController controller;
   late IdentityClient identities;
+  late Identity testerIdentity;
+  late Identity yerfIdentity;
 
   setUpAll(() async {
     await initializeTestApp();
@@ -38,10 +40,15 @@ void main() {
     // entry (hidden for guests), so the test needs an active
     // one — a signed-in 'tester' on the fake server.
     identities = IdentityClient(database: env.sqlite);
-    final Identity tester = await identities.add(
+    testerIdentity = await identities.add(
       IdentityRequest(host: env.fake.url, username: 'tester'),
     );
-    await identities.activate(tester.id);
+    await identities.activate(testerIdentity.id);
+    // A guest Yerf identity, for the Artists entry gating: the
+    // entry shows only while the active identity is Yerf.
+    yerfIdentity = await identities.add(
+      const IdentityRequest(host: 'https://yerf.metafur.org'),
+    );
   });
 
   tearDownAll(() async {
@@ -315,5 +322,32 @@ void main() {
       tester.element(find.byType(LoreWikiPage)),
     );
     expect(route?.settings.name, '/lore');
+  });
+
+  testWidgets('a Yerf identity shows the Artists entry in viewer mode', (
+    tester,
+  ) async {
+    // Real async (drift's watch stream) inside the FakeAsync
+    // test zone never emits: run it in the real-async zone,
+    // the route_test.dart pattern.
+    await tester.runAsync(() => identities.activate(yerfIdentity.id));
+    env.settings.drawerMode.value = DrawerMode.viewer;
+    await tester.pumpWidget(wrapDrawerOnly());
+    await tester.pumpAndSettle();
+    await openDrawer(tester);
+
+    await tester.scrollUntilVisible(find.text('Artists'), 200);
+    await tester.pumpAndSettle();
+    expect(find.text('Artists'), findsOneWidget);
+  });
+
+  testWidgets('a non-Yerf identity hides the Artists entry', (tester) async {
+    await tester.runAsync(() => identities.activate(testerIdentity.id));
+    env.settings.drawerMode.value = DrawerMode.viewer;
+    await tester.pumpWidget(wrapDrawerOnly());
+    await tester.pumpAndSettle();
+    await openDrawer(tester);
+
+    expect(find.text('Artists'), findsNothing);
   });
 }

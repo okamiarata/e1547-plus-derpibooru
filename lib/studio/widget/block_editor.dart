@@ -1,10 +1,12 @@
 import 'dart:io';
 
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 
 /// The shared text/block editor (round 25) — the ONE text engine
 /// for every section that involves writing text.
@@ -458,9 +460,19 @@ class _ImageBlockEditorState extends State<_ImageBlockEditor> {
             ),
           ],
         ),
+        // The image itself, in a grid-style tile — the block
+        // used to show only the raw value (a timestamped file
+        // name for a local file), so a picked file looked dead
+        // in the editor even though it had stored fine.
+        const SizedBox(height: 8),
+        AspectRatio(
+          aspectRatio: 16 / 9,
+          child: _ImageBlockPreview(block: widget.block),
+        ),
+        const SizedBox(height: 4),
         Text(
-          widget.block.imageValue,
-          maxLines: 2,
+          _blockFileName(widget.block),
+          maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: Theme.of(context).textTheme.bodySmall,
         ),
@@ -477,6 +489,94 @@ class _ImageBlockEditorState extends State<_ImageBlockEditor> {
       ],
     );
   }
+}
+
+/// The file name under an image block's preview: a stored local
+/// file's name without the timestamp prefix the store adds
+/// (`<timestamp>_<original>`), or the last URL segment for a
+/// remote image or post link.
+String _blockFileName(JournalBlock block) {
+  if (block.imageKind == 'file') {
+    return _storedDisplayName(block.imageValue);
+  }
+  final List<String> segments =
+      Uri.tryParse(block.imageValue)?.pathSegments ?? const [];
+  return segments.isNotEmpty ? segments.last : block.imageValue;
+}
+
+/// The display name of a stored local file: the store prefixes
+/// every file name with a microsecond timestamp
+/// (`<timestamp>_<original>`), which is an implementation detail
+/// — the tile shows the original name.
+String _storedDisplayName(String stored) =>
+    stored.replaceFirst(RegExp(r'^\d+_'), '');
+
+/// The preview of an image block in the editor: the local file
+/// from the notes folder, the remote image, or the post link's
+/// resolved tile — the same rendering the saved journal shows
+/// (see [BlockListView]), so what the editor shows is what the
+/// journal shows.
+class _ImageBlockPreview extends StatelessWidget {
+  const _ImageBlockPreview({required this.block});
+
+  final JournalBlock block;
+
+  @override
+  Widget build(BuildContext context) {
+    final String value = block.imageValue;
+    final Widget media;
+    switch (block.imageKind) {
+      case 'file':
+        media = FutureBuilder<File?>(
+          future: StudioRepository(
+            database: context.read<AppStorage>().sqlite,
+          ).localNotesFile(value),
+          builder: (context, snapshot) {
+            if (snapshot.connectionState == ConnectionState.waiting) {
+              return const Center(child: HexagonalLoadingIndicator());
+            }
+            final File? file = snapshot.data;
+            if (file == null) return _placeholder(context);
+            return Image.file(
+              file,
+              fit: BoxFit.cover,
+              errorBuilder: (context, error, stackTrace) =>
+                  _placeholder(context),
+            );
+          },
+        );
+      case 'post':
+        media = ResolvedPostGridTile(url: value);
+      case 'url':
+      default:
+        // A post link stored as a plain URL still resolves to
+        // the post's image — an HTML post page can never render
+        // as an image.
+        if (!isDirectImageUrl(value) &&
+            parseCharacterPublicationLink(value) != null) {
+          media = ResolvedPostGridTile(url: value);
+        } else {
+          media = CachedNetworkImage(
+            imageUrl: value,
+            cacheManager: context.read<BaseCacheManager>(),
+            fit: BoxFit.cover,
+            placeholder: (context, url) =>
+                const Center(child: HexagonalLoadingIndicator()),
+            errorWidget: (context, url, error) => _placeholder(context),
+          );
+        }
+    }
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(8),
+      child: ColoredBox(
+        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        child: media,
+      ),
+    );
+  }
+
+  Widget _placeholder(BuildContext context) =>
+      const Center(child: Icon(Icons.image_not_supported, size: 48));
 }
 
 /// The editor view of a linked block (character, post,
@@ -532,9 +632,10 @@ class _LinkedBlockEditor extends StatelessWidget {
 
 /// Picks a character from the local gallery (searchable list).
 Future<int?> _showCharacterPickerDialog(BuildContext context) async {
-  final List<StudioCharacter> characters = await CharacterRepository(
+  final CharacterRepository repository = CharacterRepository(
     database: context.read<AppStorage>().sqlite,
-  ).all();
+  );
+  final List<StudioCharacter> characters = await repository.all();
   if (!context.mounted) return null;
   return showDialog<int>(
     context: context,
@@ -542,7 +643,9 @@ Future<int?> _showCharacterPickerDialog(BuildContext context) async {
       title: 'Pick a character',
       items: characters,
       label: (character) => character.name,
-      subtitle: (character) => character.type.label,
+      subtitle: (character) => characterPickerSubtitle(character),
+      leading: (character) =>
+          CharacterAvatar(character: character, repository: repository),
     ),
   );
 }
@@ -590,6 +693,7 @@ class _PickerDialog<T> extends StatefulWidget {
     required this.items,
     required this.label,
     required this.subtitle,
+    this.leading,
   });
 
   final String title;
@@ -599,6 +703,11 @@ class _PickerDialog<T> extends StatefulWidget {
   final String Function(T item) label;
 
   final String Function(T item) subtitle;
+
+  /// The row's leading widget, when an item carries one — the
+  /// character picker shows the contact-style [CharacterAvatar]
+  /// here; the reference and lore pickers pass none.
+  final Widget Function(T item)? leading;
 
   @override
   State<_PickerDialog<T>> createState() => _PickerDialogState<T>();
@@ -652,7 +761,9 @@ class _PickerDialogState<T> extends State<_PickerDialog<T>> {
                       itemCount: filtered.length,
                       itemBuilder: (context, index) {
                         final T item = filtered[index];
+                        final Widget Function(T item)? leading = widget.leading;
                         return ListTile(
+                          leading: leading?.call(item),
                           title: Text(widget.label(item)),
                           subtitle: Text(widget.subtitle(item)),
                           onTap: () => Navigator.of(context).pop(_idOf(item)),
@@ -735,14 +846,18 @@ class _AddImageDialogState extends State<_AddImageDialog> {
         database: context.read<AppStorage>().sqlite,
       );
       final String stored;
-      if (file.path != null) {
-        stored = await repository.storeLocalNotesFile(
-          File(file.path!),
-          file.name,
-        );
-      } else if (file.bytes != null) {
+      // The bytes are the reliable copy: a path from the picker
+      // can point at a file that is already gone (Android
+      // content URIs resolve through a cache the system may
+      // clean).
+      if (file.bytes != null) {
         stored = await repository.storeLocalNotesFileBytes(
           file.bytes!,
+          file.name,
+        );
+      } else if (file.path != null) {
+        stored = await repository.storeLocalNotesFile(
+          File(file.path!),
           file.name,
         );
       } else {

@@ -92,6 +92,15 @@ class _ContactEditDialogState extends State<ContactEditDialog> {
     widget.contact?.characterIds ?? const [],
   );
   late CharacterImage? _image = widget.contact?.image;
+
+  /// The name shown under the image tile: the picked file's own
+  /// name, the stored file's name without its timestamp prefix,
+  /// or the last URL segment for a remote image. The stored
+  /// local name alone would show the store's
+  /// `<timestamp>_<original>` prefix.
+  late String? _imageDisplayName = widget.contact?.image == null
+      ? null
+      : _displayNameForImage(widget.contact!.image!);
   late final CharacterRepository _characterRepository = CharacterRepository(
     database: widget.repository.database,
   );
@@ -156,7 +165,8 @@ class _ContactEditDialogState extends State<ContactEditDialog> {
                                   _busy = true;
                                   _error = null;
                                 });
-                                final CharacterImage? picked = await _pickImage(
+                                final ({CharacterImage image, String fileName})?
+                                picked = await _pickImage(
                                   repository,
                                   (message) => setState(() => _error = message),
                                 );
@@ -164,7 +174,8 @@ class _ContactEditDialogState extends State<ContactEditDialog> {
                                 setState(() {
                                   _busy = false;
                                   if (picked != null) {
-                                    _image = picked;
+                                    _image = picked.image;
+                                    _imageDisplayName = picked.fileName;
                                     _showImageUrlField = false;
                                   }
                                 });
@@ -195,6 +206,9 @@ class _ContactEditDialogState extends State<ContactEditDialog> {
                                   if (chosen != null) {
                                     setState(() {
                                       _image = chosen;
+                                      _imageDisplayName = _displayNameForImage(
+                                        chosen,
+                                      );
                                       _showImageUrlField = false;
                                     });
                                   }
@@ -208,6 +222,7 @@ class _ContactEditDialogState extends State<ContactEditDialog> {
                               ? null
                               : () => setState(() {
                                   _image = null;
+                                  _imageDisplayName = null;
                                   _imageUrlController.clear();
                                 }),
                           icon: const Icon(Icons.close),
@@ -218,6 +233,76 @@ class _ContactEditDialogState extends State<ContactEditDialog> {
                 ),
               ],
             ),
+            // The attached image as a tile — the image itself,
+            // with a delete icon and its file name below — not
+            // just the circular avatar above, where a picked
+            // file that failed to render would be invisible.
+            // Rendered directly at a fixed height, not in a
+            // shrink-wrapped GridView: the dialog measures its
+            // content intrinsically (through IntrinsicWidth),
+            // and neither a shrink-wrapping viewport nor a
+            // LayoutBuilder can report intrinsic dimensions —
+            // both throw here as soon as an image is attached.
+            // The fixed height keeps the tile's banner shape
+            // (about 2:1 on a phone-width dialog).
+            if (_image != null) ...[
+              const SizedBox(height: 12),
+              SizedBox(
+                height: 200,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(8),
+                            child: ContactImageView(
+                              contact: Contact(
+                                name: _nameController.text.trim().isEmpty
+                                    ? '?'
+                                    : _nameController.text.trim(),
+                                image: _image,
+                              ),
+                              repository: repository,
+                            ),
+                          ),
+                          Positioned(
+                            top: 2,
+                            right: 2,
+                            child: Tooltip(
+                              message: 'Remove image',
+                              child: InkWell(
+                                onTap: _busy
+                                    ? null
+                                    : () => setState(() {
+                                        _image = null;
+                                        _imageDisplayName = null;
+                                        _imageUrlController.clear();
+                                      }),
+                                child: const CircleAvatar(
+                                  radius: 14,
+                                  child: Icon(Icons.close, size: 16),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      _imageDisplayName ?? '',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+            ],
             if (_showImageUrlField) ...[
               const SizedBox(height: 12),
               Row(
@@ -271,6 +356,9 @@ class _ContactEditDialogState extends State<ContactEditDialog> {
                         setState(() {
                           _busy = false;
                           _image = CharacterImage.url(stored);
+                          _imageDisplayName = _displayNameForImage(
+                            CharacterImage.url(stored),
+                          );
                           _showImageUrlField = false;
                           _error = null;
                         });
@@ -473,27 +561,16 @@ class _ContactEditDialogState extends State<ContactEditDialog> {
                       dense: true,
                       leading: character == null
                           ? const Icon(Icons.person_off_outlined)
-                          : character.images.isEmpty
-                          ? const Icon(Icons.person)
-                          : SizedBox(
-                              width: 40,
-                              height: 40,
-                              child: ClipRRect(
-                                borderRadius: BorderRadius.circular(4),
-                                child: CharacterImageView(
-                                  repository: _characterRepository,
-                                  image: character.images.first,
-                                  height: 40,
-                                  width: 40,
-                                ),
-                              ),
+                          : CharacterAvatar(
+                              character: character,
+                              repository: _characterRepository,
                             ),
                       title: Text(
                         character?.name ?? 'Character no longer exists',
                       ),
                       subtitle: character == null
                           ? const Text('It was deleted from the gallery.')
-                          : Text(character.type.label),
+                          : Text(characterPickerSubtitle(character)),
                       trailing: IconButton(
                         icon: const Icon(Icons.close),
                         tooltip: 'Unlink character',
@@ -687,8 +764,10 @@ class _ContactEditDialogState extends State<ContactEditDialog> {
 /// dropped (same lesson as the template Pick-a-file fix).
 /// Returns null when the user cancels or the file cannot be
 /// read; in the second case the reason is reported through
-/// [onError] so the dialog can show it.
-Future<CharacterImage?> _pickImage(
+/// [onError] so the dialog can show it. The returned file name
+/// is the picked file's own name, for the tile below the image
+/// — the stored name carries the store's timestamp prefix.
+Future<({CharacterImage image, String fileName})?> _pickImage(
   ContactRepository repository,
   void Function(String message) onError,
 ) async {
@@ -702,21 +781,35 @@ Future<CharacterImage?> _pickImage(
   try {
     final PlatformFile file = picked.first;
     final String stored;
-    if (file.path != null) {
+    // The bytes are the reliable copy: a path from the picker
+    // can point at a file that is already gone (Android content
+    // URIs resolve through a cache the system may clean).
+    if (file.bytes != null) {
+      stored = await repository.storeLocalImageBytes(file.bytes!, file.name);
+    } else if (file.path != null) {
       stored = await repository.storeLocalImageFile(
         File(file.path!),
         file.name,
       );
-    } else if (file.bytes != null) {
-      stored = await repository.storeLocalImageBytes(file.bytes!, file.name);
     } else {
       throw Exception('the picked file has no readable data');
     }
-    return CharacterImage.local(stored);
+    return (image: CharacterImage.local(stored), fileName: file.name);
   } on Exception catch (e) {
     onError('Could not save that image ($e). Try another file.');
     return null;
   }
+}
+
+/// The name shown under a contact image tile: a stored local
+/// file's name without the timestamp prefix the store adds
+/// (`<timestamp>_<original>`), or the last URL segment for a
+/// remote image.
+String _displayNameForImage(CharacterImage image) {
+  if (image.isLocal) {
+    return image.path.replaceFirst(RegExp(r'^\d+_'), '');
+  }
+  return Uri.tryParse(image.path)?.pathSegments.lastOrNull ?? image.path;
 }
 
 /// The stored FurAffinity session cookies, for the post-link
@@ -780,8 +873,12 @@ Future<List<int>?> _showCharacterPickerDialog(
                               selected.remove(character.id!);
                             }
                           }),
+                          secondary: CharacterAvatar(
+                            character: character,
+                            repository: repository,
+                          ),
                           title: Text(character.name),
-                          subtitle: Text(character.type.label),
+                          subtitle: Text(characterPickerSubtitle(character)),
                         ),
                   ],
                 ),
@@ -848,21 +945,12 @@ Future<CharacterImage?> _showCharacterImageDialog(
                 children: [
                   for (final StudioCharacter character in withImages)
                     ListTile(
-                      leading: SizedBox(
-                        width: 40,
-                        height: 40,
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(4),
-                          child: CharacterImageView(
-                            repository: characterRepository,
-                            image: character.images.first,
-                            height: 40,
-                            width: 40,
-                          ),
-                        ),
+                      leading: CharacterAvatar(
+                        character: character,
+                        repository: characterRepository,
                       ),
                       title: Text(character.name),
-                      subtitle: Text(character.type.label),
+                      subtitle: Text(characterPickerSubtitle(character)),
                       onTap: () =>
                           Navigator.of(context).pop(character.images.first),
                     ),

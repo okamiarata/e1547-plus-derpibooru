@@ -438,29 +438,89 @@ class _WikiTabState extends State<_WikiTab> {
       children: [
         for (final MapEntry<WikiSite, String> error in _errors.entries)
           Card(
-            child: ListTile(
-              leading: const Icon(Icons.warning_amber),
-              title: Text(error.key.name),
-              subtitle: Text(error.value),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.warning_amber),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          error.key.name,
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        Text(error.value),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         for (final WikiSearchResult result in _results)
-          Card(
-            child: ListTile(
-              leading: const Icon(Icons.article),
-              title: Text(result.title),
-              subtitle: Text(
-                [
-                  result.wiki.name,
-                  if (result.summary.isNotEmpty) result.summary,
-                ].join(' • '),
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-              ),
-              onTap: () => launch(result.url),
-            ),
-          ),
+          WikiSearchResultCard(result: result),
       ],
+    );
+  }
+}
+
+/// One wiki search result as a Card (design-consistency audit —
+/// wikis are Cards, never list rows, in every section): the
+/// wiki's name as a chip, the FULL title, and the summary
+/// preview (up to 3 lines; Fandom results carry no summary, so
+/// no preview there). Tapping opens the article in the browser,
+/// or calls [onTap] when given (the Lore import dialog picks
+/// the result instead of opening it).
+class WikiSearchResultCard extends StatelessWidget {
+  const WikiSearchResultCard({super.key, required this.result, this.onTap});
+
+  final WikiSearchResult result;
+
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap ?? () => launch(result.url),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.article, size: 18),
+                  const SizedBox(width: 6),
+                  Chip(
+                    label: Text(result.wiki.name),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                result.title,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              if (result.summary.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  result.summary,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

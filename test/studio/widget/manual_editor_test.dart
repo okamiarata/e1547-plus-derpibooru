@@ -97,6 +97,12 @@ void main() {
     });
 
     setUp(() async {
+      // The image cache persists across tests in this file: a
+      // previous test's in-flight avatar load (e.g. a dead
+      // example.com URL) must not poison a later test.
+      PaintingBinding.instance.imageCache
+        ..clear()
+        ..clearLiveImages();
       for (final ManualPublishedWork entry
           in await repository.allManualPublished()) {
         await repository.deleteManualPublished(entry.id!);

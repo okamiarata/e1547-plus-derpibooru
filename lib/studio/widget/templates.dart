@@ -50,7 +50,13 @@ class _CustomRequestsPageState extends State<CustomRequestsPage> {
 
   void _refresh() {
     if (!mounted) return;
-    setState(() => _templatesFuture = _load());
+    // Block body, not `() => _templatesFuture = _load()`: the
+    // assignment returns the Future, and setState throws when
+    // its callback returns one. This fires from the repository
+    // version listener on every template save.
+    setState(() {
+      _templatesFuture = _load();
+    });
   }
 
   Future<void> _editTemplate([StudioTemplate? template]) async {
@@ -778,6 +784,12 @@ class _TemplateDialogState extends State<_TemplateDialog> {
                     width: 130,
                     child: DropdownButtonFormField<StudioCurrency>(
                       initialValue: _currency,
+                      // The box is fixed-width and the selected
+                      // label ('$ MXN') is wider than the button
+                      // row without this: it overflows instead of
+                      // ellipsizing (same fix as the material and
+                      // work currency pickers).
+                      isExpanded: true,
                       decoration: const InputDecoration(
                         labelText: 'Currency',
                         border: OutlineInputBorder(),
@@ -854,43 +866,33 @@ class _TemplateDialogState extends State<_TemplateDialog> {
                 'one is the cover in the mosaic.',
               ),
               const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (int i = 0; i < _images.length; i++)
-                    Stack(
-                      children: [
-                        SizedBox(
-                          width: 72,
-                          height: 72,
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(8),
-                            child: TemplateImageView(
-                              image: _images[i],
-                              repository: widget.repository,
-                            ),
-                          ),
-                        ),
-                        Positioned(
-                          top: 0,
-                          right: 0,
-                          child: InkWell(
-                            onTap: () => setState(
-                              () =>
-                                  _images = List<CharacterImage>.of(_images)
-                                    ..removeAt(i),
-                            ),
-                            child: const CircleAvatar(
-                              radius: 10,
-                              child: Icon(Icons.close, size: 14),
-                            ),
-                          ),
-                        ),
-                      ],
+              // Attached images in a grid, never a list: the
+              // image itself, a delete button on top, and the
+              // file name below (see [StudioEditorImageTile]).
+              if (_images.isNotEmpty)
+                GridView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 3,
+                    mainAxisSpacing: 8,
+                    crossAxisSpacing: 8,
+                    childAspectRatio: 0.8,
+                  ),
+                  itemCount: _images.length,
+                  itemBuilder: (context, i) => StudioEditorImageTile(
+                    image: TemplateImageView(
+                      image: _images[i],
+                      repository: widget.repository,
                     ),
-                ],
-              ),
+                    fileName: studioEditorImageDisplayName(_images[i]),
+                    onDelete: () => setState(
+                      () =>
+                          _images = List<CharacterImage>.of(_images)
+                            ..removeAt(i),
+                    ),
+                  ),
+                ),
               const SizedBox(height: 8),
               Row(
                 children: [

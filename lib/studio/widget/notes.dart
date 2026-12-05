@@ -350,7 +350,9 @@ class _JournalPageState extends State<JournalPage> {
 /// already loaded it); when null the card loads its own mark.
 /// [onMarkChanged] fires with the updated mark after every
 /// like / "+" change. [onTap] opens the journal (the detail
-/// page by default).
+/// page by default). [linkResolver] is the shared post-link
+/// resolver for post-kind header images; when null the card
+/// resolves with its own.
 class JournalEntryCard extends StatefulWidget {
   const JournalEntryCard({
     super.key,
@@ -358,6 +360,7 @@ class JournalEntryCard extends StatefulWidget {
     this.mark,
     this.onMarkChanged,
     this.onTap,
+    this.linkResolver,
   });
 
   final StudioNote note;
@@ -368,6 +371,8 @@ class JournalEntryCard extends StatefulWidget {
 
   final VoidCallback? onTap;
 
+  final PublicationLinkResolver? linkResolver;
+
   @override
   State<JournalEntryCard> createState() => _JournalEntryCardState();
 }
@@ -376,6 +381,9 @@ class _JournalEntryCardState extends State<JournalEntryCard> {
   late final StudioRepository _repository = StudioRepository(
     database: context.read<AppStorage>().sqlite,
   );
+
+  late final PublicationLinkResolver _linkResolver =
+      widget.linkResolver ?? PublicationLinkResolver();
 
   FeedMark? _mark;
 
@@ -455,6 +463,21 @@ class _JournalEntryCardState extends State<JournalEntryCard> {
     }
     final String? hero = _heroImageValue;
     if (hero == null) return const [];
+    // The hero value is just a string: match it back to the
+    // attached image (or image block) it came from, so a local
+    // file hero keeps its 'file' kind. Wrapping it as a URL
+    // broke the card: a bare file name can never load as a
+    // network image, so the header showed the broken-image
+    // placeholder for every locally attached hero.
+    final NoteImage? attached = widget.note.images
+        .where((image) => image.value == hero)
+        .firstOrNull;
+    if (attached != null) return [attached];
+    for (final JournalBlock block in widget.note.blocks) {
+      if (block.type == JournalBlockType.image && block.imageValue == hero) {
+        return [NoteImage(kind: block.imageKind, value: hero)];
+      }
+    }
     return [NoteImage.url(hero)];
   }
 
@@ -513,13 +536,19 @@ class _JournalEntryCardState extends State<JournalEntryCard> {
                   itemCount: heroImages.length,
                   itemBuilder: (context, index) => AspectRatio(
                     aspectRatio: 1,
-                    child: _JournalCardImage(image: heroImages[index]),
+                    child: _JournalCardImage(
+                      image: heroImages[index],
+                      linkResolver: _linkResolver,
+                    ),
                   ),
                 )
               else
                 AspectRatio(
                   aspectRatio: 16 / 9,
-                  child: _JournalCardImage(image: heroImages.first),
+                  child: _JournalCardImage(
+                    image: heroImages.first,
+                    linkResolver: _linkResolver,
+                  ),
                 ),
             Padding(
               padding: const EdgeInsets.all(12),
@@ -663,32 +692,64 @@ class _JournalEntryCardState extends State<JournalEntryCard> {
   }
 }
 
-/// One header image of a journal card: a URL image, a post
-/// link tile, or a local file from the notes folder
-/// (`studio_notes/`).
-class _JournalCardImage extends StatelessWidget {
-  const _JournalCardImage({required this.image});
+/// One header image of a journal card: a URL image, a local
+/// file from the notes folder (`studio_notes/`), or a post link
+/// resolved to the post's real image through the shared
+/// post-link resolver — an HTML post page can never render as
+/// an image. A post that fails to load renders as an icon +
+/// host tile that opens in the browser; the raw URL is never
+/// shown.
+class _JournalCardImage extends StatefulWidget {
+  const _JournalCardImage({required this.image, this.linkResolver});
 
   final NoteImage image;
 
+  final PublicationLinkResolver? linkResolver;
+
   @override
-  Widget build(BuildContext context) {
-    if (image.isPost) {
-      return InkWell(
-        onTap: () {
-          if (!const E621LinkParser().open(context, image.value)) {
-            launch(image.value);
-          }
-        },
-        child: const Icon(Icons.photo, size: 48),
+  State<_JournalCardImage> createState() => _JournalCardImageState();
+}
+
+class _JournalCardImageState extends State<_JournalCardImage> {
+  late final PublicationLinkResolver _ownResolver = PublicationLinkResolver();
+
+  PublicationLinkResolver get _resolver => widget.linkResolver ?? _ownResolver;
+
+  /// The resolution when the image is a post link — a post-kind
+  /// image, or a URL that is not a direct image URL but parses
+  /// as a publication link (a post link stored as a plain URL,
+  /// e.g. a hero image picked from a post).
+  Future<PublicationLinkResolution>? _resolution;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_needsResolution) {
+      _resolution = resolvePostLinkForTile(
+        context,
+        widget.image.value,
+        _resolver,
       );
     }
-    if (image.isFile) {
+  }
+
+  bool get _needsResolution =>
+      widget.image.isPost ||
+      (!widget.image.isFile &&
+          !isDirectImageUrl(widget.image.value) &&
+          parseCharacterPublicationLink(widget.image.value) != null);
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.image.isFile) {
       return FutureBuilder<File?>(
         future: StudioRepository(
           database: context.read<AppStorage>().sqlite,
-        ).localNotesFile(image.value),
+        ).localNotesFile(widget.image.value),
         builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(child: HexagonalLoadingIndicator());
+          }
           final File? file = snapshot.data;
           if (file == null) {
             return const Icon(Icons.image_not_supported, size: 48);
@@ -702,14 +763,74 @@ class _JournalCardImage extends StatelessWidget {
         },
       );
     }
+    if (_resolution != null) {
+      return FutureBuilder<PublicationLinkResolution>(
+        future: _resolution,
+        builder: (context, snapshot) {
+          final PublicationLinkResolution? resolution = snapshot.data;
+          return switch (resolution) {
+            PublicationLinkResolved(:final post) =>
+              publicationPostCoverUrl(post) == null
+                  ? _unresolvedTile(context)
+                  : InkWell(
+                      onTap: () => pushResolvedPostDetail(context, post),
+                      child: CachedNetworkImage(
+                        imageUrl: publicationPostCoverUrl(post)!,
+                        cacheManager: context.read<BaseCacheManager>(),
+                        fit: BoxFit.cover,
+                        placeholder: (context, url) =>
+                            const Center(child: HexagonalLoadingIndicator()),
+                        errorWidget: (context, url, error) =>
+                            const Icon(Icons.image_not_supported, size: 48),
+                      ),
+                    ),
+            PublicationLinkFailed() => _unresolvedTile(context),
+            PublicationLinkUnsupported() => _unresolvedTile(context),
+            null => const Center(child: HexagonalLoadingIndicator()),
+          };
+        },
+      );
+    }
     return CachedNetworkImage(
-      imageUrl: image.value,
+      imageUrl: widget.image.value,
       cacheManager: context.read<BaseCacheManager>(),
       fit: BoxFit.cover,
       placeholder: (context, url) =>
           const Center(child: HexagonalLoadingIndicator()),
       errorWidget: (context, url, error) =>
           const Icon(Icons.image_not_supported, size: 48),
+    );
+  }
+
+  /// A post that cannot show its image: an icon + the host,
+  /// tap opens the link in the browser — never the raw URL.
+  Widget _unresolvedTile(BuildContext context) {
+    final String host = linkHost(widget.image.value);
+    return InkWell(
+      onTap: () => launch(widget.image.value),
+      child: ColoredBox(
+        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.photo, size: 48, color: dimTextColor(context)),
+              if (host.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Text(
+                    host,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -797,10 +918,15 @@ class _JournalMarkEditDialogState extends State<_JournalMarkEditDialog> {
 
 /// The read view of one journal: hero, title, subtitle, tags,
 /// the ordered blocks, and the content it links to.
+/// [linkResolver] is the shared post-link resolver for the
+/// blocks and the linked content; when null the page resolves
+/// with its own.
 class JournalDetailPage extends StatefulWidget {
-  const JournalDetailPage({super.key, required this.noteId});
+  const JournalDetailPage({super.key, required this.noteId, this.linkResolver});
 
   final int noteId;
+
+  final PublicationLinkResolver? linkResolver;
 
   @override
   State<JournalDetailPage> createState() => _JournalDetailPageState();
@@ -810,6 +936,9 @@ class _JournalDetailPageState extends State<JournalDetailPage> {
   late final StudioRepository _repository = StudioRepository(
     database: context.read<AppStorage>().sqlite,
   );
+
+  late final PublicationLinkResolver _linkResolver =
+      widget.linkResolver ?? PublicationLinkResolver();
 
   late Future<StudioNote?> _noteFuture = _load();
 
@@ -887,6 +1016,7 @@ class _JournalDetailPageState extends State<JournalDetailPage> {
                   blocks: displayBlocksForNote(note),
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
+                  linkResolver: _linkResolver,
                 ),
                 if (note.links.isNotEmpty) ...[
                   const SizedBox(height: 16),
@@ -895,7 +1025,10 @@ class _JournalDetailPageState extends State<JournalDetailPage> {
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                   const SizedBox(height: 8),
-                  _LinkedContentList(links: note.links),
+                  _LinkedContentList(
+                    links: note.links,
+                    linkResolver: _linkResolver,
+                  ),
                 ],
                 const SizedBox(height: 16),
               ],
@@ -909,11 +1042,15 @@ class _JournalDetailPageState extends State<JournalDetailPage> {
 
 /// The content a note/journal links to, as tappable chips.
 /// Images and posts render in a grid (see
-/// [_LinkedContentGrid]) — never a list.
+/// [_LinkedContentGrid]) — never a list — with post links
+/// resolved to the post's real image through the shared
+/// post-link resolver.
 class _LinkedContentList extends StatelessWidget {
-  const _LinkedContentList({required this.links});
+  const _LinkedContentList({required this.links, this.linkResolver});
 
   final List<NoteLink> links;
+
+  final PublicationLinkResolver? linkResolver;
 
   @override
   Widget build(BuildContext context) {
@@ -930,7 +1067,8 @@ class _LinkedContentList extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (media.isNotEmpty) _LinkedContentGrid(links: media),
+        if (media.isNotEmpty)
+          _LinkedContentGrid(links: media, linkResolver: linkResolver),
         if (rest.isNotEmpty)
           Wrap(
             spacing: 8,
@@ -945,9 +1083,11 @@ class _LinkedContentList extends StatelessWidget {
 }
 
 class _LinkedContentGrid extends StatelessWidget {
-  const _LinkedContentGrid({required this.links});
+  const _LinkedContentGrid({required this.links, this.linkResolver});
 
   final List<NoteLink> links;
+
+  final PublicationLinkResolver? linkResolver;
 
   @override
   Widget build(BuildContext context) {
@@ -962,29 +1102,41 @@ class _LinkedContentGrid extends StatelessWidget {
       itemCount: links.length,
       itemBuilder: (context, index) {
         final NoteLink link = links[index];
-        return Card(
-          clipBehavior: Clip.antiAlias,
-          margin: EdgeInsets.zero,
-          child: InkWell(
-            onTap: () {
-              final String? url = link.targetLink;
-              if (url == null) return;
-              if (!const E621LinkParser().open(context, url)) {
-                launch(url);
-              }
-            },
-            child: link.targetType == 'image' && link.targetLink != null
-                ? CachedNetworkImage(
-                    imageUrl: link.targetLink!,
-                    cacheManager: context.read<BaseCacheManager>(),
-                    fit: BoxFit.cover,
-                    placeholder: (context, url) =>
-                        const Center(child: HexagonalLoadingIndicator()),
-                    errorWidget: (context, url, error) =>
-                        const Icon(Icons.image_not_supported, size: 48),
-                  )
-                : const Icon(Icons.article, size: 48),
-          ),
+        final String? url = link.targetLink;
+        if (url == null || url.isEmpty) return const SizedBox.shrink();
+        // A direct image URL renders as-is; a post link
+        // resolves to the post's real image — an HTML post page
+        // can never render as an image (it showed the broken
+        // placeholder); anything else is an icon + host tile
+        // that opens in the browser, never a bare-URL tile.
+        if (isDirectImageUrl(url)) {
+          return Card(
+            clipBehavior: Clip.antiAlias,
+            margin: EdgeInsets.zero,
+            child: InkWell(
+              onTap: () {
+                if (!const E621LinkParser().open(context, url)) {
+                  launch(url);
+                }
+              },
+              child: CachedNetworkImage(
+                imageUrl: url,
+                cacheManager: context.read<BaseCacheManager>(),
+                fit: BoxFit.cover,
+                placeholder: (context, url) =>
+                    const Center(child: HexagonalLoadingIndicator()),
+                errorWidget: (context, url, error) =>
+                    const Icon(Icons.image_not_supported, size: 48),
+              ),
+            ),
+          );
+        }
+        if (parseCharacterPublicationLink(url) != null) {
+          return ResolvedPostGridTile(url: url, linkResolver: linkResolver);
+        }
+        return ExternalLinkGridTile(
+          url: url,
+          icon: link.targetType == 'feed' ? Icons.article : Icons.image,
         );
       },
     );
@@ -1120,7 +1272,15 @@ class _LinkedContentChip extends StatelessWidget {
                 ),
         );
       default:
-        return (label: link.targetLink ?? link.targetType, onTap: null);
+        // An unknown link kind shows its host, never the raw
+        // URL; tap opens it in the browser.
+        final String host = linkHost(link.targetLink ?? '');
+        return (
+          label: host.isNotEmpty ? host : link.targetType,
+          onTap: link.targetLink == null
+              ? null
+              : () => launch(link.targetLink!),
+        );
     }
   }
 
@@ -1158,8 +1318,17 @@ class _LinkedContentChip extends StatelessWidget {
 /// (1000-character limit, title, linked content, attached
 /// images in a grid) or a journal (title, subtitle, tags, hero
 /// choice, ordered blocks on the shared engine).
+/// [linkResolver] is the shared post-link resolver for the
+/// linked-content preview and the attached images; when null
+/// the editor resolves with its own.
 class NoteEditorPage extends StatefulWidget {
-  const NoteEditorPage({super.key, this.note, this.workId, this.initialType});
+  const NoteEditorPage({
+    super.key,
+    this.note,
+    this.workId,
+    this.initialType,
+    this.linkResolver,
+  });
 
   final StudioNote? note;
 
@@ -1171,6 +1340,8 @@ class NoteEditorPage extends StatefulWidget {
   /// first); an existing note keeps its own type.
   final StudioNoteType? initialType;
 
+  final PublicationLinkResolver? linkResolver;
+
   @override
   State<NoteEditorPage> createState() => _NoteEditorPageState();
 }
@@ -1179,6 +1350,9 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
   late final StudioRepository _repository = StudioRepository(
     database: context.read<AppStorage>().sqlite,
   );
+
+  late final PublicationLinkResolver _linkResolver =
+      widget.linkResolver ?? PublicationLinkResolver();
 
   late final TextEditingController _titleController = TextEditingController(
     text: widget.note?.title ?? '',
@@ -1461,7 +1635,7 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
             ),
             const SizedBox(height: 8),
             if (_links.isNotEmpty) ...[
-              _LinkedContentList(links: _links),
+              _LinkedContentList(links: _links, linkResolver: _linkResolver),
               const SizedBox(height: 8),
             ],
             OutlinedButton.icon(
@@ -1520,32 +1694,53 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
                   crossAxisCount: 3,
                   mainAxisSpacing: 4,
                   crossAxisSpacing: 4,
+                  // The tile is the image plus its file name
+                  // below it, so the cell is taller than square.
+                  childAspectRatio: 0.8,
                 ),
                 itemCount: _images.length,
                 itemBuilder: (context, index) {
                   final NoteImage image = _images[index];
-                  return Stack(
-                    fit: StackFit.expand,
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Card(
-                        clipBehavior: Clip.antiAlias,
-                        margin: EdgeInsets.zero,
-                        child: _JournalCardImage(image: image),
-                      ),
-                      Positioned(
-                        top: 0,
-                        right: 0,
-                        child: IconButton(
-                          icon: const Icon(Icons.remove_circle),
-                          tooltip: 'Remove image',
-                          onPressed: _saving
-                              ? null
-                              : () => setState(
-                                  () => _images = _images
-                                      .where((other) => other != image)
-                                      .toList(),
-                                ),
+                      Expanded(
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            Card(
+                              clipBehavior: Clip.antiAlias,
+                              margin: EdgeInsets.zero,
+                              child: _JournalCardImage(
+                                image: image,
+                                linkResolver: _linkResolver,
+                              ),
+                            ),
+                            Positioned(
+                              top: 0,
+                              right: 0,
+                              child: IconButton(
+                                icon: const Icon(Icons.remove_circle),
+                                tooltip: 'Remove image',
+                                onPressed: _saving
+                                    ? null
+                                    : () => setState(
+                                        () => _images = _images
+                                            .where((other) => other != image)
+                                            .toList(),
+                                      ),
+                              ),
+                            ),
+                          ],
                         ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        _attachedFileName(image),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ],
                   );
@@ -1582,6 +1777,35 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
       ),
     );
   }
+}
+
+/// The file name under an attached-image tile: a stored local
+/// file's name without the timestamp prefix the store adds
+/// (`<timestamp>_<original>`), or the last URL segment for a
+/// remote image or post link.
+String _attachedFileName(NoteImage image) {
+  if (image.isFile) return _storedDisplayName(image.value);
+  final List<String> segments =
+      Uri.tryParse(image.value)?.pathSegments ?? const [];
+  return segments.isNotEmpty ? segments.last : image.value;
+}
+
+/// The display name of a stored local file: the store prefixes
+/// every file name with a microsecond timestamp
+/// (`<timestamp>_<original>`), which is an implementation detail
+/// — the tile shows the original name.
+String _storedDisplayName(String stored) =>
+    stored.replaceFirst(RegExp(r'^\d+_'), '');
+
+/// The label of a hero-image candidate in the picker: a stored
+/// local file's name without its timestamp prefix, or the last
+/// segment of a URL — never the raw stored value.
+String _heroCandidateLabel(String value) {
+  if (value.contains('/')) {
+    final List<String> segments = Uri.tryParse(value)?.pathSegments ?? const [];
+    return segments.isNotEmpty ? segments.last : value;
+  }
+  return _storedDisplayName(value);
 }
 
 /// Picks the journal's hero image from the attached images
@@ -1629,7 +1853,11 @@ class _HeroPicker extends StatelessWidget {
         for (final String value in candidates)
           DropdownMenuItem<String?>(
             value: value,
-            child: Text(value, maxLines: 1, overflow: TextOverflow.ellipsis),
+            child: Text(
+              _heroCandidateLabel(value),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
           ),
       ],
       onChanged: onSelected,
@@ -1870,9 +2098,10 @@ class _LinkItemPickerDialog extends StatelessWidget {
   }
 }
 
-/// Attaches an image to a note/journal: a direct image URL or
-/// a post link (shown in a grid). No local files: the data
-/// layer has no notes image folder to copy a picked file into.
+/// Attaches an image to a note/journal: a direct image URL, a
+/// post link, or a local file picked from the device (stored in
+/// the notes folder — see [StudioRepository.storeLocalNotesFile]).
+/// Attached images show in a grid (see [NoteEditorPage]).
 class _AddNoteImageDialog extends StatefulWidget {
   const _AddNoteImageDialog();
 
@@ -1917,14 +2146,18 @@ class _AddNoteImageDialogState extends State<_AddNoteImageDialog> {
         database: context.read<AppStorage>().sqlite,
       );
       final String stored;
-      if (file.path != null) {
-        stored = await repository.storeLocalNotesFile(
-          File(file.path!),
-          file.name,
-        );
-      } else if (file.bytes != null) {
+      // The bytes are the reliable copy: a path from the picker
+      // can point at a file that is already gone (Android
+      // content URIs resolve through a cache the system may
+      // clean).
+      if (file.bytes != null) {
         stored = await repository.storeLocalNotesFileBytes(
           file.bytes!,
+          file.name,
+        );
+      } else if (file.path != null) {
+        stored = await repository.storeLocalNotesFile(
+          File(file.path!),
           file.name,
         );
       } else {

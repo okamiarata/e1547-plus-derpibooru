@@ -343,10 +343,18 @@ class _ArtistRequestDialogState extends State<_ArtistRequestDialog> {
                       margin: const EdgeInsets.only(bottom: 8),
                       child: ListTile(
                         dense: true,
-                        leading: const Icon(Icons.person),
+                        leading: character == null
+                            ? const Icon(Icons.person_off_outlined)
+                            : CharacterAvatar(
+                                character: character,
+                                repository: _characterRepository,
+                              ),
                         title: Text(
                           character?.name ?? 'Character no longer exists',
                         ),
+                        subtitle: character == null
+                            ? null
+                            : Text(characterPickerSubtitle(character)),
                         trailing: IconButton(
                           icon: const Icon(Icons.close),
                           tooltip: 'Remove character',
@@ -389,18 +397,48 @@ class _ArtistRequestDialogState extends State<_ArtistRequestDialog> {
                   keyboardType: TextInputType.url,
                 ),
                 const SizedBox(height: 8),
+                // The attached file in a grid, never a list row:
+                // the image itself (or a file icon for a
+                // non-image), a delete button on top, and the
+                // file name below — the same tile the saved
+                // request shows in its delivered grid.
                 if (_deliveredFile != null)
-                  Card(
-                    margin: EdgeInsets.zero,
-                    child: ListTile(
-                      dense: true,
-                      leading: const Icon(Icons.attach_file),
-                      title: Text(_deliveredFile!, maxLines: 1),
-                      trailing: IconButton(
-                        icon: const Icon(Icons.close),
-                        tooltip: 'Remove delivered file',
-                        onPressed: () => setState(() => _deliveredFile = null),
-                      ),
+                  GridView.builder(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    gridDelegate:
+                        const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 3,
+                          mainAxisSpacing: 8,
+                          crossAxisSpacing: 8,
+                          childAspectRatio: 0.8,
+                        ),
+                    itemCount: 1,
+                    itemBuilder: (context, index) => FutureBuilder<File?>(
+                      future: artistRequestFile(_deliveredFile!),
+                      builder: (context, snapshot) {
+                        final File? file = snapshot.data;
+                        final bool isImage = _isImageFileName(_deliveredFile!);
+                        return StudioEditorImageTile(
+                          image: file != null && isImage
+                              ? Image.file(file, fit: BoxFit.cover)
+                              : ColoredBox(
+                                  color: Theme.of(
+                                    context,
+                                  ).colorScheme.surfaceContainerHighest,
+                                  child: const Icon(
+                                    Icons.attach_file,
+                                    size: 32,
+                                  ),
+                                ),
+                          fileName: studioStoredFileDisplayName(
+                            _deliveredFile!,
+                          ),
+                          onDelete: () => setState(() => _deliveredFile = null),
+                          onTap: () =>
+                              openDeliveredFile(context, file, _deliveredFile!),
+                        );
+                      },
                     ),
                   ),
                 if (_deliveredFile != null) const SizedBox(height: 8),
@@ -488,8 +526,12 @@ Future<List<int>?> _showRequestCharacterPickerDialog(
                               selected.remove(character.id!);
                             }
                           }),
+                          secondary: CharacterAvatar(
+                            character: character,
+                            repository: repository,
+                          ),
                           title: Text(character.name),
-                          subtitle: Text(character.type.label),
+                          subtitle: Text(characterPickerSubtitle(character)),
                         ),
                   ],
                 ),
@@ -582,6 +624,35 @@ bool _isImageFileName(String fileName) {
     '.webp',
     '.bmp',
   }.any(lower.endsWith);
+}
+
+/// Opens a delivered file: image files preview in a dialog,
+/// anything else (or a file that is no longer saved) answers
+/// with a snackbar. Shared by the request card and the editor
+/// dialog, so tapping the attached file previews it in both
+/// places.
+Future<void> openDeliveredFile(
+  BuildContext context,
+  File? file,
+  String fileName,
+) async {
+  if (file == null || !_isImageFileName(fileName)) {
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          file == null ? 'That file is no longer saved.' : fileName,
+        ),
+      ),
+    );
+    return;
+  }
+  await showDialog<void>(
+    context: context,
+    builder: (context) => Dialog(
+      child: Padding(padding: const EdgeInsets.all(8), child: Image.file(file)),
+    ),
+  );
 }
 
 // ------------------------------------------------------------- request card
@@ -857,7 +928,7 @@ class ArtistRequestCard extends StatelessWidget {
             return Card(
               clipBehavior: Clip.antiAlias,
               child: InkWell(
-                onTap: () => _openDeliveredFile(context, file, item.value),
+                onTap: () => openDeliveredFile(context, file, item.value),
                 child: isImage
                     ? Image.file(file, fit: BoxFit.cover)
                     : Column(
@@ -905,33 +976,6 @@ class ArtistRequestCard extends StatelessWidget {
         const SnackBar(content: Text('Could not open that link.')),
       );
     }
-  }
-
-  Future<void> _openDeliveredFile(
-    BuildContext context,
-    File? file,
-    String fileName,
-  ) async {
-    if (file == null || !_isImageFileName(fileName)) {
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            file == null ? 'That file is no longer saved.' : fileName,
-          ),
-        ),
-      );
-      return;
-    }
-    await showDialog<void>(
-      context: context,
-      builder: (context) => Dialog(
-        child: Padding(
-          padding: const EdgeInsets.all(8),
-          child: Image.file(file),
-        ),
-      ),
-    );
   }
 
   Future<void> _confirmDelete(BuildContext context) async {

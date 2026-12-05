@@ -67,6 +67,14 @@ bool isOpenableReferencePath(String path) {
       uri.host.isNotEmpty;
 }
 
+/// Whether [fileName] names an image file, by extension — the
+/// editor previews those directly and shows a file icon for the
+/// rest (a video reference shows its video icon instead).
+bool _isImageFileName(String fileName) {
+  final String ext = fileName.toLowerCase().split('.').lastOrNull ?? '';
+  return const {'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'}.contains(ext);
+}
+
 /// The reference library: saved images, files, links and videos,
 /// each filed under a work, a tag or a free-text custom category.
 ///
@@ -1633,7 +1641,9 @@ class ReferenceViewerPage extends StatelessWidget {
   final StudioReference reference;
 
   /// The stored local file, already loaded by the tile (file and
-  /// local-video references only).
+  /// local-video references only). May be null — the viewer resolves
+  /// it itself then (see [_viewerMedia]), so the image does not
+  /// depend on who opened the page.
   final File? localFile;
 
   Future<void> _openEditor(BuildContext context) async {
@@ -1743,14 +1753,32 @@ class ReferenceViewerPage extends StatelessWidget {
         (reference.kind == StudioReferenceKind.video &&
             !isOpenableReferencePath(reference.path));
     if (isLocal) {
+      // The References tiles pre-load the file and pass it in; a
+      // caller that doesn't (e.g. the journal's linked content)
+      // resolves it here instead of showing a broken image — the
+      // viewer must not depend on who opened the page.
       final File? file = localFile;
-      if (file == null) {
-        return _referenceMediaPlaceholder(context, Icons.image_not_supported);
+      if (file != null) {
+        return _localMedia(file);
       }
-      if (_isVideo) {
-        return _ReferenceVideoPlayer(url: file.path);
-      }
-      return Image.file(file, fit: BoxFit.contain);
+      return FutureBuilder<File?>(
+        future: StudioRepository(
+          database: context.read<AppStorage>().sqlite,
+        ).localReferenceFile(reference.path),
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return _loadingMedia(context);
+          }
+          final File? resolved = snapshot.data;
+          if (resolved == null) {
+            return _referenceMediaPlaceholder(
+              context,
+              Icons.image_not_supported,
+            );
+          }
+          return _localMedia(resolved);
+        },
+      );
     }
     if (_isVideo) {
       return _ReferenceVideoPlayer(url: reference.path);
@@ -1765,6 +1793,13 @@ class ReferenceViewerPage extends StatelessWidget {
       errorWidget: (context, url, error) =>
           _referenceMediaPlaceholder(context, Icons.image_not_supported),
     );
+  }
+
+  Widget _localMedia(File file) {
+    if (_isVideo) {
+      return _ReferenceVideoPlayer(url: file.path);
+    }
+    return Image.file(file, fit: BoxFit.contain);
   }
 }
 
@@ -1859,6 +1894,34 @@ class _ReferenceEditorPageState extends State<ReferenceEditorPage> {
 
   PlatformFile? _pendingFile;
 
+  /// The preview's delete button removed the reference's stored
+  /// local file from this form: saving then needs a new pick (a
+  /// file reference) or a URL (a video reference), and the old
+  /// file is deleted once the save succeeds.
+  bool _existingRemoved = false;
+
+  /// The local file the reference being edited was stored with,
+  /// if any — regardless of whether the preview's delete button
+  /// removed it from this form.
+  String? get _storedLocalName {
+    final StudioReference? reference = widget.reference;
+    if (reference == null) return null;
+    if (reference.isLocal) return reference.path;
+    if (reference.kind == StudioReferenceKind.video &&
+        reference.path.isNotEmpty &&
+        !isOpenableReferencePath(reference.path)) {
+      return reference.path;
+    }
+    return null;
+  }
+
+  /// The stored local file, resolved once: the editor's preview
+  /// reads it from a cached future so a rebuild (typing in a
+  /// field) does not re-run the lookup and flash the placeholder.
+  late final Future<File?>? _existingFileFuture = _storedLocalName == null
+      ? null
+      : _repository.localReferenceFile(_storedLocalName!);
+
   bool _saving = false;
 
   String? _formError;
@@ -1880,15 +1943,9 @@ class _ReferenceEditorPageState extends State<ReferenceEditorPage> {
   /// Whether the reference being edited already has a local file
   /// (a file reference, or a video reference whose path is a file
   /// name rather than a URL) — such a file is kept when saving
-  /// without picking a new one.
-  bool get _hasLocalFile {
-    final StudioReference? reference = widget.reference;
-    if (reference == null) return false;
-    if (reference.isLocal) return true;
-    return reference.kind == StudioReferenceKind.video &&
-        reference.path.isNotEmpty &&
-        !isOpenableReferencePath(reference.path);
-  }
+  /// without picking a new one, unless the preview's delete
+  /// button removed it from this form.
+  bool get _hasLocalFile => _storedLocalName != null && !_existingRemoved;
 
   /// The stored local file name, if the reference being edited has
   /// one.
@@ -2060,6 +2117,14 @@ class _ReferenceEditorPageState extends State<ReferenceEditorPage> {
       } else {
         await _repository.updateReference(reference);
       }
+      // A replaced or removed local file is deleted once the
+      // save succeeded — a failed save never loses the old file,
+      // and a kind switch away from a file reference leaves no
+      // orphan behind.
+      final String? oldLocal = _storedLocalName;
+      if (oldLocal != null && oldLocal != path) {
+        await _repository.deleteLocalReference(oldLocal);
+      }
       if (mounted) Navigator.of(context).pop(true);
     } on Object catch (e) {
       if (!mounted) return;
@@ -2096,6 +2161,67 @@ class _ReferenceEditorPageState extends State<ReferenceEditorPage> {
       if (mounted) Navigator.of(context).pop(true);
     }
   }
+
+  /// The attached file as one grid tile: the image itself (a
+  /// pending pick from its bytes or path, a stored file from the
+  /// references folder), a file/video icon when the file is not
+  /// an image, the file name below, and a delete button that
+  /// removes the file from the form.
+  Widget _attachedFileTile() {
+    final PlatformFile? pending = _pendingFile;
+    if (pending != null) {
+      final Widget image;
+      if (_isImageFileName(pending.name) && pending.bytes != null) {
+        image = Image.memory(pending.bytes!, fit: BoxFit.cover);
+      } else if (_isImageFileName(pending.name) && pending.path != null) {
+        image = Image.file(File(pending.path!), fit: BoxFit.cover);
+      } else {
+        image = _fileIconTile(_kind == StudioReferenceKind.video);
+      }
+      return _FilePreviewTile(
+        fileName: pending.name,
+        image: image,
+        onDelete: _saving ? null : () => setState(() => _pendingFile = null),
+      );
+    }
+    return FutureBuilder<File?>(
+      future: _existingFileFuture,
+      builder: (context, snapshot) {
+        final File? file = snapshot.data;
+        final Widget image;
+        if (file == null) {
+          image = snapshot.connectionState == ConnectionState.waiting
+              ? const Center(child: CircularProgressIndicator())
+              : _fileIconTile(_kind == StudioReferenceKind.video, broken: true);
+        } else if (_isImageFileName(_existingLocalName ?? '')) {
+          image = Image.file(file, fit: BoxFit.cover);
+        } else {
+          image = _fileIconTile(_kind == StudioReferenceKind.video);
+        }
+        return _FilePreviewTile(
+          fileName: _existingLocalName ?? '',
+          image: image,
+          onDelete: _saving
+              ? null
+              : () => setState(() => _existingRemoved = true),
+        );
+      },
+    );
+  }
+
+  Widget _fileIconTile(bool isVideo, {bool broken = false}) => ColoredBox(
+    color: Theme.of(context).colorScheme.surfaceContainerHighest,
+    child: Center(
+      child: Icon(
+        broken
+            ? Icons.broken_image
+            : isVideo
+            ? Icons.video_library
+            : Icons.insert_drive_file,
+        size: 48,
+      ),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -2165,20 +2291,28 @@ class _ReferenceEditorPageState extends State<ReferenceEditorPage> {
             ),
             const SizedBox(height: 16),
             if (_kind == StudioReferenceKind.file || isVideo) ...[
-              Card(
-                child: ListTile(
-                  leading: Icon(
-                    isVideo ? Icons.video_library : Icons.attach_file,
-                  ),
-                  title: Text(
-                    _pendingFile?.name ??
-                        _existingLocalName ??
-                        'No file picked',
-                  ),
-                  trailing: FilledButton.tonal(
-                    onPressed: _saving ? null : _pickFile,
-                    child: Text(isVideo ? 'Pick video' : 'Pick file'),
-                  ),
+              // The attached file previews as an image in a grid
+              // — even a single image — with its name below and
+              // a delete button, never as a list row.
+              if (_pendingFile != null || _hasLocalFile) ...[
+                GridView.count(
+                  crossAxisCount: 2,
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  mainAxisSpacing: 8,
+                  crossAxisSpacing: 8,
+                  // The tile is the image plus the file name
+                  // below it, so it is taller than wide.
+                  childAspectRatio: 0.85,
+                  children: [_attachedFileTile()],
+                ),
+                const SizedBox(height: 8),
+              ],
+              Align(
+                alignment: Alignment.centerLeft,
+                child: FilledButton.tonal(
+                  onPressed: _saving ? null : _pickFile,
+                  child: Text(isVideo ? 'Pick video' : 'Pick file'),
                 ),
               ),
               if (isVideo) ...[
@@ -2352,6 +2486,73 @@ class _ReferenceEditorPageState extends State<ReferenceEditorPage> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// One attached file in an editor, drawn as a grid tile: the
+/// image (or icon) fills the tile, the file name sits below it,
+/// and a delete button in the corner removes the file from the
+/// form. The manual editor uses the same shape for its attached
+/// files.
+class _FilePreviewTile extends StatelessWidget {
+  const _FilePreviewTile({
+    required this.fileName,
+    required this.image,
+    required this.onDelete,
+  });
+
+  final String fileName;
+
+  final Widget image;
+
+  final VoidCallback? onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              image,
+              Positioned(
+                top: 4,
+                right: 4,
+                child: Material(
+                  color: Theme.of(context).colorScheme.surface.withAlpha(200),
+                  shape: const CircleBorder(),
+                  child: InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: onDelete,
+                    child: Tooltip(
+                      message: 'Remove file',
+                      child: Padding(
+                        padding: const EdgeInsets.all(6),
+                        child: Icon(
+                          Icons.delete,
+                          size: 20,
+                          color: Theme.of(context).colorScheme.onSurface,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          fileName,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ],
     );
   }
 }

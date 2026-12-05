@@ -508,8 +508,10 @@ class _StoryCard extends StatelessWidget {
   }
 }
 
-/// One Lore / Wiki entry as a card: title and source. Tap opens
-/// the entry detail.
+/// One Lore / Wiki entry as a card (design-consistency audit —
+/// the same card language as the Lore page's grid tile: source
+/// chip, title, text preview, date — never a list row). Tap
+/// opens the entry detail.
 class _LoreCard extends StatelessWidget {
   const _LoreCard({required this.entry});
 
@@ -518,13 +520,50 @@ class _LoreCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Card(
-      child: ListTile(
-        leading: const Icon(Icons.auto_stories),
-        title: Text(entry.title),
-        subtitle: Text('Lore / Wiki • ${entry.source.label}'),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
         onTap: () => Navigator.of(context).push(
           MaterialPageRoute(
             builder: (context) => LoreEntryDetailPage(entryId: entry.id!),
+          ),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.menu_book, size: 18),
+                  const SizedBox(width: 6),
+                  Chip(
+                    label: Text(entry.source.label),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                entry.title,
+                style: Theme.of(context).textTheme.titleMedium,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              if (entry.plainText.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  entry.plainText,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+              const SizedBox(height: 4),
+              Text(
+                DateFormatting.named(entry.updatedAt),
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
           ),
         ),
       ),

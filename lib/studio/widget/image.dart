@@ -64,3 +64,108 @@ class CharacterImageView extends StatelessWidget {
     child: const Icon(Icons.image_outlined, size: 48),
   );
 }
+
+/// One character's image as a circle, like a contact's avatar
+/// ([ContactAvatar]): the character's main image when there is
+/// one, the character's initials on a tinted circle when there
+/// is not (or when the image cannot be loaded). Use it wherever
+/// a character is picked — the picker rows match the contact
+/// rows (circular avatar, name, type • species/franchise).
+class CharacterAvatar extends StatelessWidget {
+  const CharacterAvatar({
+    super.key,
+    required this.character,
+    this.repository,
+    this.radius = 20,
+  });
+
+  final StudioCharacter character;
+
+  /// Needed to read a local image file; without it a local
+  /// image falls back to the initials.
+  final CharacterRepository? repository;
+
+  final double radius;
+
+  /// The character's initials for the avatar placeholder: the
+  /// first letters of the first two words of the name — the
+  /// same rule as [Contact.initials].
+  String get initials {
+    final List<String> words = character.name
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((word) => word.isNotEmpty)
+        .toList();
+    if (words.isEmpty) return '?';
+    if (words.length == 1) return words.first[0].toUpperCase();
+    return (words[0][0] + words[1][0]).toUpperCase();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final CharacterImage? image = character.mainImage;
+    if (image == null) return _initials(context);
+    if (image.isLocal) {
+      final CharacterRepository? repository = this.repository;
+      if (repository == null) return _initials(context);
+      return FutureBuilder<File?>(
+        future: repository.localImageFile(image.path),
+        builder: (context, snapshot) {
+          final File? file = snapshot.data;
+          if (file == null) return _initials(context);
+          return _circle(context, Image.file(file, fit: BoxFit.cover));
+        },
+      );
+    }
+    return _circle(
+      context,
+      CachedNetworkImage(
+        imageUrl: image.path,
+        fit: BoxFit.cover,
+        cacheManager: context.read<BaseCacheManager>(),
+        placeholder: (context, url) => _initials(context),
+        errorWidget: (context, url, error) => _initials(context),
+      ),
+    );
+  }
+
+  Widget _circle(BuildContext context, Widget child) => Container(
+    decoration: const BoxDecoration(shape: BoxShape.circle),
+    clipBehavior: Clip.antiAlias,
+    width: radius * 2,
+    height: radius * 2,
+    child: child,
+  );
+
+  Widget _initials(BuildContext context) => Container(
+    decoration: BoxDecoration(
+      shape: BoxShape.circle,
+      color: Theme.of(context).colorScheme.primaryContainer,
+    ),
+    clipBehavior: Clip.antiAlias,
+    width: radius * 2,
+    height: radius * 2,
+    child: Center(
+      child: Text(
+        initials,
+        style: Theme.of(context).textTheme.titleMedium?.copyWith(
+          color: Theme.of(context).colorScheme.onPrimaryContainer,
+          fontSize: radius * 0.8,
+        ),
+      ),
+    ),
+  );
+}
+
+/// The subtitle for a character row in a picker: its type,
+/// then species and franchise when it has them — the same
+/// "category • detail" shape as a contact row's
+/// `categoryLabel • methodsSummary`.
+String characterPickerSubtitle(StudioCharacter character) {
+  return [
+    character.type.label,
+    if (character.species.isNotEmpty) character.species,
+    if (character.franchise != null && character.franchise!.isNotEmpty)
+      character.franchise!,
+  ].join(' • ');
+}

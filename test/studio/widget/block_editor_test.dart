@@ -191,7 +191,13 @@ void main() {
         'https://example.com/image.png',
       );
       await tester.tap(find.text('Add'));
-      await tester.pumpAndSettle();
+      // Bounded pumps, not pumpAndSettle: adding the block mounts
+      // the new image preview, whose CachedNetworkImage placeholder
+      // (HexagonalLoadingIndicator) repeats forever while the
+      // example.com image never loads, so pumpAndSettle never
+      // returns — the same settlePage pattern notes_test.dart uses.
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 300));
 
       expect(latest, [
         JournalBlock.image(kind: 'url', value: 'https://example.com/image.png'),

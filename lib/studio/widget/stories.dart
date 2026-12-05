@@ -491,8 +491,12 @@ class _StoryDetailPageState extends State<StoryDetailPage> {
                               character.id != null &&
                               castIds.contains(character.id);
                           return ListTile(
+                            leading: CharacterAvatar(
+                              character: character,
+                              repository: _repository,
+                            ),
                             title: Text(character.name),
-                            subtitle: Text(character.type.label),
+                            subtitle: Text(characterPickerSubtitle(character)),
                             trailing: inCast
                                 ? const Icon(Icons.check)
                                 : const Icon(Icons.add),

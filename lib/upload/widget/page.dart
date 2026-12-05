@@ -181,20 +181,41 @@ class _UploadPageState extends State<UploadPage> {
   }
 
   Future<void> _pickFile() async {
-    final FilePickerResult? result = await FilePicker.platform.pickFiles(
-      dialogTitle: 'Pick an image to upload',
-      type: FileType.custom,
-      // The union of both families' accepted types; each target
-      // validates the file against its own limits before sending.
-      allowedExtensions: {
-        ...philomenaUploadAllowedExtensions,
-        ...danbooruUploadAllowedExtensions,
-      }.toList(),
-    );
+    // On Android the picker can return a content URI it cannot
+    // resolve to a path (PlatformFile.path == null, e.g. picking
+    // from Google Photos): withData keeps the bytes so the file
+    // still uploads and saves instead of being silently dropped
+    // (same fix as the reference picker).
+    final FilePickerResult? result;
+    try {
+      result = await FilePicker.platform.pickFiles(
+        dialogTitle: 'Pick an image to upload',
+        type: FileType.custom,
+        // The union of both families' accepted types; each target
+        // validates the file against its own limits before sending.
+        allowedExtensions: {
+          ...philomenaUploadAllowedExtensions,
+          ...danbooruUploadAllowedExtensions,
+        }.toList(),
+        withData: true,
+      );
+    } on Object catch (e) {
+      if (!mounted) return;
+      setState(() => _formErrors = ['Could not pick a file: $e']);
+      return;
+    }
     final List<PlatformFile> picked = result?.files ?? <PlatformFile>[];
     if (picked.isEmpty) return;
     final PlatformFile file = picked.single;
     if (!mounted) return;
+    if (file.path == null && file.bytes == null) {
+      setState(
+        () => _formErrors = [
+          'That file could not be read. Try another file or another app.',
+        ],
+      );
+      return;
+    }
     setState(() {
       _file = file;
       _formErrors = [];
@@ -274,22 +295,46 @@ class _UploadPageState extends State<UploadPage> {
   /// folder at save time; only its stored name goes on the draft.
   /// A loaded draft's unchanged file is reused, not re-copied; a
   /// replaced or removed file drops the old copy.
+  /// Stores the picked file in the drafts folder and returns the
+  /// stored name. A path-less pick (Android content URI, e.g.
+  /// Google Photos) has no file to copy: its withData bytes are
+  /// staged through a temp file first, so the existing File-based
+  /// store still does the copy.
+  Future<String> _storePickedDraftFile(PlatformFile file) async {
+    if (file.path != null) {
+      return _repository.storeLocalDraftFile(File(file.path!), file.name);
+    }
+    final Directory tempDir = await Directory.systemTemp.createTemp(
+      'upload_draft_',
+    );
+    try {
+      final File tempFile = File('${tempDir.path}/upload_draft_file');
+      await tempFile.writeAsBytes(file.bytes!);
+      final String stored = await _repository.storeLocalDraftFile(
+        tempFile,
+        file.name,
+      );
+      return stored;
+    } finally {
+      await tempDir.delete(recursive: true);
+    }
+  }
+
   Future<void> _saveDraft({
     DateTime? scheduledAt,
     bool clearSchedule = false,
   }) async {
     final PlatformFile? file = _file;
     String? storedFileName = _loadedDraftFileName;
-    if (file != null && file.path != null) {
-      final String path = file.path!;
+    if (file != null && (file.path != null || file.bytes != null)) {
+      final String path = file.path ?? '';
       final bool isStoredCopy =
-          storedFileName != null && path.endsWith(storedFileName);
+          file.path != null &&
+          storedFileName != null &&
+          path.endsWith(storedFileName);
       if (!isStoredCopy) {
         final String? oldFileName = storedFileName;
-        storedFileName = await _repository.storeLocalDraftFile(
-          File(path),
-          file.name,
-        );
+        storedFileName = await _storePickedDraftFile(file);
         if (oldFileName != null && oldFileName != storedFileName) {
           await _repository.deleteLocalDraftFile(oldFileName);
         }
@@ -1100,30 +1145,79 @@ class _UploadPageState extends State<UploadPage> {
       'gif',
       'webp',
     }.contains(extension);
+    // A bytes-only pick (Android content URI) has no path:
+    // preview from the withData bytes instead of falling back to
+    // the video placeholder.
+    final bool hasImage =
+        previewable && (file.path != null || file.bytes != null);
     return Card(
       clipBehavior: Clip.antiAlias,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (previewable && file.path != null)
-            Image.file(File(file.path!), height: 220, fit: BoxFit.cover)
-          else
-            Container(
-              height: 120,
-              color: Theme.of(context).colorScheme.surfaceContainerHighest,
-              child: const Icon(Icons.movie_outlined, size: 48),
+          // The picked file as a one-tile grid: the image, a
+          // delete icon on the tile, the filename below — never a
+          // list row.
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            padding: EdgeInsets.zero,
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 1,
+              mainAxisExtent: 220,
             ),
-          ListTile(
-            title: Text(file.name, overflow: TextOverflow.ellipsis),
-            subtitle: Text(_formatBytes(file.size)),
-            trailing: IconButton(
-              icon: const Icon(Icons.close),
-              tooltip: 'Remove file',
-              onPressed: _uploading ? null : () => setState(() => _file = null),
+            itemCount: 1,
+            itemBuilder: (context, index) => Stack(
+              fit: StackFit.expand,
+              children: [
+                if (hasImage && file.path != null)
+                  Image.file(File(file.path!), fit: BoxFit.cover)
+                else if (hasImage)
+                  Image.memory(file.bytes!, fit: BoxFit.cover)
+                else
+                  ColoredBox(
+                    color: Theme.of(
+                      context,
+                    ).colorScheme.surfaceContainerHighest,
+                    child: const Center(
+                      child: Icon(Icons.movie_outlined, size: 48),
+                    ),
+                  ),
+                Positioned(
+                  top: 8,
+                  right: 8,
+                  child: Material(
+                    color: Theme.of(
+                      context,
+                    ).colorScheme.surface.withValues(alpha: 0.85),
+                    shape: const CircleBorder(),
+                    clipBehavior: Clip.antiAlias,
+                    child: IconButton(
+                      icon: const Icon(Icons.close),
+                      tooltip: 'Remove file',
+                      onPressed: _uploading
+                          ? null
+                          : () => setState(() => _file = null),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: Text(
+              file.name,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+            child: Text(_formatBytes(file.size)),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
             child: FilledButton.tonalIcon(
               onPressed: _uploading ? null : _pickFile,
               icon: const Icon(Icons.attach_file),

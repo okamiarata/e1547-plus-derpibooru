@@ -227,6 +227,24 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
 
   String? _formError;
 
+  /// The attached local file's name, if the editor opened for
+  /// one (a new entry from the add dialog's pick, or an existing
+  /// entry being edited).
+  late final String? _localFileName =
+      widget.existing?.localFile ?? widget.source?.localFile;
+
+  /// The attached local file, resolved once: the preview reads
+  /// it from a cached future so a rebuild (typing in a field)
+  /// does not re-run the lookup and flash the placeholder.
+  late final Future<File?>? _localFileFuture = _localFileName == null
+      ? null
+      : widget.repository.localManualFile(_localFileName);
+
+  /// The preview's delete button removed the attached file from
+  /// this form: the entry saves without it, and the stored file
+  /// is deleted once the save succeeds.
+  bool _imageRemoved = false;
+
   /// The stored FurAffinity session cookies, for the resolutions
   /// that need them (see [furAffinitySessionCookie]); null when
   /// there is no FA session or the load fails.
@@ -424,6 +442,7 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
             requesterContactId: requester.contactId,
             clearRequesterContactId: requester.contactId == null,
             publicationLinks: _links.map((link) => link.url).toList(),
+            clearLocalFile: _imageRemoved,
           ),
         );
         id = existing.id!;
@@ -439,7 +458,7 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
             title: title,
             url: source.url,
             thumbnailUrl: source.thumbnailUrl,
-            localFile: source.localFile,
+            localFile: _imageRemoved ? null : source.localFile,
             tags: tags,
             description: description,
             uploadDate: _uploadDate,
@@ -453,6 +472,11 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
         id,
         _depicted.map((character) => character.id).whereType<int>().toList(),
       );
+      // A removed attached file is deleted once the save
+      // succeeded — a failed save never loses the file.
+      if (_imageRemoved && _localFileName != null) {
+        await widget.repository.deleteLocalManualFile(_localFileName);
+      }
       if (mounted) Navigator.of(context).pop(true);
     } on Object catch (e) {
       if (!mounted) return;
@@ -471,17 +495,52 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
     final ManualPublishedWork? existing = widget.existing;
     final ManualWorkPendingSource? source = widget.source;
     final Widget preview;
-    if (existing?.localFile != null || source?.localFile != null) {
-      final String fileName = existing?.localFile ?? source!.localFile!;
-      preview = FutureBuilder<File?>(
-        future: widget.repository.localManualFile(fileName),
-        builder: (context, snapshot) {
-          final File? file = snapshot.data;
-          if (file == null) {
-            return const _EditorPreviewPlaceholder(icon: Icons.broken_image);
-          }
-          return Image.file(file, height: 220, fit: BoxFit.contain);
-        },
+    final String? localFileName = _imageRemoved ? null : _localFileName;
+    if (localFileName != null) {
+      // The attached file previews as an image in a grid — even
+      // a single image — with its name below and a delete
+      // button, never as a list row. The file lookup runs from a
+      // cached future so typing in a field does not flash the
+      // placeholder.
+      preview = GridView.count(
+        crossAxisCount: 2,
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        mainAxisSpacing: 8,
+        crossAxisSpacing: 8,
+        // The tile is the image plus the file name below it, so
+        // it is taller than wide.
+        childAspectRatio: 0.85,
+        children: [
+          FutureBuilder<File?>(
+            future: _localFileFuture,
+            builder: (context, snapshot) {
+              final File? file = snapshot.data;
+              final Widget image;
+              if (file == null) {
+                image = snapshot.connectionState == ConnectionState.waiting
+                    ? const Center(child: CircularProgressIndicator())
+                    : ColoredBox(
+                        color: Theme.of(
+                          context,
+                        ).colorScheme.surfaceContainerHighest,
+                        child: const Center(
+                          child: Icon(Icons.broken_image, size: 48),
+                        ),
+                      );
+              } else {
+                image = Image.file(file, fit: BoxFit.cover);
+              }
+              return _AttachedFileTile(
+                fileName: localFileName,
+                image: image,
+                onDelete: _saving
+                    ? null
+                    : () => setState(() => _imageRemoved = true),
+              );
+            },
+          ),
+        ],
       );
     } else {
       final String? imageUrl =
@@ -859,11 +918,37 @@ class DepictedCharacterAvatar extends StatelessWidget {
 
   final double radius;
 
+  /// The image over the fallback, clipped to the same
+  /// circle: while it loads the initial shows through, and a
+  /// load failure leaves the initial visible. An Image widget
+  /// with an errorBuilder is used on purpose — a
+  /// CircleAvatar backgroundImage reports its load error to
+  /// FlutterError even with onBackgroundImageError (the
+  /// DecorationImage listener reports), so a dead avatar URL
+  /// fails the test run; the errorBuilder suppresses the
+  /// report and the fallback simply stays.
+  Widget _circularImage(Widget image, Widget fallback) {
+    final double diameter = radius * 2;
+    return SizedBox(
+      width: diameter,
+      height: diameter,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          fallback,
+          ClipOval(child: image),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final CharacterImage image = character.image;
     final Widget fallback = CircleAvatar(
       radius: radius,
+      backgroundColor: Theme.of(context).colorScheme.primaryContainer,
+      foregroundColor: Theme.of(context).colorScheme.onPrimaryContainer,
       child: Text(
         character.name.isEmpty ? '?' : character.name[0].toUpperCase(),
       ),
@@ -874,19 +959,29 @@ class DepictedCharacterAvatar extends StatelessWidget {
         builder: (context, snapshot) {
           final File? file = snapshot.data;
           if (file == null) return fallback;
-          return CircleAvatar(
-            radius: radius,
-            backgroundImage: FileImage(file),
-            onBackgroundImageError: (_, _) {},
+          return _circularImage(
+            Image.file(
+              file,
+              width: radius * 2,
+              height: radius * 2,
+              fit: BoxFit.cover,
+              errorBuilder: (context, _, _) => const SizedBox.shrink(),
+            ),
+            fallback,
           );
         },
       );
     }
     if (image.path.isEmpty) return fallback;
-    return CircleAvatar(
-      radius: radius,
-      backgroundImage: NetworkImage(image.path),
-      onBackgroundImageError: (_, _) {},
+    return _circularImage(
+      Image.network(
+        image.path,
+        width: radius * 2,
+        height: radius * 2,
+        fit: BoxFit.cover,
+        errorBuilder: (context, _, _) => const SizedBox.shrink(),
+      ),
+      fallback,
     );
   }
 }
@@ -1163,13 +1258,25 @@ class _CreateDepictedDialogState extends State<_CreateDepictedDialog> {
   }
 
   Future<void> _pickImageFile() async {
-    final FilePickerResult? result = await FilePicker.platform.pickFiles(
-      dialogTitle: 'Pick a character image',
-      type: FileType.image,
-      // Same bytes fallback as the manual add: Android content
-      // URIs can come back with no path, only bytes.
-      withData: true,
-    );
+    // A picker failure (no app to handle the pick, a denied
+    // permission, a plugin error) shows an error instead of
+    // silently leaving the dialog open — the reference editor
+    // already does this, and the store below only catches its
+    // own failures.
+    final FilePickerResult? result;
+    try {
+      result = await FilePicker.platform.pickFiles(
+        dialogTitle: 'Pick a character image',
+        type: FileType.image,
+        // Same bytes fallback as the manual add: Android content
+        // URIs can come back with no path, only bytes.
+        withData: true,
+      );
+    } on Object catch (e) {
+      if (!mounted) return;
+      setState(() => _error = 'Could not pick a file: $e');
+      return;
+    }
     final List<PlatformFile> picked = result?.files ?? [];
     if (picked.isEmpty || !mounted) return;
     setState(() {
@@ -1204,6 +1311,50 @@ class _CreateDepictedDialogState extends State<_CreateDepictedDialog> {
         _error = 'Could not save that image ($e). Try another file.';
       });
     }
+  }
+
+  /// The picked character image as one grid tile: the image
+  /// itself, the file name below, and a delete button that
+  /// clears the pick — never a list row.
+  Widget _characterImageTile() {
+    final CharacterImage image = _image!;
+    final Widget media;
+    if (image.isLocal) {
+      media = FutureBuilder<File?>(
+        future: widget.repository.localManualFile(image.path),
+        builder: (context, snapshot) {
+          final File? file = snapshot.data;
+          if (file == null) {
+            return snapshot.connectionState == ConnectionState.waiting
+                ? const Center(child: CircularProgressIndicator())
+                : ColoredBox(
+                    color: Theme.of(
+                      context,
+                    ).colorScheme.surfaceContainerHighest,
+                    child: const Center(
+                      child: Icon(Icons.broken_image, size: 48),
+                    ),
+                  );
+          }
+          return Image.file(file, fit: BoxFit.cover);
+        },
+      );
+    } else {
+      media = Image.network(
+        image.path,
+        fit: BoxFit.cover,
+        errorBuilder: (context, _, _) => ColoredBox(
+          color: Theme.of(context).colorScheme.surfaceContainerHighest,
+          child: const Center(child: Icon(Icons.broken_image, size: 48)),
+        ),
+      );
+    }
+    return _AttachedFileTile(
+      fileName: _characterImageFileName(image),
+      image: media,
+      deleteTooltip: 'Remove image',
+      onDelete: _busy ? null : () => setState(() => _image = null),
+    );
   }
 
   Future<void> _addImageUrl() async {
@@ -1324,27 +1475,15 @@ class _CreateDepictedDialogState extends State<_CreateDepictedDialog> {
             ),
             const SizedBox(height: 8),
             if (_image != null)
-              ListTile(
-                leading: DepictedCharacterAvatar(
-                  repository: widget.repository,
-                  character: DepictedCharacter(
-                    name: _nameController.text.trim(),
-                    image: _image!,
-                  ),
-                  radius: 20,
-                ),
-                title: Text(
-                  _image!.isLocal ? 'Local file' : _image!.path,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                trailing: IconButton(
-                  icon: const Icon(Icons.remove_circle_outline),
-                  tooltip: 'Remove image',
-                  onPressed: () => setState(() => _image = null),
-                ),
-                contentPadding: EdgeInsets.zero,
-              ),
+              // No GridView here: AlertDialog measures its content
+              // intrinsically, and a shrink-wrapping viewport
+              // cannot answer intrinsic dimensions — it throws
+              // ("RenderShrinkWrappingViewport does not support
+              // returning intrinsic dimensions") and leaves the
+              // tree corrupted, which then trips Focus-scope
+              // assertions in this and later tests. The tile gets
+              // a fixed height instead — same tile, same look.
+              SizedBox(height: 200, child: _characterImageTile()),
             Row(
               children: [
                 Expanded(
@@ -1409,6 +1548,85 @@ class _CreateDepictedDialogState extends State<_CreateDepictedDialog> {
         FilledButton(
           onPressed: _busy ? null : _save,
           child: const Text('Save'),
+        ),
+      ],
+    );
+  }
+}
+
+/// The file name shown under a depicted character's image: the
+/// stored file name for a local pick, the URL's last segment for
+/// a remote image.
+String _characterImageFileName(CharacterImage image) {
+  if (image.isLocal) return image.path;
+  final String last = Uri.tryParse(image.path)?.pathSegments.lastOrNull ?? '';
+  return last.isEmpty ? image.path : last;
+}
+
+/// One attached file in an editor, drawn as a grid tile: the
+/// image (or icon) fills the tile, the file name sits below it,
+/// and a delete button in the corner removes the file from the
+/// form. The reference editor uses the same shape for its
+/// attached files.
+class _AttachedFileTile extends StatelessWidget {
+  const _AttachedFileTile({
+    required this.fileName,
+    required this.image,
+    required this.onDelete,
+    this.deleteTooltip = 'Remove file',
+  });
+
+  final String fileName;
+
+  final Widget image;
+
+  final VoidCallback? onDelete;
+
+  final String deleteTooltip;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              image,
+              Positioned(
+                top: 4,
+                right: 4,
+                child: Material(
+                  color: Theme.of(context).colorScheme.surface.withAlpha(200),
+                  shape: const CircleBorder(),
+                  child: InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: onDelete,
+                    child: Tooltip(
+                      message: deleteTooltip,
+                      child: Padding(
+                        padding: const EdgeInsets.all(6),
+                        child: Icon(
+                          Icons.delete,
+                          size: 20,
+                          color: Theme.of(context).colorScheme.onSurface,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          fileName,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.bodySmall,
         ),
       ],
     );

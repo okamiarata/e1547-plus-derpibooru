@@ -74,9 +74,12 @@ Future<void> showAddTagToCharacterDialog(
                   ),
                   for (final StudioCharacter character in characters)
                     ListTile(
-                      leading: const Icon(Icons.pets),
+                      leading: CharacterAvatar(
+                        character: character,
+                        repository: repository,
+                      ),
                       title: Text(character.name),
-                      subtitle: Text(character.type.label),
+                      subtitle: Text(characterPickerSubtitle(character)),
                       onTap: () => Navigator.of(
                         context,
                       ).pop((characterId: character.id, createNew: false)),
@@ -201,9 +204,12 @@ Future<void> showAddTagToContactDialog(
           itemBuilder: (context, index) {
             final Contact contact = contacts[index];
             return ListTile(
-              leading: const Icon(Icons.person),
+              leading: ContactAvatar(contact: contact, repository: repository),
               title: Text(contact.name),
-              subtitle: Text(contact.categoryLabel),
+              subtitle: Text(
+                '${contact.categoryLabel}'
+                '${contact.methodsSummary.isEmpty ? '' : ' • ${contact.methodsSummary}'}',
+              ),
               onTap: () => Navigator.of(context).pop(contact),
             );
           },

@@ -990,18 +990,8 @@ class _WikiImportDialogState extends State<_WikiImportDialog> {
                       itemCount: _results.length,
                       itemBuilder: (context, index) {
                         final WikiSearchResult result = _results[index];
-                        return ListTile(
-                          title: Text(result.title),
-                          subtitle: result.summary.isEmpty
-                              ? Text(
-                                  result.wiki.name,
-                                  style: Theme.of(context).textTheme.bodySmall,
-                                )
-                              : Text(
-                                  result.summary,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
+                        return WikiSearchResultCard(
+                          result: result,
                           onTap: () => Navigator.of(
                             context,
                           ).pop(loreEntryFromWikiResult(result)),

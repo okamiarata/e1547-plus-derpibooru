@@ -171,6 +171,12 @@ void main() {
     expect(exists, isTrue);
     // The editor row shows the file kind.
     expect(find.text('Local file'), findsOneWidget);
+    // …and previews the picked file, with its name below —
+    // the row used to show only the raw stored value, so a
+    // picked file looked dead in the editor.
+    await pumpUntil(tester, () => find.byType(Image).evaluate().isNotEmpty);
+    expect(find.byType(Image), findsOneWidget);
+    expect(find.text('picked.png'), findsOneWidget);
   });
 
   testWidgets('note editor attach-image file pick stores the file', (
@@ -207,6 +213,38 @@ void main() {
 
     expect(picker.withDataRequested, isTrue);
     expect(find.byType(Image), findsOneWidget);
+    // The grid tile shows the picked file's name below the
+    // image — not the store's timestamped name.
+    expect(find.text('attached.png'), findsOneWidget);
+  });
+
+  testWidgets('a local-file hero renders as the journal card image', (
+    tester,
+  ) async {
+    // The hero value is just a string: the card used to wrap it
+    // as a URL, so a locally attached hero showed the
+    // broken-image placeholder instead of the file.
+    final String stored = (await tester.runAsync(
+      () => repository.storeLocalNotesFileBytes(testPngBytes, 'hero.png'),
+    ))!;
+    await tester.pumpWidget(
+      wrap(
+        Scaffold(
+          body: JournalEntryCard(
+            note: StudioNote(
+              title: 'Hero journal',
+              type: StudioNoteType.journal,
+              images: [NoteImage.file(stored)],
+              heroImage: stored,
+              heroMode: NoteHeroMode.single,
+            ),
+          ),
+        ),
+      ),
+    );
+    await pumpUntil(tester, () => find.byType(Image).evaluate().isNotEmpty);
+    expect(find.byType(Image), findsOneWidget);
+    expect(find.byIcon(Icons.image_not_supported), findsNothing);
   });
 }
 
