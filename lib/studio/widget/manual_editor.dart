@@ -1,0 +1,1416 @@
+import 'dart:io';
+
+import 'package:e1547/app/app.dart';
+import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/studio.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+
+/// Whether [kind] shows the requester field (free-text name or a
+/// contact picker): only commission, art trade, fan art and YCH.
+/// Artworks have no requester.
+bool manualKindShowsRequester(PublishedWorkKind kind) => switch (kind) {
+  PublishedWorkKind.commission ||
+  PublishedWorkKind.artTrade ||
+  PublishedWorkKind.fanArt ||
+  PublishedWorkKind.ych => true,
+  PublishedWorkKind.artwork => false,
+};
+
+/// Whether [kind] shows the depicted-characters section: fan art
+/// and YCH only.
+bool manualKindShowsDepictedCharacters(PublishedWorkKind kind) =>
+    switch (kind) {
+      PublishedWorkKind.fanArt || PublishedWorkKind.ych => true,
+      _ => false,
+    };
+
+/// The depicted-character kind a manual work of [kind] records
+/// (fan art works depict fan-art characters, YCH works YCH ones).
+DepictedCharacterKind depictedKindForWork(PublishedWorkKind kind) =>
+    kind == PublishedWorkKind.ych
+    ? DepictedCharacterKind.ych
+    : DepictedCharacterKind.fanart;
+
+/// Splits a tags field into tags: commas and whitespace
+/// separate, empties are dropped, duplicates are kept once in
+/// order.
+List<String> parseManualTags(String raw) {
+  final List<String> tags = [];
+  for (final String part in raw.split(RegExp(r'[,\s]+'))) {
+    final String tag = part.trim();
+    if (tag.isNotEmpty && !tags.contains(tag)) tags.add(tag);
+  }
+  return tags;
+}
+
+String formatManualUploadDate(DateTime date) =>
+    '${date.year}-${date.month.toString().padLeft(2, '0')}-'
+    '${date.day.toString().padLeft(2, '0')}';
+
+/// Where a new manual work comes from, as collected by the add
+/// dialog before the editor opens: the dialog stores the file (or
+/// resolves the post) and hands the editor a source — the editor
+/// itself never picks files or resolves the primary post, it only
+/// collects the metadata and saves.
+///
+/// - [ManualWorkPendingSource.localFile]: a file already stored
+///   in the manual folder ([localFile]); [titleSuggestion] is the
+///   file name without its extension.
+/// - [ManualWorkPendingSource.post]: a post URL, already resolved
+///   ([titleSuggestion] is the resolved title or the `Post #<id>
+///   on <host>` fallback, [thumbnailUrl] the resolved thumbnail).
+/// - [ManualWorkPendingSource.imageUrl]: a direct image URL
+///   (not a post link): the editor opens for it so its info can
+///   be added (the general rule: any image added by URL opens
+///   the editor), and the entry stores the URL as its image.
+class ManualWorkPendingSource {
+  const ManualWorkPendingSource.localFile({
+    required this.localFile,
+    required this.titleSuggestion,
+    this.kind = PublishedWorkKind.artwork,
+    this.medium,
+    this.nsfw = false,
+  }) : host = '',
+       postId = null,
+       url = '',
+       thumbnailUrl = null;
+
+  const ManualWorkPendingSource.post({
+    required this.host,
+    required this.postId,
+    required this.url,
+    required this.titleSuggestion,
+    this.thumbnailUrl,
+    this.kind = PublishedWorkKind.artwork,
+    this.medium,
+    this.nsfw = false,
+  }) : localFile = null;
+
+  /// Not const: the host is derived from the URL.
+  ManualWorkPendingSource.imageUrl({
+    required this.url,
+    this.kind = PublishedWorkKind.artwork,
+    this.medium,
+    this.nsfw = false,
+  }) : host = Uri.parse(url).host,
+       postId = null,
+       localFile = null,
+       titleSuggestion = '',
+       thumbnailUrl = url;
+
+  /// The kind / medium / NSFW the add dialog already collected;
+  /// the editor starts from them (its own dropdowns can still
+  /// change them before saving).
+  final PublishedWorkKind kind;
+
+  final StudioMedium? medium;
+
+  final bool nsfw;
+
+  final String? localFile;
+
+  final String host;
+
+  final int? postId;
+
+  final String url;
+
+  final String? thumbnailUrl;
+
+  final String titleSuggestion;
+
+  bool get isLocalFile => localFile != null;
+}
+
+/// The full manual-works metadata editor (round 25): a page, not
+/// a dialog. Required title, tags and description (with visible
+/// errors when empty); optional upload date (defaults to today),
+/// medium and NSFW; the requester field only for commission / art
+/// trade / fan art / YCH; the depicted-characters section only
+/// for fan art / YCH; the manual publication links section (each
+/// link resolves through the shared [resolvePublicationLink] —
+/// never a second resolver — and only a resolved link is stored,
+/// with its thumbnail; anything else shows an error).
+///
+/// New entries come from a [ManualWorkPendingSource] (the add
+/// dialog's pick); editing an existing entry passes [existing]
+/// instead. Either way the same page saves through
+/// [StudioRepository] and links the depicted characters with
+/// [StudioRepository.setDepictedCharactersForManual].
+///
+/// The page also opens for images added by direct URL (see
+/// [ManualWorkPendingSource.imageUrl]): any direct image URL
+/// added in the manual flow lands here so its info can be added.
+/// Any manually uploaded file stays editable afterwards too: the
+/// tile's edit button and the viewer's edit button open this
+/// same page with [existing].
+class ManualWorkEditorPage extends StatefulWidget {
+  const ManualWorkEditorPage({
+    super.key,
+    required this.repository,
+    this.existing,
+    this.source,
+    this.initialKind,
+    this.linkResolver,
+  }) : assert(
+         existing != null || source != null,
+         'ManualWorkEditorPage needs an existing entry or a source.',
+       );
+
+  final StudioRepository repository;
+
+  /// The entry being edited, or null for a new entry.
+  final ManualPublishedWork? existing;
+
+  /// Where a new entry comes from; null when editing [existing].
+  final ManualWorkPendingSource? source;
+
+  /// The kind a new entry starts with (the page that opened the
+  /// add dialog); the editor's kind dropdown can change it.
+  final PublishedWorkKind? initialKind;
+
+  /// The cached link resolver, injected by tests; the shared
+  /// [resolvePublicationLink] is used when none is given.
+  final PublicationLinkResolver? linkResolver;
+
+  @override
+  State<ManualWorkEditorPage> createState() => _ManualWorkEditorPageState();
+}
+
+class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
+  final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
+
+  late final TextEditingController _titleController = TextEditingController(
+    text: widget.existing?.title ?? widget.source?.titleSuggestion ?? '',
+  );
+  late final TextEditingController _tagsController = TextEditingController(
+    text: (widget.existing?.tags ?? const []).join(', '),
+  );
+  late final TextEditingController _descriptionController =
+      TextEditingController(text: widget.existing?.description ?? '');
+  late final TextEditingController _requesterController = TextEditingController(
+    text: widget.existing?.requesterName ?? '',
+  );
+  late final TextEditingController _linkController = TextEditingController();
+
+  late PublishedWorkKind _kind =
+      widget.existing?.kind ??
+      widget.source?.kind ??
+      widget.initialKind ??
+      PublishedWorkKind.artwork;
+  late StudioMedium? _medium = widget.existing?.medium ?? widget.source?.medium;
+  late bool _nsfw = widget.existing?.nsfw ?? widget.source?.nsfw ?? false;
+  late DateTime _uploadDate = widget.existing?.uploadDate ?? DateTime.now();
+
+  /// The picked requester contact, if one was chosen (the
+  /// alternative to the free-text name in [_requesterController]).
+  /// Editing the name field after picking clears it — the typed
+  /// name wins then.
+  late int? _requesterContactId = widget.existing?.requesterContactId;
+  String? _requesterContactName;
+
+  /// The depicted characters linked to this work, in order.
+  List<DepictedCharacter> _depicted = [];
+
+  /// The manual publication links, each already resolved (the
+  /// entry holds the link plus the resolved post's cover, so the
+  /// editor and the viewer never re-fetch to draw the row).
+  late List<_ResolvedManualLink> _links = [
+    for (final String url in widget.existing?.publicationLinks ?? const [])
+      _ResolvedManualLink(url: url),
+  ];
+
+  String? _linkError;
+
+  bool _saving = false;
+
+  String? _formError;
+
+  /// The stored FurAffinity session cookies, for the resolutions
+  /// that need them (see [furAffinitySessionCookie]); null when
+  /// there is no FA session or the load fails.
+  Future<String?> _faCookie() async {
+    try {
+      return await furAffinitySessionCookie(context);
+    } on Object {
+      return null;
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    final ManualPublishedWork? existing = widget.existing;
+    if (existing?.id != null) {
+      widget.repository.depictedCharactersForManual(existing!.id!).then((
+        characters,
+      ) {
+        if (!mounted) return;
+        setState(() => _depicted = characters);
+      });
+    }
+    if (_requesterContactId != null) {
+      ContactRepository(
+        database: context.read<AppStorage>().sqlite,
+      ).get(_requesterContactId!).then((contact) {
+        if (!mounted) return;
+        setState(() {
+          _requesterContactName = contact?.name;
+          if (_requesterController.text.isEmpty && contact != null) {
+            _requesterController.text = contact.name;
+          }
+        });
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    _tagsController.dispose();
+    _descriptionController.dispose();
+    _requesterController.dispose();
+    _linkController.dispose();
+    super.dispose();
+  }
+
+  /// The requester to store: the picked contact wins when the
+  /// name field still names them, otherwise the typed name.
+  ({String? name, int? contactId}) get _requester {
+    final String name = _requesterController.text.trim();
+    if (_requesterContactId != null &&
+        _requesterContactName != null &&
+        name == _requesterContactName) {
+      return (name: null, contactId: _requesterContactId);
+    }
+    return (name: name.isEmpty ? null : name, contactId: null);
+  }
+
+  Future<void> _pickRequesterContact() async {
+    final Contact? contact = await showDialog<Contact>(
+      context: context,
+      builder: (context) => _ContactPickerDialog(
+        repository: ContactRepository(
+          database: context.read<AppStorage>().sqlite,
+        ),
+      ),
+    );
+    if (contact == null || !mounted) return;
+    setState(() {
+      _requesterContactId = contact.id;
+      _requesterContactName = contact.name;
+      _requesterController.text = contact.name;
+    });
+  }
+
+  Future<void> _pickUploadDate() async {
+    final DateTime? picked = await showDatePicker(
+      context: context,
+      initialDate: _uploadDate,
+      firstDate: DateTime(2000),
+      lastDate: DateTime.now().add(const Duration(days: 365)),
+    );
+    if (picked != null) {
+      setState(() => _uploadDate = picked);
+    }
+  }
+
+  Future<void> _addFromSaved() async {
+    final DepictedCharacter? picked = await showDialog<DepictedCharacter>(
+      context: context,
+      builder: (context) => _SavedDepictedPickerDialog(
+        repository: widget.repository,
+        kind: depictedKindForWork(_kind),
+        excludeIds: _depicted
+            .map((character) => character.id)
+            .whereType<int>()
+            .toSet(),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _depicted = [..._depicted, picked];
+    });
+  }
+
+  Future<void> _createDepicted() async {
+    final DepictedCharacter? created = await showDialog<DepictedCharacter>(
+      context: context,
+      builder: (context) => _CreateDepictedDialog(
+        repository: widget.repository,
+        kind: depictedKindForWork(_kind),
+        showOwnerPicker: _kind == PublishedWorkKind.ych,
+        linkResolver: widget.linkResolver,
+      ),
+    );
+    if (created == null || !mounted) return;
+    setState(() {
+      _depicted = [..._depicted, created];
+    });
+  }
+
+  Future<void> _addLink() async {
+    final String url = _linkController.text.trim();
+    if (url.isEmpty || _saving) return;
+    if (_links.any((link) => link.url == url)) {
+      setState(() => _linkError = 'That link is already added.');
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _linkError = null;
+    });
+    try {
+      final String? cookie = isFurAffinityHost(Uri.parse(url).host)
+          ? await _faCookie()
+          : null;
+      final PublicationLinkResolution result =
+          await (widget.linkResolver?.resolve(url, furAffinityCookie: cookie) ??
+              resolvePublicationLink(url, furAffinityCookie: cookie));
+      if (!mounted) return;
+      switch (result) {
+        case PublicationLinkResolved(:final post):
+          setState(() {
+            _links = [
+              ..._links,
+              _ResolvedManualLink(
+                url: url,
+                thumbnailUrl: publicationPostCoverUrl(post),
+              ),
+            ];
+            _linkController.clear();
+          });
+        case PublicationLinkFailed(:final message):
+          setState(() => _linkError = message);
+        case PublicationLinkUnsupported():
+          setState(
+            () => _linkError =
+                'That is not a post link on a supported source '
+                '(Derpibooru, e621, FurAffinity, Twitter).',
+          );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _save() async {
+    if (!_formKey.currentState!.validate()) return;
+    final List<String> tags = parseManualTags(_tagsController.text);
+    final String title = _titleController.text.trim();
+    final String description = _descriptionController.text.trim();
+    final ({String? name, int? contactId}) requester = _requester;
+    setState(() {
+      _saving = true;
+      _formError = null;
+    });
+    try {
+      final ManualPublishedWork? existing = widget.existing;
+      final int id;
+      if (existing != null) {
+        await widget.repository.updateManualPublished(
+          existing.copyWith(
+            kind: _kind,
+            nsfw: _nsfw,
+            medium: _medium,
+            clearMedium: _medium == null,
+            title: title,
+            tags: tags,
+            description: description,
+            uploadDate: _uploadDate,
+            requesterName: requester.name,
+            clearRequesterName: requester.name == null,
+            requesterContactId: requester.contactId,
+            clearRequesterContactId: requester.contactId == null,
+            publicationLinks: _links.map((link) => link.url).toList(),
+          ),
+        );
+        id = existing.id!;
+      } else {
+        final ManualWorkPendingSource source = widget.source!;
+        id = await widget.repository.insertManualPublished(
+          ManualPublishedWork(
+            host: source.host,
+            postId: source.postId,
+            kind: _kind,
+            nsfw: _nsfw,
+            medium: _medium,
+            title: title,
+            url: source.url,
+            thumbnailUrl: source.thumbnailUrl,
+            localFile: source.localFile,
+            tags: tags,
+            description: description,
+            uploadDate: _uploadDate,
+            requesterName: requester.name,
+            requesterContactId: requester.contactId,
+            publicationLinks: _links.map((link) => link.url).toList(),
+          ),
+        );
+      }
+      await widget.repository.setDepictedCharactersForManual(
+        id,
+        _depicted.map((character) => character.id).whereType<int>().toList(),
+      );
+      if (mounted) Navigator.of(context).pop(true);
+    } on Object catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _formError = 'Could not save this work ($e).';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isNew = widget.existing == null;
+    final bool showRequester = manualKindShowsRequester(_kind);
+    final bool showDepicted = manualKindShowsDepictedCharacters(_kind);
+    final ManualPublishedWork? existing = widget.existing;
+    final ManualWorkPendingSource? source = widget.source;
+    final Widget preview;
+    if (existing?.localFile != null || source?.localFile != null) {
+      final String fileName = existing?.localFile ?? source!.localFile!;
+      preview = FutureBuilder<File?>(
+        future: widget.repository.localManualFile(fileName),
+        builder: (context, snapshot) {
+          final File? file = snapshot.data;
+          if (file == null) {
+            return const _EditorPreviewPlaceholder(icon: Icons.broken_image);
+          }
+          return Image.file(file, height: 220, fit: BoxFit.contain);
+        },
+      );
+    } else {
+      final String? imageUrl =
+          existing?.thumbnailUrl ?? source?.thumbnailUrl ?? source?.url;
+      preview = imageUrl == null || imageUrl.isEmpty
+          ? const _EditorPreviewPlaceholder(icon: Icons.image)
+          : Image.network(
+              imageUrl,
+              height: 220,
+              fit: BoxFit.contain,
+              errorBuilder: (context, _, _) =>
+                  const _EditorPreviewPlaceholder(icon: Icons.broken_image),
+            );
+    }
+    return Scaffold(
+      appBar: DefaultAppBar(
+        title: Text(isNew ? 'Add work' : 'Edit work'),
+        showIdentitySwitcher: false,
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.check),
+            tooltip: 'Save',
+            onPressed: _saving ? null : _save,
+          ),
+        ],
+      ),
+      drawer: const RouterDrawer(),
+      body: LimitedWidthLayout.builder(
+        // A SingleChildScrollView, not a ListView: the form's
+        // fields must all be built, even below the fold — a
+        // lazy ListView never builds the off-screen fields, so
+        // their validators never run and their errors never
+        // show (and the bottom save button is not findable).
+        builder: (context) => Form(
+          key: _formKey,
+          child: SingleChildScrollView(
+            padding: LimitedWidthLayout.of(
+              context,
+            ).padding.add(defaultActionListPadding),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(child: preview),
+                const SizedBox(height: 16),
+                DropdownButtonFormField<PublishedWorkKind>(
+                  initialValue: _kind,
+                  decoration: const InputDecoration(
+                    labelText: 'Category',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: [
+                    for (final PublishedWorkKind kind
+                        in PublishedWorkKind.values)
+                      DropdownMenuItem(value: kind, child: Text(kind.label)),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) setState(() => _kind = value);
+                  },
+                ),
+                const SizedBox(height: 16),
+                DropdownButtonFormField<StudioMedium?>(
+                  initialValue: _medium,
+                  decoration: const InputDecoration(
+                    labelText: 'Medio',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: [
+                    const DropdownMenuItem<StudioMedium?>(
+                      child: Text('Sin definir'),
+                    ),
+                    for (final StudioMedium medium in StudioMedium.values)
+                      DropdownMenuItem(
+                        value: medium,
+                        child: Text(medium.label),
+                      ),
+                  ],
+                  onChanged: (value) => setState(() => _medium = value),
+                ),
+                CheckboxListTile(
+                  title: const Text('NSFW'),
+                  subtitle: const Text(
+                    'Hide this work when NSFW works are hidden',
+                  ),
+                  value: _nsfw,
+                  onChanged: (value) => setState(() => _nsfw = value ?? false),
+                  controlAffinity: ListTileControlAffinity.leading,
+                  contentPadding: EdgeInsets.zero,
+                ),
+                TextFormField(
+                  controller: _titleController,
+                  decoration: const InputDecoration(
+                    labelText: 'Title *',
+                    border: OutlineInputBorder(),
+                  ),
+                  validator: (value) => value == null || value.trim().isEmpty
+                      ? 'Title is required.'
+                      : null,
+                ),
+                const SizedBox(height: 16),
+                TextFormField(
+                  controller: _tagsController,
+                  decoration: const InputDecoration(
+                    labelText: 'Tags *',
+                    hintText: 'tag1, tag2, tag3',
+                    border: OutlineInputBorder(),
+                  ),
+                  // Refresh the chip preview below as tags are typed.
+                  onChanged: (_) => setState(() {}),
+                  validator: (value) => parseManualTags(value ?? '').isEmpty
+                      ? 'Add at least one tag.'
+                      : null,
+                ),
+                const SizedBox(height: 8),
+                if (parseManualTags(_tagsController.text).isNotEmpty)
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final String tag in parseManualTags(
+                        _tagsController.text,
+                      ))
+                        Chip(
+                          label: Text(tag),
+                          onDeleted: () {
+                            final List<String> tags = parseManualTags(
+                              _tagsController.text,
+                            )..remove(tag);
+                            setState(
+                              () => _tagsController.text = tags.join(', '),
+                            );
+                          },
+                        ),
+                    ],
+                  ),
+                const SizedBox(height: 16),
+                TextFormField(
+                  controller: _descriptionController,
+                  decoration: const InputDecoration(
+                    labelText: 'Description *',
+                    border: OutlineInputBorder(),
+                  ),
+                  maxLines: 4,
+                  validator: (value) => value == null || value.trim().isEmpty
+                      ? 'Description is required.'
+                      : null,
+                ),
+                const SizedBox(height: 8),
+                ListTile(
+                  title: const Text('Upload date'),
+                  subtitle: Text(formatManualUploadDate(_uploadDate)),
+                  trailing: const Icon(Icons.calendar_today),
+                  contentPadding: EdgeInsets.zero,
+                  onTap: _pickUploadDate,
+                ),
+                if (showRequester) ...[
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Requested by',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _requesterController,
+                          decoration: const InputDecoration(
+                            labelText: 'Requester name',
+                            hintText: 'Type a name, or pick a contact',
+                            border: OutlineInputBorder(),
+                          ),
+                          onChanged: (_) {
+                            if (_requesterContactId != null &&
+                                _requesterController.text.trim() !=
+                                    _requesterContactName) {
+                              setState(() {
+                                _requesterContactId = null;
+                                _requesterContactName = null;
+                              });
+                            }
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton.icon(
+                        onPressed: _pickRequesterContact,
+                        icon: const Icon(Icons.person),
+                        label: const Text('Pick a contact'),
+                      ),
+                    ],
+                  ),
+                ],
+                if (showDepicted) ...[
+                  const SizedBox(height: 24),
+                  const Text(
+                    'Depicted characters',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 8),
+                  if (_depicted.isEmpty)
+                    const Text(
+                      'No characters yet — add one from your saved '
+                      'characters, or create a new one.',
+                    ),
+                  for (final DepictedCharacter character in _depicted)
+                    ListTile(
+                      leading: DepictedCharacterAvatar(
+                        repository: widget.repository,
+                        character: character,
+                        radius: 20,
+                      ),
+                      title: Text(character.name),
+                      subtitle: Text(
+                        character.franchise.isEmpty
+                            ? character.kind.label
+                            : '${character.franchise} • ${character.kind.label}',
+                      ),
+                      trailing: IconButton(
+                        icon: const Icon(Icons.remove_circle_outline),
+                        tooltip: 'Remove ${character.name}',
+                        onPressed: () => setState(
+                          () => _depicted = _depicted
+                              .where((item) => item != character)
+                              .toList(),
+                        ),
+                      ),
+                      contentPadding: EdgeInsets.zero,
+                    ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: _addFromSaved,
+                        icon: const Icon(Icons.search),
+                        label: const Text('Add from saved'),
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton.icon(
+                        onPressed: _createDepicted,
+                        icon: const Icon(Icons.add),
+                        label: const Text('Create new'),
+                      ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 24),
+                const Text(
+                  'Publication links',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 8),
+                for (final _ResolvedManualLink link in _links)
+                  ListTile(
+                    leading: link.thumbnailUrl == null
+                        ? const Icon(Icons.link)
+                        : Image.network(
+                            link.thumbnailUrl!,
+                            width: 48,
+                            height: 48,
+                            fit: BoxFit.cover,
+                            errorBuilder: (context, _, _) =>
+                                const Icon(Icons.link),
+                          ),
+                    title: Text(
+                      link.url,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.remove_circle_outline),
+                      tooltip: 'Remove link',
+                      onPressed: () => setState(
+                        () => _links = _links
+                            .where((item) => item != link)
+                            .toList(),
+                      ),
+                    ),
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _linkController,
+                        decoration: InputDecoration(
+                          labelText: 'Post URL',
+                          hintText: 'https://derpibooru.org/images/…',
+                          errorText: _linkError,
+                          border: const OutlineInputBorder(),
+                        ),
+                        keyboardType: TextInputType.url,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    OutlinedButton.icon(
+                      onPressed: _saving ? null : _addLink,
+                      icon: const Icon(Icons.add_link),
+                      label: const Text('Add link'),
+                    ),
+                  ],
+                ),
+                if (_saving) ...[
+                  const SizedBox(height: 16),
+                  const LinearProgressIndicator(),
+                ],
+                if (_formError != null) ...[
+                  const SizedBox(height: 16),
+                  Text(
+                    _formError!,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 24),
+                FilledButton.icon(
+                  onPressed: _saving ? null : _save,
+                  icon: const Icon(Icons.check),
+                  label: Text(isNew ? 'Add work' : 'Save changes'),
+                ),
+                const SizedBox(height: 16),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// One manual publication link the editor already resolved: the
+/// link plus the resolved post's cover, so the row draws a
+/// thumbnail without re-fetching. Links with no thumbnail (a
+/// post with no image, or a link stored before v22) still render
+/// — only the thumbnail is optional, never the resolution: a
+/// link that failed to resolve is never added to this list.
+class _ResolvedManualLink {
+  const _ResolvedManualLink({required this.url, this.thumbnailUrl});
+
+  final String url;
+
+  final String? thumbnailUrl;
+}
+
+class _EditorPreviewPlaceholder extends StatelessWidget {
+  const _EditorPreviewPlaceholder({required this.icon});
+
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 220,
+      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+      child: Center(child: Icon(icon, size: 48)),
+    );
+  }
+}
+
+/// One depicted character's image as a circle: a local file from
+/// the manual folder (see [StudioRepository.localManualFile] —
+/// depicted images picked from a file are stored there, like the
+/// manual works' own files) or a remote image URL.
+class DepictedCharacterAvatar extends StatelessWidget {
+  const DepictedCharacterAvatar({
+    super.key,
+    required this.repository,
+    required this.character,
+    this.radius = 24,
+  });
+
+  final StudioRepository repository;
+
+  final DepictedCharacter character;
+
+  final double radius;
+
+  @override
+  Widget build(BuildContext context) {
+    final CharacterImage image = character.image;
+    final Widget fallback = CircleAvatar(
+      radius: radius,
+      child: Text(
+        character.name.isEmpty ? '?' : character.name[0].toUpperCase(),
+      ),
+    );
+    if (image.isLocal) {
+      return FutureBuilder<File?>(
+        future: repository.localManualFile(image.path),
+        builder: (context, snapshot) {
+          final File? file = snapshot.data;
+          if (file == null) return fallback;
+          return CircleAvatar(
+            radius: radius,
+            backgroundImage: FileImage(file),
+            onBackgroundImageError: (_, _) {},
+          );
+        },
+      );
+    }
+    if (image.path.isEmpty) return fallback;
+    return CircleAvatar(
+      radius: radius,
+      backgroundImage: NetworkImage(image.path),
+      onBackgroundImageError: (_, _) {},
+    );
+  }
+}
+
+/// Picks one contact as a requester (or as a depicted
+/// character's owner): a searchable list of all contacts. A
+/// small local copy of the work editor's contact picker (that
+/// one is private to works.dart) — same behaviour, same empty
+/// state copy.
+class _ContactPickerDialog extends StatefulWidget {
+  const _ContactPickerDialog({required this.repository});
+
+  final ContactRepository repository;
+
+  @override
+  State<_ContactPickerDialog> createState() => _ContactPickerDialogState();
+}
+
+class _ContactPickerDialogState extends State<_ContactPickerDialog> {
+  late final Future<List<Contact>> _contactsFuture = widget.repository.all();
+
+  String _query = '';
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Pick a contact'),
+      content: SizedBox(
+        width: double.maxFinite,
+        height: 420,
+        child: Column(
+          children: [
+            TextField(
+              decoration: const InputDecoration(
+                labelText: 'Search contacts',
+                prefixIcon: Icon(Icons.search),
+                border: OutlineInputBorder(),
+              ),
+              onChanged: (value) => setState(() => _query = value),
+            ),
+            const SizedBox(height: 8),
+            Expanded(
+              child: FutureBuilder<List<Contact>>(
+                future: _contactsFuture,
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState == ConnectionState.waiting) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  if (snapshot.hasError) {
+                    return const Center(
+                      child: Text('Could not load the contacts.'),
+                    );
+                  }
+                  final String query = _query.trim().toLowerCase();
+                  final List<Contact> contacts = (snapshot.data ?? const [])
+                      .where(
+                        (contact) =>
+                            query.isEmpty ||
+                            contact.name.toLowerCase().contains(query),
+                      )
+                      .toList();
+                  if (contacts.isEmpty) {
+                    return const Center(
+                      child: Text(
+                        'No contacts match — add one from the Contact '
+                        'List, or close this and type any name.',
+                      ),
+                    );
+                  }
+                  return ListView.builder(
+                    itemCount: contacts.length,
+                    itemBuilder: (context, index) {
+                      final Contact contact = contacts[index];
+                      return ListTile(
+                        leading: ContactAvatar(
+                          contact: contact,
+                          repository: widget.repository,
+                        ),
+                        title: Text(contact.name),
+                        subtitle: Text(
+                          '${contact.categoryLabel}'
+                          '${contact.methodsSummary.isEmpty ? '' : ' • ${contact.methodsSummary}'}',
+                        ),
+                        onTap: () => Navigator.of(context).pop(contact),
+                      );
+                    },
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Adds a depicted character from the saved ones: searches
+/// [StudioRepository.allDepictedCharacters] (name or franchise,
+/// limited to this work's kind) and returns the picked one.
+class _SavedDepictedPickerDialog extends StatefulWidget {
+  const _SavedDepictedPickerDialog({
+    required this.repository,
+    required this.kind,
+    required this.excludeIds,
+  });
+
+  final StudioRepository repository;
+
+  final DepictedCharacterKind kind;
+
+  final Set<int> excludeIds;
+
+  @override
+  State<_SavedDepictedPickerDialog> createState() =>
+      _SavedDepictedPickerDialogState();
+}
+
+class _SavedDepictedPickerDialogState
+    extends State<_SavedDepictedPickerDialog> {
+  String _query = '';
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Add from saved'),
+      content: SizedBox(
+        width: double.maxFinite,
+        height: 420,
+        child: Column(
+          children: [
+            TextField(
+              decoration: const InputDecoration(
+                labelText: 'Search characters',
+                prefixIcon: Icon(Icons.search),
+                border: OutlineInputBorder(),
+              ),
+              onChanged: (value) => setState(() => _query = value),
+            ),
+            const SizedBox(height: 8),
+            Expanded(
+              child: FutureBuilder<List<DepictedCharacter>>(
+                future: widget.repository.allDepictedCharacters(
+                  query: _query,
+                  kind: widget.kind,
+                ),
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState == ConnectionState.waiting) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  if (snapshot.hasError) {
+                    return const Center(
+                      child: Text('Could not load the characters.'),
+                    );
+                  }
+                  final List<DepictedCharacter> characters =
+                      (snapshot.data ?? const [])
+                          .where(
+                            (character) =>
+                                character.id == null ||
+                                !widget.excludeIds.contains(character.id),
+                          )
+                          .toList();
+                  if (characters.isEmpty) {
+                    return const Center(
+                      child: Text(
+                        'No saved characters match — create a new one '
+                        'instead.',
+                      ),
+                    );
+                  }
+                  return ListView.builder(
+                    itemCount: characters.length,
+                    itemBuilder: (context, index) {
+                      final DepictedCharacter character = characters[index];
+                      return ListTile(
+                        leading: DepictedCharacterAvatar(
+                          repository: widget.repository,
+                          character: character,
+                          radius: 20,
+                        ),
+                        title: Text(character.name),
+                        subtitle: Text(
+                          character.franchise.isEmpty
+                              ? character.kind.label
+                              : '${character.franchise} • ${character.kind.label}',
+                        ),
+                        onTap: () => Navigator.of(context).pop(character),
+                      );
+                    },
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Creates a depicted character inline: name (required),
+/// franchise (free text), image (REQUIRED — by file, or by URL /
+/// post link resolved through the shared
+/// [templateImageUrlForPaste] helper; a non-image, non-post URL
+/// shows a visible error), and — for YCH only — the owner
+/// contact. The character is saved at once (so it is reusable
+/// even if the work editor is cancelled) and returned to the
+/// editor, which links it to the work on save.
+class _CreateDepictedDialog extends StatefulWidget {
+  const _CreateDepictedDialog({
+    required this.repository,
+    required this.kind,
+    required this.showOwnerPicker,
+    this.linkResolver,
+  });
+
+  final StudioRepository repository;
+
+  final DepictedCharacterKind kind;
+
+  final bool showOwnerPicker;
+
+  final PublicationLinkResolver? linkResolver;
+
+  @override
+  State<_CreateDepictedDialog> createState() => _CreateDepictedDialogState();
+}
+
+class _CreateDepictedDialogState extends State<_CreateDepictedDialog> {
+  final TextEditingController _nameController = TextEditingController();
+  final TextEditingController _franchiseController = TextEditingController();
+  final TextEditingController _imageUrlController = TextEditingController();
+
+  CharacterImage? _image;
+
+  int? _ownerContactId;
+
+  String? _ownerContactName;
+
+  String? _error;
+
+  bool _busy = false;
+
+  /// The stored FurAffinity session cookies, for the resolutions
+  /// that need them (see [furAffinitySessionCookie]); null when
+  /// there is no FA session or the load fails.
+  Future<String?> _faCookie() async {
+    try {
+      return await furAffinitySessionCookie(context);
+    } on Object {
+      return null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _franchiseController.dispose();
+    _imageUrlController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickImageFile() async {
+    final FilePickerResult? result = await FilePicker.platform.pickFiles(
+      dialogTitle: 'Pick a character image',
+      type: FileType.image,
+      // Same bytes fallback as the manual add: Android content
+      // URIs can come back with no path, only bytes.
+      withData: true,
+    );
+    final List<PlatformFile> picked = result?.files ?? [];
+    if (picked.isEmpty || !mounted) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final PlatformFile file = picked.first;
+      final String stored;
+      if (file.path != null) {
+        stored = await widget.repository.storeLocalManualFile(
+          File(file.path!),
+          file.name,
+        );
+      } else if (file.bytes != null) {
+        stored = await widget.repository.storeLocalManualFileBytes(
+          file.bytes!,
+          file.name,
+        );
+      } else {
+        throw Exception('the picked file has no readable data');
+      }
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _image = CharacterImage.local(stored);
+      });
+    } on Exception catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = 'Could not save that image ($e). Try another file.';
+      });
+    }
+  }
+
+  Future<void> _addImageUrl() async {
+    final String url = _imageUrlController.text.trim();
+    if (url.isEmpty || _busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final String stored = await templateImageUrlForPaste(
+        url,
+        furAffinityCookie: await _faCookie(),
+      );
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _image = CharacterImage.url(stored);
+        _imageUrlController.clear();
+      });
+    } on TemplateImageUrlException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = e.message;
+      });
+    } on Object catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = 'Could not add that image ($e).';
+      });
+    }
+  }
+
+  Future<void> _pickOwner() async {
+    final Contact? contact = await showDialog<Contact>(
+      context: context,
+      builder: (context) => _ContactPickerDialog(
+        repository: ContactRepository(
+          database: context.read<AppStorage>().sqlite,
+        ),
+      ),
+    );
+    if (contact == null || !mounted) return;
+    setState(() {
+      _ownerContactId = contact.id;
+      _ownerContactName = contact.name;
+    });
+  }
+
+  Future<void> _save() async {
+    final String name = _nameController.text.trim();
+    if (name.isEmpty) {
+      setState(() => _error = 'Give the character a name.');
+      return;
+    }
+    final CharacterImage? image = _image;
+    if (image == null) {
+      setState(() => _error = 'Add an image for the character.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final int id = await widget.repository.insertDepictedCharacter(
+      DepictedCharacter(
+        name: name,
+        franchise: _franchiseController.text.trim(),
+        image: image,
+        ownerContactId: _ownerContactId,
+        kind: widget.kind,
+      ),
+    );
+    if (!mounted) return;
+    Navigator.of(context).pop(
+      DepictedCharacter(
+        id: id,
+        name: name,
+        franchise: _franchiseController.text.trim(),
+        image: image,
+        ownerContactId: _ownerContactId,
+        kind: widget.kind,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('New character'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: _nameController,
+              decoration: const InputDecoration(
+                labelText: 'Name *',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _franchiseController,
+              decoration: const InputDecoration(
+                labelText: 'Franchise',
+                hintText: 'e.g. My Little Pony',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'Image *',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 8),
+            if (_image != null)
+              ListTile(
+                leading: DepictedCharacterAvatar(
+                  repository: widget.repository,
+                  character: DepictedCharacter(
+                    name: _nameController.text.trim(),
+                    image: _image!,
+                  ),
+                  radius: 20,
+                ),
+                title: Text(
+                  _image!.isLocal ? 'Local file' : _image!.path,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: IconButton(
+                  icon: const Icon(Icons.remove_circle_outline),
+                  tooltip: 'Remove image',
+                  onPressed: () => setState(() => _image = null),
+                ),
+                contentPadding: EdgeInsets.zero,
+              ),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _imageUrlController,
+                    decoration: const InputDecoration(
+                      labelText: 'Image or post URL',
+                      border: OutlineInputBorder(),
+                    ),
+                    keyboardType: TextInputType.url,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton(
+                  onPressed: _busy ? null : _addImageUrl,
+                  child: const Text('Add'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: _busy ? null : _pickImageFile,
+              icon: const Icon(Icons.file_open),
+              label: const Text('Pick a file'),
+            ),
+            if (widget.showOwnerPicker) ...[
+              const SizedBox(height: 16),
+              const Text(
+                'Owner',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: _pickOwner,
+                icon: const Icon(Icons.person),
+                label: Text(
+                  _ownerContactName == null
+                      ? 'Pick the owner contact'
+                      : 'Owner: $_ownerContactName',
+                ),
+              ),
+            ],
+            if (_error != null) ...[
+              const SizedBox(height: 16),
+              Text(
+                _error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ],
+            if (_busy) ...[
+              const SizedBox(height: 16),
+              const LinearProgressIndicator(),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _busy ? null : _save,
+          child: const Text('Save'),
+        ),
+      ],
+    );
+  }
+}

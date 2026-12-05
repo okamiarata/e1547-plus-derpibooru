@@ -91,7 +91,10 @@ FeedParseResult parseFeed(String body, {required String feedUrl}) {
 /// always gets HTML. Media comes along as well: the audio/video
 /// attachment URL ([_mediaUrl]) and the featured image
 /// ([_imageUrl] — `media:thumbnail`, an image enclosure, or the
-/// first `<img>` in the body).
+/// first `<img>` in the body). Tags come along too
+/// ([_tags]/[_jsonTags] — RSS `<category>`, Atom `<category
+/// term>`, JSON `tags`); the card shows them next to the manual
+/// tags from the item's `FeedMark`.
 FeedParseResult parseFeedXml(String xml, {required String feedUrl}) {
   final XmlDocument document;
   try {
@@ -218,6 +221,7 @@ FeedParseResult parseFeedJson(
         imageUrl: _jsonImageUrl(rawItem, contentHtml),
         published: published,
         kind: _jsonKind(rawItem, link),
+        tags: _jsonTags(rawItem),
         feedTitle: title ?? feedUrl,
         feedUrl: feedUrl,
       ),
@@ -300,6 +304,39 @@ FeedItemKind _jsonKind(Map<String, dynamic> item, String link) {
   return FeedItemKind.article;
 }
 
+/// The item's original tags: RSS/RDF `<category>` text, Atom
+/// `<category term="...">` (falling back to the element text
+/// when there is no `term`), in feed order, de-duplicated and
+/// trimmed. Empty when the feed carries none.
+List<String> _tags(XmlElement element) {
+  final List<String> tags = [];
+  for (final XmlElement category in _children(element, 'category')) {
+    final String tag =
+        category.getAttribute('term')?.trim() ?? category.innerText.trim();
+    if (tag.isNotEmpty && !tags.contains(tag)) tags.add(tag);
+  }
+  return tags;
+}
+
+/// The item's original tags in a JSON Feed: the `tags` array
+/// (plain strings; an object entry reads its `label` or `term`).
+/// Empty when the feed carries none.
+List<String> _jsonTags(Map<String, dynamic> item) {
+  final Object? rawTags = item['tags'];
+  if (rawTags is! List) return const [];
+  final List<String> tags = [];
+  for (final Object? rawTag in rawTags) {
+    final String? tag = switch (rawTag) {
+      String value => value.trim(),
+      Map<String, dynamic> map =>
+        (map['label'] as String? ?? map['term'] as String?)?.trim(),
+      _ => null,
+    };
+    if (tag != null && tag.isNotEmpty && !tags.contains(tag)) tags.add(tag);
+  }
+  return tags;
+}
+
 /// Newest first when dated; undated items keep their feed order
 /// after the dated ones (stable sort — `List.sort` is stable in
 /// Dart, so the original order survives among equal keys).
@@ -342,6 +379,7 @@ FeedItem? _parseRssItem(
     imageUrl: _imageUrl(item, encoded ?? description),
     published: published,
     kind: _detectKind(item, link),
+    tags: _tags(item),
     feedTitle: feedTitle ?? feedUrl,
     feedUrl: feedUrl,
   );
@@ -376,6 +414,7 @@ FeedItem? _parseAtomEntry(
     imageUrl: _imageUrl(entry, contentRaw),
     published: published,
     kind: _detectKind(entry, link),
+    tags: _tags(entry),
     feedTitle: feedTitle ?? feedUrl,
     feedUrl: feedUrl,
   );

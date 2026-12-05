@@ -107,10 +107,20 @@ item opens it **inside the app**, with images, video and audio.
   audio/video enclosures get players. "Open in browser" stays
   as an app-bar action. If the embedded view cannot load, the
   page falls back to the article URL.
-- **Grid or list.** A toggle on the Feeds page switches between
-  the list and a 2-column grid of cards (item image or kind
-  icon); the choice persists as `Settings.feedLayout`
-  (SharedPreferences key `'feedLayout'`, default list).
+- **Cards, not grid or list (round 25).** Feed items render
+  as Cards in one merged chronological stream: header image
+  (the item's first image), the feed's favicon + name, the
+  full title, a text preview, the feed's original tags next to
+  the manually added ones (marked with a pencil), a note at
+  the bottom when one was added, and the like heart + "+"
+  quick-save (Watch Later, Mark as read, Edit, Open in
+  browser) writing to `feed_marks`. The old grid/list toggle
+  is gone; `Settings.feedLayout` stays stored but dormant.
+  The source selector (app bar, like the gallery's) filters
+  the stream to All or one subscribed feed; the category
+  chips compose with it. Favorites (`/feeds/favorites`, with
+  a Watch Later filter) and History (`/feeds/history`) are
+  drawer entries in the feeds group.
 - **Drawer.** In feeds mode the drawer shows the 7 feed
   categories as their own entries (`/feeds/news`, `/music`,
   `/videos`, `/projects`, `/games`, `/community`, `/general`
@@ -154,8 +164,8 @@ itself (a `@handle` URL cannot be converted — YouTube's feed
 endpoint takes a channel ID, and resolving a handle needs the Data
 API with a key; the add form says so). **The workaround is
 RSS-Bridge's YoutubeBridge "By custom name" context, which resolves
-`@handle` / custom names — see below.** Thumbnails are shown on
-grid cards; list rows keep the kind icon.
+`@handle` / custom names — see below.** Thumbnails are shown as the
+card header image.
 
 ## RSS-Bridge
 

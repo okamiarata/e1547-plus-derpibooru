@@ -298,8 +298,22 @@ void main() {
   ) async {
     await pumpWorkDetail(tester);
     // The Notes section sits below the fold: scroll until its +
-    // is built before tapping it.
-    await tester.scrollUntilVisible(find.byTooltip('Add notes'), 300);
+    // is built before tapping it. The work-detail page has two
+    // Scrollables (the page ListView and the references GridView),
+    // so scrollUntilVisible's default find.byType(Scrollable) is
+    // ambiguous — and naming the ListView fails too, because
+    // ListView is not a Scrollable subtype (the Scrollable is
+    // built internally). Anchor on the 'References' header instead:
+    // it lives in the page ListView but outside the GridView, so
+    // its ancestor Scrollable is exactly the page's.
+    await tester.scrollUntilVisible(
+      find.byTooltip('Add notes'),
+      300,
+      scrollable: find.ancestor(
+        of: find.text('References'),
+        matching: find.byType(Scrollable),
+      ),
+    );
     await tester.tap(find.byTooltip('Add notes'));
     await env.settle(tester, animating: true);
     expect(find.text('New note'), findsOneWidget);

@@ -1,3 +1,24 @@
+import 'package:e1547/studio/data/journal_block.dart';
+
+/// Whether a story is a plain story or a fan fic. Fan fics can
+/// cast mainstream characters too (the cast picker widens to
+/// the mainstream type for them); plain stories cast the
+/// user's own characters.
+enum CharacterStoryKind {
+  story('Story'),
+  fanfic('Fan Fic');
+
+  const CharacterStoryKind(this.label);
+
+  final String label;
+
+  static CharacterStoryKind fromName(String? name) =>
+      CharacterStoryKind.values.firstWhere(
+        (kind) => kind.name == name,
+        orElse: () => CharacterStoryKind.story,
+      );
+}
+
 /// A story written in Characters mode: a piece of writing that
 /// continues by chapters, with a cast ("elenco") of characters
 /// from the gallery.
@@ -16,6 +37,7 @@ class CharacterStory {
     this.synopsis = '',
     this.finished = false,
     this.nsfw = false,
+    this.kind = CharacterStoryKind.story,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) : createdAt = createdAt ?? _epoch,
@@ -37,6 +59,7 @@ class CharacterStory {
       synopsis: row['synopsis'] as String? ?? '',
       finished: (row['finished'] as int? ?? 0) != 0,
       nsfw: (row['nsfw'] as int? ?? 0) != 0,
+      kind: CharacterStoryKind.fromName(row['kind'] as String?),
       createdAt: parseDate(row['created_at']),
       updatedAt: parseDate(row['updated_at']),
     );
@@ -62,9 +85,17 @@ class CharacterStory {
   /// `hideNsfwPublished` is on (see `publishedWorkShown`).
   final bool nsfw;
 
+  /// Story or fan fic (see [CharacterStoryKind]). Rows written
+  /// before schema v22 read as story.
+  final CharacterStoryKind kind;
+
   final DateTime createdAt;
 
   final DateTime updatedAt;
+
+  /// True when this is a fan fic (its cast may include
+  /// mainstream characters).
+  bool get isFanfic => kind == CharacterStoryKind.fanfic;
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -72,6 +103,7 @@ class CharacterStory {
     'synopsis': synopsis,
     'finished': finished ? 1 : 0,
     'nsfw': nsfw ? 1 : 0,
+    'kind': kind.name,
     'created_at': createdAt.toIso8601String(),
     'updated_at': updatedAt.toIso8601String(),
   };
@@ -82,6 +114,7 @@ class CharacterStory {
     String? synopsis,
     bool? finished,
     bool? nsfw,
+    CharacterStoryKind? kind,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) => CharacterStory(
@@ -90,6 +123,7 @@ class CharacterStory {
     synopsis: synopsis ?? this.synopsis,
     finished: finished ?? this.finished,
     nsfw: nsfw ?? this.nsfw,
+    kind: kind ?? this.kind,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
   );
@@ -104,12 +138,20 @@ class CharacterStory {
 /// chapters inside their story (0 = first chapter); a new
 /// chapter is appended at the end, and the story detail moves
 /// chapters up or down by swapping positions.
+///
+/// Round 25: chapters are written with the same text/block
+/// engine as Journals ([blocks] — see [JournalBlock]). [blocks]
+/// is authoritative when non-empty; [body] stays as the plain
+/// text and is kept in sync on save (the text blocks joined),
+/// so old readers and search keep working. The v22 migration
+/// converts each existing body into a single text block.
 class CharacterChapter {
   CharacterChapter({
     this.id,
     required this.storyId,
     required this.title,
     this.body = '',
+    this.blocks = const [],
     this.position = 0,
     DateTime? createdAt,
     DateTime? updatedAt,
@@ -117,7 +159,14 @@ class CharacterChapter {
        updatedAt = updatedAt ?? _epoch;
 
   /// Builds a chapter from a `character_chapters_table` row
-  /// (`QueryRow.data`).
+  /// (`QueryRow.data`). [blocks] reads exactly what is stored —
+  /// it is NOT synthesized from [body] here: a body edit saved
+  /// through [CharacterChapter.copyWith] must round-trip, and a
+  /// synthesized block would overwrite it on the next save (the
+  /// repository treats non-empty blocks as authoritative). The
+  /// v22 migration backfills stored blocks for old rows; for
+  /// display, [displayBlocks] reads a body-only chapter as one
+  /// text block.
   factory CharacterChapter.fromRow(Map<String, Object?> row) {
     DateTime parseDate(Object? value) {
       if (value is String && value.isNotEmpty) {
@@ -126,11 +175,17 @@ class CharacterChapter {
       return _epoch;
     }
 
+    final String body = row['body'] as String? ?? '';
+    final List<JournalBlock> blocks = journalBlocksFromJson(
+      row['blocks'] as String?,
+    );
+
     return CharacterChapter(
       id: row['id'] as int?,
       storyId: row['story_id'] as int? ?? 0,
       title: row['title'] as String? ?? '',
-      body: row['body'] as String? ?? '',
+      body: body,
+      blocks: blocks,
       position: row['position'] as int? ?? 0,
       createdAt: parseDate(row['created_at']),
       updatedAt: parseDate(row['updated_at']),
@@ -151,17 +206,43 @@ class CharacterChapter {
   /// The chapter's plain text.
   final String body;
 
+  /// The chapter's content as ordered [JournalBlock]s — the
+  /// same text/block engine as Journals. Authoritative when
+  /// non-empty; the repository keeps [body] in sync with the
+  /// text blocks on save.
+  final List<JournalBlock> blocks;
+
   final int position;
 
   final DateTime createdAt;
 
   final DateTime updatedAt;
 
+  /// The chapter's plain text from its blocks (the text blocks
+  /// joined) — what [body] is synced to on save when [blocks]
+  /// is non-empty.
+  String get blocksPlainText => blocks
+      .where((block) => block.type == JournalBlockType.text)
+      .map((block) => block.text)
+      .join('\n\n');
+
+  /// The blocks the editor renders: the stored [blocks] when
+  /// there are any, else the [body] as one text block (a
+  /// body-only chapter — written before schema v22, or never
+  /// edited in the block editor). Read-only: saving still writes
+  /// [blocks] as stored, so this never invents blocks on disk.
+  List<JournalBlock> get displayBlocks {
+    if (blocks.isNotEmpty) return blocks;
+    if (body.isNotEmpty) return [JournalBlock.text(body)];
+    return const [];
+  }
+
   Map<String, dynamic> toJson() => {
     'id': id,
     'story_id': storyId,
     'title': title,
     'body': body,
+    'blocks': journalBlocksToJson(blocks),
     'position': position,
     'created_at': createdAt.toIso8601String(),
     'updated_at': updatedAt.toIso8601String(),
@@ -172,6 +253,7 @@ class CharacterChapter {
     int? storyId,
     String? title,
     String? body,
+    List<JournalBlock>? blocks,
     int? position,
     DateTime? createdAt,
     DateTime? updatedAt,
@@ -180,6 +262,7 @@ class CharacterChapter {
     storyId: storyId ?? this.storyId,
     title: title ?? this.title,
     body: body ?? this.body,
+    blocks: blocks ?? this.blocks,
     position: position ?? this.position,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,

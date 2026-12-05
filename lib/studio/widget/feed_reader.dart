@@ -279,6 +279,11 @@ class _FeedReaderPageState extends State<FeedReaderPage> {
             overflow: TextOverflow.ellipsis,
           ),
           actions: [
+            // The same like heart and "+" quick-save as the feed
+            // card ([FeedItemActions], horizontal here): the
+            // reader is where an article is actually read, so
+            // the save controls belong here too.
+            FeedItemActions(item: widget.item, direction: Axis.horizontal),
             if (_controller != null)
               IconButton(
                 icon: const Icon(Icons.refresh),
@@ -293,6 +298,11 @@ class _FeedReaderPageState extends State<FeedReaderPage> {
           ],
         ),
       ),
+      // The drawer keeps the menu button (☰) on this pushed
+      // page too, next to the back button (see
+      // getLeadingConfiguration) — the menu is reachable from
+      // every section instead of the back arrow replacing it.
+      drawer: const RouterDrawer(),
       body: widget.contentBuilder?.call(context, widget.item) ?? _body(context),
     );
   }

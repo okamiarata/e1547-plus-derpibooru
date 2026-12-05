@@ -31,22 +31,34 @@ enum IdentityStatus {
 /// not answer drops from [IdentityStatus.ok] to
 /// [IdentityStatus.warning] — search is dead even though the trends
 /// home (FxTwitter) still loads, so the dot must not stay green.
+/// A FurAffinity identity whose probe reported an expired session
+/// or a challenge drops the same way — the stored `a` + `b` look
+/// fine locally, but the site says the session is dead, so the dot
+/// must not stay green either.
 ///
 /// [nitterAvailable] is the result of the last check
 /// (`AccountClient.nitterAvailable`): `null` means it has not been
-/// checked yet and the local status stands. This stays a pure
-/// function of stored state plus the check result: the check itself
-/// lives in `AccountClient.available`, never here, because
-/// [identityStatus] must not do network (round 8 design).
-/// Non-Twitter identities are never downgraded by it.
+/// checked yet and the local status stands. [furAffinityAvailable]
+/// is the same for FurAffinity (`AccountClient.furAffinityAvailable`).
+/// This stays a pure function of stored state plus the check result:
+/// the check itself lives in `AccountClient.available`, never here,
+/// because [identityStatus] must not do network (round 8 design).
+/// Non-Twitter identities are never downgraded by the Nitter
+/// result, and non-FurAffinity identities never by the FA result.
 IdentityStatus identityStatusWithAvailability(
   Identity identity, {
   bool? nitterAvailable,
+  bool? furAffinityAvailable,
 }) {
   final IdentityStatus status = identityStatus(identity);
   if (status == IdentityStatus.ok &&
       isTwitterHost(identity.host) &&
       nitterAvailable == false) {
+    return IdentityStatus.warning;
+  }
+  if (status == IdentityStatus.ok &&
+      isFurAffinityHost(identity.host) &&
+      furAffinityAvailable == false) {
     return IdentityStatus.warning;
   }
   return status;

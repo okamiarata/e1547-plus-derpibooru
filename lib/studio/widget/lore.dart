@@ -1,0 +1,1106 @@
+import 'package:e1547/app/app.dart';
+import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/studio.dart';
+import 'package:flutter/material.dart';
+
+/// Builds an imported lore entry from a Feeds wiki search
+/// result (WikiFur EN/ES, MLP Wiki — the wiki search already in
+/// Feeds mode, reused here, not rebuilt): the article title
+/// becomes the entry title, its summary the first text block,
+/// and the article link the recorded source.
+LoreEntry loreEntryFromWikiResult(WikiSearchResult result) {
+  return LoreEntry(
+    title: result.title,
+    blocks: result.summary.isEmpty
+        ? const []
+        : [JournalBlock.text(result.summary)],
+    source: LoreSource.imported,
+    sourceUrl: result.url,
+  );
+}
+
+/// The Lore / Wiki section (round 25): lore about characters,
+/// places and more, written with the same text/block engine as
+/// Journals ([BlockEditor]).
+///
+/// Characters mode only (drawer entry near Stories — the
+/// `/lore` route points here). Entries are local (written in
+/// the app), imported from the Feeds wiki search (WikiFur EN/ES,
+/// MLP Wiki) or links to external wikis (Fandom, WikiFur, D&D
+/// Beyond…); [LoreSource] records which, per entry.
+class LoreWikiPage extends StatefulWidget {
+  const LoreWikiPage({super.key});
+
+  @override
+  State<LoreWikiPage> createState() => _LoreWikiPageState();
+}
+
+class _LoreWikiPageState extends State<LoreWikiPage> {
+  late final StudioRepository _repository = StudioRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+
+  late Future<List<LoreEntry>> _entriesFuture = _load();
+
+  final TextEditingController _searchController = TextEditingController();
+
+  LoreSource? _sourceFilter;
+
+  String _query = '';
+
+  Future<List<LoreEntry>> _load() => _repository.allLoreEntries();
+
+  @override
+  void initState() {
+    super.initState();
+    StudioRepository.version.addListener(_refresh);
+  }
+
+  @override
+  void dispose() {
+    StudioRepository.version.removeListener(_refresh);
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  void _refresh() {
+    if (!mounted) return;
+    setState(() {
+      _entriesFuture = _load();
+    });
+  }
+
+  List<LoreEntry> _filtered(List<LoreEntry> entries) {
+    final String query = _query.trim().toLowerCase();
+    return entries.where((entry) {
+      if (_sourceFilter != null && entry.source != _sourceFilter) {
+        return false;
+      }
+      if (query.isEmpty) return true;
+      final String haystack = [
+        entry.title,
+        entry.plainText,
+      ].join(' ').toLowerCase();
+      return query
+          .split(RegExp(r'\s+'))
+          .every((word) => haystack.contains(word));
+    }).toList();
+  }
+
+  Future<void> _openDetail(LoreEntry entry) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => LoreEntryDetailPage(entryId: entry.id!),
+      ),
+    );
+    _refresh();
+  }
+
+  Future<void> _openEditor([LoreEntry? entry]) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => LoreEntryEditorPage(entry: entry),
+      ),
+    );
+    _refresh();
+  }
+
+  Future<void> _importFromWiki() async {
+    final LoreEntry? imported = await showDialog<LoreEntry>(
+      context: context,
+      builder: (context) => const _WikiImportDialog(),
+    );
+    if (imported == null || !mounted) return;
+    final int id = await _repository.insertLoreEntry(imported);
+    final LoreEntry? saved = await _repository.getLoreEntry(id);
+    if (saved != null && mounted) {
+      await _openEditor(saved);
+    }
+    _refresh();
+  }
+
+  Future<void> _addLink() async {
+    final LoreEntry? entry = await showDialog<LoreEntry>(
+      context: context,
+      builder: (context) => const _AddLoreLinkDialog(),
+    );
+    if (entry == null || !mounted) return;
+    final int id = await _repository.insertLoreEntry(entry);
+    final LoreEntry? saved = await _repository.getLoreEntry(id);
+    if (saved != null && mounted) {
+      await _openDetail(saved);
+    }
+    _refresh();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: const TransparentAppBar(
+        child: DefaultAppBar(title: Text('Lore / Wiki')),
+      ),
+      // Sections keep the menu button: the drawer lives on this page.
+      drawer: const RouterDrawer(),
+      floatingActionButton: FloatingActionButton(
+        onPressed: () => _showAddMenu(context),
+        tooltip: 'Add lore entry',
+        child: const Icon(Icons.add),
+      ),
+      body: LimitedWidthLayout.builder(
+        builder: (context) {
+          return Column(
+            children: [
+              Padding(
+                padding: LimitedWidthLayout.of(
+                  context,
+                ).padding.add(defaultActionListPadding),
+                child: Column(
+                  children: [
+                    TextField(
+                      controller: _searchController,
+                      decoration: const InputDecoration(
+                        prefixIcon: Icon(Icons.search),
+                        hintText: 'Search title or text',
+                        border: OutlineInputBorder(),
+                      ),
+                      onChanged: (value) => setState(() => _query = value),
+                    ),
+                    const SizedBox(height: 8),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          ChoiceChip(
+                            label: const Text('All'),
+                            selected: _sourceFilter == null,
+                            onSelected: (_) =>
+                                setState(() => _sourceFilter = null),
+                          ),
+                          for (final LoreSource source
+                              in LoreSource.values) ...[
+                            const SizedBox(width: 8),
+                            ChoiceChip(
+                              label: Text(source.label),
+                              selected: _sourceFilter == source,
+                              onSelected: (_) =>
+                                  setState(() => _sourceFilter = source),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: ValueListenableBuilder<int>(
+                  valueListenable: StudioRepository.version,
+                  builder: (context, _, _) => FutureBuilder<List<LoreEntry>>(
+                    future: _entriesFuture,
+                    builder: (context, snapshot) {
+                      if (snapshot.connectionState == ConnectionState.waiting) {
+                        return const Center(child: HexagonalLoadingIndicator());
+                      }
+                      if (snapshot.hasError) {
+                        return const IconMessage(
+                          icon: Icon(Icons.warning_amber),
+                          title: Text('Failed to load lore entries'),
+                        );
+                      }
+                      final List<LoreEntry> entries = _filtered(
+                        snapshot.data ?? [],
+                      );
+                      if (entries.isEmpty) {
+                        return Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(32),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.menu_book, size: 48),
+                                const SizedBox(height: 16),
+                                Text(
+                                  (snapshot.data ?? []).isEmpty
+                                      ? 'No lore yet'
+                                      : 'No entries match',
+                                  style: Theme.of(context).textTheme.titleLarge,
+                                  textAlign: TextAlign.center,
+                                ),
+                                const SizedBox(height: 8),
+                                const Text(
+                                  'Write lore about characters, places '
+                                  'and more — or import it from a wiki.',
+                                  textAlign: TextAlign.center,
+                                ),
+                                if ((snapshot.data ?? []).isEmpty) ...[
+                                  const SizedBox(height: 16),
+                                  FilledButton.icon(
+                                    onPressed: () => _openEditor(),
+                                    icon: const Icon(Icons.add),
+                                    label: const Text('Write an entry'),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        );
+                      }
+                      return GridView.builder(
+                        padding: LimitedWidthLayout.of(
+                          context,
+                        ).padding.add(defaultActionListPadding),
+                        gridDelegate:
+                            const SliverGridDelegateWithFixedCrossAxisCount(
+                              crossAxisCount: 2,
+                              mainAxisSpacing: 8,
+                              crossAxisSpacing: 8,
+                              childAspectRatio: 1.4,
+                            ),
+                        itemCount: entries.length,
+                        itemBuilder: (context, index) =>
+                            _loreTile(entries[index]),
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _showAddMenu(BuildContext context) async {
+    final String? choice = await showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Add lore entry'),
+        children: [
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(context).pop('local'),
+            child: const ListTile(
+              leading: Icon(Icons.edit),
+              title: Text('Write an entry'),
+            ),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(context).pop('import'),
+            child: const ListTile(
+              leading: Icon(Icons.download),
+              title: Text('Import from a wiki'),
+            ),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(context).pop('link'),
+            child: const ListTile(
+              leading: Icon(Icons.link),
+              title: Text('Add a link to a wiki'),
+            ),
+          ),
+        ],
+      ),
+    );
+    switch (choice) {
+      case 'local':
+        await _openEditor();
+      case 'import':
+        await _importFromWiki();
+      case 'link':
+        await _addLink();
+    }
+  }
+
+  Widget _loreTile(LoreEntry entry) {
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => _openDetail(entry),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.menu_book, size: 18),
+                  const SizedBox(width: 6),
+                  Chip(
+                    label: Text(entry.source.label),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                entry.title,
+                style: Theme.of(context).textTheme.titleMedium,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              if (entry.plainText.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Expanded(
+                  child: Text(
+                    entry.plainText,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+              ],
+              Text(
+                DateFormatting.named(entry.updatedAt),
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The detail page of one lore entry: source, linked entities
+/// and the ordered blocks.
+class LoreEntryDetailPage extends StatefulWidget {
+  const LoreEntryDetailPage({super.key, required this.entryId});
+
+  final int entryId;
+
+  @override
+  State<LoreEntryDetailPage> createState() => _LoreEntryDetailPageState();
+}
+
+class _LoreEntryDetailPageState extends State<LoreEntryDetailPage> {
+  late final StudioRepository _repository = StudioRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+
+  late Future<LoreEntry?> _entryFuture = _load();
+
+  Future<LoreEntry?> _load() => _repository.getLoreEntry(widget.entryId);
+
+  @override
+  void initState() {
+    super.initState();
+    StudioRepository.version.addListener(_refresh);
+  }
+
+  @override
+  void dispose() {
+    StudioRepository.version.removeListener(_refresh);
+    super.dispose();
+  }
+
+  void _refresh() {
+    if (!mounted) return;
+    setState(() {
+      _entryFuture = _load();
+    });
+  }
+
+  Future<void> _openEditor(LoreEntry entry) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => LoreEntryEditorPage(entry: entry),
+      ),
+    );
+    _refresh();
+  }
+
+  Future<void> _confirmDelete(LoreEntry entry) async {
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Delete ${entry.title}?'),
+        content: const Text(
+          'This deletes the lore entry. This cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed ?? false) {
+      await _repository.deleteLoreEntry(entry.id!);
+      if (mounted) Navigator.of(context).pop(true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<LoreEntry?>(
+      future: _entryFuture,
+      builder: (context, snapshot) {
+        final LoreEntry? entry = snapshot.data;
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Scaffold(
+            body: Center(child: HexagonalLoadingIndicator()),
+          );
+        }
+        if (entry == null) {
+          return const Scaffold(
+            appBar: TransparentAppBar(
+              child: DefaultAppBar(title: Text('Lore entry')),
+            ),
+            drawer: RouterDrawer(),
+            body: Center(child: Text('This entry no longer exists.')),
+          );
+        }
+        return Scaffold(
+          appBar: TransparentAppBar(
+            child: DefaultAppBar(
+              title: Text(entry.title),
+              actions: [
+                IconButton(
+                  icon: const Icon(Icons.edit),
+                  tooltip: 'Edit entry',
+                  onPressed: () => _openEditor(entry),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.delete),
+                  tooltip: 'Delete entry',
+                  onPressed: () => _confirmDelete(entry),
+                ),
+              ],
+            ),
+          ),
+          drawer: const RouterDrawer(),
+          body: LimitedWidthLayout.builder(
+            builder: (context) => ListView(
+              padding: LimitedWidthLayout.of(
+                context,
+              ).padding.add(defaultActionListPadding),
+              children: [
+                Row(
+                  children: [
+                    Chip(label: Text(entry.source.label)),
+                    const SizedBox(width: 8),
+                    Text(
+                      DateFormatting.named(entry.updatedAt),
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+                if (entry.sourceUrl != null) ...[
+                  const SizedBox(height: 8),
+                  FilledButton.tonalIcon(
+                    onPressed: () => launch(entry.sourceUrl!),
+                    icon: const Icon(Icons.open_in_browser),
+                    label: Text(
+                      entry.source == LoreSource.link
+                          ? 'Open wiki'
+                          : 'Open source article',
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    entry.sourceUrl!,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+                if (entry.linkedEntities.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  Text('About', style: Theme.of(context).textTheme.titleMedium),
+                  const SizedBox(height: 8),
+                  _LinkedEntitiesRow(entities: entry.linkedEntities),
+                ],
+                const SizedBox(height: 16),
+                BlockListView(
+                  blocks: entry.blocks,
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                ),
+                const SizedBox(height: 16),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// The linked characters of a lore entry, as tappable chips.
+class _LinkedEntitiesRow extends StatelessWidget {
+  const _LinkedEntitiesRow({required this.entities});
+
+  final List<LoreLinkedEntity> entities;
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        for (final LoreLinkedEntity entity in entities)
+          if (entity.type == 'character' && entity.id != null)
+            _CharacterEntityChip(characterId: entity.id!),
+      ],
+    );
+  }
+}
+
+class _CharacterEntityChip extends StatelessWidget {
+  const _CharacterEntityChip({required this.characterId});
+
+  final int characterId;
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<StudioCharacter?>(
+      future: CharacterRepository(
+        database: context.read<AppStorage>().sqlite,
+      ).get(characterId),
+      builder: (context, snapshot) {
+        final StudioCharacter? character = snapshot.data;
+        if (character == null) return const SizedBox.shrink();
+        return ActionChip(
+          avatar: const Icon(Icons.person, size: 18),
+          label: Text(character.name),
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (context) =>
+                  CharacterDetailPage(characterId: character.id!),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Adds a new lore entry or edits an existing one, on the
+/// shared block engine.
+class LoreEntryEditorPage extends StatefulWidget {
+  const LoreEntryEditorPage({super.key, this.entry});
+
+  final LoreEntry? entry;
+
+  @override
+  State<LoreEntryEditorPage> createState() => _LoreEntryEditorPageState();
+}
+
+class _LoreEntryEditorPageState extends State<LoreEntryEditorPage> {
+  late final StudioRepository _repository = StudioRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+
+  late final TextEditingController _titleController = TextEditingController(
+    text: widget.entry?.title ?? '',
+  );
+
+  late List<JournalBlock> _blocks = widget.entry?.blocks ?? const [];
+
+  late List<LoreLinkedEntity> _entities =
+      widget.entry?.linkedEntities ?? const [];
+
+  bool _saving = false;
+
+  String? _formError;
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final String title = _titleController.text.trim();
+    if (title.isEmpty) {
+      setState(() => _formError = 'Give the entry a title.');
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _formError = null;
+    });
+    try {
+      final LoreEntry entry = LoreEntry(
+        id: widget.entry?.id,
+        title: title,
+        blocks: _blocks,
+        linkedEntities: _entities,
+        source: widget.entry?.source ?? LoreSource.local,
+        sourceUrl: widget.entry?.sourceUrl,
+        createdAt: widget.entry?.createdAt,
+        updatedAt: widget.entry?.updatedAt,
+      );
+      if (entry.id == null) {
+        await _repository.insertLoreEntry(entry);
+      } else {
+        await _repository.updateLoreEntry(entry);
+      }
+      if (mounted) Navigator.of(context).pop(true);
+    } on Object catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _formError = 'Could not save the entry: $e';
+      });
+    }
+  }
+
+  Future<void> _addCharacter() async {
+    final List<StudioCharacter> characters = await CharacterRepository(
+      database: context.read<AppStorage>().sqlite,
+    ).all();
+    if (!mounted) return;
+    final int? id = await showDialog<int>(
+      context: context,
+      builder: (context) => _LoreCharacterPickerDialog(characters: characters),
+    );
+    if (id == null) return;
+    setState(() {
+      if (!_entities.any(
+        (entity) => entity.type == 'character' && entity.id == id,
+      )) {
+        _entities = [..._entities, LoreLinkedEntity(type: 'character', id: id)];
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isNew = widget.entry == null;
+    return Scaffold(
+      appBar: TransparentAppBar(
+        child: DefaultAppBar(
+          title: Text(isNew ? 'New lore entry' : 'Edit lore entry'),
+          actions: [
+            IconButton(
+              icon: const Icon(Icons.check),
+              tooltip: 'Save entry',
+              onPressed: _saving ? null : _save,
+            ),
+          ],
+        ),
+      ),
+      drawer: const RouterDrawer(),
+      body: LimitedWidthLayout.builder(
+        builder: (context) => ListView(
+          padding: LimitedWidthLayout.of(
+            context,
+          ).padding.add(defaultActionListPadding),
+          children: [
+            TextField(
+              controller: _titleController,
+              decoration: const InputDecoration(
+                labelText: 'Title *',
+                border: OutlineInputBorder(),
+              ),
+              enabled: !_saving,
+            ),
+            if (widget.entry?.source != null &&
+                widget.entry!.source != LoreSource.local) ...[
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Chip(label: Text(widget.entry!.source.label)),
+                  if (widget.entry!.sourceUrl != null) ...[
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        widget.entry!.sourceUrl!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ],
+            const SizedBox(height: 16),
+            Text(
+              'About (characters)',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final LoreLinkedEntity entity in _entities)
+                  if (entity.type == 'character' && entity.id != null)
+                    _EditableCharacterChip(
+                      characterId: entity.id!,
+                      onDelete: () => setState(() {
+                        _entities = _entities
+                            .where((other) => other != entity)
+                            .toList();
+                      }),
+                    ),
+                ActionChip(
+                  avatar: const Icon(Icons.add, size: 18),
+                  label: const Text('Add character'),
+                  onPressed: _saving ? null : _addCharacter,
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Text('Content', style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 8),
+            BlockEditor(
+              initialBlocks: _blocks,
+              onChanged: (blocks) => setState(() => _blocks = blocks),
+              enabled: !_saving,
+            ),
+            if (_formError != null) ...[
+              const SizedBox(height: 16),
+              Card(
+                color: Theme.of(context).colorScheme.errorContainer,
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Text('• $_formError'),
+                ),
+              ),
+            ],
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              onPressed: _saving ? null : _save,
+              icon: const Icon(Icons.check),
+              label: Text(_saving ? 'Saving…' : 'Save entry'),
+            ),
+            const SizedBox(height: 16),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _EditableCharacterChip extends StatelessWidget {
+  const _EditableCharacterChip({
+    required this.characterId,
+    required this.onDelete,
+  });
+
+  final int characterId;
+
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<StudioCharacter?>(
+      future: CharacterRepository(
+        database: context.read<AppStorage>().sqlite,
+      ).get(characterId),
+      builder: (context, snapshot) {
+        final StudioCharacter? character = snapshot.data;
+        if (character == null) return const SizedBox.shrink();
+        return InputChip(
+          avatar: const Icon(Icons.person, size: 18),
+          label: Text(character.name),
+          onDeleted: onDelete,
+        );
+      },
+    );
+  }
+}
+
+/// Picks one character to link to a lore entry.
+class _LoreCharacterPickerDialog extends StatefulWidget {
+  const _LoreCharacterPickerDialog({required this.characters});
+
+  final List<StudioCharacter> characters;
+
+  @override
+  State<_LoreCharacterPickerDialog> createState() =>
+      _LoreCharacterPickerDialogState();
+}
+
+class _LoreCharacterPickerDialogState
+    extends State<_LoreCharacterPickerDialog> {
+  String _query = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final String query = _query.trim().toLowerCase();
+    final List<StudioCharacter> filtered = widget.characters.where((character) {
+      if (query.isEmpty) return true;
+      return query
+          .split(RegExp(r'\s+'))
+          .every((word) => character.name.toLowerCase().contains(word));
+    }).toList();
+    return AlertDialog(
+      title: const Text('Pick a character'),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              decoration: const InputDecoration(
+                prefixIcon: Icon(Icons.search),
+                hintText: 'Search',
+                border: OutlineInputBorder(),
+              ),
+              onChanged: (value) => setState(() => _query = value),
+            ),
+            const SizedBox(height: 8),
+            Flexible(
+              child: filtered.isEmpty
+                  ? const Padding(
+                      padding: EdgeInsets.all(16),
+                      child: Text('No characters yet.'),
+                    )
+                  : ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: filtered.length,
+                      itemBuilder: (context, index) {
+                        final StudioCharacter character = filtered[index];
+                        return ListTile(
+                          title: Text(character.name),
+                          subtitle: Text(character.type.label),
+                          onTap: () => Navigator.of(context).pop(character.id),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Imports a lore entry from the Feeds wiki search (WikiFur
+/// EN/ES, MLP Wiki): pick a wiki, search, pick a result. The
+/// search itself is [WikiClient] — the same one Feeds uses.
+class _WikiImportDialog extends StatefulWidget {
+  const _WikiImportDialog();
+
+  @override
+  State<_WikiImportDialog> createState() => _WikiImportDialogState();
+}
+
+class _WikiImportDialogState extends State<_WikiImportDialog> {
+  final WikiClient _client = WikiClient();
+
+  WikiSite _wiki = wikiSites.first;
+
+  final TextEditingController _searchController = TextEditingController();
+
+  List<WikiSearchResult> _results = const [];
+
+  bool _searching = false;
+
+  String? _error;
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _search() async {
+    final String query = _searchController.text.trim();
+    if (query.isEmpty) return;
+    setState(() {
+      _searching = true;
+      _error = null;
+    });
+    try {
+      final List<WikiSearchResult> results = await _client.search(_wiki, query);
+      if (!mounted) return;
+      setState(() {
+        _results = results;
+        _searching = false;
+      });
+    } on Object catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _searching = false;
+        _error = e.toString();
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Import from a wiki'),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            DropdownButtonFormField<WikiSite>(
+              initialValue: _wiki,
+              decoration: const InputDecoration(
+                labelText: 'Wiki',
+                border: OutlineInputBorder(),
+              ),
+              items: [
+                for (final WikiSite site in wikiSites)
+                  DropdownMenuItem<WikiSite>(
+                    value: site,
+                    child: Text(site.name),
+                  ),
+              ],
+              onChanged: (site) {
+                if (site != null) setState(() => _wiki = site);
+              },
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _searchController,
+              decoration: const InputDecoration(
+                prefixIcon: Icon(Icons.search),
+                hintText: 'Search the wiki',
+                border: OutlineInputBorder(),
+              ),
+              onSubmitted: (_) => _search(),
+            ),
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              onPressed: _searching ? null : _search,
+              icon: const Icon(Icons.search),
+              label: Text(_searching ? 'Searching…' : 'Search'),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 12),
+              Text(_error!, style: const TextStyle(color: Colors.red)),
+            ],
+            const SizedBox(height: 8),
+            Flexible(
+              child: _searching
+                  ? const Padding(
+                      padding: EdgeInsets.all(16),
+                      child: HexagonalLoadingIndicator(),
+                    )
+                  : ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: _results.length,
+                      itemBuilder: (context, index) {
+                        final WikiSearchResult result = _results[index];
+                        return ListTile(
+                          title: Text(result.title),
+                          subtitle: result.summary.isEmpty
+                              ? Text(
+                                  result.wiki.name,
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                )
+                              : Text(
+                                  result.summary,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                          onTap: () => Navigator.of(
+                            context,
+                          ).pop(loreEntryFromWikiResult(result)),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Adds a lore entry that is a link to an external wiki
+/// (Fandom, WikiFur, D&D Beyond…): title + URL, source `link`.
+class _AddLoreLinkDialog extends StatefulWidget {
+  const _AddLoreLinkDialog();
+
+  @override
+  State<_AddLoreLinkDialog> createState() => _AddLoreLinkDialogState();
+}
+
+class _AddLoreLinkDialogState extends State<_AddLoreLinkDialog> {
+  final TextEditingController _titleController = TextEditingController();
+
+  final TextEditingController _urlController = TextEditingController();
+
+  String? _error;
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    _urlController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Add a link to a wiki'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _titleController,
+            decoration: const InputDecoration(
+              labelText: 'Title *',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _urlController,
+            decoration: InputDecoration(
+              labelText: 'Wiki URL *',
+              hintText: 'https://…',
+              border: const OutlineInputBorder(),
+              errorText: _error,
+            ),
+            keyboardType: TextInputType.url,
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () {
+            final String title = _titleController.text.trim();
+            final String url = _urlController.text.trim();
+            if (title.isEmpty || url.isEmpty) {
+              setState(
+                () => _error = title.isEmpty
+                    ? 'Give the entry a title.'
+                    : 'Paste the wiki URL.',
+              );
+              return;
+            }
+            final Uri? uri = Uri.tryParse(url);
+            if (uri == null || !uri.hasScheme || !uri.hasAuthority) {
+              setState(() => _error = 'That does not look like a URL.');
+              return;
+            }
+            Navigator.of(context).pop(
+              LoreEntry(title: title, source: LoreSource.link, sourceUrl: url),
+            );
+          },
+          child: const Text('Add'),
+        ),
+      ],
+    );
+  }
+}

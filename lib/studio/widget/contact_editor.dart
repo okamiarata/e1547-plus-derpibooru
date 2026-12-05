@@ -19,6 +19,7 @@ Future<bool?> showContactEditDialog(
   ContactRepository repository, [
   Contact? contact,
   Dio? imageDio,
+  bool asSelf = false,
 ]) {
   return showDialog<bool>(
     context: context,
@@ -26,6 +27,7 @@ Future<bool?> showContactEditDialog(
       repository: repository,
       contact: contact,
       imageDio: imageDio,
+      asSelf: asSelf,
     ),
   );
 }
@@ -44,6 +46,7 @@ class ContactEditDialog extends StatefulWidget {
     required this.repository,
     this.contact,
     this.imageDio,
+    this.asSelf = false,
   });
 
   final ContactRepository repository;
@@ -51,6 +54,10 @@ class ContactEditDialog extends StatefulWidget {
   final Contact? contact;
 
   final Dio? imageDio;
+
+  /// When true, the new contact is saved as the user's own
+  /// contact ("My Contact" — see [Contact.isSelf]).
+  final bool asSelf;
 
   @override
   State<ContactEditDialog> createState() => _ContactEditDialogState();
@@ -67,9 +74,17 @@ class _ContactEditDialogState extends State<ContactEditDialog> {
         ? widget.contact!.image!.path
         : null,
   );
+  late final TextEditingController _artistPageController =
+      TextEditingController();
+  late final TextEditingController _providerPageController =
+      TextEditingController(text: widget.contact?.providerPage);
 
   late ContactCategory _category =
       widget.contact?.category ?? ContactCategory.friend;
+  late bool _isArtist = widget.contact?.isArtist ?? false;
+  late List<String> _artistPages = List.of(
+    widget.contact?.artistPages ?? const [],
+  );
   late final List<ContactMethodEntry> _methods = List.of(
     widget.contact?.methods ?? const [],
   );
@@ -90,8 +105,16 @@ class _ContactEditDialogState extends State<ContactEditDialog> {
     _nameController.dispose();
     _customLabelController.dispose();
     _imageUrlController.dispose();
+    _artistPageController.dispose();
+    _providerPageController.dispose();
     super.dispose();
   }
+
+  /// Whether the artist fields are on: the category is artist,
+  /// or the "Artist" checkbox is checked (friend/partner only —
+  /// see below).
+  bool get _artistFieldsEnabled =>
+      _category == ContactCategory.artist || _isArtist;
 
   @override
   Widget build(BuildContext context) {
@@ -314,6 +337,109 @@ class _ContactEditDialogState extends State<ContactEditDialog> {
                 textCapitalization: TextCapitalization.words,
               ),
             ],
+            // The "Artist" checkbox: ONLY for friend/partner
+            // contacts. When checked, the contact counts in BOTH
+            // its own category AND artist (see
+            // [isArtistContact]), and all the artist fields below
+            // are enabled. When the category itself is artist,
+            // the fields are on by default and no checkbox is
+            // offered.
+            if (_category == ContactCategory.friend ||
+                _category == ContactCategory.partner) ...[
+              CheckboxListTile(
+                title: const Text('Artist'),
+                subtitle: const Text(
+                  'They make art — show their art pages and let '
+                  'me send them requests.',
+                ),
+                value: _isArtist,
+                onChanged: (value) =>
+                    setState(() => _isArtist = value ?? false),
+                controlAffinity: ListTileControlAffinity.leading,
+                contentPadding: EdgeInsets.zero,
+              ),
+            ],
+            if (_artistFieldsEnabled) ...[
+              const SizedBox(height: 16),
+              Text('Art pages', style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 4),
+              const Text(
+                'Where the artist can be found — required for '
+                'artist contacts. Pages on Derpibooru, e621, blep '
+                'or FurAffinity can also be opened in the gallery.',
+              ),
+              const SizedBox(height: 8),
+              for (final String page in _artistPages)
+                Card(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  child: ListTile(
+                    dense: true,
+                    leading: const Icon(Icons.brush),
+                    title: Text(page, maxLines: 1),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.close),
+                      tooltip: 'Remove art page',
+                      onPressed: () =>
+                          setState(() => _artistPages.remove(page)),
+                    ),
+                  ),
+                ),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _artistPageController,
+                      decoration: const InputDecoration(
+                        labelText: 'Art page link',
+                        hintText: 'https://…',
+                        border: OutlineInputBorder(),
+                      ),
+                      keyboardType: TextInputType.url,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton.tonal(
+                    onPressed: () {
+                      final String page = _artistPageController.text.trim();
+                      if (page.isEmpty) return;
+                      final Uri? uri = Uri.tryParse(page);
+                      if (uri == null ||
+                          (uri.scheme != 'http' && uri.scheme != 'https') ||
+                          uri.host.isEmpty) {
+                        setState(
+                          () => _error =
+                              'That art page does not look like a link.',
+                        );
+                        return;
+                      }
+                      setState(() {
+                        _artistPages = [..._artistPages, page];
+                        _artistPageController.clear();
+                        _error = null;
+                      });
+                    },
+                    child: const Text('Add'),
+                  ),
+                ],
+              ),
+            ],
+            if (_category == ContactCategory.provider) ...[
+              const SizedBox(height: 16),
+              Text(
+                'Provider page',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _providerPageController,
+                decoration: const InputDecoration(
+                  labelText: 'Provider page (optional)',
+                  hintText: 'https://… the store’s website',
+                  border: OutlineInputBorder(),
+                ),
+                keyboardType: TextInputType.url,
+              ),
+            ],
             const SizedBox(height: 16),
             Text('Characters', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 4),
@@ -408,7 +534,7 @@ class _ContactEditDialogState extends State<ContactEditDialog> {
                 margin: const EdgeInsets.only(bottom: 8),
                 child: ListTile(
                   dense: true,
-                  leading: Icon(_methodIcon(_methods[i].type)),
+                  leading: contactMethodIcon(_methods[i]),
                   title: Text(_methods[i].displayWithNetwork),
                   subtitle: Text(_methods[i].type.label),
                   trailing: Row(
@@ -485,6 +611,34 @@ class _ContactEditDialogState extends State<ContactEditDialog> {
               setState(() => _error = 'Name the custom category.');
               return;
             }
+            // Artist contacts need at least one art page where
+            // they can be found — the editor refuses to save
+            // without one.
+            final List<String> artistPages = _artistPages
+                .map((page) => page.trim())
+                .where((page) => page.isNotEmpty)
+                .toList();
+            if (_artistFieldsEnabled && artistPages.isEmpty) {
+              setState(
+                () => _error =
+                    'Add at least one art page where the artist can be found.',
+              );
+              return;
+            }
+            final String providerPage = _providerPageController.text.trim();
+            if (_category == ContactCategory.provider &&
+                providerPage.isNotEmpty) {
+              final Uri? uri = Uri.tryParse(providerPage);
+              if (uri == null ||
+                  (uri.scheme != 'http' && uri.scheme != 'https') ||
+                  uri.host.isEmpty) {
+                setState(
+                  () =>
+                      _error = 'That provider page does not look like a link.',
+                );
+                return;
+              }
+            }
             // Built fresh, not copyWith: switching the method
             // list, the linked characters or the image must
             // replace the old values, and copyWith cannot
@@ -497,6 +651,16 @@ class _ContactEditDialogState extends State<ContactEditDialog> {
               characterIds: _characterIds,
               category: _category,
               customLabel: customLabel,
+              isArtist: _isArtist,
+              artistPages: artistPages,
+              providerPage: _category == ContactCategory.provider
+                  ? (providerPage.isEmpty ? null : providerPage)
+                  : contact?.providerPage,
+              isSelf: contact?.isSelf ?? widget.asSelf,
+              artistTag: contact?.artistTag,
+              artistTagSource: contact?.artistTagSource,
+              artistTagLink: contact?.artistTagLink,
+              characterTags: contact?.characterTags ?? const [],
               createdAt: contact?.createdAt,
             );
             if (contact == null) {
@@ -718,12 +882,6 @@ Future<CharacterImage?> _showCharacterImageDialog(
   );
 }
 
-IconData _methodIcon(ContactMethod method) => switch (method) {
-  ContactMethod.social => Icons.alternate_email,
-  ContactMethod.email => Icons.email,
-  ContactMethod.phone => Icons.phone,
-};
-
 /// The add/edit form for a single way to reach a contact:
 /// its type, the network (social only), and the value — a
 /// profile URL, an @handle, a username or a gamertag. Returns
@@ -818,7 +976,16 @@ class _MethodDialogState extends State<_MethodDialog> {
               ),
               items: [
                 for (final String network in suggestedSocialNetworks)
-                  DropdownMenuItem(value: network, child: Text(network)),
+                  DropdownMenuItem(
+                    value: network,
+                    child: Row(
+                      children: [
+                        networkIcon(network, size: 18),
+                        const SizedBox(width: 8),
+                        Text(network),
+                      ],
+                    ),
+                  ),
                 const DropdownMenuItem(
                   value: _otherNetwork,
                   child: Text('Other…'),

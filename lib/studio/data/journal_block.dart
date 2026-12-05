@@ -1,0 +1,168 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+
+/// One block of the shared text/block engine (round 25).
+///
+/// The Journal editor, story chapters, Lore/Wiki entries, notes
+/// and any future text-writing surface all write the same shape:
+/// an ordered list of blocks, each with a `type` and a `data`
+/// payload whose keys depend on the type:
+///
+/// - `text`: `{'text': String}` — a paragraph of plain text.
+/// - `image`: `{'kind': 'file' | 'url' | 'post', 'value': String,
+///   'caption': String?}` — an image by local file name, direct
+///   URL, or post link (resolved to its image URL by the caller,
+///   like the References links).
+/// - `character`: `{'character_id': int}` — a character from the
+///   gallery (own character or mainstream).
+/// - `post`: `{'url': String}` — a gallery post link.
+/// - `reference`: `{'reference_id': int}` — a studio reference.
+/// - `context`: `{'lore_entry_id': int}` — a Lore/Wiki entry
+///   this text refers to.
+///
+/// Blocks are stored as a JSON list in a TEXT column
+/// (`studio_notes_table.blocks`, `character_chapters_table.blocks`,
+/// `lore_entries.blocks`) — same pattern as character images and
+/// tags. Unknown block types read back as [JournalBlockType.text]
+/// with their payload kept in `data`, never thrown on.
+enum JournalBlockType {
+  text('Text'),
+  image('Image'),
+  character('Character'),
+  post('Post'),
+  reference('Reference'),
+  context('Context');
+
+  const JournalBlockType(this.label);
+
+  final String label;
+
+  static JournalBlockType fromName(String? name) =>
+      JournalBlockType.values.firstWhere(
+        (type) => type.name == name,
+        orElse: () => JournalBlockType.text,
+      );
+}
+
+/// One ordered element of a note/journal, a story chapter or a
+/// lore entry. The block-type list above documents the payload
+/// shape per type. The factories below are the only way the UI
+/// builds blocks; [JournalBlock.fromJson] is the tolerant reader
+/// for stored JSON.
+@immutable
+class JournalBlock {
+  const JournalBlock({required this.type, this.data = const {}});
+
+  /// A text paragraph.
+  factory JournalBlock.text(String text) =>
+      JournalBlock(type: JournalBlockType.text, data: {'text': text});
+
+  /// An image: [kind] is `'file'` (a local file name), `'url'`
+  /// (a direct image URL) or `'post'` (a post link).
+  factory JournalBlock.image({
+    required String kind,
+    required String value,
+    String? caption,
+  }) => JournalBlock(
+    type: JournalBlockType.image,
+    data: {
+      'kind': kind,
+      'value': value,
+      if (caption != null) 'caption': caption,
+    },
+  );
+
+  /// A character from the gallery.
+  factory JournalBlock.character(int characterId) => JournalBlock(
+    type: JournalBlockType.character,
+    data: {'character_id': characterId},
+  );
+
+  /// A gallery post link.
+  factory JournalBlock.post(String url) =>
+      JournalBlock(type: JournalBlockType.post, data: {'url': url});
+
+  /// A studio reference.
+  factory JournalBlock.reference(int referenceId) => JournalBlock(
+    type: JournalBlockType.reference,
+    data: {'reference_id': referenceId},
+  );
+
+  /// A Lore/Wiki entry this text refers to.
+  factory JournalBlock.context(int loreEntryId) => JournalBlock(
+    type: JournalBlockType.context,
+    data: {'lore_entry_id': loreEntryId},
+  );
+
+  factory JournalBlock.fromJson(Map<String, dynamic> json) => JournalBlock(
+    type: JournalBlockType.fromName(json['type'] as String?),
+    data: json['data'] is Map<String, dynamic>
+        ? json['data'] as Map<String, dynamic>
+        : const {},
+  );
+
+  final JournalBlockType type;
+
+  /// The payload — see [JournalBlockType] for the keys per type.
+  final Map<String, dynamic> data;
+
+  /// The text of a text block, else ''.
+  String get text => data['text'] as String? ?? '';
+
+  /// The kind of an image block (`'file'` / `'url'` / `'post'`).
+  String get imageKind => data['kind'] as String? ?? 'url';
+
+  /// The file name / URL / post link of an image block.
+  String get imageValue => data['value'] as String? ?? '';
+
+  /// The caption of an image block, if any.
+  String? get imageCaption => data['caption'] as String?;
+
+  /// The gallery character id of a character block, if any.
+  int? get characterId => data['character_id'] as int?;
+
+  /// The post URL of a post block, if any.
+  String? get postUrl => data['url'] as String?;
+
+  /// The studio reference id of a reference block, if any.
+  int? get referenceId => data['reference_id'] as int?;
+
+  /// The lore entry id of a context block, if any.
+  int? get loreEntryId => data['lore_entry_id'] as int?;
+
+  Map<String, dynamic> toJson() => {'type': type.name, 'data': data};
+
+  JournalBlock copyWith({JournalBlockType? type, Map<String, dynamic>? data}) =>
+      JournalBlock(type: type ?? this.type, data: data ?? this.data);
+
+  @override
+  bool operator ==(Object other) =>
+      other is JournalBlock &&
+      other.type == type &&
+      jsonEncode(other.data) == jsonEncode(data);
+
+  @override
+  int get hashCode => Object.hash(type, jsonEncode(data));
+}
+
+/// Reads a JSON list of [JournalBlock]s (a `blocks` TEXT
+/// column): a bad value reads as no blocks, never throws.
+List<JournalBlock> journalBlocksFromJson(String? raw) {
+  if (raw == null || raw.isEmpty) return const [];
+  try {
+    final Object? decoded = jsonDecode(raw);
+    if (decoded is! List) return const [];
+    return decoded
+        .whereType<Map<String, dynamic>>()
+        .map(JournalBlock.fromJson)
+        .toList();
+  } on Exception catch (_) {
+    return const [];
+  }
+}
+
+/// Writes a list of [JournalBlock]s as the JSON a `blocks`
+/// column stores.
+String journalBlocksToJson(List<JournalBlock> blocks) =>
+    jsonEncode(blocks.map((block) => block.toJson()).toList());

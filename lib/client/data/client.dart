@@ -41,7 +41,9 @@ class Client with Disposable {
   final ValueNotifier<Traits> traits;
 
   /// Persisted by the caller when a response rotates stored cookies
-  /// (Philomena website session); see [createDefaultDio].
+  /// (Philomena website session); see [createDefaultDio]. The
+  /// caller persists silently (no client rebuild): the live Dio
+  /// already carries the rotated header in memory.
   final void Function(Map<String, String> headers)? onHeadersChanged;
 
   late final AccountClient accounts = AccountClient(

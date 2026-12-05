@@ -6,6 +6,7 @@ import 'package:e1547/app/app.dart';
 import 'package:e1547/studio/data/character.dart';
 import 'package:e1547/studio/data/character_campaign.dart';
 import 'package:e1547/studio/data/character_story.dart';
+import 'package:e1547/studio/data/journal_block.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -58,6 +59,8 @@ class CharacterRepository {
     'tag_updated',
     'profile_source',
     'roleplay_system',
+    'franchise',
+    'source_kind',
     'created_at',
     'updated_at',
   ];
@@ -82,6 +85,8 @@ class CharacterRepository {
     character.tagUpdated?.toIso8601String(),
     character.profileSource,
     character.roleplaySystem,
+    character.franchise,
+    character.sourceKind,
     character.createdAt.toIso8601String(),
     character.updatedAt.toIso8601String(),
   ];
@@ -474,6 +479,7 @@ class CharacterRepository {
     'synopsis',
     'finished',
     'nsfw',
+    'kind',
     'created_at',
     'updated_at',
   ];
@@ -483,6 +489,7 @@ class CharacterRepository {
     story.synopsis,
     if (story.finished) 1 else 0,
     if (story.nsfw) 1 else 0,
+    story.kind.name,
     story.createdAt.toIso8601String(),
     story.updatedAt.toIso8601String(),
   ];
@@ -571,19 +578,30 @@ class CharacterRepository {
     'story_id',
     'title',
     'body',
+    'blocks',
     'position',
     'created_at',
     'updated_at',
   ];
 
-  List<Object?> _chapterValues(CharacterChapter chapter) => [
-    chapter.storyId,
-    chapter.title,
-    chapter.body,
-    chapter.position,
-    chapter.createdAt.toIso8601String(),
-    chapter.updatedAt.toIso8601String(),
-  ];
+  /// The values for [chapter]. When the chapter carries blocks,
+  /// [CharacterChapter.body] is synced from the text blocks on
+  /// save — blocks are authoritative, the body column stays as
+  /// the plain text for old readers and search.
+  List<Object?> _chapterValues(CharacterChapter chapter) {
+    final String body = chapter.blocks.isEmpty
+        ? chapter.body
+        : chapter.blocksPlainText;
+    return [
+      chapter.storyId,
+      chapter.title,
+      body,
+      journalBlocksToJson(chapter.blocks),
+      chapter.position,
+      chapter.createdAt.toIso8601String(),
+      chapter.updatedAt.toIso8601String(),
+    ];
+  }
 
   /// The story's chapters in reading order (position).
   Future<List<CharacterChapter>> chaptersForStory(int storyId) async {
@@ -714,6 +732,125 @@ class CharacterRepository {
       'DELETE FROM character_story_cast_table '
       'WHERE story_id = ? AND character_id = ?',
       [storyId, characterId],
+    );
+    version.value++;
+  }
+
+  // ------------------------------------------------------ relationships
+
+  static const List<String> _relationshipColumns = [
+    'character_id',
+    'related_character_id',
+    'relation',
+    'created_at',
+  ];
+
+  List<Object?> _relationshipValues(CharacterRelationship relationship) => [
+    relationship.characterId,
+    relationship.relatedCharacterId,
+    relationship.relation,
+    relationship.createdAt.toIso8601String(),
+  ];
+
+  /// The relations of [characterId] — who it is related to and
+  /// how. Relations whose other character was deleted since are
+  /// skipped, never thrown on.
+  Future<List<CharacterRelationship>> relationshipsForCharacter(
+    int characterId,
+  ) async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT * FROM character_relationships WHERE character_id = ? '
+          'ORDER BY created_at ASC',
+          variables: [Variable.withInt(characterId)],
+        )
+        .get();
+    final List<CharacterRelationship> relationships = [];
+    for (final QueryRow row in rows) {
+      final CharacterRelationship relationship = CharacterRelationship.fromRow(
+        row.data,
+      );
+      if (await get(relationship.relatedCharacterId) == null) continue;
+      relationships.add(relationship);
+    }
+    return relationships;
+  }
+
+  /// The characters [characterId] is related to, with the
+  /// relation each one carries.
+  Future<List<(StudioCharacter, String)>> relatedCharacters(
+    int characterId,
+  ) async {
+    final List<CharacterRelationship> relationships =
+        await relationshipsForCharacter(characterId);
+    final List<(StudioCharacter, String)> related = [];
+    for (final CharacterRelationship relationship in relationships) {
+      final StudioCharacter? character = await get(
+        relationship.relatedCharacterId,
+      );
+      if (character != null) {
+        related.add((character, relationship.relation));
+      }
+    }
+    return related;
+  }
+
+  /// Adds a relation. A no-op when the pair already has one
+  /// (the table is unique on the pair) — use
+  /// [updateRelationship] to change the relation kind.
+  Future<int> insertRelationship(CharacterRelationship relationship) async {
+    final CharacterRelationship stored = relationship.copyWith(
+      createdAt: DateTime.now(),
+    );
+    final String placeholders = List.filled(
+      _relationshipColumns.length,
+      '?',
+    ).join(', ');
+    await database.customStatement(
+      'INSERT OR IGNORE INTO character_relationships '
+      '(${_relationshipColumns.join(', ')}) VALUES ($placeholders)',
+      _relationshipValues(stored),
+    );
+    final QueryRow row = await database
+        .customSelect('SELECT last_insert_rowid() AS id')
+        .getSingle();
+    version.value++;
+    return row.read<int>('id');
+  }
+
+  Future<void> updateRelationship(CharacterRelationship relationship) async {
+    final int? id = relationship.id;
+    if (id == null) {
+      throw ArgumentError('Cannot update a relationship without an id.');
+    }
+    final String assignments = _relationshipColumns
+        .map((column) => '$column = ?')
+        .join(', ');
+    await database.customStatement(
+      'UPDATE character_relationships SET $assignments WHERE id = ?',
+      [..._relationshipValues(relationship), id],
+    );
+    version.value++;
+  }
+
+  Future<void> deleteRelationship(int id) async {
+    await database.customStatement(
+      'DELETE FROM character_relationships WHERE id = ?',
+      [id],
+    );
+    version.value++;
+  }
+
+  /// Removes the relation between [characterId] and
+  /// [relatedCharacterId], if any.
+  Future<void> removeRelationship(
+    int characterId,
+    int relatedCharacterId,
+  ) async {
+    await database.customStatement(
+      'DELETE FROM character_relationships '
+      'WHERE character_id = ? AND related_character_id = ?',
+      [characterId, relatedCharacterId],
     );
     version.value++;
   }

@@ -191,5 +191,37 @@ void main() {
       expect(find.text('Test article'), findsOneWidget);
       expect(find.byTooltip('Open in browser'), findsOneWidget);
     });
+
+    testWidgets('the reader shows the like and quick-save buttons', (
+      tester,
+    ) async {
+      final StudioRepository studio = StudioRepository(database: env.sqlite);
+      await studio.clearFeedMark(article.link);
+      await tester.pumpWidget(
+        env.app(
+          FeedReaderPage(
+            item: article,
+            contentBuilder: (context, item) =>
+                Text('reader-stub:${item.title}'),
+          ),
+          providers: [Provider<AppStorage>.value(value: storage)],
+        ),
+      );
+      await tester.pump();
+      expect(find.byTooltip('Add to favorites'), findsOneWidget);
+      expect(find.byTooltip('Save options'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Add to favorites'));
+      await tester.runAsync(() async {
+        for (int i = 0; i < 60; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+          final FeedMark? mark = await studio.getFeedMark(article.link);
+          if (mark?.favorite == true) break;
+        }
+      });
+      expect((await studio.getFeedMark(article.link))?.favorite, isTrue);
+      await studio.clearFeedMark(article.link);
+    });
   });
 }

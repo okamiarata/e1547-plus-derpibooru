@@ -58,6 +58,35 @@ class IdentityClient extends IdentityRepository with ChangeNotifier {
     notifyListeners();
   }
 
+  /// Writes [item] to storage and updates the in-memory identity
+  /// without notifying listeners.
+  ///
+  /// For header-only rotations (a response rotated the stored
+  /// cookies): the live Dio already carries the new header in
+  /// memory, and the stored identity only needs to catch up. A
+  /// notified replace would rebuild the whole `Client` — closing
+  /// its Dio under any pending load and flashing the subtree blank
+  /// through the traits loading layer — on every rotation.
+  ///
+  /// The in-memory identity is updated AFTER the write, not
+  /// before: the watch stream replays its cached row
+  /// asynchronously when it is (re-)listened to, and that stale
+  /// push can land during the write. Updated before the write, it
+  /// would compare unequal to the stale row, clobber the identity
+  /// back to the old headers and notify — the rebuild this method
+  /// exists to avoid. Updated after the write, the stale push
+  /// still compares equal to the not-yet-updated identity, and the
+  /// fresh echo after the write compares equal to the updated one,
+  /// so neither notifies.
+  ///
+  /// Only for changes no listener needs to react to (stored
+  /// headers). Anything the UI or the client is built from (host,
+  /// username) must use [replace], which notifies.
+  Future<void> replaceSilently(Identity item) async {
+    await replace(item);
+    _identity = item;
+  }
+
   Identity? _identity;
 
   Identity get identity {

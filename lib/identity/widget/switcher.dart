@@ -37,10 +37,12 @@ class IdentityStatusDot extends StatelessWidget {
 /// availability check when this is the active identity: a Twitter
 /// identity whose Nitter instance did not answer shows amber
 /// instead of green (see `identityStatusWithAvailability` and
-/// `AccountClient.nitterAvailable`). Other identities — which have
-/// no client and no check result — show their local
-/// [identityStatus], and so does the active identity until its
-/// first check runs.
+/// `AccountClient.nitterAvailable`), and a FurAffinity identity
+/// whose probe reported an expired session or a challenge shows
+/// amber the same way (see `AccountClient.furAffinityAvailable`).
+/// Other identities — which have no client and no check result —
+/// show their local [identityStatus], and so does the active
+/// identity until its first check runs.
 class IdentityStatusBadgeForIdentity extends StatelessWidget {
   const IdentityStatusBadgeForIdentity({
     super.key,
@@ -65,23 +67,39 @@ class IdentityStatusBadgeForIdentity extends StatelessWidget {
     } on Object catch (_) {
       isActive = false;
     }
-    if (client == null || !isActive || !isTwitterHost(identity.host)) {
+    if (client == null || !isActive) {
       return IdentityStatusBadge(
         status: identityStatus(identity),
         child: child,
       );
     }
-    return ValueListenableBuilder<bool?>(
-      valueListenable: client.accounts.nitterAvailable,
-      builder: (context, nitterAvailable, child) => IdentityStatusBadge(
-        status: identityStatusWithAvailability(
-          identity,
-          nitterAvailable: nitterAvailable,
+    if (isTwitterHost(identity.host)) {
+      return ValueListenableBuilder<bool?>(
+        valueListenable: client.accounts.nitterAvailable,
+        builder: (context, nitterAvailable, child) => IdentityStatusBadge(
+          status: identityStatusWithAvailability(
+            identity,
+            nitterAvailable: nitterAvailable,
+          ),
+          child: child!,
         ),
-        child: child!,
-      ),
-      child: child,
-    );
+        child: child,
+      );
+    }
+    if (isFurAffinityHost(identity.host)) {
+      return ValueListenableBuilder<bool?>(
+        valueListenable: client.accounts.furAffinityAvailable,
+        builder: (context, furAffinityAvailable, child) => IdentityStatusBadge(
+          status: identityStatusWithAvailability(
+            identity,
+            furAffinityAvailable: furAffinityAvailable,
+          ),
+          child: child!,
+        ),
+        child: child,
+      );
+    }
+    return IdentityStatusBadge(status: identityStatus(identity), child: child);
   }
 }
 

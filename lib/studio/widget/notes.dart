@@ -1,11 +1,27 @@
+import 'dart:io';
+
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
+import 'package:e1547/tag/tag.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 
-/// The Journal / Notes page: annotations, optionally linked to a
-/// request or a project. Tap a note to edit it; the + button adds
-/// a new one.
+/// The character limit on a short note's content (round 25):
+/// a note is short — 1000 characters, enforced visibly with a
+/// counter in the editor. Journals have no limit.
+const int noteContentLimit = 1000;
+
+/// The feed-marks key of a journal entry, for the like and the
+/// "+" quick-save (see [JournalEntryCard]).
+String journalMarkKey(int journalId) => 'journal:$journalId';
+
+/// The Journal / Notes page (global section, between History
+/// and Tasks in all modes): short notes and journal entries.
+/// Tap a note to edit it; tap a journal to read it; the +
+/// button adds a new one (choosing note or journal first).
 class JournalPage extends StatefulWidget {
   const JournalPage({super.key});
 
@@ -25,6 +41,8 @@ class _JournalPageState extends State<JournalPage> {
   final TextEditingController _searchController = TextEditingController();
 
   int? _workFilter;
+
+  StudioNoteType? _typeFilter;
 
   String _query = '';
 
@@ -54,20 +72,69 @@ class _JournalPageState extends State<JournalPage> {
   List<StudioNote> _filtered(List<StudioNote> notes) {
     final String query = _query.trim().toLowerCase();
     return notes.where((note) {
+      if (_typeFilter != null && note.type != _typeFilter) return false;
       if (_workFilter != null && note.workId != _workFilter) return false;
       if (query.isEmpty) return true;
-      final String haystack = [note.title, note.body].join(' ').toLowerCase();
+      final String haystack = [
+        note.title,
+        note.body,
+        note.subtitle ?? '',
+        note.tags.join(' '),
+        note.blocksPlainText,
+      ].join(' ').toLowerCase();
       return query
           .split(RegExp(r'\s+'))
           .every((word) => haystack.contains(word));
     }).toList();
   }
 
-  Future<void> _openEditor([StudioNote? note]) async {
-    await Navigator.of(
-      context,
-    ).push(MaterialPageRoute(builder: (context) => NoteEditorPage(note: note)));
+  Future<void> _openEditor([StudioNote? note, StudioNoteType? type]) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) =>
+            NoteEditorPage(note: note, initialType: type ?? note?.type),
+      ),
+    );
     _refresh();
+  }
+
+  Future<void> _openJournal(StudioNote note) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => JournalDetailPage(noteId: note.id!),
+      ),
+    );
+    _refresh();
+  }
+
+  Future<void> _chooseTypeAndCreate() async {
+    final StudioNoteType? type = await showDialog<StudioNoteType>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Add to the journal'),
+        children: [
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(context).pop(StudioNoteType.note),
+            child: const ListTile(
+              leading: Icon(Icons.note),
+              title: Text('Note'),
+              subtitle: Text('Short — up to 1000 characters.'),
+            ),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(context).pop(StudioNoteType.journal),
+            child: const ListTile(
+              leading: Icon(Icons.book),
+              title: Text('Journal'),
+              subtitle: Text('A card with text, images and tags.'),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (type != null) {
+      await _openEditor(null, type);
+    }
   }
 
   @override
@@ -79,8 +146,8 @@ class _JournalPageState extends State<JournalPage> {
       // Sections keep the menu button: the drawer lives on this page.
       drawer: const RouterDrawer(),
       floatingActionButton: FloatingActionButton(
-        onPressed: () => _openEditor(),
-        tooltip: 'Add note',
+        onPressed: _chooseTypeAndCreate,
+        tooltip: 'Add note or journal',
         child: const Icon(Icons.add),
       ),
       body: LimitedWidthLayout.builder(
@@ -103,6 +170,30 @@ class _JournalPageState extends State<JournalPage> {
                       onChanged: (value) => setState(() => _query = value),
                     ),
                     const SizedBox(height: 8),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          ChoiceChip(
+                            label: const Text('All'),
+                            selected: _typeFilter == null,
+                            onSelected: (_) =>
+                                setState(() => _typeFilter = null),
+                          ),
+                          for (final StudioNoteType type
+                              in StudioNoteType.values) ...[
+                            const SizedBox(width: 8),
+                            ChoiceChip(
+                              label: Text(type.label),
+                              selected: _typeFilter == type,
+                              onSelected: (_) =>
+                                  setState(() => _typeFilter = type),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 8),
                     FutureBuilder<List<StudioWork>>(
                       future: _worksFuture,
                       builder: (context, snapshot) {
@@ -112,7 +203,7 @@ class _JournalPageState extends State<JournalPage> {
                           child: Row(
                             children: [
                               ChoiceChip(
-                                label: const Text('All'),
+                                label: const Text('All works'),
                                 selected: _workFilter == null,
                                 onSelected: (_) =>
                                     setState(() => _workFilter = null),
@@ -181,9 +272,9 @@ class _JournalPageState extends State<JournalPage> {
                                 if ((snapshot.data ?? []).isEmpty) ...[
                                   const SizedBox(height: 16),
                                   FilledButton.icon(
-                                    onPressed: () => _openEditor(),
+                                    onPressed: _chooseTypeAndCreate,
                                     icon: const Icon(Icons.add),
-                                    label: const Text('Add note'),
+                                    label: const Text('Add note or journal'),
                                   ),
                                 ],
                               ],
@@ -196,8 +287,16 @@ class _JournalPageState extends State<JournalPage> {
                           context,
                         ).padding.add(defaultActionListPadding),
                         itemCount: notes.length,
-                        itemBuilder: (context, index) =>
-                            _noteTile(notes[index]),
+                        itemBuilder: (context, index) {
+                          final StudioNote note = notes[index];
+                          if (note.isJournal) {
+                            return JournalEntryCard(
+                              note: note,
+                              onTap: () => _openJournal(note),
+                            );
+                          }
+                          return _noteTile(note);
+                        },
                       );
                     },
                   ),
@@ -211,6 +310,9 @@ class _JournalPageState extends State<JournalPage> {
   }
 
   Widget _noteTile(StudioNote note) {
+    final String preview = note.body.isNotEmpty
+        ? note.body
+        : note.blocksPlainText;
     return Card(
       child: ListTile(
         leading: const Icon(Icons.note),
@@ -218,8 +320,8 @@ class _JournalPageState extends State<JournalPage> {
         subtitle: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (note.body.isNotEmpty)
-              Text(note.body, maxLines: 2, overflow: TextOverflow.ellipsis),
+            if (preview.isNotEmpty)
+              Text(preview, maxLines: 2, overflow: TextOverflow.ellipsis),
             Text(
               DateFormatting.named(note.updatedAt),
               style: Theme.of(context).textTheme.bodySmall,
@@ -232,15 +334,842 @@ class _JournalPageState extends State<JournalPage> {
   }
 }
 
-/// Adds a new note or edits an existing one.
+/// A journal entry as a feed-like Card (round 25): header
+/// image, full title, subtitle, text preview, tags (the
+/// journal's own tags plus the manually added ones from the
+/// Edit dialog, visually distinct), the manual note at the
+/// bottom, and the like heart + "+" with the same options as
+/// feeds (Watch Later, Mark as read, Edit, Open in browser).
+///
+/// The like and "+" write to `feed_marks` with the key
+/// `'journal:<id>'`, so a favorited journal appears in Feeds
+/// Favorites, a watch-later one in Watch Later, and a read one
+/// in Feeds History — with this same card.
+///
+/// [mark] may be passed in (e.g. by a Favorites page that
+/// already loaded it); when null the card loads its own mark.
+/// [onMarkChanged] fires with the updated mark after every
+/// like / "+" change. [onTap] opens the journal (the detail
+/// page by default).
+class JournalEntryCard extends StatefulWidget {
+  const JournalEntryCard({
+    super.key,
+    required this.note,
+    this.mark,
+    this.onMarkChanged,
+    this.onTap,
+  });
+
+  final StudioNote note;
+
+  final FeedMark? mark;
+
+  final ValueChanged<FeedMark?>? onMarkChanged;
+
+  final VoidCallback? onTap;
+
+  @override
+  State<JournalEntryCard> createState() => _JournalEntryCardState();
+}
+
+class _JournalEntryCardState extends State<JournalEntryCard> {
+  late final StudioRepository _repository = StudioRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+
+  FeedMark? _mark;
+
+  bool _markLoaded = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _mark = widget.mark;
+    _markLoaded = widget.mark != null;
+    if (!_markLoaded) _loadMark();
+  }
+
+  @override
+  void didUpdateWidget(JournalEntryCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.mark != oldWidget.mark) {
+      setState(() {
+        _mark = widget.mark;
+        _markLoaded = widget.mark != null;
+      });
+    }
+  }
+
+  Future<void> _loadMark() async {
+    final int? id = widget.note.id;
+    if (id == null) return;
+    final FeedMark? mark = await _repository.getFeedMark(journalMarkKey(id));
+    if (!mounted) return;
+    setState(() {
+      _mark = mark;
+      _markLoaded = true;
+    });
+  }
+
+  String get _key => journalMarkKey(widget.note.id ?? 0);
+
+  Future<void> _setMarkFields({
+    bool? favorite,
+    bool? watchLater,
+    bool? read,
+    List<String>? customTags,
+    String? notes,
+  }) async {
+    final int? id = widget.note.id;
+    if (id == null) return;
+    await _repository.setFeedMarkFields(
+      _key,
+      favorite: favorite,
+      watchLater: watchLater,
+      read: read,
+      customTags: customTags,
+      notes: notes,
+      title: widget.note.title,
+      feedTitle: 'Journal',
+      imageUrl: _heroImageValue,
+    );
+    final FeedMark? mark = await _repository.getFeedMark(_key);
+    if (!mounted) return;
+    setState(() => _mark = mark);
+    widget.onMarkChanged?.call(mark);
+  }
+
+  /// The hero image value for the mark snapshot: the chosen
+  /// hero, else the first attached image.
+  String? get _heroImageValue {
+    if (widget.note.heroImage != null) return widget.note.heroImage;
+    return widget.note.images.firstOrNull?.value;
+  }
+
+  /// The images the header shows: the hero choice — a single
+  /// image large, or a grid — falling back to the attached
+  /// images.
+  List<NoteImage> get _heroImages {
+    if (widget.note.heroMode == NoteHeroMode.grid) {
+      if (widget.note.images.isNotEmpty) return widget.note.images;
+    }
+    final String? hero = _heroImageValue;
+    if (hero == null) return const [];
+    return [NoteImage.url(hero)];
+  }
+
+  String? get _feedLink {
+    for (final NoteLink link in widget.note.links) {
+      if (link.targetType == 'feed' && link.targetLink != null) {
+        return link.targetLink;
+      }
+    }
+    return null;
+  }
+
+  Future<void> _editMark() async {
+    final FeedMark? updated = await showDialog<FeedMark>(
+      context: context,
+      builder: (context) => _JournalMarkEditDialog(mark: _mark),
+    );
+    if (updated == null) return;
+    await _setMarkFields(customTags: updated.customTags, notes: updated.notes);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final StudioNote note = widget.note;
+    final FeedMark? mark = _mark;
+    final List<NoteImage> heroImages = _heroImages;
+    final String preview = note.blocksPlainText.isNotEmpty
+        ? note.blocksPlainText
+        : note.body;
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap:
+            widget.onTap ??
+            () {
+              if (note.id == null) return;
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (context) => JournalDetailPage(noteId: note.id!),
+                ),
+              );
+            },
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (heroImages.isNotEmpty)
+              if (note.heroMode == NoteHeroMode.grid && heroImages.length > 1)
+                GridView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 2,
+                    mainAxisSpacing: 2,
+                    crossAxisSpacing: 2,
+                  ),
+                  itemCount: heroImages.length,
+                  itemBuilder: (context, index) => AspectRatio(
+                    aspectRatio: 1,
+                    child: _JournalCardImage(image: heroImages[index]),
+                  ),
+                )
+              else
+                AspectRatio(
+                  aspectRatio: 16 / 9,
+                  child: _JournalCardImage(image: heroImages.first),
+                ),
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    note.title,
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                  if (note.subtitle != null && note.subtitle!.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      note.subtitle!,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ],
+                  if (preview.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text(preview, maxLines: 4, overflow: TextOverflow.ellipsis),
+                  ],
+                  if (note.tags.isNotEmpty ||
+                      (mark?.customTags.isNotEmpty ?? false)) ...[
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final String tag in note.tags)
+                          Chip(
+                            label: Text(tag),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                        for (final String tag in mark?.customTags ?? const [])
+                          Chip(
+                            avatar: const Icon(Icons.edit, size: 14),
+                            label: Text(tag),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                      ],
+                    ),
+                  ],
+                  if (mark?.notes.isNotEmpty ?? false) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      mark!.notes,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      Text(
+                        DateFormatting.named(note.updatedAt),
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                      const Spacer(),
+                      IconButton(
+                        icon: Icon(
+                          (mark?.favorite ?? false)
+                              ? Icons.favorite
+                              : Icons.favorite_border,
+                          color: (mark?.favorite ?? false)
+                              ? Theme.of(context).colorScheme.error
+                              : null,
+                        ),
+                        tooltip: (mark?.favorite ?? false) ? 'Unlike' : 'Like',
+                        onPressed: !_markLoaded
+                            ? null
+                            : () => _setMarkFields(
+                                favorite: !(mark?.favorite ?? false),
+                              ),
+                      ),
+                      PopupMenuButton<String>(
+                        icon: const Icon(Icons.add),
+                        tooltip: 'More options',
+                        onSelected: (choice) async {
+                          switch (choice) {
+                            case 'watch_later':
+                              await _setMarkFields(
+                                watchLater: !(mark?.watchLater ?? false),
+                              );
+                            case 'read':
+                              await _setMarkFields(read: true);
+                            case 'edit':
+                              await _editMark();
+                            case 'browser':
+                              final String? link = _feedLink;
+                              if (link != null) launch(link);
+                          }
+                        },
+                        itemBuilder: (context) => [
+                          PopupMenuItem<String>(
+                            value: 'watch_later',
+                            child: ListTile(
+                              leading: const Icon(Icons.watch_later),
+                              title: Text(
+                                (mark?.watchLater ?? false)
+                                    ? 'Remove from Watch Later'
+                                    : 'Watch Later',
+                              ),
+                              contentPadding: EdgeInsets.zero,
+                            ),
+                          ),
+                          const PopupMenuItem<String>(
+                            value: 'read',
+                            child: ListTile(
+                              leading: Icon(Icons.check),
+                              title: Text('Mark as read'),
+                              contentPadding: EdgeInsets.zero,
+                            ),
+                          ),
+                          const PopupMenuItem<String>(
+                            value: 'edit',
+                            child: ListTile(
+                              leading: Icon(Icons.edit),
+                              title: Text('Edit'),
+                              contentPadding: EdgeInsets.zero,
+                            ),
+                          ),
+                          if (_feedLink != null)
+                            const PopupMenuItem<String>(
+                              value: 'browser',
+                              child: ListTile(
+                                leading: Icon(Icons.open_in_browser),
+                                title: Text('Open in browser'),
+                                contentPadding: EdgeInsets.zero,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// One header image of a journal card: a URL image, a post
+/// link tile, or a local file from the notes folder
+/// (`studio_notes/`).
+class _JournalCardImage extends StatelessWidget {
+  const _JournalCardImage({required this.image});
+
+  final NoteImage image;
+
+  @override
+  Widget build(BuildContext context) {
+    if (image.isPost) {
+      return InkWell(
+        onTap: () {
+          if (!const E621LinkParser().open(context, image.value)) {
+            launch(image.value);
+          }
+        },
+        child: const Icon(Icons.photo, size: 48),
+      );
+    }
+    if (image.isFile) {
+      return FutureBuilder<File?>(
+        future: StudioRepository(
+          database: context.read<AppStorage>().sqlite,
+        ).localNotesFile(image.value),
+        builder: (context, snapshot) {
+          final File? file = snapshot.data;
+          if (file == null) {
+            return const Icon(Icons.image_not_supported, size: 48);
+          }
+          return Image.file(
+            file,
+            fit: BoxFit.cover,
+            errorBuilder: (context, error, stackTrace) =>
+                const Icon(Icons.image_not_supported, size: 48),
+          );
+        },
+      );
+    }
+    return CachedNetworkImage(
+      imageUrl: image.value,
+      cacheManager: context.read<BaseCacheManager>(),
+      fit: BoxFit.cover,
+      placeholder: (context, url) =>
+          const Center(child: HexagonalLoadingIndicator()),
+      errorWidget: (context, url, error) =>
+          const Icon(Icons.image_not_supported, size: 48),
+    );
+  }
+}
+
+/// The Edit dialog of a journal's "+" menu: the manual tags
+/// and note the Feeds search matches (same as feeds).
+class _JournalMarkEditDialog extends StatefulWidget {
+  const _JournalMarkEditDialog({this.mark});
+
+  final FeedMark? mark;
+
+  @override
+  State<_JournalMarkEditDialog> createState() => _JournalMarkEditDialogState();
+}
+
+class _JournalMarkEditDialogState extends State<_JournalMarkEditDialog> {
+  late final TextEditingController _tagsController = TextEditingController(
+    text: (widget.mark?.customTags ?? const []).join(' '),
+  );
+  late final TextEditingController _notesController = TextEditingController(
+    text: widget.mark?.notes ?? '',
+  );
+
+  @override
+  void dispose() {
+    _tagsController.dispose();
+    _notesController.dispose();
+    super.dispose();
+  }
+
+  List<String> _parseTags(String text) {
+    final List<String> tags = [];
+    final Set<String> seen = {};
+    for (final String tag in text.split(RegExp(r'\s+'))) {
+      final String trimmed = tag.trim();
+      if (trimmed.isNotEmpty && seen.add(trimmed)) tags.add(trimmed);
+    }
+    return tags;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Edit journal'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _tagsController,
+            decoration: const InputDecoration(
+              labelText: 'Tags',
+              hintText: 'space separated',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _notesController,
+            decoration: const InputDecoration(
+              labelText: 'Note',
+              border: OutlineInputBorder(),
+            ),
+            maxLines: 3,
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(
+            (widget.mark ?? FeedMark(key: '')).copyWith(
+              customTags: _parseTags(_tagsController.text),
+              notes: _notesController.text.trim(),
+            ),
+          ),
+          child: const Text('Save'),
+        ),
+      ],
+    );
+  }
+}
+
+/// The read view of one journal: hero, title, subtitle, tags,
+/// the ordered blocks, and the content it links to.
+class JournalDetailPage extends StatefulWidget {
+  const JournalDetailPage({super.key, required this.noteId});
+
+  final int noteId;
+
+  @override
+  State<JournalDetailPage> createState() => _JournalDetailPageState();
+}
+
+class _JournalDetailPageState extends State<JournalDetailPage> {
+  late final StudioRepository _repository = StudioRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+
+  late Future<StudioNote?> _noteFuture = _load();
+
+  Future<StudioNote?> _load() => _repository.getNote(widget.noteId);
+
+  @override
+  void initState() {
+    super.initState();
+    StudioRepository.version.addListener(_refresh);
+  }
+
+  @override
+  void dispose() {
+    StudioRepository.version.removeListener(_refresh);
+    super.dispose();
+  }
+
+  void _refresh() {
+    if (!mounted) return;
+    setState(() {
+      _noteFuture = _load();
+    });
+  }
+
+  Future<void> _openEditor(StudioNote note) async {
+    await Navigator.of(
+      context,
+    ).push(MaterialPageRoute(builder: (context) => NoteEditorPage(note: note)));
+    _refresh();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<StudioNote?>(
+      future: _noteFuture,
+      builder: (context, snapshot) {
+        final StudioNote? note = snapshot.data;
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Scaffold(
+            body: Center(child: HexagonalLoadingIndicator()),
+          );
+        }
+        if (note == null) {
+          return const Scaffold(
+            appBar: TransparentAppBar(
+              child: DefaultAppBar(title: Text('Journal')),
+            ),
+            drawer: RouterDrawer(),
+            body: Center(child: Text('This journal no longer exists.')),
+          );
+        }
+        return Scaffold(
+          appBar: TransparentAppBar(
+            child: DefaultAppBar(
+              title: Text(note.title),
+              actions: [
+                IconButton(
+                  icon: const Icon(Icons.edit),
+                  tooltip: 'Edit journal',
+                  onPressed: () => _openEditor(note),
+                ),
+              ],
+            ),
+          ),
+          drawer: const RouterDrawer(),
+          body: LimitedWidthLayout.builder(
+            builder: (context) => ListView(
+              padding: LimitedWidthLayout.of(
+                context,
+              ).padding.add(defaultActionListPadding),
+              children: [
+                JournalEntryCard(note: note, onTap: () {}),
+                const SizedBox(height: 16),
+                BlockListView(
+                  blocks: displayBlocksForNote(note),
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                ),
+                if (note.links.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  Text(
+                    'Linked content',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 8),
+                  _LinkedContentList(links: note.links),
+                ],
+                const SizedBox(height: 16),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// The content a note/journal links to, as tappable chips.
+/// Images and posts render in a grid (see
+/// [_LinkedContentGrid]) — never a list.
+class _LinkedContentList extends StatelessWidget {
+  const _LinkedContentList({required this.links});
+
+  final List<NoteLink> links;
+
+  @override
+  Widget build(BuildContext context) {
+    final List<NoteLink> media = links
+        .where(
+          (link) => link.targetType == 'image' || link.targetType == 'feed',
+        )
+        .toList();
+    final List<NoteLink> rest = links
+        .where(
+          (link) => link.targetType != 'image' && link.targetType != 'feed',
+        )
+        .toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (media.isNotEmpty) _LinkedContentGrid(links: media),
+        if (rest.isNotEmpty)
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final NoteLink link in rest) _LinkedContentChip(link: link),
+            ],
+          ),
+      ],
+    );
+  }
+}
+
+class _LinkedContentGrid extends StatelessWidget {
+  const _LinkedContentGrid({required this.links});
+
+  final List<NoteLink> links;
+
+  @override
+  Widget build(BuildContext context) {
+    return GridView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 2,
+        mainAxisSpacing: 4,
+        crossAxisSpacing: 4,
+      ),
+      itemCount: links.length,
+      itemBuilder: (context, index) {
+        final NoteLink link = links[index];
+        return Card(
+          clipBehavior: Clip.antiAlias,
+          margin: EdgeInsets.zero,
+          child: InkWell(
+            onTap: () {
+              final String? url = link.targetLink;
+              if (url == null) return;
+              if (!const E621LinkParser().open(context, url)) {
+                launch(url);
+              }
+            },
+            child: link.targetType == 'image' && link.targetLink != null
+                ? CachedNetworkImage(
+                    imageUrl: link.targetLink!,
+                    cacheManager: context.read<BaseCacheManager>(),
+                    fit: BoxFit.cover,
+                    placeholder: (context, url) =>
+                        const Center(child: HexagonalLoadingIndicator()),
+                    errorWidget: (context, url, error) =>
+                        const Icon(Icons.image_not_supported, size: 48),
+                  )
+                : const Icon(Icons.article, size: 48),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// One linked row (work, character, contact, reference, lore,
+/// note/journal, manual work): its title, resolved lazily;
+/// tap opens it.
+class _LinkedContentChip extends StatelessWidget {
+  const _LinkedContentChip({required this.link});
+
+  final NoteLink link;
+
+  Future<({String label, VoidCallback? onTap})> _resolve(
+    BuildContext context,
+  ) async {
+    final AppStorage storage = context.read<AppStorage>();
+    final StudioRepository repository = StudioRepository(
+      database: storage.sqlite,
+    );
+    switch (link.targetType) {
+      case 'work':
+        final StudioWork? work = link.targetId == null
+            ? null
+            : await repository.getWork(link.targetId!);
+        return (
+          label: work == null ? 'Work' : '${work.kind.label}: ${work.title}',
+          onTap: work == null
+              ? null
+              : () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (context) => WorkDetailPage(workId: work.id!),
+                  ),
+                ),
+        );
+      case 'manual':
+        final ManualPublishedWork? manual = link.targetId == null
+            ? null
+            : await repository.getManualPublished(link.targetId!);
+        return (
+          label: manual?.title ?? 'Manual work',
+          onTap: manual == null
+              ? null
+              : () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (context) => ManualWorkViewerPage(
+                      entry: manual,
+                      repository: repository,
+                    ),
+                  ),
+                ),
+        );
+      case 'character':
+        final StudioCharacter? character = link.targetId == null
+            ? null
+            : await CharacterRepository(
+                database: storage.sqlite,
+              ).get(link.targetId!);
+        return (
+          label: character?.name ?? 'Character',
+          onTap: character == null
+              ? null
+              : () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (context) =>
+                        CharacterDetailPage(characterId: character.id!),
+                  ),
+                ),
+        );
+      case 'contact':
+        final Contact? contact = link.targetId == null
+            ? null
+            : await ContactRepository(
+                database: storage.sqlite,
+              ).get(link.targetId!);
+        return (
+          label: contact?.name ?? 'Contact',
+          onTap: contact == null
+              ? null
+              : () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (context) =>
+                        ContactDetailPage(contactId: contact.id!),
+                  ),
+                ),
+        );
+      case 'reference':
+        final StudioReference? reference = link.targetId == null
+            ? null
+            : await repository.getReference(link.targetId!);
+        return (
+          label: reference?.title ?? 'Reference',
+          onTap: reference == null
+              ? null
+              : () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (context) =>
+                        ReferenceViewerPage(reference: reference),
+                  ),
+                ),
+        );
+      case 'lore':
+        final LoreEntry? entry = link.targetId == null
+            ? null
+            : await repository.getLoreEntry(link.targetId!);
+        return (
+          label: entry?.title ?? 'Lore entry',
+          onTap: entry == null
+              ? null
+              : () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (context) =>
+                        LoreEntryDetailPage(entryId: entry.id!),
+                  ),
+                ),
+        );
+      case 'note':
+      case 'journal':
+        final StudioNote? note = link.targetId == null
+            ? null
+            : await repository.getNote(link.targetId!);
+        return (
+          label: note?.title ?? 'Note',
+          onTap: note == null
+              ? null
+              : () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (context) => note.isJournal
+                        ? JournalDetailPage(noteId: note.id!)
+                        : NoteEditorPage(note: note),
+                  ),
+                ),
+        );
+      default:
+        return (label: link.targetLink ?? link.targetType, onTap: null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<({String label, VoidCallback? onTap})>(
+      future: _resolve(context),
+      builder: (context, snapshot) {
+        final ({String label, VoidCallback? onTap}) resolved =
+            snapshot.data ?? (label: link.targetType, onTap: null);
+        return ActionChip(
+          avatar: Icon(_linkIcon(link.targetType), size: 18),
+          label: Text(resolved.label),
+          onPressed: resolved.onTap,
+        );
+      },
+    );
+  }
+
+  IconData _linkIcon(String type) => switch (type) {
+    'work' => Icons.work,
+    'manual' => Icons.photo,
+    'character' => Icons.person,
+    'contact' => Icons.contacts,
+    'reference' => Icons.bookmark,
+    'lore' => Icons.menu_book,
+    'note' || 'journal' => Icons.note,
+    'feed' => Icons.article,
+    'image' => Icons.image,
+    _ => Icons.link,
+  };
+}
+
+/// Adds a new note or edits an existing one — a short note
+/// (1000-character limit, title, linked content, attached
+/// images in a grid) or a journal (title, subtitle, tags, hero
+/// choice, ordered blocks on the shared engine).
 class NoteEditorPage extends StatefulWidget {
-  const NoteEditorPage({super.key, this.note, this.workId});
+  const NoteEditorPage({super.key, this.note, this.workId, this.initialType});
 
   final StudioNote? note;
 
   /// Pre-links the new note to this work (opened from a work
   /// detail page).
   final int? workId;
+
+  /// The type a new note is created as (the create flow asks
+  /// first); an existing note keeps its own type.
+  final StudioNoteType? initialType;
 
   @override
   State<NoteEditorPage> createState() => _NoteEditorPageState();
@@ -257,26 +1186,78 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
   late final TextEditingController _bodyController = TextEditingController(
     text: widget.note?.body ?? '',
   );
+  late final TextEditingController _subtitleController = TextEditingController(
+    text: widget.note?.subtitle ?? '',
+  );
+  late final TextEditingController _tagsController = TextEditingController(
+    text: (widget.note?.tags ?? const []).join(' '),
+  );
 
   late final Future<List<StudioWork>> _worksFuture = _repository.allWorks();
 
   late int? _workId = widget.note?.workId ?? widget.workId;
 
+  late final StudioNoteType _type =
+      widget.note?.type ?? widget.initialType ?? StudioNoteType.note;
+
+  /// Journals edit ordered blocks; notes keep their text in
+  /// the body field. An old body-only note opens as one text
+  /// block when its type is journal.
+  late List<JournalBlock> _blocks = widget.note == null
+      ? const []
+      : widget.note!.isJournal
+      ? displayBlocksForNote(widget.note!)
+      : widget.note!.blocks;
+
+  late List<NoteLink> _links = widget.note?.links ?? const [];
+
+  late List<NoteImage> _images = widget.note?.images ?? const [];
+
+  late NoteHeroMode? _heroMode = widget.note?.heroMode;
+
+  late String? _heroImage = widget.note?.heroImage;
+
   bool _saving = false;
 
   String? _formError;
+
+  bool get _isJournal => _type == StudioNoteType.journal;
 
   @override
   void dispose() {
     _titleController.dispose();
     _bodyController.dispose();
+    _subtitleController.dispose();
+    _tagsController.dispose();
     super.dispose();
+  }
+
+  List<String> _parseTags(String text) {
+    final List<String> tags = [];
+    final Set<String> seen = {};
+    for (final String tag in text.split(RegExp(r'\s+'))) {
+      final String trimmed = tag.trim();
+      if (trimmed.isNotEmpty && seen.add(trimmed)) tags.add(trimmed);
+    }
+    return tags;
   }
 
   Future<void> _save() async {
     final String title = _titleController.text.trim();
     if (title.isEmpty) {
       setState(() => _formError = 'Give the note a title.');
+      return;
+    }
+    final String body = _isJournal
+        ? _blocks
+              .where((block) => block.type == JournalBlockType.text)
+              .map((block) => block.text)
+              .join('\n\n')
+        : _bodyController.text.trim();
+    if (!_isJournal && body.length > noteContentLimit) {
+      setState(
+        () => _formError = 'A note holds up to $noteContentLimit characters.',
+      );
       return;
     }
     setState(() {
@@ -290,8 +1271,18 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
       final StudioNote note = StudioNote(
         id: widget.note?.id,
         title: title,
-        body: _bodyController.text.trim(),
+        body: body,
         workId: _workId,
+        type: _type,
+        tags: _isJournal ? _parseTags(_tagsController.text) : const [],
+        images: _images,
+        blocks: _isJournal ? _blocks : const [],
+        links: _links,
+        subtitle: _isJournal && _subtitleController.text.trim().isNotEmpty
+            ? _subtitleController.text.trim()
+            : null,
+        heroImage: _isJournal ? _heroImage : null,
+        heroMode: _isJournal ? _heroMode : null,
         createdAt: widget.note?.createdAt,
         updatedAt: widget.note?.updatedAt,
       );
@@ -334,28 +1325,55 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
     }
   }
 
+  Future<void> _addLink() async {
+    final NoteLink? link = await showDialog<NoteLink>(
+      context: context,
+      builder: (context) => const _AddLinkDialog(),
+    );
+    if (link == null) return;
+    setState(() {
+      if (!_links.contains(link)) _links = [..._links, link];
+    });
+  }
+
+  Future<void> _addImage() async {
+    final NoteImage? image = await showDialog<NoteImage>(
+      context: context,
+      builder: (context) => const _AddNoteImageDialog(),
+    );
+    if (image == null) return;
+    setState(() {
+      if (!_images.contains(image)) _images = [..._images, image];
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final bool isNew = widget.note == null;
     return Scaffold(
       appBar: TransparentAppBar(
         child: DefaultAppBar(
-          title: Text(isNew ? 'New note' : 'Edit note'),
+          title: Text(
+            isNew
+                ? 'New ${_isJournal ? 'journal' : 'note'}'
+                : 'Edit ${_isJournal ? 'journal' : 'note'}',
+          ),
           actions: [
             if (!isNew)
               IconButton(
                 icon: const Icon(Icons.delete),
-                tooltip: 'Delete note',
+                tooltip: 'Delete ${_isJournal ? 'journal' : 'note'}',
                 onPressed: _saving ? null : () => _confirmDelete(widget.note!),
               ),
             IconButton(
               icon: const Icon(Icons.check),
-              tooltip: 'Save note',
+              tooltip: 'Save ${_isJournal ? 'journal' : 'note'}',
               onPressed: _saving ? null : _save,
             ),
           ],
         ),
       ),
+      drawer: const RouterDrawer(),
       body: LimitedWidthLayout.builder(
         builder: (context) => ListView(
           padding: LimitedWidthLayout.of(
@@ -370,16 +1388,86 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
               ),
               enabled: !_saving,
             ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _bodyController,
-              decoration: const InputDecoration(
-                labelText: 'Note',
-                border: OutlineInputBorder(),
+            if (_isJournal) ...[
+              const SizedBox(height: 16),
+              TextField(
+                controller: _subtitleController,
+                decoration: const InputDecoration(
+                  labelText: 'Subtitle',
+                  border: OutlineInputBorder(),
+                ),
+                enabled: !_saving,
               ),
-              maxLines: null,
-              minLines: 8,
-              enabled: !_saving,
+              const SizedBox(height: 16),
+              TagInput(controller: _tagsController, labelText: 'Tags'),
+              const SizedBox(height: 16),
+              Text(
+                'Hero image',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 8),
+              SegmentedButton<NoteHeroMode>(
+                segments: const [
+                  ButtonSegment(
+                    value: NoteHeroMode.single,
+                    label: Text('Single image'),
+                  ),
+                  ButtonSegment(value: NoteHeroMode.grid, label: Text('Grid')),
+                ],
+                selected: {_heroMode ?? NoteHeroMode.single},
+                onSelectionChanged: _saving
+                    ? null
+                    : (selection) =>
+                          setState(() => _heroMode = selection.single),
+              ),
+              const SizedBox(height: 8),
+              _HeroPicker(
+                images: _images,
+                blocks: _blocks,
+                selected: _heroImage,
+                onSelected: (value) => setState(() => _heroImage = value),
+              ),
+            ] else ...[
+              const SizedBox(height: 16),
+              TextField(
+                controller: _bodyController,
+                decoration: InputDecoration(
+                  labelText: 'Note',
+                  border: const OutlineInputBorder(),
+                  counterText:
+                      '${_bodyController.text.length} / $noteContentLimit',
+                ),
+                maxLines: null,
+                minLines: 8,
+                maxLength: noteContentLimit,
+                enabled: !_saving,
+                onChanged: (_) => setState(() {}),
+              ),
+            ],
+            const SizedBox(height: 16),
+            if (_isJournal) ...[
+              Text('Content', style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 8),
+              BlockEditor(
+                initialBlocks: _blocks,
+                onChanged: (blocks) => setState(() => _blocks = blocks),
+                enabled: !_saving,
+              ),
+              const SizedBox(height: 16),
+            ],
+            Text(
+              'Linked content',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            if (_links.isNotEmpty) ...[
+              _LinkedContentList(links: _links),
+              const SizedBox(height: 8),
+            ],
+            OutlinedButton.icon(
+              onPressed: _saving ? null : _addLink,
+              icon: const Icon(Icons.add_link),
+              label: const Text('Link content'),
             ),
             const SizedBox(height: 16),
             FutureBuilder<List<StudioWork>>(
@@ -418,6 +1506,58 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
                 );
               },
             ),
+            const SizedBox(height: 16),
+            Text(
+              'Attached images',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            if (_images.isNotEmpty) ...[
+              GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 3,
+                  mainAxisSpacing: 4,
+                  crossAxisSpacing: 4,
+                ),
+                itemCount: _images.length,
+                itemBuilder: (context, index) {
+                  final NoteImage image = _images[index];
+                  return Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Card(
+                        clipBehavior: Clip.antiAlias,
+                        margin: EdgeInsets.zero,
+                        child: _JournalCardImage(image: image),
+                      ),
+                      Positioned(
+                        top: 0,
+                        right: 0,
+                        child: IconButton(
+                          icon: const Icon(Icons.remove_circle),
+                          tooltip: 'Remove image',
+                          onPressed: _saving
+                              ? null
+                              : () => setState(
+                                  () => _images = _images
+                                      .where((other) => other != image)
+                                      .toList(),
+                                ),
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+              const SizedBox(height: 8),
+            ],
+            OutlinedButton.icon(
+              onPressed: _saving ? null : _addImage,
+              icon: const Icon(Icons.add_photo_alternate),
+              label: const Text('Attach image'),
+            ),
             if (_formError != null) ...[
               const SizedBox(height: 16),
               Card(
@@ -432,12 +1572,437 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
             FilledButton.icon(
               onPressed: _saving ? null : _save,
               icon: const Icon(Icons.check),
-              label: Text(_saving ? 'Saving…' : 'Save note'),
+              label: Text(
+                _saving ? 'Saving…' : 'Save ${_isJournal ? 'journal' : 'note'}',
+              ),
             ),
             const SizedBox(height: 16),
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Picks the journal's hero image from the attached images
+/// and the image blocks (a single image shown large, or the
+/// grid — see [NoteHeroMode]).
+class _HeroPicker extends StatelessWidget {
+  const _HeroPicker({
+    required this.images,
+    required this.blocks,
+    required this.selected,
+    required this.onSelected,
+  });
+
+  final List<NoteImage> images;
+
+  final List<JournalBlock> blocks;
+
+  final String? selected;
+
+  final ValueChanged<String?> onSelected;
+
+  List<String> get _candidates {
+    final List<String> values = [
+      for (final NoteImage image in images) image.value,
+      for (final JournalBlock block in blocks)
+        if (block.type == JournalBlockType.image) block.imageValue,
+    ];
+    return values.toSet().toList();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final List<String> candidates = _candidates;
+    if (candidates.isEmpty) {
+      return const Text('Attach an image or add an image block first.');
+    }
+    return DropdownButtonFormField<String?>(
+      initialValue: candidates.contains(selected) ? selected : null,
+      decoration: const InputDecoration(
+        labelText: 'Hero image',
+        border: OutlineInputBorder(),
+      ),
+      items: [
+        const DropdownMenuItem<String?>(child: Text('No hero image')),
+        for (final String value in candidates)
+          DropdownMenuItem<String?>(
+            value: value,
+            child: Text(value, maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
+      ],
+      onChanged: onSelected,
+    );
+  }
+}
+
+/// Links a note/journal to any content of the app: pick the
+/// kind, then the item (or paste a link for feeds/images).
+class _AddLinkDialog extends StatefulWidget {
+  const _AddLinkDialog();
+
+  @override
+  State<_AddLinkDialog> createState() => _AddLinkDialogState();
+}
+
+class _AddLinkDialogState extends State<_AddLinkDialog> {
+  String _type = 'work';
+
+  final TextEditingController _urlController = TextEditingController();
+
+  int? _pickedId;
+
+  String? _pickedLabel;
+
+  String? _error;
+
+  static const List<(String, String)> _types = [
+    ('work', 'Request / Project'),
+    ('manual', 'Manual work'),
+    ('character', 'Character'),
+    ('contact', 'Contact'),
+    ('reference', 'Reference'),
+    ('lore', 'Lore entry'),
+    ('note', 'Note / Journal'),
+    ('feed', 'Feed item (link)'),
+    ('image', 'Image (link)'),
+  ];
+
+  @override
+  void dispose() {
+    _urlController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickItem() async {
+    final AppStorage storage = context.read<AppStorage>();
+    final StudioRepository repository = StudioRepository(
+      database: storage.sqlite,
+    );
+    final (String title, List<(int, String)> items) = switch (_type) {
+      'work' => (
+        'Pick a request or project',
+        [
+          for (final StudioWork work in await repository.allWorks())
+            (work.id!, '${work.kind.label}: ${work.title}'),
+        ],
+      ),
+      'manual' => (
+        'Pick a manual work',
+        [
+          for (final ManualPublishedWork manual
+              in await repository.allManualPublished())
+            (manual.id!, manual.title),
+        ],
+      ),
+      'character' => (
+        'Pick a character',
+        [
+          for (final StudioCharacter character in await CharacterRepository(
+            database: storage.sqlite,
+          ).all())
+            (character.id!, character.name),
+        ],
+      ),
+      'contact' => (
+        'Pick a contact',
+        [
+          for (final Contact contact in await ContactRepository(
+            database: storage.sqlite,
+          ).all())
+            (contact.id!, contact.name),
+        ],
+      ),
+      'reference' => (
+        'Pick a reference',
+        [
+          for (final StudioReference reference
+              in await repository.allReferences())
+            (reference.id!, reference.title),
+        ],
+      ),
+      'lore' => (
+        'Pick a lore entry',
+        [
+          for (final LoreEntry entry in await repository.allLoreEntries())
+            (entry.id!, entry.title),
+        ],
+      ),
+      'note' => (
+        'Pick a note or journal',
+        [
+          for (final StudioNote note in await repository.allNotes())
+            (note.id!, note.title),
+        ],
+      ),
+      _ => ('', const <(int, String)>[]),
+    };
+    if (!mounted) return;
+    final int? id = await showDialog<int>(
+      context: context,
+      builder: (context) => _LinkItemPickerDialog(title: title, items: items),
+    );
+    if (id == null) return;
+    setState(() {
+      _pickedId = id;
+      _pickedLabel = items.firstWhere((item) => item.$1 == id).$2;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool needsUrl = _type == 'feed' || _type == 'image';
+    return AlertDialog(
+      title: const Text('Link content'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          DropdownButtonFormField<String>(
+            initialValue: _type,
+            decoration: const InputDecoration(
+              labelText: 'Kind',
+              border: OutlineInputBorder(),
+            ),
+            items: [
+              for (final (String value, String label) in _types)
+                DropdownMenuItem<String>(value: value, child: Text(label)),
+            ],
+            onChanged: (value) {
+              if (value == null) return;
+              setState(() {
+                _type = value;
+                _pickedId = null;
+                _pickedLabel = null;
+                _error = null;
+              });
+            },
+          ),
+          const SizedBox(height: 16),
+          if (needsUrl)
+            TextField(
+              controller: _urlController,
+              decoration: InputDecoration(
+                labelText: 'Link *',
+                border: const OutlineInputBorder(),
+                errorText: _error,
+              ),
+              keyboardType: TextInputType.url,
+            )
+          else
+            OutlinedButton.icon(
+              onPressed: _pickItem,
+              icon: const Icon(Icons.search),
+              label: Text(_pickedLabel ?? 'Pick an item'),
+            ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () {
+            if (needsUrl) {
+              final String url = _urlController.text.trim();
+              if (url.isEmpty) {
+                setState(() => _error = 'Paste the link.');
+                return;
+              }
+              Navigator.of(
+                context,
+              ).pop(NoteLink(targetType: _type, targetLink: url));
+            } else {
+              if (_pickedId == null) {
+                setState(() => _error = 'Pick an item first.');
+                return;
+              }
+              Navigator.of(
+                context,
+              ).pop(NoteLink(targetType: _type, targetId: _pickedId));
+            }
+          },
+          child: const Text('Add link'),
+        ),
+      ],
+    );
+  }
+}
+
+class _LinkItemPickerDialog extends StatelessWidget {
+  const _LinkItemPickerDialog({required this.title, required this.items});
+
+  final String title;
+
+  final List<(int, String)> items;
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(title),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: items.isEmpty
+            ? const Padding(
+                padding: EdgeInsets.all(16),
+                child: Text('Nothing here yet.'),
+              )
+            : ListView.builder(
+                shrinkWrap: true,
+                itemCount: items.length,
+                itemBuilder: (context, index) {
+                  final (int, String) item = items[index];
+                  return ListTile(
+                    title: Text(item.$2),
+                    onTap: () => Navigator.of(context).pop(item.$1),
+                  );
+                },
+              ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Attaches an image to a note/journal: a direct image URL or
+/// a post link (shown in a grid). No local files: the data
+/// layer has no notes image folder to copy a picked file into.
+class _AddNoteImageDialog extends StatefulWidget {
+  const _AddNoteImageDialog();
+
+  @override
+  State<_AddNoteImageDialog> createState() => _AddNoteImageDialogState();
+}
+
+class _AddNoteImageDialogState extends State<_AddNoteImageDialog> {
+  final TextEditingController _urlController = TextEditingController();
+
+  String _kind = 'url';
+
+  String? _error;
+
+  bool _picking = false;
+
+  @override
+  void dispose() {
+    _urlController.dispose();
+    super.dispose();
+  }
+
+  /// Picks a local image file, stores it in the notes folder
+  /// and returns it as a file-kind image — same bytes fallback
+  /// as the manual add (Android content URIs can come back
+  /// with no path, only bytes).
+  Future<void> _pickFile() async {
+    final FilePickerResult? result = await FilePicker.platform.pickFiles(
+      dialogTitle: 'Pick an image for this note',
+      type: FileType.image,
+      withData: true,
+    );
+    final List<PlatformFile> picked = result?.files ?? [];
+    if (picked.isEmpty || !mounted) return;
+    setState(() {
+      _picking = true;
+      _error = null;
+    });
+    try {
+      final PlatformFile file = picked.first;
+      final StudioRepository repository = StudioRepository(
+        database: context.read<AppStorage>().sqlite,
+      );
+      final String stored;
+      if (file.path != null) {
+        stored = await repository.storeLocalNotesFile(
+          File(file.path!),
+          file.name,
+        );
+      } else if (file.bytes != null) {
+        stored = await repository.storeLocalNotesFileBytes(
+          file.bytes!,
+          file.name,
+        );
+      } else {
+        throw Exception('the picked file has no readable data');
+      }
+      if (!mounted) return;
+      Navigator.of(context).pop(NoteImage.file(stored));
+    } on Exception catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _picking = false;
+        _error = 'Could not pick a file: $e';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Attach image'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SegmentedButton<String>(
+            segments: const [
+              ButtonSegment(value: 'url', label: Text('Image URL')),
+              ButtonSegment(value: 'post', label: Text('Post link')),
+              ButtonSegment(value: 'file', label: Text('File')),
+            ],
+            selected: {_kind},
+            onSelectionChanged: (selection) =>
+                setState(() => _kind = selection.single),
+          ),
+          const SizedBox(height: 16),
+          if (_kind == 'file') ...[
+            FilledButton.icon(
+              onPressed: _picking ? null : _pickFile,
+              icon: const Icon(Icons.upload_file),
+              label: Text(_picking ? 'Storing…' : 'Pick a file'),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 8),
+              Text(_error!, style: Theme.of(context).textTheme.bodySmall),
+            ],
+          ] else
+            TextField(
+              controller: _urlController,
+              decoration: InputDecoration(
+                labelText: _kind == 'post' ? 'Post link *' : 'Image URL *',
+                border: const OutlineInputBorder(),
+                errorText: _error,
+              ),
+              keyboardType: TextInputType.url,
+            ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        if (_kind != 'file')
+          FilledButton(
+            onPressed: () {
+              final String value = _urlController.text.trim();
+              if (value.isEmpty) {
+                setState(
+                  () => _error = _kind == 'post'
+                      ? 'Paste the post link.'
+                      : 'Paste the image URL.',
+                );
+                return;
+              }
+              Navigator.of(context).pop(NoteImage(kind: _kind, value: value));
+            },
+            child: const Text('Attach'),
+          ),
+      ],
     );
   }
 }

@@ -101,6 +101,8 @@ void main() {
       'Community',
       'General',
       'Wiki',
+      'Feed Favorites',
+      'Feed History',
     ]) {
       await tester.scrollUntilVisible(find.text(name), 200);
       expect(find.text(name), findsOneWidget);
@@ -153,6 +155,8 @@ void main() {
       'Community',
       'General',
       'Wiki',
+      'Feed Favorites',
+      'Feed History',
     ]) {
       expect(find.text(name), findsNothing);
     }
@@ -207,5 +211,109 @@ void main() {
       tester.element(find.byType(TabBar)),
     );
     expect(tabController.index, 1);
+  });
+
+  testWidgets('the Feed Favorites entry opens the favorites page', (
+    tester,
+  ) async {
+    env.settings.drawerMode.value = DrawerMode.feeds;
+    await tester.pumpWidget(wrap());
+    await tester.pumpAndSettle();
+    await openDrawer(tester);
+
+    await tester.scrollUntilVisible(find.text('Feed Favorites'), 200);
+    await tester.tap(find.text('Feed Favorites'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(FeedFavoritesPage), findsOneWidget);
+    final Route? route = ModalRoute.of(
+      tester.element(find.byType(FeedFavoritesPage)),
+    );
+    expect(route?.settings.name, '/feeds/favorites');
+  });
+
+  testWidgets('the Feed History entry opens the history page', (tester) async {
+    env.settings.drawerMode.value = DrawerMode.feeds;
+    await tester.pumpWidget(wrap());
+    await tester.pumpAndSettle();
+    await openDrawer(tester);
+
+    await tester.scrollUntilVisible(find.text('Feed History'), 200);
+    // scrollUntilVisible only starts the scroll animation
+    // (ensureVisible); settle before tapping, or the tap
+    // lands where the entry was, not where it ends up.
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Feed History'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(FeedHistoryPage), findsOneWidget);
+    final Route? route = ModalRoute.of(
+      tester.element(find.byType(FeedHistoryPage)),
+    );
+    expect(route?.settings.name, '/feeds/history');
+  });
+
+  testWidgets('Journal / Notes is global: visible in every mode', (
+    tester,
+  ) async {
+    for (final DrawerMode mode in [
+      DrawerMode.viewer,
+      DrawerMode.creator,
+      DrawerMode.characters,
+      DrawerMode.feeds,
+    ]) {
+      env.settings.drawerMode.value = mode;
+      await tester.pumpWidget(wrapDrawerOnly());
+      await tester.pumpAndSettle();
+      await openDrawer(tester);
+
+      await tester.scrollUntilVisible(find.text('Journal / Notes'), 200);
+      expect(find.text('Journal / Notes'), findsOneWidget);
+      // The drawer stays open between pumps; rebuild closed by
+      // pumping a fresh widget next round.
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+    }
+  });
+
+  testWidgets('Lore / Wiki shows in characters mode only', (tester) async {
+    env.settings.drawerMode.value = DrawerMode.viewer;
+    await tester.pumpWidget(wrapDrawerOnly());
+    await tester.pumpAndSettle();
+    await openDrawer(tester);
+    expect(find.text('Lore / Wiki'), findsNothing);
+
+    // The drawer stays open across pumpWidget (the Scaffold
+    // state is reused when the widget types match), so the
+    // next openDrawer tap would land on a drawer entry and
+    // close it. Pump a fresh widget first, as the
+    // 'Journal / Notes is global' test does.
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    env.settings.drawerMode.value = DrawerMode.characters;
+    await tester.pumpWidget(wrapDrawerOnly());
+    await tester.pumpAndSettle();
+    await openDrawer(tester);
+    await tester.scrollUntilVisible(find.text('Lore / Wiki'), 200);
+    await tester.pumpAndSettle();
+    expect(find.text('Lore / Wiki'), findsOneWidget);
+  });
+
+  testWidgets('the Lore / Wiki entry opens the lore page', (tester) async {
+    env.settings.drawerMode.value = DrawerMode.characters;
+    await tester.pumpWidget(wrap());
+    await tester.pumpAndSettle();
+    await openDrawer(tester);
+
+    await tester.scrollUntilVisible(find.text('Lore / Wiki'), 200);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Lore / Wiki'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(LoreWikiPage), findsOneWidget);
+    final Route? route = ModalRoute.of(
+      tester.element(find.byType(LoreWikiPage)),
+    );
+    expect(route?.settings.name, '/lore');
   });
 }

@@ -376,6 +376,35 @@ Future<void> clearCloudflareCookiesForHost(String host) async {
   }
 }
 
+/// Merges the Cloudflare transport cookies the (hidden) WebView
+/// currently holds for a FurAffinity host ([live]) into the stored
+/// `Cookie` header value [existing], returning the value to persist
+/// — or `null` when nothing persistable changed.
+///
+/// Only a `cf_clearance` change persists: `__cf_bm` rotates
+/// constantly, and persisting it would rebuild the whole client on
+/// every page (the same exclusion as the Dio fold, see
+/// `_furAffinitySessionCookiesChanged` in `client/data/dio.dart`).
+/// A fresh `__cf_bm` is still folded into the returned value when
+/// the clearance persists alongside it, and the Dio fold carries
+/// the fresh one in memory on every response either way — so a
+/// `__cf_bm`-only rotation never triggers a persist on its own.
+String? mergeFurAffinityWebViewCookies({
+  required String? existing,
+  required Map<String, String> live,
+}) {
+  final Map<String, String> jar = parseCookieHeader(existing);
+  bool clearanceChanged = false;
+  for (final MapEntry<String, String> entry in live.entries) {
+    if (jar[entry.key] != entry.value) {
+      jar[entry.key] = entry.value;
+      if (entry.key == 'cf_clearance') clearanceChanged = true;
+    }
+  }
+  if (!clearanceChanged) return null;
+  return jar.entries.map((entry) => '${entry.key}=${entry.value}').join('; ');
+}
+
 /// Copies the Cloudflare transport cookies the (hidden) WebView
 /// currently holds for a FurAffinity host into the stored identity
 /// headers, so Dio's frozen copy of `cf_clearance` follows the live
@@ -386,7 +415,8 @@ Future<void> clearCloudflareCookiesForHost(String host) async {
 /// account, so it is safe to refresh from any live WebView load —
 /// while the session cookies stay exactly as captured. Nothing is
 /// persisted when the WebView holds no clearance (a challenged or
-/// logged-out load) or when nothing changed.
+/// logged-out load) or when nothing changed — and a `__cf_bm`-only
+/// rotation never persists (see [mergeFurAffinityWebViewCookies]).
 Future<void> syncFurAffinityCloudflareCookiesFromWebView(
   IdentityClient client,
 ) async {
@@ -407,20 +437,12 @@ Future<void> syncFurAffinityCloudflareCookiesFromWebView(
   }
   if (live.isEmpty) return;
   final Map<String, String> headers = Map.of(identity.headers ?? {});
-  final Map<String, String> jar = parseCookieHeader(
-    headers[HttpHeaders.cookieHeader],
+  final String? merged = mergeFurAffinityWebViewCookies(
+    existing: headers[HttpHeaders.cookieHeader],
+    live: live,
   );
-  bool changed = false;
-  for (final MapEntry<String, String> entry in live.entries) {
-    if (jar[entry.key] != entry.value) {
-      jar[entry.key] = entry.value;
-      changed = true;
-    }
-  }
-  if (!changed) return;
-  headers[HttpHeaders.cookieHeader] = jar.entries
-      .map((entry) => '${entry.key}=${entry.value}')
-      .join('; ');
+  if (merged == null) return;
+  headers[HttpHeaders.cookieHeader] = merged;
   await client.replace(identity.copyWith(headers: headers));
 }
 

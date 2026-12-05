@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:drift/drift.dart';
 import 'package:e1547/files/files.dart';
 import 'package:e1547/follow/follow.dart';
@@ -439,6 +441,114 @@ ALTER TABLE studio_references_table ADD COLUMN category_value TEXT;
 ALTER TABLE studio_works_table ADD COLUMN published_urls TEXT NOT NULL DEFAULT '[]';
 ''';
 
+/// Round 25 additions (schema v22): the manual-works metadata,
+/// depicted characters, artist/provider contact fields, feed
+/// marks, outgoing artist requests, mainstream characters +
+/// relationships, story kinds + chapter blocks, notes/journals
+/// and Lore/Wiki entries. See the per-table docs in the models.
+///
+/// - New columns are nullable or carry a default, so existing
+///   rows survive: manual tags/description default to empty,
+///   stories `kind` defaults to `'story'`, notes `type` defaults
+///   to `'note'`, chapter `blocks` defaults to `'[]'`.
+/// - Chapter bodies are backfilled in `onUpgrade` (Dart, after
+///   this SQL runs): each non-empty body becomes one text block
+///   `[{"type":"text","data":{"text": body}}]`; empty bodies
+///   stay `'[]'`. Fresh installs have no chapters to convert.
+///
+/// Run after `characterStoriesV21Sql` on fresh installs and
+/// under `if (from < 22)` on upgrade. v22, not v21: the Stories
+/// agent already took v21 for the stories tables above.
+const String studioTablesV22Sql = '''
+ALTER TABLE studio_manual_published_table ADD COLUMN tags TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE studio_manual_published_table ADD COLUMN description TEXT NOT NULL DEFAULT '';
+ALTER TABLE studio_manual_published_table ADD COLUMN upload_date TEXT;
+ALTER TABLE studio_manual_published_table ADD COLUMN requester_name TEXT;
+ALTER TABLE studio_manual_published_table ADD COLUMN requester_contact_id INTEGER;
+ALTER TABLE studio_manual_published_table ADD COLUMN publication_links TEXT NOT NULL DEFAULT '[]';
+CREATE TABLE IF NOT EXISTS depicted_characters (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  franchise TEXT NOT NULL DEFAULT '',
+  image TEXT NOT NULL,
+  owner_contact_id INTEGER,
+  kind TEXT NOT NULL DEFAULT 'fanart',
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS manual_work_characters (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  manual_id INTEGER NOT NULL,
+  character_id INTEGER NOT NULL,
+  position INTEGER NOT NULL DEFAULT 0,
+  UNIQUE(manual_id, character_id)
+);
+ALTER TABLE contacts ADD COLUMN is_artist INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE contacts ADD COLUMN artist_pages TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE contacts ADD COLUMN provider_page TEXT;
+ALTER TABLE contacts ADD COLUMN is_self INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE contacts ADD COLUMN artist_tag TEXT;
+ALTER TABLE contacts ADD COLUMN artist_tag_source TEXT;
+ALTER TABLE contacts ADD COLUMN artist_tag_link TEXT;
+ALTER TABLE contacts ADD COLUMN character_tags TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE studio_materials_table ADD COLUMN provider_contact_id INTEGER;
+CREATE TABLE IF NOT EXISTS feed_marks (
+  key TEXT PRIMARY KEY,
+  favorite INTEGER NOT NULL DEFAULT 0,
+  watch_later INTEGER NOT NULL DEFAULT 0,
+  read INTEGER NOT NULL DEFAULT 0,
+  custom_tags TEXT NOT NULL DEFAULT '[]',
+  notes TEXT NOT NULL DEFAULT '',
+  title TEXT,
+  feed_title TEXT,
+  image_url TEXT,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS artist_requests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  artist_contact_id INTEGER NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  tags TEXT NOT NULL DEFAULT '[]',
+  "references" TEXT NOT NULL DEFAULT '[]',
+  character_ids TEXT NOT NULL DEFAULT '[]',
+  agreed_date TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  delivered_link TEXT,
+  delivered_file TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+ALTER TABLE characters_table ADD COLUMN franchise TEXT;
+ALTER TABLE characters_table ADD COLUMN source_kind TEXT;
+CREATE TABLE IF NOT EXISTS character_relationships (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  character_id INTEGER NOT NULL,
+  related_character_id INTEGER NOT NULL,
+  relation TEXT NOT NULL DEFAULT 'friend',
+  created_at TEXT NOT NULL,
+  UNIQUE(character_id, related_character_id)
+);
+ALTER TABLE character_stories_table ADD COLUMN kind TEXT NOT NULL DEFAULT 'story';
+ALTER TABLE character_chapters_table ADD COLUMN blocks TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE studio_notes_table ADD COLUMN type TEXT NOT NULL DEFAULT 'note';
+ALTER TABLE studio_notes_table ADD COLUMN tags TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE studio_notes_table ADD COLUMN images TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE studio_notes_table ADD COLUMN blocks TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE studio_notes_table ADD COLUMN links TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE studio_notes_table ADD COLUMN subtitle TEXT;
+ALTER TABLE studio_notes_table ADD COLUMN hero_image TEXT;
+ALTER TABLE studio_notes_table ADD COLUMN hero_mode TEXT;
+CREATE TABLE IF NOT EXISTS lore_entries (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  blocks TEXT NOT NULL DEFAULT '[]',
+  linked_entities TEXT NOT NULL DEFAULT '[]',
+  source TEXT NOT NULL DEFAULT 'local',
+  source_url TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+''';
+
 @DriftDatabase(
   tables: [
     IdentitiesTable,
@@ -457,7 +567,7 @@ class AppDatabase extends $AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 21;
+  int get schemaVersion => 22;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -476,6 +586,7 @@ class AppDatabase extends $AppDatabase {
         await customStatement(contactsTableV19Sql);
         await customStatement(worksCharacterV20Sql);
         await customStatement(characterStoriesV21Sql);
+        await customStatement(studioTablesV22Sql);
         await customStatement('''
               CREATE TRIGGER delete_identity_follows
               AFTER DELETE ON identities_table
@@ -585,6 +696,33 @@ class AppDatabase extends $AppDatabase {
       }
       if (from < 21) {
         await customStatement(characterStoriesV21Sql);
+      }
+      if (from < 22) {
+        await customStatement(studioTablesV22Sql);
+        // Backfill the chapter blocks: each existing plain-text
+        // body becomes a single text block (see the v22 SQL doc
+        // above). Empty bodies stay '[]' — a text block with no
+        // text is noise, and fromRow synthesizes one from the
+        // body anyway when it is read back.
+        final List<QueryRow> chapters = await customSelect(
+          'SELECT id, body FROM character_chapters_table',
+        ).get();
+        for (final QueryRow chapter in chapters) {
+          final String body = chapter.read<String>('body');
+          if (body.isEmpty) continue;
+          await customStatement(
+            'UPDATE character_chapters_table SET blocks = ? WHERE id = ?',
+            [
+              jsonEncode([
+                {
+                  'type': 'text',
+                  'data': {'text': body},
+                },
+              ]),
+              chapter.read<int>('id'),
+            ],
+          );
+        }
       }
     },
     beforeOpen: (details) => customStatement('PRAGMA foreign_keys = ON'),

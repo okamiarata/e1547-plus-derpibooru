@@ -103,15 +103,33 @@ void main() {
     await env.settle(tester, animating: true);
   }
 
+  /// Scrolls the contact grid until [target] is built and
+  /// visible: the grid is lazy, so a second-row card is not
+  /// built at all until scrolled to — a plain finder (even
+  /// skipOffstage: false) cannot see it.
+  Future<void> scrollToCard(WidgetTester tester, Finder target) async {
+    await tester.scrollUntilVisible(
+      target,
+      500,
+      scrollable: find.descendant(
+        of: find.byType(GridView),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+  }
+
   testWidgets('All shows every contact with its first method', (tester) async {
     await pumpList(tester);
     expect(find.text('Juno'), findsOneWidget);
     expect(find.text('Haida'), findsOneWidget);
-    // The third card sits below the fold of the 600px test
-    // surface: it exists, just offstage.
-    expect(find.text('Legoshi', skipOffstage: false), findsOneWidget);
     // Juno has two methods: the card shows the first and the count.
     expect(find.text('Telegram • @junolobita · +1 more'), findsOneWidget);
+    // The third card sits on the grid's second row, below the
+    // fold of the 600px test surface, and the lazy grid only
+    // builds it once scrolled to.
+    await scrollToCard(tester, find.text('Legoshi'));
+    expect(find.text('Legoshi'), findsOneWidget);
   });
 
   testWidgets('Partner shows only the partner contact', (tester) async {
@@ -160,9 +178,11 @@ void main() {
     await env.settle(tester, animating: true);
 
     // The new card sits on the grid's second row, below the
-    // fold of the 600px test surface.
-    expect(find.text('Collot', skipOffstage: false), findsOneWidget);
-    expect(find.text('@collot · +1 more', skipOffstage: false), findsOneWidget);
+    // fold of the 600px test surface: scroll it into view (the
+    // lazy grid has not built it yet).
+    await scrollToCard(tester, find.text('Collot'));
+    expect(find.text('Collot'), findsOneWidget);
+    expect(find.text('@collot · +1 more'), findsOneWidget);
     final List<Contact> saved = await repository.all();
     final Contact collot = saved.singleWhere(
       (contact) => contact.name == 'Collot',
@@ -176,6 +196,7 @@ void main() {
     tester,
   ) async {
     await pumpList(tester);
+    await scrollToCard(tester, find.text('Juno'));
     await tester.tap(find.text('Juno'));
     await env.settle(tester, animating: true);
 
@@ -193,12 +214,9 @@ void main() {
     tester,
   ) async {
     await pumpList(tester);
-    // The card sits below the fold: the finder must include
-    // offstage widgets for ensureVisible to find it at all.
-    await tester.ensureVisible(find.text('Legoshi', skipOffstage: false));
-    // The scroll animation only runs once frames are pumped —
-    // without this the tap below still sees the card offstage.
-    await tester.pumpAndSettle();
+    // The card sits on the second row: the lazy grid only
+    // builds it once scrolled to.
+    await scrollToCard(tester, find.text('Legoshi'));
     await tester.tap(find.text('Legoshi'));
     await env.settle(tester, animating: true);
 
@@ -210,14 +228,38 @@ void main() {
 
   testWidgets('the detail shows the linked characters', (tester) async {
     await pumpList(tester);
+    await scrollToCard(tester, find.text('Juno'));
     await tester.tap(find.text('Juno'));
     await env.settle(tester, animating: true);
 
     // The Characters section sits below the methods on the
-    // 600px test surface: it exists, just offstage.
-    expect(find.text('Characters', skipOffstage: false), findsOneWidget);
-    expect(find.text('Okami Arata', skipOffstage: false), findsOneWidget);
-    expect(find.text('Fursona', skipOffstage: false), findsOneWidget);
+    // 600px test surface: it exists, just offstage. Scoped to
+    // the detail page: the list page behind the pushed route
+    // also shows 'Okami Arata' in its My Contact personas row.
+    expect(
+      find.descendant(
+        of: find.byType(ContactDetailPage),
+        matching: find.text('Characters'),
+        skipOffstage: false,
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(ContactDetailPage),
+        matching: find.text('Okami Arata'),
+        skipOffstage: false,
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(ContactDetailPage),
+        matching: find.text('Fursona'),
+        skipOffstage: false,
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('the add dialog links a character from the gallery', (
@@ -232,14 +274,35 @@ void main() {
     await tester.tap(find.text('Link a character'));
     await env.settle(tester, animating: true);
 
-    await tester.tap(find.text('Okami Arata'));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('Okami Arata'),
+      ),
+    );
     await tester.tap(find.text('Done'));
     await env.settle(tester, animating: true);
 
-    // The linked character shows in the dialog (offstage after
-    // the picker closes: the dialog keeps its scroll position).
-    expect(find.text('Okami Arata', skipOffstage: false), findsOneWidget);
-    expect(find.text('Fursona', skipOffstage: false), findsOneWidget);
+    // The linked character shows in the editor dialog (offstage
+    // after the picker closes: the dialog keeps its scroll
+    // position) — scoped to the editor, since the My Contact
+    // personas row behind it also shows 'Okami Arata'.
+    expect(
+      find.descendant(
+        of: find.byType(ContactEditDialog),
+        matching: find.text('Okami Arata'),
+        skipOffstage: false,
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(ContactEditDialog),
+        matching: find.text('Fursona'),
+        skipOffstage: false,
+      ),
+      findsOneWidget,
+    );
 
     // A method is still required to save.
     await tester.ensureVisible(find.text('Add method'));

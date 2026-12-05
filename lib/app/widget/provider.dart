@@ -5,6 +5,8 @@
 /// because no two controllers should be attached to global singletons.
 library;
 
+import 'dart:async';
+
 import 'package:e1547/app/app.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/files/files.dart';
@@ -126,13 +128,21 @@ class ClientProvider
               identity: identities.identity,
               traits: traits.notifier,
               storage: storage,
-              // Persist a rotated Philomena website session: the
-              // identity changes, so this provider rebuilds the
-              // client with the new headers.
+              // Persist a rotated Philomena website session without
+              // rebuilding the client: the live Dio already carries
+              // the new header in memory (the interceptor sets it
+              // before calling back), so only the stored identity
+              // needs to catch up. A notified replace here would
+              // recreate the whole client — closing its Dio under
+              // any pending load and flashing the subtree blank
+              // through the traits loading layer — on every cookie
+              // rotation (see `IdentityClient.replaceSilently`).
               onHeadersChanged: (headers) {
                 if (identities.identity.id != identityId) return;
-                identities.replace(
-                  identities.identity.copyWith(headers: headers),
+                unawaited(
+                  identities.replaceSilently(
+                    identities.identity.copyWith(headers: headers),
+                  ),
                 );
               },
             ),

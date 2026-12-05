@@ -1,6 +1,7 @@
+import 'dart:async';
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/app/app.dart';
-import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:flutter/material.dart';
@@ -29,16 +30,80 @@ class _FeedLoad {
 }
 
 class _FeedsData {
-  const _FeedsData({required this.feeds, required this.loads});
+  const _FeedsData({
+    required this.feeds,
+    required this.loads,
+    this.journals = const [],
+  });
 
   final List<FeedSubscription> feeds;
 
   final List<_FeedLoad> loads;
+
+  /// The user's journal entries (notes of type journal only),
+  /// newest first by updated date (see [_FeedsPageState._load]).
+  final List<StudioNote> journals;
 }
 
-/// The feeds-mode Home and the `/feeds` page: the aggregated
-/// items of the subscribed feeds, grouped by feed, newest first
-/// inside each group.
+/// Which feed source the Feeds stream shows: everything, one
+/// subscribed feed, or journals (round 25 — journals are one
+/// more feed source: their entries merge into the stream with
+/// their journal card, see [_FeedsPageState._mergedItems]).
+enum FeedSourceKind { all, feed, journals }
+
+@immutable
+class FeedSourceFilter {
+  const FeedSourceFilter.all() : kind = FeedSourceKind.all, feed = null;
+
+  const FeedSourceFilter.feed(this.feed) : kind = FeedSourceKind.feed;
+
+  const FeedSourceFilter.journals()
+    : kind = FeedSourceKind.journals,
+      feed = null;
+
+  final FeedSourceKind kind;
+
+  /// The subscribed feed, when [kind] is [FeedSourceKind.feed].
+  final FeedSubscription? feed;
+
+  bool get isAll => kind == FeedSourceKind.all;
+
+  /// The sources the selector sheet offers: All + each
+  /// subscribed feed + Journals (journals are one more feed
+  /// source — see [FeedSourceFilter.journals]).
+  static List<FeedSourceFilter> availableSources(
+    List<FeedSubscription> feeds,
+  ) => [
+    const FeedSourceFilter.all(),
+    for (final FeedSubscription feed in feeds) FeedSourceFilter.feed(feed),
+    const FeedSourceFilter.journals(),
+  ];
+
+  /// Whether a fetched feed belongs in this source: every feed
+  /// for All, only the selected feed for a feed source. The
+  /// journals kind matches no feed — journal rows are gated
+  /// separately (see [_FeedsPageState._visibleJournals]), not
+  /// through the feed loads.
+  bool matches(FeedSubscription feed) => switch (kind) {
+    FeedSourceKind.all => true,
+    FeedSourceKind.feed => this.feed?.url == feed.url,
+    FeedSourceKind.journals => false,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is FeedSourceFilter &&
+      other.kind == kind &&
+      other.feed?.url == feed?.url;
+
+  @override
+  int get hashCode => Object.hash(kind, feed?.url);
+}
+
+/// The feeds-mode Home and the `/feeds` page: the subscribed
+/// feeds' items as a single chronological stream of Cards (round
+/// 25 — the old grid/list toggle is gone; `Settings.feedLayout`
+/// is dormant), newest first across all feeds.
 ///
 /// Feeds are fetched live on open and on manual refresh only —
 /// there is no background refresh (see FEEDS.md). Tapping an
@@ -49,6 +114,12 @@ class _FeedsData {
 /// [initialCategory] pre-filters the page to one category — the
 /// drawer category entries (`/feeds/news` and friends) open the
 /// page this way, while the plain `/feeds` entry shows all.
+/// The source selector ([FeedSourceFilter]) narrows the stream
+/// to one subscribed feed or to journals; it composes with the
+/// category chips (both filters apply — see
+/// [_FeedsPageState._visibleLoads]) — except journals, which
+/// ignore the category filter (see
+/// [_FeedsPageState._visibleJournals]).
 class FeedsPage extends StatefulWidget {
   const FeedsPage({
     super.key,
@@ -75,6 +146,14 @@ class FeedsPage extends StatefulWidget {
   State<FeedsPage> createState() => _FeedsPageState();
 }
 
+/// One row of the merged Feeds stream: either a feed item (with
+/// its feed) or a journal entry — never both, never neither.
+typedef _StreamRow = ({
+  FeedItem? item,
+  FeedSubscription? feed,
+  StudioNote? journal,
+});
+
 class _FeedsPageState extends State<FeedsPage> {
   late final FeedRepository _repository = FeedRepository(
     database: context.read<AppStorage>().sqlite,
@@ -82,19 +161,44 @@ class _FeedsPageState extends State<FeedsPage> {
 
   late final FeedClient _client = widget.client ?? FeedClient();
 
+  /// The studio store, for the journal entries that merge into
+  /// the stream (see [_load]).
+  late final StudioRepository _studioRepository = StudioRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+
   late Future<_FeedsData> _dataFuture = _load();
 
   FeedCategory? _filter;
 
+  /// The source selector's current choice (All by default).
+  /// Composes with [_filter]: both apply to the merged stream
+  /// (see [_visibleLoads]).
+  FeedSourceFilter _source = const FeedSourceFilter.all();
+
+  /// Journals reloaded by the notes-only signal (see
+  /// [_refreshJournals]): null means "use the journals from the
+  /// last full [_load]" — a full refresh resets it.
+  List<StudioNote>? _journalsOverride;
+
   Future<_FeedsData> _load() async {
     final List<FeedSubscription> feeds = await _repository.all();
+    // Journals are one more feed source: every journal entry
+    // (notes of type journal only — plain notes stay out of
+    // the stream) joins the merged stream, newest first by
+    // updated date (the same order the Journal page lists
+    // them in).
+    final List<StudioNote> journals = (await _studioRepository.allNotes())
+        .where((note) => note.isJournal)
+        .toList();
     final List<_FeedLoad> loads = await Future.wait(
       feeds.map((feed) async {
         try {
           final FeedParseResult result = await _client.fetchFeed(feed.url);
           // Keep the stored title in sync with the feed's own
-          // title: a feed that renames itself renames its group
-          // header, without touching the URL or category.
+          // title: a feed that renames itself renames its card
+          // header and source-sheet row, without touching the
+          // URL or category.
           final String? fetchedTitle = result.title?.trim();
           if (fetchedTitle != null &&
               fetchedTitle.isNotEmpty &&
@@ -107,7 +211,7 @@ class _FeedsPageState extends State<FeedsPage> {
         }
       }),
     );
-    return _FeedsData(feeds: feeds, loads: loads);
+    return _FeedsData(feeds: feeds, loads: loads, journals: journals);
   }
 
   @override
@@ -115,6 +219,11 @@ class _FeedsPageState extends State<FeedsPage> {
     super.initState();
     _filter = widget.initialCategory;
     FeedRepository.version.addListener(_refresh);
+    // Journals edited in their detail page reload here WITHOUT
+    // refetching any feed: StudioRepository.notesVersion bumps
+    // only on note/journal CRUD, never on feed-mark writes (a
+    // like tap must not refetch the feeds).
+    StudioRepository.notesVersion.addListener(_refreshJournals);
   }
 
   @override
@@ -135,6 +244,7 @@ class _FeedsPageState extends State<FeedsPage> {
   @override
   void dispose() {
     FeedRepository.version.removeListener(_refresh);
+    StudioRepository.notesVersion.removeListener(_refreshJournals);
     super.dispose();
   }
 
@@ -146,6 +256,21 @@ class _FeedsPageState extends State<FeedsPage> {
     // notifies the repository version listener).
     setState(() {
       _dataFuture = _load();
+      _journalsOverride = null;
+    });
+  }
+
+  /// Reloads ONLY the journals (local query, no network): a
+  /// journal edited in its detail page resurfaces in the stream
+  /// — retitled, reordered by its new updated date — without
+  /// refetching any feed.
+  Future<void> _refreshJournals() async {
+    final List<StudioNote> journals = (await _studioRepository.allNotes())
+        .where((note) => note.isJournal)
+        .toList();
+    if (!mounted) return;
+    setState(() {
+      _journalsOverride = journals;
     });
   }
 
@@ -156,21 +281,7 @@ class _FeedsPageState extends State<FeedsPage> {
         child: DefaultAppBar(
           title: const Text('Feeds'),
           actions: [
-            ValueListenableBuilder<FeedLayout>(
-              valueListenable: context.watch<Settings>().feedLayout,
-              builder: (context, layout, _) => IconButton(
-                icon: Icon(
-                  layout == FeedLayout.list ? Icons.grid_view : Icons.list,
-                ),
-                tooltip: layout == FeedLayout.list
-                    ? 'Show as grid'
-                    : 'Show as list',
-                onPressed: () => context.read<Settings>().feedLayout.value =
-                    layout == FeedLayout.list
-                    ? FeedLayout.grid
-                    : FeedLayout.list,
-              ),
-            ),
+            _sourceButton(),
             IconButton(
               icon: const Icon(Icons.refresh),
               tooltip: 'Refresh feeds',
@@ -210,53 +321,265 @@ class _FeedsPageState extends State<FeedsPage> {
               }
               final _FeedsData data =
                   snapshot.data ?? const _FeedsData(feeds: [], loads: []);
-              if (data.feeds.isEmpty) {
+              // A journal edit since the last full load replaces
+              // only the journals of the stream (see
+              // [_refreshJournals]) — the feeds are untouched.
+              final _FeedsData effective = _journalsOverride == null
+                  ? data
+                  : _FeedsData(
+                      feeds: data.feeds,
+                      loads: data.loads,
+                      journals: _journalsOverride!,
+                    );
+              // The empty state only shows when there is nothing
+              // at all to read — journals alone are a stream
+              // too, even with no feed subscribed.
+              if (effective.feeds.isEmpty && effective.journals.isEmpty) {
                 return _emptyState(context);
               }
-              final List<_FeedLoad> visible = _filter == null
-                  ? data.loads
-                  : data.loads
-                        .where((load) => load.feed.category == _filter)
-                        .toList();
-              final List<FeedCategory> present = data.feeds
+              final List<_FeedLoad> visible = _visibleLoads(effective);
+              final List<StudioNote> visibleJournals = _visibleJournals(
+                effective,
+              );
+              final List<FeedCategory> present = effective.feeds
                   .map((feed) => feed.category)
                   .toSet()
                   .toList();
-              return ValueListenableBuilder<FeedLayout>(
-                valueListenable: context.watch<Settings>().feedLayout,
-                builder: (context, layout, _) => ListView(
-                  padding: LimitedWidthLayout.of(
-                    context,
-                  ).padding.add(defaultActionListPadding),
-                  children: [
-                    if (present.length > 1) _filterChips(present),
-                    for (final _FeedLoad load in visible) ...[
-                      _groupHeader(context, load),
-                      if (load.error != null)
-                        _errorCard(load)
-                      else if (load.items.isEmpty)
-                        const Card(
-                          child: ListTile(
-                            leading: Icon(Icons.inbox),
-                            title: Text('No items yet'),
-                            subtitle: Text(
-                              'This feed published nothing the app could read.',
-                            ),
+              // One merged chronological stream (not grouped by
+              // feed): the card carries the feed icon + name, so
+              // the group headers are redundant. Failed feeds
+              // still get their error card, above the stream —
+              // one dead feed must not hide the others.
+              final List<_StreamRow> merged = _mergedItems(
+                visible,
+                visibleJournals,
+              );
+              final List<_FeedLoad> failed = visible
+                  .where((load) => load.error != null)
+                  .toList();
+              return ListView(
+                padding: LimitedWidthLayout.of(
+                  context,
+                ).padding.add(defaultActionListPadding),
+                children: [
+                  // Shortcuts to the saved sections (the same
+                  // pages the drawer entries open): two small
+                  // buttons above the stream, no clutter.
+                  Row(
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (context) => const FeedFavoritesPage(),
                           ),
-                        )
-                      else if (layout == FeedLayout.grid)
-                        _itemGrid(load.items)
-                      else
-                        for (final FeedItem item in load.items) _itemCard(item),
+                        ),
+                        icon: const Icon(Icons.favorite, size: 18),
+                        label: const Text('Favorites'),
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton.icon(
+                        onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (context) => const FeedHistoryPage(),
+                          ),
+                        ),
+                        icon: const Icon(Icons.history, size: 18),
+                        label: const Text('History'),
+                      ),
                     ],
-                  ],
-                ),
+                  ),
+                  const SizedBox(height: 8),
+                  if (present.length > 1) _filterChips(present),
+                  for (final _FeedLoad load in failed) _errorCard(load),
+                  if (merged.isEmpty && failed.isEmpty)
+                    const Card(
+                      child: ListTile(
+                        leading: Icon(Icons.inbox),
+                        title: Text('No items yet'),
+                        subtitle: Text(
+                          'These feeds published nothing the app could read.',
+                        ),
+                      ),
+                    )
+                  else
+                    for (final _StreamRow row in merged)
+                      if (row.journal != null)
+                        // A journal row renders with its journal
+                        // card — the same card the Journal page
+                        // and the Favorites page use, with its
+                        // own like heart and "+" quick-save.
+                        // Tapping it opens the journal detail
+                        // (the card's default tap).
+                        JournalEntryCard(
+                          key: ValueKey('journal:${row.journal!.id}'),
+                          note: row.journal!,
+                        )
+                      else
+                        FeedItemCard(
+                          key: ValueKey(row.item!.link),
+                          item: row.item!,
+                          readerContentBuilder: widget.readerContentBuilder,
+                        ),
+                ],
               );
             },
           ),
         ),
       ),
     );
+  }
+
+  /// The loads the stream shows: the category chips narrow by
+  /// the feed's category, the source selector narrows by feed —
+  /// both filters apply (AND), so picking a source and a
+  /// category shows only that source's items in that category.
+  /// A source whose feed was removed since the page opened
+  /// falls back to All instead of showing an empty stream.
+  /// Journals are NOT filtered here — they ignore the category
+  /// chips entirely (see [_visibleJournals]).
+  List<_FeedLoad> _visibleLoads(_FeedsData data) {
+    FeedSourceFilter source = _source;
+    if (source.kind == FeedSourceKind.feed &&
+        !data.feeds.any((feed) => feed.url == source.feed?.url)) {
+      source = const FeedSourceFilter.all();
+    }
+    return data.loads
+        .where(
+          (load) =>
+              (_filter == null || load.feed.category == _filter) &&
+              source.matches(load.feed),
+        )
+        .toList();
+  }
+
+  /// The journal entries the stream shows: all of them for All
+  /// and for the journals source, none for a single-feed source
+  /// (picking one feed shows only that feed's items).
+  ///
+  /// Journals IGNORE the feed-category filter (coordinator
+  /// decision): journals carry their own tags, not feed
+  /// categories, so a category chip never hides a journal.
+  List<StudioNote> _visibleJournals(_FeedsData data) => switch (_source.kind) {
+    FeedSourceKind.all || FeedSourceKind.journals => data.journals,
+    FeedSourceKind.feed => const [],
+  };
+
+  /// All items of [loads] plus [journals] in one list, newest
+  /// first — one chronological stream, not grouped by source.
+  ///
+  /// ORDERING RULE (round 25): feed items sort by their
+  /// published date, journals by their updated date (the same
+  /// timestamp the Journal page sorts by — an edited journal
+  /// resurfaces); the two kinds merge into one chronological
+  /// stream, newest first. Undated feed items keep feed order,
+  /// after the dated ones — the same rule the parser sorts each
+  /// feed by. A journal always carries an updated date (rows
+  /// written before schema v22 read the epoch), so journals
+  /// always take part in the dated ordering.
+  List<_StreamRow> _mergedItems(
+    List<_FeedLoad> loads,
+    List<StudioNote> journals,
+  ) {
+    final List<_StreamRow> merged = [
+      for (final _FeedLoad load in loads)
+        for (final FeedItem item in load.items)
+          (item: item, feed: load.feed, journal: null),
+      for (final StudioNote journal in journals)
+        (item: null, feed: null, journal: journal),
+    ];
+    merged.sort((a, b) {
+      final DateTime? da = a.item?.published ?? a.journal?.updatedAt;
+      final DateTime? db = b.item?.published ?? b.journal?.updatedAt;
+      if (da == null && db == null) return 0;
+      if (da == null) return 1;
+      if (db == null) return -1;
+      return db.compareTo(da);
+    });
+    return merged;
+  }
+
+  /// The source selector button in the app bar, like the
+  /// gallery's source switcher button: the current source's
+  /// favicon with a chevron (the RSS icon for All, a book for
+  /// Journals). Opens the source sheet ([_showSourceSheet]).
+  Widget _sourceButton() {
+    final FeedSourceFilter source = _source;
+    final String? feedUrl = source.feed?.url;
+    return InkWell(
+      borderRadius: const BorderRadius.all(Radius.circular(4)),
+      onTap: () => _showSourceSheet(),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (source.kind == FeedSourceKind.journals)
+              const Icon(Icons.book, size: 26)
+            else
+              FeedSourceIcon(feedUrl: feedUrl, size: 26),
+            const SizedBox(width: 2),
+            const Dimmed(child: Icon(Icons.keyboard_arrow_down, size: 18)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// The source sheet: All + each subscribed feed + Journals,
+  /// with the current source checked. Picking one filters the
+  /// stream to that source (the category chips keep applying
+  /// on top — except for Journals, which ignore them).
+  /// Built from [FeedSourceFilter.availableSources].
+  Future<void> _showSourceSheet() async {
+    final List<FeedSubscription> feeds = (await _repository.all())
+      ..sort(
+        (a, b) => a.displayTitle.toLowerCase().compareTo(
+          b.displayTitle.toLowerCase(),
+        ),
+      );
+    if (!mounted) return;
+    final FeedSourceFilter? picked =
+        await showModalBottomSheet<FeedSourceFilter>(
+          context: context,
+          showDragHandle: true,
+          builder: (sheetContext) => ListView(
+            shrinkWrap: true,
+            padding: defaultActionListPadding,
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 8, 16, 8),
+                child: Text(
+                  'Feed source',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                ),
+              ),
+              for (final FeedSourceFilter source
+                  in FeedSourceFilter.availableSources(feeds))
+                ListTile(
+                  leading: source.kind == FeedSourceKind.journals
+                      ? const Icon(Icons.book, size: 26)
+                      : FeedSourceIcon(feedUrl: source.feed?.url, size: 26),
+                  title: Text(
+                    source.isAll
+                        ? 'All feeds'
+                        : source.kind == FeedSourceKind.journals
+                        ? 'Journals'
+                        : source.feed?.displayTitle ?? source.feed?.url ?? '',
+                  ),
+                  subtitle: source.isAll
+                      ? null
+                      : source.kind == FeedSourceKind.journals
+                      ? const Text('Your journal entries')
+                      : Text(source.feed?.category.label ?? ''),
+                  trailing: source == _source ? const Icon(Icons.check) : null,
+                  onTap: () => Navigator.of(sheetContext).pop(source),
+                ),
+            ],
+          ),
+        );
+    if (picked != null && mounted) {
+      setState(() => _source = picked);
+    }
   }
 
   Widget _emptyState(BuildContext context) {
@@ -320,36 +643,6 @@ class _FeedsPageState extends State<FeedsPage> {
     );
   }
 
-  Widget _groupHeader(BuildContext context, _FeedLoad load) {
-    return Padding(
-      padding: const EdgeInsets.only(top: 16, bottom: 8),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              load.feed.displayTitle,
-              style: Theme.of(context).textTheme.titleMedium,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          const SizedBox(width: 8),
-          Text(
-            load.error != null
-                ? 'failed'
-                : '${load.items.length} item${load.items.length == 1 ? '' : 's'}',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          const SizedBox(width: 8),
-          Text(
-            load.feed.category.label,
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _errorCard(_FeedLoad load) {
     return Card(
       child: ListTile(
@@ -364,78 +657,248 @@ class _FeedsPageState extends State<FeedsPage> {
       ),
     );
   }
+}
 
-  void _openReader(BuildContext context, FeedItem item) {
+/// A feed's icon: the subscribed feed's favicon (the site's own
+/// `/favicon.ico`, the same approach as Useful Pages — see
+/// [usefulPageFaviconUrl]), with the RSS icon as fallback when
+/// the feed has no reachable favicon. [feedUrl] is the feed's
+/// URL (or an item link — the origin is what matters); null
+/// means "All feeds" and always shows the RSS icon.
+class FeedSourceIcon extends StatelessWidget {
+  const FeedSourceIcon({super.key, required this.feedUrl, this.size = 20});
+
+  final String? feedUrl;
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final String? faviconUrl = feedUrl == null
+        ? null
+        : usefulPageFaviconUrl(feedUrl!);
+    if (faviconUrl == null) return Icon(Icons.rss_feed, size: size);
+    return CachedNetworkImage(
+      imageUrl: faviconUrl,
+      width: size,
+      height: size,
+      fit: BoxFit.contain,
+      cacheManager: context.read<BaseCacheManager>(),
+      placeholder: (context, url) => Icon(Icons.rss_feed, size: size),
+      errorWidget: (context, url, error) => Icon(Icons.rss_feed, size: size),
+    );
+  }
+}
+
+/// The studio repository for the feed-mark buttons, when the
+/// widget tree provides one ([AppStorage]). Null in a bare
+/// context (e.g. a reader test without the provider) — the
+/// like/quick-save buttons hide instead of crashing.
+StudioRepository? _maybeStudioRepository(BuildContext context) {
+  try {
+    return StudioRepository(database: context.read<AppStorage>().sqlite);
+  } on Object catch (_) {
+    return null;
+  }
+}
+
+/// Loads one item's [FeedMark] and refreshes it whenever the
+/// studio store changes, so the like, the quick-save flags, the
+/// manual tags and the note stay current on the card. The state
+/// using this mixin must be keyed by the item link (see
+/// [FeedItemCard]) so a reused state never shows another
+/// item's mark.
+mixin _FeedMarkWatcher<T extends StatefulWidget> on State<T> {
+  StudioRepository? studio;
+
+  FeedMark? mark;
+
+  bool _watching = false;
+
+  /// The mark key of the item this state shows (its link URL).
+  String get markKey;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    studio ??= _maybeStudioRepository(context);
+    if (studio != null && !_watching) {
+      _watching = true;
+      StudioRepository.version.addListener(_reloadMark);
+      _reloadMark();
+    }
+  }
+
+  @override
+  void dispose() {
+    if (_watching) {
+      StudioRepository.version.removeListener(_reloadMark);
+    }
+    super.dispose();
+  }
+
+  void _reloadMark() {
+    unawaited(_loadMark());
+  }
+
+  Future<void> _loadMark() async {
+    final FeedMark? loaded = await studio?.getFeedMark(markKey);
+    if (mounted) {
+      setState(() => mark = loaded);
+    }
+  }
+}
+
+/// One feed item as a Card (round 25 — replaces the old grid
+/// tiles and list rows; feed items are Cards, never a list):
+///
+/// - Header: the item's first image ([FeedItem.imageUrl] —
+///   the parser already falls back to the first `<img>` in the
+///   content, so no header when the feed provides no image).
+/// - The feed's icon + name, date and kind.
+/// - The FULL title (no truncation).
+/// - A small preview of the text (the plain-text summary).
+/// - Content tags: the feed's original tags AND the manually
+///   added ones, visually distinguishable — manual tags carry
+///   a pencil avatar.
+/// - A note (from the Edit dialog) at the BOTTOM of the card.
+/// - The like heart and the "+" quick-save ([FeedItemActions])
+///   on the right of the body.
+///
+/// Tapping the card opens the in-app reader. The state is keyed
+/// by the item link — always construct with
+/// `key: ValueKey(item.link)` so a reused card never shows
+/// another item's mark.
+class FeedItemCard extends StatefulWidget {
+  const FeedItemCard({
+    super.key,
+    required this.item,
+    this.readerContentBuilder,
+  });
+
+  final FeedItem item;
+
+  /// Test seam, forwarded to [FeedReaderPage].
+  final Widget Function(BuildContext context, FeedItem item)?
+  readerContentBuilder;
+
+  @override
+  State<FeedItemCard> createState() => _FeedItemCardState();
+}
+
+class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
+  @override
+  String get markKey => widget.item.link;
+
+  void _openReader() {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (context) => FeedReaderPage(
-          item: item,
+          item: widget.item,
           contentBuilder: widget.readerContentBuilder,
         ),
       ),
     );
   }
 
-  /// One feed's items as a grid of cards (the grid layout): the
-  /// item image on top when the feed provides one, else the kind
-  /// icon — never a broken tile — with the title and date below.
-  Widget _itemGrid(List<FeedItem> items) {
-    return GridView.builder(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      padding: EdgeInsets.zero,
-      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: 240,
-        mainAxisExtent: 250,
-        mainAxisSpacing: 8,
-        crossAxisSpacing: 8,
-      ),
-      itemCount: items.length,
-      itemBuilder: (context, index) => _gridCard(items[index]),
-    );
-  }
-
-  Widget _gridCard(FeedItem item) {
+  @override
+  Widget build(BuildContext context) {
+    final FeedItem item = widget.item;
+    final List<String> manualTags = mark?.customTags ?? const [];
+    final String rawNote = mark?.notes ?? '';
+    final String? note = rawNote.trim().isEmpty ? null : rawNote.trim();
     return Card(
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: () => _openReader(context, item),
+        onTap: _openReader,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Expanded(
-              child: item.imageUrl != null
-                  ? CachedNetworkImage(
-                      imageUrl: item.imageUrl!,
-                      fit: BoxFit.cover,
-                      cacheManager: context.read<BaseCacheManager>(),
-                      placeholder: (context, url) => _gridIcon(item),
-                      errorWidget: (context, url, error) => _gridIcon(item),
-                    )
-                  : _gridIcon(item),
-            ),
+            if (item.imageUrl != null)
+              CachedNetworkImage(
+                imageUrl: item.imageUrl!,
+                height: 180,
+                width: double.infinity,
+                fit: BoxFit.cover,
+                cacheManager: context.read<BaseCacheManager>(),
+                placeholder: (context, url) => _headerFallback(item),
+                errorWidget: (context, url, error) => _headerFallback(item),
+              ),
             Padding(
-              padding: const EdgeInsets.all(8),
-              child: Column(
+              padding: const EdgeInsets.all(12),
+              child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    item.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.titleSmall,
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            FeedSourceIcon(feedUrl: item.feedUrl),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                [
+                                  item.feedTitle,
+                                  if (item.published != null)
+                                    DateFormatting.named(item.published!),
+                                  item.kind.label,
+                                ].join(' • '),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          item.title,
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        if (item.summary != null) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            item.summary!,
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                        if (item.tags.isNotEmpty || manualTags.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              for (final String tag in item.tags)
+                                Chip(
+                                  label: Text(tag),
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                              for (final String tag in manualTags)
+                                Chip(
+                                  label: Text(tag),
+                                  avatar: const Icon(Icons.edit, size: 14),
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                            ],
+                          ),
+                        ],
+                        if (note != null) ...[
+                          const SizedBox(height: 8),
+                          const Divider(height: 1),
+                          const SizedBox(height: 8),
+                          Text(
+                            note,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    [
-                      if (item.published != null)
-                        DateFormatting.named(item.published!),
-                      item.kind.label,
-                    ].join(' • '),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
+                  const SizedBox(width: 4),
+                  FeedItemActions(item: item),
                 ],
               ),
             ),
@@ -445,27 +908,271 @@ class _FeedsPageState extends State<FeedsPage> {
     );
   }
 
-  Widget _gridIcon(FeedItem item) => ColoredBox(
+  Widget _headerFallback(FeedItem item) => ColoredBox(
     color: Theme.of(context).colorScheme.surfaceContainerHighest,
-    child: Icon(feedItemKindIcon(item.kind), size: 40),
+    child: SizedBox(
+      height: 180,
+      child: Center(child: Icon(feedItemKindIcon(item.kind), size: 40)),
+    ),
+  );
+}
+
+/// The like heart and the "+" quick-save for one feed item,
+/// shared by the feed card and the reader (the same buttons in
+/// both places):
+///
+/// - The heart marks the item as favorite (tap again unmarks).
+/// - The "+" sits above the heart (mirroring the gallery post
+///   detail quick-save) and opens the menu: Watch Later,
+///   Mark as read, Edit (custom tags + notes), Open in browser.
+///
+/// The buttons hide when the tree provides no [AppStorage]
+/// (see [_maybeStudioRepository]) — the card and the reader
+/// still render without them.
+class FeedItemActions extends StatefulWidget {
+  const FeedItemActions({
+    super.key,
+    required this.item,
+    this.direction = Axis.vertical,
+  });
+
+  final FeedItem item;
+
+  /// Vertical on the card (the "+" above the heart), horizontal
+  /// in the reader's app bar.
+  final Axis direction;
+
+  @override
+  State<FeedItemActions> createState() => _FeedItemActionsState();
+}
+
+class _FeedItemActionsState extends State<FeedItemActions>
+    with _FeedMarkWatcher {
+  @override
+  String get markKey => widget.item.link;
+
+  /// Snapshots the item into the mark, so Favorites / Watch
+  /// Later / History can render the item after the feed
+  /// refreshes (the live feed may no longer carry it).
+  Future<void> _setFields({
+    bool? favorite,
+    bool? watchLater,
+    bool? read,
+  }) async {
+    final FeedItem item = widget.item;
+    await studio?.setFeedMarkFields(
+      item.link,
+      favorite: favorite,
+      watchLater: watchLater,
+      read: read,
+      title: item.title,
+      feedTitle: item.feedTitle,
+      imageUrl: item.imageUrl,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (studio == null) return const SizedBox.shrink();
+    final bool favorite = mark?.favorite ?? false;
+    final bool watchLater = mark?.watchLater ?? false;
+    final bool read = mark?.read ?? false;
+    return Flex(
+      direction: widget.direction,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        PopupMenuButton<String>(
+          icon: const Icon(Icons.add),
+          tooltip: 'Save options',
+          onSelected: (String action) async {
+            switch (action) {
+              case 'watch_later':
+                await _setFields(watchLater: !watchLater);
+              case 'read':
+                await _setFields(read: !read);
+              case 'edit':
+                if (context.mounted) {
+                  await showFeedItemEditDialog(
+                    context,
+                    item: widget.item,
+                    mark: mark,
+                  );
+                }
+              case 'browser':
+                await launch(widget.item.link);
+            }
+          },
+          itemBuilder: (context) => [
+            PopupMenuItem<String>(
+              value: 'watch_later',
+              child: Row(
+                children: [
+                  Icon(watchLater ? Icons.check : Icons.watch_later_outlined),
+                  const SizedBox(width: 16),
+                  Flexible(
+                    child: Text(
+                      watchLater ? 'Remove from Watch Later' : 'Watch Later',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            PopupMenuItem<String>(
+              value: 'read',
+              child: Row(
+                children: [
+                  Icon(
+                    read
+                        ? Icons.remove_circle_outline
+                        : Icons.mark_email_read_outlined,
+                  ),
+                  const SizedBox(width: 16),
+                  Flexible(
+                    child: Text(read ? 'Mark as unread' : 'Mark as read'),
+                  ),
+                ],
+              ),
+            ),
+            const PopupMenuItem<String>(
+              value: 'edit',
+              child: Row(
+                children: [
+                  Icon(Icons.edit_outlined),
+                  SizedBox(width: 16),
+                  Flexible(child: Text('Edit tags and notes')),
+                ],
+              ),
+            ),
+            const PopupMenuItem<String>(
+              value: 'browser',
+              child: Row(
+                children: [
+                  Icon(Icons.open_in_browser),
+                  SizedBox(width: 16),
+                  Flexible(child: Text('Open in browser')),
+                ],
+              ),
+            ),
+          ],
+        ),
+        IconButton(
+          icon: Icon(
+            favorite ? Icons.favorite : Icons.favorite_border,
+            color: favorite ? Colors.pinkAccent : null,
+          ),
+          tooltip: favorite ? 'Remove from favorites' : 'Add to favorites',
+          onPressed: () => _setFields(favorite: !favorite),
+        ),
+      ],
+    );
+  }
+}
+
+/// The Edit dialog for one feed item (the "+" menu's Edit):
+/// custom tags (comma-separated — the Feeds search matches
+/// them) and a note (shown at the bottom of the card, and
+/// matched by the Feeds search too). Saving stores the item's
+/// title/feed/image snapshots alongside, so the saved sections
+/// can render the item after the feed refreshes.
+///
+/// The dialog owns its controllers (a dialog must dispose them
+/// when its own subtree is disposed, not right after
+/// `showDialog` returns — the route still animates out then,
+/// its TextFields still mounted, and using a disposed
+/// controller throws).
+Future<void> showFeedItemEditDialog(
+  BuildContext context, {
+  required FeedItem item,
+  FeedMark? mark,
+}) async {
+  final StudioRepository? repository = _maybeStudioRepository(context);
+  if (repository == null) return;
+  final ({String tags, String notes})? saved =
+      await showDialog<({String tags, String notes})>(
+        context: context,
+        builder: (context) => _FeedItemEditDialog(mark: mark),
+      );
+  if (saved == null) return;
+  final List<String> tags = [];
+  for (final String tag in saved.tags.split(',')) {
+    final String trimmed = tag.trim();
+    if (trimmed.isNotEmpty && !tags.contains(trimmed)) tags.add(trimmed);
+  }
+  await repository.setFeedMarkFields(
+    item.link,
+    customTags: tags,
+    notes: saved.notes.trim(),
+    title: item.title,
+    feedTitle: item.feedTitle,
+    imageUrl: item.imageUrl,
+  );
+}
+
+class _FeedItemEditDialog extends StatefulWidget {
+  const _FeedItemEditDialog({this.mark});
+
+  final FeedMark? mark;
+
+  @override
+  State<_FeedItemEditDialog> createState() => _FeedItemEditDialogState();
+}
+
+class _FeedItemEditDialogState extends State<_FeedItemEditDialog> {
+  late final TextEditingController _tagsController = TextEditingController(
+    text: (widget.mark?.customTags ?? []).join(', '),
+  );
+  late final TextEditingController _notesController = TextEditingController(
+    text: widget.mark?.notes ?? '',
   );
 
-  Widget _itemCard(FeedItem item) {
-    return Card(
-      child: ListTile(
-        leading: Icon(feedItemKindIcon(item.kind)),
-        title: Text(item.title, maxLines: 2, overflow: TextOverflow.ellipsis),
-        subtitle: Text(
-          [
-            if (item.published != null) DateFormatting.named(item.published!),
-            item.kind.label,
-            if (item.summary != null) item.summary!,
-          ].join(' • '),
-          maxLines: 3,
-          overflow: TextOverflow.ellipsis,
-        ),
-        onTap: () => _openReader(context, item),
+  @override
+  void dispose() {
+    _tagsController.dispose();
+    _notesController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Edit tags and notes'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _tagsController,
+            decoration: const InputDecoration(
+              labelText: 'Tags',
+              hintText: 'tag one, tag two',
+              border: OutlineInputBorder(),
+            ),
+            textInputAction: TextInputAction.next,
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _notesController,
+            decoration: const InputDecoration(
+              labelText: 'Note',
+              hintText: 'A note for this item',
+              border: OutlineInputBorder(),
+            ),
+            maxLines: 4,
+            minLines: 2,
+          ),
+        ],
       ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(
+            context,
+          ).pop((tags: _tagsController.text, notes: _notesController.text)),
+          child: const Text('Save'),
+        ),
+      ],
     );
   }
 }
@@ -618,130 +1325,150 @@ class _FeedsManagePageState extends State<FeedsManagePage> {
   }
 
   Future<void> _showAddDialog() async {
-    final TextEditingController urlController = TextEditingController();
-    FeedCategory category = FeedCategory.general;
-    String? error;
-    bool busy = false;
     final bool? added = await showDialog<bool>(
       context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Add a feed'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: urlController,
-                decoration: const InputDecoration(
-                  labelText: 'Feed URL',
-                  hintText: 'https://www.flayrah.com/rss.xml',
-                  border: OutlineInputBorder(),
-                ),
-                keyboardType: TextInputType.url,
-                autofocus: true,
-              ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<FeedCategory>(
-                initialValue: category,
-                decoration: const InputDecoration(
-                  labelText: 'Category',
-                  border: OutlineInputBorder(),
-                ),
-                items: FeedCategory.values
-                    .map(
-                      (value) => DropdownMenuItem(
-                        value: value,
-                        child: Text(value.label),
-                      ),
-                    )
-                    .toList(),
-                onChanged: (value) {
-                  if (value != null) {
-                    setDialogState(() => category = value);
-                  }
-                },
-              ),
-              if (error != null) ...[
-                const SizedBox(height: 12),
-                Text(
-                  error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-              ],
-              if (busy) ...[
-                const SizedBox(height: 12),
-                const LinearProgressIndicator(),
-              ],
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: busy
-                  ? null
-                  : () async {
-                      String url = urlController.text.trim();
-                      if (url.isEmpty) {
-                        setDialogState(() => error = 'Enter a feed URL.');
-                        return;
-                      }
-                      if (!url.startsWith('http://') &&
-                          !url.startsWith('https://')) {
-                        url = 'https://$url';
-                      }
-                      // A YouTube channel or playlist page URL
-                      // becomes its feed URL; anything else is
-                      // used as-is.
-                      url = youTubeFeedUrlFrom(url) ?? url;
-                      setDialogState(() {
-                        error = null;
-                        busy = true;
-                      });
-                      if (await _repository.hasUrl(url)) {
-                        setDialogState(() {
-                          busy = false;
-                          error = 'That feed is already subscribed.';
-                        });
-                        return;
-                      }
-                      try {
-                        final FeedParseResult result = await _client.fetchFeed(
-                          url,
-                        );
-                        final String? title = result.title?.trim();
-                        await _repository.insert(
-                          FeedSubscription(
-                            url: url,
-                            title: title != null && title.isNotEmpty
-                                ? title
-                                : null,
-                            category: category,
-                          ),
-                        );
-                        if (context.mounted) {
-                          Navigator.of(context).pop(true);
-                        }
-                      } on FeedParseException catch (parseError) {
-                        setDialogState(() {
-                          busy = false;
-                          error = parseError.message;
-                        });
-                      }
-                    },
-              child: const Text('Add'),
-            ),
-          ],
-        ),
-      ),
+      builder: (context) =>
+          _AddFeedDialog(repository: _repository, client: _client),
     );
-    urlController.dispose();
     if (added == true && mounted) {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(const SnackBar(content: Text('Feed added')));
     }
+  }
+}
+
+/// The Add-a-feed dialog, owning its own controller (see
+/// [showFeedItemEditDialog]: disposing right after `showDialog`
+/// returns uses a disposed controller while the route still
+/// animates out — and this TextField has autofocus, which
+/// makes the focus issue likelier).
+class _AddFeedDialog extends StatefulWidget {
+  const _AddFeedDialog({required this.repository, required this.client});
+
+  final FeedRepository repository;
+
+  final FeedClient client;
+
+  @override
+  State<_AddFeedDialog> createState() => _AddFeedDialogState();
+}
+
+class _AddFeedDialogState extends State<_AddFeedDialog> {
+  final TextEditingController _urlController = TextEditingController();
+
+  FeedCategory _category = FeedCategory.general;
+
+  String? _error;
+
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _urlController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _add() async {
+    String url = _urlController.text.trim();
+    if (url.isEmpty) {
+      setState(() => _error = 'Enter a feed URL.');
+      return;
+    }
+    if (!url.startsWith('http://') && !url.startsWith('https://')) {
+      url = 'https://$url';
+    }
+    // A YouTube channel or playlist page URL becomes its
+    // feed URL; anything else is used as-is.
+    url = youTubeFeedUrlFrom(url) ?? url;
+    setState(() {
+      _error = null;
+      _busy = true;
+    });
+    if (await widget.repository.hasUrl(url)) {
+      setState(() {
+        _busy = false;
+        _error = 'That feed is already subscribed.';
+      });
+      return;
+    }
+    try {
+      final FeedParseResult result = await widget.client.fetchFeed(url);
+      final String? title = result.title?.trim();
+      await widget.repository.insert(
+        FeedSubscription(
+          url: url,
+          title: title != null && title.isNotEmpty ? title : null,
+          category: _category,
+        ),
+      );
+      if (mounted) {
+        Navigator.of(context).pop(true);
+      }
+    } on FeedParseException catch (parseError) {
+      setState(() {
+        _busy = false;
+        _error = parseError.message;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Add a feed'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _urlController,
+            decoration: const InputDecoration(
+              labelText: 'Feed URL',
+              hintText: 'https://www.flayrah.com/rss.xml',
+              border: OutlineInputBorder(),
+            ),
+            keyboardType: TextInputType.url,
+            autofocus: true,
+          ),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<FeedCategory>(
+            initialValue: _category,
+            decoration: const InputDecoration(
+              labelText: 'Category',
+              border: OutlineInputBorder(),
+            ),
+            items: FeedCategory.values
+                .map(
+                  (value) =>
+                      DropdownMenuItem(value: value, child: Text(value.label)),
+                )
+                .toList(),
+            onChanged: (value) {
+              if (value != null) {
+                setState(() => _category = value);
+              }
+            },
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: 12),
+            Text(
+              _error!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ],
+          if (_busy) ...[
+            const SizedBox(height: 12),
+            const LinearProgressIndicator(),
+          ],
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(onPressed: _busy ? null : _add, child: const Text('Add')),
+      ],
+    );
   }
 }

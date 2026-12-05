@@ -219,9 +219,9 @@ void main() {
       expect(fromJson.items.single.title, 'One');
 
       final FeedParseResult fromXml = parseFeed(
-        '<rss version="2.0"><channel><title>T</title> '
-        '<item><title>Two</title><link>https://example.com/2</link>'
-        '</item></channel></rss>',
+        ' <rss version="2.0"><channel><title>T</title> '
+        ' <item><title>Two</title><link>https://example.com/2</link>'
+        ' </item></channel></rss>',
         feedUrl: 'https://example.com/feed',
       );
       expect(fromXml.items.single.title, 'Two');
@@ -521,6 +521,59 @@ void main() {
         'Community',
         'General',
       ]);
+    });
+  });
+
+  group('FeedItem tags (round 25)', () {
+    test('RSS <category> elements are captured, trimmed, de-duplicated', () {
+      const String xml =
+          ' <?xml version="1.0"?><rss version="2.0"><channel>'
+          ' <title>News</title>'
+          ' <item><title>Tagged</title><link>https://example.com/a</link>'
+          ' <category> furry </category><category>news</category>'
+          ' <category>furry</category></item>'
+          ' <item><title>Untagged</title><link>https://example.com/b</link>'
+          ' </item>'
+          ' </channel></rss>';
+      final FeedParseResult result = parseFeedXml(xml, feedUrl: feedUrl);
+      expect(result.items.length, 2);
+      expect(result.items[0].tags, ['furry', 'news']);
+      expect(result.items[1].tags, isEmpty);
+    });
+
+    test('Atom <category term> wins, element text is the fallback', () {
+      const String xml =
+          ' <?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom">'
+          ' <title>Videos</title>'
+          ' <entry><title>Termed</title>'
+          ' <link rel="alternate" href="https://example.com/a"/>'
+          ' <category term="animation"/><category>music video</category>'
+          ' </entry></feed>';
+      final FeedParseResult result = parseFeedXml(xml, feedUrl: feedUrl);
+      expect(result.items.length, 1);
+      expect(result.items[0].tags, ['animation', 'music video']);
+    });
+
+    test('JSON Feed tags: strings and label objects', () {
+      final FeedParseResult result = parseFeedJson({
+        'title': 'Feed',
+        'items': [
+          {
+            'title': 'Tagged',
+            'url': 'https://example.com/a',
+            'tags': [
+              'art',
+              {'label': 'tutorial'},
+              {'term': 'process'},
+              'art',
+            ],
+          },
+          {'title': 'Untagged', 'url': 'https://example.com/b'},
+        ],
+      }, feedUrl: feedUrl);
+      expect(result.items.length, 2);
+      expect(result.items[0].tags, ['art', 'tutorial', 'process']);
+      expect(result.items[1].tags, isEmpty);
     });
   });
 }

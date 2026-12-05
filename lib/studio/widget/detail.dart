@@ -25,6 +25,9 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
     widget.characterId,
   );
 
+  late Future<List<(StudioCharacter, String)>> _relationshipsFuture =
+      _repository.relatedCharacters(widget.characterId);
+
   int _imagePage = 0;
 
   bool _syncing = false;
@@ -47,7 +50,57 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
     if (!mounted) return;
     setState(() {
       _characterFuture = _repository.get(widget.characterId);
+      _relationshipsFuture = _repository.relatedCharacters(widget.characterId);
     });
+  }
+
+  /// Adds a relationship from the detail page (same picker as
+  /// the editor — see [pickCharacterRelationship]).
+  Future<void> _addRelationship(StudioCharacter character) async {
+    final ({int relatedId, String relation})? picked =
+        await pickCharacterRelationship(
+          context,
+          _repository,
+          excludeId: character.id,
+        );
+    if (picked == null || !mounted) return;
+    await _repository.insertRelationship(
+      CharacterRelationship(
+        characterId: character.id!,
+        relatedCharacterId: picked.relatedId,
+        relation: picked.relation,
+      ),
+    );
+    _refresh();
+  }
+
+  Future<void> _removeRelationship(
+    StudioCharacter character,
+    StudioCharacter related,
+  ) async {
+    await _repository.removeRelationship(character.id!, related.id!);
+    _refresh();
+  }
+
+  /// Opens the Gallery search for [character]'s [tag] in the
+  /// source its tags came from (see [ArtistGalleryPage]): the
+  /// character's per-source tags redirect to the Gallery
+  /// search for that character with that tag in that source.
+  /// Manual tags (or tags with no source) have no gallery to
+  /// search, so they stay plain chips.
+  void _openTagSearch(StudioCharacter character, String tag) {
+    final String? source = character.tagSource;
+    if (source == null || source.isEmpty || source == 'manual') return;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => ArtistGalleryPage(
+          host: source,
+          artist: character.name,
+          searchTags: tag.replaceAll(' ', '_'),
+          pageUrl: character.tagLink ?? 'https://$source/',
+        ),
+      ),
+    );
   }
 
   Future<void> _openEditor(StudioCharacter character) async {
@@ -189,12 +242,68 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
   }
 
   Widget _body(StudioCharacter character) {
+    final CharacterImage? mainImage = character.mainImage;
+    // Like the contact detail header: a big circular avatar,
+    // the name below it, then the type/category chip — then
+    // the sections. The image pager below still shows every
+    // image; the avatar is the main one.
     return LimitedWidthLayout.builder(
       builder: (context) => ListView(
         padding: LimitedWidthLayout.of(
           context,
         ).padding.add(defaultActionListPadding),
         children: [
+          const SizedBox(height: 16),
+          Center(
+            child: ClipOval(
+              child: SizedBox(
+                width: 100,
+                height: 100,
+                child: mainImage == null
+                    ? ColoredBox(
+                        color: Theme.of(
+                          context,
+                        ).colorScheme.surfaceContainerHighest,
+                        child: const Icon(Icons.pets, size: 48),
+                      )
+                    : CharacterImageView(
+                        repository: _repository,
+                        image: mainImage,
+                      ),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: 16),
+            child: Text(
+              character.name,
+              style: Theme.of(context).textTheme.titleLarge,
+              textAlign: TextAlign.center,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              Chip(label: Text(character.type.label)),
+              if (character.franchise != null &&
+                  character.franchise!.isNotEmpty)
+                Chip(label: Text(character.franchise!)),
+              if (character.sourceKind != null &&
+                  character.sourceKind!.isNotEmpty)
+                Chip(label: Text(character.sourceKind!)),
+              if (character.species.isNotEmpty)
+                Chip(label: Text(character.species)),
+              if (character.pronouns.isNotEmpty)
+                Chip(label: Text(character.pronouns)),
+              if (character.type == CharacterType.roleplay &&
+                  character.roleplaySystem.isNotEmpty)
+                Chip(label: Text('System: ${character.roleplaySystem}')),
+            ],
+          ),
+          const SizedBox(height: 16),
           if (character.images.isNotEmpty) ...[
             SizedBox(
               height: 320,
@@ -231,22 +340,7 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
             ],
             const SizedBox(height: 16),
           ],
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              Chip(label: Text(character.type.label)),
-              if (character.species.isNotEmpty)
-                Chip(label: Text(character.species)),
-              if (character.pronouns.isNotEmpty)
-                Chip(label: Text(character.pronouns)),
-              if (character.type == CharacterType.roleplay &&
-                  character.roleplaySystem.isNotEmpty)
-                Chip(label: Text('System: ${character.roleplaySystem}')),
-            ],
-          ),
           if (character.tags.isNotEmpty) ...[
-            const SizedBox(height: 16),
             const Text('Tags', style: TextStyle(fontWeight: FontWeight.bold)),
             const SizedBox(height: 8),
             Wrap(
@@ -254,10 +348,21 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
               runSpacing: 6,
               children: [
                 for (final String tag in character.tags)
-                  Chip(
-                    label: Text(tag.replaceAll('_', ' ')),
-                    visualDensity: VisualDensity.compact,
-                  ),
+                  if (character.tagSource != null &&
+                      character.tagSource != 'manual')
+                    ActionChip(
+                      label: Text(tag.replaceAll('_', ' ')),
+                      tooltip:
+                          'Search ${tag.replaceAll('_', ' ')} on '
+                          '${character.tagSource}',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => _openTagSearch(character, tag),
+                    )
+                  else
+                    Chip(
+                      label: Text(tag.replaceAll('_', ' ')),
+                      visualDensity: VisualDensity.compact,
+                    ),
               ],
             ),
             if (character.tagSource != null)
@@ -267,7 +372,8 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
                   character.tagSource == 'manual'
                       ? 'Tags added by hand.'
                       : 'Tags from ${character.tagSource}'
-                            '${character.tagUpdated != null ? ' — synced ${character.tagUpdated!.toLocal().toString().split('.').first}' : ''}.',
+                            '${character.tagUpdated != null ? ' — synced ${character.tagUpdated!.toLocal().toString().split('.').first}' : ''}. '
+                            'Tap a tag to search it in the gallery.',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ),
@@ -276,6 +382,70 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
             const SizedBox(height: 16),
             _section('Description', character.description),
           ],
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Relationships',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+              ),
+              FilledButton.tonalIcon(
+                onPressed: () => _addRelationship(character),
+                icon: const Icon(Icons.add),
+                label: const Text('Add relationship'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          FutureBuilder<List<(StudioCharacter, String)>>(
+            future: _relationshipsFuture,
+            builder: (context, snapshot) {
+              if (snapshot.connectionState == ConnectionState.waiting) {
+                return const LinearProgressIndicator();
+              }
+              final List<(StudioCharacter, String)> related =
+                  snapshot.data ?? const [];
+              if (related.isEmpty) {
+                return const Text('No relationships yet.');
+              }
+              return Column(
+                children: [
+                  for (final (StudioCharacter, String) entry in related)
+                    Card(
+                      child: ListTile(
+                        leading: entry.$1.mainImage == null
+                            ? const Icon(Icons.pets)
+                            : ClipRRect(
+                                borderRadius: BorderRadius.circular(8),
+                                child: CharacterImageView(
+                                  repository: _repository,
+                                  image: entry.$1.mainImage!,
+                                  width: 48,
+                                  height: 48,
+                                ),
+                              ),
+                        title: Text(entry.$1.name),
+                        subtitle: Text(entry.$2),
+                        trailing: IconButton(
+                          icon: const Icon(Icons.close),
+                          tooltip: 'Remove relationship',
+                          onPressed: () =>
+                              _removeRelationship(character, entry.$1),
+                        ),
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (context) =>
+                                CharacterDetailPage(characterId: entry.$1.id!),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
           _richSection('Stories', character.stories),
           _richSection('Lore', character.lore),
           _richSection('Wishes', character.wishes),

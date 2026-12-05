@@ -383,6 +383,12 @@ class _WorksPageState extends State<WorksPage> {
   }
 
   Widget _workTile(StudioWork work) {
+    // Round 25 overdue rule: a due date that has passed and a
+    // status that is not delivered / published.
+    final bool overdue = isWorkOverdue(
+      dueDate: work.dueDate,
+      status: work.status.name,
+    );
     return Card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -403,7 +409,14 @@ class _WorksPageState extends State<WorksPage> {
                   'due ${DateFormatting.named(work.dueDate!)}',
               ].join(' • '),
             ),
-            trailing: Chip(label: Text(work.status.label)),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (overdue) const Chip(label: Text('Overdue')),
+                if (overdue) const SizedBox(width: 8),
+                Chip(label: Text(work.status.label)),
+              ],
+            ),
             onTap: () => _openDetail(work),
           ),
           if (work.id != null)
@@ -859,6 +872,13 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                 if (work.dueDate != null) ...[
                   const SizedBox(height: 16),
                   _field('Due date', DateFormatting.named(work.dueDate!)),
+                  if (isWorkOverdue(
+                    dueDate: work.dueDate,
+                    status: work.status.name,
+                  )) ...[
+                    const SizedBox(height: 8),
+                    const Chip(label: Text('Overdue')),
+                  ],
                 ],
                 if (work.tags.isNotEmpty) ...[
                   const SizedBox(height: 16),
@@ -2102,6 +2122,18 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
     _selectSourceCharacter(picked);
   }
 
+  /// Creates a character right here, without leaving the work
+  /// editor (round 25, requirement 7): the character editor
+  /// pops the saved character, which is selected straight away.
+  Future<void> _createGalleryCharacter() async {
+    final StudioCharacter? created = await Navigator.of(context)
+        .push<StudioCharacter>(
+          MaterialPageRoute(builder: (context) => const CharacterEditorPage()),
+        );
+    if (created == null || created.id == null) return;
+    _selectGalleryCharacter(created);
+  }
+
   Future<void> _loadLookups() async {
     final (
       List<StudioTemplate> templates,
@@ -2290,6 +2322,11 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
               onPressed: _saving ? null : _pickSourceCharacter,
               icon: const Icon(Icons.search),
               label: const Text('Search sources'),
+            ),
+            FilledButton.tonalIcon(
+              onPressed: _saving ? null : _createGalleryCharacter,
+              icon: const Icon(Icons.person_add),
+              label: const Text('Create new'),
             ),
           ],
         ),

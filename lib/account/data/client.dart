@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:deep_pick/deep_pick.dart';
 import 'package:dio/dio.dart';
 import 'package:e1547/account/account.dart';
@@ -87,9 +89,23 @@ class AccountClient with Disposable {
   /// (see `identityStatusWithAvailability`).
   final ValueNotifier<bool?> nitterAvailable = ValueNotifier<bool?>(null);
 
+  /// Whether FurAffinity answered the last availability check with
+  /// a live session: `true` when the home page named the signed-in
+  /// user, `false` when it reported an expired session, a challenge,
+  /// or a plain 403 refusal, `null` when it has not been checked
+  /// yet. Only FurAffinity identities ever set this — it is what
+  /// the source switcher's status dot reads, because the local
+  /// [identityStatus] cannot know whether the stored session is
+  /// still alive server-side (see `identityStatusWithAvailability`).
+  /// Anything else (no connection, a 5xx) leaves the last result
+  /// standing: the session may be fine, the host just did not
+  /// answer.
+  final ValueNotifier<bool?> furAffinityAvailable = ValueNotifier<bool?>(null);
+
   @override
   void dispose() {
     nitterAvailable.dispose();
+    furAffinityAvailable.dispose();
     super.dispose();
   }
 
@@ -138,14 +154,22 @@ class AccountClient with Disposable {
         );
       } on DioException catch (e) {
         if (isCloudflareChallenge(e.response)) {
+          furAffinityAvailable.value = false;
           throw FurAffinityChallengeException(
             requestOptions: e.requestOptions,
             response: e.response,
           );
         }
+        // A plain 403 on a FurAffinity host is a refused clearance
+        // or session (see `availabilityFailureNeedsResolve`), so
+        // the dot warns too.
+        if (e.response?.statusCode == HttpStatus.forbidden) {
+          furAffinityAvailable.value = false;
+        }
         rethrow;
       }
       if (isCloudflareChallenge(response)) {
+        furAffinityAvailable.value = false;
         throw FurAffinityChallengeException(
           requestOptions: response.requestOptions,
           response: response,
@@ -163,12 +187,14 @@ class AccountClient with Disposable {
                 furAffinityParseHtml(response.data as String? ?? ''),
               ) ==
               null) {
+        furAffinityAvailable.value = false;
         throw FurAffinitySessionExpiredException(
           requestOptions: response.requestOptions,
           response: response,
           username: identity.username!,
         );
       }
+      furAffinityAvailable.value = true;
       return;
     }
     if (isTwitterHost(identity.host)) {

@@ -78,80 +78,15 @@ class _StoriesPageState extends State<StoriesPage> {
   }
 
   Future<void> _editStory([CharacterStory? story]) async {
-    final TextEditingController titleController = TextEditingController(
-      text: story?.title ?? '',
+    final CharacterStory? saved = await showStoryEditDialog(
+      context,
+      story: story,
     );
-    final TextEditingController synopsisController = TextEditingController(
-      text: story?.synopsis ?? '',
-    );
-    bool finished = story?.finished ?? false;
-    bool nsfw = story?.nsfw ?? false;
-    final bool? saved = await showDialog<bool>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: Text(story == null ? 'Add a story' : 'Edit story'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: titleController,
-                  decoration: const InputDecoration(
-                    labelText: 'Title *',
-                    border: OutlineInputBorder(),
-                  ),
-                  autofocus: story == null,
-                ),
-                const SizedBox(height: 16),
-                TextField(
-                  controller: synopsisController,
-                  decoration: const InputDecoration(
-                    labelText: 'Synopsis',
-                    border: OutlineInputBorder(),
-                  ),
-                  maxLines: 3,
-                ),
-                SwitchListTile(
-                  title: const Text('Finished'),
-                  value: finished,
-                  onChanged: (value) => setDialogState(() => finished = value),
-                ),
-                SwitchListTile(
-                  title: const Text('NSFW'),
-                  value: nsfw,
-                  onChanged: (value) => setDialogState(() => nsfw = value),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('Save'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (saved != true) return;
-    final String title = titleController.text.trim();
-    if (title.isEmpty) return;
-    final CharacterStory stored = CharacterStory(
-      id: story?.id,
-      title: title,
-      synopsis: synopsisController.text.trim(),
-      finished: finished,
-      nsfw: nsfw,
-    );
+    if (saved == null) return;
     if (story?.id == null) {
-      await _repository.insertStory(stored);
+      await _repository.insertStory(saved);
     } else {
-      await _repository.updateStory(stored);
+      await _repository.updateStory(saved);
     }
   }
 
@@ -350,6 +285,8 @@ class _StoriesPageState extends State<StoriesPage> {
                     const Chip(label: Text('Finished'))
                   else
                     const Chip(label: Text('Unfinished')),
+                  const SizedBox(width: 8),
+                  Chip(label: Text(story.kind.label)),
                   if (story.nsfw) ...[
                     const SizedBox(width: 8),
                     const Chip(label: Text('NSFW')),
@@ -439,76 +376,12 @@ class _StoryDetailPageState extends State<StoryDetailPage> {
   }
 
   Future<void> _editStory(CharacterStory story) async {
-    final TextEditingController titleController = TextEditingController(
-      text: story.title,
+    final CharacterStory? saved = await showStoryEditDialog(
+      context,
+      story: story,
     );
-    final TextEditingController synopsisController = TextEditingController(
-      text: story.synopsis,
-    );
-    bool finished = story.finished;
-    bool nsfw = story.nsfw;
-    final bool? saved = await showDialog<bool>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Edit story'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: titleController,
-                  decoration: const InputDecoration(
-                    labelText: 'Title *',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                TextField(
-                  controller: synopsisController,
-                  decoration: const InputDecoration(
-                    labelText: 'Synopsis',
-                    border: OutlineInputBorder(),
-                  ),
-                  maxLines: 3,
-                ),
-                SwitchListTile(
-                  title: const Text('Finished'),
-                  value: finished,
-                  onChanged: (value) => setDialogState(() => finished = value),
-                ),
-                SwitchListTile(
-                  title: const Text('NSFW'),
-                  value: nsfw,
-                  onChanged: (value) => setDialogState(() => nsfw = value),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('Save'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (saved != true) return;
-    final String title = titleController.text.trim();
-    if (title.isEmpty) return;
-    await _repository.updateStory(
-      story.copyWith(
-        title: title,
-        synopsis: synopsisController.text.trim(),
-        finished: finished,
-        nsfw: nsfw,
-      ),
-    );
+    if (saved == null) return;
+    await _repository.updateStory(saved);
   }
 
   Future<void> _confirmDelete(CharacterStory story) async {
@@ -571,7 +444,15 @@ class _StoryDetailPageState extends State<StoryDetailPage> {
   }
 
   Future<void> _addToCast() async {
+    final CharacterStory? story = await _storyFuture;
     final List<StudioCharacter> characters = await _repository.all();
+    // A fan fic casts mainstream characters too; a plain
+    // story casts only the user's own characters.
+    final List<StudioCharacter> available = story != null && story.isFanfic
+        ? characters
+        : characters
+              .where((character) => character.type != CharacterType.mainstream)
+              .toList();
     final List<StudioCharacter> cast = await _castFuture;
     final Set<int> castIds = {
       for (final StudioCharacter c in cast)
@@ -584,29 +465,46 @@ class _StoryDetailPageState extends State<StoryDetailPage> {
         title: const Text('Add to cast'),
         content: SizedBox(
           width: double.maxFinite,
-          child: characters.isEmpty
+          child: available.isEmpty
               ? const Text(
                   'No characters yet — add one in the Characters gallery first.',
                 )
-              : ListView.builder(
-                  shrinkWrap: true,
-                  itemCount: characters.length,
-                  itemBuilder: (context, index) {
-                    final StudioCharacter character = characters[index];
-                    final bool inCast =
-                        character.id != null && castIds.contains(character.id);
-                    return ListTile(
-                      title: Text(character.name),
-                      subtitle: Text(character.type.label),
-                      trailing: inCast
-                          ? const Icon(Icons.check)
-                          : const Icon(Icons.add),
-                      enabled: !inCast,
-                      onTap: inCast
-                          ? null
-                          : () => Navigator.of(context).pop(character.id),
-                    );
-                  },
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (story != null && story.isFanfic)
+                      const Padding(
+                        padding: EdgeInsets.only(bottom: 8),
+                        child: Text(
+                          'A fan fic — mainstream characters can join '
+                          'the cast too.',
+                        ),
+                      ),
+                    Flexible(
+                      child: ListView.builder(
+                        shrinkWrap: true,
+                        itemCount: available.length,
+                        itemBuilder: (context, index) {
+                          final StudioCharacter character = available[index];
+                          final bool inCast =
+                              character.id != null &&
+                              castIds.contains(character.id);
+                          return ListTile(
+                            title: Text(character.name),
+                            subtitle: Text(character.type.label),
+                            trailing: inCast
+                                ? const Icon(Icons.check)
+                                : const Icon(Icons.add),
+                            enabled: !inCast,
+                            onTap: inCast
+                                ? null
+                                : () => Navigator.of(context).pop(character.id),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
                 ),
         ),
         actions: [
@@ -679,6 +577,7 @@ class _StoryDetailPageState extends State<StoryDetailPage> {
             runSpacing: 8,
             children: [
               Chip(label: Text(story.finished ? 'Finished' : 'Unfinished')),
+              Chip(label: Text(story.kind.label)),
               if (story.nsfw) const Chip(label: Text('NSFW')),
             ],
           ),
@@ -847,9 +746,118 @@ class _StoryDetailPageState extends State<StoryDetailPage> {
   }
 }
 
-/// The chapter editor: plain text with a title. The chapter's
-/// order is managed from the story detail (move up / down) —
-/// a new chapter is appended at the end of the story.
+/// The "Add a story" / "Edit story" dialog, shared by the
+/// stories list and the story detail — one dialog, so the
+/// Story / Fan Fic choice lives in the CREATE dialog itself,
+/// not only in edit/detail. Returns the saved story, or null
+/// when the user cancels or leaves the title empty.
+Future<CharacterStory?> showStoryEditDialog(
+  BuildContext context, {
+  CharacterStory? story,
+}) async {
+  final TextEditingController titleController = TextEditingController(
+    text: story?.title ?? '',
+  );
+  final TextEditingController synopsisController = TextEditingController(
+    text: story?.synopsis ?? '',
+  );
+  bool finished = story?.finished ?? false;
+  bool nsfw = story?.nsfw ?? false;
+  CharacterStoryKind kind = story?.kind ?? CharacterStoryKind.story;
+  final CharacterStory? saved = await showDialog<CharacterStory>(
+    context: context,
+    builder: (context) => StatefulBuilder(
+      builder: (context, setDialogState) => AlertDialog(
+        title: Text(story == null ? 'Add a story' : 'Edit story'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                controller: titleController,
+                decoration: const InputDecoration(
+                  labelText: 'Title *',
+                  border: OutlineInputBorder(),
+                ),
+                autofocus: story == null,
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: synopsisController,
+                decoration: const InputDecoration(
+                  labelText: 'Synopsis',
+                  border: OutlineInputBorder(),
+                ),
+                maxLines: 3,
+              ),
+              const SizedBox(height: 16),
+              const Text('Kind', style: TextStyle(fontWeight: FontWeight.bold)),
+              const SizedBox(height: 8),
+              SegmentedButton<CharacterStoryKind>(
+                segments: [
+                  for (final CharacterStoryKind value
+                      in CharacterStoryKind.values)
+                    ButtonSegment(value: value, label: Text(value.label)),
+                ],
+                selected: {kind},
+                onSelectionChanged: (Set<CharacterStoryKind> value) =>
+                    setDialogState(() => kind = value.single),
+              ),
+              if (kind == CharacterStoryKind.fanfic)
+                const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text('A fan fic can cast mainstream characters too.'),
+                ),
+              SwitchListTile(
+                title: const Text('Finished'),
+                value: finished,
+                onChanged: (value) => setDialogState(() => finished = value),
+              ),
+              SwitchListTile(
+                title: const Text('NSFW'),
+                value: nsfw,
+                onChanged: (value) => setDialogState(() => nsfw = value),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final String title = titleController.text.trim();
+              if (title.isEmpty) return;
+              Navigator.of(context).pop(
+                CharacterStory(
+                  id: story?.id,
+                  title: title,
+                  synopsis: synopsisController.text.trim(),
+                  finished: finished,
+                  nsfw: nsfw,
+                  kind: kind,
+                ),
+              );
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    ),
+  );
+  return saved;
+}
+
+/// The chapter editor: a title plus the shared text/block
+/// engine (see [BlockEditor]) — the same ordered-elements
+/// editor as Journals, with text, image, character, post,
+/// reference and Context blocks (a Context block links to a
+/// Lore / Wiki entry). The chapter's order is managed from
+/// the story detail (move up / down) — a new chapter is
+/// appended at the end of the story.
 class ChapterEditorPage extends StatefulWidget {
   const ChapterEditorPage({super.key, required this.storyId, this.chapter});
 
@@ -870,8 +878,13 @@ class _ChapterEditorPageState extends State<ChapterEditorPage> {
     text: widget.chapter?.title ?? '',
   );
 
-  late final TextEditingController _bodyController = TextEditingController(
-    text: widget.chapter?.body ?? '',
+  /// The chapter's content as ordered blocks. A body-only
+  /// chapter (written before schema v22) starts as one text
+  /// block from its body (see [CharacterChapter.displayBlocks]);
+  /// the editor owns the list after construction and reports
+  /// every change through `onChanged` (see [BlockEditor]).
+  late List<JournalBlock> _blocks = List.of(
+    widget.chapter?.displayBlocks ?? const [],
   );
 
   bool _saving = false;
@@ -881,7 +894,6 @@ class _ChapterEditorPageState extends State<ChapterEditorPage> {
   @override
   void dispose() {
     _titleController.dispose();
-    _bodyController.dispose();
     super.dispose();
   }
 
@@ -896,11 +908,19 @@ class _ChapterEditorPageState extends State<ChapterEditorPage> {
       _formError = null;
     });
     try {
+      // The plain body stays in sync with the text blocks, so
+      // old readers and the chapter list keep working (the
+      // repository does the same sync on write).
+      final String body = _blocks
+          .where((block) => block.type == JournalBlockType.text)
+          .map((block) => block.text)
+          .join('\n\n');
       final CharacterChapter chapter = CharacterChapter(
         id: widget.chapter?.id,
         storyId: widget.storyId,
         title: title,
-        body: _bodyController.text,
+        body: body,
+        blocks: _blocks,
         position: widget.chapter?.position ?? 0,
       );
       if (chapter.id == null) {
@@ -953,16 +973,9 @@ class _ChapterEditorPageState extends State<ChapterEditorPage> {
               enabled: !_saving,
             ),
             const SizedBox(height: 16),
-            TextField(
-              controller: _bodyController,
-              decoration: const InputDecoration(
-                labelText: 'Chapter text',
-                hintText: 'Write the chapter here…',
-                border: OutlineInputBorder(),
-                alignLabelWithHint: true,
-              ),
-              maxLines: null,
-              minLines: 12,
+            BlockEditor(
+              initialBlocks: _blocks,
+              onChanged: (blocks) => _blocks = blocks,
               enabled: !_saving,
             ),
             if (_formError != null) ...[

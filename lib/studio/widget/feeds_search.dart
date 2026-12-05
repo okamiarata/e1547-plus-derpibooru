@@ -15,9 +15,12 @@ enum FeedsSearchTab { items, wikis }
 ///
 /// - **Feed items** searches what is already subscribed: it
 ///   fetches the feeds once per query and filters their items
-///   locally (title, summary, feed name), with the same
-///   every-word-must-match rule as the creator search
-///   ([studioMatchesQuery]).
+///   locally (title, summary, feed name, original tags), with
+///   the same every-word-must-match rule as the creator search
+///   ([studioMatchesQuery]) — plus the saved marks
+///   ([StudioRepository.searchFeedMarks]): an item's custom tags
+///   and notes match too, so a saved item is findable by what
+///   was written about it.
 /// - **Wikis** searches the wiki APIs remotely (WikiFur EN/ES,
 ///   MLP Fandom wiki): one request per selected wiki, results
 ///   with title, summary and link.
@@ -149,6 +152,10 @@ class _FeedItemsTabState extends State<_FeedItemsTab> {
     database: context.read<AppStorage>().sqlite,
   );
 
+  late final StudioRepository _studio = StudioRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+
   late final FeedClient _client = widget.client ?? FeedClient();
 
   List<FeedItem> _items = const [];
@@ -198,17 +205,34 @@ class _FeedItemsTabState extends State<_FeedItemsTab> {
         }),
       );
       if (!mounted) return;
+      // The saved marks: an item's custom tags and notes live
+      // in feed_marks, not in the feed — searchFeedMarks matches
+      // them, and those matches join the live results (a mark
+      // whose item is also a live hit shows once, as the live
+      // item; journal marks are journals, not feed items, so
+      // they stay out of this tab).
+      final List<FeedMark> marks = await _studio.searchFeedMarks(query);
+      if (!mounted) return;
       setState(() {
-        _items = fetched
+        final List<FeedItem> live = fetched
             .expand((items) => items)
             .where(
               (item) => studioMatchesQuery(query, [
                 item.title,
                 item.summary ?? '',
                 item.feedTitle,
+                ...item.tags,
               ]),
             )
             .toList();
+        final Set<String> liveLinks = live.map((item) => item.link).toSet();
+        _items = [
+          ...live,
+          for (final FeedMark mark in marks)
+            if (!mark.key.startsWith('journal:') &&
+                !liveLinks.contains(mark.key))
+              feedItemFromMark(mark),
+        ];
         _loading = false;
       });
     } on Object catch (_) {
@@ -228,7 +252,8 @@ class _FeedItemsTabState extends State<_FeedItemsTab> {
         title: 'Search your feeds',
         body:
             'Items from your subscribed feeds — type a query above '
-            'to filter them by title or text.',
+            'to filter them by title, text or tags, including the '
+            'tags and notes you added to saved items.',
       );
     }
     if (_loading) {
@@ -252,32 +277,11 @@ class _FeedItemsTabState extends State<_FeedItemsTab> {
         context,
       ).padding.add(defaultActionListPadding),
       children: [
+        // Feed items render as Cards, never as list rows (the
+        // same Card as the Feeds stream — with the like heart
+        // and the "+" quick-save).
         for (final FeedItem item in _items)
-          Card(
-            child: ListTile(
-              leading: Icon(feedItemKindIcon(item.kind)),
-              title: Text(
-                item.title,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-              subtitle: Text(
-                [
-                  item.feedTitle,
-                  if (item.published != null)
-                    DateFormatting.named(item.published!),
-                  if (item.summary != null) item.summary!,
-                ].join(' • '),
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-              ),
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (context) => FeedReaderPage(item: item),
-                ),
-              ),
-            ),
-          ),
+          FeedItemCard(key: ValueKey(item.link), item: item),
       ],
     );
   }

@@ -4,7 +4,9 @@ import 'package:e1547/studio/studio.dart';
 import 'package:flutter/material.dart';
 
 /// The character gallery: the user's own characters (OCs, fursonas,
-/// ponysonas and roleplay characters), stored locally on the device.
+/// ponysonas and roleplay characters) and mainstream characters
+/// (franchise characters — see [CharacterType.mainstream]), stored
+/// locally on the device.
 ///
 /// A mosaic like the Custom Templates one: each card shows the
 /// character's first image (its main image) as the cover, with the
@@ -178,80 +180,87 @@ class _CharactersPageState extends State<CharactersPage> {
               Expanded(
                 child: ValueListenableBuilder<int>(
                   valueListenable: CharacterRepository.version,
-                  builder: (context, _, _) => FutureBuilder<List<StudioCharacter>>(
-                    future: _charactersFuture,
-                    builder: (context, snapshot) {
-                      if (snapshot.connectionState == ConnectionState.waiting) {
-                        return const Center(child: HexagonalLoadingIndicator());
-                      }
-                      if (snapshot.hasError) {
-                        return const IconMessage(
-                          icon: Icon(Icons.warning_amber),
-                          title: Text('Failed to load characters'),
-                        );
-                      }
-                      final List<StudioCharacter> characters = _filtered(
-                        snapshot.data ?? [],
-                      );
-                      if (characters.isEmpty) {
-                        return Center(
-                          child: Padding(
-                            padding: const EdgeInsets.all(32),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(Icons.pets, size: 48),
-                                const SizedBox(height: 16),
-                                Text(
-                                  (snapshot.data ?? []).isEmpty
-                                      ? 'No characters yet'
-                                      : 'No characters match',
-                                  style: Theme.of(context).textTheme.titleLarge,
-                                  textAlign: TextAlign.center,
+                  builder: (context, _, _) =>
+                      FutureBuilder<List<StudioCharacter>>(
+                        future: _charactersFuture,
+                        builder: (context, snapshot) {
+                          if (snapshot.connectionState ==
+                              ConnectionState.waiting) {
+                            return const Center(
+                              child: HexagonalLoadingIndicator(),
+                            );
+                          }
+                          if (snapshot.hasError) {
+                            return const IconMessage(
+                              icon: Icon(Icons.warning_amber),
+                              title: Text('Failed to load characters'),
+                            );
+                          }
+                          final List<StudioCharacter> characters = _filtered(
+                            snapshot.data ?? [],
+                          );
+                          if (characters.isEmpty) {
+                            return Center(
+                              child: Padding(
+                                padding: const EdgeInsets.all(32),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(Icons.pets, size: 48),
+                                    const SizedBox(height: 16),
+                                    Text(
+                                      (snapshot.data ?? []).isEmpty
+                                          ? 'No characters yet'
+                                          : 'No characters match',
+                                      style: Theme.of(
+                                        context,
+                                      ).textTheme.titleLarge,
+                                      textAlign: TextAlign.center,
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      (snapshot.data ?? []).isEmpty
+                                          ? 'Add your OCs, fursonas, '
+                                                'ponysonas, roleplay characters '
+                                                'and mainstream characters — '
+                                                'with their stories, lore and '
+                                                'details.'
+                                          : 'Try a different search or filter.',
+                                      textAlign: TextAlign.center,
+                                    ),
+                                    if ((snapshot.data ?? []).isEmpty) ...[
+                                      const SizedBox(height: 16),
+                                      FilledButton.icon(
+                                        onPressed: () => _openEditor(),
+                                        icon: const Icon(Icons.add),
+                                        label: const Text('Add character'),
+                                      ),
+                                    ],
+                                  ],
                                 ),
-                                const SizedBox(height: 8),
-                                Text(
-                                  (snapshot.data ?? []).isEmpty
-                                      ? 'Add your OCs, fursonas, '
-                                            'ponysonas and roleplay '
-                                            'characters — with their stories, '
-                                            'lore and details.'
-                                      : 'Try a different search or filter.',
-                                  textAlign: TextAlign.center,
+                              ),
+                            );
+                          }
+                          // A mosaic, not a list, like the Custom
+                          // Templates one: same 2-column grid and
+                          // card proportions.
+                          return GridView.builder(
+                            padding: LimitedWidthLayout.of(
+                              context,
+                            ).padding.add(defaultActionListPadding),
+                            gridDelegate:
+                                const SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: 2,
+                                  mainAxisSpacing: 8,
+                                  crossAxisSpacing: 8,
+                                  childAspectRatio: 0.75,
                                 ),
-                                if ((snapshot.data ?? []).isEmpty) ...[
-                                  const SizedBox(height: 16),
-                                  FilledButton.icon(
-                                    onPressed: () => _openEditor(),
-                                    icon: const Icon(Icons.add),
-                                    label: const Text('Add character'),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                        );
-                      }
-                      // A mosaic, not a list, like the Custom
-                      // Templates one: same 2-column grid and
-                      // card proportions.
-                      return GridView.builder(
-                        padding: LimitedWidthLayout.of(
-                          context,
-                        ).padding.add(defaultActionListPadding),
-                        gridDelegate:
-                            const SliverGridDelegateWithFixedCrossAxisCount(
-                              crossAxisCount: 2,
-                              mainAxisSpacing: 8,
-                              crossAxisSpacing: 8,
-                              childAspectRatio: 0.75,
-                            ),
-                        itemCount: characters.length,
-                        itemBuilder: (context, index) =>
-                            _characterTile(characters[index]),
-                      );
-                    },
-                  ),
+                            itemCount: characters.length,
+                            itemBuilder: (context, index) =>
+                                _characterTile(characters[index]),
+                          );
+                        },
+                      ),
                 ),
               ),
             ],
@@ -303,7 +312,14 @@ class _CharactersPageState extends State<CharactersPage> {
                     overflow: TextOverflow.ellipsis,
                   ),
                   Text(
-                    character.type.label,
+                    // A mainstream character shows its franchise
+                    // under its name, like the fan-art character
+                    // cards (name + franchise).
+                    character.type == CharacterType.mainstream &&
+                            character.franchise != null &&
+                            character.franchise!.isNotEmpty
+                        ? '${character.type.label} • ${character.franchise!}'
+                        : character.type.label,
                     style: Theme.of(context).textTheme.bodySmall,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,

@@ -291,7 +291,10 @@ void main() {
               Response(
                 requestOptions: options,
                 statusCode: 200,
-                data: '',
+                // A signed-in page: the fold only persists a
+                // rotation from a response that proves a session
+                // (see the signed-in proof in the Dio fold).
+                data: loadFixture('loggedin.html'),
                 headers: Headers.fromMap({
                   'set-cookie': [
                     'b=new-b; Path=/; Domain=.furaffinity.net',
@@ -387,52 +390,71 @@ void main() {
       expect(persistedHeaders, isNull);
     });
 
-    test('a 403 response still folds its Set-Cookie (error path)', () async {
-      final Dio dio = createDefaultDio(
-        const Identity(
-          id: 1,
-          host: 'https://furaffinity.net',
-          username: 'tester',
-          headers: {'Cookie': 'a=1; b=2; cf_clearance=old'},
-        ),
-        onHeadersChanged: (headers) => persistedHeaders = headers,
-      );
-      persistedHeaders = null;
-      dio.interceptors.add(
-        InterceptorsWrapper(
-          onRequest: (options, handler) => handler.reject(
-            DioException(
-              requestOptions: options,
-              response: Response(
-                requestOptions: options,
-                statusCode: 403,
-                data: '',
-                headers: Headers.fromMap({
-                  'set-cookie': ['cf_clearance=fresh; Path=/'],
-                }),
-              ),
-              type: DioExceptionType.badResponse,
-            ),
-            // Like resolve(..., true) above: run the following error
-            // interceptors, like a real adapter response does — a
-            // plain reject() skips them.
-            true,
+    test(
+      'a 403 response folds its Set-Cookie in memory only (error path)',
+      () async {
+        final Dio dio = createDefaultDio(
+          const Identity(
+            id: 1,
+            host: 'https://furaffinity.net',
+            username: 'tester',
+            headers: {'Cookie': 'a=1; b=2; cf_clearance=old'},
           ),
-        ),
-      );
-      await expectLater(
-        () => dio.get(
-          '/view/1',
-          options: Options(responseType: ResponseType.plain),
-        ),
-        throwsA(isA<DioException>()),
-      );
-      // The error path folds too: the next request carries the
-      // fresh clearance instead of the refused one.
-      final String cookie =
-          dio.options.headers[HttpHeaders.cookieHeader] as String;
-      expect(cookie, contains('cf_clearance=fresh'));
-      expect(persistedHeaders?[HttpHeaders.cookieHeader], cookie);
-    });
+          onHeadersChanged: (headers) => persistedHeaders = headers,
+        );
+        persistedHeaders = null;
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (options, handler) => handler.reject(
+              DioException(
+                requestOptions: options,
+                response: Response(
+                  requestOptions: options,
+                  statusCode: 403,
+                  data: '',
+                  headers: Headers.fromMap({
+                    'set-cookie': ['cf_clearance=fresh; Path=/'],
+                  }),
+                ),
+                type: DioExceptionType.badResponse,
+              ),
+              // Like resolve(..., true) above: run the following error
+              // interceptors, like a real adapter response does — a
+              // plain reject() skips them.
+              true,
+            ),
+          ),
+        );
+        await expectLater(
+          () => dio.get(
+            '/view/1',
+            options: Options(responseType: ResponseType.plain),
+          ),
+          throwsA(isA<DioException>()),
+        );
+        // The error path folds too: the next request carries the
+        // fresh clearance instead of the refused one — in memory
+        // only. A 403 carries no signed-in page, so the rotation is
+        // never persisted (the fold's signed-in proof).
+        final String cookie =
+            dio.options.headers[HttpHeaders.cookieHeader] as String;
+        expect(cookie, contains('cf_clearance=fresh'));
+        expect(persistedHeaders, isNull);
+      },
+    );
+  });
+
+  group('closed client', () {
+    test(
+      'a closed Dio surfaces as a distinct closed-client error, not a plain fetch failure',
+      () async {
+        final Dio dio = Dio(BaseOptions(baseUrl: 'https://furaffinity.net'));
+        dio.close();
+        await expectLater(
+          postClient(dio).get(id: 49338772),
+          throwsA(isA<FurAffinityClientClosedException>()),
+        );
+      },
+    );
   });
 }

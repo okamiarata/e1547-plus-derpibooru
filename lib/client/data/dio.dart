@@ -5,6 +5,7 @@ import 'package:dio/io.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/logs/logs.dart';
+import 'package:e1547/post/data/furaffinity.dart';
 import 'package:e1547/query/query.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
@@ -15,10 +16,16 @@ import 'package:native_dio_adapter/native_dio_adapter.dart';
 /// [onHeadersChanged] is called with the identity's full new headers
 /// map when a response rotates the stored Philomena website session
 /// cookies (see [refreshPhilomenaSessionCookies]); the caller persists
-/// it (updating the identity), which rebuilds the client with the new
-/// headers. It is only used for Philomena hosts and may be null, in
-/// which case rotated cookies are still applied to this Dio instance
-/// in memory, but are lost on restart.
+/// it without rebuilding the client (see `ClientProvider`, which
+/// persists header rotations silently so the live Dio is never
+/// closed under a pending load). It is only used for Philomena hosts
+/// and may be null, in which case rotated cookies are still applied
+/// to this Dio instance in memory, but are lost on restart.
+///
+/// Every Dio built here carries a fresh `queryGeneration`: cached
+/// queries are keyed on it (see `identityQueryKey`), so a rebuilt
+/// client never reuses a query whose `queryFn` is bound to the
+/// previous client's Dio.
 Dio createDefaultDio(
   Identity identity, {
   CachedQuery? queryCache,
@@ -176,7 +183,12 @@ Dio createDefaultDio(
     // cookie jar on every request. Fold them in like Philomena's
     // rotation (see [refreshPhilomenaSessionCookies]) — in memory
     // on every change, persisted only when the session itself or
-    // the clearance changed (see [_refreshFurAffinityCookies]).
+    // the clearance changed (see [_refreshFurAffinityCookies]) and
+    // the response proves a signed-in session (see
+    // [_furAffinityResponseProvesSession]): on a dead session every
+    // page is the login form, and FA mints a fresh anonymous `b` on
+    // it — persisting that mint would overwrite the stored session
+    // with an anonymous one.
     void foldSetCookies(Response? response) {
       if (response == null) return;
       if (!isFurAffinityHost(response.requestOptions.uri.host)) return;
@@ -188,7 +200,8 @@ Dio createDefaultDio(
       );
       if (refreshed == null) return;
       dio.options.headers[HttpHeaders.cookieHeader] = refreshed;
-      if (_furAffinitySessionCookiesChanged(current, refreshed)) {
+      if (_furAffinitySessionCookiesChanged(current, refreshed) &&
+          _furAffinityResponseProvesSession(response)) {
         final Map<String, String> persisted = Map.of(identity.headers ?? {});
         persisted[HttpHeaders.cookieHeader] = refreshed;
         onHeadersChanged?.call(persisted);
@@ -212,8 +225,13 @@ Dio createDefaultDio(
     dio.queryCache = queryCache;
   }
   dio.queryIdentity = identity.id;
+  dio.queryGeneration = ++_clientGeneration;
   return dio;
 }
+
+/// Per-client generation for `queryGeneration`: bumped on every
+/// [createDefaultDio] call so no two live clients share a query key.
+int _clientGeneration = 0;
 
 /// FurAffinity cookies a `Set-Cookie` response may refresh: the
 /// session cookies `a` + `b` and the Cloudflare transport cookies
@@ -287,4 +305,21 @@ bool _furAffinitySessionCookiesChanged(String? oldHeader, String newHeader) {
     'b',
     'cf_clearance',
   }.any((name) => oldCookies[name] != newCookies[name]);
+}
+
+/// Whether [response] proves the stored FurAffinity session is
+/// signed in: its HTML names the logged-in user in the mobile
+/// navigation (see [furAffinityLoggedInUser]).
+///
+/// A rotation is only persisted from such a response. On a dead
+/// session every page is the login form, and FA mints a fresh
+/// anonymous `b` on it — folding that mint in memory is harmless
+/// (the next request carries it), but persisting it would overwrite
+/// the stored session with an anonymous one. Non-HTML responses
+/// (streamed files, image fetches) carry no proof either way, so
+/// they never persist a rotation; the next signed-in page does.
+bool _furAffinityResponseProvesSession(Response? response) {
+  final Object? data = response?.data;
+  if (data is! String || data.isEmpty) return false;
+  return furAffinityLoggedInUser(furAffinityParseHtml(data)) != null;
 }

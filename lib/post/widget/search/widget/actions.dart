@@ -4,6 +4,7 @@ import 'package:e1547/follow/follow.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/query/query.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/widget/tag_actions.dart';
 import 'package:e1547/tag/tag.dart';
 import 'package:flutter/material.dart';
 
@@ -153,6 +154,34 @@ class TagListActions extends StatelessWidget {
                         },
                       ),
                     ),
+                    // Round 25: link the tag to a character or a
+                    // contact — next to Follow / Bookmark. A pool
+                    // tag (`pool:<id>`) is not a character or
+                    // artist tag, so the buttons hide for it.
+                    // Icon-only (with tooltips): full labeled buttons
+                    // made the tag dialog's header OverflowBar wrap
+                    // the actions below the title on desktop
+                    // (prompt_test: actions beside the name).
+                    if (!tag.startsWith('pool:')) ...[
+                      IconButton(
+                        icon: const Icon(Icons.pets),
+                        tooltip: 'Add to Characters',
+                        onPressed: () => showAddTagToCharacterDialog(
+                          context,
+                          tag: tag,
+                          host: client.host,
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.person_add),
+                        tooltip: 'Add to contact',
+                        onPressed: () => showAddTagToContactDialog(
+                          context,
+                          tag: tag,
+                          host: client.host,
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               );

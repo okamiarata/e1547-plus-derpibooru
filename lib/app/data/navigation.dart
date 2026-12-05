@@ -282,14 +282,6 @@ final List<RouterDrawerDestination> rootDestintations = [
     visible: _visibleInCreator,
   ),
   NamedRouterDrawerDestination(
-    path: '/journal',
-    name: 'Journal / Notes',
-    icon: const Icon(Icons.note),
-    builder: (context) => const JournalPage(),
-    group: _drawerCreatorGroup,
-    visible: _visibleInCreator,
-  ),
-  NamedRouterDrawerDestination(
     path: '/characters',
     name: 'Characters',
     icon: const Icon(Icons.pets),
@@ -304,6 +296,20 @@ final List<RouterDrawerDestination> rootDestintations = [
     // Writing, continued by chapters, with a cast of characters
     // — characters mode only, like the Characters gallery.
     builder: (context) => const StoriesPage(),
+    group: _drawerCharactersGroup,
+    visible: _visibleInCharacters,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/lore',
+    name: 'Lore / Wiki',
+    icon: const Icon(Icons.auto_stories),
+    // The Lore / Wiki section (round 25): lore about
+    // characters, places and more, written with the journal
+    // text engine, importable from the Feeds wiki search.
+    // Characters mode only, near Stories (Okami, 2026-12-04).
+    // The page is agent E's LoreWikiPage
+    // (lib/studio/widget/lore.dart).
+    builder: (context) => const LoreWikiPage(),
     group: _drawerCharactersGroup,
     visible: _visibleInCharacters,
   ),
@@ -401,6 +407,34 @@ final List<RouterDrawerDestination> rootDestintations = [
     visible: _visibleInFeeds,
   ),
   NamedRouterDrawerDestination(
+    path: '/feeds/favorites',
+    name: 'Feed Favorites',
+    icon: const Icon(Icons.favorite),
+    // The favorited feed items and journals (round 25), with a
+    // Watch Later filter inside. Named 'Feed Favorites' (not
+    // 'Favorites') because the viewer-mode Favorites entry
+    // shares the drawer in other modes — the feeds one must
+    // stay distinguishable.
+    builder: (context) => const FeedFavoritesPage(),
+    unique: true,
+    group: _drawerFeedsGroup,
+    visible: _visibleInFeeds,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/feeds/history',
+    name: 'Feed History',
+    icon: const Icon(Icons.history),
+    // The read feed items and journals (round 25), like the
+    // Gallery mode History. Named 'Feed History' (not
+    // 'History') because the shared bottom block already has a
+    // global History entry — the feeds one must stay
+    // distinguishable.
+    builder: (context) => const FeedHistoryPage(),
+    unique: true,
+    group: _drawerFeedsGroup,
+    visible: _visibleInFeeds,
+  ),
+  NamedRouterDrawerDestination(
     path: '/history',
     name: 'History',
     icon: const Icon(Icons.history),
@@ -411,6 +445,17 @@ final List<RouterDrawerDestination> rootDestintations = [
     builder: (context) => _drawerMode(context) == DrawerMode.creator
         ? const StudioHistoryPage()
         : const HistoriesPage(),
+    group: _drawerSettingsGroup,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/journal',
+    name: 'Journal / Notes',
+    icon: const Icon(Icons.note),
+    // Round 25: the Journal / Notes section moved out of the
+    // creator group and became GLOBAL, between History and
+    // Tasks — like History and Tasks, it is visible in all
+    // modes (the bottom block is shared by all modes).
+    builder: (context) => const JournalPage(),
     group: _drawerSettingsGroup,
   ),
   RouterDrawerDestination(

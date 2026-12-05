@@ -326,6 +326,76 @@ void main() {
       client.dispose();
       dio.close();
     });
+
+    test('records false when the session is expired', () async {
+      final Dio dio = stubDio(
+        (options) async => ok(options, loadFaFixture('loggedout.html')),
+        [],
+      );
+      final AccountClient client = accountClient(
+        dio,
+        furAffinityIdentity(username: 'furrycount'),
+      );
+
+      await expectLater(
+        client.available,
+        throwsA(isA<FurAffinitySessionExpiredException>()),
+      );
+      expect(client.furAffinityAvailable.value, isFalse);
+      client.dispose();
+      dio.close();
+    });
+
+    test('records true when the home page names the signed-in user', () async {
+      final Dio dio = stubDio(
+        (options) async => ok(options, loadFaFixture('loggedin.html')),
+        [],
+      );
+      final AccountClient client = accountClient(
+        dio,
+        furAffinityIdentity(username: 'furrycount'),
+      );
+
+      await client.available();
+
+      expect(client.furAffinityAvailable.value, isTrue);
+      client.dispose();
+      dio.close();
+    });
+
+    test('records false on a plain 403 refusal', () async {
+      final Dio dio = stubDio((options) async {
+        throw refused(options, 403);
+      }, []);
+      final AccountClient client = accountClient(
+        dio,
+        furAffinityIdentity(username: 'furrycount'),
+      );
+
+      await expectLater(client.available, throwsA(isA<DioException>()));
+      expect(client.furAffinityAvailable.value, isFalse);
+      client.dispose();
+      dio.close();
+    });
+
+    test('leaves the last result standing on a connection error', () async {
+      final Dio dio = stubDio((options) async {
+        throw DioException(
+          requestOptions: options,
+          type: DioExceptionType.connectionError,
+          message: 'Connection refused',
+        );
+      }, []);
+      final AccountClient client = accountClient(
+        dio,
+        furAffinityIdentity(username: 'furrycount'),
+      );
+
+      await expectLater(client.available, throwsA(isA<DioException>()));
+      expect(client.furAffinityAvailable.value, isNull);
+      client.dispose();
+      dio.close();
+    });
   });
 
   group('availabilityFailureNeedsResolve', () {
@@ -509,6 +579,75 @@ void main() {
         IdentityStatus.ok,
       );
     });
+
+    test('a FurAffinity identity drops to warning when the probe failed', () {
+      expect(
+        identityStatusWithAvailability(
+          furAffinityIdentity(username: 'furrycount'),
+          furAffinityAvailable: false,
+        ),
+        IdentityStatus.warning,
+      );
+    });
+
+    test(
+      'a FurAffinity identity stays green when the probe passed or is untested',
+      () {
+        expect(
+          identityStatusWithAvailability(
+            furAffinityIdentity(username: 'furrycount'),
+            furAffinityAvailable: true,
+          ),
+          IdentityStatus.ok,
+        );
+        expect(
+          identityStatusWithAvailability(
+            furAffinityIdentity(username: 'furrycount'),
+          ),
+          IdentityStatus.ok,
+        );
+      },
+    );
+
+    test('other hosts are never downgraded by the FurAffinity result', () {
+      expect(
+        identityStatusWithAvailability(
+          twitterIdentity(),
+          furAffinityAvailable: false,
+        ),
+        IdentityStatus.ok,
+      );
+    });
+  });
+
+  group('AvailabilityResolveGuard', () {
+    setUp(AvailabilityResolveGuard.reset);
+
+    test('an open page blocks another push for the same host', () {
+      const String host = 'https://furaffinity.net';
+      expect(AvailabilityResolveGuard.shouldPush(host), isTrue);
+      AvailabilityResolveGuard.markPushed(host);
+      expect(AvailabilityResolveGuard.shouldPush(host), isFalse);
+      AvailabilityResolveGuard.markClosed(host);
+      // The page closed, but the cooldown still holds.
+      expect(AvailabilityResolveGuard.shouldPush(host), isFalse);
+      // A user-initiated re-check bypasses the cooldown.
+      expect(
+        AvailabilityResolveGuard.shouldPush(host, userInitiated: true),
+        isTrue,
+      );
+      // Another host is unaffected by this host's page or cooldown.
+      expect(AvailabilityResolveGuard.shouldPush('https://e621.net'), isTrue);
+    });
+
+    test('the cooldown expires and the next check may push again', () {
+      const String host = 'https://furaffinity.net';
+      AvailabilityResolveGuard.markPushed(host);
+      AvailabilityResolveGuard.markClosed(host);
+      expect(AvailabilityResolveGuard.shouldPush(host), isFalse);
+      AvailabilityResolveGuard.debugExpireCooldown(host);
+      expect(AvailabilityResolveGuard.shouldPush(host), isTrue);
+    });
   });
 
   group('TwitterNitterInstanceWarning', () {
@@ -548,5 +687,175 @@ void main() {
       await tester.pump();
       expect(find.textContaining('did not answer'), findsNothing);
     });
+  });
+
+  group('AvailabilityCheck widget', () {
+    late TestEnvironment env;
+
+    setUp(() async {
+      env = await TestEnvironment.start();
+      AvailabilityResolveGuard.reset();
+    });
+
+    tearDown(() => env.dispose());
+
+    Future<(IdentityClient, Client)> expiredFaClient() async {
+      final IdentityClient identities = IdentityClient(database: env.sqlite);
+      final Identity identity = await identities.add(
+        const IdentityRequest(
+          host: 'https://furaffinity.net',
+          username: 'furrycount',
+          headers: {
+            HttpHeaders.cookieHeader:
+                'a=session-a; b=session-b; cf_clearance=clearance',
+          },
+        ),
+      );
+      // Sets the active identity without the drift watch subscription
+      // that activate() opens: that watch (QueryStream + its Timer.run
+      // cache entry) breaks the next pumpWidget in widget tests and
+      // hangs the test forever (the next pump, or even a zero-delayed
+      // future, never completes). The watch itself is covered by the
+      // replaceSilently unit test; these widget tests only need the
+      // identity set.
+      await identities.replaceSilently(identity);
+      addTearDown(identities.dispose);
+      final Client faClient = Client(
+        identity: identities.identity,
+        traits: env.traits,
+        storage: env.client.storage,
+      );
+      addTearDown(faClient.dispose);
+      // Every probe answers with the logged-out home page: the
+      // stored session is dead server-side.
+      faClient.dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) => handler.resolve(
+            Response(
+              requestOptions: options,
+              statusCode: 200,
+              data: loadFaFixture('loggedout.html'),
+            ),
+            true,
+          ),
+        ),
+      );
+      return (identities, faClient);
+    }
+
+    testWidgets('never stacks the resolve page, and respects the cooldown', (
+      tester,
+    ) async {
+      final (IdentityClient identities, Client faClient) =
+          await expiredFaClient();
+      final GlobalKey<NavigatorState> navigatorKey =
+          GlobalKey<NavigatorState>();
+
+      Widget tree(Key key) => MultiProvider(
+        providers: [
+          Provider<Client>.value(value: faClient),
+          ChangeNotifierProvider<IdentityClient>.value(value: identities),
+        ],
+        child: MaterialApp(
+          navigatorKey: navigatorKey,
+          localizationsDelegates: testLocalizations,
+          home: AvailabilityCheck(
+            key: key,
+            navigatorKey: navigatorKey,
+            child: const Scaffold(body: Text('home')),
+          ),
+        ),
+      );
+
+      await tester.pumpWidget(tree(const ValueKey(1)));
+      await tester.pumpAndSettle();
+      expect(find.byType(HostUnavailablePage), findsOneWidget);
+
+      // A remount re-runs the check: no second page stacks.
+      await tester.pumpWidget(tree(const ValueKey(2)));
+      await tester.pumpAndSettle();
+      expect(find.byType(HostUnavailablePage), findsOneWidget);
+
+      // The user closes the page; an immediate re-check stays quiet.
+      await tester.tap(find.byType(CloseButton));
+      await tester.pumpAndSettle();
+      expect(find.byType(HostUnavailablePage), findsNothing);
+      await tester.pumpWidget(tree(const ValueKey(3)));
+      await tester.pumpAndSettle();
+      expect(find.byType(HostUnavailablePage), findsNothing);
+
+      // Past the cooldown, the next re-check pushes again —
+      // exactly once. The cooldown runs on real time, so the test
+      // expires it through the guard's test hook instead of
+      // pumping: a fake pump never advances `DateTime.now()`.
+      AvailabilityResolveGuard.debugExpireCooldown(faClient.host);
+      await tester.pumpWidget(tree(const ValueKey(4)));
+      // The re-check probe is paced (up to 1s between FurAffinity
+      // page requests): give the fake clock time to fire its delay
+      // before settling, or the probe is still pending at the
+      // expect below.
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+      expect(find.byType(HostUnavailablePage), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets(
+      'the dot drops to warning when the FA probe reports an expired session',
+      (tester) async {
+        final (IdentityClient identities, Client faClient) =
+            await expiredFaClient();
+
+        await tester.pumpWidget(
+          env.app(
+            IdentityStatusBadgeForIdentity(
+              identity: identities.identity,
+              child: const SizedBox(width: 32, height: 32),
+            ),
+            providers: [
+              ChangeNotifierProvider<IdentityClient>.value(value: identities),
+              Provider<Client>.value(value: faClient),
+            ],
+          ),
+        );
+        // No check has run yet: the stored session looks fine.
+        expect(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is IdentityStatusDot &&
+                widget.status == IdentityStatus.ok,
+          ),
+          findsOneWidget,
+        );
+
+        // The probe reports the session expired: the dot drops to
+        // warning.
+        faClient.accounts.furAffinityAvailable.value = false;
+        await tester.pump();
+        expect(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is IdentityStatusDot &&
+                widget.status == IdentityStatus.warning,
+          ),
+          findsOneWidget,
+        );
+
+        // A fresh sign-in restores the session: the dot is green again.
+        faClient.accounts.furAffinityAvailable.value = true;
+        await tester.pump();
+        expect(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is IdentityStatusDot &&
+                widget.status == IdentityStatus.ok,
+          ),
+          findsOneWidget,
+        );
+
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
   });
 }

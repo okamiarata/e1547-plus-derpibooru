@@ -4,8 +4,13 @@ import 'dart:io';
 import 'package:drift/drift.dart';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/studio/data/activity.dart';
+import 'package:e1547/studio/data/artist_request.dart';
 import 'package:e1547/studio/data/character.dart';
+import 'package:e1547/studio/data/depicted_character.dart';
 import 'package:e1547/studio/data/draft.dart';
+import 'package:e1547/studio/data/feed_mark.dart';
+import 'package:e1547/studio/data/journal_block.dart';
+import 'package:e1547/studio/data/lore_entry.dart';
 import 'package:e1547/studio/data/manual_published.dart';
 import 'package:e1547/studio/data/material.dart';
 import 'package:e1547/studio/data/medium.dart';
@@ -528,6 +533,14 @@ class StudioRepository {
     'title',
     'body',
     'work_id',
+    'type',
+    'tags',
+    'images',
+    'blocks',
+    'links',
+    'subtitle',
+    'hero_image',
+    'hero_mode',
     'created_at',
     'updated_at',
   ];
@@ -536,6 +549,14 @@ class StudioRepository {
     note.title,
     note.body,
     note.workId,
+    note.type.name,
+    jsonEncode(note.tags),
+    jsonEncode(note.images.map((image) => image.toJson()).toList()),
+    journalBlocksToJson(note.blocks),
+    jsonEncode(note.links.map((link) => link.toJson()).toList()),
+    note.subtitle,
+    note.heroImage,
+    note.heroMode?.name,
     note.createdAt.toIso8601String(),
     note.updatedAt.toIso8601String(),
   ];
@@ -582,6 +603,7 @@ class StudioRepository {
     final int id = row.read<int>('id');
     await _log(action: 'created', section: 'note', target: note.title);
     _bump();
+    _bumpNotes();
     return id;
   }
 
@@ -600,6 +622,7 @@ class StudioRepository {
     );
     await _log(action: 'updated', section: 'note', target: note.title);
     _bump();
+    _bumpNotes();
   }
 
   Future<void> deleteNote(int id) async {
@@ -612,6 +635,7 @@ class StudioRepository {
       await _log(action: 'deleted', section: 'note', target: note.title);
     }
     _bump();
+    _bumpNotes();
   }
 
   // ------------------------------------------------------- published marks
@@ -911,6 +935,12 @@ class StudioRepository {
     'url',
     'thumbnail_url',
     'local_file',
+    'tags',
+    'description',
+    'upload_date',
+    'requester_name',
+    'requester_contact_id',
+    'publication_links',
     'created_at',
   ];
 
@@ -924,6 +954,12 @@ class StudioRepository {
     manual.url,
     manual.thumbnailUrl,
     manual.localFile,
+    jsonEncode(manual.tags),
+    manual.description,
+    manual.uploadDate?.toIso8601String(),
+    manual.requesterName,
+    manual.requesterContactId,
+    jsonEncode(manual.publicationLinks),
     manual.createdAt.toIso8601String(),
   ];
 
@@ -996,6 +1032,10 @@ class StudioRepository {
   Future<void> deleteManualPublished(int id) async {
     final ManualPublishedWork? manual = await getManualPublished(id);
     await database.customStatement(
+      'DELETE FROM manual_work_characters WHERE manual_id = ?',
+      [id],
+    );
+    await database.customStatement(
       'DELETE FROM studio_manual_published_table WHERE id = ?',
       [id],
     );
@@ -1057,6 +1097,72 @@ class StudioRepository {
   Future<void> deleteLocalManualFile(String fileName) async {
     try {
       final File? file = await localManualFile(fileName);
+      await file?.delete();
+    } on FileSystemException {
+      return;
+    }
+  }
+
+  // ------------------------------------------------------------ notes files
+
+  /// A notes-only version signal: bumped ONLY by note/journal
+  /// CRUD ([insertNote]/[updateNote]/[deleteNote]) — never by
+  /// feed-mark writes. The Feeds page listens to it so an edited
+  /// journal reloads in the stream without refetching any feed
+  /// (the general [version] bumps on every feed-mark write and
+  /// would refetch all feeds per like tap).
+  static final ValueNotifier<int> notesVersion = ValueNotifier<int>(0);
+
+  void _bumpNotes() => notesVersion.value++;
+
+  /// Folder that holds the notes/journals' local images.
+  Future<Directory> notesDirectory() async {
+    final Directory dir = Directory(
+      p.join((await getApplicationSupportDirectory()).path, 'studio_notes'),
+    );
+    if (!dir.existsSync()) {
+      await dir.create(recursive: true);
+    }
+    return dir;
+  }
+
+  /// Copies [source] into the notes folder and returns the file
+  /// name to store on the image block / attached image — same
+  /// sanitizing + timestamped names as [storeLocalManualFile].
+  Future<String> storeLocalNotesFile(File source, String fileName) async {
+    final Directory dir = await notesDirectory();
+    final String safe = fileName.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+    final String name = '${DateTime.now().microsecondsSinceEpoch}_$safe';
+    await source.copy(p.join(dir.path, name));
+    return name;
+  }
+
+  /// Writes [bytes] into the notes folder and returns the file
+  /// name to store — the fallback when the picker returns a file
+  /// without a readable path (Android content URIs, e.g. picking
+  /// from Google Photos), mirroring [storeLocalManualFileBytes].
+  Future<String> storeLocalNotesFileBytes(
+    Uint8List bytes,
+    String fileName,
+  ) async {
+    final Directory dir = await notesDirectory();
+    final String safe = fileName.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+    final String name = '${DateTime.now().microsecondsSinceEpoch}_$safe';
+    await File(p.join(dir.path, name)).writeAsBytes(bytes);
+    return name;
+  }
+
+  /// The local notes file for [fileName], if it still exists.
+  Future<File?> localNotesFile(String fileName) async {
+    final File file = File(p.join((await notesDirectory()).path, fileName));
+    return file.existsSync() ? file : null;
+  }
+
+  /// Deletes a local notes file; never throws (a missing file is
+  /// already gone).
+  Future<void> deleteLocalNotesFile(String fileName) async {
+    try {
+      final File? file = await localNotesFile(fileName);
       await file?.delete();
     } on FileSystemException {
       return;
@@ -1532,6 +1638,7 @@ class StudioRepository {
     'price',
     'currency',
     'provider',
+    'provider_contact_id',
     'link',
     'contact',
     'stock',
@@ -1547,6 +1654,7 @@ class StudioRepository {
     material.price,
     material.currency.code,
     material.provider,
+    material.providerContactId,
     material.link,
     material.contact,
     material.stock,
@@ -1590,6 +1698,23 @@ class StudioRepository {
         .get();
     if (rows.isEmpty) return null;
     return StudioMaterial.fromRow(rows.single.data);
+  }
+
+  /// The materials bought from one provider contact — what the
+  /// provider contact detail shows, A–Z. The free-text provider
+  /// name stays the display fallback; only materials whose
+  /// [StudioMaterial.providerContactId] is this contact are
+  /// listed here.
+  Future<List<StudioMaterial>> materialsByProviderContact(int contactId) async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT * FROM studio_materials_table '
+          'WHERE provider_contact_id = ? '
+          'ORDER BY name COLLATE NOCASE ASC',
+          variables: [Variable.withInt(contactId)],
+        )
+        .get();
+    return rows.map((row) => StudioMaterial.fromRow(row.data)).toList();
   }
 
   Future<int> insertMaterial(StudioMaterial material) async {
@@ -1904,6 +2029,678 @@ class StudioRepository {
         section: 'quote',
         target: quote.baseLabel.isEmpty ? 'Price estimate' : quote.baseLabel,
       );
+    }
+    _bump();
+  }
+
+  // ------------------------------------------ depicted characters
+
+  static const List<String> _depictedCharacterColumns = [
+    'name',
+    'franchise',
+    'image',
+    'owner_contact_id',
+    'kind',
+    'created_at',
+  ];
+
+  List<Object?> _depictedCharacterValues(DepictedCharacter character) => [
+    character.name,
+    character.franchise,
+    jsonEncode(character.image.toJson()),
+    character.ownerContactId,
+    character.kind.name,
+    character.createdAt.toIso8601String(),
+  ];
+
+  /// All saved depicted characters — the reusable list the
+  /// manual editor searches. [query] matches name or franchise
+  /// (every word, case-insensitive); [kind] limits to fan art or
+  /// YCH. Newest first.
+  Future<List<DepictedCharacter>> allDepictedCharacters({
+    String? query,
+    DepictedCharacterKind? kind,
+  }) async {
+    final List<String> conditions = [];
+    final List<Object?> variables = [];
+    if (kind != null) {
+      conditions.add('kind = ?');
+      variables.add(kind.name);
+    }
+    final String trimmed = (query ?? '').trim().toLowerCase();
+    if (trimmed.isNotEmpty) {
+      for (final String word in trimmed.split(RegExp(r'\s+'))) {
+        conditions.add('(LOWER(name) LIKE ? OR LOWER(franchise) LIKE ?)');
+        variables.add('%$word%');
+        variables.add('%$word%');
+      }
+    }
+    final String where = conditions.isEmpty
+        ? ''
+        : ' WHERE ${conditions.join(' AND ')}';
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT * FROM depicted_characters$where '
+          'ORDER BY created_at DESC',
+          variables: variables.map(Variable.new).toList(),
+        )
+        .get();
+    return rows.map((row) => DepictedCharacter.fromRow(row.data)).toList();
+  }
+
+  Future<DepictedCharacter?> getDepictedCharacter(int id) async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT * FROM depicted_characters WHERE id = ?',
+          variables: [Variable.withInt(id)],
+        )
+        .get();
+    if (rows.isEmpty) return null;
+    return DepictedCharacter.fromRow(rows.single.data);
+  }
+
+  /// Inserts [character] and returns its new id.
+  Future<int> insertDepictedCharacter(DepictedCharacter character) async {
+    final DepictedCharacter stored = character.copyWith(
+      createdAt: DateTime.now(),
+    );
+    final String placeholders = List.filled(
+      _depictedCharacterColumns.length,
+      '?',
+    ).join(', ');
+    await database.customStatement(
+      'INSERT INTO depicted_characters '
+      '(${_depictedCharacterColumns.join(', ')}) VALUES ($placeholders)',
+      _depictedCharacterValues(stored),
+    );
+    final QueryRow row = await database
+        .customSelect('SELECT last_insert_rowid() AS id')
+        .getSingle();
+    final int id = row.read<int>('id');
+    await _log(
+      action: 'created',
+      section: 'depicted-character',
+      target: character.name,
+    );
+    _bump();
+    return id;
+  }
+
+  Future<void> updateDepictedCharacter(DepictedCharacter character) async {
+    final int? id = character.id;
+    if (id == null) {
+      throw ArgumentError('Cannot update a depicted character without an id.');
+    }
+    final String assignments = _depictedCharacterColumns
+        .map((column) => '$column = ?')
+        .join(', ');
+    await database.customStatement(
+      'UPDATE depicted_characters SET $assignments WHERE id = ?',
+      [..._depictedCharacterValues(character), id],
+    );
+    await _log(
+      action: 'updated',
+      section: 'depicted-character',
+      target: character.name,
+    );
+    _bump();
+  }
+
+  /// Deletes the character and its manual-work links.
+  Future<void> deleteDepictedCharacter(int id) async {
+    final DepictedCharacter? character = await getDepictedCharacter(id);
+    await database.customStatement(
+      'DELETE FROM manual_work_characters WHERE character_id = ?',
+      [id],
+    );
+    await database.customStatement(
+      'DELETE FROM depicted_characters WHERE id = ?',
+      [id],
+    );
+    if (character != null) {
+      await _log(
+        action: 'deleted',
+        section: 'depicted-character',
+        target: character.name,
+      );
+    }
+    _bump();
+  }
+
+  /// The characters depicted in one manual work, in the order
+  /// they were added. Join rows whose character was deleted
+  /// since are skipped, never thrown on.
+  Future<List<DepictedCharacter>> depictedCharactersForManual(
+    int manualId,
+  ) async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT character_id FROM manual_work_characters '
+          'WHERE manual_id = ? ORDER BY position ASC, id ASC',
+          variables: [Variable.withInt(manualId)],
+        )
+        .get();
+    final List<DepictedCharacter> characters = [];
+    for (final QueryRow row in rows) {
+      final DepictedCharacter? character = await getDepictedCharacter(
+        row.read<int>('character_id'),
+      );
+      if (character != null) characters.add(character);
+    }
+    return characters;
+  }
+
+  /// The depicted characters owned by one contact — what the
+  /// contact detail shows (thumbnail + name + franchise).
+  /// Newest first.
+  Future<List<DepictedCharacter>> depictedCharactersForOwner(
+    int contactId,
+  ) async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT * FROM depicted_characters WHERE owner_contact_id = ? '
+          'ORDER BY created_at DESC',
+          variables: [Variable.withInt(contactId)],
+        )
+        .get();
+    return rows.map((row) => DepictedCharacter.fromRow(row.data)).toList();
+  }
+
+  /// Links [characterId] to [manualId] at the end of its list.
+  /// A no-op when it is already linked (the join is unique on
+  /// the pair).
+  Future<void> linkDepictedCharacter(int manualId, int characterId) async {
+    final QueryRow row = await database
+        .customSelect(
+          'SELECT COALESCE(MAX(position), -1) + 1 AS next '
+          'FROM manual_work_characters WHERE manual_id = ?',
+          variables: [Variable.withInt(manualId)],
+        )
+        .getSingle();
+    await database.customStatement(
+      'INSERT OR IGNORE INTO manual_work_characters '
+      '(manual_id, character_id, position) VALUES (?, ?, ?)',
+      [manualId, characterId, row.read<int>('next')],
+    );
+    _bump();
+  }
+
+  Future<void> unlinkDepictedCharacter(int manualId, int characterId) async {
+    await database.customStatement(
+      'DELETE FROM manual_work_characters '
+      'WHERE manual_id = ? AND character_id = ?',
+      [manualId, characterId],
+    );
+    _bump();
+  }
+
+  /// Replaces a manual work's depicted characters with
+  /// [characterIds], in the given order.
+  Future<void> setDepictedCharactersForManual(
+    int manualId,
+    List<int> characterIds,
+  ) async {
+    await database.customStatement(
+      'DELETE FROM manual_work_characters WHERE manual_id = ?',
+      [manualId],
+    );
+    for (int i = 0; i < characterIds.length; i++) {
+      await database.customStatement(
+        'INSERT OR IGNORE INTO manual_work_characters '
+        '(manual_id, character_id, position) VALUES (?, ?, ?)',
+        [manualId, characterIds[i], i],
+      );
+    }
+    _bump();
+  }
+
+  // ---------------------------------------------------------- feed marks
+
+  // NOTE: the published-post marks live in `studio_published_table`
+  // ([getMark]/[setMark]); the feed marks below live in their own
+  // `feed_marks` table and carry the `Feed` prefix so the two can
+  // never be confused.
+
+  static const List<String> _feedMarkColumns = [
+    'key',
+    'favorite',
+    'watch_later',
+    'read',
+    'custom_tags',
+    'notes',
+    'title',
+    'feed_title',
+    'image_url',
+    'updated_at',
+  ];
+
+  List<Object?> _feedMarkValues(FeedMark mark) => [
+    mark.key,
+    if (mark.favorite) 1 else 0,
+    if (mark.watchLater) 1 else 0,
+    if (mark.read) 1 else 0,
+    jsonEncode(mark.customTags),
+    mark.notes,
+    mark.title,
+    mark.feedTitle,
+    mark.imageUrl,
+    mark.updatedAt.toIso8601String(),
+  ];
+
+  /// The mark on one feed item or journal entry, if any.
+  Future<FeedMark?> getFeedMark(String key) async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT * FROM feed_marks WHERE key = ?',
+          variables: [Variable.withString(key)],
+        )
+        .get();
+    if (rows.isEmpty) return null;
+    return FeedMark.fromRow(rows.single.data);
+  }
+
+  /// Saves [mark] whole (insert or replace). Prefer
+  /// [setFeedMarkFields] when only one flag changes.
+  Future<void> setFeedMark(FeedMark mark) async {
+    final FeedMark stored = mark.copyWith(updatedAt: DateTime.now());
+    if (stored.isEmpty) {
+      await clearFeedMark(stored.key);
+      return;
+    }
+    final String placeholders = List.filled(
+      _feedMarkColumns.length,
+      '?',
+    ).join(', ');
+    await database.customStatement(
+      'INSERT OR REPLACE INTO feed_marks '
+      '(${_feedMarkColumns.join(', ')}) VALUES ($placeholders)',
+      _feedMarkValues(stored),
+    );
+    _bump();
+  }
+
+  /// Changes only the given fields of one item's mark, keeping
+  /// the rest. A mark with nothing left (no flag, no tags, no
+  /// notes) is deleted instead of kept empty.
+  Future<void> setFeedMarkFields(
+    String key, {
+    bool? favorite,
+    bool? watchLater,
+    bool? read,
+    List<String>? customTags,
+    String? notes,
+    String? title,
+    String? feedTitle,
+    String? imageUrl,
+  }) async {
+    final FeedMark existing = await getFeedMark(key) ?? FeedMark(key: key);
+    final FeedMark updated = existing.copyWith(
+      favorite: favorite ?? existing.favorite,
+      watchLater: watchLater ?? existing.watchLater,
+      read: read ?? existing.read,
+      customTags: customTags ?? existing.customTags,
+      notes: notes ?? existing.notes,
+      title: title ?? existing.title,
+      feedTitle: feedTitle ?? existing.feedTitle,
+      imageUrl: imageUrl ?? existing.imageUrl,
+    );
+    await setFeedMark(updated);
+  }
+
+  /// Removes an item's mark entirely.
+  Future<void> clearFeedMark(String key) async {
+    await database.customStatement('DELETE FROM feed_marks WHERE key = ?', [
+      key,
+    ]);
+    _bump();
+  }
+
+  Future<List<FeedMark>> _feedMarksWhere(String condition) async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT * FROM feed_marks WHERE $condition '
+          'ORDER BY updated_at DESC',
+        )
+        .get();
+    return rows.map((row) => FeedMark.fromRow(row.data)).toList();
+  }
+
+  /// All favorited feed items and journals (Feeds Favorites).
+  Future<List<FeedMark>> listFavoriteFeedMarks() =>
+      _feedMarksWhere('favorite = 1');
+
+  /// All Watch Later feed items and journals.
+  Future<List<FeedMark>> listWatchLaterFeedMarks() =>
+      _feedMarksWhere('watch_later = 1');
+
+  /// All read feed items and journals (Feeds History).
+  Future<List<FeedMark>> listReadFeedMarks() => _feedMarksWhere('read = 1');
+
+  /// Marks whose custom tags, notes, title or feed title match
+  /// [query] (every word, case-insensitive) — the Feeds search
+  /// alongside the live feed's own title/feed match.
+  Future<List<FeedMark>> searchFeedMarks(String query) async {
+    final String trimmed = query.trim().toLowerCase();
+    if (trimmed.isEmpty) return const [];
+    final List<String> conditions = [];
+    final List<Object?> variables = [];
+    for (final String word in trimmed.split(RegExp(r'\s+'))) {
+      final String escaped = word.replaceAll('%', r'\%').replaceAll('_', r'\_');
+      conditions.add(
+        '(LOWER(custom_tags) LIKE ? ESCAPE \'\\\' '
+        'OR LOWER(notes) LIKE ? ESCAPE \'\\\' '
+        'OR LOWER(title) LIKE ? ESCAPE \'\\\' '
+        'OR LOWER(feed_title) LIKE ? ESCAPE \'\\\')',
+      );
+      variables.addAll([
+        '%$escaped%',
+        '%$escaped%',
+        '%$escaped%',
+        '%$escaped%',
+      ]);
+    }
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT * FROM feed_marks '
+          'WHERE ${conditions.join(' AND ')} ORDER BY updated_at DESC',
+          variables: variables.map(Variable.new).toList(),
+        )
+        .get();
+    return rows.map((row) => FeedMark.fromRow(row.data)).toList();
+  }
+
+  // ----------------------------------------------------- artist requests
+
+  static const List<String> _artistRequestColumns = [
+    'artist_contact_id',
+    'description',
+    'tags',
+    // Quoted: REFERENCES is a reserved word in SQLite.
+    '"references"',
+    'character_ids',
+    'agreed_date',
+    'status',
+    'delivered_link',
+    'delivered_file',
+    'created_at',
+    'updated_at',
+  ];
+
+  List<Object?> _artistRequestValues(ArtistRequest request) => [
+    request.artistContactId,
+    request.description,
+    jsonEncode(request.tags),
+    jsonEncode(request.references),
+    jsonEncode(request.characterIds),
+    request.agreedDate?.toIso8601String(),
+    request.status.name,
+    request.deliveredLink,
+    request.deliveredFile,
+    request.createdAt.toIso8601String(),
+    request.updatedAt.toIso8601String(),
+  ];
+
+  /// All outgoing requests, optionally limited to one artist
+  /// contact and/or one status. Newest first.
+  Future<List<ArtistRequest>> allArtistRequests({
+    int? artistContactId,
+    ArtistRequestStatus? status,
+  }) async {
+    final List<String> conditions = [];
+    final List<Object?> variables = [];
+    if (artistContactId != null) {
+      conditions.add('artist_contact_id = ?');
+      variables.add(artistContactId);
+    }
+    if (status != null) {
+      conditions.add('status = ?');
+      variables.add(status.name);
+    }
+    final String where = conditions.isEmpty
+        ? ''
+        : ' WHERE ${conditions.join(' AND ')}';
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT * FROM artist_requests$where ORDER BY updated_at DESC',
+          variables: variables.map(Variable.new).toList(),
+        )
+        .get();
+    return rows.map((row) => ArtistRequest.fromRow(row.data)).toList();
+  }
+
+  /// The requests made to one artist contact — the "Artist
+  /// Request" section of the artist contact detail, pending and
+  /// delivered. Newest first.
+  Future<List<ArtistRequest>> artistRequestsForContact(int artistContactId) =>
+      allArtistRequests(artistContactId: artistContactId);
+
+  Future<ArtistRequest?> getArtistRequest(int id) async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT * FROM artist_requests WHERE id = ?',
+          variables: [Variable.withInt(id)],
+        )
+        .get();
+    if (rows.isEmpty) return null;
+    return ArtistRequest.fromRow(rows.single.data);
+  }
+
+  /// Inserts [request] and returns its new id.
+  Future<int> insertArtistRequest(ArtistRequest request) async {
+    final DateTime now = DateTime.now();
+    final ArtistRequest stored = request.copyWith(
+      createdAt: now,
+      updatedAt: now,
+    );
+    final String placeholders = List.filled(
+      _artistRequestColumns.length,
+      '?',
+    ).join(', ');
+    await database.customStatement(
+      'INSERT INTO artist_requests '
+      '(${_artistRequestColumns.join(', ')}) VALUES ($placeholders)',
+      _artistRequestValues(stored),
+    );
+    final QueryRow row = await database
+        .customSelect('SELECT last_insert_rowid() AS id')
+        .getSingle();
+    final int id = row.read<int>('id');
+    await _log(
+      action: 'created',
+      section: 'artist-request',
+      target: request.description.isEmpty
+          ? 'Request to artist'
+          : request.description,
+    );
+    _bump();
+    return id;
+  }
+
+  Future<void> updateArtistRequest(ArtistRequest request) async {
+    final int? id = request.id;
+    if (id == null) {
+      throw ArgumentError('Cannot update an artist request without an id.');
+    }
+    final ArtistRequest stored = request.copyWith(updatedAt: DateTime.now());
+    final String assignments = _artistRequestColumns
+        .map((column) => '$column = ?')
+        .join(', ');
+    await database.customStatement(
+      'UPDATE artist_requests SET $assignments WHERE id = ?',
+      [..._artistRequestValues(stored), id],
+    );
+    await _log(
+      action: 'updated',
+      section: 'artist-request',
+      target: request.description.isEmpty
+          ? 'Request to artist'
+          : request.description,
+    );
+    _bump();
+  }
+
+  /// Marks [request] delivered (or back to pending) — the
+  /// delivered link/file travels on the request itself.
+  Future<void> setArtistRequestStatus(
+    ArtistRequest request,
+    ArtistRequestStatus status,
+  ) async {
+    final int? id = request.id;
+    if (id == null) {
+      throw ArgumentError('Cannot update an artist request without an id.');
+    }
+    await database.customStatement(
+      'UPDATE artist_requests SET status = ?, updated_at = ? WHERE id = ?',
+      [status.name, DateTime.now().toIso8601String(), id],
+    );
+    await _log(
+      action: 'status',
+      section: 'artist-request',
+      target: request.description.isEmpty
+          ? 'Request to artist'
+          : request.description,
+      detail: status.label,
+    );
+    _bump();
+  }
+
+  Future<void> deleteArtistRequest(int id) async {
+    final ArtistRequest? request = await getArtistRequest(id);
+    await database.customStatement('DELETE FROM artist_requests WHERE id = ?', [
+      id,
+    ]);
+    if (request != null) {
+      await _log(
+        action: 'deleted',
+        section: 'artist-request',
+        target: request.description.isEmpty
+            ? 'Request to artist'
+            : request.description,
+      );
+    }
+    _bump();
+  }
+
+  /// The overdue outgoing requests: an agreed date before today
+  /// and still not delivered ([ArtistRequest.isOverdue] is the
+  /// same rule for one row). Oldest agreed date first.
+  Future<List<ArtistRequest>> listOverdueArtistRequests() async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT * FROM artist_requests '
+          'WHERE agreed_date IS NOT NULL '
+          "AND date(agreed_date) < date('now', 'localtime') "
+          "AND status != 'delivered' ORDER BY agreed_date ASC",
+        )
+        .get();
+    return rows.map((row) => ArtistRequest.fromRow(row.data)).toList();
+  }
+
+  // ---------------------------------------------------------- lore entries
+
+  static const List<String> _loreEntryColumns = [
+    'title',
+    'blocks',
+    'linked_entities',
+    'source',
+    'source_url',
+    'created_at',
+    'updated_at',
+  ];
+
+  List<Object?> _loreEntryValues(LoreEntry entry) => [
+    entry.title,
+    journalBlocksToJson(entry.blocks),
+    jsonEncode(entry.linkedEntities.map((entity) => entity.toJson()).toList()),
+    entry.source.name,
+    entry.sourceUrl,
+    entry.createdAt.toIso8601String(),
+    entry.updatedAt.toIso8601String(),
+  ];
+
+  /// All lore entries, newest first. [source] limits to local /
+  /// imported / link entries.
+  Future<List<LoreEntry>> allLoreEntries({LoreSource? source}) async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          source == null
+              ? 'SELECT * FROM lore_entries ORDER BY updated_at DESC'
+              : 'SELECT * FROM lore_entries WHERE source = ? '
+                    'ORDER BY updated_at DESC',
+          variables: source == null ? [] : [Variable.withString(source.name)],
+        )
+        .get();
+    return rows.map((row) => LoreEntry.fromRow(row.data)).toList();
+  }
+
+  /// The most recently updated lore entries, newest first.
+  Future<List<LoreEntry>> recentLoreEntries({int limit = 10}) async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT * FROM lore_entries ORDER BY updated_at DESC LIMIT ?',
+          variables: [Variable.withInt(limit)],
+        )
+        .get();
+    return rows.map((row) => LoreEntry.fromRow(row.data)).toList();
+  }
+
+  Future<LoreEntry?> getLoreEntry(int id) async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT * FROM lore_entries WHERE id = ?',
+          variables: [Variable.withInt(id)],
+        )
+        .get();
+    if (rows.isEmpty) return null;
+    return LoreEntry.fromRow(rows.single.data);
+  }
+
+  /// Inserts [entry] and returns its new id.
+  Future<int> insertLoreEntry(LoreEntry entry) async {
+    final DateTime now = DateTime.now();
+    final LoreEntry stored = entry.copyWith(createdAt: now, updatedAt: now);
+    final String placeholders = List.filled(
+      _loreEntryColumns.length,
+      '?',
+    ).join(', ');
+    await database.customStatement(
+      'INSERT INTO lore_entries (${_loreEntryColumns.join(', ')}) '
+      'VALUES ($placeholders)',
+      _loreEntryValues(stored),
+    );
+    final QueryRow row = await database
+        .customSelect('SELECT last_insert_rowid() AS id')
+        .getSingle();
+    final int id = row.read<int>('id');
+    await _log(action: 'created', section: 'lore', target: entry.title);
+    _bump();
+    return id;
+  }
+
+  Future<void> updateLoreEntry(LoreEntry entry) async {
+    final int? id = entry.id;
+    if (id == null) {
+      throw ArgumentError('Cannot update a lore entry without an id.');
+    }
+    final LoreEntry stored = entry.copyWith(updatedAt: DateTime.now());
+    final String assignments = _loreEntryColumns
+        .map((column) => '$column = ?')
+        .join(', ');
+    await database.customStatement(
+      'UPDATE lore_entries SET $assignments WHERE id = ?',
+      [..._loreEntryValues(stored), id],
+    );
+    await _log(action: 'updated', section: 'lore', target: entry.title);
+    _bump();
+  }
+
+  Future<void> deleteLoreEntry(int id) async {
+    final LoreEntry? entry = await getLoreEntry(id);
+    await database.customStatement('DELETE FROM lore_entries WHERE id = ?', [
+      id,
+    ]);
+    if (entry != null) {
+      await _log(action: 'deleted', section: 'lore', target: entry.title);
     }
     _bump();
   }

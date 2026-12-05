@@ -245,6 +245,18 @@ class PostClient {
           response: e.response,
         );
       }
+      // The Dio was closed under this load (a client rebuild
+      // disposed the old client mid-request): that is a dead
+      // client, not a dead site or session — say so distinctly so
+      // the retry resolves the current client instead of failing
+      // the same way on the same one.
+      if (isClosedClientError(e)) {
+        throw FurAffinityClientClosedException(
+          requestOptions: e.requestOptions,
+          response: e.response,
+          error: e,
+        );
+      }
       rethrow;
     }
   }

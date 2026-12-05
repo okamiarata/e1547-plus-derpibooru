@@ -46,9 +46,14 @@ enum FeedItemKind {
   );
 }
 
-/// How the Feeds page shows its items: the list rows, or a grid
+/// How the Feeds page showed its items: the list rows, or a grid
 /// of cards with the item image. The choice is the user's own
 /// and is stored in `Settings.feedLayout`, so it survives restarts.
+///
+/// Round 25 replaced BOTH layouts with the feed Card format
+/// (see `FeedItemCard`): the toggle UI is gone and this setting
+/// is dormant — kept only so the stored value does not break
+/// (do not delete it without a migration note).
 enum FeedLayout {
   list('List'),
   grid('Grid');
@@ -139,7 +144,12 @@ class FeedSubscription {
 /// `media:content`, JSON attachment) and `imageUrl` the featured
 /// image (`media:thumbnail`, an image enclosure, or the first
 /// `<img>` in the content). The reader (`FeedReaderPage`) uses
-/// all three; the grid cards use `imageUrl`.
+/// all three; the feed cards use `imageUrl`.
+///
+/// `tags` are the feed's own tags for the item (RSS `<category>`,
+/// Atom `<category term>`, JSON Feed `tags`) — the original tags,
+/// shown on the card next to the manually added ones (those live
+/// in the item's `FeedMark`, not here).
 @immutable
 class FeedItem {
   const FeedItem({
@@ -151,6 +161,7 @@ class FeedItem {
     this.imageUrl,
     this.published,
     this.kind = FeedItemKind.article,
+    this.tags = const [],
     required this.feedTitle,
     required this.feedUrl,
   });
@@ -173,6 +184,10 @@ class FeedItem {
   final DateTime? published;
 
   final FeedItemKind kind;
+
+  /// The feed's own tags for this item (see the class doc).
+  /// Empty when the feed carries none.
+  final List<String> tags;
 
   /// Title of the feed this item came from (for grouping).
   final String feedTitle;

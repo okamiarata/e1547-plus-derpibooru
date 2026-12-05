@@ -8,6 +8,19 @@ import 'package:e1547/tag/tag.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
+/// Source-kind suggestions for a mainstream character (see
+/// [StudioCharacter.sourceKind]): a picker with a free-text
+/// fallback, so anything else can be typed in.
+const List<String> kMainstreamSourceKinds = [
+  'franchise',
+  'comic',
+  'movie',
+  'series',
+  'anime',
+  'book',
+  'game',
+];
+
 /// Adds a new character or edits an existing one.
 ///
 /// All profile fields from the approved design: name, type (OC /
@@ -16,10 +29,25 @@ import 'package:flutter/material.dart';
 /// Images come from the device (copied into the app on save) or
 /// from a URL; the first image is the main image. Tags are typed
 /// with autocomplete, or synced from a publication link.
+///
+/// Mainstream characters (round 25) also carry a franchise
+/// (free text) and a source kind (franchise / comic / movie /
+/// series / anime / … — a picker with free-text fallback), and
+/// relationships to other characters. On save the page pops the
+/// saved [StudioCharacter] (with its id), so a caller — e.g. the
+/// work editor's inline create — can select it right away.
+///
+/// [imageUrlResolver] is the seam for the image-URL field: a
+/// pasted URL resolves through [templateImageUrlForPaste] by
+/// default (a post link resolves to the post's image; a
+/// non-image, non-post URL is refused with a visible error).
+/// Tests inject a fake here instead of hitting the network.
 class CharacterEditorPage extends StatefulWidget {
-  const CharacterEditorPage({super.key, this.character});
+  const CharacterEditorPage({super.key, this.character, this.imageUrlResolver});
 
   final StudioCharacter? character;
+
+  final Future<String> Function(String url)? imageUrlResolver;
 
   @override
   State<CharacterEditorPage> createState() => _CharacterEditorPageState();
@@ -76,6 +104,21 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
   late final TextEditingController _roleplaySystemController =
       TextEditingController(text: widget.character?.roleplaySystem ?? '');
 
+  /// The franchise a mainstream character comes from, free
+  /// text (e.g. `'Beastars'`). Only shown — and only saved —
+  /// for [CharacterType.mainstream] characters.
+  late final TextEditingController _franchiseController = TextEditingController(
+    text: widget.character?.franchise ?? '',
+  );
+
+  /// What kind of source a mainstream character comes from
+  /// (`'franchise'`, `'comic'`, `'movie'`, `'series'`,
+  /// `'anime'`, … — free text with suggestion chips, like the
+  /// franchise). Only shown — and only saved — for
+  /// [CharacterType.mainstream] characters.
+  late final TextEditingController _sourceKindController =
+      TextEditingController(text: widget.character?.sourceKind ?? '');
+
   late CharacterType _type = widget.character?.type ?? CharacterType.oc;
   late final List<CharacterImage> _images = List.of(
     widget.character?.images ?? [],
@@ -106,6 +149,81 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
 
   bool _syncingProfile = false;
 
+  /// The image-URL field is resolving a pasted URL (a post
+  /// link fetch): the add button stays disabled meanwhile.
+  bool _resolvingImageUrl = false;
+
+  /// The character's relationships, loaded once for an edited
+  /// character (see [_loadRelationships]).
+  late Future<List<(StudioCharacter, String)>> _relationshipsFuture =
+      _loadRelationships();
+
+  /// Relationships picked for a character that does not exist
+  /// yet: there is no id to store them under until the save,
+  /// so they wait here and are inserted right after it.
+  final List<(StudioCharacter, String)> _pendingRelationships = [];
+
+  Future<List<(StudioCharacter, String)>> _loadRelationships() {
+    final int? id = widget.character?.id;
+    if (id == null) return Future.value(const []);
+    return _repository.relatedCharacters(id);
+  }
+
+  void _refreshRelationships() {
+    if (!mounted) return;
+    setState(() {
+      _relationshipsFuture = _loadRelationships();
+    });
+  }
+
+  /// Picks another character and a relation kind (see
+  /// [pickCharacterRelationship]), then stores it: right away
+  /// for an edited character, staged in
+  /// [_pendingRelationships] for a new one.
+  Future<void> _addRelationship() async {
+    final ({int relatedId, String relation})? picked =
+        await pickCharacterRelationship(
+          context,
+          _repository,
+          excludeId: widget.character?.id,
+        );
+    if (picked == null || !mounted) return;
+    final StudioCharacter? related = await _repository.get(picked.relatedId);
+    if (related == null || !mounted) return;
+    final int? id = widget.character?.id;
+    if (id == null) {
+      setState(() {
+        _pendingRelationships.add((related, picked.relation));
+      });
+      return;
+    }
+    await _repository.insertRelationship(
+      CharacterRelationship(
+        characterId: id,
+        relatedCharacterId: picked.relatedId,
+        relation: picked.relation,
+      ),
+    );
+    _refreshRelationships();
+  }
+
+  Future<void> _removeRelationship(
+    StudioCharacter related,
+    String relation,
+  ) async {
+    final int? id = widget.character?.id;
+    if (id == null) {
+      setState(() {
+        _pendingRelationships.removeWhere(
+          (entry) => entry.$1.id == related.id && entry.$2 == relation,
+        );
+      });
+      return;
+    }
+    await _repository.removeRelationship(id, related.id!);
+    _refreshRelationships();
+  }
+
   String? _syncMessage;
 
   String? _profileSyncMessage;
@@ -132,6 +250,8 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
     _linkController.dispose();
     _imageUrlController.dispose();
     _roleplaySystemController.dispose();
+    _franchiseController.dispose();
+    _sourceKindController.dispose();
     super.dispose();
   }
 
@@ -161,7 +281,13 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
     setState(() => _pendingImages.addAll(picked));
   }
 
-  void _addImageUrl() {
+  /// Adds a pasted URL as an image — through the shared
+  /// resolver, so a post link stores the post's image URL
+  /// instead of the post page (which could never render as an
+  /// image), and a URL that is neither a direct image nor a
+  /// post link is refused with a visible error instead of
+  /// being stored silently.
+  Future<void> _addImageUrl() async {
     final String url = _imageUrlController.text.trim();
     if (url.isEmpty) return;
     final Uri? uri = Uri.tryParse(url);
@@ -170,10 +296,34 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
       return;
     }
     setState(() {
-      _images.add(CharacterImage.url(url));
-      _imageUrlController.clear();
+      _resolvingImageUrl = true;
       _formError = null;
     });
+    try {
+      final String resolved;
+      if (widget.imageUrlResolver != null) {
+        resolved = await widget.imageUrlResolver!(url);
+      } else {
+        resolved = await templateImageUrlForPaste(
+          url,
+          furAffinityCookie: await furAffinitySessionCookie(context),
+        );
+      }
+      if (!mounted) return;
+      setState(() {
+        _images.add(CharacterImage.url(resolved));
+        _imageUrlController.clear();
+        _formError = null;
+      });
+    } on TemplateImageUrlException catch (e) {
+      if (!mounted) return;
+      setState(() => _formError = e.message);
+    } on Object catch (e) {
+      if (!mounted) return;
+      setState(() => _formError = 'Could not add that image: $e');
+    } finally {
+      if (mounted) setState(() => _resolvingImageUrl = false);
+    }
   }
 
   void _removeImage(int index, {bool pending = false}) {
@@ -319,6 +469,15 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
       final String link = _linkController.text.trim();
       // Built directly (not copyWith) so clearing the link really
       // clears it — copyWith cannot set a nullable field to null.
+      final bool isMainstream = _type == CharacterType.mainstream;
+      final String franchiseText = _franchiseController.text.trim();
+      final String? franchise = isMainstream && franchiseText.isNotEmpty
+          ? franchiseText
+          : null;
+      final String sourceKindText = _sourceKindController.text.trim();
+      final String? sourceKind = isMainstream && sourceKindText.isNotEmpty
+          ? sourceKindText
+          : null;
       final StudioCharacter character = StudioCharacter(
         id: widget.character?.id,
         name: name,
@@ -333,6 +492,8 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
         genderIdentity: _genderIdentityController.text.trim(),
         sexuality: _sexualityController.text.trim(),
         pronouns: _pronounsController.text.trim(),
+        franchise: franchise,
+        sourceKind: sourceKind,
         images: images,
         tags: _parseTags(_tagsController.text),
         tagSource: _tagSource,
@@ -347,12 +508,29 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
         createdAt: widget.character?.createdAt,
         updatedAt: widget.character?.updatedAt,
       );
+      final int id;
       if (character.id == null) {
-        await _repository.insert(character);
+        id = await _repository.insert(character);
       } else {
         await _repository.update(character);
+        id = character.id!;
       }
-      if (mounted) Navigator.of(context).pop(true);
+      // Relationships staged for a new character finally have
+      // an id to store under.
+      for (final (StudioCharacter, String) entry in _pendingRelationships) {
+        if (entry.$1.id == null) continue;
+        await _repository.insertRelationship(
+          CharacterRelationship(
+            characterId: id,
+            relatedCharacterId: entry.$1.id!,
+            relation: entry.$2,
+          ),
+        );
+      }
+      // The saved character (with its id) pops back, so a
+      // caller that opened the editor to create one — the work
+      // editor's inline create — can select it right away.
+      if (mounted) Navigator.of(context).pop(character.copyWith(id: id));
     } on Object catch (e) {
       if (!mounted) return;
       setState(() {
@@ -364,7 +542,11 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
 
   @override
   Widget build(BuildContext context) {
-    final bool isNew = widget.character == null;
+    // A prefilled character without an id is still new: callers
+    // (e.g. "Add to Characters") open the editor with a draft
+    // character to create — the save inserts when id is null, so
+    // the title must say New, not Edit.
+    final bool isNew = widget.character?.id == null;
     return Scaffold(
       appBar: TransparentAppBar(
         child: DefaultAppBar(
@@ -438,6 +620,51 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
                 child: Text(
                   'Leave it empty for no system; Freeform is for '
                   'system-less or custom play.',
+                ),
+              ),
+            ],
+            if (_type == CharacterType.mainstream) ...[
+              const SizedBox(height: 16),
+              TextField(
+                controller: _franchiseController,
+                decoration: const InputDecoration(
+                  labelText: 'Franchise',
+                  hintText: 'Beastars, My Little Pony…',
+                  border: OutlineInputBorder(),
+                ),
+                enabled: !_saving,
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _sourceKindController,
+                decoration: const InputDecoration(
+                  labelText: 'Source kind',
+                  hintText: 'franchise, comic, movie, series, anime…',
+                  border: OutlineInputBorder(),
+                ),
+                enabled: !_saving,
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final String kind in kMainstreamSourceKinds)
+                    ActionChip(
+                      label: Text(kind),
+                      onPressed: _saving
+                          ? null
+                          : () => setState(
+                              () => _sourceKindController.text = kind,
+                            ),
+                    ),
+                ],
+              ),
+              const Padding(
+                padding: EdgeInsets.only(top: 8),
+                child: Text(
+                  'Pick a kind above, or type any other — the field '
+                  'is free text.',
                 ),
               ),
             ],
@@ -555,7 +782,76 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
                 IconButton(
                   icon: const Icon(Icons.add),
                   tooltip: 'Add image URL',
-                  onPressed: _saving ? null : _addImageUrl,
+                  onPressed: _saving || _resolvingImageUrl
+                      ? null
+                      : _addImageUrl,
+                ),
+              ],
+            ),
+            if (_resolvingImageUrl) ...[
+              const SizedBox(height: 4),
+              const Text('Resolving the link…'),
+            ],
+            const SizedBox(height: 16),
+            const Divider(),
+            const Text(
+              'Relationships',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+            const Padding(
+              padding: EdgeInsets.only(top: 4),
+              child: Text(
+                'Other characters this one is related to — at least '
+                'whether they are friends. Tap a relationship to '
+                'remove it.',
+              ),
+            ),
+            const SizedBox(height: 8),
+            FutureBuilder<List<(StudioCharacter, String)>>(
+              future: _relationshipsFuture,
+              builder: (context, snapshot) {
+                final List<(StudioCharacter, String)> stored =
+                    snapshot.data ?? const [];
+                final List<(StudioCharacter, String)> all = [
+                  ...stored,
+                  ..._pendingRelationships,
+                ];
+                if (all.isEmpty) {
+                  return const Card(
+                    child: ListTile(
+                      leading: Icon(Icons.group_outlined),
+                      title: Text('No relationships yet'),
+                    ),
+                  );
+                }
+                return Column(
+                  children: [
+                    for (final (StudioCharacter, String) entry in all)
+                      Card(
+                        child: ListTile(
+                          leading: const Icon(Icons.pets),
+                          title: Text(entry.$1.name),
+                          subtitle: Text(entry.$2),
+                          trailing: IconButton(
+                            icon: const Icon(Icons.close),
+                            tooltip: 'Remove relationship',
+                            onPressed: _saving
+                                ? null
+                                : () => _removeRelationship(entry.$1, entry.$2),
+                          ),
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                FilledButton.tonalIcon(
+                  onPressed: _saving ? null : _addRelationship,
+                  icon: const Icon(Icons.add),
+                  label: const Text('Add relationship'),
                 ),
               ],
             ),
@@ -585,7 +881,20 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
                         setState(() => _tagSource = value ?? 'manual'),
             ),
             const SizedBox(height: 16),
-            TagInput(controller: _tagsController, labelText: 'Tags'),
+            // No autofocus: TagInput autofocuses by default, which
+            // pops the keyboard (and opens the tag suggestions box)
+            // the moment the editor opens — the Name is the first
+            // field, not Tags. It also leaves the box open across
+            // the whole session, and its close animation calls
+            // setState when it finishes, which throws after dispose
+            // if the editor pops with the box still open
+            // (flutter_typeahead race — same as the work editor).
+            // The box still opens when the user taps the field.
+            TagInput(
+              controller: _tagsController,
+              labelText: 'Tags',
+              autofocus: false,
+            ),
             const Padding(
               padding: EdgeInsets.only(top: 4),
               child: Text(
@@ -748,4 +1057,119 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
       ],
     );
   }
+}
+
+/// Relation-kind suggestions for a character relationship
+/// (see [CharacterRelationship.relation]): at minimum
+/// `'friend'`; anything else is free text.
+const List<String> kCharacterRelationKinds = [
+  'friend',
+  'rival',
+  'sibling',
+  'partner',
+  'family',
+  'mentor',
+];
+
+/// Picks a character to relate to, and the relation kind —
+/// two dialogs: first the character (every character except
+/// [excludeId], the character the relation belongs to), then
+/// the kind (chips for the common kinds, free text for the
+/// rest; `'friend'` by default). Returns null when the user
+/// cancels either step. Shared by the character editor and
+/// the character detail page.
+Future<({int relatedId, String relation})?> pickCharacterRelationship(
+  BuildContext context,
+  CharacterRepository repository, {
+  int? excludeId,
+}) async {
+  final List<StudioCharacter> characters = await repository.all();
+  final List<StudioCharacter> others = characters
+      .where((character) => character.id != null && character.id != excludeId)
+      .toList();
+  if (!context.mounted) return null;
+  final int? picked = await showDialog<int>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('Add relationship'),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: others.isEmpty
+            ? const Text(
+                'No other characters yet — add one in the Characters '
+                'gallery first.',
+              )
+            : ListView.builder(
+                shrinkWrap: true,
+                itemCount: others.length,
+                itemBuilder: (context, index) {
+                  final StudioCharacter character = others[index];
+                  return ListTile(
+                    leading: const Icon(Icons.pets),
+                    title: Text(character.name),
+                    subtitle: Text(character.type.label),
+                    onTap: () => Navigator.of(context).pop(character.id),
+                  );
+                },
+              ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+      ],
+    ),
+  );
+  if (picked == null || !context.mounted) return null;
+  final TextEditingController relationController = TextEditingController(
+    text: 'friend',
+  );
+  final String? relation = await showDialog<String>(
+    context: context,
+    builder: (context) => StatefulBuilder(
+      builder: (context, setDialogState) => AlertDialog(
+        title: const Text('How are they related?'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: relationController,
+              decoration: const InputDecoration(
+                labelText: 'Relation',
+                border: OutlineInputBorder(),
+              ),
+              autofocus: true,
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final String kind in kCharacterRelationKinds)
+                  ActionChip(
+                    label: Text(kind),
+                    onPressed: () =>
+                        setDialogState(() => relationController.text = kind),
+                  ),
+              ],
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () =>
+                Navigator.of(context).pop(relationController.text.trim()),
+            child: const Text('Add'),
+          ),
+        ],
+      ),
+    ),
+  );
+  if (relation == null || relation.isEmpty) return null;
+  return (relatedId: picked, relation: relation);
 }

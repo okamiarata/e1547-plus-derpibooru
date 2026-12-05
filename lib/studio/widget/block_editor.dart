@@ -1,0 +1,914 @@
+import 'dart:io';
+
+import 'package:e1547/app/app.dart';
+import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/studio.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+
+/// The shared text/block editor (round 25) — the ONE text engine
+/// for every section that involves writing text.
+///
+/// The Journal editor, Lore/Wiki entries and (wave 3) story
+/// chapters all write the same shape: an ordered list of
+/// [JournalBlock]s (text, image, character, post, reference,
+/// context). Do NOT build a second text editor for any section —
+/// reuse this widget.
+///
+/// ## Public API (for wave-3 story chapters)
+///
+/// ```dart
+/// BlockEditor(
+///   initialBlocks: chapter.displayBlocks,
+///   onChanged: (blocks) => _blocks = blocks,
+/// )
+/// ```
+///
+/// - [initialBlocks] is the starting content (a body-only chapter
+///   passes `chapter.displayBlocks` — one text block from the
+///   body; the editor never sees the plain body).
+/// - [onChanged] fires with the full new list on every edit,
+///   add, delete and reorder — the caller owns persistence
+///   (save `blocks` to the `blocks` column; keep `body` in sync
+///   with the joined text blocks when the row still carries one).
+/// - The editor owns its own state after construction: later
+///   changes to [initialBlocks] do not reset it. Rebuild the
+///   widget (new key) to load different content.
+/// - [enabled] disables all editing controls (read-only preview
+///   of the editing layout); use [BlockListView] for plain
+///   display instead.
+///
+/// ## Blocks
+///
+/// - Text: edited inline in a TextField.
+/// - Image: a direct image URL, a post link (kind `url` /
+///   `post`), or a local file picked from the device (kind
+///   `file` — copied into the `studio_notes/` folder by
+///   [StudioRepository.storeLocalNotesFile], so the block keeps
+///   working after the picker is gone), with an optional
+///   caption.
+/// - Character / Reference / Context: picked from a dialog over
+///   the local gallery / references / lore entries. A Context
+///   block links to a Lore/Wiki entry.
+/// - Post: a gallery post link, pasted as a URL.
+///
+/// Reordering is one interaction everywhere: the drag handle
+/// ([Icons.drag_handle]) on every block row, via
+/// [ReorderableListView].
+class BlockEditor extends StatefulWidget {
+  const BlockEditor({
+    super.key,
+    required this.initialBlocks,
+    required this.onChanged,
+    this.enabled = true,
+  });
+
+  /// The blocks the editor starts with.
+  final List<JournalBlock> initialBlocks;
+
+  /// Fires with the full new list on every edit, add, delete
+  /// and reorder.
+  final ValueChanged<List<JournalBlock>> onChanged;
+
+  /// False disables every editing control.
+  final bool enabled;
+
+  @override
+  State<BlockEditor> createState() => _BlockEditorState();
+}
+
+class _BlockEditorState extends State<BlockEditor> {
+  late final List<_EditableBlock> _blocks = widget.initialBlocks
+      .map(_EditableBlock.fromBlock)
+      .toList();
+
+  List<JournalBlock> get _plainBlocks =>
+      _blocks.map((block) => block.block).toList();
+
+  void _emit() => widget.onChanged(_plainBlocks);
+
+  void _addBlock(JournalBlock block) {
+    setState(() {
+      _blocks.add(_EditableBlock.fromBlock(block));
+    });
+    _emit();
+  }
+
+  Future<void> _addBlockOfType(JournalBlockType type) async {
+    switch (type) {
+      case JournalBlockType.text:
+        _addBlock(JournalBlock.text(''));
+      case JournalBlockType.image:
+        final JournalBlock? block = await _showAddImageDialog(context);
+        if (block != null) _addBlock(block);
+      case JournalBlockType.character:
+        final int? id = await _showCharacterPickerDialog(context);
+        if (id != null) _addBlock(JournalBlock.character(id));
+      case JournalBlockType.post:
+        final String? url = await _showAddPostDialog(context);
+        if (url != null) _addBlock(JournalBlock.post(url));
+      case JournalBlockType.reference:
+        final int? id = await _showReferencePickerDialog(context);
+        if (id != null) _addBlock(JournalBlock.reference(id));
+      case JournalBlockType.context:
+        final int? id = await _showLorePickerDialog(context);
+        if (id != null) _addBlock(JournalBlock.context(id));
+    }
+  }
+
+  void _removeBlock(int index) {
+    setState(() {
+      _blocks[index].dispose();
+      _blocks.removeAt(index);
+    });
+    _emit();
+  }
+
+  void _reorderBlock(int oldIndex, int newIndex) {
+    if (!widget.enabled) return;
+    // onReorderItem already adjusts newIndex for the removed
+    // item at oldIndex.
+    setState(() {
+      final _EditableBlock block = _blocks.removeAt(oldIndex);
+      _blocks.insert(newIndex, block);
+    });
+    _emit();
+  }
+
+  void _updateText(int index, String text) {
+    setState(() {
+      _blocks[index] = _blocks[index].withText(text);
+    });
+    _emit();
+  }
+
+  void _updateImageCaption(int index, String caption) {
+    setState(() {
+      _blocks[index] = _blocks[index].withImageCaption(caption);
+    });
+    _emit();
+  }
+
+  @override
+  void dispose() {
+    for (final _EditableBlock block in _blocks) {
+      block.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ReorderableListView.builder(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          itemCount: _blocks.length,
+          onReorderItem: _reorderBlock,
+          itemBuilder: (context, index) {
+            final _EditableBlock editable = _blocks[index];
+            return _BlockRow(
+              key: ValueKey(editable.id),
+              index: index,
+              block: editable.block,
+              controller: editable.controller,
+              enabled: widget.enabled,
+              onTextChanged: (value) => _updateText(index, value),
+              onCaptionChanged: (value) => _updateImageCaption(index, value),
+              onDelete: () => _removeBlock(index),
+            );
+          },
+        ),
+        if (_blocks.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 16),
+            child: Text(
+              'No blocks yet — add a text, image or link below.',
+              textAlign: TextAlign.center,
+            ),
+          ),
+        const SizedBox(height: 8),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: PopupMenuButton<JournalBlockType>(
+            enabled: widget.enabled,
+            tooltip: 'Add block',
+            onSelected: _addBlockOfType,
+            itemBuilder: (context) => [
+              for (final JournalBlockType type in JournalBlockType.values)
+                PopupMenuItem<JournalBlockType>(
+                  value: type,
+                  child: ListTile(
+                    leading: Icon(_blockIcon(type)),
+                    title: Text('Add ${type.label}'),
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                ),
+            ],
+            child: const Chip(
+              avatar: Icon(Icons.add),
+              label: Text('Add block'),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// The icon for a block type, shared by the editor and the
+/// renderer.
+IconData _blockIcon(JournalBlockType type) => switch (type) {
+  JournalBlockType.text => Icons.text_fields,
+  JournalBlockType.image => Icons.image,
+  JournalBlockType.character => Icons.person,
+  JournalBlockType.post => Icons.photo,
+  JournalBlockType.reference => Icons.bookmark,
+  JournalBlockType.context => Icons.menu_book,
+};
+
+/// One block plus the TextField controller of its text, so a
+/// drag reorder carries the edited text along with the block.
+/// [id] is stable across edits (a new [_EditableBlock] is made
+/// on every keystroke) so the row's key — and the text field's
+/// focus — survives typing.
+class _EditableBlock {
+  _EditableBlock({required this.block, this.controller, Object? id})
+    : id = id ?? Object();
+
+  factory _EditableBlock.fromBlock(JournalBlock block) => _EditableBlock(
+    block: block,
+    controller: block.type == JournalBlockType.text
+        ? TextEditingController(text: block.text)
+        : null,
+  );
+
+  /// Stable identity for the row's key.
+  final Object id;
+
+  final JournalBlock block;
+
+  final TextEditingController? controller;
+
+  _EditableBlock withText(String text) => _EditableBlock(
+    block: block.copyWith(data: {...block.data, 'text': text}),
+    controller: controller,
+    id: id,
+  );
+
+  _EditableBlock withImageCaption(String caption) => _EditableBlock(
+    block: block.copyWith(data: {...block.data, 'caption': caption}),
+    controller: controller,
+    id: id,
+  );
+
+  void dispose() => controller?.dispose();
+}
+
+/// One row of the editor: drag handle + the block's editing
+/// controls + delete.
+class _BlockRow extends StatelessWidget {
+  const _BlockRow({
+    super.key,
+    required this.index,
+    required this.block,
+    required this.controller,
+    required this.enabled,
+    required this.onTextChanged,
+    required this.onCaptionChanged,
+    required this.onDelete,
+  });
+
+  /// The row's index in the reorderable list, for the drag
+  /// handle.
+  final int index;
+
+  final JournalBlock block;
+
+  final TextEditingController? controller;
+
+  final bool enabled;
+
+  final ValueChanged<String> onTextChanged;
+
+  final ValueChanged<String> onCaptionChanged;
+
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: const EdgeInsets.symmetric(vertical: 4),
+      child: Padding(
+        padding: const EdgeInsets.all(8),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            IgnorePointer(
+              ignoring: !enabled,
+              child: ReorderableDragStartListener(
+                index: index,
+                child: const Padding(
+                  padding: EdgeInsets.only(top: 12),
+                  child: Icon(Icons.drag_handle),
+                ),
+              ),
+            ),
+            const SizedBox(width: 4),
+            Expanded(child: _editorForBlock(context)),
+            IconButton(
+              icon: const Icon(Icons.delete),
+              tooltip: 'Delete block',
+              onPressed: enabled ? onDelete : null,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _editorForBlock(BuildContext context) {
+    switch (block.type) {
+      case JournalBlockType.text:
+        return TextField(
+          controller: controller,
+          decoration: const InputDecoration(
+            labelText: 'Text',
+            border: OutlineInputBorder(),
+          ),
+          maxLines: null,
+          minLines: 3,
+          enabled: enabled,
+          onChanged: onTextChanged,
+        );
+      case JournalBlockType.image:
+        return _ImageBlockEditor(
+          block: block,
+          enabled: enabled,
+          onCaptionChanged: onCaptionChanged,
+        );
+      case JournalBlockType.character:
+        return _LinkedBlockEditor(
+          label: 'Character',
+          icon: Icons.person,
+          block: block,
+          enabled: enabled,
+          titleFuture: _characterName(context, block.characterId),
+        );
+      case JournalBlockType.post:
+        return _LinkedBlockEditor(
+          label: 'Post',
+          icon: Icons.photo,
+          block: block,
+          enabled: enabled,
+          titleFuture: Future.value(block.postUrl ?? ''),
+        );
+      case JournalBlockType.reference:
+        return _LinkedBlockEditor(
+          label: 'Reference',
+          icon: Icons.bookmark,
+          block: block,
+          enabled: enabled,
+          titleFuture: _referenceTitle(context, block.referenceId),
+        );
+      case JournalBlockType.context:
+        return _LinkedBlockEditor(
+          label: 'Context — Lore / Wiki',
+          icon: Icons.menu_book,
+          block: block,
+          enabled: enabled,
+          titleFuture: _loreTitle(context, block.loreEntryId),
+        );
+    }
+  }
+}
+
+Future<String> _characterName(BuildContext context, int? id) async {
+  if (id == null) return 'Unknown character';
+  final StudioCharacter? character = await CharacterRepository(
+    database: context.read<AppStorage>().sqlite,
+  ).get(id);
+  return character?.name ?? 'Unknown character';
+}
+
+Future<String> _referenceTitle(BuildContext context, int? id) async {
+  if (id == null) return 'Unknown reference';
+  final StudioReference? reference = await StudioRepository(
+    database: context.read<AppStorage>().sqlite,
+  ).getReference(id);
+  return reference?.title ?? 'Unknown reference';
+}
+
+Future<String> _loreTitle(BuildContext context, int? id) async {
+  if (id == null) return 'Unknown lore entry';
+  final LoreEntry? entry = await StudioRepository(
+    database: context.read<AppStorage>().sqlite,
+  ).getLoreEntry(id);
+  return entry?.title ?? 'Unknown lore entry';
+}
+
+/// The editor view of an image block: kind + value + an
+/// editable caption. Stateful so the caption field keeps its
+/// controller (and focus) while the block updates underneath.
+class _ImageBlockEditor extends StatefulWidget {
+  const _ImageBlockEditor({
+    required this.block,
+    required this.enabled,
+    required this.onCaptionChanged,
+  });
+
+  final JournalBlock block;
+
+  final bool enabled;
+
+  final ValueChanged<String> onCaptionChanged;
+
+  @override
+  State<_ImageBlockEditor> createState() => _ImageBlockEditorState();
+}
+
+class _ImageBlockEditorState extends State<_ImageBlockEditor> {
+  late final TextEditingController _captionController = TextEditingController(
+    text: widget.block.imageCaption ?? '',
+  );
+
+  @override
+  void dispose() {
+    _captionController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const Icon(Icons.image),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(switch (widget.block.imageKind) {
+                'post' => 'Post link',
+                'file' => 'Local file',
+                _ => 'Image URL',
+              }, style: Theme.of(context).textTheme.titleSmall),
+            ),
+          ],
+        ),
+        Text(
+          widget.block.imageValue,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _captionController,
+          decoration: const InputDecoration(
+            labelText: 'Caption (optional)',
+            border: OutlineInputBorder(),
+          ),
+          enabled: widget.enabled,
+          onChanged: widget.onCaptionChanged,
+        ),
+      ],
+    );
+  }
+}
+
+/// The editor view of a linked block (character, post,
+/// reference, context): the linked item's title, resolved
+/// lazily.
+class _LinkedBlockEditor extends StatelessWidget {
+  const _LinkedBlockEditor({
+    required this.label,
+    required this.icon,
+    required this.block,
+    required this.enabled,
+    required this.titleFuture,
+  });
+
+  final String label;
+
+  final IconData icon;
+
+  final JournalBlock block;
+
+  final bool enabled;
+
+  final Future<String> titleFuture;
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<String>(
+      future: titleFuture,
+      builder: (context, snapshot) {
+        return Row(
+          children: [
+            Icon(icon),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(label, style: Theme.of(context).textTheme.titleSmall),
+                  Text(
+                    snapshot.data ?? '…',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// Picks a character from the local gallery (searchable list).
+Future<int?> _showCharacterPickerDialog(BuildContext context) async {
+  final List<StudioCharacter> characters = await CharacterRepository(
+    database: context.read<AppStorage>().sqlite,
+  ).all();
+  if (!context.mounted) return null;
+  return showDialog<int>(
+    context: context,
+    builder: (context) => _PickerDialog<StudioCharacter>(
+      title: 'Pick a character',
+      items: characters,
+      label: (character) => character.name,
+      subtitle: (character) => character.type.label,
+    ),
+  );
+}
+
+/// Picks a studio reference (searchable list).
+Future<int?> _showReferencePickerDialog(BuildContext context) async {
+  final List<StudioReference> references = await StudioRepository(
+    database: context.read<AppStorage>().sqlite,
+  ).allReferences();
+  if (!context.mounted) return null;
+  return showDialog<int>(
+    context: context,
+    builder: (context) => _PickerDialog<StudioReference>(
+      title: 'Pick a reference',
+      items: references,
+      label: (reference) => reference.title,
+      subtitle: (reference) => reference.note,
+    ),
+  );
+}
+
+/// Picks a Lore/Wiki entry for a Context block (searchable list).
+Future<int?> _showLorePickerDialog(BuildContext context) async {
+  final List<LoreEntry> entries = await StudioRepository(
+    database: context.read<AppStorage>().sqlite,
+  ).allLoreEntries();
+  if (!context.mounted) return null;
+  return showDialog<int>(
+    context: context,
+    builder: (context) => _PickerDialog<LoreEntry>(
+      title: 'Pick a lore entry',
+      items: entries,
+      label: (entry) => entry.title,
+      subtitle: (entry) => entry.source.label,
+    ),
+  );
+}
+
+/// A searchable single-pick list dialog. Returns the picked
+/// item's id, or null when cancelled. Items must carry a
+/// non-null id.
+class _PickerDialog<T> extends StatefulWidget {
+  const _PickerDialog({
+    required this.title,
+    required this.items,
+    required this.label,
+    required this.subtitle,
+  });
+
+  final String title;
+
+  final List<T> items;
+
+  final String Function(T item) label;
+
+  final String Function(T item) subtitle;
+
+  @override
+  State<_PickerDialog<T>> createState() => _PickerDialogState<T>();
+}
+
+class _PickerDialogState<T> extends State<_PickerDialog<T>> {
+  String _query = '';
+
+  int? _idOf(T item) {
+    final Object? value = (item as dynamic).id as Object?;
+    return value is int ? value : null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final String query = _query.trim().toLowerCase();
+    final List<T> filtered = widget.items.where((item) {
+      if (query.isEmpty) return true;
+      final String haystack = [
+        widget.label(item),
+        widget.subtitle(item),
+      ].join(' ').toLowerCase();
+      return query
+          .split(RegExp(r'\s+'))
+          .every((word) => haystack.contains(word));
+    }).toList();
+    return AlertDialog(
+      title: Text(widget.title),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              decoration: const InputDecoration(
+                prefixIcon: Icon(Icons.search),
+                hintText: 'Search',
+                border: OutlineInputBorder(),
+              ),
+              onChanged: (value) => setState(() => _query = value),
+            ),
+            const SizedBox(height: 8),
+            Flexible(
+              child: filtered.isEmpty
+                  ? const Padding(
+                      padding: EdgeInsets.all(16),
+                      child: Text('Nothing here yet.'),
+                    )
+                  : ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: filtered.length,
+                      itemBuilder: (context, index) {
+                        final T item = filtered[index];
+                        return ListTile(
+                          title: Text(widget.label(item)),
+                          subtitle: Text(widget.subtitle(item)),
+                          onTap: () => Navigator.of(context).pop(_idOf(item)),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Adds an image block: a direct image URL, or a post link
+/// (resolved to its image by the renderer when it opens).
+Future<JournalBlock?> _showAddImageDialog(BuildContext context) {
+  return showDialog<JournalBlock>(
+    context: context,
+    builder: (context) => const _AddImageDialog(),
+  );
+}
+
+/// The Add-image dialog, owning its own controllers: a dialog
+/// must dispose its controllers when its own subtree is
+/// disposed, not right after `showDialog` returns — the route
+/// still animates out then, its TextFields still mounted, and
+/// using a disposed controller throws (and derails the
+/// deactivation of the route's focus scope).
+class _AddImageDialog extends StatefulWidget {
+  const _AddImageDialog();
+
+  @override
+  State<_AddImageDialog> createState() => _AddImageDialogState();
+}
+
+class _AddImageDialogState extends State<_AddImageDialog> {
+  final TextEditingController _urlController = TextEditingController();
+
+  final TextEditingController _captionController = TextEditingController();
+
+  String _kind = 'url';
+
+  String? _error;
+
+  bool _picking = false;
+
+  @override
+  void dispose() {
+    _urlController.dispose();
+    _captionController.dispose();
+    super.dispose();
+  }
+
+  /// Picks a local image file, stores it in the notes folder
+  /// and returns it as a file-kind block — same bytes fallback
+  /// as the manual add (Android content URIs can come back
+  /// with no path, only bytes).
+  Future<void> _pickFile() async {
+    final FilePickerResult? result = await FilePicker.platform.pickFiles(
+      dialogTitle: 'Pick an image for this block',
+      type: FileType.image,
+      withData: true,
+    );
+    final List<PlatformFile> picked = result?.files ?? [];
+    if (picked.isEmpty || !mounted) return;
+    setState(() {
+      _picking = true;
+      _error = null;
+    });
+    try {
+      final PlatformFile file = picked.first;
+      final StudioRepository repository = StudioRepository(
+        database: context.read<AppStorage>().sqlite,
+      );
+      final String stored;
+      if (file.path != null) {
+        stored = await repository.storeLocalNotesFile(
+          File(file.path!),
+          file.name,
+        );
+      } else if (file.bytes != null) {
+        stored = await repository.storeLocalNotesFileBytes(
+          file.bytes!,
+          file.name,
+        );
+      } else {
+        throw Exception('the picked file has no readable data');
+      }
+      if (!mounted) return;
+      Navigator.of(context).pop(
+        JournalBlock.image(
+          kind: 'file',
+          value: stored,
+          caption: _captionController.text.trim().isEmpty
+              ? null
+              : _captionController.text.trim(),
+        ),
+      );
+    } on Exception catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _picking = false;
+        _error = 'Could not pick a file: $e';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Add image'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SegmentedButton<String>(
+            segments: const [
+              ButtonSegment(value: 'url', label: Text('Image URL')),
+              ButtonSegment(value: 'post', label: Text('Post link')),
+              ButtonSegment(value: 'file', label: Text('File')),
+            ],
+            selected: {_kind},
+            onSelectionChanged: (selection) =>
+                setState(() => _kind = selection.single),
+          ),
+          const SizedBox(height: 16),
+          if (_kind == 'file') ...[
+            FilledButton.icon(
+              onPressed: _picking ? null : _pickFile,
+              icon: const Icon(Icons.upload_file),
+              label: Text(_picking ? 'Storing…' : 'Pick a file'),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 8),
+              Text(_error!, style: Theme.of(context).textTheme.bodySmall),
+            ],
+          ] else
+            TextField(
+              controller: _urlController,
+              decoration: InputDecoration(
+                labelText: _kind == 'post' ? 'Post link *' : 'Image URL *',
+                border: const OutlineInputBorder(),
+                errorText: _error,
+              ),
+              keyboardType: TextInputType.url,
+            ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _captionController,
+            decoration: const InputDecoration(
+              labelText: 'Caption (optional)',
+              border: OutlineInputBorder(),
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        if (_kind != 'file')
+          FilledButton(
+            onPressed: () {
+              final String value = _urlController.text.trim();
+              if (value.isEmpty) {
+                setState(
+                  () => _error = _kind == 'post'
+                      ? 'Paste the post link.'
+                      : 'Paste the image URL.',
+                );
+                return;
+              }
+              Navigator.of(context).pop(
+                JournalBlock.image(
+                  kind: _kind,
+                  value: value,
+                  caption: _captionController.text.trim().isEmpty
+                      ? null
+                      : _captionController.text.trim(),
+                ),
+              );
+            },
+            child: const Text('Add'),
+          ),
+      ],
+    );
+  }
+}
+
+/// Adds a post block: the gallery post link, pasted as a URL.
+Future<String?> _showAddPostDialog(BuildContext context) {
+  return showDialog<String>(
+    context: context,
+    builder: (context) => const _AddPostDialog(),
+  );
+}
+
+/// The Add-post dialog, owning its own controller (see
+/// [_AddImageDialog]: disposing right after `showDialog`
+/// returns uses a disposed controller while the route still
+/// animates out).
+class _AddPostDialog extends StatefulWidget {
+  const _AddPostDialog();
+
+  @override
+  State<_AddPostDialog> createState() => _AddPostDialogState();
+}
+
+class _AddPostDialogState extends State<_AddPostDialog> {
+  final TextEditingController _controller = TextEditingController();
+
+  String? _error;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Add post'),
+      content: TextField(
+        controller: _controller,
+        decoration: InputDecoration(
+          labelText: 'Post link *',
+          border: const OutlineInputBorder(),
+          errorText: _error,
+        ),
+        keyboardType: TextInputType.url,
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () {
+            final String value = _controller.text.trim();
+            if (value.isEmpty) {
+              setState(() => _error = 'Paste the post link.');
+              return;
+            }
+            Navigator.of(context).pop(value);
+          },
+          child: const Text('Add'),
+        ),
+      ],
+    );
+  }
+}

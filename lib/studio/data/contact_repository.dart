@@ -65,16 +65,51 @@ class ContactRepository {
         .toList();
   }
 
-  /// Inserts [contact] and returns its new id.
+  /// The user's own contact ("My Contact"), if one was marked
+  /// self — at most one row ever has the flag (see
+  /// [setSelfContact]).
+  Future<Contact?> getSelfContact() async {
+    final List<QueryRow> rows = await database
+        .customSelect('SELECT * FROM contacts WHERE is_self = 1 LIMIT 1')
+        .get();
+    if (rows.isEmpty) return null;
+    return Contact.fromRow(rows.single.data);
+  }
+
+  /// Marks [contactId] as the user's own contact, clearing the
+  /// flag on every other contact first — at most one self
+  /// contact can exist.
+  Future<void> setSelfContact(int contactId) async {
+    await database.customStatement(
+      'UPDATE contacts SET is_self = 0 WHERE is_self = 1',
+    );
+    await database.customStatement(
+      'UPDATE contacts SET is_self = 1 WHERE id = ?',
+      [contactId],
+    );
+    version.value++;
+  }
+
+  /// Inserts [contact] and returns its new id. A contact
+  /// inserted as self clears the flag on all others first (see
+  /// [setSelfContact]).
   Future<int> insert(Contact contact) async {
     final DateTime now = DateTime.now();
     final Contact stored = contact.copyWith(createdAt: now);
+    if (stored.isSelf) {
+      await database.customStatement(
+        'UPDATE contacts SET is_self = 0 WHERE is_self = 1',
+      );
+    }
     final String? imageJson = stored.image == null
         ? null
         : jsonEncode(stored.image!.toJson());
     await database.customStatement(
       'INSERT INTO contacts (name, methods, image, characters, '
-      'category, custom_label, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      'category, custom_label, is_artist, artist_pages, '
+      'provider_page, is_self, artist_tag, artist_tag_source, '
+      'artist_tag_link, character_tags, created_at) '
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       [
         stored.name,
         jsonEncode(stored.methods.map((m) => m.toJson()).toList()),
@@ -82,6 +117,14 @@ class ContactRepository {
         jsonEncode(stored.characterIds),
         stored.category.name,
         stored.customLabel,
+        if (stored.isArtist) 1 else 0,
+        jsonEncode(stored.artistPages),
+        stored.providerPage,
+        if (stored.isSelf) 1 else 0,
+        stored.artistTag,
+        stored.artistTagSource,
+        stored.artistTagLink,
+        jsonEncode(stored.characterTags.map((tag) => tag.toJson()).toList()),
         stored.createdAt.toIso8601String(),
       ],
     );
@@ -108,12 +151,23 @@ class ContactRepository {
             contact.image!.path != oldImage.path)) {
       await deleteLocalImageFile(oldImage.path);
     }
+    // A contact updated to self clears the flag on all others
+    // first — at most one self contact can exist.
+    if (contact.isSelf) {
+      await database.customStatement(
+        'UPDATE contacts SET is_self = 0 WHERE is_self = 1 AND id != ?',
+        [id],
+      );
+    }
     final String? imageJson = contact.image == null
         ? null
         : jsonEncode(contact.image!.toJson());
     await database.customStatement(
       'UPDATE contacts SET name = ?, methods = ?, image = ?, '
-      'characters = ?, category = ?, custom_label = ? WHERE id = ?',
+      'characters = ?, category = ?, custom_label = ?, '
+      'is_artist = ?, artist_pages = ?, provider_page = ?, '
+      'is_self = ?, artist_tag = ?, artist_tag_source = ?, '
+      'artist_tag_link = ?, character_tags = ? WHERE id = ?',
       [
         contact.name,
         jsonEncode(contact.methods.map((m) => m.toJson()).toList()),
@@ -121,6 +175,14 @@ class ContactRepository {
         jsonEncode(contact.characterIds),
         contact.category.name,
         contact.customLabel,
+        if (contact.isArtist) 1 else 0,
+        jsonEncode(contact.artistPages),
+        contact.providerPage,
+        if (contact.isSelf) 1 else 0,
+        contact.artistTag,
+        contact.artistTagSource,
+        contact.artistTagLink,
+        jsonEncode(contact.characterTags.map((tag) => tag.toJson()).toList()),
         id,
       ],
     );

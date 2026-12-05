@@ -2615,13 +2615,15 @@ def main() -> int:
           "since round 24)",
           nav_src.count("visible: _visibleInViewer,") == 6
           and nav_src.count("visible: _visibleInViewerOrCreator,") == 1)
-    check("source: creator menu has 15 creator-only entries "
-          "(Materials is creator-only, YCH joined in round 24), "
-          "characters has 2 (Characters + Stories) and feeds has 9 "
-          "(Feeds + 7 categories + Wiki)",
-          nav_src.count("visible: _visibleInCreator,") == 15
-          and nav_src.count("visible: _visibleInCharacters,") == 2
-          and nav_src.count("visible: _visibleInFeeds,") == 9)
+    check("source: creator menu has 14 creator-only entries "
+          "(Journal went global in round 25; Materials is creator-only, "
+          "YCH joined in round 24), "
+          "characters has 3 (Characters + Stories + Lore/Wiki, round 25) "
+          "and feeds has 11 "
+          "(Feeds + 7 categories + Wiki + Favorites + History, round 25)",
+          nav_src.count("visible: _visibleInCreator,") == 14
+          and nav_src.count("visible: _visibleInCharacters,") == 3
+          and nav_src.count("visible: _visibleInFeeds,") == 11)
     # Round 18 replaced the creator placeholders with real pages
     # (see the round-18 checks below); the routes and Submit are
     # unchanged.
@@ -2660,8 +2662,8 @@ def main() -> int:
     gallery_src = (root / "lib/studio/widget/gallery.dart").read_text()
     editor_src = (root / "lib/studio/widget/editor.dart").read_text()
     check("source: characters table is raw SQL in the app database "
-          "(schema v21, created on fresh installs and upgrades)",
-          "int get schemaVersion => 21" in storage_src
+          "(schema v22, created on fresh installs and upgrades)",
+          "int get schemaVersion => 22" in storage_src
           and "charactersTableSql" in storage_src
           and "CREATE TABLE IF NOT EXISTS characters_table" in storage_src
           and "if (from < 10)" in storage_src)
@@ -3241,7 +3243,7 @@ def main() -> int:
     links_src = (root / "lib/studio/data/links.dart").read_text()
     check("source: schema v15 adds the manual, drafts and work-links "
           "tables plus the reference and work columns",
-          "schemaVersion => 21" in storage_src
+          "schemaVersion => 22" in storage_src
           and "studioTablesV12Sql" in storage_src
           and "CREATE TABLE IF NOT EXISTS studio_manual_published_table"
           in storage_src
@@ -3476,8 +3478,8 @@ def main() -> int:
           in published_widget_src
           and "Icons.favorite" in published_widget_src)
     check("source: round 22 published UI — marks and manual works "
-          "carry an NSFW flag (schema v14, current v21)",
-          "schemaVersion => 21" in storage_src
+          "carry an NSFW flag (schema v14, current v22)",
+          "schemaVersion => 22" in storage_src
           and "studioTablesV14Sql" in storage_src
           and "ALTER TABLE studio_published_table ADD COLUMN nsfw"
           in storage_src
@@ -3538,7 +3540,7 @@ def main() -> int:
           in storage_src
           and "ALTER TABLE studio_references_table ADD COLUMN medium TEXT;"
           in storage_src
-          and "int get schemaVersion => 21;" in storage_src
+          and "int get schemaVersion => 22;" in storage_src
           and "if (from < 15)" in storage_src)
     check("source: round 22 medium — the repository persists the "
           "column on marks, manual entries, works and references",
@@ -3925,7 +3927,7 @@ def main() -> int:
           and "Use as new Request" in templates_widget_src
           and "template.currency" in templates_widget_src)
     check("round24-E: materials library with categories, provider, "
-          "link, contact, stock, tags and images (schema v21)",
+          "link, contact, stock, tags and images (schema v22)",
           "CREATE TABLE IF NOT EXISTS studio_materials_table"
           in storage_src
           and "CREATE TABLE IF NOT EXISTS "
@@ -3980,9 +3982,9 @@ def main() -> int:
           and "PublishedWorkFilter.ych" in published_widget_src
           and "allowUncategorized" in published_widget_src
           and "Unmarked" not in published_widget_src)
-    check("round24-D/E/F: schema v21 carries the new tables and "
+    check("round24-D/E/F: schema v22 carries the new tables and "
           "columns, and tests cover them",
-          "int get schemaVersion => 21" in storage_src
+          "int get schemaVersion => 22" in storage_src
           and "studioTablesV16Sql" in storage_src
           and "if (from < 16)" in storage_src
           and "CREATE TABLE IF NOT EXISTS studio_custom_types_table"
@@ -4014,10 +4016,10 @@ def main() -> int:
         root / "lib/studio/data/useful_page.dart").read_text()
     useful_pages_widget_src = (
         root / "lib/studio/widget/useful_pages.dart").read_text()
-    check("round24-H: feeds and useful_pages tables live in schema v21",
+    check("round24-H: feeds and useful_pages tables live in schema v22",
           "CREATE TABLE IF NOT EXISTS feeds (" in storage_src
           and "CREATE TABLE IF NOT EXISTS useful_pages (" in storage_src
-          and "int get schemaVersion => 21" in storage_src)
+          and "int get schemaVersion => 22" in storage_src)
     check("round24-H: seven feed categories with labels, falling "
           "back to General, and three item kinds",
           "news('News')" in feed_src

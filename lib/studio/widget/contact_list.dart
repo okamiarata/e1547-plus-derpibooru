@@ -24,19 +24,43 @@ class _ContactListPageState extends State<ContactListPage> {
     database: context.read<AppStorage>().sqlite,
   );
 
+  late final CharacterRepository _characterRepository = CharacterRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+
   late Future<List<Contact>> _contactsFuture = _repository.all();
+  late Future<Contact?> _selfFuture = _repository.getSelfContact();
+  late Future<List<StudioCharacter>> _personasFuture = _loadPersonas();
 
   ContactCategory? _filter;
+
+  /// The user's own personas, queried live by type — every
+  /// fursona, ponysona and OC in Characters mode, NOT roleplay
+  /// characters and NOT hand-picked, so a newly created fursona
+  /// appears without extra linking.
+  Future<List<StudioCharacter>> _loadPersonas() async {
+    final List<StudioCharacter> all = await _characterRepository.all();
+    return all
+        .where(
+          (character) =>
+              character.type == CharacterType.fursona ||
+              character.type == CharacterType.ponysona ||
+              character.type == CharacterType.oc,
+        )
+        .toList();
+  }
 
   @override
   void initState() {
     super.initState();
     ContactRepository.version.addListener(_refresh);
+    CharacterRepository.version.addListener(_refresh);
   }
 
   @override
   void dispose() {
     ContactRepository.version.removeListener(_refresh);
+    CharacterRepository.version.removeListener(_refresh);
     super.dispose();
   }
 
@@ -47,7 +71,19 @@ class _ContactListPageState extends State<ContactListPage> {
     // a Future.
     setState(() {
       _contactsFuture = _repository.all();
+      _selfFuture = _repository.getSelfContact();
+      _personasFuture = _loadPersonas();
     });
+  }
+
+  /// Whether [contact] shows under the current filter chip. The
+  /// Artist chip matches [isArtistContact] (a flagged friend
+  /// shows under both Friend and Artist); every other chip
+  /// matches by category.
+  bool _matchesFilter(Contact contact) {
+    if (_filter == null) return true;
+    if (_filter == ContactCategory.artist) return isArtistContact(contact);
+    return contact.category == _filter;
   }
 
   @override
@@ -70,87 +106,320 @@ class _ContactListPageState extends State<ContactListPage> {
       // Sections keep the menu button: the drawer lives on this page.
       drawer: const RouterDrawer(),
       body: LimitedWidthLayout.builder(
-        builder: (context) => ValueListenableBuilder<int>(
-          valueListenable: ContactRepository.version,
-          builder: (context, _, _) => FutureBuilder<List<Contact>>(
-            future: _contactsFuture,
-            builder: (context, snapshot) {
-              if (snapshot.connectionState == ConnectionState.waiting) {
-                return const Center(child: HexagonalLoadingIndicator());
-              }
-              if (snapshot.hasError) {
-                return const IconMessage(
-                  icon: Icon(Icons.warning_amber),
-                  title: Text('Failed to load the contacts'),
-                );
-              }
-              final List<Contact> contacts = snapshot.data ?? const [];
-              if (contacts.isEmpty) {
-                return _emptyState();
-              }
-              final List<Contact> visible = _filter == null
-                  ? contacts
-                  : contacts
-                        .where((contact) => contact.category == _filter)
+        builder: (context) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _myContactSection(context),
+            Expanded(
+              child: ValueListenableBuilder<int>(
+                valueListenable: ContactRepository.version,
+                builder: (context, _, _) => FutureBuilder<List<Contact>>(
+                  future: _contactsFuture,
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState == ConnectionState.waiting) {
+                      return const Center(child: HexagonalLoadingIndicator());
+                    }
+                    if (snapshot.hasError) {
+                      return const IconMessage(
+                        icon: Icon(Icons.warning_amber),
+                        title: Text('Failed to load the contacts'),
+                      );
+                    }
+                    // The self contact lives in the My Contact
+                    // section above, not in the grid below.
+                    final List<Contact> contacts = (snapshot.data ?? const [])
+                        .where((contact) => !contact.isSelf)
                         .toList();
-              final List<ContactCategory> present = contacts
-                  .map((contact) => contact.category)
-                  .toSet()
-                  .toList();
-              // A grid, not a list: one card per contact, in the
-              // gallery style (like Useful Pages).
-              return Padding(
-                padding: LimitedWidthLayout.of(
-                  context,
-                ).padding.add(defaultActionListPadding),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (present.length > 1) ...[
-                      Wrap(
-                        spacing: 8,
+                    if (contacts.isEmpty) {
+                      return _emptyState();
+                    }
+                    final List<Contact> visible = contacts
+                        .where(_matchesFilter)
+                        .toList();
+                    final Set<ContactCategory> present = contacts
+                        .map((contact) => contact.category)
+                        .toSet();
+                    if (contacts.any(isArtistContact)) {
+                      present.add(ContactCategory.artist);
+                    }
+                    // A grid, not a list: one card per contact, in the
+                    // gallery style (like Useful Pages).
+                    return Padding(
+                      padding: LimitedWidthLayout.of(
+                        context,
+                      ).padding.add(defaultActionListPadding),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          ChoiceChip(
-                            label: const Text('All'),
-                            selected: _filter == null,
-                            onSelected: (_) => setState(() => _filter = null),
+                          if (present.length > 1) ...[
+                            Wrap(
+                              spacing: 8,
+                              children: [
+                                ChoiceChip(
+                                  label: const Text('All'),
+                                  selected: _filter == null,
+                                  onSelected: (_) =>
+                                      setState(() => _filter = null),
+                                ),
+                                for (final ContactCategory category
+                                    in ContactCategory.values)
+                                  if (present.contains(category))
+                                    ChoiceChip(
+                                      label: Text(category.label),
+                                      selected: _filter == category,
+                                      onSelected: (_) =>
+                                          setState(() => _filter = category),
+                                    ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                          ],
+                          Expanded(
+                            child: GridView.builder(
+                              padding: EdgeInsets.zero,
+                              gridDelegate:
+                                  const SliverGridDelegateWithFixedCrossAxisCount(
+                                    crossAxisCount: 2,
+                                    mainAxisSpacing: 8,
+                                    crossAxisSpacing: 8,
+                                    childAspectRatio: 0.75,
+                                  ),
+                              itemCount: visible.length,
+                              itemBuilder: (context, index) =>
+                                  _contactCard(visible[index]),
+                            ),
                           ),
-                          for (final ContactCategory category
-                              in ContactCategory.values)
-                            if (present.contains(category))
-                              ChoiceChip(
-                                label: Text(category.label),
-                                selected: _filter == category,
-                                onSelected: (_) =>
-                                    setState(() => _filter = category),
-                              ),
                         ],
                       ),
-                      const SizedBox(height: 8),
-                    ],
-                    Expanded(
-                      child: GridView.builder(
-                        padding: EdgeInsets.zero,
-                        gridDelegate:
-                            const SliverGridDelegateWithFixedCrossAxisCount(
-                              crossAxisCount: 2,
-                              mainAxisSpacing: 8,
-                              crossAxisSpacing: 8,
-                              childAspectRatio: 0.75,
-                            ),
-                        itemCount: visible.length,
-                        itemBuilder: (context, index) =>
-                            _contactCard(visible[index]),
-                      ),
-                    ),
-                  ],
+                    );
+                  },
                 ),
-              );
-            },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// "My Contact" at the very top of the list: the user's own
+  /// contact (same shape as any contact, editable through the
+  /// existing editor), with their fursonas, ponysonas and OCs
+  /// below it and a "+" that opens the Characters-mode creator
+  /// and returns to the list.
+  ///
+  /// Takes the [LimitedWidthLayout.builder] context: the
+  /// State's own context sits outside the layout, so
+  /// `LimitedWidthLayout.of` on it throws.
+  Widget _myContactSection(BuildContext context) {
+    return Padding(
+      padding: LimitedWidthLayout.of(
+        context,
+      ).padding.add(defaultActionListPadding),
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Text(
+                    'My Contact',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const Spacer(),
+                  FutureBuilder<Contact?>(
+                    future: _selfFuture,
+                    builder: (context, snapshot) {
+                      final Contact? self = snapshot.data;
+                      if (self == null) {
+                        return FilledButton.tonalIcon(
+                          onPressed: _createSelfContact,
+                          icon: const Icon(Icons.add),
+                          label: const Text('Set up my contact'),
+                        );
+                      }
+                      return IconButton(
+                        icon: const Icon(Icons.edit),
+                        tooltip: 'Edit my contact',
+                        onPressed: () async {
+                          await showContactEditDialog(
+                            context,
+                            _repository,
+                            self,
+                          );
+                        },
+                      );
+                    },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              FutureBuilder<Contact?>(
+                future: _selfFuture,
+                builder: (context, snapshot) {
+                  final Contact? self = snapshot.data;
+                  if (snapshot.connectionState == ConnectionState.waiting) {
+                    return const SizedBox(
+                      height: 56,
+                      child: Center(child: CircularProgressIndicator()),
+                    );
+                  }
+                  if (self == null) {
+                    return const Text(
+                      'Add your own contact — your name, how to '
+                      'reach you, and your picture — so it can be '
+                      'shared like any contact.',
+                    );
+                  }
+                  return ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: ContactAvatar(
+                      contact: self,
+                      repository: _repository,
+                      radius: 24,
+                    ),
+                    title: Text(self.name),
+                    subtitle: Text(self.categoryLabel),
+                    onTap: () async {
+                      await Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (context) =>
+                              ContactDetailPage(contactId: self.id!),
+                        ),
+                      );
+                    },
+                  );
+                },
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Your characters',
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+              const SizedBox(height: 8),
+              FutureBuilder<List<StudioCharacter>>(
+                future: _personasFuture,
+                builder: (context, snapshot) {
+                  final List<StudioCharacter> personas =
+                      snapshot.data ?? const [];
+                  return SizedBox(
+                    height: 96,
+                    child: ListView(
+                      scrollDirection: Axis.horizontal,
+                      children: [
+                        for (final StudioCharacter character in personas)
+                          if (character.id != null) _personaTile(character),
+                        _addPersonaTile(),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ],
           ),
         ),
       ),
     );
+  }
+
+  /// One of the user's personas in the My Contact section:
+  /// thumbnail + name, tap opens the character.
+  Widget _personaTile(StudioCharacter character) {
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: InkWell(
+        onTap: () async {
+          await Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (context) =>
+                  CharacterDetailPage(characterId: character.id!),
+            ),
+          );
+        },
+        child: SizedBox(
+          width: 72,
+          child: Column(
+            children: [
+              SizedBox(
+                width: 64,
+                height: 64,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: character.images.isEmpty
+                      ? ColoredBox(
+                          color: Theme.of(
+                            context,
+                          ).colorScheme.surfaceContainerHighest,
+                          child: const Icon(Icons.person),
+                        )
+                      : CharacterImageView(
+                          repository: _characterRepository,
+                          image: character.images.first,
+                          height: 64,
+                          width: 64,
+                        ),
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                character.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// The "+" at the end of the personas row: opens the
+  /// Characters-mode creator and returns to the list (the
+  /// character listener refreshes the row behind it).
+  Widget _addPersonaTile() {
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: InkWell(
+        onTap: () async {
+          await Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (context) => const CharacterEditorPage(),
+            ),
+          );
+        },
+        child: SizedBox(
+          width: 72,
+          child: Column(
+            children: [
+              SizedBox(
+                width: 64,
+                height: 64,
+                child: ColoredBox(
+                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                  child: const Icon(Icons.add),
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Add character',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _createSelfContact() async {
+    await showContactEditDialog(context, _repository, null, null, true);
   }
 
   Widget _emptyState() {

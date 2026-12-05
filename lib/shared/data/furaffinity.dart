@@ -35,6 +35,7 @@
 /// the new state. Dio is the primary path; when it is challenged,
 /// the hidden-WebView executor runs the same GET instead (see
 /// `FurAffinityWebExecutor`).
+library;
 
 import 'package:dio/dio.dart';
 import 'package:intl/intl.dart';
@@ -325,6 +326,28 @@ class FurAffinityChallengeException extends DioException {
   /// reports a status code).
   factory FurAffinityChallengeException.forPath(String path) =>
       FurAffinityChallengeException(requestOptions: RequestOptions(path: path));
+}
+
+/// Thrown when a FurAffinity read fails because its Dio was closed
+/// under it — a client rebuild disposed the old client mid-load
+/// (see `isClosedClientError`) — instead of a bare "Failed to load
+/// posts": the site may be fine and the session alive, the load
+/// just ran on a dead client, so the retry must resolve the current
+/// client first instead of retrying on the same one.
+///
+/// A [DioException] so the existing `on ClientException` paths keep
+/// catching it.
+class FurAffinityClientClosedException extends DioException {
+  FurAffinityClientClosedException({
+    required super.requestOptions,
+    super.response,
+    super.error,
+  }) : super(
+         message:
+             'The FurAffinity client was closed while loading (the '
+             'client was rebuilt). Try again — the retry uses the '
+             'current client.',
+       );
 }
 
 /// Parses a FurAffinity file-size string (`1.2 MB`, `345 KB`,

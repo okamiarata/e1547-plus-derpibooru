@@ -20,7 +20,19 @@ import 'package:flutter/material.dart';
 /// picked here are the ones a traditional Custom Template can
 /// list (see [WorkMaterialsPicker]).
 class MaterialsPage extends StatefulWidget {
-  const MaterialsPage({super.key});
+  const MaterialsPage({
+    super.key,
+    this.initialProviderContactId,
+    this.initialProviderName,
+  });
+
+  /// When the page was opened from a provider contact, new
+  /// materials created here are linked to that provider (see
+  /// [showMaterialEditDialog]).
+  final int? initialProviderContactId;
+
+  /// The provider contact's name, shown on the new material.
+  final String? initialProviderName;
 
   @override
   State<MaterialsPage> createState() => _MaterialsPageState();
@@ -82,23 +94,13 @@ class _MaterialsPageState extends State<MaterialsPage> {
   }
 
   Future<void> _editMaterial([StudioMaterial? material]) async {
-    final List<String> categories = await _repository.allMaterialCategories();
-    if (!mounted) return;
-    final StudioMaterial? saved = await showDialog<StudioMaterial>(
-      context: context,
-      builder: (context) => _MaterialDialog(
-        material: material,
-        categories: categories,
-        repository: _repository,
-      ),
+    final StudioMaterial? saved = await showMaterialEditDialog(
+      context,
+      material: material,
+      initialProviderContactId: widget.initialProviderContactId,
+      initialProviderName: widget.initialProviderName,
     );
-    if (saved == null) return;
-    if (saved.id == null) {
-      await _repository.insertMaterial(saved);
-    } else {
-      await _repository.updateMaterial(saved);
-    }
-    _refresh();
+    if (saved != null) _refresh();
   }
 
   Future<void> _confirmDelete(StudioMaterial material) async {
@@ -590,6 +592,45 @@ class WorkMaterialsPicker extends StatelessWidget {
   }
 }
 
+/// Opens the add/edit dialog for one material and saves the
+/// result (insert when new, update when editing), returning the
+/// saved material or null when cancelled. The provider contact
+/// ([initialProviderContactId] / [initialProviderName]) pre-links
+/// a new material to that provider — the "+" on a provider
+/// contact's detail page opens the creator this way, so the
+/// material shows on the contact without extra steps. Editing a
+/// material keeps its own provider link; the initial one only
+/// applies when the material has none yet.
+Future<StudioMaterial?> showMaterialEditDialog(
+  BuildContext context, {
+  StudioMaterial? material,
+  int? initialProviderContactId,
+  String? initialProviderName,
+}) async {
+  final StudioRepository repository = StudioRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+  final List<String> categories = await repository.allMaterialCategories();
+  if (!context.mounted) return null;
+  final StudioMaterial? saved = await showDialog<StudioMaterial>(
+    context: context,
+    builder: (context) => _MaterialDialog(
+      material: material,
+      categories: categories,
+      repository: repository,
+      initialProviderContactId: initialProviderContactId,
+      initialProviderName: initialProviderName,
+    ),
+  );
+  if (saved == null) return null;
+  if (saved.id == null) {
+    final int id = await repository.insertMaterial(saved);
+    return saved.copyWith(id: id);
+  }
+  await repository.updateMaterial(saved);
+  return saved;
+}
+
 /// Add/edit dialog for one material: name, category (existing
 /// or a new one, created on save), image (device file or URL),
 /// tags, price + currency, provider (presets or free text),
@@ -599,6 +640,8 @@ class _MaterialDialog extends StatefulWidget {
     this.material,
     required this.categories,
     required this.repository,
+    this.initialProviderContactId,
+    this.initialProviderName,
   });
 
   final StudioMaterial? material;
@@ -606,6 +649,15 @@ class _MaterialDialog extends StatefulWidget {
   final List<String> categories;
 
   final StudioRepository repository;
+
+  /// A provider contact to pre-link a new material to (the "+"
+  /// on that contact's detail page). Ignored when the material
+  /// already has its own provider link.
+  final int? initialProviderContactId;
+
+  /// That provider contact's name, for the provider field and
+  /// the linked-provider row.
+  final String? initialProviderName;
 
   @override
   State<_MaterialDialog> createState() => _MaterialDialogState();
@@ -645,9 +697,28 @@ class _MaterialDialogState extends State<_MaterialDialog> {
   late List<CharacterImage> _images = List<CharacterImage>.of(
     widget.material?.images ?? [],
   );
+  late int? _providerContactId =
+      widget.material?.providerContactId ?? widget.initialProviderContactId;
+  late String? _providerContactName = widget.initialProviderName;
 
   String? _error;
   bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Editing a material whose provider link came from another
+    // place: resolve the contact's name for the linked row.
+    if (_providerContactId != null && _providerContactName == null) {
+      ContactRepository(
+        database: widget.repository.database,
+      ).get(_providerContactId!).then((contact) {
+        if (mounted && contact != null) {
+          setState(() => _providerContactName = contact.name);
+        }
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -757,7 +828,13 @@ class _MaterialDialogState extends State<_MaterialDialog> {
         tags: _parseTags(_tagsController.text),
         price: price ?? 0,
         currency: _currency,
-        provider: _providerController.text.trim(),
+        provider:
+            _providerController.text.trim().isEmpty &&
+                _providerContactName != null &&
+                _providerContactName!.isNotEmpty
+            ? _providerContactName!
+            : _providerController.text.trim(),
+        providerContactId: _providerContactId,
         link: _linkController.text.trim(),
         contact: _contactController.text.trim(),
         stock: _stock,
@@ -954,6 +1031,30 @@ class _MaterialDialogState extends State<_MaterialDialog> {
                     ),
                 ],
               ),
+              if (_providerContactId != null) ...[
+                const SizedBox(height: 8),
+                Card(
+                  margin: EdgeInsets.zero,
+                  child: ListTile(
+                    dense: true,
+                    leading: const Icon(Icons.person),
+                    title: Text(
+                      'Provider: ${_providerContactName ?? 'Linked contact'}',
+                    ),
+                    subtitle: const Text(
+                      'This material shows on the provider contact.',
+                    ),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.close),
+                      tooltip: 'Unlink provider contact',
+                      onPressed: () => setState(() {
+                        _providerContactId = null;
+                        _providerContactName = null;
+                      }),
+                    ),
+                  ),
+                ),
+              ],
               const SizedBox(height: 16),
               TextField(
                 controller: _linkController,

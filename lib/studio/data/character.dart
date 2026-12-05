@@ -3,14 +3,18 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 /// What kind of character this is: an original character, a fursona
-/// (the user's own persona), a ponysona (their pony persona) or a
+/// (the user's own persona), a ponysona (their pony persona), a
 /// roleplay character — a character played in a roleplay campaign
-/// (see [StudioCharacter.roleplaySystem]).
+/// (see [StudioCharacter.roleplaySystem]) — or a mainstream
+/// character: a character belonging to a franchise, comic, movie,
+/// series, anime… (see [StudioCharacter.franchise] and
+/// [StudioCharacter.sourceKind]).
 enum CharacterType {
   oc('OC'),
   fursona('Fursona'),
   ponysona('Ponysona'),
-  roleplay('Roleplay Character');
+  roleplay('Roleplay Character'),
+  mainstream('Mainstream Character');
 
   const CharacterType(this.label);
 
@@ -71,16 +75,19 @@ class CharacterImage {
 }
 
 /// Whether a character matches a search query: every word of the
-/// query (case-insensitive) must appear in the name, the species
-/// or the tags. Shared by the gallery filter
-/// (`CharactersPage._filtered`) and the characters-mode search page
-/// (`CharactersSearchPage`), so both search the same way.
+/// query (case-insensitive) must appear in the name, the species,
+/// the franchise, the source kind or the tags. Shared by the
+/// gallery filter (`CharactersPage._filtered`) and the
+/// characters-mode search page (`CharactersSearchPage`), so both
+/// search the same way.
 bool characterMatchesQuery(StudioCharacter character, String query) {
   final String trimmed = query.trim().toLowerCase();
   if (trimmed.isEmpty) return true;
   final String haystack = [
     character.name,
     character.species,
+    character.franchise ?? '',
+    character.sourceKind ?? '',
     ...character.tags,
   ].join(' ').toLowerCase();
   return trimmed.split(RegExp(r'\s+')).every((word) => haystack.contains(word));
@@ -116,6 +123,87 @@ enum CharacterSource {
       };
 }
 
+/// One relationship between two characters (round 25): a
+/// mainstream character's relations — at minimum whether they
+/// are friends; other relation kinds are open (free text, e.g.
+/// `'friend'`, `'rival'`, `'sibling'`).
+///
+/// Stored locally in the app's Drift database
+/// (`character_relationships`, raw SQL — no generated table
+/// code; see CharacterRepository). Unique on
+/// (character_id, related_character_id): a character is either
+/// related to another one in a given way or not. The relation is
+/// stored one-way — the UI lists a character's relations from
+/// its own rows.
+class CharacterRelationship {
+  CharacterRelationship({
+    this.id,
+    required this.characterId,
+    required this.relatedCharacterId,
+    this.relation = 'friend',
+    DateTime? createdAt,
+  }) : createdAt = createdAt ?? _epoch;
+
+  /// Builds a relationship from a `character_relationships` row
+  /// (`QueryRow.data`).
+  factory CharacterRelationship.fromRow(Map<String, Object?> row) {
+    DateTime parseDate(Object? value) {
+      if (value is String && value.isNotEmpty) {
+        return DateTime.tryParse(value) ?? _epoch;
+      }
+      return _epoch;
+    }
+
+    return CharacterRelationship(
+      id: row['id'] as int?,
+      characterId: row['character_id'] as int? ?? 0,
+      relatedCharacterId: row['related_character_id'] as int? ?? 0,
+      relation: row['relation'] as String? ?? 'friend',
+      createdAt: parseDate(row['created_at']),
+    );
+  }
+
+  factory CharacterRelationship.fromJson(Map<String, dynamic> json) =>
+      CharacterRelationship.fromRow(json);
+
+  static final DateTime _epoch = DateTime.fromMillisecondsSinceEpoch(0);
+
+  final int? id;
+
+  /// The character the relation belongs to.
+  final int characterId;
+
+  /// The other character.
+  final int relatedCharacterId;
+
+  /// What the relation is, e.g. `'friend'`.
+  final String relation;
+
+  final DateTime createdAt;
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'character_id': characterId,
+    'related_character_id': relatedCharacterId,
+    'relation': relation,
+    'created_at': createdAt.toIso8601String(),
+  };
+
+  CharacterRelationship copyWith({
+    int? id,
+    int? characterId,
+    int? relatedCharacterId,
+    String? relation,
+    DateTime? createdAt,
+  }) => CharacterRelationship(
+    id: id ?? this.id,
+    characterId: characterId ?? this.characterId,
+    relatedCharacterId: relatedCharacterId ?? this.relatedCharacterId,
+    relation: relation ?? this.relation,
+    createdAt: createdAt ?? this.createdAt,
+  );
+}
+
 /// One of the user's own characters (OC, fursona, ponysona or
 /// roleplay character).
 ///
@@ -141,6 +229,8 @@ class StudioCharacter {
     this.sexuality = '',
     this.pronouns = '',
     this.roleplaySystem = '',
+    this.franchise,
+    this.sourceKind,
     this.images = const [],
     this.tags = const [],
     this.tagSource,
@@ -204,6 +294,8 @@ class StudioCharacter {
       sexuality: row['sexuality'] as String? ?? '',
       pronouns: row['pronouns'] as String? ?? '',
       roleplaySystem: row['roleplay_system'] as String? ?? '',
+      franchise: row['franchise'] as String?,
+      sourceKind: row['source_kind'] as String?,
       images: images,
       tags: tags,
       tagSource: row['tag_source'] as String?,
@@ -261,6 +353,18 @@ class StudioCharacter {
   /// Stored in the `roleplay_system` column (schema v21).
   final String roleplaySystem;
 
+  /// The franchise a mainstream character comes from (e.g.
+  /// `'Beastars'`, `'My Little Pony'`) — free text, set for
+  /// [CharacterType.mainstream] characters. Null when unset;
+  /// rows written before schema v22 read as null.
+  final String? franchise;
+
+  /// What kind of source a mainstream character comes from:
+  /// `'franchise'`, `'comic'`, `'movie'`, `'series'`,
+  /// `'anime'`, … — free text, set alongside [franchise].
+  /// Null when unset.
+  final String? sourceKind;
+
   /// The first image is the character's main image.
   final List<CharacterImage> images;
 
@@ -304,6 +408,8 @@ class StudioCharacter {
     'sexuality': sexuality,
     'pronouns': pronouns,
     'roleplay_system': roleplaySystem,
+    'franchise': franchise,
+    'source_kind': sourceKind,
     'images': jsonEncode(images.map((image) => image.toJson()).toList()),
     'tags': jsonEncode(tags),
     'tag_source': tagSource,
@@ -329,6 +435,8 @@ class StudioCharacter {
     String? sexuality,
     String? pronouns,
     String? roleplaySystem,
+    String? franchise,
+    String? sourceKind,
     List<CharacterImage>? images,
     List<String>? tags,
     String? tagSource,
@@ -337,6 +445,13 @@ class StudioCharacter {
     String? profileSource,
     DateTime? createdAt,
     DateTime? updatedAt,
+
+    /// Clears [franchise] (copyWith cannot set a nullable field
+    /// to null on its own).
+    bool clearFranchise = false,
+
+    /// Clears [sourceKind].
+    bool clearSourceKind = false,
   }) => StudioCharacter(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -352,6 +467,8 @@ class StudioCharacter {
     sexuality: sexuality ?? this.sexuality,
     pronouns: pronouns ?? this.pronouns,
     roleplaySystem: roleplaySystem ?? this.roleplaySystem,
+    franchise: clearFranchise ? null : (franchise ?? this.franchise),
+    sourceKind: clearSourceKind ? null : (sourceKind ?? this.sourceKind),
     images: images ?? this.images,
     tags: tags ?? this.tags,
     tagSource: tagSource ?? this.tagSource,

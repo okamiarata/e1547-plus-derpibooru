@@ -8,6 +8,21 @@ export 'package:dio/dio.dart' show CancelToken;
 // TODO: Controllers now also throw Database exceptions, so this needs to be a real class.
 typedef ClientException = DioException;
 
+/// Whether [error] is a request that failed because its Dio was
+/// closed under it (a client rebuild disposed the old Dio mid-load):
+/// a request started after the close throws a `DioException`
+/// ("Dio can't establish a new connection after it was closed."),
+/// an in-flight one fails in the adapter ("Can't establish
+/// connection after the adapter was closed."), and older paths
+/// surface `StateError("Client is closed")`. Either means the
+/// client — not the site or the network — died, so callers must not
+/// report it as a plain fetch failure (see
+/// `FurAffinityClientClosedException`).
+bool isClosedClientError(DioException error) {
+  final String text = '${error.message} ${error.error}';
+  return text.contains('was closed') || text.contains('is closed');
+}
+
 bool isCloudflareChallenge(Response? response) {
   if (response == null) return false;
   // Set on managed (403) and legacy JS (503) challenges alike.
@@ -60,11 +75,31 @@ extension QueryCacheDioExtension on Dio {
     options.extra['@query_identity@'] = value;
   }
 
+  /// A per-`Client` generation, bumped on every client creation
+  /// (see `createDefaultDio`): cached queries are keyed on it, so
+  /// a rebuilt client never reuses a query whose `queryFn` is bound
+  /// to the previous (disposed) client's Dio — the cached-query
+  /// factory returns the first mount's query otherwise. `null` on
+  /// a Dio not built by `createDefaultDio` (tests, one-off reads),
+  /// where the key falls back to the identity alone.
+  int? get queryGeneration => options.extra['@query_generation@'] as int?;
+
+  set queryGeneration(int? value) {
+    options.extra['@query_generation@'] = value;
+  }
+
   /// Keys are scoped, so that user-specific fields
   /// like votes and favorites cannot leak between accounts.
+  ///
+  /// The client generation is part of the key (when set): a client
+  /// rebuild abandons the previous client's cached queries instead
+  /// of refetching through its closed Dio, and the next fetch
+  /// builds a fresh query bound to the live client. Stored entries
+  /// under the old key expire with the query storage duration.
   List<Object> identityQueryKey(String domain) => [
     identityKeyTag,
     queryIdentity!,
+    if (queryGeneration != null) queryGeneration!,
     domain,
   ];
 }

@@ -323,12 +323,26 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
   }
 
   Future<void> _showAddDialog() async {
-    await showDialog<void>(
-      context: context,
-      builder: (context) => _AddManualDialog(
-        initialKind: widget.kind,
-        repository: _repository,
-        resolvePost: _resolveManualPost,
+    // The dialog only collects the source (a post URL, a direct
+    // image URL, or a stored file): the full metadata editor
+    // opens next, and the entry is saved from there.
+    final ManualWorkPendingSource? source =
+        await showDialog<ManualWorkPendingSource>(
+          context: context,
+          builder: (context) => _AddManualDialog(
+            initialKind: widget.kind,
+            repository: _repository,
+            resolvePost: _resolveManualPost,
+          ),
+        );
+    if (source == null || !mounted) return;
+    await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (context) => ManualWorkEditorPage(
+          repository: _repository,
+          source: source,
+          initialKind: widget.kind,
+        ),
       ),
     );
   }
@@ -1056,12 +1070,17 @@ class _ManualSection extends StatelessWidget {
 
 /// One manually added work: its thumbnail (or the local file, or
 /// a placeholder), title and host at the bottom, the kind badge
-/// menu at the top right and a delete button at the top left.
-/// Tap a post URL entry to open it in the gallery post detail
-/// when the link resolves ([pushResolvedPostDetail]); when the
-/// link does not resolve — or is not a post link at all — it
-/// falls back to the browser. Tap a local file to view it
-/// full-screen. While a link resolves, the tile shows a spinner.
+/// menu at the top right and delete + edit buttons at the top
+/// left. Tap a post URL entry to open it in the gallery post
+/// detail when the link resolves ([pushResolvedPostDetail]); when
+/// the link does not resolve — or is not a post link at all — it
+/// falls back to the browser. Tap a local file, a direct image
+/// URL, or an entry whose manual metadata (tags, description,
+/// publication links, requester) should win to open the
+/// manual-data viewer ([ManualWorkViewerPage]) instead. While a
+/// link resolves, the tile shows a spinner. The edit button opens
+/// the metadata editor for the entry — any manually uploaded file
+/// stays editable, not just at add time.
 ///
 /// Public (not `_ManualTile`) because the creator Home reuses
 /// this exact tile — same look, same tap behavior — for its
@@ -1100,8 +1119,37 @@ class _ManualPublishedTileState extends State<ManualPublishedTile> {
     }
   }
 
+  /// Whether [entry] carries manual metadata the viewer should
+  /// show instead of the source post: tags, a description,
+  /// publication links, or a requester. Such an entry opens the
+  /// manual-data viewer even when its primary URL resolves.
+  bool _hasManualMetadata(ManualPublishedWork entry) =>
+      entry.tags.isNotEmpty ||
+      entry.description.isNotEmpty ||
+      entry.publicationLinks.isNotEmpty ||
+      entry.requesterName != null ||
+      entry.requesterContactId != null;
+
   Future<void> _open() async {
     final ManualPublishedWork entry = widget.entry;
+    // Local files, direct image URLs and entries whose manual
+    // data should win open the manual-data viewer; a plain post
+    // URL entry still opens the gallery post detail below.
+    if (entry.isLocalFile ||
+        (entry.postId == null && isDirectImageUrl(entry.url)) ||
+        _hasManualMetadata(entry)) {
+      if (!mounted) return;
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (context) => ManualWorkViewerPage(
+            entry: entry,
+            repository: widget.repository,
+            linkResolver: widget.linkResolver,
+          ),
+        ),
+      );
+      return;
+    }
     if (entry.url.isNotEmpty) {
       if (_resolving) return;
       setState(() => _resolving = true);
@@ -1131,14 +1179,16 @@ class _ManualPublishedTileState extends State<ManualPublishedTile> {
       }
       return;
     }
-    final String? localFile = entry.localFile;
-    if (localFile == null) return;
-    final File? file = await widget.repository.localManualFile(localFile);
-    if (file == null || !mounted) return;
-    Navigator.of(context).push(
+  }
+
+  Future<void> _edit() async {
+    await Navigator.of(context).push<bool>(
       MaterialPageRoute(
-        builder: (context) =>
-            _ManualLocalImagePage(file: file, title: entry.title),
+        builder: (context) => ManualWorkEditorPage(
+          repository: widget.repository,
+          existing: widget.entry,
+          linkResolver: widget.linkResolver,
+        ),
       ),
     );
   }
@@ -1237,17 +1287,21 @@ class _ManualPublishedTileState extends State<ManualPublishedTile> {
         Positioned(
           top: 4,
           left: 4,
-          child: Material(
-            color: Theme.of(context).colorScheme.surface.withAlpha(200),
-            shape: const CircleBorder(),
-            child: InkWell(
-              customBorder: const CircleBorder(),
-              onTap: () => _confirmDelete(context),
-              child: const Padding(
-                padding: EdgeInsets.all(6),
-                child: Icon(Icons.delete, size: 20),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _TileCircleButton(
+                icon: Icons.delete,
+                tooltip: 'Delete',
+                onTap: () => _confirmDelete(context),
               ),
-            ),
+              const SizedBox(width: 4),
+              _TileCircleButton(
+                icon: Icons.edit,
+                tooltip: 'Edit',
+                onTap: _edit,
+              ),
+            ],
           ),
         ),
         Positioned(
@@ -1279,6 +1333,39 @@ class _ManualPublishedTileState extends State<ManualPublishedTile> {
   }
 }
 
+class _TileCircleButton extends StatelessWidget {
+  const _TileCircleButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  final IconData icon;
+
+  final String tooltip;
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Theme.of(context).colorScheme.surface.withAlpha(200),
+      shape: const CircleBorder(),
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: onTap,
+        child: Tooltip(
+          message: tooltip,
+          child: Padding(
+            padding: const EdgeInsets.all(6),
+            child: Icon(icon, size: 20),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _ManualTilePlaceholder extends StatelessWidget {
   const _ManualTilePlaceholder({required this.icon});
 
@@ -1299,37 +1386,30 @@ class _ManualTilePlaceholder extends StatelessWidget {
   }
 }
 
-/// Full-screen view of a manually added local file.
-class _ManualLocalImagePage extends StatelessWidget {
-  const _ManualLocalImagePage({required this.file, required this.title});
-
-  final File file;
-
-  final String title;
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: DefaultAppBar(title: Text(title)),
-      body: Center(child: InteractiveViewer(child: Image.file(file))),
-    );
-  }
-}
-
 /// The "Add manually" dialog: pick a category, a medium
 /// (optional — may be left unset), mark it NSFW if it is, then
-/// either paste a post URL from a supported source or pick a file
-/// from the device.
+/// either paste a post URL from a supported source, a direct
+/// image URL, or pick a file from the device.
 ///
-/// By URL: the URL is parsed with [parsePublishedPostUrl]; the
-/// title and thumbnail are resolved at add time through the client
-/// of the identity on that host ([resolvePost]) — a post whose
-/// description is empty, or a host with no identity here, stores
-/// `Post #<id> on <host>` with no thumbnail.
+/// The dialog only collects the source and returns it as a
+/// [ManualWorkPendingSource] — the full metadata editor opens
+/// next and saves the entry from there. Nothing is inserted
+/// here.
+///
+/// By post URL: the URL is parsed with [parsePublishedPostUrl];
+/// the title and thumbnail are resolved at add time through the
+/// client of the identity on that host ([resolvePost]) — a post
+/// whose description is empty, or a host with no identity here,
+/// stores `Post #<id> on <host>` with no thumbnail.
+///
+/// By direct image URL: the URL is stored as the entry's image
+/// (the editor opens so its info can be added — the general
+/// rule).
 ///
 /// By file: the file is copied into the app support directory's
 /// `studio_manual/` folder via [StudioRepository.storeLocalManualFile]
-/// and the entry's title is the file name without its extension.
+/// and the title suggestion is the file name without its
+/// extension.
 class _AddManualDialog extends StatefulWidget {
   const _AddManualDialog({
     required this.initialKind,
@@ -1372,39 +1452,55 @@ class _AddManualDialogState extends State<_AddManualDialog> {
   }
 
   Future<void> _addFromUrl() async {
+    final String text = _urlController.text.trim();
     final ({String host, int? postId, String url})? parsed =
-        parsePublishedPostUrl(_urlController.text);
+        parsePublishedPostUrl(text);
     final int? postId = parsed?.postId;
-    if (parsed == null || postId == null) {
-      setState(
-        () => _error =
-            'That is not a post URL on a supported source '
-            '(Derpibooru, e621, FurAffinity).',
+    if (parsed != null && postId != null) {
+      setState(() {
+        _busy = true;
+        _error = null;
+      });
+      final ({String title, String? thumbnailUrl})? resolved = await widget
+          .resolvePost(parsed.host, postId);
+      final String title =
+          resolved?.title ??
+          manualPublishedFallbackTitle(host: parsed.host, postId: postId);
+      if (!mounted) return;
+      Navigator.of(context).pop(
+        ManualWorkPendingSource.post(
+          host: parsed.host,
+          postId: postId,
+          url: parsed.url,
+          titleSuggestion: title,
+          thumbnailUrl: resolved?.thumbnailUrl,
+          kind: _kind,
+          medium: _medium,
+          nsfw: _nsfw,
+        ),
       );
       return;
     }
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    final ({String title, String? thumbnailUrl})? resolved = await widget
-        .resolvePost(parsed.host, postId);
-    final String title =
-        resolved?.title ??
-        manualPublishedFallbackTitle(host: parsed.host, postId: postId);
-    await widget.repository.insertManualPublished(
-      ManualPublishedWork(
-        host: parsed.host,
-        postId: postId,
-        kind: _kind,
-        nsfw: _nsfw,
-        medium: _medium,
-        title: title,
-        url: parsed.url,
-        thumbnailUrl: resolved?.thumbnailUrl,
-      ),
+    // A direct image URL is not a post link: it opens the
+    // metadata editor with the URL as its image, so its info can
+    // be added.
+    if (isDirectImageUrl(text)) {
+      if (!mounted) return;
+      Navigator.of(context).pop(
+        ManualWorkPendingSource.imageUrl(
+          url: text,
+          kind: _kind,
+          medium: _medium,
+          nsfw: _nsfw,
+        ),
+      );
+      return;
+    }
+    setState(
+      () => _error =
+          'That is not a post URL on a supported source '
+          '(Derpibooru, e621, FurAffinity), or a direct image URL.',
     );
-    if (mounted) Navigator.of(context).pop();
   }
 
   Future<void> _pickFile() async {
@@ -1439,16 +1535,16 @@ class _AddManualDialogState extends State<_AddManualDialog> {
       } else {
         throw Exception('the picked file has no readable data');
       }
-      await widget.repository.insertManualPublished(
-        ManualPublishedWork(
-          title: p.basenameWithoutExtension(file.name),
-          kind: _kind,
-          nsfw: _nsfw,
-          medium: _medium,
+      if (!mounted) return;
+      Navigator.of(context).pop(
+        ManualWorkPendingSource.localFile(
           localFile: stored,
+          titleSuggestion: p.basenameWithoutExtension(file.name),
+          kind: _kind,
+          medium: _medium,
+          nsfw: _nsfw,
         ),
       );
-      if (mounted) Navigator.of(context).pop();
     } on Exception catch (e) {
       if (!mounted) return;
       setState(() {

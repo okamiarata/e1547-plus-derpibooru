@@ -1,28 +1,41 @@
+import 'dart:io';
 import 'dart:math';
 
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 
 /// The creator-mode Home: a local feed of the studio instead of
 /// the source's post feed.
 ///
 /// In order: an "At a glance" row with the counts that matter
-/// (open works, works finished and waiting, references, notes —
-/// each opens its section), then the actionable work sections
-/// ("Urgent" — open high-urgency works — and "Due this week" —
-/// open works due Monday–Sunday of this week), then one "Recent
-/// <kind>" grid per published-work kind (manual entries only,
-/// newest first, capped at 6 — see `home_feed.dart` and
-/// [ManualPublishedTile]), and finally the recent activity log
-/// ([StudioRepository.allActivity], newest first), which already
-/// covers works, requests, projects, references, notes, tasks and
-/// published marks. A section with nothing in it is not shown at
-/// all — no empty header, no empty grid. Nothing here touches a
-/// source: the viewer Home (`HomePage`) is a different page,
-/// picked by the route branch in `lib/app/data/navigation.dart`.
+/// (open works, works finished and waiting, references,
+/// journal/notes, materials — plus an "Artist Requests" card
+/// when outgoing artist requests exist at all — each opens its
+/// section), then the actionable work sections ("Urgent" — open
+/// high-urgency works AND open works past their due date, with
+/// the Overdue badge, plus overdue outgoing artist requests —
+/// and "Due this week" — open works due Monday–Sunday of this
+/// week), then one "Recent <kind>" grid per published-work kind
+/// (manual entries only, newest first, capped at 6 — see
+/// `home_feed.dart` and [ManualPublishedTile]), and finally the
+/// recent activity log ([StudioRepository.allActivity], newest
+/// first), which already covers works, requests, projects,
+/// references, notes, tasks and published marks. A section with
+/// nothing in it is not shown at all — no empty header, no empty
+/// grid. Nothing here touches a source: the viewer Home
+/// (`HomePage`) is a different page, picked by the route branch
+/// in `lib/app/data/navigation.dart`.
+///
+/// Work rows carry the same preview strip as the Requests list
+/// (up to 3 attachment thumbnails + a count chip — the
+/// fix-round item-5 pattern in `works.dart`; the strip is
+/// rebuilt here because that widget is private to `WorksPage`,
+/// same resolver, same thumbnail rules).
 ///
 /// Materials (round 24, worker 2) are wired in: the materials
 /// count joins the "At a glance" row and material activity
@@ -49,6 +62,7 @@ class _CreatorHomeData {
     required this.notes,
     required this.materials,
     required this.manual,
+    required this.artistRequests,
   });
 
   final List<StudioActivity> activity;
@@ -60,6 +74,9 @@ class _CreatorHomeData {
   /// Manually added published works, newest first
   /// (`allManualPublished` orders by created_at DESC).
   final List<ManualPublishedWork> manual;
+
+  /// Outgoing requests made to artist contacts.
+  final List<ArtistRequest> artistRequests;
 }
 
 class _CreatorHomePageState extends State<CreatorHomePage> {
@@ -77,6 +94,7 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
       List<StudioNote> notes,
       List<StudioMaterial> materials,
       List<ManualPublishedWork> manual,
+      List<ArtistRequest> artistRequests,
     ) = await (
       _repository.allActivity(),
       _repository.allWorks(),
@@ -84,6 +102,7 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
       _repository.allNotes(),
       _repository.allMaterials(),
       _repository.allManualPublished(),
+      _repository.allArtistRequests(),
     ).wait;
     return _CreatorHomeData(
       activity: activity,
@@ -92,6 +111,7 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
       notes: notes,
       materials: materials,
       manual: manual,
+      artistRequests: artistRequests,
     );
   }
 
@@ -109,7 +129,96 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
 
   void _refresh() {
     if (!mounted) return;
-    setState(() => _dataFuture = _load());
+    setState(() {
+      _dataFuture = _load();
+      _previewsCache.clear();
+    });
+  }
+
+  /// One cached preview load per work id, so list rebuilds
+  /// (version bumps) never re-fetch or re-resolve. Cleared on
+  /// [_refresh].
+  final Map<int, Future<_WorkPreviewLoad>> _previewsCache = {};
+
+  late final PublicationLinkResolver _linkResolver = PublicationLinkResolver();
+
+  /// The stored FurAffinity session cookies, loaded once for the
+  /// link resolutions that need them (see
+  /// [furAffinitySessionCookie]).
+  Future<String?>? _faCookieFuture;
+
+  Future<String?> _faCookie() {
+    _faCookieFuture ??= _loadFaCookie();
+    return _faCookieFuture!;
+  }
+
+  Future<String?> _loadFaCookie() async {
+    try {
+      return await furAffinitySessionCookie(context);
+    } on Object {
+      return null;
+    }
+  }
+
+  /// A work's attachments for the preview strip: its references
+  /// and published-work links, with thumbnails for the first few
+  /// — the fix-round item-5 pattern from `WorksPage`
+  /// (`works.dart`): the resolver is cached per link, so
+  /// scrolling never re-fetches; a link that does not resolve
+  /// simply has no thumbnail — it still counts in the total.
+  Future<_WorkPreviewLoad> _loadPreviews(int workId) async {
+    final List<StudioReference> references = await _repository.allReferences(
+      workId: workId,
+    );
+    final List<StudioWorkLink> links = await _repository.allWorkLinks(workId);
+    final int total = references.length + links.length;
+    final List<_WorkPreview> previews = [];
+    for (final StudioReference reference in references) {
+      if (previews.length >= _maxStripThumbs) break;
+      final _WorkPreview? preview = await _referencePreview(reference);
+      if (preview != null) previews.add(preview);
+    }
+    for (final StudioWorkLink link in links) {
+      if (previews.length >= _maxStripThumbs) break;
+      final _WorkPreview? preview = await _linkPreview(link);
+      if (preview != null) previews.add(preview);
+    }
+    return (total: total, previews: previews);
+  }
+
+  Future<_WorkPreview?> _referencePreview(StudioReference reference) async {
+    switch (reference.kind) {
+      case StudioReferenceKind.file:
+        final File? file = await _repository.localReferenceFile(reference.path);
+        return file == null ? null : (file: file, url: null);
+      case StudioReferenceKind.url:
+        return (file: null, url: reference.path);
+      case StudioReferenceKind.link:
+      case StudioReferenceKind.video:
+        if (parseCharacterPublicationLink(reference.path) == null) {
+          return null;
+        }
+        return _resolvedPreview(reference.path);
+    }
+  }
+
+  Future<_WorkPreview?> _linkPreview(StudioWorkLink link) async {
+    if (link.url.isEmpty) return null;
+    return _resolvedPreview(link.url);
+  }
+
+  Future<_WorkPreview?> _resolvedPreview(String url) async {
+    final Uri? uri = Uri.tryParse(url);
+    final String? cookie = uri != null && isFurAffinityHost(uri.host)
+        ? await _faCookie()
+        : null;
+    final PublicationLinkResolution result = await _linkResolver.resolve(
+      url,
+      furAffinityCookie: cookie,
+    );
+    if (result is! PublicationLinkResolved) return null;
+    final String? thumbnail = result.post.preview ?? result.post.sample;
+    return thumbnail == null ? null : (file: null, url: thumbnail);
   }
 
   @override
@@ -146,6 +255,7 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
                     notes: [],
                     materials: [],
                     manual: [],
+                    artistRequests: [],
                   );
               final int openWorks = data.works
                   .where((work) => work.isOpen)
@@ -153,13 +263,20 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
               final int finishedWorks = data.works
                   .where((work) => work.isFinished)
                   .length;
+              final int noteCount = data.notes
+                  .where((note) => !note.isJournal)
+                  .length;
+              final int journalCount = data.notes
+                  .where((note) => note.isJournal)
+                  .length;
               final bool empty =
                   data.activity.isEmpty &&
                   data.works.isEmpty &&
                   data.references.isEmpty &&
                   data.notes.isEmpty &&
                   data.materials.isEmpty &&
-                  data.manual.isEmpty;
+                  data.manual.isEmpty &&
+                  data.artistRequests.isEmpty;
               if (empty) {
                 return const Center(
                   child: Padding(
@@ -189,7 +306,25 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
               final List<StudioActivity> recent = data.activity
                   .take(15)
                   .toList();
-              final List<StudioWork> urgent = urgentHomeWorks(data.works);
+              // Urgent is the high-urgency works PLUS any open work
+              // past its due date (the round-25 overdue rule — an
+              // overdue work is urgent even at low urgency), soonest
+              // due first. Overdue artist requests join the same
+              // section as their own rows below.
+              final List<StudioWork> urgent = {
+                ...urgentHomeWorks(data.works),
+                ...data.works.where(
+                  (work) =>
+                      work.isOpen &&
+                      isWorkOverdue(
+                        dueDate: work.dueDate,
+                        status: work.status.name,
+                      ),
+                ),
+              }.toList()..sort(_CreatorHomePageState._byDueDate);
+              final List<ArtistRequest> overdueRequests = data.artistRequests
+                  .where((request) => request.isOverdue)
+                  .toList();
               final List<StudioWork> dueThisWeek = dueThisWeekHomeWorks(
                 data.works,
               );
@@ -246,9 +381,12 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
                             ),
                           ),
                           _SummaryCard(
-                            icon: Icons.note,
-                            label: 'Notes',
+                            icon: Icons.book,
+                            label: 'Journal / Notes',
                             count: data.notes.length,
+                            subtitle:
+                                '$noteCount ${noteCount == 1 ? 'note' : 'notes'} • '
+                                '$journalCount ${journalCount == 1 ? 'journal' : 'journals'}',
                             onTap: () => Navigator.of(context).push(
                               MaterialPageRoute(
                                 builder: (context) => const JournalPage(),
@@ -265,9 +403,27 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
                               ),
                             ),
                           ),
+                          // Only when outgoing requests exist at
+                          // all — per-source-sections-only-when-
+                          // non-empty. There is no artist-requests
+                          // list page; the requests live on their
+                          // artist's contact detail, reached from
+                          // the contact list.
+                          if (data.artistRequests.isNotEmpty)
+                            _SummaryCard(
+                              icon: Icons.outgoing_mail,
+                              label: 'Artist Requests',
+                              count: data.artistRequests.length,
+                              subtitle: '${overdueRequests.length} overdue',
+                              onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (context) => const ContactListPage(),
+                                ),
+                              ),
+                            ),
                         ],
                       ),
-                      if (urgent.isNotEmpty) ...[
+                      if (urgent.isNotEmpty || overdueRequests.isNotEmpty) ...[
                         const SizedBox(height: 24),
                         _sectionHeader(context, 'Urgent'),
                         const SizedBox(height: 8),
@@ -279,6 +435,8 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
                                 '${work.kind.label} • ${work.status.label} • '
                                 '${_dueText(work)}',
                           ),
+                        for (final ArtistRequest request in overdueRequests)
+                          _artistRequestTile(request),
                       ],
                       if (dueThisWeek.isNotEmpty) ...[
                         const SizedBox(height: 24),
@@ -346,19 +504,142 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
     _refresh();
   }
 
-  /// One row of the Urgent / Due this week sections.
+  /// Due-date order, soonest first; no due date sorts last
+  /// (same rule as `home_feed.dart`).
+  static int _byDueDate(StudioWork a, StudioWork b) {
+    final DateTime? aDue = a.dueDate;
+    final DateTime? bDue = b.dueDate;
+    if (aDue == null && bDue == null) return 0;
+    if (aDue == null) return 1;
+    if (bDue == null) return -1;
+    return aDue.compareTo(bDue);
+  }
+
+  /// Opens an overdue artist request's editor, so the urgent
+  /// row acts on the request itself.
+  Future<void> _openArtistRequest(ArtistRequest request) async {
+    await showArtistRequestEditor(
+      context,
+      repository: _repository,
+      artistContactId: request.artistContactId,
+      request: request,
+    );
+    _refresh();
+  }
+
+  /// One row of the Urgent / Due this week sections: the work
+  /// with an Overdue badge when the round-25 rule says so, and
+  /// the same preview strip as the Requests list (up to 3
+  /// thumbnails + count chip).
   Widget _workTile(
     StudioWork work, {
     required IconData icon,
     required String subtitle,
   }) {
+    final bool overdue = isWorkOverdue(
+      dueDate: work.dueDate,
+      status: work.status.name,
+    );
+    return Card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ListTile(
+            leading: Icon(icon),
+            title: Text(work.title),
+            subtitle: Text(subtitle),
+            trailing: overdue ? const Chip(label: Text('Overdue')) : null,
+            onTap: () => _openWorkDetail(work),
+          ),
+          if (work.id != null)
+            FutureBuilder<_WorkPreviewLoad>(
+              future: _previewsCache.putIfAbsent(
+                work.id!,
+                () => _loadPreviews(work.id!),
+              ),
+              builder: (context, snapshot) {
+                final _WorkPreviewLoad? previews = snapshot.data;
+                if (previews == null || previews.total == 0) {
+                  return const SizedBox.shrink();
+                }
+                return Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                  child: _previewStrip(previews),
+                );
+              },
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// One overdue artist-request row in the Urgent section:
+  /// description, agreed date, Overdue badge; tap opens the
+  /// request editor.
+  Widget _artistRequestTile(ArtistRequest request) {
     return Card(
       child: ListTile(
-        leading: Icon(icon),
-        title: Text(work.title),
-        subtitle: Text(subtitle),
-        onTap: () => _openWorkDetail(work),
+        leading: const Icon(Icons.outgoing_mail),
+        title: Text(
+          request.description.isNotEmpty
+              ? request.description
+              : 'Request to artist',
+        ),
+        subtitle: Text(
+          'Artist request • '
+          'Agreed ${request.agreedDate == null ? 'no date' : DateFormatting.named(request.agreedDate!)}',
+        ),
+        trailing: const Chip(label: Text('Overdue')),
+        onTap: () => _openArtistRequest(request),
       ),
+    );
+  }
+
+  /// The row's preview strip: up to three 48x48 thumbnails of
+  /// the work's references and published works, plus a count
+  /// chip. `+N` when there are more attachments than thumbnails
+  /// shown; when no thumbnail could be shown at all, the chip
+  /// carries the total count instead, so the attachments stay
+  /// visible. Rows with no attachments show no strip.
+  Widget _previewStrip(_WorkPreviewLoad previews) {
+    final int shown = previews.previews.length;
+    final Widget? countChip = shown == 0
+        ? Chip(
+            avatar: const Icon(Icons.attach_file, size: 16),
+            label: Text('${previews.total}'),
+          )
+        : previews.total > shown
+        ? Chip(label: Text('+${previews.total - shown}'))
+        : null;
+    return Row(
+      children: [
+        for (final _WorkPreview preview in previews.previews)
+          Padding(
+            padding: const EdgeInsets.only(right: 6),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: SizedBox(
+                width: 48,
+                height: 48,
+                child: preview.file != null
+                    ? Image.file(preview.file!, fit: BoxFit.cover)
+                    : CachedNetworkImage(
+                        imageUrl: preview.url!,
+                        cacheManager: context.read<BaseCacheManager>(),
+                        fit: BoxFit.cover,
+                        placeholder: (context, url) => ColoredBox(
+                          color: Theme.of(
+                            context,
+                          ).colorScheme.surfaceContainerHighest,
+                        ),
+                        errorWidget: (context, url, error) =>
+                            const Icon(Icons.broken_image),
+                      ),
+              ),
+            ),
+          ),
+        if (countChip != null) countChip,
+      ],
     );
   }
 
@@ -467,12 +748,18 @@ class _SummaryCard extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.count,
+    this.subtitle,
     required this.onTap,
   });
 
   final IconData icon;
   final String label;
   final int count;
+
+  /// A second line under the label (e.g. the notes/journals
+  /// split of the Journal / Notes card).
+  final String? subtitle;
+
   final VoidCallback onTap;
 
   @override
@@ -493,6 +780,8 @@ class _SummaryCard extends StatelessWidget {
                 style: Theme.of(context).textTheme.titleLarge,
               ),
               Text(label, style: Theme.of(context).textTheme.bodySmall),
+              if (subtitle != null)
+                Text(subtitle!, style: Theme.of(context).textTheme.bodySmall),
             ],
           ),
         ),
@@ -500,6 +789,18 @@ class _SummaryCard extends StatelessWidget {
     );
   }
 }
+
+/// One thumbnail for a work row's preview strip: a local file
+/// or a remote image URL (a reference file, a reference image
+/// URL, or a resolved post's preview).
+typedef _WorkPreview = ({File? file, String? url});
+
+/// A work's attachments for the preview strip: the total count
+/// (references + published works) and the first few thumbnails.
+typedef _WorkPreviewLoad = ({int total, List<_WorkPreview> previews});
+
+/// Thumbnails shown in a row's preview strip at most.
+const int _maxStripThumbs = 3;
 
 /// One "Recent <kind>" grid: the same tiles the
 /// published-works pages use ([ManualPublishedTile]), in the same

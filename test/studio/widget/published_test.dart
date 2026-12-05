@@ -497,7 +497,12 @@ void main() {
           ),
         ),
       ),
-      providers: [Provider<AppStorage>.value(value: storage)],
+      providers: [
+        ChangeNotifierProvider<RouterDrawerController>.value(
+          value: drawerController,
+        ),
+        Provider<AppStorage>.value(value: storage),
+      ],
     );
 
     /// The link resolver, answering the one Philomena link from a
@@ -553,6 +558,26 @@ void main() {
       return PublicationLinkResolver(createDio: () => dio);
     }
 
+    /// Waits until [isSettled] is true (or the rounds run out):
+    /// the section clients are not the environment's client, so
+    /// `env.settle` cannot see their requests, and the loading
+    /// spinner may not be on screen yet when the wait starts —
+    /// watching the spinner alone can break out before the
+    /// query even begins.
+    Future<void> settleSections(
+      WidgetTester tester,
+      bool Function() isSettled,
+    ) async {
+      await tester.runAsync(() async {
+        for (int i = 0; i < 60; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+          if (isSettled()) break;
+        }
+      });
+      await tester.pump();
+    }
+
     Future<void> openAddDialog(WidgetTester tester) async {
       await tester.pumpWidget(wrapPage());
       await env.settle(tester, animating: true);
@@ -561,6 +586,30 @@ void main() {
       // The dialog title repeats the page button's label, so
       // assert the dialog by its own pick button instead.
       expect(find.text('Pick a file'), findsOneWidget);
+    }
+
+    /// Fills the metadata editor's required fields and saves:
+    /// the pick / URL add only opens the editor (round 25), the
+    /// entry is stored from here.
+    Future<void> completeEditor(WidgetTester tester) async {
+      // 'Add work' is both the editor's app-bar title and its
+      // save button label.
+      expect(find.text('Add work'), findsWidgets);
+      for (final (String label, String text) in [
+        ('Title *', 'Owo work'),
+        ('Tags *', 'oc, safe'),
+        ('Description *', 'A test work.'),
+      ]) {
+        final Finder field = find.widgetWithText(TextFormField, label);
+        // ensureVisible only starts the scroll animation: settle
+        // before typing, or the keystrokes land on the wrong
+        // field.
+        await tester.ensureVisible(field);
+        await tester.pumpAndSettle();
+        await tester.enterText(field, text);
+      }
+      await tester.tap(find.byTooltip('Save'));
+      await env.settle(tester, animating: true);
     }
 
     testWidgets('bytes-only pick stores the entry', (tester) async {
@@ -578,7 +627,19 @@ void main() {
       await env.settle(tester, animating: true);
 
       expect(picker.withDataRequested, isTrue);
-      // The dialog saved and popped; the page is back.
+      // The bytes store writes real files: env.settle only
+      // tracks HTTP in-flight, not file I/O, so the editor
+      // opens after settle's window closes. Wait for it with
+      // the pump-until helper instead.
+      await settleSections(
+        tester,
+        () => find.text('Add work').evaluate().isNotEmpty,
+      );
+      // The pick opens the metadata editor (round 25): the
+      // entry is only stored once the required fields are filled
+      // and saved there.
+      await completeEditor(tester);
+      // The editor saved and popped; the page is back.
       expect(find.text('Commissions'), findsOneWidget);
       // Repository + file reads at the end of the body run in
       // runAsync: with no pump after them, the fake async zone
@@ -588,6 +649,9 @@ void main() {
             .allManualPublished();
         expect(manual.length, 1);
         expect(manual.single.localFile, isNotNull);
+        expect(manual.single.title, 'Owo work');
+        expect(manual.single.tags, ['oc', 'safe']);
+        expect(manual.single.description, 'A test work.');
         final File? stored = await repository.localManualFile(
           manual.single.localFile!,
         );
@@ -614,6 +678,7 @@ void main() {
       await tester.tap(find.text('Pick a file'));
       await env.settle(tester, animating: true);
 
+      await completeEditor(tester);
       // Repository + file reads at the end of the body run in
       // runAsync: with no pump after them, the fake async zone
       // never delivers their results.
@@ -650,6 +715,29 @@ void main() {
         await tester.runAsync(() => repository.allManualPublished()),
         isEmpty,
       );
+    });
+
+    testWidgets('a direct image URL opens the editor', (tester) async {
+      await openAddDialog(tester);
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Post URL'),
+        'https://example.com/owo.png',
+      );
+      await tester.tap(find.text('Add'));
+      await env.settle(tester, animating: true);
+
+      // The URL is not a post link: the editor opens with the
+      // URL as the entry's image, so its info can be added.
+      await completeEditor(tester);
+      expect(find.text('Commissions'), findsOneWidget);
+      await tester.runAsync(() async {
+        final List<ManualPublishedWork> manual = await repository
+            .allManualPublished();
+        expect(manual.length, 1);
+        expect(manual.single.url, 'https://example.com/owo.png');
+        expect(manual.single.thumbnailUrl, 'https://example.com/owo.png');
+        expect(manual.single.host, 'example.com');
+      });
     });
 
     testWidgets('a resolved tile opens the gallery detail', (tester) async {
@@ -771,9 +859,7 @@ void main() {
       expect(find.byType(PostDetail), findsNothing);
     });
 
-    testWidgets('a local-file tile still opens the full-screen image', (
-      tester,
-    ) async {
+    testWidgets('a local-file tile opens the manual viewer', (tester) async {
       // Real file IO in a test body needs runAsync (see above).
       final String stored = (await tester.runAsync(
         () => repository.storeLocalManualFileBytes(testPngBytes, 'owo.png'),
@@ -788,28 +874,15 @@ void main() {
       await tester.tap(find.text('Local owo'));
       await env.settle(tester, animating: true);
 
+      // The manual-data viewer (round 25) renders the file in
+      // its gallery-viewer shape, with edit + delete. (Both the
+      // tile behind and the viewer carry Edit/Delete, so the
+      // tooltips match more than once.)
       expect(find.byType(InteractiveViewer), findsOneWidget);
+      expect(find.text('Local owo'), findsWidgets);
+      expect(find.byTooltip('Edit'), findsWidgets);
+      expect(find.byTooltip('Delete'), findsWidgets);
     });
-
-    /// Waits until [isSettled] is true (or the rounds run out):
-    /// the section clients are not the environment's client, so
-    /// `env.settle` cannot see their requests, and the loading
-    /// spinner may not be on screen yet when the wait starts —
-    /// watching the spinner alone can break out before the
-    /// query even begins.
-    Future<void> settleSections(
-      WidgetTester tester,
-      bool Function() isSettled,
-    ) async {
-      await tester.runAsync(() async {
-        for (int i = 0; i < 60; i++) {
-          await tester.pump(const Duration(milliseconds: 50));
-          await Future<void>.delayed(const Duration(milliseconds: 100));
-          if (isSettled()) break;
-        }
-      });
-      await tester.pump();
-    }
 
     /// Tears the page down inside the test: the sections leave a
     /// 5-minute CachedQuery delete timer behind on dispose, and

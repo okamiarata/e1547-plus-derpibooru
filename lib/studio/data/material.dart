@@ -56,6 +56,7 @@ class StudioMaterial {
     this.price = 0,
     this.currency = StudioCurrency.mxn,
     this.provider = '',
+    this.providerContactId,
     this.link = '',
     this.contact = '',
     this.stock = 0,
@@ -112,6 +113,7 @@ class StudioMaterial {
           StudioCurrency.fromStoredCode(row['currency'] as String?) ??
           StudioCurrency.mxn,
       provider: row['provider'] as String? ?? '',
+      providerContactId: row['provider_contact_id'] as int?,
       link: row['link'] as String? ?? '',
       contact: row['contact'] as String? ?? '',
       stock: (row['stock'] as num?)?.toInt() ?? 0,
@@ -146,6 +148,14 @@ class StudioMaterial {
   /// … — free text, see [materialProviderPresets]).
   final String provider;
 
+  /// The provider contact this material is bought from (a
+  /// Contact List id, when the provider is a provider contact) —
+  /// the provider contact detail lists the materials linked to
+  /// it. The free-text [provider] stays as the display fallback
+  /// when there is no linked contact. Null when unset; rows
+  /// written before schema v22 read as null.
+  final int? providerContactId;
+
   /// Optional link to the shop page.
   final String link;
 
@@ -173,6 +183,7 @@ class StudioMaterial {
     'price': price,
     'currency': currency.code,
     'provider': provider,
+    'provider_contact_id': providerContactId,
     'link': link,
     'contact': contact,
     'stock': stock,
@@ -189,11 +200,16 @@ class StudioMaterial {
     double? price,
     StudioCurrency? currency,
     String? provider,
+    int? providerContactId,
     String? link,
     String? contact,
     int? stock,
     DateTime? createdAt,
     DateTime? updatedAt,
+
+    /// Clears [providerContactId] (copyWith cannot set a
+    /// nullable field to null on its own).
+    bool clearProviderContactId = false,
   }) => StudioMaterial(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -203,6 +219,9 @@ class StudioMaterial {
     price: price ?? this.price,
     currency: currency ?? this.currency,
     provider: provider ?? this.provider,
+    providerContactId: clearProviderContactId
+        ? null
+        : (providerContactId ?? this.providerContactId),
     link: link ?? this.link,
     contact: contact ?? this.contact,
     stock: stock ?? this.stock,

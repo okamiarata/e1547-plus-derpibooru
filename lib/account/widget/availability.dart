@@ -76,7 +76,17 @@ class _AvailabilityCheckState extends State<AvailabilityCheck> {
     check(context);
   }
 
-  Future<void> check(BuildContext context) async {
+  /// Runs the availability probe for the active client, offering
+  /// the Resolve flow when the host needs a fresh sign-in.
+  ///
+  /// Automatic re-checks (every remount) are gated by
+  /// [AvailabilityResolveGuard]: a page already open for this host
+  /// is never stacked, and a page the user just closed is not
+  /// re-pushed for [availabilityResolveCooldown]. A user-initiated
+  /// re-check ([userInitiated]) bypasses the cooldown — tapping
+  /// Resolve re-probes through [HostUnavailablePage] directly and
+  /// never waits on it.
+  Future<void> check(BuildContext context, {bool userInitiated = false}) async {
     bool? offerResolve;
     final client = context.read<Client>();
     final identities = context.read<IdentityClient>();
@@ -154,7 +164,14 @@ class _AvailabilityCheckState extends State<AvailabilityCheck> {
     }
 
     if (offerResolve case final bool offerResolve) {
-      widget.navigatorKey.currentState?.push(
+      final String host = client.host;
+      if (!AvailabilityResolveGuard.shouldPush(
+        host,
+        userInitiated: userInitiated,
+      )) {
+        return;
+      }
+      final Future<Object?>? pushed = widget.navigatorKey.currentState?.push(
         MaterialPageRoute(
           builder: (context) => HostUnavailablePage(
             offerResolve: offerResolve,
@@ -163,9 +180,71 @@ class _AvailabilityCheckState extends State<AvailabilityCheck> {
           ),
         ),
       );
+      if (pushed == null) return;
+      AvailabilityResolveGuard.markPushed(host);
+      // Clears when the page is popped (CloseButton, or a
+      // successful Resolve), so a later expiry can push again.
+      pushed.then((_) => AvailabilityResolveGuard.markClosed(host));
     }
   }
 
   @override
   Widget build(BuildContext context) => widget.child;
+}
+
+/// Cooldown between automatic [HostUnavailablePage] pushes for the
+/// same host: the check re-runs on every remount, and without it a
+/// failing probe would re-push a page the user just closed every
+/// few seconds. User-initiated re-checks bypass it (see
+/// [AvailabilityResolveGuard.shouldPush]).
+const Duration availabilityResolveCooldown = Duration(seconds: 30);
+
+/// Guard for [_AvailabilityCheckState]'s resolve push.
+///
+/// Static so a remount — which resets the widget state — cannot
+/// forget an open page or a recent push: that forgetting is what
+/// stacked the page once per loop cycle while the client kept
+/// rebuilding. A page already open for `host` blocks another push
+/// for it; otherwise a push is allowed at most once per
+/// [availabilityResolveCooldown] unless the re-check is
+/// user-initiated.
+class AvailabilityResolveGuard {
+  static String? _openHost;
+  static final Map<String, DateTime> _lastPush = {};
+
+  @visibleForTesting
+  static void reset() {
+    _openHost = null;
+    _lastPush.clear();
+  }
+
+  static bool shouldPush(String host, {bool userInitiated = false}) {
+    if (_openHost == host) return false;
+    if (userInitiated) return true;
+    final DateTime? last = _lastPush[host];
+    if (last == null) return true;
+    return DateTime.now().difference(last) >= availabilityResolveCooldown;
+  }
+
+  static void markPushed(String host) {
+    _openHost = host;
+    _lastPush[host] = DateTime.now();
+  }
+
+  static void markClosed(String host) {
+    if (_openHost == host) _openHost = null;
+  }
+
+  /// Test-only: pretend the last push for [host] happened a full
+  /// cooldown ago, so the cooldown is expired without waiting in
+  /// real time. `DateTime.now()` is real time in widget tests — a
+  /// fake `tester.pump` never advances it — so a widget test cannot
+  /// expire the cooldown by pumping.
+  @visibleForTesting
+  static void debugExpireCooldown(String host) {
+    final DateTime? last = _lastPush[host];
+    if (last != null) {
+      _lastPush[host] = last.subtract(availabilityResolveCooldown);
+    }
+  }
 }

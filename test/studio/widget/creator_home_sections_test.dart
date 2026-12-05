@@ -38,23 +38,31 @@ void main() {
       today.month,
       today.day,
     ).subtract(Duration(days: today.weekday - 1));
-    final DateTime inWeek = monday.add(const Duration(days: 2));
     final DateTime outOfWeek = monday.add(const Duration(days: 10));
 
     await repository.insertWork(
       StudioWork(
         title: 'Urgent work',
         urgency: StudioWorkUrgency.high,
-        status: StudioWorkStatus.pending,
         dueDate: outOfWeek,
       ),
     );
+    // Overdue at any weekday: 10 days ago is always before this
+    // week's Monday, so it is urgent but never "due this week".
+    await repository.insertWork(
+      StudioWork(
+        title: 'Overdue work',
+        urgency: StudioWorkUrgency.low,
+        dueDate: today.subtract(const Duration(days: 10)),
+      ),
+    );
+    // Sunday of this week: always in-week and never past, so it
+    // is due-this-week but never overdue.
     await repository.insertWork(
       StudioWork(
         title: 'Due soon work',
-        urgency: StudioWorkUrgency.medium,
         status: StudioWorkStatus.inProgress,
-        dueDate: inWeek,
+        dueDate: monday.add(const Duration(days: 6)),
       ),
     );
     await repository.insertWork(
@@ -62,15 +70,14 @@ void main() {
         title: 'Done work',
         urgency: StudioWorkUrgency.high,
         status: StudioWorkStatus.done,
-        dueDate: inWeek,
+        dueDate: monday.add(const Duration(days: 6)),
       ),
     );
     await repository.insertWork(
       StudioWork(
         title: 'Low work',
         urgency: StudioWorkUrgency.low,
-        status: StudioWorkStatus.pending,
-        dueDate: inWeek,
+        dueDate: monday.add(const Duration(days: 6)),
       ),
     );
 
@@ -96,7 +103,6 @@ void main() {
       ManualPublishedWork(
         host: 'e621.net',
         postId: 3,
-        kind: PublishedWorkKind.artwork,
         title: 'Only artwork',
         url: 'https://e621.net/posts/3',
       ),
@@ -186,6 +192,10 @@ void main() {
 
     expect(find.text('Urgent'), findsOneWidget);
     expect(find.text('Urgent work'), findsOneWidget);
+    // Overdue is urgent even at low urgency, with the badge —
+    // and it is not "due this week" (due 10 days ago).
+    expect(find.text('Overdue work'), findsOneWidget);
+    expect(find.text('Overdue'), findsOneWidget);
     expect(find.text('Due this week'), findsOneWidget);
     expect(find.text('Due soon work'), findsOneWidget);
     // Low urgency keeps a work out of Urgent, but not out of

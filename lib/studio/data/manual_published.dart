@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:e1547/studio/data/medium.dart';
 import 'package:e1547/studio/data/published.dart';
 
@@ -14,6 +16,17 @@ import 'package:e1547/studio/data/published.dart';
 /// [thumbnailUrl] is the post's thumbnail, when the entry came
 /// from a post URL.
 ///
+/// Round 25 adds the metadata the manual editor asks for:
+/// [tags], [description], [uploadDate] (defaults to today at add
+/// time), the requester ([requesterName] free text or
+/// [requesterContactId] — a Contact List id — shown only for
+/// commission / art trade / fan art / YCH kinds), and
+/// [publicationLinks] — every place the work was published, in
+/// all categories; the single [url] stays as the primary post
+/// URL. The depicted characters live in `depicted_characters`
+/// plus the `manual_work_characters` join (see the depicted
+/// character model and StudioRepository).
+///
 /// Stored locally in the app's Drift database
 /// (`studio_manual_published_table`, raw SQL — no generated table
 /// code; see StudioRepository).
@@ -29,6 +42,12 @@ class ManualPublishedWork {
     this.url = '',
     this.thumbnailUrl,
     this.localFile,
+    this.tags = const [],
+    this.description = '',
+    this.uploadDate,
+    this.requesterName,
+    this.requesterContactId,
+    this.publicationLinks = const [],
     DateTime? createdAt,
   }) : createdAt = createdAt ?? _epoch;
 
@@ -40,6 +59,27 @@ class ManualPublishedWork {
         return DateTime.tryParse(value) ?? _epoch;
       }
       return _epoch;
+    }
+
+    DateTime? parseDateOrNull(Object? value) {
+      if (value is String && value.isNotEmpty) {
+        return DateTime.tryParse(value);
+      }
+      return null;
+    }
+
+    List<String> stringList(Object? raw) {
+      if (raw is String && raw.isNotEmpty) {
+        try {
+          final Object? decoded = jsonDecode(raw);
+          if (decoded is List) {
+            return decoded.map((item) => item.toString()).toList();
+          }
+        } on FormatException {
+          return [];
+        }
+      }
+      return [];
     }
 
     return ManualPublishedWork(
@@ -55,6 +95,12 @@ class ManualPublishedWork {
       url: row['url'] as String? ?? '',
       thumbnailUrl: row['thumbnail_url'] as String?,
       localFile: row['local_file'] as String?,
+      tags: stringList(row['tags']),
+      description: row['description'] as String? ?? '',
+      uploadDate: parseDateOrNull(row['upload_date']),
+      requesterName: row['requester_name'] as String?,
+      requesterContactId: row['requester_contact_id'] as int?,
+      publicationLinks: stringList(row['publication_links']),
       createdAt: parseDate(row['created_at']),
     );
   }
@@ -97,6 +143,36 @@ class ManualPublishedWork {
   /// File name in the `studio_manual/` folder, if any.
   final String? localFile;
 
+  /// The tags the manual editor asks for (required there).
+  /// Rows written before schema v22 have no column and read as
+  /// no tags.
+  final List<String> tags;
+
+  /// The description the manual editor asks for (required
+  /// there). Rows written before schema v22 read as ''.
+  final String description;
+
+  /// When the work was uploaded (a calendar date — only the day
+  /// matters); null when unset. The editor defaults it to today
+  /// at add time. Rows written before schema v22 read as null.
+  final DateTime? uploadDate;
+
+  /// Who requested the work, as free text — the alternative to
+  /// [requesterContactId] when the requester is not a contact.
+  /// Only shown for commission / art trade / fan art / YCH
+  /// kinds. Null when unset.
+  final String? requesterName;
+
+  /// Who requested the work, as a Contact List id — the
+  /// alternative to [requesterName] when the requester was
+  /// picked from the contacts. Null when unset.
+  final int? requesterContactId;
+
+  /// Every place the work was published (post URLs, all
+  /// categories); [url] stays as the primary post URL. Rows
+  /// written before schema v22 read as no links.
+  final List<String> publicationLinks;
+
   final DateTime createdAt;
 
   /// True when this entry is a local file with no source post.
@@ -113,6 +189,12 @@ class ManualPublishedWork {
     'url': url,
     'thumbnail_url': thumbnailUrl,
     'local_file': localFile,
+    'tags': jsonEncode(tags),
+    'description': description,
+    'upload_date': uploadDate?.toIso8601String(),
+    'requester_name': requesterName,
+    'requester_contact_id': requesterContactId,
+    'publication_links': jsonEncode(publicationLinks),
     'created_at': createdAt.toIso8601String(),
   };
 
@@ -127,11 +209,32 @@ class ManualPublishedWork {
     String? url,
     String? thumbnailUrl,
     String? localFile,
+    List<String>? tags,
+    String? description,
+    DateTime? uploadDate,
+    String? requesterName,
+    int? requesterContactId,
+    List<String>? publicationLinks,
     DateTime? createdAt,
 
     /// Clears [medium] (copyWith cannot set a nullable field to
     /// null on its own).
     bool clearMedium = false,
+
+    /// Clears [thumbnailUrl].
+    bool clearThumbnailUrl = false,
+
+    /// Clears [localFile].
+    bool clearLocalFile = false,
+
+    /// Clears [uploadDate].
+    bool clearUploadDate = false,
+
+    /// Clears [requesterName].
+    bool clearRequesterName = false,
+
+    /// Clears [requesterContactId].
+    bool clearRequesterContactId = false,
   }) => ManualPublishedWork(
     id: id ?? this.id,
     host: host ?? this.host,
@@ -141,8 +244,20 @@ class ManualPublishedWork {
     medium: clearMedium ? null : (medium ?? this.medium),
     title: title ?? this.title,
     url: url ?? this.url,
-    thumbnailUrl: thumbnailUrl ?? this.thumbnailUrl,
-    localFile: localFile ?? this.localFile,
+    thumbnailUrl: clearThumbnailUrl
+        ? null
+        : (thumbnailUrl ?? this.thumbnailUrl),
+    localFile: clearLocalFile ? null : (localFile ?? this.localFile),
+    tags: tags ?? this.tags,
+    description: description ?? this.description,
+    uploadDate: clearUploadDate ? null : (uploadDate ?? this.uploadDate),
+    requesterName: clearRequesterName
+        ? null
+        : (requesterName ?? this.requesterName),
+    requesterContactId: clearRequesterContactId
+        ? null
+        : (requesterContactId ?? this.requesterContactId),
+    publicationLinks: publicationLinks ?? this.publicationLinks,
     createdAt: createdAt ?? this.createdAt,
   );
 }
