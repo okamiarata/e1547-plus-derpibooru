@@ -34,6 +34,7 @@ class _FeedsData {
     required this.feeds,
     required this.loads,
     this.journals = const [],
+    this.stories = const [],
   });
 
   final List<FeedSubscription> feeds;
@@ -43,13 +44,19 @@ class _FeedsData {
   /// The user's journal entries (notes of type journal only),
   /// newest first by updated date (see [_FeedsPageState._load]).
   final List<StudioNote> journals;
+
+  /// The user's stories and fan fics, newest first by updated
+  /// date (see [_FeedsPageState._load]).
+  final List<CharacterStory> stories;
 }
 
 /// Which feed source the Feeds stream shows: everything, one
-/// subscribed feed, or journals (round 25 — journals are one
-/// more feed source: their entries merge into the stream with
-/// their journal card, see [_FeedsPageState._mergedItems]).
-enum FeedSourceKind { all, feed, journals }
+/// subscribed feed, journals or stories (round 25 — journals
+/// are one more feed source: their entries merge into the
+/// stream with their journal card, see
+/// [_FeedsPageState._mergedItems]; build 2 adds stories the
+/// same way).
+enum FeedSourceKind { all, feed, journals, stories }
 
 @immutable
 class FeedSourceFilter {
@@ -61,6 +68,8 @@ class FeedSourceFilter {
     : kind = FeedSourceKind.journals,
       feed = null;
 
+  const FeedSourceFilter.stories() : kind = FeedSourceKind.stories, feed = null;
+
   final FeedSourceKind kind;
 
   /// The subscribed feed, when [kind] is [FeedSourceKind.feed].
@@ -69,25 +78,29 @@ class FeedSourceFilter {
   bool get isAll => kind == FeedSourceKind.all;
 
   /// The sources the selector sheet offers: All + each
-  /// subscribed feed + Journals (journals are one more feed
-  /// source — see [FeedSourceFilter.journals]).
+  /// subscribed feed + Journals + Stories (journals and
+  /// stories are two more feed sources — see
+  /// [FeedSourceFilter.journals] and
+  /// [FeedSourceFilter.stories]).
   static List<FeedSourceFilter> availableSources(
     List<FeedSubscription> feeds,
   ) => [
     const FeedSourceFilter.all(),
     for (final FeedSubscription feed in feeds) FeedSourceFilter.feed(feed),
     const FeedSourceFilter.journals(),
+    const FeedSourceFilter.stories(),
   ];
 
   /// Whether a fetched feed belongs in this source: every feed
   /// for All, only the selected feed for a feed source. The
-  /// journals kind matches no feed — journal rows are gated
-  /// separately (see [_FeedsPageState._visibleJournals]), not
-  /// through the feed loads.
+  /// journals and stories kinds match no feed — their rows are
+  /// gated separately (see [_FeedsPageState._visibleJournals]
+  /// and [_FeedsPageState._visibleStories]), not through the
+  /// feed loads.
   bool matches(FeedSubscription feed) => switch (kind) {
     FeedSourceKind.all => true,
     FeedSourceKind.feed => this.feed?.url == feed.url,
-    FeedSourceKind.journals => false,
+    FeedSourceKind.journals || FeedSourceKind.stories => false,
   };
 
   @override
@@ -115,11 +128,13 @@ class FeedSourceFilter {
 /// drawer category entries (`/feeds/news` and friends) open the
 /// page this way, while the plain `/feeds` entry shows all.
 /// The source selector ([FeedSourceFilter]) narrows the stream
-/// to one subscribed feed or to journals; it composes with the
-/// category chips (both filters apply — see
-/// [_FeedsPageState._visibleLoads]) — except journals, which
-/// ignore the category filter (see
-/// [_FeedsPageState._visibleJournals]).
+/// to one subscribed feed, to journals or to stories; it
+/// composes with the category chips (both filters apply — see
+/// [_FeedsPageState._visibleLoads], [_FeedsPageState
+/// ._visibleJournals] and [_FeedsPageState._visibleStories]):
+/// journals and stories carry their own feed category, picked
+/// when they are created, so a category chip hides the ones
+/// filed under another category.
 class FeedsPage extends StatefulWidget {
   const FeedsPage({
     super.key,
@@ -146,12 +161,13 @@ class FeedsPage extends StatefulWidget {
   State<FeedsPage> createState() => _FeedsPageState();
 }
 
-/// One row of the merged Feeds stream: either a feed item (with
-/// its feed) or a journal entry — never both, never neither.
+/// One row of the merged Feeds stream: a feed item (with its
+/// feed), a journal entry or a story — exactly one of the three.
 typedef _StreamRow = ({
   FeedItem? item,
   FeedSubscription? feed,
   StudioNote? journal,
+  CharacterStory? story,
 });
 
 class _FeedsPageState extends State<FeedsPage> {
@@ -164,6 +180,12 @@ class _FeedsPageState extends State<FeedsPage> {
   /// The studio store, for the journal entries that merge into
   /// the stream (see [_load]).
   late final StudioRepository _studioRepository = StudioRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+
+  /// The characters store, for the stories that merge into the
+  /// stream (see [_load]).
+  late final CharacterRepository _characterRepository = CharacterRepository(
     database: context.read<AppStorage>().sqlite,
   );
 
@@ -181,6 +203,10 @@ class _FeedsPageState extends State<FeedsPage> {
   /// last full [_load]" — a full refresh resets it.
   List<StudioNote>? _journalsOverride;
 
+  /// Stories reloaded by the characters signal (see
+  /// [_refreshStories]) — same override rule as journals.
+  List<CharacterStory>? _storiesOverride;
+
   Future<_FeedsData> _load() async {
     final List<FeedSubscription> feeds = await _repository.all();
     // Journals are one more feed source: every journal entry
@@ -191,6 +217,11 @@ class _FeedsPageState extends State<FeedsPage> {
     final List<StudioNote> journals = (await _studioRepository.allNotes())
         .where((note) => note.isJournal)
         .toList();
+    // Stories are one more feed source, like journals: every
+    // story and fan fic joins the merged stream, newest first
+    // by updated date (build 2).
+    final List<CharacterStory> stories = await _characterRepository
+        .allStories();
     final List<_FeedLoad> loads = await Future.wait(
       feeds.map((feed) async {
         try {
@@ -211,7 +242,12 @@ class _FeedsPageState extends State<FeedsPage> {
         }
       }),
     );
-    return _FeedsData(feeds: feeds, loads: loads, journals: journals);
+    return _FeedsData(
+      feeds: feeds,
+      loads: loads,
+      journals: journals,
+      stories: stories,
+    );
   }
 
   @override
@@ -224,6 +260,11 @@ class _FeedsPageState extends State<FeedsPage> {
     // only on note/journal CRUD, never on feed-mark writes (a
     // like tap must not refetch the feeds).
     StudioRepository.notesVersion.addListener(_refreshJournals);
+    // A story edit, a chapter edit (touchStory bumps the
+    // story's updated date) or a cast change reloads only the
+    // stories of the stream — same local-only reload as
+    // journals, no feed refetch.
+    CharacterRepository.version.addListener(_refreshStories);
   }
 
   @override
@@ -245,6 +286,7 @@ class _FeedsPageState extends State<FeedsPage> {
   void dispose() {
     FeedRepository.version.removeListener(_refresh);
     StudioRepository.notesVersion.removeListener(_refreshJournals);
+    CharacterRepository.version.removeListener(_refreshStories);
     super.dispose();
   }
 
@@ -257,6 +299,7 @@ class _FeedsPageState extends State<FeedsPage> {
     setState(() {
       _dataFuture = _load();
       _journalsOverride = null;
+      _storiesOverride = null;
     });
   }
 
@@ -271,6 +314,19 @@ class _FeedsPageState extends State<FeedsPage> {
     if (!mounted) return;
     setState(() {
       _journalsOverride = journals;
+    });
+  }
+
+  /// Reloads ONLY the stories (local query, no network): a
+  /// story edited, a chapter added or a cast change resurfaces
+  /// the story in the stream — retitled, reordered by its new
+  /// updated date — without refetching any feed.
+  Future<void> _refreshStories() async {
+    final List<CharacterStory> stories = await _characterRepository
+        .allStories();
+    if (!mounted) return;
+    setState(() {
+      _storiesOverride = stories;
     });
   }
 
@@ -321,30 +377,42 @@ class _FeedsPageState extends State<FeedsPage> {
               }
               final _FeedsData data =
                   snapshot.data ?? const _FeedsData(feeds: [], loads: []);
-              // A journal edit since the last full load replaces
-              // only the journals of the stream (see
-              // [_refreshJournals]) — the feeds are untouched.
-              final _FeedsData effective = _journalsOverride == null
+              // A journal or story edit since the last full load
+              // replaces only the journals/stories of the
+              // stream (see [_refreshJournals] and
+              // [_refreshStories]) — the feeds are untouched.
+              final _FeedsData effective =
+                  _journalsOverride == null && _storiesOverride == null
                   ? data
                   : _FeedsData(
                       feeds: data.feeds,
                       loads: data.loads,
-                      journals: _journalsOverride!,
+                      journals: _journalsOverride ?? data.journals,
+                      stories: _storiesOverride ?? data.stories,
                     );
               // The empty state only shows when there is nothing
-              // at all to read — journals alone are a stream
-              // too, even with no feed subscribed.
-              if (effective.feeds.isEmpty && effective.journals.isEmpty) {
+              // at all to read — journals or stories alone are
+              // a stream too, even with no feed subscribed.
+              if (effective.feeds.isEmpty &&
+                  effective.journals.isEmpty &&
+                  effective.stories.isEmpty) {
                 return _emptyState(context);
               }
               final List<_FeedLoad> visible = _visibleLoads(effective);
               final List<StudioNote> visibleJournals = _visibleJournals(
                 effective,
               );
-              final List<FeedCategory> present = effective.feeds
-                  .map((feed) => feed.category)
-                  .toSet()
-                  .toList();
+              final List<CharacterStory> visibleStories = _visibleStories(
+                effective,
+              );
+              // The category chips cover every kind in the
+              // stream: a feed's category, a journal's and a
+              // story's (both picked at creation).
+              final List<FeedCategory> present = {
+                ...effective.feeds.map((feed) => feed.category),
+                ...effective.journals.map((journal) => journal.category),
+                ...effective.stories.map((story) => story.category),
+              }.toList();
               // One merged chronological stream (not grouped by
               // feed): the card carries the feed icon + name, so
               // the group headers are redundant. Failed feeds
@@ -353,6 +421,7 @@ class _FeedsPageState extends State<FeedsPage> {
               final List<_StreamRow> merged = _mergedItems(
                 visible,
                 visibleJournals,
+                visibleStories,
               );
               final List<_FeedLoad> failed = visible
                   .where((load) => load.error != null)
@@ -414,6 +483,15 @@ class _FeedsPageState extends State<FeedsPage> {
                           key: ValueKey('journal:${row.journal!.id}'),
                           note: row.journal!,
                         )
+                      else if (row.story != null)
+                        // A story row renders with its story
+                        // card — the same card the Stories list
+                        // uses. Tapping it opens the story
+                        // detail (the card's default tap).
+                        StoryCard(
+                          key: ValueKey('story:${row.story!.id}'),
+                          story: row.story!,
+                        )
                       else
                         FeedItemCard(
                           key: ValueKey(row.item!.link),
@@ -435,8 +513,9 @@ class _FeedsPageState extends State<FeedsPage> {
   /// category shows only that source's items in that category.
   /// A source whose feed was removed since the page opened
   /// falls back to All instead of showing an empty stream.
-  /// Journals are NOT filtered here — they ignore the category
-  /// chips entirely (see [_visibleJournals]).
+  /// Journals and stories are NOT filtered here — each carries
+  /// its own category, filtered in [_visibleJournals] and
+  /// [_visibleStories].
   List<_FeedLoad> _visibleLoads(_FeedsData data) {
     FeedSourceFilter source = _source;
     if (source.kind == FeedSourceKind.feed &&
@@ -454,42 +533,75 @@ class _FeedsPageState extends State<FeedsPage> {
 
   /// The journal entries the stream shows: all of them for All
   /// and for the journals source, none for a single-feed source
-  /// (picking one feed shows only that feed's items).
+  /// (picking one feed shows only that feed's items) and none
+  /// for the stories source.
   ///
-  /// Journals IGNORE the feed-category filter (coordinator
-  /// decision): journals carry their own tags, not feed
-  /// categories, so a category chip never hides a journal.
-  List<StudioNote> _visibleJournals(_FeedsData data) => switch (_source.kind) {
-    FeedSourceKind.all || FeedSourceKind.journals => data.journals,
-    FeedSourceKind.feed => const [],
-  };
+  /// Journals carry their own feed category since build 2
+  /// (picked when the journal is created), so the category
+  /// chips apply to them like to feeds: a chip hides the
+  /// journals filed under another category. (Round 25 had
+  /// journals ignore the filter — they had no category then.)
+  List<StudioNote> _visibleJournals(_FeedsData data) {
+    if (_source.kind == FeedSourceKind.feed ||
+        _source.kind == FeedSourceKind.stories) {
+      return const [];
+    }
+    return data.journals
+        .where((journal) => _filter == null || journal.category == _filter)
+        .toList();
+  }
 
-  /// All items of [loads] plus [journals] in one list, newest
-  /// first — one chronological stream, not grouped by source.
+  /// The stories the stream shows: all of them for All and for
+  /// the stories source, none for a single-feed source and none
+  /// for the journals source. The category chips apply through
+  /// the story's own category (picked when it is created) —
+  /// same rule as [_visibleJournals].
+  List<CharacterStory> _visibleStories(_FeedsData data) {
+    if (_source.kind == FeedSourceKind.feed ||
+        _source.kind == FeedSourceKind.journals) {
+      return const [];
+    }
+    return data.stories
+        .where((story) => _filter == null || story.category == _filter)
+        .toList();
+  }
+
+  /// All items of [loads] plus [journals] and [stories] in
+  /// one list, newest first — one chronological stream, not
+  /// grouped by source.
   ///
-  /// ORDERING RULE (round 25): feed items sort by their
-  /// published date, journals by their updated date (the same
-  /// timestamp the Journal page sorts by — an edited journal
-  /// resurfaces); the two kinds merge into one chronological
+  /// ORDERING RULE (round 25, extended in build 2): feed items
+  /// sort by their published date, journals and stories by
+  /// their updated date (the same timestamp the Journal and
+  /// Stories pages sort by — an edited journal or story
+  /// resurfaces); the kinds merge into one chronological
   /// stream, newest first. Undated feed items keep feed order,
   /// after the dated ones — the same rule the parser sorts each
-  /// feed by. A journal always carries an updated date (rows
-  /// written before schema v22 read the epoch), so journals
-  /// always take part in the dated ordering.
+  /// feed by. A journal or story always carries an updated date
+  /// (rows written before schema v22 read the epoch), so they
+  /// always take part in the dated ordering. A story edit, a
+  /// chapter edit and a cast change all bump the story's
+  /// updated date (see `touchStory`), so a new chapter
+  /// resurfaces its story.
   List<_StreamRow> _mergedItems(
     List<_FeedLoad> loads,
     List<StudioNote> journals,
+    List<CharacterStory> stories,
   ) {
     final List<_StreamRow> merged = [
       for (final _FeedLoad load in loads)
         for (final FeedItem item in load.items)
-          (item: item, feed: load.feed, journal: null),
+          (item: item, feed: load.feed, journal: null, story: null),
       for (final StudioNote journal in journals)
-        (item: null, feed: null, journal: journal),
+        (item: null, feed: null, journal: journal, story: null),
+      for (final CharacterStory story in stories)
+        (item: null, feed: null, journal: null, story: story),
     ];
     merged.sort((a, b) {
-      final DateTime? da = a.item?.published ?? a.journal?.updatedAt;
-      final DateTime? db = b.item?.published ?? b.journal?.updatedAt;
+      final DateTime? da =
+          a.item?.published ?? a.journal?.updatedAt ?? a.story?.updatedAt;
+      final DateTime? db =
+          b.item?.published ?? b.journal?.updatedAt ?? b.story?.updatedAt;
       if (da == null && db == null) return 0;
       if (da == null) return 1;
       if (db == null) return -1;
@@ -501,7 +613,8 @@ class _FeedsPageState extends State<FeedsPage> {
   /// The source selector button in the app bar, like the
   /// gallery's source switcher button: the current source's
   /// favicon with a chevron (the RSS icon for All, a book for
-  /// Journals). Opens the source sheet ([_showSourceSheet]).
+  /// Journals, a book with lines for Stories). Opens the source
+  /// sheet ([_showSourceSheet]).
   Widget _sourceButton() {
     final FeedSourceFilter source = _source;
     final String? feedUrl = source.feed?.url;
@@ -515,6 +628,8 @@ class _FeedsPageState extends State<FeedsPage> {
           children: [
             if (source.kind == FeedSourceKind.journals)
               const Icon(Icons.book, size: 26)
+            else if (source.kind == FeedSourceKind.stories)
+              const Icon(Icons.menu_book, size: 26)
             else
               FeedSourceIcon(feedUrl: feedUrl, size: 26),
             const SizedBox(width: 2),
@@ -525,10 +640,10 @@ class _FeedsPageState extends State<FeedsPage> {
     );
   }
 
-  /// The source sheet: All + each subscribed feed + Journals,
-  /// with the current source checked. Picking one filters the
-  /// stream to that source (the category chips keep applying
-  /// on top — except for Journals, which ignore them).
+  /// The source sheet: All + each subscribed feed + Journals +
+  /// Stories, with the current source checked. Picking one
+  /// filters the stream to that source (the category chips
+  /// keep applying on top, through each item's own category).
   /// Built from [FeedSourceFilter.availableSources].
   Future<void> _showSourceSheet() async {
     final List<FeedSubscription> feeds = (await _repository.all())
@@ -558,18 +673,24 @@ class _FeedsPageState extends State<FeedsPage> {
                 ListTile(
                   leading: source.kind == FeedSourceKind.journals
                       ? const Icon(Icons.book, size: 26)
+                      : source.kind == FeedSourceKind.stories
+                      ? const Icon(Icons.menu_book, size: 26)
                       : FeedSourceIcon(feedUrl: source.feed?.url, size: 26),
                   title: Text(
                     source.isAll
                         ? 'All feeds'
                         : source.kind == FeedSourceKind.journals
                         ? 'Journals'
+                        : source.kind == FeedSourceKind.stories
+                        ? 'Stories'
                         : source.feed?.displayTitle ?? source.feed?.url ?? '',
                   ),
                   subtitle: source.isAll
                       ? null
                       : source.kind == FeedSourceKind.journals
                       ? const Text('Your journal entries')
+                      : source.kind == FeedSourceKind.stories
+                      ? const Text('Your stories and fan fics')
                       : Text(source.feed?.category.label ?? ''),
                   trailing: source == _source ? const Icon(Icons.check) : null,
                   onTap: () => Navigator.of(sheetContext).pop(source),

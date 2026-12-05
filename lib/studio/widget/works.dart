@@ -1001,10 +1001,8 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                   title: 'Notes',
                   future: _notesFuture,
                   emptyText: 'No notes linked yet.',
-                  tile: (note) => ListTile(
-                    leading: const Icon(Icons.note),
-                    title: Text(note.title),
-                    subtitle: note.body.isNotEmpty ? Text(note.body) : null,
+                  tile: (note) => NoteCard(
+                    note: note,
                     onTap: () async {
                       await Navigator.of(context).push(
                         MaterialPageRoute(

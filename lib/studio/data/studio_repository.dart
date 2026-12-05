@@ -145,7 +145,7 @@ class StudioRepository {
         : ' WHERE ${conditions.join(' AND ')}';
     final List<QueryRow> rows = await database
         .customSelect(
-          'SELECT * FROM studio_works_table$where ORDER BY updated_at DESC',
+          'SELECT * FROM studio_works_table$where ORDER BY updated_at DESC, id DESC',
           variables: variables.map(Variable.new).toList(),
         )
         .get();
@@ -383,9 +383,9 @@ class StudioRepository {
     final List<QueryRow> rows = await database
         .customSelect(
           workId == null
-              ? 'SELECT * FROM studio_references_table ORDER BY created_at DESC'
+              ? 'SELECT * FROM studio_references_table ORDER BY created_at DESC, id DESC'
               : 'SELECT * FROM studio_references_table WHERE work_id = ? '
-                    'ORDER BY created_at DESC',
+                    'ORDER BY created_at DESC, id DESC',
           variables: workId == null ? [] : [Variable.withInt(workId)],
         )
         .get();
@@ -541,6 +541,7 @@ class StudioRepository {
     'subtitle',
     'hero_image',
     'hero_mode',
+    'category',
     'created_at',
     'updated_at',
   ];
@@ -557,6 +558,7 @@ class StudioRepository {
     note.subtitle,
     note.heroImage,
     note.heroMode?.name,
+    note.category.name,
     note.createdAt.toIso8601String(),
     note.updatedAt.toIso8601String(),
   ];
@@ -565,9 +567,9 @@ class StudioRepository {
     final List<QueryRow> rows = await database
         .customSelect(
           workId == null
-              ? 'SELECT * FROM studio_notes_table ORDER BY updated_at DESC'
+              ? 'SELECT * FROM studio_notes_table ORDER BY updated_at DESC, id DESC'
               : 'SELECT * FROM studio_notes_table WHERE work_id = ? '
-                    'ORDER BY updated_at DESC',
+                    'ORDER BY updated_at DESC, id DESC',
           variables: workId == null ? [] : [Variable.withInt(workId)],
         )
         .get();
@@ -842,7 +844,7 @@ class StudioRepository {
     final List<QueryRow> rows = await database
         .customSelect(
           'SELECT * FROM studio_tasks_table ORDER BY '
-          'done ASC, due_date IS NULL ASC, due_date ASC, updated_at DESC',
+          'done ASC, due_date IS NULL ASC, due_date ASC, updated_at DESC, id ASC',
         )
         .get();
     return rows.map((row) => StudioTask.fromRow(row.data)).toList();
@@ -970,9 +972,9 @@ class StudioRepository {
         .customSelect(
           kind == null
               ? 'SELECT * FROM studio_manual_published_table '
-                    'ORDER BY created_at DESC'
+                    'ORDER BY created_at DESC, id DESC'
               : 'SELECT * FROM studio_manual_published_table '
-                    'WHERE kind = ? ORDER BY created_at DESC',
+                    'WHERE kind = ? ORDER BY created_at DESC, id DESC',
           variables: kind == null ? [] : [Variable.withString(kind.name)],
         )
         .get();
@@ -1218,7 +1220,7 @@ class StudioRepository {
   Future<List<UploadDraft>> allDrafts() async {
     final List<QueryRow> rows = await database
         .customSelect(
-          'SELECT * FROM studio_drafts_table ORDER BY updated_at DESC',
+          'SELECT * FROM studio_drafts_table ORDER BY updated_at DESC, id DESC',
         )
         .get();
     return rows.map((row) => UploadDraft.fromRow(row.data)).toList();
@@ -1240,7 +1242,7 @@ class StudioRepository {
     final List<QueryRow> rows = await database
         .customSelect(
           'SELECT * FROM studio_drafts_table WHERE scheduled_at IS NOT '
-          'NULL AND scheduled_at <= ? ORDER BY scheduled_at ASC',
+          'NULL AND scheduled_at <= ? ORDER BY scheduled_at ASC, id ASC',
           variables: [Variable.withString(DateTime.now().toIso8601String())],
         )
         .get();
@@ -1366,7 +1368,7 @@ class StudioRepository {
     final List<QueryRow> rows = await database
         .customSelect(
           'SELECT * FROM studio_work_links_table WHERE work_id = ? '
-          'ORDER BY created_at DESC',
+          'ORDER BY created_at DESC, id DESC',
           variables: [Variable.withInt(workId)],
         )
         .get();
@@ -1448,7 +1450,7 @@ class StudioRepository {
   Future<List<StudioTemplate>> allTemplates() async {
     final List<QueryRow> rows = await database
         .customSelect(
-          'SELECT * FROM studio_templates_table ORDER BY updated_at DESC',
+          'SELECT * FROM studio_templates_table ORDER BY updated_at DESC, id DESC',
         )
         .get();
     return rows.map((row) => StudioTemplate.fromRow(row.data)).toList();
@@ -1585,7 +1587,7 @@ class StudioRepository {
   Future<List<String>> allCustomTypes() async {
     final List<QueryRow> rows = await database
         .customSelect(
-          'SELECT name FROM studio_custom_types_table ORDER BY name COLLATE NOCASE ASC',
+          'SELECT name FROM studio_custom_types_table ORDER BY name COLLATE NOCASE ASC, id ASC',
         )
         .get();
     return rows.map((row) => row.read<String>('name')).toList();
@@ -1682,7 +1684,7 @@ class StudioRepository {
     final List<QueryRow> rows = await database
         .customSelect(
           'SELECT * FROM studio_materials_table$where '
-          'ORDER BY name COLLATE NOCASE ASC',
+          'ORDER BY name COLLATE NOCASE ASC, id ASC',
           variables: variables.map(Variable.new).toList(),
         )
         .get();
@@ -1710,7 +1712,7 @@ class StudioRepository {
         .customSelect(
           'SELECT * FROM studio_materials_table '
           'WHERE provider_contact_id = ? '
-          'ORDER BY name COLLATE NOCASE ASC',
+          'ORDER BY name COLLATE NOCASE ASC, id ASC',
           variables: [Variable.withInt(contactId)],
         )
         .get();
@@ -1853,7 +1855,7 @@ class StudioRepository {
     final List<QueryRow> rows = await database
         .customSelect(
           'SELECT name FROM studio_material_categories_table '
-          'ORDER BY name COLLATE NOCASE ASC',
+          'ORDER BY name COLLATE NOCASE ASC, id ASC',
         )
         .get();
     return rows.map((row) => row.read<String>('name')).toList();
@@ -1951,9 +1953,9 @@ class StudioRepository {
     final List<QueryRow> rows = await database
         .customSelect(
           workId == null
-              ? 'SELECT * FROM studio_quotes_table ORDER BY updated_at DESC'
+              ? 'SELECT * FROM studio_quotes_table ORDER BY updated_at DESC, id DESC'
               : 'SELECT * FROM studio_quotes_table WHERE work_id = ? '
-                    'ORDER BY updated_at DESC',
+                    'ORDER BY updated_at DESC, id DESC',
           variables: workId == null ? [] : [Variable.withInt(workId)],
         )
         .get();
@@ -2081,7 +2083,7 @@ class StudioRepository {
     final List<QueryRow> rows = await database
         .customSelect(
           'SELECT * FROM depicted_characters$where '
-          'ORDER BY created_at DESC',
+          'ORDER BY created_at DESC, id DESC',
           variables: variables.map(Variable.new).toList(),
         )
         .get();
@@ -2199,7 +2201,7 @@ class StudioRepository {
     final List<QueryRow> rows = await database
         .customSelect(
           'SELECT * FROM depicted_characters WHERE owner_contact_id = ? '
-          'ORDER BY created_at DESC',
+          'ORDER BY created_at DESC, id DESC',
           variables: [Variable.withInt(contactId)],
         )
         .get();
@@ -2359,7 +2361,7 @@ class StudioRepository {
     final List<QueryRow> rows = await database
         .customSelect(
           'SELECT * FROM feed_marks WHERE $condition '
-          'ORDER BY updated_at DESC',
+          'ORDER BY updated_at DESC, key DESC',
         )
         .get();
     return rows.map((row) => FeedMark.fromRow(row.data)).toList();
@@ -2402,7 +2404,7 @@ class StudioRepository {
     final List<QueryRow> rows = await database
         .customSelect(
           'SELECT * FROM feed_marks '
-          'WHERE ${conditions.join(' AND ')} ORDER BY updated_at DESC',
+          'WHERE ${conditions.join(' AND ')} ORDER BY updated_at DESC, key DESC',
           variables: variables.map(Variable.new).toList(),
         )
         .get();
@@ -2461,7 +2463,7 @@ class StudioRepository {
         : ' WHERE ${conditions.join(' AND ')}';
     final List<QueryRow> rows = await database
         .customSelect(
-          'SELECT * FROM artist_requests$where ORDER BY updated_at DESC',
+          'SELECT * FROM artist_requests$where ORDER BY updated_at DESC, id DESC',
           variables: variables.map(Variable.new).toList(),
         )
         .get();
@@ -2590,7 +2592,7 @@ class StudioRepository {
           'SELECT * FROM artist_requests '
           'WHERE agreed_date IS NOT NULL '
           "AND date(agreed_date) < date('now', 'localtime') "
-          "AND status != 'delivered' ORDER BY agreed_date ASC",
+          "AND status != 'delivered' ORDER BY agreed_date ASC, id ASC",
         )
         .get();
     return rows.map((row) => ArtistRequest.fromRow(row.data)).toList();
@@ -2624,9 +2626,9 @@ class StudioRepository {
     final List<QueryRow> rows = await database
         .customSelect(
           source == null
-              ? 'SELECT * FROM lore_entries ORDER BY updated_at DESC'
+              ? 'SELECT * FROM lore_entries ORDER BY updated_at DESC, id DESC'
               : 'SELECT * FROM lore_entries WHERE source = ? '
-                    'ORDER BY updated_at DESC',
+                    'ORDER BY updated_at DESC, id DESC',
           variables: source == null ? [] : [Variable.withString(source.name)],
         )
         .get();
@@ -2637,7 +2639,7 @@ class StudioRepository {
   Future<List<LoreEntry>> recentLoreEntries({int limit = 10}) async {
     final List<QueryRow> rows = await database
         .customSelect(
-          'SELECT * FROM lore_entries ORDER BY updated_at DESC LIMIT ?',
+          'SELECT * FROM lore_entries ORDER BY updated_at DESC, id DESC LIMIT ?',
           variables: [Variable.withInt(limit)],
         )
         .get();
@@ -2710,7 +2712,7 @@ class StudioRepository {
   Future<List<StudioActivity>> allActivity() async {
     final List<QueryRow> rows = await database
         .customSelect(
-          'SELECT * FROM studio_history_table ORDER BY created_at DESC',
+          'SELECT * FROM studio_history_table ORDER BY created_at DESC, id DESC',
         )
         .get();
     return rows.map((row) => StudioActivity.fromRow(row.data)).toList();

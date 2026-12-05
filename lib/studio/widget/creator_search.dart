@@ -313,19 +313,11 @@ class _CreatorSearchPageState extends State<CreatorSearchPage> {
                         if (notes.isNotEmpty) ...[
                           _sectionHeader(context, 'Notes'),
                           for (final StudioNote note in notes)
-                            Card(
-                              child: ListTile(
-                                leading: const Icon(Icons.note),
-                                title: Text(note.title),
-                                subtitle: Text(
-                                  note.body,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                onTap: () => Navigator.of(context).push(
-                                  MaterialPageRoute(
-                                    builder: (context) => const JournalPage(),
-                                  ),
+                            NoteCard(
+                              note: note,
+                              onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (context) => const JournalPage(),
                                 ),
                               ),
                             ),

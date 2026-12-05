@@ -2,6 +2,7 @@ import 'package:e1547/app/app.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
+import 'package:e1547/tag/tag.dart';
 import 'package:flutter/material.dart';
 
 /// The Stories list in characters mode: writing that continues
@@ -263,64 +264,140 @@ class _StoriesPageState extends State<StoriesPage> {
     );
   }
 
-  Widget _storyTile(CharacterStory story) {
+  Widget _storyTile(CharacterStory story) =>
+      StoryCard(story: story, onTap: () => _openDetail(story));
+}
+
+/// One story as a card: the cover header when it has one,
+/// title with its status chips, synopsis, tags, modification
+/// date and chapter/cast counts. Shared by the stories list
+/// and the Feeds stream — one card, so a story looks the same
+/// in both. Tapping opens the story detail unless [onTap] is
+/// given.
+class StoryCard extends StatefulWidget {
+  const StoryCard({super.key, required this.story, this.onTap});
+
+  final CharacterStory story;
+
+  final VoidCallback? onTap;
+
+  @override
+  State<StoryCard> createState() => _StoryCardState();
+}
+
+class _StoryCardState extends State<StoryCard> {
+  late final CharacterRepository _repository = CharacterRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final CharacterStory story = widget.story;
     return Card(
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: () => _openDetail(story),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
+        onTap:
+            widget.onTap ??
+            () {
+              if (story.id == null) return;
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (context) => StoryDetailPage(storyId: story.id!),
+                ),
+              );
+            },
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (story.cover != null)
+              AspectRatio(
+                aspectRatio: 16 / 9,
+                child: CoverImage(image: story.cover!, interactive: false),
+              ),
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(
-                    child: Text(
-                      story.title,
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          story.title,
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                      ),
+                      if (story.finished)
+                        const Chip(label: Text('Finished'))
+                      else
+                        const Chip(label: Text('Unfinished')),
+                      const SizedBox(width: 8),
+                      Chip(label: Text(story.kind.label)),
+                      if (story.nsfw) ...[
+                        const SizedBox(width: 8),
+                        const Chip(label: Text('NSFW')),
+                      ],
+                    ],
                   ),
-                  if (story.finished)
-                    const Chip(label: Text('Finished'))
-                  else
-                    const Chip(label: Text('Unfinished')),
-                  const SizedBox(width: 8),
-                  Chip(label: Text(story.kind.label)),
-                  if (story.nsfw) ...[
-                    const SizedBox(width: 8),
-                    const Chip(label: Text('NSFW')),
+                  if (story.synopsis.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      story.synopsis,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ],
+                  if (story.tags.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final String tag in story.tags)
+                          Chip(
+                            label: Text(tag),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                      ],
+                    ),
+                  ],
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: FutureBuilder<List<CharacterChapter>>(
+                          future: story.id == null
+                              ? Future.value(const <CharacterChapter>[])
+                              : _repository.chaptersForStory(story.id!),
+                          builder: (context, chaptersSnapshot) {
+                            final int chapters =
+                                chaptersSnapshot.data?.length ?? 0;
+                            return FutureBuilder<List<StudioCharacter>>(
+                              future: story.id == null
+                                  ? Future.value(const <StudioCharacter>[])
+                                  : _repository.storyCast(story.id!),
+                              builder: (context, castSnapshot) {
+                                final int cast = castSnapshot.data?.length ?? 0;
+                                return Text(
+                                  '$chapters ${chapters == 1 ? 'chapter' : 'chapters'}'
+                                  ' \u2022 $cast in cast',
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                );
+                              },
+                            );
+                          },
+                        ),
+                      ),
+                      Text(
+                        DateFormatting.named(story.updatedAt),
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
                 ],
               ),
-              if (story.synopsis.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Text(
-                  story.synopsis,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-              const SizedBox(height: 8),
-              FutureBuilder<List<CharacterChapter>>(
-                future: _repository.chaptersForStory(story.id!),
-                builder: (context, chaptersSnapshot) {
-                  final int chapters = chaptersSnapshot.data?.length ?? 0;
-                  return FutureBuilder<List<StudioCharacter>>(
-                    future: _repository.storyCast(story.id!),
-                    builder: (context, castSnapshot) {
-                      final int cast = castSnapshot.data?.length ?? 0;
-                      return Text(
-                        '$chapters ${chapters == 1 ? 'chapter' : 'chapters'}'
-                        ' • $cast in cast',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      );
-                    },
-                  );
-                },
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -576,6 +653,17 @@ class _StoryDetailPageState extends State<StoryDetailPage> {
           context,
         ).padding.add(defaultActionListPadding),
         children: [
+          if (story.cover != null) ...[
+            AspectRatio(
+              aspectRatio: 16 / 9,
+              child: Card(
+                clipBehavior: Clip.antiAlias,
+                margin: EdgeInsets.zero,
+                child: CoverImage(image: story.cover!, interactive: false),
+              ),
+            ),
+            const SizedBox(height: 16),
+          ],
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -589,6 +677,22 @@ class _StoryDetailPageState extends State<StoryDetailPage> {
             const SizedBox(height: 16),
             Text(story.synopsis),
           ],
+          if (story.tags.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final String tag in story.tags)
+                  Chip(label: Text(tag), visualDensity: VisualDensity.compact),
+              ],
+            ),
+          ],
+          const SizedBox(height: 8),
+          Text(
+            'Updated ${DateFormatting.named(story.updatedAt)}',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
           const SizedBox(height: 24),
           Row(
             children: [
@@ -626,9 +730,21 @@ class _StoryDetailPageState extends State<StoryDetailPage> {
                   for (final CharacterChapter chapter in chapters)
                     Card(
                       child: ListTile(
-                        leading: CircleAvatar(
-                          child: Text('${chapters.indexOf(chapter) + 1}'),
-                        ),
+                        leading: chapter.cover != null
+                            ? ClipRRect(
+                                borderRadius: BorderRadius.circular(8),
+                                child: SizedBox(
+                                  width: 48,
+                                  height: 48,
+                                  child: CoverImage(
+                                    image: chapter.cover!,
+                                    interactive: false,
+                                  ),
+                                ),
+                              )
+                            : CircleAvatar(
+                                child: Text('${chapters.indexOf(chapter) + 1}'),
+                              ),
                         title: Text(chapter.title),
                         subtitle: chapter.body.isNotEmpty
                             ? Text(
@@ -765,9 +881,14 @@ Future<CharacterStory?> showStoryEditDialog(
   final TextEditingController synopsisController = TextEditingController(
     text: story?.synopsis ?? '',
   );
+  final TextEditingController tagsController = TextEditingController(
+    text: (story?.tags ?? const []).join(' '),
+  );
   bool finished = story?.finished ?? false;
   bool nsfw = story?.nsfw ?? false;
   CharacterStoryKind kind = story?.kind ?? CharacterStoryKind.story;
+  NoteImage? cover = story?.cover;
+  FeedCategory category = story?.category ?? FeedCategory.general;
   final CharacterStory? saved = await showDialog<CharacterStory>(
     context: context,
     builder: (context) => StatefulBuilder(
@@ -794,6 +915,30 @@ Future<CharacterStory?> showStoryEditDialog(
                   border: OutlineInputBorder(),
                 ),
                 maxLines: 3,
+              ),
+              const SizedBox(height: 16),
+              CoverImageField(
+                cover: cover,
+                onChanged: (value) => setDialogState(() => cover = value),
+              ),
+              const SizedBox(height: 16),
+              TagInput(controller: tagsController, labelText: 'Tags'),
+              const SizedBox(height: 16),
+              DropdownButtonFormField<FeedCategory>(
+                initialValue: category,
+                decoration: const InputDecoration(
+                  labelText: 'Feed category',
+                  border: OutlineInputBorder(),
+                ),
+                items: [
+                  for (final FeedCategory value in FeedCategory.values)
+                    DropdownMenuItem(value: value, child: Text(value.label)),
+                ],
+                onChanged: (value) {
+                  if (value != null) {
+                    setDialogState(() => category = value);
+                  }
+                },
               ),
               const SizedBox(height: 16),
               const Text('Kind', style: TextStyle(fontWeight: FontWeight.bold)),
@@ -835,6 +980,16 @@ Future<CharacterStory?> showStoryEditDialog(
             onPressed: () {
               final String title = titleController.text.trim();
               if (title.isEmpty) return;
+              final List<String> tags = [];
+              final Set<String> seen = {};
+              for (final String tag in tagsController.text.split(
+                RegExp(r'\s+'),
+              )) {
+                final String trimmed = tag.trim();
+                if (trimmed.isNotEmpty && seen.add(trimmed)) {
+                  tags.add(trimmed);
+                }
+              }
               Navigator.of(context).pop(
                 CharacterStory(
                   id: story?.id,
@@ -843,6 +998,16 @@ Future<CharacterStory?> showStoryEditDialog(
                   finished: finished,
                   nsfw: nsfw,
                   kind: kind,
+                  cover: cover,
+                  tags: tags,
+                  category: category,
+                  // Keep the original dates: building a fresh
+                  // story without them wrote created_at as the
+                  // epoch (1970) on every edit — the story
+                  // then sorted as the oldest item in the feed.
+                  // updateStory still bumps updated_at to now.
+                  createdAt: story?.createdAt,
+                  updatedAt: story?.updatedAt,
                 ),
               );
             },
@@ -891,6 +1056,9 @@ class _ChapterEditorPageState extends State<ChapterEditorPage> {
     widget.chapter?.displayBlocks ?? const [],
   );
 
+  /// The chapter's cover image, picked in this editor.
+  late NoteImage? _cover = widget.chapter?.cover;
+
   bool _saving = false;
 
   String? _formError;
@@ -926,6 +1094,13 @@ class _ChapterEditorPageState extends State<ChapterEditorPage> {
         body: body,
         blocks: _blocks,
         position: widget.chapter?.position ?? 0,
+        cover: _cover,
+        // Keep the original dates: building a fresh chapter
+        // without them wrote created_at as the epoch (1970)
+        // on every edit. updateChapter still bumps updated_at
+        // to now, and touchStory resurfaces the story.
+        createdAt: widget.chapter?.createdAt,
+        updatedAt: widget.chapter?.updatedAt,
       );
       if (chapter.id == null) {
         await _repository.insertChapter(chapter);
@@ -974,6 +1149,12 @@ class _ChapterEditorPageState extends State<ChapterEditorPage> {
                 labelText: 'Title *',
                 border: OutlineInputBorder(),
               ),
+              enabled: !_saving,
+            ),
+            const SizedBox(height: 16),
+            CoverImageField(
+              cover: _cover,
+              onChanged: (value) => setState(() => _cover = value),
               enabled: !_saving,
             ),
             const SizedBox(height: 16),

@@ -51,12 +51,19 @@ class _JournalPageState extends State<JournalPage> {
   @override
   void initState() {
     super.initState();
-    StudioRepository.version.addListener(_refresh);
+    // The notes-only signal: bumped by note/journal CRUD,
+    // never by feed-mark writes. Listening to the general
+    // [StudioRepository.version] here reloaded the whole list
+    // on every like tap — and with tied updated_at values the
+    // reload reshuffled the order under the user's finger
+    // (build 2, item 9). A mark change needs no reload at all:
+    // the card setStates its own mark.
+    StudioRepository.notesVersion.addListener(_refresh);
   }
 
   @override
   void dispose() {
-    StudioRepository.version.removeListener(_refresh);
+    StudioRepository.notesVersion.removeListener(_refresh);
     _searchController.dispose();
     super.dispose();
   }
@@ -295,7 +302,10 @@ class _JournalPageState extends State<JournalPage> {
                               onTap: () => _openJournal(note),
                             );
                           }
-                          return _noteTile(note);
+                          return NoteCard(
+                            note: note,
+                            onTap: () => _openEditor(note),
+                          );
                         },
                       );
                     },
@@ -308,27 +318,220 @@ class _JournalPageState extends State<JournalPage> {
       ),
     );
   }
+}
 
-  Widget _noteTile(StudioNote note) {
+/// A note's header images: the journal hero choice — a single
+/// image large, or a grid — falling back to the first attached
+/// image. Empty when the note has no image of its own (a plain
+/// note with no attached image, or a journal with no hero
+/// picked) — the card then falls back to its first linked
+/// element's image (see [NoteCard]).
+///
+/// Shared by [JournalEntryCard] and [NoteCard], so a note's
+/// header never depends on which card renders it.
+List<NoteImage> journalHeroImages(StudioNote note) {
+  if (note.heroMode == NoteHeroMode.grid) {
+    if (note.images.isNotEmpty) return note.images;
+  }
+  final String? hero = note.heroImage ?? note.images.firstOrNull?.value;
+  if (hero == null) return const [];
+  // The hero value is just a string: match it back to the
+  // attached image (or image block) it came from, so a local
+  // file hero keeps its 'file' kind. Wrapping it as a URL
+  // broke the card: a bare file name can never load as a
+  // network image, so the header showed the broken-image
+  // placeholder for every locally attached hero.
+  final NoteImage? attached = note.images
+      .where((image) => image.value == hero)
+      .firstOrNull;
+  if (attached != null) return [attached];
+  for (final JournalBlock block in note.blocks) {
+    if (block.type == JournalBlockType.image && block.imageValue == hero) {
+      return [NoteImage(kind: block.imageKind, value: hero)];
+    }
+  }
+  return [NoteImage.url(hero)];
+}
+
+/// A note as a contact-style Card (build 2, item 8): the image
+/// on top, the text below — the same shape as a contact card.
+/// The header is the note's own image when it has one (hero,
+/// first attached image, first image block), else its first
+/// linked element's image (a linked post, image, manual work
+/// or reference); a note with no image at all renders as a
+/// text-only card, never a file-icon list row.
+///
+/// Used everywhere a note appears outside the journal card:
+/// the Journal / Notes list (plain notes), the work detail's
+/// linked Notes, and the creator search results. [onTap] opens
+/// the note editor by default.
+class NoteCard extends StatefulWidget {
+  const NoteCard({
+    super.key,
+    required this.note,
+    this.onTap,
+    this.linkResolver,
+  });
+
+  final StudioNote note;
+
+  final VoidCallback? onTap;
+
+  final PublicationLinkResolver? linkResolver;
+
+  @override
+  State<NoteCard> createState() => _NoteCardState();
+}
+
+class _NoteCardState extends State<NoteCard> {
+  late final PublicationLinkResolver _linkResolver =
+      widget.linkResolver ?? PublicationLinkResolver();
+
+  /// The first linked element's image, only looked up when the
+  /// note has no image of its own (see [_syncHeaderImages]).
+  Future<NoteImage?>? _linkImageFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_syncHeaderImages(widget.note).isEmpty &&
+        widget.note.links.isNotEmpty) {
+      _linkImageFuture = _firstLinkImage(
+        StudioRepository(database: context.read<AppStorage>().sqlite),
+        widget.note,
+      );
+    }
+  }
+
+  /// The note's own header images: the hero/attached images,
+  /// else the first image block. Empty when the note carries
+  /// no image itself — the card then falls back to
+  /// [_linkImageFuture].
+  List<NoteImage> _syncHeaderImages(StudioNote note) {
+    final List<NoteImage> hero = journalHeroImages(note);
+    if (hero.isNotEmpty) return hero;
+    for (final JournalBlock block in note.blocks) {
+      if (block.type == JournalBlockType.image) {
+        return [NoteImage(kind: block.imageKind, value: block.imageValue)];
+      }
+    }
+    return const [];
+  }
+
+  /// The first linked element that carries an image, in link
+  /// order: an image/feed link's URL (a direct image or a post
+  /// link — [CoverImage] resolves it), a manual work's image
+  /// URL, or a reference's image URL / link. A local reference
+  /// file and a character image live in other folders, so
+  /// [CoverImage] cannot render them — they are skipped, not
+  /// shown broken.
+  Future<NoteImage?> _firstLinkImage(
+    StudioRepository repository,
+    StudioNote note,
+  ) async {
+    for (final NoteLink link in note.links) {
+      switch (link.targetType) {
+        case 'image':
+        case 'feed':
+          final String? url = link.targetLink;
+          if (url != null && url.isNotEmpty) return NoteImage.url(url);
+        case 'manual':
+          final ManualPublishedWork? manual = link.targetId == null
+              ? null
+              : await repository.getManualPublished(link.targetId!);
+          if (manual != null && manual.url.isNotEmpty) {
+            return NoteImage.url(manual.url);
+          }
+        case 'reference':
+          final StudioReference? reference = link.targetId == null
+              ? null
+              : await repository.getReference(link.targetId!);
+          if (reference != null &&
+              (reference.kind == StudioReferenceKind.url ||
+                  reference.kind == StudioReferenceKind.link) &&
+              reference.path.isNotEmpty) {
+            return NoteImage.url(reference.path);
+          }
+      }
+    }
+    return null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final StudioNote note = widget.note;
+    final List<NoteImage> headerImages = _syncHeaderImages(note);
     final String preview = note.body.isNotEmpty
         ? note.body
         : note.blocksPlainText;
+    final Widget? header = headerImages.isNotEmpty
+        ? AspectRatio(
+            aspectRatio: 16 / 9,
+            child: CoverImage(
+              image: headerImages.first,
+              linkResolver: _linkResolver,
+              // The cover never swallows the tap: the card
+              // itself opens the note.
+              interactive: false,
+            ),
+          )
+        : _linkImageFuture == null
+        ? null
+        : FutureBuilder<NoteImage?>(
+            future: _linkImageFuture,
+            builder: (context, snapshot) {
+              final NoteImage? image = snapshot.data;
+              if (image == null) return const SizedBox.shrink();
+              return AspectRatio(
+                aspectRatio: 16 / 9,
+                child: CoverImage(
+                  image: image,
+                  linkResolver: _linkResolver,
+                  interactive: false,
+                ),
+              );
+            },
+          );
     return Card(
-      child: ListTile(
-        leading: const Icon(Icons.note),
-        title: Text(note.title),
-        subtitle: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap:
+            widget.onTap ??
+            () {
+              if (note.id == null) return;
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (context) => NoteEditorPage(note: note),
+                ),
+              );
+            },
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (preview.isNotEmpty)
-              Text(preview, maxLines: 2, overflow: TextOverflow.ellipsis),
-            Text(
-              DateFormatting.named(note.updatedAt),
-              style: Theme.of(context).textTheme.bodySmall,
+            if (header != null) header,
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    note.title,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  if (preview.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(preview, maxLines: 2, overflow: TextOverflow.ellipsis),
+                  ],
+                  const SizedBox(height: 4),
+                  Text(
+                    DateFormatting.named(note.updatedAt),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
             ),
           ],
         ),
-        onTap: () => _openEditor(note),
       ),
     );
   }
@@ -454,32 +657,9 @@ class _JournalEntryCardState extends State<JournalEntryCard> {
     return widget.note.images.firstOrNull?.value;
   }
 
-  /// The images the header shows: the hero choice — a single
-  /// image large, or a grid — falling back to the attached
-  /// images.
-  List<NoteImage> get _heroImages {
-    if (widget.note.heroMode == NoteHeroMode.grid) {
-      if (widget.note.images.isNotEmpty) return widget.note.images;
-    }
-    final String? hero = _heroImageValue;
-    if (hero == null) return const [];
-    // The hero value is just a string: match it back to the
-    // attached image (or image block) it came from, so a local
-    // file hero keeps its 'file' kind. Wrapping it as a URL
-    // broke the card: a bare file name can never load as a
-    // network image, so the header showed the broken-image
-    // placeholder for every locally attached hero.
-    final NoteImage? attached = widget.note.images
-        .where((image) => image.value == hero)
-        .firstOrNull;
-    if (attached != null) return [attached];
-    for (final JournalBlock block in widget.note.blocks) {
-      if (block.type == JournalBlockType.image && block.imageValue == hero) {
-        return [NoteImage(kind: block.imageKind, value: hero)];
-      }
-    }
-    return [NoteImage.url(hero)];
-  }
+  /// The images the header shows — see [journalHeroImages]:
+  /// the hero choice, falling back to the attached images.
+  List<NoteImage> get _heroImages => journalHeroImages(widget.note);
 
   String? get _feedLink {
     for (final NoteLink link in widget.note.links) {
@@ -539,6 +719,9 @@ class _JournalEntryCardState extends State<JournalEntryCard> {
                     child: _JournalCardImage(
                       image: heroImages[index],
                       linkResolver: _linkResolver,
+                      // The cover never swallows the tap: the
+                      // card itself opens the journal.
+                      interactive: false,
                     ),
                   ),
                 )
@@ -548,6 +731,9 @@ class _JournalEntryCardState extends State<JournalEntryCard> {
                   child: _JournalCardImage(
                     image: heroImages.first,
                     linkResolver: _linkResolver,
+                    // The cover never swallows the tap: the
+                    // card itself opens the journal.
+                    interactive: false,
                   ),
                 ),
             Padding(
@@ -632,7 +818,9 @@ class _JournalEntryCardState extends State<JournalEntryCard> {
                                 watchLater: !(mark?.watchLater ?? false),
                               );
                             case 'read':
-                              await _setMarkFields(read: true);
+                              await _setMarkFields(
+                                read: !(mark?.read ?? false),
+                              );
                             case 'edit':
                               await _editMark();
                             case 'browser':
@@ -644,7 +832,16 @@ class _JournalEntryCardState extends State<JournalEntryCard> {
                           PopupMenuItem<String>(
                             value: 'watch_later',
                             child: ListTile(
-                              leading: const Icon(Icons.watch_later),
+                              // State-aware like the feed menu
+                              // (feeds.dart): a check when the
+                              // item is already saved, a clock
+                              // when it is not — never a static
+                              // icon that reads as already-done.
+                              leading: Icon(
+                                (mark?.watchLater ?? false)
+                                    ? Icons.check
+                                    : Icons.watch_later_outlined,
+                              ),
                               title: Text(
                                 (mark?.watchLater ?? false)
                                     ? 'Remove from Watch Later'
@@ -653,19 +850,27 @@ class _JournalEntryCardState extends State<JournalEntryCard> {
                               contentPadding: EdgeInsets.zero,
                             ),
                           ),
-                          const PopupMenuItem<String>(
+                          PopupMenuItem<String>(
                             value: 'read',
                             child: ListTile(
-                              leading: Icon(Icons.check),
-                              title: Text('Mark as read'),
+                              leading: Icon(
+                                (mark?.read ?? false)
+                                    ? Icons.remove_circle_outline
+                                    : Icons.mark_email_read_outlined,
+                              ),
+                              title: Text(
+                                (mark?.read ?? false)
+                                    ? 'Mark as unread'
+                                    : 'Mark as read',
+                              ),
                               contentPadding: EdgeInsets.zero,
                             ),
                           ),
                           const PopupMenuItem<String>(
                             value: 'edit',
                             child: ListTile(
-                              leading: Icon(Icons.edit),
-                              title: Text('Edit'),
+                              leading: Icon(Icons.edit_outlined),
+                              title: Text('Edit tags and notes'),
                               contentPadding: EdgeInsets.zero,
                             ),
                           ),
@@ -692,147 +897,30 @@ class _JournalEntryCardState extends State<JournalEntryCard> {
   }
 }
 
-/// One header image of a journal card: a URL image, a local
-/// file from the notes folder (`studio_notes/`), or a post link
-/// resolved to the post's real image through the shared
-/// post-link resolver — an HTML post page can never render as
-/// an image. A post that fails to load renders as an icon +
-/// host tile that opens in the browser; the raw URL is never
-/// shown.
-class _JournalCardImage extends StatefulWidget {
-  const _JournalCardImage({required this.image, this.linkResolver});
+/// One header image of a journal card: a thin wrapper around
+/// the shared [CoverImage] — the rendering (file, URL, resolved
+/// post link) lives there, so journal, story and chapter covers
+/// never drift apart. See [CoverImage] for the `interactive`
+/// rule: a card's cover never swallows the tap.
+class _JournalCardImage extends StatelessWidget {
+  const _JournalCardImage({
+    required this.image,
+    this.linkResolver,
+    this.interactive = true,
+  });
 
   final NoteImage image;
 
   final PublicationLinkResolver? linkResolver;
 
-  @override
-  State<_JournalCardImage> createState() => _JournalCardImageState();
-}
-
-class _JournalCardImageState extends State<_JournalCardImage> {
-  late final PublicationLinkResolver _ownResolver = PublicationLinkResolver();
-
-  PublicationLinkResolver get _resolver => widget.linkResolver ?? _ownResolver;
-
-  /// The resolution when the image is a post link — a post-kind
-  /// image, or a URL that is not a direct image URL but parses
-  /// as a publication link (a post link stored as a plain URL,
-  /// e.g. a hero image picked from a post).
-  Future<PublicationLinkResolution>? _resolution;
+  final bool interactive;
 
   @override
-  void initState() {
-    super.initState();
-    if (_needsResolution) {
-      _resolution = resolvePostLinkForTile(
-        context,
-        widget.image.value,
-        _resolver,
-      );
-    }
-  }
-
-  bool get _needsResolution =>
-      widget.image.isPost ||
-      (!widget.image.isFile &&
-          !isDirectImageUrl(widget.image.value) &&
-          parseCharacterPublicationLink(widget.image.value) != null);
-
-  @override
-  Widget build(BuildContext context) {
-    if (widget.image.isFile) {
-      return FutureBuilder<File?>(
-        future: StudioRepository(
-          database: context.read<AppStorage>().sqlite,
-        ).localNotesFile(widget.image.value),
-        builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: HexagonalLoadingIndicator());
-          }
-          final File? file = snapshot.data;
-          if (file == null) {
-            return const Icon(Icons.image_not_supported, size: 48);
-          }
-          return Image.file(
-            file,
-            fit: BoxFit.cover,
-            errorBuilder: (context, error, stackTrace) =>
-                const Icon(Icons.image_not_supported, size: 48),
-          );
-        },
-      );
-    }
-    if (_resolution != null) {
-      return FutureBuilder<PublicationLinkResolution>(
-        future: _resolution,
-        builder: (context, snapshot) {
-          final PublicationLinkResolution? resolution = snapshot.data;
-          return switch (resolution) {
-            PublicationLinkResolved(:final post) =>
-              publicationPostCoverUrl(post) == null
-                  ? _unresolvedTile(context)
-                  : InkWell(
-                      onTap: () => pushResolvedPostDetail(context, post),
-                      child: CachedNetworkImage(
-                        imageUrl: publicationPostCoverUrl(post)!,
-                        cacheManager: context.read<BaseCacheManager>(),
-                        fit: BoxFit.cover,
-                        placeholder: (context, url) =>
-                            const Center(child: HexagonalLoadingIndicator()),
-                        errorWidget: (context, url, error) =>
-                            const Icon(Icons.image_not_supported, size: 48),
-                      ),
-                    ),
-            PublicationLinkFailed() => _unresolvedTile(context),
-            PublicationLinkUnsupported() => _unresolvedTile(context),
-            null => const Center(child: HexagonalLoadingIndicator()),
-          };
-        },
-      );
-    }
-    return CachedNetworkImage(
-      imageUrl: widget.image.value,
-      cacheManager: context.read<BaseCacheManager>(),
-      fit: BoxFit.cover,
-      placeholder: (context, url) =>
-          const Center(child: HexagonalLoadingIndicator()),
-      errorWidget: (context, url, error) =>
-          const Icon(Icons.image_not_supported, size: 48),
-    );
-  }
-
-  /// A post that cannot show its image: an icon + the host,
-  /// tap opens the link in the browser — never the raw URL.
-  Widget _unresolvedTile(BuildContext context) {
-    final String host = linkHost(widget.image.value);
-    return InkWell(
-      onTap: () => launch(widget.image.value),
-      child: ColoredBox(
-        color: Theme.of(context).colorScheme.surfaceContainerHighest,
-        child: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.photo, size: 48, color: dimTextColor(context)),
-              if (host.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: Text(
-                    host,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => CoverImage(
+    image: image,
+    linkResolver: linkResolver,
+    interactive: interactive,
+  );
 }
 
 /// The Edit dialog of a journal's "+" menu: the manual tags
@@ -947,12 +1035,15 @@ class _JournalDetailPageState extends State<JournalDetailPage> {
   @override
   void initState() {
     super.initState();
-    StudioRepository.version.addListener(_refresh);
+    // Notes-only signal, same as the Journal list: a mark
+    // write (like, Watch Later) must not reload the note —
+    // the card setStates its own mark (build 2, item 9).
+    StudioRepository.notesVersion.addListener(_refresh);
   }
 
   @override
   void dispose() {
-    StudioRepository.version.removeListener(_refresh);
+    StudioRepository.notesVersion.removeListener(_refresh);
     super.dispose();
   }
 
@@ -1391,6 +1482,10 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
 
   late String? _heroImage = widget.note?.heroImage;
 
+  /// The feed category the journal appears under in Feeds —
+  /// picked here, stored on the note (build 2).
+  late FeedCategory _category = widget.note?.category ?? FeedCategory.general;
+
   bool _saving = false;
 
   String? _formError;
@@ -1457,6 +1552,7 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
             : null,
         heroImage: _isJournal ? _heroImage : null,
         heroMode: _isJournal ? _heroMode : null,
+        category: _category,
         createdAt: widget.note?.createdAt,
         updatedAt: widget.note?.updatedAt,
       );
@@ -1574,6 +1670,28 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
               ),
               const SizedBox(height: 16),
               TagInput(controller: _tagsController, labelText: 'Tags'),
+              const SizedBox(height: 16),
+              DropdownButtonFormField<FeedCategory>(
+                initialValue: _category,
+                decoration: const InputDecoration(
+                  labelText: 'Feed category',
+                  border: OutlineInputBorder(),
+                ),
+                items: [
+                  for (final FeedCategory category in FeedCategory.values)
+                    DropdownMenuItem(
+                      value: category,
+                      child: Text(category.label),
+                    ),
+                ],
+                onChanged: _saving
+                    ? null
+                    : (value) {
+                        if (value != null) {
+                          setState(() => _category = value);
+                        }
+                      },
+              ),
               const SizedBox(height: 16),
               Text(
                 'Hero image',

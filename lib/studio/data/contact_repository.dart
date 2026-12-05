@@ -30,7 +30,7 @@ class ContactRepository {
 
   Future<List<Contact>> all() async {
     final List<QueryRow> rows = await database
-        .customSelect('SELECT * FROM contacts ORDER BY created_at ASC')
+        .customSelect('SELECT * FROM contacts ORDER BY created_at ASC, id ASC')
         .get();
     return rows.map((row) => Contact.fromRow(row.data)).toList();
   }

@@ -14,12 +14,19 @@ import 'package:flutter/foundation.dart';
 ///   'caption': String?}` — an image by local file name, direct
 ///   URL, or post link (resolved to its image URL by the caller,
 ///   like the References links).
+/// - `grid`: `{'images': [image payload, ...]}` — several images
+///   shown together in a grid; each entry has the same payload
+///   as an image block (`kind`, `value`, `caption`).
 /// - `character`: `{'character_id': int}` — a character from the
 ///   gallery (own character or mainstream).
 /// - `post`: `{'url': String}` — a gallery post link.
 /// - `reference`: `{'reference_id': int}` — a studio reference.
 /// - `context`: `{'lore_entry_id': int}` — a Lore/Wiki entry
 ///   this text refers to.
+/// - `link`: `{'url': String, 'title': String?,
+///   'description': String?}` — a link rendered as a card, not
+///   bare text; `title` and `description` are the user's own
+///   words (nothing fetches the page's metadata).
 ///
 /// Blocks are stored as a JSON list in a TEXT column
 /// (`studio_notes_table.blocks`, `character_chapters_table.blocks`,
@@ -29,10 +36,12 @@ import 'package:flutter/foundation.dart';
 enum JournalBlockType {
   text('Text'),
   image('Image'),
+  grid('Image grid'),
   character('Character'),
   post('Post'),
   reference('Reference'),
-  context('Context');
+  context('Context'),
+  link('Link');
 
   const JournalBlockType(this.label);
 
@@ -73,6 +82,20 @@ class JournalBlock {
     },
   );
 
+  /// An image grid: [images] are image blocks — only their
+  /// payloads are stored, each with the same shape as an image
+  /// block (`kind`, `value`, `caption`). Non-image blocks are
+  /// dropped, never stored.
+  factory JournalBlock.grid(List<JournalBlock> images) => JournalBlock(
+    type: JournalBlockType.grid,
+    data: {
+      'images': images
+          .where((block) => block.type == JournalBlockType.image)
+          .map((block) => block.data)
+          .toList(),
+    },
+  );
+
   /// A character from the gallery.
   factory JournalBlock.character(int characterId) => JournalBlock(
     type: JournalBlockType.character,
@@ -93,6 +116,22 @@ class JournalBlock {
   factory JournalBlock.context(int loreEntryId) => JournalBlock(
     type: JournalBlockType.context,
     data: {'lore_entry_id': loreEntryId},
+  );
+
+  /// A link rendered as a card: [url] is the link, [title] and
+  /// [description] are the user's own words for the card (the
+  /// card falls back to the link's host when no title is given).
+  factory JournalBlock.link({
+    required String url,
+    String? title,
+    String? description,
+  }) => JournalBlock(
+    type: JournalBlockType.link,
+    data: {
+      'url': url,
+      if (title != null) 'title': title,
+      if (description != null) 'description': description,
+    },
   );
 
   factory JournalBlock.fromJson(Map<String, dynamic> json) => JournalBlock(
@@ -119,6 +158,17 @@ class JournalBlock {
   /// The caption of an image block, if any.
   String? get imageCaption => data['caption'] as String?;
 
+  /// The images of a grid block, as image blocks (malformed
+  /// entries are skipped, never thrown on).
+  List<JournalBlock> get gridImages {
+    final Object? raw = data['images'];
+    if (raw is! List) return const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map((entry) => JournalBlock(type: JournalBlockType.image, data: entry))
+        .toList();
+  }
+
   /// The gallery character id of a character block, if any.
   int? get characterId => data['character_id'] as int?;
 
@@ -130,6 +180,15 @@ class JournalBlock {
 
   /// The lore entry id of a context block, if any.
   int? get loreEntryId => data['lore_entry_id'] as int?;
+
+  /// The URL of a link block, if any.
+  String? get linkUrl => data['url'] as String?;
+
+  /// The card title of a link block, if the user gave one.
+  String? get linkTitle => data['title'] as String?;
+
+  /// The card description of a link block, if the user gave one.
+  String? get linkDescription => data['description'] as String?;
 
   Map<String, dynamic> toJson() => {'type': type.name, 'data': data};
 

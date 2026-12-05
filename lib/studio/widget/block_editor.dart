@@ -48,11 +48,17 @@ import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 ///   `file` — copied into the `studio_notes/` folder by
 ///   [StudioRepository.storeLocalNotesFile], so the block keeps
 ///   working after the picker is gone), with an optional
-///   caption.
+///   caption. A lone image block renders large, like a pool
+///   image; consecutive image blocks render as a grid.
+/// - Image grid: several images shown together in a grid —
+///   pick files, image URLs or post links into one block.
 /// - Character / Reference / Context: picked from a dialog over
 ///   the local gallery / references / lore entries. A Context
 ///   block links to a Lore/Wiki entry.
 /// - Post: a gallery post link, pasted as a URL.
+/// - Link: a URL rendered as a card (favicon, title, host,
+///   description) — never bare text with a hyperlink; the title
+///   and description are the user's own words.
 ///
 /// Reordering is one interaction everywhere: the drag handle
 /// ([Icons.drag_handle]) on every block row, via
@@ -103,6 +109,9 @@ class _BlockEditorState extends State<BlockEditor> {
       case JournalBlockType.image:
         final JournalBlock? block = await _showAddImageDialog(context);
         if (block != null) _addBlock(block);
+      case JournalBlockType.grid:
+        final JournalBlock? block = await _showAddGridDialog(context);
+        if (block != null) _addBlock(block);
       case JournalBlockType.character:
         final int? id = await _showCharacterPickerDialog(context);
         if (id != null) _addBlock(JournalBlock.character(id));
@@ -115,6 +124,9 @@ class _BlockEditorState extends State<BlockEditor> {
       case JournalBlockType.context:
         final int? id = await _showLorePickerDialog(context);
         if (id != null) _addBlock(JournalBlock.context(id));
+      case JournalBlockType.link:
+        final JournalBlock? block = await _showAddLinkDialog(context);
+        if (block != null) _addBlock(block);
     }
   }
 
@@ -151,6 +163,13 @@ class _BlockEditorState extends State<BlockEditor> {
     _emit();
   }
 
+  void _updateBlock(int index, JournalBlock block) {
+    setState(() {
+      _blocks[index] = _blocks[index].withBlock(block);
+    });
+    _emit();
+  }
+
   @override
   void dispose() {
     for (final _EditableBlock block in _blocks) {
@@ -179,6 +198,7 @@ class _BlockEditorState extends State<BlockEditor> {
               enabled: widget.enabled,
               onTextChanged: (value) => _updateText(index, value),
               onCaptionChanged: (value) => _updateImageCaption(index, value),
+              onBlockChanged: (block) => _updateBlock(index, block),
               onDelete: () => _removeBlock(index),
             );
           },
@@ -225,10 +245,12 @@ class _BlockEditorState extends State<BlockEditor> {
 IconData _blockIcon(JournalBlockType type) => switch (type) {
   JournalBlockType.text => Icons.text_fields,
   JournalBlockType.image => Icons.image,
+  JournalBlockType.grid => Icons.grid_view,
   JournalBlockType.character => Icons.person,
   JournalBlockType.post => Icons.photo,
   JournalBlockType.reference => Icons.bookmark,
   JournalBlockType.context => Icons.menu_book,
+  JournalBlockType.link => Icons.link,
 };
 
 /// One block plus the TextField controller of its text, so a
@@ -266,6 +288,12 @@ class _EditableBlock {
     id: id,
   );
 
+  /// Replaces the whole block (grid / link edits) keeping the
+  /// row's stable id — and the text controller, which is null
+  /// for non-text blocks anyway.
+  _EditableBlock withBlock(JournalBlock block) =>
+      _EditableBlock(block: block, controller: controller, id: id);
+
   void dispose() => controller?.dispose();
 }
 
@@ -280,6 +308,7 @@ class _BlockRow extends StatelessWidget {
     required this.enabled,
     required this.onTextChanged,
     required this.onCaptionChanged,
+    required this.onBlockChanged,
     required this.onDelete,
   });
 
@@ -296,6 +325,10 @@ class _BlockRow extends StatelessWidget {
   final ValueChanged<String> onTextChanged;
 
   final ValueChanged<String> onCaptionChanged;
+
+  /// Fires with the whole new block when a grid or link row
+  /// edits it (text / caption edits use the field callbacks).
+  final ValueChanged<JournalBlock> onBlockChanged;
 
   final VoidCallback onDelete;
 
@@ -351,6 +384,12 @@ class _BlockRow extends StatelessWidget {
           enabled: enabled,
           onCaptionChanged: onCaptionChanged,
         );
+      case JournalBlockType.grid:
+        return _GridBlockEditor(
+          block: block,
+          enabled: enabled,
+          onChanged: onBlockChanged,
+        );
       case JournalBlockType.character:
         return _LinkedBlockEditor(
           label: 'Character',
@@ -382,6 +421,12 @@ class _BlockRow extends StatelessWidget {
           block: block,
           enabled: enabled,
           titleFuture: _loreTitle(context, block.loreEntryId),
+        );
+      case JournalBlockType.link:
+        return _LinkBlockEditor(
+          block: block,
+          enabled: enabled,
+          onChanged: onBlockChanged,
         );
     }
   }
@@ -485,6 +530,187 @@ class _ImageBlockEditorState extends State<_ImageBlockEditor> {
           ),
           enabled: widget.enabled,
           onChanged: widget.onCaptionChanged,
+        ),
+      ],
+    );
+  }
+}
+
+/// The editor view of an image-grid block: how many images
+/// it holds, small previews, and an Edit button that reopens
+/// the grid dialog with the current images.
+class _GridBlockEditor extends StatelessWidget {
+  const _GridBlockEditor({
+    required this.block,
+    required this.enabled,
+    required this.onChanged,
+  });
+
+  final JournalBlock block;
+
+  final bool enabled;
+
+  final ValueChanged<JournalBlock> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final List<JournalBlock> images = block.gridImages;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const Icon(Icons.grid_view),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Image grid — ${images.length} image${images.length == 1 ? '' : 's'}',
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+            ),
+            TextButton.icon(
+              onPressed: enabled
+                  ? () async {
+                      final JournalBlock? updated = await _showAddGridDialog(
+                        context,
+                        initial: images,
+                      );
+                      if (updated != null) onChanged(updated);
+                    }
+                  : null,
+              icon: const Icon(Icons.edit),
+              label: const Text('Edit'),
+            ),
+          ],
+        ),
+        if (images.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          // Wrap, not a GridView: a shrink-wrapped GridView
+          // inside a dialog measures intrinsically and throws;
+          // the grid dialog itself uses this same Wrap.
+          Wrap(
+            spacing: 4,
+            runSpacing: 4,
+            children: [
+              for (final JournalBlock image in images)
+                SizedBox(
+                  width: 64,
+                  height: 64,
+                  child: Card(
+                    clipBehavior: Clip.antiAlias,
+                    margin: EdgeInsets.zero,
+                    child: _ImageBlockPreview(block: image),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// The editor view of a link block: the URL plus the card's
+/// title and description, all editable inline. Stateful so the
+/// fields keep their controllers (and focus) while the block
+/// updates underneath.
+class _LinkBlockEditor extends StatefulWidget {
+  const _LinkBlockEditor({
+    required this.block,
+    required this.enabled,
+    required this.onChanged,
+  });
+
+  final JournalBlock block;
+
+  final bool enabled;
+
+  final ValueChanged<JournalBlock> onChanged;
+
+  @override
+  State<_LinkBlockEditor> createState() => _LinkBlockEditorState();
+}
+
+class _LinkBlockEditorState extends State<_LinkBlockEditor> {
+  late final TextEditingController _urlController = TextEditingController(
+    text: widget.block.linkUrl ?? '',
+  );
+
+  late final TextEditingController _titleController = TextEditingController(
+    text: widget.block.linkTitle ?? '',
+  );
+
+  late final TextEditingController _descriptionController =
+      TextEditingController(text: widget.block.linkDescription ?? '');
+
+  @override
+  void dispose() {
+    _urlController.dispose();
+    _titleController.dispose();
+    _descriptionController.dispose();
+    super.dispose();
+  }
+
+  void _emit() {
+    final String url = _urlController.text.trim();
+    final String title = _titleController.text.trim();
+    final String description = _descriptionController.text.trim();
+    widget.onChanged(
+      JournalBlock.link(
+        url: url,
+        title: title.isEmpty ? null : title,
+        description: description.isEmpty ? null : description,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Row(
+          children: [
+            const Icon(Icons.link),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Link',
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _urlController,
+          decoration: const InputDecoration(
+            labelText: 'Link URL *',
+            border: OutlineInputBorder(),
+          ),
+          keyboardType: TextInputType.url,
+          enabled: widget.enabled,
+          onChanged: (_) => _emit(),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _titleController,
+          decoration: const InputDecoration(
+            labelText: 'Card title (optional)',
+            border: OutlineInputBorder(),
+          ),
+          enabled: widget.enabled,
+          onChanged: (_) => _emit(),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _descriptionController,
+          decoration: const InputDecoration(
+            labelText: 'Card description (optional)',
+            border: OutlineInputBorder(),
+          ),
+          maxLines: 2,
+          enabled: widget.enabled,
+          onChanged: (_) => _emit(),
         ),
       ],
     );
@@ -1028,6 +1254,327 @@ class _AddPostDialogState extends State<_AddPostDialog> {
               return;
             }
             Navigator.of(context).pop(value);
+          },
+          child: const Text('Add'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Adds an image-grid block: several images picked from the
+/// device, by image URL or by post link, into one block.
+Future<JournalBlock?> _showAddGridDialog(
+  BuildContext context, {
+  List<JournalBlock> initial = const [],
+}) {
+  return showDialog<JournalBlock>(
+    context: context,
+    builder: (context) => _AddGridDialog(initial: initial),
+  );
+}
+
+/// The Add-grid dialog, owning its own controllers (see
+/// [_AddImageDialog] for why a dialog owns its controllers).
+/// Files are stored in the notes folder as they are picked —
+/// the same bytes fallback as the single-image dialog — so a
+/// picked file keeps working after the picker is gone.
+class _AddGridDialog extends StatefulWidget {
+  const _AddGridDialog({this.initial = const []});
+
+  final List<JournalBlock> initial;
+
+  @override
+  State<_AddGridDialog> createState() => _AddGridDialogState();
+}
+
+class _AddGridDialogState extends State<_AddGridDialog> {
+  late List<JournalBlock> _images = List.of(widget.initial);
+
+  final TextEditingController _urlController = TextEditingController();
+
+  String _kind = 'url';
+
+  String? _error;
+
+  bool _picking = false;
+
+  @override
+  void dispose() {
+    _urlController.dispose();
+    super.dispose();
+  }
+
+  /// Picks one or more local image files and stores each in the
+  /// notes folder, appending them to the grid.
+  Future<void> _pickFiles() async {
+    final FilePickerResult? result;
+    try {
+      result = await FilePicker.platform.pickFiles(
+        dialogTitle: 'Pick images for this grid',
+        type: FileType.custom,
+        allowedExtensions: studioImagePickerExtensions,
+        allowMultiple: true,
+        withData: true,
+      );
+    } on Object catch (e) {
+      if (!mounted) return;
+      setState(() => _error = 'Could not pick a file: $e');
+      return;
+    }
+    final List<PlatformFile> picked = result?.files ?? [];
+    if (picked.isEmpty || !mounted) return;
+    setState(() {
+      _picking = true;
+      _error = null;
+    });
+    try {
+      final StudioRepository repository = StudioRepository(
+        database: context.read<AppStorage>().sqlite,
+      );
+      final List<JournalBlock> stored = [];
+      for (final PlatformFile file in picked) {
+        final String storedName;
+        if (file.bytes != null) {
+          storedName = await repository.storeLocalNotesFileBytes(
+            file.bytes!,
+            file.name,
+          );
+        } else if (file.path != null) {
+          storedName = await repository.storeLocalNotesFile(
+            File(file.path!),
+            file.name,
+          );
+        } else {
+          continue;
+        }
+        stored.add(JournalBlock.image(kind: 'file', value: storedName));
+      }
+      if (!mounted) return;
+      setState(() {
+        _picking = false;
+        _images = [..._images, ...stored];
+      });
+    } on Exception catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _picking = false;
+        _error = 'Could not pick a file: $e';
+      });
+    }
+  }
+
+  void _addUrl() {
+    final String value = _urlController.text.trim();
+    if (value.isEmpty) {
+      setState(
+        () => _error = _kind == 'post'
+            ? 'Paste the post link.'
+            : 'Paste the image URL.',
+      );
+      return;
+    }
+    setState(() {
+      _images = [..._images, JournalBlock.image(kind: _kind, value: value)];
+      _urlController.clear();
+      _error = null;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Add image grid'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (_images.isNotEmpty) ...[
+              // Wrap, not a GridView: a shrink-wrapped GridView
+              // inside a dialog measures intrinsically and throws.
+              Wrap(
+                spacing: 4,
+                runSpacing: 4,
+                children: [
+                  for (int index = 0; index < _images.length; index++)
+                    SizedBox(
+                      width: 64,
+                      height: 64,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          Card(
+                            clipBehavior: Clip.antiAlias,
+                            margin: EdgeInsets.zero,
+                            child: _ImageBlockPreview(block: _images[index]),
+                          ),
+                          Positioned(
+                            top: -8,
+                            right: -8,
+                            child: IconButton(
+                              icon: const Icon(Icons.remove_circle, size: 20),
+                              tooltip: 'Remove image',
+                              onPressed: () => setState(
+                                () => _images = [
+                                  for (int i = 0; i < _images.length; i++)
+                                    if (i != index) _images[i],
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 16),
+            ],
+            FilledButton.icon(
+              onPressed: _picking ? null : _pickFiles,
+              icon: const Icon(Icons.upload_file),
+              label: Text(_picking ? 'Storing…' : 'Pick files'),
+            ),
+            const SizedBox(height: 16),
+            SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: 'url', label: Text('Image URL')),
+                ButtonSegment(value: 'post', label: Text('Post link')),
+              ],
+              selected: {_kind},
+              onSelectionChanged: (selection) =>
+                  setState(() => _kind = selection.single),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _urlController,
+                    decoration: InputDecoration(
+                      labelText: _kind == 'post' ? 'Post link' : 'Image URL',
+                      border: const OutlineInputBorder(),
+                      errorText: _error,
+                    ),
+                    keyboardType: TextInputType.url,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(onPressed: _addUrl, child: const Text('Add')),
+              ],
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _images.isEmpty
+              ? null
+              : () => Navigator.of(context).pop(JournalBlock.grid(_images)),
+          child: const Text('Add grid'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Adds a link block: a URL rendered as a card, with the
+/// user's own title and description for the card.
+Future<JournalBlock?> _showAddLinkDialog(BuildContext context) {
+  return showDialog<JournalBlock>(
+    context: context,
+    builder: (context) => const _AddLinkDialog(),
+  );
+}
+
+/// The Add-link dialog, owning its own controllers (see
+/// [_AddImageDialog] for why a dialog owns its controllers).
+class _AddLinkDialog extends StatefulWidget {
+  const _AddLinkDialog();
+
+  @override
+  State<_AddLinkDialog> createState() => _AddLinkDialogState();
+}
+
+class _AddLinkDialogState extends State<_AddLinkDialog> {
+  final TextEditingController _urlController = TextEditingController();
+
+  final TextEditingController _titleController = TextEditingController();
+
+  final TextEditingController _descriptionController = TextEditingController();
+
+  String? _error;
+
+  @override
+  void dispose() {
+    _urlController.dispose();
+    _titleController.dispose();
+    _descriptionController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Add link'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _urlController,
+              decoration: InputDecoration(
+                labelText: 'Link URL *',
+                border: const OutlineInputBorder(),
+                errorText: _error,
+              ),
+              keyboardType: TextInputType.url,
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _titleController,
+              decoration: const InputDecoration(
+                labelText: 'Card title (optional)',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _descriptionController,
+              decoration: const InputDecoration(
+                labelText: 'Card description (optional)',
+                border: OutlineInputBorder(),
+              ),
+              maxLines: 2,
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () {
+            final String url = _urlController.text.trim();
+            if (url.isEmpty) {
+              setState(() => _error = 'Paste the link URL.');
+              return;
+            }
+            final String title = _titleController.text.trim();
+            final String description = _descriptionController.text.trim();
+            Navigator.of(context).pop(
+              JournalBlock.link(
+                url: url,
+                title: title.isEmpty ? null : title,
+                description: description.isEmpty ? null : description,
+              ),
+            );
           },
           child: const Text('Add'),
         ),

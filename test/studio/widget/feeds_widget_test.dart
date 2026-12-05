@@ -548,7 +548,9 @@ void main() {
     expect(find.byType(JournalEntryCard), findsNothing);
   });
 
-  testWidgets('category chips do not filter journals', (tester) async {
+  testWidgets('category chips filter journals by their category', (
+    tester,
+  ) async {
     await resetFeeds();
     await resetNotes();
     await repository.insert(
@@ -585,13 +587,22 @@ void main() {
     await tester.pumpAndSettle();
 
     // Two categories are present, so the chips show. Picking
-    // News hides the music items — but the journal stays: it
-    // carries its own tags, not a feed category.
+    // News hides the music items — and the journal too: since
+    // build 2 journals carry their own feed category (general
+    // here), so a category chip hides the ones filed under
+    // another category.
     await tester.tap(find.text('News'));
     await tester.pumpAndSettle();
 
     expect(find.text('News item'), findsOneWidget);
     expect(find.text('Music item'), findsNothing);
+    expect(find.text('Journal entry one'), findsNothing);
+    expect(find.byType(JournalEntryCard), findsNothing);
+
+    // Back to All: the journal is in the stream again.
+    await tester.tap(find.text('All'));
+    await tester.pumpAndSettle();
+
     expect(find.text('Journal entry one'), findsOneWidget);
     expect(find.byType(JournalEntryCard), findsOneWidget);
   });

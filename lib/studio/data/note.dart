@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:e1547/studio/data/feed.dart';
 import 'package:e1547/studio/data/journal_block.dart';
 import 'package:flutter/foundation.dart';
 
@@ -147,6 +148,7 @@ class StudioNote {
     this.subtitle,
     this.heroImage,
     this.heroMode,
+    this.category = FeedCategory.general,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) : createdAt = createdAt ?? _epoch,
@@ -221,6 +223,7 @@ class StudioNote {
       subtitle: row['subtitle'] as String?,
       heroImage: row['hero_image'] as String?,
       heroMode: NoteHeroMode.fromName(row['hero_mode'] as String?),
+      category: FeedCategory.fromName(row['category'] as String?),
       createdAt: parseDate(row['created_at']),
       updatedAt: parseDate(row['updated_at']),
     );
@@ -273,6 +276,11 @@ class StudioNote {
   /// How the hero shows: one image large, or a grid.
   final NoteHeroMode? heroMode;
 
+  /// The feed category the journal appears under in Feeds (see
+  /// [FeedCategory]) — picked when the journal is created.
+  /// Rows written before schema v23 read as general.
+  final FeedCategory category;
+
   final DateTime createdAt;
 
   final DateTime updatedAt;
@@ -300,6 +308,7 @@ class StudioNote {
     'subtitle': subtitle,
     'hero_image': heroImage,
     'hero_mode': heroMode?.name,
+    'category': category.name,
     'created_at': createdAt.toIso8601String(),
     'updated_at': updatedAt.toIso8601String(),
   };
@@ -317,6 +326,7 @@ class StudioNote {
     String? subtitle,
     String? heroImage,
     NoteHeroMode? heroMode,
+    FeedCategory? category,
     DateTime? createdAt,
     DateTime? updatedAt,
 
@@ -345,6 +355,7 @@ class StudioNote {
     subtitle: clearSubtitle ? null : (subtitle ?? this.subtitle),
     heroImage: clearHeroImage ? null : (heroImage ?? this.heroImage),
     heroMode: clearHeroMode ? null : (heroMode ?? this.heroMode),
+    category: category ?? this.category,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
   );

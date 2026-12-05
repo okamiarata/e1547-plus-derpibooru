@@ -268,7 +268,7 @@ void main() {
     test('a fresh in-memory database has the nsfw columns', () async {
       final AppDatabase sqlite = AppDatabase(NativeDatabase.memory());
       addTearDown(sqlite.close);
-      expect(sqlite.schemaVersion, 22);
+      expect(sqlite.schemaVersion, 23);
       final List<QueryRow> markColumns = await sqlite
           .customSelect('PRAGMA table_info(studio_published_table)')
           .get();

@@ -1,4 +1,8 @@
+import 'dart:convert';
+
+import 'package:e1547/studio/data/feed.dart';
 import 'package:e1547/studio/data/journal_block.dart';
+import 'package:e1547/studio/data/note.dart';
 
 /// Whether a story is a plain story or a fan fic. Fan fics can
 /// cast mainstream characters too (the cast picker widens to
@@ -38,6 +42,9 @@ class CharacterStory {
     this.finished = false,
     this.nsfw = false,
     this.kind = CharacterStoryKind.story,
+    this.cover,
+    this.tags = const [],
+    this.category = FeedCategory.general,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) : createdAt = createdAt ?? _epoch,
@@ -53,6 +60,33 @@ class CharacterStory {
       return _epoch;
     }
 
+    List<String> stringList(Object? raw) {
+      if (raw is String && raw.isNotEmpty) {
+        try {
+          final Object? decoded = jsonDecode(raw);
+          if (decoded is List) {
+            return decoded.map((item) => item.toString()).toList();
+          }
+        } on FormatException {
+          return [];
+        }
+      }
+      return [];
+    }
+
+    NoteImage? cover;
+    final Object? rawCover = row['cover'];
+    if (rawCover is String && rawCover.isNotEmpty) {
+      try {
+        final Object? decoded = jsonDecode(rawCover);
+        if (decoded is Map<String, dynamic>) {
+          cover = NoteImage.fromJson(decoded);
+        }
+      } on FormatException {
+        cover = null;
+      }
+    }
+
     return CharacterStory(
       id: row['id'] as int?,
       title: row['title'] as String? ?? '',
@@ -60,6 +94,9 @@ class CharacterStory {
       finished: (row['finished'] as int? ?? 0) != 0,
       nsfw: (row['nsfw'] as int? ?? 0) != 0,
       kind: CharacterStoryKind.fromName(row['kind'] as String?),
+      cover: cover,
+      tags: stringList(row['tags']),
+      category: FeedCategory.fromName(row['category'] as String?),
       createdAt: parseDate(row['created_at']),
       updatedAt: parseDate(row['updated_at']),
     );
@@ -89,6 +126,21 @@ class CharacterStory {
   /// before schema v22 read as story.
   final CharacterStoryKind kind;
 
+  /// The story's cover image (a file, URL or post link — see
+  /// [NoteImage]), shown on the story card and the detail
+  /// header. Rows written before schema v23 have no cover.
+  final NoteImage? cover;
+
+  /// The story's tags (the Feeds search matches them, like
+  /// journal tags). Rows written before schema v23 read as no
+  /// tags.
+  final List<String> tags;
+
+  /// The feed category the story appears under in Feeds (see
+  /// [FeedCategory]) — picked when the story is created.
+  /// Rows written before schema v23 read as general.
+  final FeedCategory category;
+
   final DateTime createdAt;
 
   final DateTime updatedAt;
@@ -104,6 +156,9 @@ class CharacterStory {
     'finished': finished ? 1 : 0,
     'nsfw': nsfw ? 1 : 0,
     'kind': kind.name,
+    'cover': cover == null ? null : jsonEncode(cover!.toJson()),
+    'tags': jsonEncode(tags),
+    'category': category.name,
     'created_at': createdAt.toIso8601String(),
     'updated_at': updatedAt.toIso8601String(),
   };
@@ -115,8 +170,15 @@ class CharacterStory {
     bool? finished,
     bool? nsfw,
     CharacterStoryKind? kind,
+    NoteImage? cover,
+    List<String>? tags,
+    FeedCategory? category,
     DateTime? createdAt,
     DateTime? updatedAt,
+
+    /// Clears [cover] (copyWith cannot set a nullable field to
+    /// null on its own).
+    bool clearCover = false,
   }) => CharacterStory(
     id: id ?? this.id,
     title: title ?? this.title,
@@ -124,6 +186,9 @@ class CharacterStory {
     finished: finished ?? this.finished,
     nsfw: nsfw ?? this.nsfw,
     kind: kind ?? this.kind,
+    cover: clearCover ? null : (cover ?? this.cover),
+    tags: tags ?? this.tags,
+    category: category ?? this.category,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
   );
@@ -153,6 +218,7 @@ class CharacterChapter {
     this.body = '',
     this.blocks = const [],
     this.position = 0,
+    this.cover,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) : createdAt = createdAt ?? _epoch,
@@ -180,6 +246,19 @@ class CharacterChapter {
       row['blocks'] as String?,
     );
 
+    NoteImage? cover;
+    final Object? rawCover = row['cover'];
+    if (rawCover is String && rawCover.isNotEmpty) {
+      try {
+        final Object? decoded = jsonDecode(rawCover);
+        if (decoded is Map<String, dynamic>) {
+          cover = NoteImage.fromJson(decoded);
+        }
+      } on FormatException {
+        cover = null;
+      }
+    }
+
     return CharacterChapter(
       id: row['id'] as int?,
       storyId: row['story_id'] as int? ?? 0,
@@ -187,6 +266,7 @@ class CharacterChapter {
       body: body,
       blocks: blocks,
       position: row['position'] as int? ?? 0,
+      cover: cover,
       createdAt: parseDate(row['created_at']),
       updatedAt: parseDate(row['updated_at']),
     );
@@ -213,6 +293,12 @@ class CharacterChapter {
   final List<JournalBlock> blocks;
 
   final int position;
+
+  /// The chapter's cover image (a file, URL or post link — see
+  /// [NoteImage]), shown as a thumbnail in the chapter row and
+  /// as the header of the chapter editor. Rows written before
+  /// schema v23 have no cover.
+  final NoteImage? cover;
 
   final DateTime createdAt;
 
@@ -244,6 +330,7 @@ class CharacterChapter {
     'body': body,
     'blocks': journalBlocksToJson(blocks),
     'position': position,
+    'cover': cover == null ? null : jsonEncode(cover!.toJson()),
     'created_at': createdAt.toIso8601String(),
     'updated_at': updatedAt.toIso8601String(),
   };
@@ -255,8 +342,13 @@ class CharacterChapter {
     String? body,
     List<JournalBlock>? blocks,
     int? position,
+    NoteImage? cover,
     DateTime? createdAt,
     DateTime? updatedAt,
+
+    /// Clears [cover] (copyWith cannot set a nullable field to
+    /// null on its own).
+    bool clearCover = false,
   }) => CharacterChapter(
     id: id ?? this.id,
     storyId: storyId ?? this.storyId,
@@ -264,6 +356,7 @@ class CharacterChapter {
     body: body ?? this.body,
     blocks: blocks ?? this.blocks,
     position: position ?? this.position,
+    cover: clearCover ? null : (cover ?? this.cover),
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
   );

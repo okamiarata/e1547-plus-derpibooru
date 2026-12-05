@@ -21,7 +21,7 @@ class FeedRepository {
 
   Future<List<FeedSubscription>> all() async {
     final List<QueryRow> rows = await database
-        .customSelect('SELECT * FROM feeds ORDER BY created_at ASC')
+        .customSelect('SELECT * FROM feeds ORDER BY created_at ASC, id ASC')
         .get();
     return rows.map((row) => FeedSubscription.fromRow(row.data)).toList();
   }
@@ -89,7 +89,9 @@ class UsefulPagesRepository {
 
   Future<List<UsefulPage>> all() async {
     final List<QueryRow> rows = await database
-        .customSelect('SELECT * FROM useful_pages ORDER BY created_at ASC')
+        .customSelect(
+          'SELECT * FROM useful_pages ORDER BY created_at ASC, id ASC',
+        )
         .get();
     return rows.map((row) => UsefulPage.fromRow(row.data)).toList();
   }

@@ -328,14 +328,19 @@ class _BlockMediaTile extends StatelessWidget {
 ///
 /// - Text blocks render as text.
 /// - Consecutive image blocks render together in a grid (never
-///   a list, per the general rule); a single image block still
-///   renders as a one-tile grid. A post-link image block
+///   a list, per the general rule); a single image block on its
+///   own renders large — full-width at its own aspect, the way
+///   images look when you open a pool. An image-grid block
+///   renders its images in a grid. A post-link image block
 ///   resolves to the post's real image through the shared
 ///   post-link resolver — an HTML post page can never render
 ///   as an image.
 /// - Post blocks render as feed-style Cards with the resolved
 ///   post's image, never as list rows and never with the raw
 ///   URL as text.
+/// - Link blocks render as cards (favicon, title, host,
+///   description) that open the link — never bare text with a
+///   hyperlink.
 /// - Reference blocks render as grid tiles, like the
 ///   References grid; character and context blocks render as
 ///   compact cards that open the linked content.
@@ -381,14 +386,23 @@ class BlockListView extends StatelessWidget {
   }
 
   /// The blocks grouped for display: runs of image blocks
-  /// become one grid section, everything else one widget per
-  /// block.
+  /// become one grid section — except a lone image block,
+  /// which renders large on its own (see [_BlockImageLarge]) —
+  /// and everything else one widget per block.
   List<Widget> get _sections {
     final List<Widget> sections = [];
     List<JournalBlock> images = [];
     void flushImages() {
       if (images.isEmpty) return;
-      sections.add(_BlockImageGrid(blocks: images, linkResolver: linkResolver));
+      if (images.length == 1) {
+        sections.add(
+          _BlockImageLarge(block: images.single, linkResolver: linkResolver),
+        );
+      } else {
+        sections.add(
+          _BlockImageGrid(blocks: images, linkResolver: linkResolver),
+        );
+      }
       images = [];
     }
 
@@ -421,6 +435,10 @@ class _BlockDisplay extends StatelessWidget {
         child: Text(block.text, style: Theme.of(context).textTheme.bodyLarge),
       ),
       JournalBlockType.image => const SizedBox.shrink(),
+      JournalBlockType.grid => _BlockImageGrid(
+        blocks: block.gridImages,
+        linkResolver: linkResolver,
+      ),
       JournalBlockType.character => _CharacterBlockTile(
         characterId: block.characterId,
       ),
@@ -434,6 +452,10 @@ class _BlockDisplay extends StatelessWidget {
       ),
       JournalBlockType.context => _ContextBlockTile(
         loreEntryId: block.loreEntryId,
+      ),
+      JournalBlockType.link => _LinkBlockCard(
+        block: block,
+        linkResolver: linkResolver,
       ),
     };
   }
@@ -461,6 +483,373 @@ class _BlockImageGrid extends StatelessWidget {
       itemCount: blocks.length,
       itemBuilder: (context, index) =>
           _BlockImageTile(block: blocks[index], linkResolver: linkResolver),
+    );
+  }
+}
+
+/// One image block on its own: large, full-width, at the
+/// image's own aspect — the way images look when you open a
+/// pool — not a small grid tile. A run of two or more image
+/// blocks still renders as a grid (see [BlockListView]); an
+/// explicit grid comes from an image-grid block.
+class _BlockImageLarge extends StatelessWidget {
+  const _BlockImageLarge({required this.block, this.linkResolver});
+
+  final JournalBlock block;
+
+  final PublicationLinkResolver? linkResolver;
+
+  @override
+  Widget build(BuildContext context) {
+    final String value = block.imageValue;
+    final String? caption = block.imageCaption;
+    switch (block.imageKind) {
+      case 'post':
+        return _ResolvedLargePostTile(
+          url: value,
+          caption: caption,
+          linkResolver: linkResolver,
+        );
+      case 'file':
+        return _LargeLocalFileImage(fileName: value, caption: caption);
+      case 'url':
+      default:
+        // A post link stored as a plain URL still resolves to
+        // the post's image — an HTML post page can never render
+        // as an image.
+        if (!isDirectImageUrl(value) &&
+            parseCharacterPublicationLink(value) != null) {
+          return _ResolvedLargePostTile(
+            url: value,
+            caption: caption,
+            linkResolver: linkResolver,
+          );
+        }
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _NaturalAspectImage(
+                provider: CachedNetworkImageProvider(
+                  value,
+                  cacheManager: context.read<BaseCacheManager>(),
+                ),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (context) => _BlockImageViewerPage(
+                      imageUrl: value,
+                      caption: caption,
+                    ),
+                  ),
+                ),
+              ),
+              if (caption != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4, left: 4, right: 4),
+                  child: Text(
+                    caption,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+            ],
+          ),
+        );
+    }
+  }
+}
+
+/// A post-link image block, large: the resolved post rendered
+/// the way a pool renders it — full-width, natural aspect,
+/// full resolution ([PostComicTile]) — tap opens the gallery
+/// post detail. Failures render the same message card as the
+/// post block, with a retry.
+class _ResolvedLargePostTile extends StatefulWidget {
+  const _ResolvedLargePostTile({
+    required this.url,
+    this.caption,
+    this.linkResolver,
+  });
+
+  final String url;
+
+  final String? caption;
+
+  final PublicationLinkResolver? linkResolver;
+
+  @override
+  State<_ResolvedLargePostTile> createState() => _ResolvedLargePostTileState();
+}
+
+class _ResolvedLargePostTileState extends State<_ResolvedLargePostTile> {
+  late final PublicationLinkResolver _ownResolver = PublicationLinkResolver();
+
+  PublicationLinkResolver get _resolver => widget.linkResolver ?? _ownResolver;
+
+  late Future<PublicationLinkResolution> _resolution;
+
+  @override
+  void initState() {
+    super.initState();
+    _resolution = resolvePostLinkForTile(context, widget.url, _resolver);
+  }
+
+  void _retry() {
+    _resolver.invalidate(widget.url);
+    setState(() {
+      _resolution = resolvePostLinkForTile(context, widget.url, _resolver);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final String host = linkHost(widget.url);
+    return FutureBuilder<PublicationLinkResolution>(
+      future: _resolution,
+      builder: (context, snapshot) {
+        final PublicationLinkResolution? resolution = snapshot.data;
+        return switch (resolution) {
+          PublicationLinkResolved(:final post) => Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                PostComicTile(post: post),
+                if (widget.caption != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4, left: 4, right: 4),
+                    child: Text(
+                      widget.caption!,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          PublicationLinkFailed() => _PostBlockMessageCard(
+            icon: Icons.link_off,
+            title: 'Post',
+            subtitle: 'Could not load post — tap to retry',
+            onTap: _retry,
+          ),
+          PublicationLinkUnsupported() => _PostBlockMessageCard(
+            icon: Icons.photo,
+            title: 'Post',
+            subtitle: host.isEmpty ? null : host,
+            onTap: () => launch(widget.url),
+          ),
+          null =>
+            snapshot.hasError
+                ? _PostBlockMessageCard(
+                    icon: Icons.link_off,
+                    title: 'Post',
+                    subtitle: 'Could not load post — tap to retry',
+                    onTap: _retry,
+                  )
+                : const Card(
+                    child: Padding(
+                      padding: EdgeInsets.all(16),
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                          SizedBox(width: 12),
+                          Text('Loading post…'),
+                        ],
+                      ),
+                    ),
+                  ),
+        };
+      },
+    );
+  }
+}
+
+/// A local-file image block, large: the file from the notes
+/// folder at its own aspect, tap opens it full-screen — or the
+/// placeholder when it is gone.
+class _LargeLocalFileImage extends StatelessWidget {
+  const _LargeLocalFileImage({required this.fileName, this.caption});
+
+  final String fileName;
+
+  final String? caption;
+
+  @override
+  Widget build(BuildContext context) {
+    // A local copy so the null check below promotes: the field
+    // itself does not promote inside the builder closure.
+    final String? caption = this.caption;
+    return FutureBuilder<File?>(
+      future: StudioRepository(
+        database: context.read<AppStorage>().sqlite,
+      ).localNotesFile(fileName),
+      builder: (context, snapshot) {
+        final File? file = snapshot.data;
+        if (file == null) {
+          return const Padding(
+            padding: EdgeInsets.symmetric(vertical: 4),
+            child: Icon(Icons.image_not_supported, size: 48),
+          );
+        }
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _NaturalAspectImage(
+                provider: FileImage(file),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (context) =>
+                        _BlockLocalFileViewerPage(file: file, caption: caption),
+                  ),
+                ),
+              ),
+              if (caption != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4, left: 4, right: 4),
+                  child: Text(
+                    caption,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// An image at its own aspect ratio: the provider is resolved
+/// once to read the intrinsic size, then the image renders
+/// full-width in that aspect — the pool look. The aspect is
+/// clamped so an extremely tall or wide image cannot stretch
+/// the page (0.5–3.0). While the size is unknown a 16:9
+/// placeholder shows; a failed load shows the broken-image
+/// icon.
+class _NaturalAspectImage extends StatefulWidget {
+  const _NaturalAspectImage({required this.provider, this.onTap});
+
+  final ImageProvider provider;
+
+  final VoidCallback? onTap;
+
+  @override
+  State<_NaturalAspectImage> createState() => _NaturalAspectImageState();
+}
+
+class _NaturalAspectImageState extends State<_NaturalAspectImage> {
+  ImageStream? _stream;
+
+  late final ImageStreamListener _listener;
+
+  double? _aspect;
+
+  bool _failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _listener = ImageStreamListener(
+      _onImage,
+      onError: (_, _) {
+        if (mounted) setState(() => _failed = true);
+      },
+    );
+    _stream = widget.provider.resolve(ImageConfiguration.empty);
+    _stream!.addListener(_listener);
+  }
+
+  @override
+  void didUpdateWidget(_NaturalAspectImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.provider != widget.provider) {
+      _stream?.removeListener(_listener);
+      setState(() {
+        _aspect = null;
+        _failed = false;
+      });
+      _stream = widget.provider.resolve(ImageConfiguration.empty);
+      _stream!.addListener(_listener);
+    }
+  }
+
+  void _onImage(ImageInfo info, bool _) {
+    final double aspect = info.image.width / info.image.height;
+    if (mounted) setState(() => _aspect = aspect.clamp(0.5, 3.0));
+  }
+
+  @override
+  void dispose() {
+    _stream?.removeListener(_listener);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_failed) {
+      return const AspectRatio(
+        aspectRatio: 16 / 9,
+        child: Icon(Icons.image_not_supported, size: 48),
+      );
+    }
+    final double? aspect = _aspect;
+    final Widget image = aspect == null
+        ? const AspectRatio(
+            aspectRatio: 16 / 9,
+            child: Center(child: HexagonalLoadingIndicator()),
+          )
+        : AspectRatio(
+            aspectRatio: aspect,
+            child: Image(image: widget.provider, fit: BoxFit.cover),
+          );
+    final VoidCallback? onTap = widget.onTap;
+    if (onTap == null) return image;
+    return InkWell(onTap: onTap, child: image);
+  }
+}
+
+/// A local file full-screen, like [_BlockImageViewerPage] for
+/// URLs: the image contained, with its caption below.
+class _BlockLocalFileViewerPage extends StatelessWidget {
+  const _BlockLocalFileViewerPage({required this.file, this.caption});
+
+  final File file;
+
+  final String? caption;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: const TransparentAppBar(
+        child: DefaultAppBar(title: Text('Image')),
+      ),
+      drawer: const RouterDrawer(),
+      body: Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Expanded(
+              child: Image.file(
+                file,
+                fit: BoxFit.contain,
+                errorBuilder: (context, error, stackTrace) =>
+                    const Icon(Icons.image_not_supported, size: 48),
+              ),
+            ),
+            if (caption != null)
+              Padding(padding: const EdgeInsets.all(16), child: Text(caption!)),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -810,6 +1199,106 @@ class _PostBlockMessageCard extends StatelessWidget {
                       Text(
                         subtitle!,
                         style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A link block as a card — never bare text with a hyperlink:
+/// the site's favicon, the user's title (or the host when
+/// there is none), the host, and the user's description. Tap
+/// opens a gallery post link in the app, anything else in the
+/// browser. There is no metadata fetch: the title and
+/// description are the user's own words (see [JournalBlock.link]).
+class _LinkBlockCard extends StatelessWidget {
+  const _LinkBlockCard({required this.block, this.linkResolver});
+
+  final JournalBlock block;
+
+  final PublicationLinkResolver? linkResolver;
+
+  Future<void> _open(BuildContext context) async {
+    final String url = block.linkUrl?.trim() ?? '';
+    if (url.isEmpty) return;
+    if (parseCharacterPublicationLink(url) != null) {
+      final PublicationLinkResolver resolver =
+          linkResolver ?? PublicationLinkResolver();
+      final PublicationLinkResolution resolution = await resolvePostLinkForTile(
+        context,
+        url,
+        resolver,
+      );
+      if (!context.mounted) return;
+      if (resolution is PublicationLinkResolved) {
+        pushResolvedPostDetail(context, resolution.post);
+        return;
+      }
+    }
+    await launch(url);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final String url = block.linkUrl?.trim() ?? '';
+    final String host = linkHost(url);
+    final String title = block.linkTitle?.trim().isNotEmpty == true
+        ? block.linkTitle!.trim()
+        : (host.isEmpty ? url : host);
+    final String? description = block.linkDescription?.trim().isEmpty == true
+        ? null
+        : block.linkDescription?.trim();
+    final String? faviconUrl = usefulPageFaviconUrl(url);
+    return Card(
+      child: InkWell(
+        onTap: url.isEmpty ? null : () => _open(context),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 48,
+                height: 48,
+                child: faviconUrl == null
+                    ? const Icon(Icons.link, size: 40)
+                    : CachedNetworkImage(
+                        imageUrl: faviconUrl,
+                        cacheManager: context.read<BaseCacheManager>(),
+                        fit: BoxFit.contain,
+                        errorWidget: (context, url, error) =>
+                            const Icon(Icons.link, size: 40),
+                      ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    if (host.isNotEmpty)
+                      Text(
+                        host,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    if (description != null)
+                      Text(
+                        description,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
                       ),
                   ],
                 ),

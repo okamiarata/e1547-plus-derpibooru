@@ -549,6 +549,27 @@ CREATE TABLE IF NOT EXISTS lore_entries (
 );
 ''';
 
+/// Build 2 additions (schema v23): story and chapter covers,
+/// story tags, and the feed category of stories and journals.
+///
+/// - New columns are nullable or carry a default, so existing
+///   rows survive: story/chapter `cover` is null (no cover),
+///   story `tags` defaults to `'[]'`, and `category` defaults
+///   to `'general'` on stories and journals.
+/// - No backfill: old stories and journals keep their dates —
+///   their `updated_at` already exists (see the v22 notes), so
+///   the feed orders them by it without a migration.
+///
+/// Run after `studioTablesV22Sql` on fresh installs and under
+/// `if (from < 23)` on upgrade.
+const String studioTablesV23Sql = '''
+ALTER TABLE character_stories_table ADD COLUMN cover TEXT;
+ALTER TABLE character_stories_table ADD COLUMN tags TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE character_stories_table ADD COLUMN category TEXT NOT NULL DEFAULT 'general';
+ALTER TABLE character_chapters_table ADD COLUMN cover TEXT;
+ALTER TABLE studio_notes_table ADD COLUMN category TEXT NOT NULL DEFAULT 'general';
+''';
+
 @DriftDatabase(
   tables: [
     IdentitiesTable,
@@ -567,7 +588,7 @@ class AppDatabase extends $AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 22;
+  int get schemaVersion => 23;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -587,6 +608,7 @@ class AppDatabase extends $AppDatabase {
         await customStatement(worksCharacterV20Sql);
         await customStatement(characterStoriesV21Sql);
         await customStatement(studioTablesV22Sql);
+        await customStatement(studioTablesV23Sql);
         await customStatement('''
               CREATE TRIGGER delete_identity_follows
               AFTER DELETE ON identities_table
@@ -723,6 +745,9 @@ class AppDatabase extends $AppDatabase {
             ],
           );
         }
+      }
+      if (from < 23) {
+        await customStatement(studioTablesV23Sql);
       }
     },
     beforeOpen: (details) => customStatement('PRAGMA foreign_keys = ON'),

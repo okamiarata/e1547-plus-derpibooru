@@ -10,6 +10,7 @@ export 'contact_detail.dart';
 export 'contact_editor.dart';
 export 'contact_list.dart';
 export 'contact_networks.dart';
+export 'cover_image.dart';
 export 'creator_home.dart';
 export 'creator_search.dart';
 export 'detail.dart';

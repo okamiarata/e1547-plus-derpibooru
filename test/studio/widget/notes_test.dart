@@ -396,6 +396,15 @@ void main() {
   });
 
   testWidgets('creating a journal from the page', (tester) async {
+    // A taller viewport: the editor now holds the category
+    // chooser and hero picker above the block editor, and on
+    // the default surface the Add-block chip sits below the
+    // fold. NOTE: this harness runs at devicePixelRatio 3.0,
+    // so set it to 1.0 first — setting physicalSize alone
+    // shrinks the tree to 266x466 and everything overflows.
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(800, 1400);
+    addTearDown(tester.view.reset);
     await pumpPage(tester);
     await tester.tap(find.byTooltip('Add note or journal'));
     await settlePage(tester);

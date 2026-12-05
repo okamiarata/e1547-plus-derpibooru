@@ -90,6 +90,16 @@ void main() {
   }
 
   testWidgets('create dialog offers Story or Fan Fic', (tester) async {
+    // A taller viewport: the dialog now holds cover + tags +
+    // category above the kind chooser, and on the default
+    // surface the chooser sits below the fold. NOTE: this
+    // harness runs at devicePixelRatio 3.0, so the physical
+    // size must be scaled by it (physical 2400x4200 = logical
+    // 800x1400); setting 800x1400 directly shrinks the tree
+    // to 266x466 and the dialog overflows.
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(800, 1400);
+    addTearDown(tester.view.reset);
     await pumpStories(tester);
     await tester.tap(find.text('Add story'));
     await env.settle(tester, animating: true);

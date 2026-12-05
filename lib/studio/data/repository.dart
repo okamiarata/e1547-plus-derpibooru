@@ -93,7 +93,9 @@ class CharacterRepository {
 
   Future<List<StudioCharacter>> all() async {
     final List<QueryRow> rows = await database
-        .customSelect('SELECT * FROM characters_table ORDER BY updated_at DESC')
+        .customSelect(
+          'SELECT * FROM characters_table ORDER BY updated_at DESC, id DESC',
+        )
         .get();
     return rows.map((row) => StudioCharacter.fromRow(row.data)).toList();
   }
@@ -185,7 +187,7 @@ class CharacterRepository {
   Future<List<CharacterCampaign>> allCampaigns() async {
     final List<QueryRow> rows = await database
         .customSelect(
-          'SELECT * FROM character_campaigns_table ORDER BY updated_at DESC',
+          'SELECT * FROM character_campaigns_table ORDER BY updated_at DESC, id DESC',
         )
         .get();
     return rows.map((row) => CharacterCampaign.fromRow(row.data)).toList();
@@ -399,7 +401,7 @@ class CharacterRepository {
     final List<QueryRow> rows = await database
         .customSelect(
           'SELECT * FROM character_creation_tasks_table ORDER BY '
-          'done ASC, due_date IS NULL ASC, due_date ASC, updated_at DESC',
+          'done ASC, due_date IS NULL ASC, due_date ASC, updated_at DESC, id ASC',
         )
         .get();
     return rows.map((row) => CharacterCreationTask.fromRow(row.data)).toList();
@@ -480,24 +482,35 @@ class CharacterRepository {
     'finished',
     'nsfw',
     'kind',
+    'cover',
+    'tags',
+    'category',
     'created_at',
     'updated_at',
   ];
 
-  List<Object?> _storyValues(CharacterStory story) => [
-    story.title,
-    story.synopsis,
-    if (story.finished) 1 else 0,
-    if (story.nsfw) 1 else 0,
-    story.kind.name,
-    story.createdAt.toIso8601String(),
-    story.updatedAt.toIso8601String(),
-  ];
+  List<Object?> _storyValues(CharacterStory story) {
+    final String? cover = story.cover == null
+        ? null
+        : jsonEncode(story.cover!.toJson());
+    return [
+      story.title,
+      story.synopsis,
+      if (story.finished) 1 else 0,
+      if (story.nsfw) 1 else 0,
+      story.kind.name,
+      cover,
+      jsonEncode(story.tags),
+      story.category.name,
+      story.createdAt.toIso8601String(),
+      story.updatedAt.toIso8601String(),
+    ];
+  }
 
   Future<List<CharacterStory>> allStories() async {
     final List<QueryRow> rows = await database
         .customSelect(
-          'SELECT * FROM character_stories_table ORDER BY updated_at DESC',
+          'SELECT * FROM character_stories_table ORDER BY updated_at DESC, id DESC',
         )
         .get();
     return rows.map((row) => CharacterStory.fromRow(row.data)).toList();
@@ -553,6 +566,19 @@ class CharacterRepository {
     version.value++;
   }
 
+  /// Bumps [storyId]'s modification date to now: a chapter or
+  /// cast change modifies the story, so the story resurfaces
+  /// in the feed and the stories list by its updated date
+  /// (build 2 — the story's own edits already bump it through
+  /// [updateStory]).
+  Future<void> touchStory(int storyId) async {
+    await database.customStatement(
+      'UPDATE character_stories_table SET updated_at = ? WHERE id = ?',
+      [DateTime.now().toIso8601String(), storyId],
+    );
+    version.value++;
+  }
+
   /// Deletes the story, its chapters and its cast rows (no
   /// foreign-key cascade is declared on the tables — see
   /// storage.dart v21).
@@ -580,6 +606,7 @@ class CharacterRepository {
     'body',
     'blocks',
     'position',
+    'cover',
     'created_at',
     'updated_at',
   ];
@@ -592,12 +619,16 @@ class CharacterRepository {
     final String body = chapter.blocks.isEmpty
         ? chapter.body
         : chapter.blocksPlainText;
+    final String? cover = chapter.cover == null
+        ? null
+        : jsonEncode(chapter.cover!.toJson());
     return [
       chapter.storyId,
       chapter.title,
       body,
       journalBlocksToJson(chapter.blocks),
       chapter.position,
+      cover,
       chapter.createdAt.toIso8601String(),
       chapter.updatedAt.toIso8601String(),
     ];
@@ -643,6 +674,7 @@ class CharacterRepository {
     final QueryRow idRow = await database
         .customSelect('SELECT last_insert_rowid() AS id')
         .getSingle();
+    await touchStory(chapter.storyId);
     version.value++;
     return idRow.read<int>('id');
   }
@@ -660,14 +692,25 @@ class CharacterRepository {
       'UPDATE character_chapters_table SET $assignments WHERE id = ?',
       [..._chapterValues(stored), id],
     );
+    await touchStory(chapter.storyId);
     version.value++;
   }
 
   Future<void> deleteChapter(int id) async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT story_id FROM character_chapters_table WHERE id = ?',
+          variables: [Variable.withInt(id)],
+        )
+        .get();
+    final int? storyId = rows.isEmpty
+        ? null
+        : rows.single.read<int>('story_id');
     await database.customStatement(
       'DELETE FROM character_chapters_table WHERE id = ?',
       [id],
     );
+    if (storyId != null) await touchStory(storyId);
     version.value++;
   }
 
@@ -690,6 +733,7 @@ class CharacterRepository {
       'UPDATE character_chapters_table SET position = ? WHERE id = ?',
       [chapter.position, other.id],
     );
+    await touchStory(chapter.storyId);
     version.value++;
   }
 
@@ -724,6 +768,7 @@ class CharacterRepository {
       '(story_id, character_id, created_at) VALUES (?, ?, ?)',
       [storyId, characterId, DateTime.now().toIso8601String()],
     );
+    await touchStory(storyId);
     version.value++;
   }
 
@@ -733,6 +778,7 @@ class CharacterRepository {
       'WHERE story_id = ? AND character_id = ?',
       [storyId, characterId],
     );
+    await touchStory(storyId);
     version.value++;
   }
 
@@ -761,7 +807,7 @@ class CharacterRepository {
     final List<QueryRow> rows = await database
         .customSelect(
           'SELECT * FROM character_relationships WHERE character_id = ? '
-          'ORDER BY created_at ASC',
+          'ORDER BY created_at ASC, id ASC',
           variables: [Variable.withInt(characterId)],
         )
         .get();
