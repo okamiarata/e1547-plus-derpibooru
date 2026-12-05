@@ -771,11 +771,18 @@ Future<({CharacterImage image, String fileName})?> _pickImage(
   ContactRepository repository,
   void Function(String message) onError,
 ) async {
-  final FilePickerResult? result = await FilePicker.platform.pickFiles(
-    dialogTitle: 'Pick a picture for this contact',
-    type: FileType.image,
-    withData: true,
-  );
+  final FilePickerResult? result;
+  try {
+    result = await FilePicker.platform.pickFiles(
+      dialogTitle: 'Pick a picture for this contact',
+      type: FileType.custom,
+      allowedExtensions: studioImagePickerExtensions,
+      withData: true,
+    );
+  } on Object catch (e) {
+    onError('Could not pick a file: $e');
+    return null;
+  }
   final List<PlatformFile> picked = result?.files ?? [];
   if (picked.isEmpty) return null;
   try {

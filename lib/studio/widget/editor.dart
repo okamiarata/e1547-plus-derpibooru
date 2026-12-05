@@ -266,16 +266,24 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
   }
 
   Future<void> _pickImages() async {
-    final FilePickerResult? result = await FilePicker.platform.pickFiles(
-      dialogTitle: 'Pick images for this character',
-      type: FileType.image,
-      allowMultiple: true,
-      // On Android the picker can return a content URI it cannot
-      // resolve to a path (PlatformFile.path == null, e.g. picking
-      // from Google Photos): withData keeps the bytes so the file
-      // still saves instead of being silently dropped.
-      withData: true,
-    );
+    final FilePickerResult? result;
+    try {
+      result = await FilePicker.platform.pickFiles(
+        dialogTitle: 'Pick images for this character',
+        type: FileType.custom,
+        allowedExtensions: studioImagePickerExtensions,
+        allowMultiple: true,
+        // On Android the picker can return a content URI it cannot
+        // resolve to a path (PlatformFile.path == null, e.g. picking
+        // from Google Photos): withData keeps the bytes so the file
+        // still saves instead of being silently dropped.
+        withData: true,
+      );
+    } on Object catch (e) {
+      if (!mounted) return;
+      setState(() => _formError = 'Could not pick a file: $e');
+      return;
+    }
     final List<PlatformFile> picked = result?.files ?? [];
     if (picked.isEmpty || !mounted) return;
     setState(() => _pendingImages.addAll(picked));

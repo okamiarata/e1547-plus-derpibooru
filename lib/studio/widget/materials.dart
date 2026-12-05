@@ -8,6 +8,26 @@ import 'package:e1547/tag/tag.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
+/// The image extensions the studio image pickers accept. A
+/// [FileType.custom] pick with these extensions opens the
+/// system Files UI (`ACTION_OPEN_DOCUMENT`) on Android, while
+/// [FileType.image] fires the Gallery app (`ACTION_PICK`) —
+/// whose round-trip fails on some phones: the chooser opens,
+/// a file is chosen, and nothing arrives in the app. Every
+/// studio image picker routes through this list (see
+/// [FilePicker] call sites in notes, block_editor, editor,
+/// contact_editor, published, templates, materials and
+/// manual_editor).
+const List<String> studioImagePickerExtensions = [
+  'jpg',
+  'jpeg',
+  'png',
+  'gif',
+  'webp',
+  'heic',
+  'heif',
+];
+
 /// The Materials page (round 24, E): the artist's library of
 /// physical materials — what it is, where to buy it, what it
 /// costs and how much is left.
@@ -824,15 +844,23 @@ class _MaterialDialogState extends State<_MaterialDialog> {
   }
 
   Future<void> _pickFile() async {
-    final FilePickerResult? result = await FilePicker.platform.pickFiles(
-      dialogTitle: 'Pick an image for this material',
-      type: FileType.image,
-      // On Android the picker can return a content URI it cannot
-      // resolve to a path (PlatformFile.path == null, e.g. picking
-      // from Google Photos): withData keeps the bytes so the file
-      // still saves instead of being silently dropped.
-      withData: true,
-    );
+    final FilePickerResult? result;
+    try {
+      result = await FilePicker.platform.pickFiles(
+        dialogTitle: 'Pick an image for this material',
+        type: FileType.custom,
+        allowedExtensions: studioImagePickerExtensions,
+        // On Android the picker can return a content URI it cannot
+        // resolve to a path (PlatformFile.path == null, e.g. picking
+        // from Google Photos): withData keeps the bytes so the file
+        // still saves instead of being silently dropped.
+        withData: true,
+      );
+    } on Object catch (e) {
+      if (!mounted) return;
+      setState(() => _error = 'Could not pick a file: $e');
+      return;
+    }
     final List<PlatformFile> picked = result?.files ?? [];
     if (picked.isEmpty || !mounted) return;
     setState(() {

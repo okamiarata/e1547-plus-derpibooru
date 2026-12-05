@@ -129,6 +129,11 @@ void main() {
     await tester.pump();
 
     expect(picker.withDataRequested, isTrue);
+    // The pick routes through the system Files UI (custom
+    // type with the shared image extensions), not the Gallery
+    // app's FileType.image path.
+    expect(picker.typeRequested, FileType.custom);
+    expect(picker.allowedExtensionsRequested, studioImagePickerExtensions);
     expect(find.byType(MaterialImageView), findsOneWidget);
     // The name field by label: TextField.first is the page's
     // search field behind the dialog, and typing the name there
@@ -178,6 +183,24 @@ void main() {
     expect(find.textContaining('Could not save that image'), findsOneWidget);
     expect(await tester.runAsync(() => repository.allMaterials()), isEmpty);
   });
+
+  testWidgets('a picker failure shows an error', (tester) async {
+    final _FakeFilePicker picker = _FakeFilePicker([])
+      ..errorToThrow = Exception('no app to handle the pick');
+    FilePicker.platform = picker;
+
+    await openNewMaterialDialog(tester);
+    await tester.tap(find.text('Pick a file'));
+    await env.settle(tester, animating: true);
+
+    // The dialog stays open with a visible error instead of
+    // silently dropping the failed pick.
+    expect(find.text('New material'), findsOneWidget);
+    expect(find.textContaining('Could not pick a file:'), findsOneWidget);
+    expect(picker.typeRequested, FileType.custom);
+    expect(picker.allowedExtensionsRequested, studioImagePickerExtensions);
+    expect(await tester.runAsync(() => repository.allMaterials()), isEmpty);
+  });
 }
 
 /// A [FilePicker] that returns a fixed list of files, recording
@@ -189,6 +212,16 @@ class _FakeFilePicker extends FilePicker {
   final List<PlatformFile> files;
 
   bool? withDataRequested;
+
+  /// The pick type and extensions the caller asked for, and an
+  /// optional error the pick throws — the studio pickers must
+  /// ask for the custom image type (system Files UI), not
+  /// [FileType.image] (Gallery app), and a failure must surface.
+  FileType? typeRequested;
+
+  List<String>? allowedExtensionsRequested;
+
+  Exception? errorToThrow;
 
   @override
   Future<FilePickerResult?> pickFiles({
@@ -206,6 +239,9 @@ class _FakeFilePicker extends FilePicker {
     bool readSequential = false,
   }) async {
     withDataRequested = withData;
+    typeRequested = type;
+    allowedExtensionsRequested = allowedExtensions;
+    if (errorToThrow != null) throw errorToThrow!;
     return FilePickerResult(files);
   }
 }

@@ -2129,11 +2129,19 @@ class _AddNoteImageDialogState extends State<_AddNoteImageDialog> {
   /// as the manual add (Android content URIs can come back
   /// with no path, only bytes).
   Future<void> _pickFile() async {
-    final FilePickerResult? result = await FilePicker.platform.pickFiles(
-      dialogTitle: 'Pick an image for this note',
-      type: FileType.image,
-      withData: true,
-    );
+    final FilePickerResult? result;
+    try {
+      result = await FilePicker.platform.pickFiles(
+        dialogTitle: 'Pick an image for this note',
+        type: FileType.custom,
+        allowedExtensions: studioImagePickerExtensions,
+        withData: true,
+      );
+    } on Object catch (e) {
+      if (!mounted) return;
+      setState(() => _error = 'Could not pick a file: $e');
+      return;
+    }
     final List<PlatformFile> picked = result?.files ?? [];
     if (picked.isEmpty || !mounted) return;
     setState(() {

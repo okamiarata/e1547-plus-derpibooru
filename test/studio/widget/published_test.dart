@@ -627,6 +627,11 @@ void main() {
       await env.settle(tester, animating: true);
 
       expect(picker.withDataRequested, isTrue);
+      // The pick routes through the system Files UI (custom
+      // type with the shared image extensions), not the Gallery
+      // app's FileType.image path.
+      expect(picker.typeRequested, FileType.custom);
+      expect(picker.allowedExtensionsRequested, studioImagePickerExtensions);
       // The bytes store writes real files: env.settle only
       // tracks HTTP in-flight, not file I/O, so the editor
       // opens after settle's window closes. Wait for it with
@@ -711,6 +716,27 @@ void main() {
       // by its own pick button.)
       expect(find.text('Pick a file'), findsOneWidget);
       expect(find.textContaining('Could not save that image'), findsOneWidget);
+      expect(
+        await tester.runAsync(() => repository.allManualPublished()),
+        isEmpty,
+      );
+    });
+
+    testWidgets('a picker failure shows an error', (tester) async {
+      final _FakeFilePicker picker = _FakeFilePicker([])
+        ..errorToThrow = Exception('no app to handle the pick');
+      FilePicker.platform = picker;
+
+      await openAddDialog(tester);
+      await tester.tap(find.text('Pick a file'));
+      await env.settle(tester, animating: true);
+
+      // The dialog stays open with a visible error instead of
+      // silently dropping the failed pick.
+      expect(find.text('Pick a file'), findsOneWidget);
+      expect(find.textContaining('Could not pick a file:'), findsOneWidget);
+      expect(picker.typeRequested, FileType.custom);
+      expect(picker.allowedExtensionsRequested, studioImagePickerExtensions);
       expect(
         await tester.runAsync(() => repository.allManualPublished()),
         isEmpty,
@@ -956,6 +982,16 @@ class _FakeFilePicker extends FilePicker {
 
   bool? withDataRequested;
 
+  /// The pick type and extensions the caller asked for, and an
+  /// optional error the pick throws — the studio pickers must
+  /// ask for the custom image type (system Files UI), not
+  /// [FileType.image] (Gallery app), and a failure must surface.
+  FileType? typeRequested;
+
+  List<String>? allowedExtensionsRequested;
+
+  Exception? errorToThrow;
+
   @override
   Future<FilePickerResult?> pickFiles({
     String? dialogTitle,
@@ -972,6 +1008,9 @@ class _FakeFilePicker extends FilePicker {
     bool readSequential = false,
   }) async {
     withDataRequested = withData;
+    typeRequested = type;
+    allowedExtensionsRequested = allowedExtensions;
+    if (errorToThrow != null) throw errorToThrow!;
     return FilePickerResult(files);
   }
 }

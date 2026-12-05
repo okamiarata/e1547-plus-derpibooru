@@ -161,6 +161,11 @@ void main() {
 
     // The picker was asked for bytes (Android content URIs).
     expect(picker.withDataRequested, isTrue);
+    // The pick routes through the system Files UI (custom
+    // type with the shared image extensions), not the Gallery
+    // app's FileType.image path.
+    expect(picker.typeRequested, FileType.custom);
+    expect(picker.allowedExtensionsRequested, studioImagePickerExtensions);
     final JournalBlock block = latest.single;
     expect(block.imageKind, 'file');
     // The stored file is really in the notes folder.
@@ -212,10 +217,78 @@ void main() {
     await pumpUntil(tester, () => find.byType(Image).evaluate().isNotEmpty);
 
     expect(picker.withDataRequested, isTrue);
+    // The pick routes through the system Files UI (custom
+    // type with the shared image extensions), not the Gallery
+    // app's FileType.image path.
+    expect(picker.typeRequested, FileType.custom);
+    expect(picker.allowedExtensionsRequested, studioImagePickerExtensions);
     expect(find.byType(Image), findsOneWidget);
     // The grid tile shows the picked file's name below the
     // image — not the store's timestamped name.
     expect(find.text('attached.png'), findsOneWidget);
+  });
+
+  testWidgets('block editor picker failure shows an error', (tester) async {
+    final _FakeFilePicker picker = _FakeFilePicker([])
+      ..errorToThrow = Exception('no app to handle the pick');
+    FilePicker.platform = picker;
+    List<JournalBlock> latest = const [];
+    await tester.pumpWidget(
+      wrap(
+        _EditorHost(
+          initialBlocks: const [],
+          onChanged: (blocks) => latest = blocks,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Add block'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add Image'));
+    await tester.pumpAndSettle();
+    await tester.tap(dialogText('File'));
+    await tester.pumpAndSettle();
+    await tester.tap(dialogText('Pick a file'));
+    await tester.pumpAndSettle();
+
+    // The dialog stays open with a visible error instead of
+    // silently dropping the failed pick.
+    expect(find.text('Add image'), findsOneWidget);
+    expect(find.textContaining('Could not pick a file:'), findsOneWidget);
+    expect(picker.typeRequested, FileType.custom);
+    expect(latest, isEmpty);
+  });
+
+  testWidgets('note attach picker failure shows an error', (tester) async {
+    final _FakeFilePicker picker = _FakeFilePicker([])
+      ..errorToThrow = Exception('no app to handle the pick');
+    FilePicker.platform = picker;
+    // A tall surface: the editor is a lazy ListView and the
+    // 'Attach image' button sits below the fold otherwise.
+    tester.view.physicalSize = const Size(800, 2400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      wrap(const NoteEditorPage(initialType: StudioNoteType.note)),
+    );
+    await pumpUntil(
+      tester,
+      () => find.text('Attach image').evaluate().isNotEmpty,
+    );
+
+    await tester.tap(find.text('Attach image'));
+    await tester.pumpAndSettle();
+    await tester.tap(dialogText('File'));
+    await tester.pumpAndSettle();
+    await tester.tap(dialogText('Pick a file'));
+    await tester.pumpAndSettle();
+
+    // The dialog stays open with a visible error instead of
+    // silently dropping the failed pick.
+    expect(find.textContaining('Could not pick a file:'), findsOneWidget);
+    expect(picker.typeRequested, FileType.custom);
   });
 
   testWidgets('a local-file hero renders as the journal card image', (
@@ -263,6 +336,16 @@ class _FakeFilePicker extends FilePicker {
 
   bool? withDataRequested;
 
+  /// The pick type and extensions the caller asked for, and an
+  /// optional error the pick throws — the studio pickers must
+  /// ask for the custom image type (system Files UI), not
+  /// [FileType.image] (Gallery app), and a failure must surface.
+  FileType? typeRequested;
+
+  List<String>? allowedExtensionsRequested;
+
+  Exception? errorToThrow;
+
   @override
   Future<FilePickerResult?> pickFiles({
     String? dialogTitle,
@@ -279,6 +362,9 @@ class _FakeFilePicker extends FilePicker {
     bool readSequential = false,
   }) async {
     withDataRequested = withData;
+    typeRequested = type;
+    allowedExtensionsRequested = allowedExtensions;
+    if (errorToThrow != null) throw errorToThrow!;
     return FilePickerResult(files);
   }
 }

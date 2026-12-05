@@ -1267,7 +1267,8 @@ class _CreateDepictedDialogState extends State<_CreateDepictedDialog> {
     try {
       result = await FilePicker.platform.pickFiles(
         dialogTitle: 'Pick a character image',
-        type: FileType.image,
+        type: FileType.custom,
+        allowedExtensions: studioImagePickerExtensions,
         // Same bytes fallback as the manual add: Android content
         // URIs can come back with no path, only bytes.
         withData: true,

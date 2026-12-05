@@ -137,6 +137,11 @@ void main() {
     final _FakeFilePicker picker = await pickBytes(tester, 'avatar.png');
 
     expect(picker.withDataRequested, isTrue);
+    // The pick routes through the system Files UI (custom
+    // type with the shared image extensions), not the Gallery
+    // app's FileType.image path.
+    expect(picker.typeRequested, FileType.custom);
+    expect(picker.allowedExtensionsRequested, studioImagePickerExtensions);
     // The tile shows the image (avatar circle + grid tile both
     // render the stored file) and the picked file's name below
     // it — not the store's timestamped name.
@@ -151,6 +156,23 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('avatar.png'), findsNothing);
     expect(find.byType(Image), findsNothing);
+  });
+
+  testWidgets('a picker failure shows an error', (tester) async {
+    final _FakeFilePicker picker = _FakeFilePicker([])
+      ..errorToThrow = Exception('no app to handle the pick');
+    FilePicker.platform = picker;
+
+    await openDialog(tester);
+    await tester.tap(dialogText('Pick from device'));
+    await tester.pumpAndSettle();
+
+    // The dialog stays open with a visible error instead of
+    // silently dropping the failed pick.
+    expect(find.text('Add a contact'), findsOneWidget);
+    expect(find.textContaining('Could not pick a file:'), findsOneWidget);
+    expect(picker.typeRequested, FileType.custom);
+    expect(picker.allowedExtensionsRequested, studioImagePickerExtensions);
   });
 
   testWidgets('bytes-only pick saves the local image with the contact', (
@@ -221,6 +243,16 @@ class _FakeFilePicker extends FilePicker {
 
   bool? withDataRequested;
 
+  /// The pick type and extensions the caller asked for, and an
+  /// optional error the pick throws — the studio pickers must
+  /// ask for the custom image type (system Files UI), not
+  /// [FileType.image] (Gallery app), and a failure must surface.
+  FileType? typeRequested;
+
+  List<String>? allowedExtensionsRequested;
+
+  Exception? errorToThrow;
+
   @override
   Future<FilePickerResult?> pickFiles({
     String? dialogTitle,
@@ -237,6 +269,9 @@ class _FakeFilePicker extends FilePicker {
     bool readSequential = false,
   }) async {
     withDataRequested = withData;
+    typeRequested = type;
+    allowedExtensionsRequested = allowedExtensions;
+    if (errorToThrow != null) throw errorToThrow!;
     return FilePickerResult(files);
   }
 }

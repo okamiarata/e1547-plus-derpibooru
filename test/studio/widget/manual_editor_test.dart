@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -5,6 +6,7 @@ import 'package:e1547/app/app.dart';
 import 'package:e1547/query/query.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -439,6 +441,110 @@ void main() {
       );
     });
 
+    testWidgets('depicted character image pick stores the file', (
+      tester,
+    ) async {
+      final _FakeFilePicker picker = _FakeFilePicker([
+        PlatformFile(
+          name: 'depicted.png',
+          size: pngBytes.length,
+          bytes: pngBytes,
+        ),
+      ]);
+      FilePicker.platform = picker;
+
+      await tester.pumpWidget(
+        wrapEditor(
+          source: localSource(PublishedWorkKind.fanArt),
+          initialKind: PublishedWorkKind.fanArt,
+        ),
+      );
+      await env.settle(tester, animating: true);
+
+      await tester.ensureVisible(find.text('Create new'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Create new'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.widgetWithText(TextField, 'Name *'), 'Pick');
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Franchise'),
+        'Beastars',
+      );
+      await tester.ensureVisible(find.text('Pick a file'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Pick a file'));
+      // The bytes store is real file I/O: wait until the tile
+      // renders instead of trusting one settle.
+      await tester.runAsync(() async {
+        for (int i = 0; i < 60; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+          if (find.textContaining('depicted.png').evaluate().isNotEmpty) {
+            break;
+          }
+        }
+      });
+      await tester.pump();
+
+      // The pick routes through the system Files UI (custom
+      // type with the shared image extensions), not the Gallery
+      // app's FileType.image path.
+      expect(picker.withDataRequested, isTrue);
+      expect(picker.typeRequested, FileType.custom);
+      expect(picker.allowedExtensionsRequested, studioImagePickerExtensions);
+      expect(find.textContaining('depicted.png'), findsOneWidget);
+
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(find.text('Beastars • Fan art'), findsOneWidget);
+      await tester.runAsync(() async {
+        final List<DepictedCharacter> saved = await repository
+            .allDepictedCharacters(query: 'Pick');
+        expect(saved.length, 1);
+        expect(saved.single.image.isLocal, isTrue);
+        final File? stored = await repository.localManualFile(
+          saved.single.image.path,
+        );
+        expect(stored, isNotNull);
+        expect(await stored!.readAsBytes(), pngBytes);
+      });
+    });
+
+    testWidgets('depicted character picker failure shows an error', (
+      tester,
+    ) async {
+      final _FakeFilePicker picker = _FakeFilePicker([])
+        ..errorToThrow = Exception('no app to handle the pick');
+      FilePicker.platform = picker;
+
+      await tester.pumpWidget(
+        wrapEditor(
+          source: localSource(PublishedWorkKind.fanArt),
+          initialKind: PublishedWorkKind.fanArt,
+        ),
+      );
+      await env.settle(tester, animating: true);
+
+      await tester.ensureVisible(find.text('Create new'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Create new'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.widgetWithText(TextField, 'Name *'), 'Pick');
+      await tester.ensureVisible(find.text('Pick a file'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Pick a file'));
+      await tester.pumpAndSettle();
+
+      // The dialog stays open with a visible error instead of
+      // silently dropping the failed pick.
+      expect(find.textContaining('Could not pick a file:'), findsOneWidget);
+      expect(picker.typeRequested, FileType.custom);
+      expect(
+        await tester.runAsync(() => repository.allDepictedCharacters()),
+        isEmpty,
+      );
+    });
+
     testWidgets('publication link resolves; a bad link shows an error', (
       tester,
     ) async {
@@ -584,4 +690,54 @@ void main() {
       });
     });
   });
+}
+
+/// A 1x1 PNG, the bytes a bytes-only pick from Android would
+/// carry (same image as the references tests store).
+final Uint8List pngBytes = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4'
+  'z9DwHwAGAAJ/IQJzOwAAAABJRU5ErkJggg==',
+);
+
+/// A [FilePicker] that returns a fixed list of files, recording
+/// whether the caller asked for the bytes (withData) — the bit
+/// that matters on Android content URIs — and which type and
+/// extensions the pick asked for: the studio pickers must ask
+/// for the custom image type (system Files UI), not
+/// [FileType.image] (Gallery app). An optional [errorToThrow]
+/// makes the pick fail, so a failure can surface visibly.
+class _FakeFilePicker extends FilePicker {
+  _FakeFilePicker(this.files);
+
+  final List<PlatformFile> files;
+
+  bool? withDataRequested;
+
+  FileType? typeRequested;
+
+  List<String>? allowedExtensionsRequested;
+
+  Exception? errorToThrow;
+
+  @override
+  Future<FilePickerResult?> pickFiles({
+    String? dialogTitle,
+    String? initialDirectory,
+    FileType type = FileType.any,
+    List<String>? allowedExtensions,
+    Function(FilePickerStatus)? onFileLoading,
+    bool allowCompression = false,
+    int compressionQuality = 0,
+    bool allowMultiple = false,
+    bool withData = false,
+    bool withReadStream = false,
+    bool lockParentWindow = false,
+    bool readSequential = false,
+  }) async {
+    withDataRequested = withData;
+    typeRequested = type;
+    allowedExtensionsRequested = allowedExtensions;
+    if (errorToThrow != null) throw errorToThrow!;
+    return FilePickerResult(files);
+  }
 }

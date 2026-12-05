@@ -110,6 +110,18 @@ void main() {
       );
       await tester.pump();
       await Future<void>.delayed(const Duration(milliseconds: 200));
+      // The seen-marking waits on the posts query resolving (fake
+      // server round trip + connector effect + mutation). Under
+      // full-suite load a fixed delay is not enough, so poll until
+      // the visited follow is marked seen instead of hoping the
+      // window was long enough — the assertions below still report
+      // a real failure if it never lands. When no follow exists
+      // for the visited tags there is nothing to wait for.
+      for (int i = 0; i < 50; i++) {
+        final follow = await client.follows.getByTags(tags: tags);
+        if (follow == null || follow.unseen == 0) break;
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
     });
     await tester.pump();
   }

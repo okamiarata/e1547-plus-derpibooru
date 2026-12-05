@@ -138,6 +138,11 @@ void main() {
     await env.settle(tester, animating: true);
 
     expect(picker.withDataRequested, isTrue);
+    // The pick routes through the system Files UI (custom
+    // type with the shared image extensions), not the Gallery
+    // app's FileType.image path.
+    expect(picker.typeRequested, FileType.custom);
+    expect(picker.allowedExtensionsRequested, studioImagePickerExtensions);
     // The pending image shows the picked bytes, not the
     // placeholder icon.
     expect(
@@ -162,6 +167,47 @@ void main() {
       expect(stored, isNotNull);
       expect(await stored!.readAsBytes(), pngBytes);
     });
+  });
+
+  testWidgets('a picker failure shows the form error', (tester) async {
+    final _FakeFilePicker picker = _FakeFilePicker([])
+      ..errorToThrow = Exception('no app to handle the pick');
+    FilePicker.platform = picker;
+
+    await openEditor(tester);
+    await tester.scrollUntilVisible(
+      find.text('Add from device'),
+      100,
+      scrollable: find
+          .descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await tester.tap(find.text('Add from device'));
+    await env.settle(tester, animating: true);
+
+    // The form error sits at the bottom of the form, below
+    // the fold after scrolling to the Images section: bring
+    // it into view before asserting it renders.
+    await tester.scrollUntilVisible(
+      find.text('Save character'),
+      100,
+      scrollable: find
+          .descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await tester.pumpAndSettle();
+
+    // The form error renders visibly instead of the failed
+    // pick vanishing silently.
+    expect(find.textContaining('Could not pick a file:'), findsOneWidget);
+    expect(picker.typeRequested, FileType.custom);
+    expect(picker.allowedExtensionsRequested, studioImagePickerExtensions);
   });
 
   testWidgets('a pick with a path still saves the image', (tester) async {
@@ -303,6 +349,16 @@ class _FakeFilePicker extends FilePicker {
 
   bool? withDataRequested;
 
+  /// The pick type and extensions the caller asked for, and an
+  /// optional error the pick throws — the studio pickers must
+  /// ask for the custom image type (system Files UI), not
+  /// [FileType.image] (Gallery app), and a failure must surface.
+  FileType? typeRequested;
+
+  List<String>? allowedExtensionsRequested;
+
+  Exception? errorToThrow;
+
   @override
   Future<FilePickerResult?> pickFiles({
     String? dialogTitle,
@@ -319,6 +375,9 @@ class _FakeFilePicker extends FilePicker {
     bool readSequential = false,
   }) async {
     withDataRequested = withData;
+    typeRequested = type;
+    allowedExtensionsRequested = allowedExtensions;
+    if (errorToThrow != null) throw errorToThrow!;
     return FilePickerResult(files);
   }
 }

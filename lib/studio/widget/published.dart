@@ -1513,7 +1513,8 @@ class _AddManualDialogState extends State<_AddManualDialog> {
     try {
       result = await FilePicker.platform.pickFiles(
         dialogTitle: 'Pick a file to add',
-        type: FileType.image,
+        type: FileType.custom,
+        allowedExtensions: studioImagePickerExtensions,
         // On Android the picker can return a content URI it cannot
         // resolve to a path (PlatformFile.path == null, e.g. picking
         // from Google Photos): withData keeps the bytes so the file
