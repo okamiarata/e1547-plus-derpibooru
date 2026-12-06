@@ -146,6 +146,19 @@ class IdentityStatusBadgeForIdentity extends StatelessWidget {
         child: child,
       );
     }
+    if (isFursuitDbHost(identity.host)) {
+      return ValueListenableBuilder<bool?>(
+        valueListenable: client.accounts.fursuitDbAvailable,
+        builder: (context, fursuitDbAvailable, child) => IdentityStatusBadge(
+          status: identityStatusWithAvailability(
+            identity,
+            fursuitDbAvailable: fursuitDbAvailable,
+          ),
+          child: child!,
+        ),
+        child: child,
+      );
+    }
     return IdentityStatusBadge(status: identityStatus(identity), child: child);
   }
 }

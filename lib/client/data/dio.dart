@@ -111,11 +111,16 @@ Dio createDefaultDio(
   // dart:io has no automatic cookie handling and sends the stored
   // Cookie header verbatim — which is also what a captured
   // Reddit `reddit_session` needs to reach old.reddit.com JSON.
+  // db.fursuit.me joins them: its old PHP stack never answered
+  // the phone's Cronet transport (home failed with a green dot
+  // while plain HTTP clients loaded it fine), so it reads over
+  // dart:io like the other HTML-scraped sources.
   // Other hosts keep Cronet.
   if (isPhilomenaHost(identity.host) ||
       isFurAffinityHost(identity.host) ||
       isPixivHost(identity.host) ||
-      isRedditHost(identity.host)) {
+      isRedditHost(identity.host) ||
+      isFursuitDbHost(identity.host)) {
     dio.httpClientAdapter = IOHttpClientAdapter();
   } else {
     dio.httpClientAdapter = NativeAdapter();

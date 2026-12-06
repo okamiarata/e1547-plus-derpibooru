@@ -878,6 +878,24 @@ void main() {
       },
     );
 
+    test('a Fursuit Database identity drops to warning when down', () {
+      const Identity fursuit = Identity(
+        id: 99,
+        host: 'https://db.fursuit.me',
+        username: null,
+        headers: null,
+      );
+      expect(
+        identityStatusWithAvailability(fursuit, fursuitDbAvailable: false),
+        IdentityStatus.warning,
+      );
+      expect(
+        identityStatusWithAvailability(fursuit, fursuitDbAvailable: true),
+        IdentityStatus.ok,
+      );
+      expect(identityStatusWithAvailability(fursuit), IdentityStatus.ok);
+    });
+
     test('other hosts are never downgraded by the FurAffinity result', () {
       expect(
         identityStatusWithAvailability(

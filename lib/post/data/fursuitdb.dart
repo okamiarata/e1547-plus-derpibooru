@@ -631,6 +631,21 @@ Future<String> fursuitDbHtmlGet(
       options: Options(
         responseType: ResponseType.plain,
         validateStatus: (status) => status != null && status < 500,
+        // Browser-navigation headers: the site is an old PHP
+        // stack that never answered the app's bare request from
+        // the phone (no Accept, app user agent, Cronet), while
+        // plain browser-like clients load it fine.
+        headers: const {
+          'Accept':
+              'text/html,application/xhtml+xml,application/xml;q=0.9,'
+              '*/*;q=0.8',
+          'Accept-Language': 'en-US,en;q=0.9',
+          'Upgrade-Insecure-Requests': '1',
+          'Referer': '$fursuitDbBaseUrl/',
+          'User-Agent':
+              'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 '
+              '(KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36',
+        },
       ),
     );
   } on DioException catch (e) {

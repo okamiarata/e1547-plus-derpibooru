@@ -53,6 +53,18 @@ class PostList extends StatelessWidget {
                 ),
               ),
             ),
+          if (_readablePostError(state.error) != null)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                child: Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Text(_readablePostError(state.error)!),
+                  ),
+                ),
+              ),
+            ),
           SliverPadding(
             padding: defaultActionListPadding,
             sliver: SliverPostList(displayType: displayType),
@@ -340,3 +352,18 @@ class PostTimelineSliver extends StatelessWidget {
     );
   }
 }
+
+/// The exact readable message of a source failure, when the
+/// adapter produced one. The paging error state below only says
+/// "Failed to load posts", which hides whether the site blocked
+/// the request, rate-limited it, or never answered — the banner
+/// above carries the adapter's own diagnosis.
+String? _readablePostError(Object? error) => switch (error) {
+  FursuitDbException(:final message) => message,
+  RedditException(:final message) => message,
+  TailspaceException(:final message) => message,
+  AnthroArtException(:final message) => message,
+  TwitterNitterFailoverException(:final message) => message,
+  UnsupportedError(message: final String message) => message,
+  _ => null,
+};

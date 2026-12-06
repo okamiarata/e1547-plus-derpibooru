@@ -499,7 +499,31 @@ ${next ? '<table class="pager"><tr><td><a href="?c=browse&amp;suitlist_start=32"
         postsService: posts,
       );
       await accounts.available();
+      expect(accounts.fursuitDbAvailable.value, isTrue);
       expect(await accounts.get(), isNull);
+      // Guest reads carry browser-navigation headers: the old
+      // PHP stack never answered the app's bare phone request.
+      final Map<String, dynamic> headers = adapter.requests.last.headers;
+      expect(headers['Accept'], contains('text/html'));
+      expect(headers['User-Agent'], contains('Mozilla/5.0'));
+    });
+
+    test('a failed availability probe marks the dot state false', () async {
+      final _FakeAdapter adapter = _FakeAdapter([
+        ((_) => true, (_) => _html('blocked', status: 403)),
+      ]);
+      final PostClient posts = postClient(adapter);
+      final AccountClient accounts = AccountClient(
+        dio: _dio(adapter),
+        identity: identity,
+        traits: posts.traits,
+        postsService: posts,
+      );
+      await expectLater(
+        accounts.available(),
+        throwsA(isA<FursuitDbException>()),
+      );
+      expect(accounts.fursuitDbAvailable.value, isFalse);
     });
 
     test('publication link resolves and tags sync', () async {

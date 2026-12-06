@@ -186,11 +186,18 @@ class AccountClient with Disposable {
   /// answer.
   final ValueNotifier<bool?> furAffinityAvailable = ValueNotifier<bool?>(null);
 
+  /// Whether db.fursuit.me answered the last availability check
+  /// with suit cards. `false` drops the dot to amber: the guest
+  /// setup is complete locally, but the site is not answering
+  /// this connection, so the dot must not stay green.
+  final ValueNotifier<bool?> fursuitDbAvailable = ValueNotifier<bool?>(null);
+
   @override
   void dispose() {
     nitterAvailable.dispose();
     fxTwitterAvailable.dispose();
     furAffinityAvailable.dispose();
+    fursuitDbAvailable.dispose();
     blueskyAvailable.dispose();
     blueskySessionExpired.dispose();
     pixivAvailable.dispose();
@@ -567,20 +574,26 @@ class AccountClient with Disposable {
     if (isFursuitDbHost(identity.host)) {
       // db.fursuit.me is guest-only: the browse list proves
       // the site answers and still serves its suit cards.
-      final String html = await fursuitDbHtmlGet(
-        dio,
-        '$fursuitDbBaseUrl/',
-        queryParameters: fursuitDbBrowseQueryParameters(
-          query: fursuitDbSearchQuery(''),
-          page: 1,
-          limit: 32,
-        ),
-      );
-      if (fursuitDbListPageFromHtml(html).posts.isEmpty) {
-        throw const FursuitDbException(
-          'db.fursuit.me answered with no fursuits.',
+      try {
+        final String html = await fursuitDbHtmlGet(
+          dio,
+          '$fursuitDbBaseUrl/',
+          queryParameters: fursuitDbBrowseQueryParameters(
+            query: fursuitDbSearchQuery(''),
+            page: 1,
+            limit: 32,
+          ),
         );
+        if (fursuitDbListPageFromHtml(html).posts.isEmpty) {
+          throw const FursuitDbException(
+            'db.fursuit.me answered with no fursuits.',
+          );
+        }
+      } on FursuitDbException {
+        fursuitDbAvailable.value = false;
+        rethrow;
       }
+      fursuitDbAvailable.value = true;
       return;
     }
     if (isTailspaceHost(identity.host)) {

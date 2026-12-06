@@ -53,6 +53,7 @@ IdentityStatus identityStatusWithAvailability(
   bool? blueskyAvailable,
   bool? pixivAvailable,
   bool? redditAvailable,
+  bool? fursuitDbAvailable,
 }) {
   final IdentityStatus status = identityStatus(identity);
   if (status == IdentityStatus.ok &&
@@ -78,6 +79,11 @@ IdentityStatus identityStatusWithAvailability(
   if (status == IdentityStatus.ok &&
       isRedditHost(identity.host) &&
       redditAvailable == false) {
+    return IdentityStatus.warning;
+  }
+  if (status == IdentityStatus.ok &&
+      isFursuitDbHost(identity.host) &&
+      fursuitDbAvailable == false) {
     return IdentityStatus.warning;
   }
   return status;
