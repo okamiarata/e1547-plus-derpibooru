@@ -26,7 +26,8 @@ class LikeDisplay extends StatelessWidget {
         !isDeviantArtHost(host) &&
         !isYerfHost(host) &&
         !isBlueskyHost(host) &&
-        !isPixivHost(host);
+        !isPixivHost(host) &&
+        !isRedditHost(host);
 
     return Column(
       children: [
@@ -186,7 +187,8 @@ class FavoriteButton extends StatelessWidget {
               if (!isLiked &&
                   settings.upvoteFavs.value &&
                   !isBlueskyHost(client.identity.host) &&
-                  !isPixivHost(client.identity.host)) {
+                  !isPixivHost(client.identity.host) &&
+                  !isRedditHost(client.identity.host)) {
                 // upvote is best-effort once the favorite succeeded
                 await client.posts.useVote(id: post.id).mutate((
                   upvote: true,

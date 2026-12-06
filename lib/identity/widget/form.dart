@@ -47,6 +47,11 @@ class _AccountFormState extends State<AccountForm> {
         widget.identity?.headers?[twitterNitterInstanceHeader] ??
         twitterDefaultNitterInstance,
   );
+  late final TextEditingController subredditController = TextEditingController(
+    text:
+        widget.identity?.headers?[redditSubredditHeader] ??
+        redditDefaultSubreddit,
+  );
 
   late bool? withAuth = isEditing ? widget.identity!.username != null : null;
   String? error;
@@ -99,7 +104,8 @@ class _AccountFormState extends State<AccountForm> {
     if (!isEditing &&
         (isTwitterHost(hostController.text) ||
             isDeviantArtHost(hostController.text) ||
-            isYerfHost(hostController.text)) &&
+            isYerfHost(hostController.text) ||
+            isRedditHost(hostController.text)) &&
         withAuth != false) {
       setState(() => withAuth = false);
     }
@@ -112,6 +118,7 @@ class _AccountFormState extends State<AccountForm> {
     usernameController.dispose();
     apikeyController.dispose();
     nitterController.dispose();
+    subredditController.dispose();
     super.dispose();
   }
 
@@ -128,6 +135,7 @@ class _AccountFormState extends State<AccountForm> {
     // per-identity config in the headers map (never sent as a
     // header). An empty field falls back to the default instance.
     final bool twitter = isTwitterHost(hostController.text);
+    final bool reddit = isRedditHost(hostController.text);
     showDialog(
       context: context,
       barrierDismissible: false,
@@ -143,6 +151,12 @@ class _AccountFormState extends State<AccountForm> {
                 twitterNitterInstanceHeader: normalizeTwitterNitterInstance(
                   nitterController.text,
                 ),
+              }
+            : reddit
+            ? {
+                redditSubredditHeader:
+                    normalizeRedditSubreddit(subredditController.text) ??
+                    redditDefaultSubreddit,
               }
             : null,
         activate: !isEditing,
@@ -232,6 +246,9 @@ class _AccountFormState extends State<AccountForm> {
                 if (isPixivHost(hostController.text)) {
                   return const _PixivAddInfoCard();
                 }
+                if (isRedditHost(hostController.text)) {
+                  return const _RedditAddInfoCard();
+                }
                 return const SizedBox.shrink();
               },
             ),
@@ -293,6 +310,31 @@ class _AccountFormState extends State<AccountForm> {
               );
             },
           ),
+          ListenableBuilder(
+            listenable: hostController,
+            builder: (context, _) {
+              if (!isRedditHost(hostController.text)) {
+                return const SizedBox.shrink();
+              }
+              return Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: TextFormField(
+                  controller: subredditController,
+                  decoration: const InputDecoration(
+                    labelText: 'Home subreddit',
+                    border: OutlineInputBorder(),
+                    prefixText: 'r/',
+                    helperText:
+                        'Shown on the home grid. Search r/<name> '
+                        'to open another subreddit.',
+                  ),
+                  validator: (value) => normalizeRedditSubreddit(value) == null
+                      ? 'Enter a subreddit name, e.g. furry'
+                      : null,
+                ),
+              );
+            },
+          ),
           const SizedBox(height: 16),
           ListenableBuilder(
             listenable: hostController,
@@ -305,7 +347,8 @@ class _AccountFormState extends State<AccountForm> {
               showSignIn:
                   !isTwitterHost(hostController.text) &&
                   !isDeviantArtHost(hostController.text) &&
-                  !isYerfHost(hostController.text),
+                  !isYerfHost(hostController.text) &&
+                  !isRedditHost(hostController.text),
               onChanged: (value) => setState(() {
                 withAuth = value;
                 error = null;
@@ -779,6 +822,28 @@ class _AuthModeSelector extends StatelessWidget {
           if (showGuest)
             segment('Guest', withAuth == false, () => onChanged(false)),
         ],
+      ),
+    );
+  }
+}
+
+class _RedditAddInfoCard extends StatelessWidget {
+  const _RedditAddInfoCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: const EdgeInsets.only(top: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Text(
+          'Reddit is guest-only and read-only through '
+          'old.reddit.com JSON. Choose the home subreddit below; '
+          'search r/<name> for another one. Reddit can block '
+          'guest JSON on some connections, and votes/saves need '
+          'an account this source does not use.',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
       ),
     );
   }

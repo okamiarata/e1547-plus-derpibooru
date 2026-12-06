@@ -149,7 +149,10 @@ class _WikiTagsPageState extends State<WikiTagsPage> {
                 controller: _searchController,
                 decoration: InputDecoration(
                   prefixIcon: const Icon(Icons.search),
-                  hintText: isBlueskyHost(host) || isPixivHost(host)
+                  hintText:
+                      isBlueskyHost(host) ||
+                          isPixivHost(host) ||
+                          isRedditHost(host)
                       ? 'Search WikiFur / Wikipedia by tag'
                       : 'Search the $host wiki by tag',
                   border: const OutlineInputBorder(),
@@ -179,8 +182,15 @@ class _WikiTagsPageState extends State<WikiTagsPage> {
                     _SearchHint(
                       icon: Icons.menu_book,
                       title: 'Search the wiki by tag',
-                      body: isBlueskyHost(host) || isPixivHost(host)
-                          ? '${isPixivHost(host) ? 'Pixiv' : 'Bluesky'} has no wiki: type a tag to read '
+                      body:
+                          isBlueskyHost(host) ||
+                              isPixivHost(host) ||
+                              isRedditHost(host)
+                          ? '${isRedditHost(host)
+                                    ? 'Reddit'
+                                    : isPixivHost(host)
+                                    ? 'Pixiv'
+                                    : 'Bluesky'} has no wiki in the app: type a tag to read '
                                 'its about from WikiFur or Wikipedia.'
                           : 'Type a tag to read its about — from the '
                                 '$host wiki, not the general wikis.',

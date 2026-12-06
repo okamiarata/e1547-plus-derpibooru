@@ -68,6 +68,7 @@ const List<String> suggestedSocialNetworks = [
   'WhatsApp',
   'FurAffinity',
   'Pixiv',
+  'Reddit',
   'Barq',
 ];
 
@@ -157,6 +158,9 @@ class ContactMethodEntry {
     if (networkName.contains('pixiv')) {
       final int? id = int.tryParse(handle);
       return id == null || id <= 0 ? null : 'https://www.pixiv.net/users/$id';
+    }
+    if (networkName.contains('reddit')) {
+      return 'https://www.reddit.com/user/$encoded';
     }
     if (networkName.contains('barq')) {
       return 'https://barq.app/@$encoded';

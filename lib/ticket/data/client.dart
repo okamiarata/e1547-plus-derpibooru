@@ -19,6 +19,9 @@ class TicketClient {
     if (isPixivHost(dio.options.baseUrl)) {
       throw UnsupportedError('Reports are not available on Pixiv.');
     }
+    if (isRedditHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Reports are not available on Reddit.');
+    }
     return dio.post(
       '/tickets',
       queryParameters: {

@@ -60,6 +60,12 @@ class TagClient {
         'word instead.',
       );
     }
+    if (isRedditHost(dio.options.baseUrl)) {
+      throw UnsupportedError(
+        'Tag lists are not available on Reddit: search '
+        'r/<subreddit> or by words instead.',
+      );
+    }
     return dio
         .get(
           '/tags.json',
@@ -93,6 +99,9 @@ class TagClient {
     }
     if (isPixivHost(dio.options.baseUrl)) {
       throw UnsupportedError('Tag previews are not available on Pixiv.');
+    }
+    if (isRedditHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Tag previews are not available on Reddit.');
     }
     return dio
         .post(
@@ -134,7 +143,7 @@ class TagClient {
       // No hashtag autocomplete endpoint: search is free text.
       return [];
     }
-    if (isPixivHost(dio.options.baseUrl)) {
+    if (isPixivHost(dio.options.baseUrl) || isRedditHost(dio.options.baseUrl)) {
       return [];
     }
     if (isDeviantArtHost(dio.options.baseUrl) ||
@@ -219,6 +228,9 @@ class TagClient {
     }
     if (isPixivHost(dio.options.baseUrl)) {
       throw UnsupportedError('Tag aliases are not available on Pixiv.');
+    }
+    if (isRedditHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Tag aliases are not available on Reddit.');
     }
     return dio
         .get(

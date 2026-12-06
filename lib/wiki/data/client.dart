@@ -20,6 +20,9 @@ class WikiClient {
     if (isPixivHost(dio.options.baseUrl)) {
       throw UnsupportedError('Pixiv has no wiki.');
     }
+    if (isRedditHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Reddit has no wiki in the app.');
+    }
   }
 
   Future<Wiki> _get(String lookup, {CancelToken? cancelToken}) {

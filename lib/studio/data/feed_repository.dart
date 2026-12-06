@@ -335,6 +335,11 @@ String tagPostUrl(String host, int id) {
   if (isPixivHost(host)) {
     return pixivArtworkUrl(pixivDecodePagePostId(id)?.illustId ?? id);
   }
+  if (isRedditHost(host)) {
+    return redditPostUrl(
+      redditBase36Id(redditDecodeGalleryPagePostId(id)?.parentId ?? id),
+    );
+  }
   return 'https://${_tagPostHost(host)}/posts/$id';
 }
 

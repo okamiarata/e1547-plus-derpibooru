@@ -47,6 +47,7 @@ List<PopupMenuItem<VoidCallback>> postMenuUserActions(
   // comments section, reports or flags in the app.
   if (isBlueskyHost(host) ||
       isPixivHost(host) ||
+      isRedditHost(host) ||
       isTwitterHost(host) ||
       isDeviantArtHost(host) ||
       isYerfHost(host)) {

@@ -2071,8 +2071,7 @@ def main() -> int:
           and "toggleFavorite" in fa_web
           and "desktopReadyScript" in fa_web
           and "challenge-platform" in fa_web
-          and "PhilomenaWebExecutor.run" in fa_web
-          and "PhilomenaDesktopWebExecutor.run" in fa_web)
+          and "navigateAndRun" in fa_web)
     desktop_web = (root / "lib/post/data/philomena_desktop.dart").read_text()
     check("source: desktop executor accepts a readiness probe for "
           "sites without a CSRF meta tag",
@@ -4222,6 +4221,29 @@ def main() -> int:
           and "PHPSESSID" in pixiv_doc
           and "i.pximg.net" in pixiv_doc
           and "No borrowed" in pixiv_doc)
+
+    # --- Reddit: guest-only old.reddit.com JSON Gallery. No
+    # OAuth credentials and no credential-dependent live checks.
+    reddit_shared_src = (
+        root / "lib/shared/data/reddit.dart").read_text()
+    reddit_post_src = (
+        root / "lib/post/data/reddit.dart").read_text()
+    reddit_doc = (root / "REDDIT.md").read_text()
+    check("reddit: guest JSON adapter (configured subreddit, "
+          "after pagination, over_18 rating, clean media only)",
+          "isRedditHost" in reddit_shared_src
+          and "redditConfiguredSubreddit" in reddit_shared_src
+          and "redditSearchQuery" in reddit_shared_src
+          and "parseRedditLink" in reddit_shared_src
+          and "RedditBlockedException" in reddit_shared_src
+          and "RedditRateLimitException" in reddit_shared_src
+          and "redditPostFromJson" in reddit_post_src
+          and "fetchRedditPostByLink" in reddit_post_src
+          and "variants.obfuscated" in reddit_post_src
+          and "'Reddit'" in presets_src
+          and "old.reddit.com" in reddit_doc
+          and "No OAuth credentials" in reddit_doc
+          and "blur" in reddit_doc)
 
     # --- round 24 (status): Twitter availability also proves the
     # Nitter instance, and FurAffinity availability proves the

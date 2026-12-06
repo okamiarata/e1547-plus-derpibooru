@@ -2,6 +2,7 @@ import 'package:e1547/post/data/post.dart';
 import 'package:e1547/shared/data/bluesky.dart';
 import 'package:e1547/shared/data/danbooru.dart';
 import 'package:e1547/shared/data/pixiv.dart';
+import 'package:e1547/shared/data/reddit.dart';
 import 'package:e1547/shared/data/twitter.dart';
 
 /// Hosts whose posts live under `/images/<id>`.
@@ -23,8 +24,11 @@ String _bareHost(String host) {
   } else {
     name = name.split('/').first;
   }
-  if (name.startsWith('www.')) {
-    name = name.substring(4);
+  for (final String prefix in const ['www.', 'old.', 'm.', 'np.', 'sh.']) {
+    if (name.startsWith(prefix)) {
+      name = name.substring(prefix.length);
+      break;
+    }
   }
   return name;
 }
@@ -36,7 +40,10 @@ String _bareHost(String host) {
 /// FurAffinity keeps it too (its adapter translates it to
 /// `@username`).
 String uploaderSearchTag(String host, String username) =>
-    isDanbooruUploadHost(host) || isBlueskyHost(host) || isPixivHost(host)
+    isDanbooruUploadHost(host) ||
+        isBlueskyHost(host) ||
+        isPixivHost(host) ||
+        isRedditHost(host)
     ? 'user:$username'
     : 'uploader:$username';
 
@@ -71,6 +78,10 @@ String uploaderSearchTag(String host, String username) =>
   final PixivLink? pixiv = parsePixivLink(url);
   if (pixiv != null && pixiv.kind == 'artwork') {
     return (host: 'pixiv.net', postId: pixiv.id, url: pixiv.url);
+  }
+  final RedditLink? reddit = parseRedditLink(url);
+  if (reddit != null && reddit.kind == 'post') {
+    return (host: 'reddit.com', postId: reddit.numericPostId, url: reddit.url);
   }
   final Uri? uri = Uri.tryParse(url.trim());
   if (uri == null || uri.host.isEmpty) return null;
@@ -189,6 +200,11 @@ String manualPublishedUrl({required String host, required int postId}) {
     final int illustId = pixivDecodePagePostId(postId)?.illustId ?? postId;
     return pixivArtworkUrl(illustId);
   }
+  if (bare == 'reddit.com') {
+    final int parentId =
+        redditDecodeGalleryPagePostId(postId)?.parentId ?? postId;
+    return redditPostUrl(redditBase36Id(parentId));
+  }
   if (bare == 'bsky.app') {
     // A Bluesky id carries no handle/rkey; only a ref seen this
     // run can rebuild the canonical URL.
@@ -209,6 +225,13 @@ String manualPublishedUrl({required String host, required int postId}) {
 /// [Post.sources] (`https://x.com/i/status/<id>` when the sources
 /// hold no status link for this post).
 String postPageUrl({required Post post, required String host}) {
+  if (isRedditHost(host)) {
+    for (final String source in post.sources) {
+      final RedditLink? link = parseRedditLink(source);
+      if (link != null && link.kind == 'post') return source;
+    }
+    return manualPublishedUrl(host: host, postId: post.id);
+  }
   if (isBlueskyHost(host)) {
     for (final String source in post.sources) {
       final BlueskyLink? link = parseBlueskyLink(source);

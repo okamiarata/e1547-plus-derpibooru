@@ -19,6 +19,9 @@ class FlagClient {
     if (isPixivHost(dio.options.baseUrl)) {
       throw UnsupportedError('Flags are not available on Pixiv.');
     }
+    if (isRedditHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Flags are not available on Reddit.');
+    }
     return dio
         .get(
           '/post_flags.json',
@@ -39,6 +42,9 @@ class FlagClient {
     }
     if (isPixivHost(dio.options.baseUrl)) {
       throw UnsupportedError('Flags are not available on Pixiv.');
+    }
+    if (isRedditHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Flags are not available on Reddit.');
     }
     return dio.post(
       '/post_flags.json',

@@ -79,7 +79,8 @@ bool isPublishedWorksHost(String host) =>
     isDanbooruUploadHost(host) ||
     isFurAffinityHost(host) ||
     isBlueskyHost(host) ||
-    isPixivHost(host);
+    isPixivHost(host) ||
+    isRedditHost(host);
 
 /// Canonical host key for published marks/manual resolution:
 /// identity hosts may carry `www.` (Pixiv's preset does), while
@@ -92,7 +93,12 @@ String _publishedHostKey(String host) {
   } else {
     name = name.split('/').first;
   }
-  if (name.startsWith('www.')) name = name.substring(4);
+  for (final String prefix in const ['www.', 'old.', 'm.', 'np.', 'sh.']) {
+    if (name.startsWith(prefix)) {
+      name = name.substring(prefix.length);
+      break;
+    }
+  }
   return name;
 }
 

@@ -220,6 +220,7 @@ class E621LinkParser extends BranchLinkParser {
     const TwitterLinkParser(),
     const BlueskyLinkParser(),
     const PixivLinkParser(),
+    const RedditLinkParser(),
   ];
 }
 
@@ -298,6 +299,29 @@ class PixivLinkParser extends LinkParser {
         type: LinkType.user,
         id: parsed.id,
         host: 'https://www.pixiv.net',
+      ),
+      _ => null,
+    };
+  }
+}
+
+class RedditLinkParser extends LinkParser {
+  const RedditLinkParser();
+
+  @override
+  Link? parse(String link) {
+    final RedditLink? parsed = parseRedditLink(link);
+    if (parsed == null) return null;
+    return switch (parsed.kind) {
+      'post' when parsed.numericPostId != null => Link(
+        type: LinkType.post,
+        id: parsed.numericPostId,
+        host: 'https://www.reddit.com',
+      ),
+      'user' when parsed.username != null => Link(
+        type: LinkType.user,
+        id: parsed.username,
+        host: 'https://www.reddit.com',
       ),
       _ => null,
     };

@@ -133,6 +133,19 @@ class IdentityStatusBadgeForIdentity extends StatelessWidget {
         child: child,
       );
     }
+    if (isRedditHost(identity.host)) {
+      return ValueListenableBuilder<bool?>(
+        valueListenable: client.accounts.redditAvailable,
+        builder: (context, redditAvailable, child) => IdentityStatusBadge(
+          status: identityStatusWithAvailability(
+            identity,
+            redditAvailable: redditAvailable,
+          ),
+          child: child!,
+        ),
+        child: child,
+      );
+    }
     return IdentityStatusBadge(status: identityStatus(identity), child: child);
   }
 }

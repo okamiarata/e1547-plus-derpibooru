@@ -33,6 +33,8 @@ class CommentClient {
 
   bool get _isPixiv => isPixivHost(identity.host);
 
+  bool get _isReddit => isRedditHost(identity.host);
+
   /// Throws when this host has no comments at all.
   void _throwIfNoComments() {
     if (_isTwitter) {
@@ -52,6 +54,11 @@ class CommentClient {
     if (_isPixiv) {
       throw UnsupportedError(
         'Comments are not available in the app for Pixiv.',
+      );
+    }
+    if (_isReddit) {
+      throw UnsupportedError(
+        'Comments are not available in the app for Reddit.',
       );
     }
   }

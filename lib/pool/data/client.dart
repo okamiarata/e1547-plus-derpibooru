@@ -47,6 +47,8 @@ class PoolClient {
 
   bool get _isPixiv => isPixivHost(identity.host);
 
+  bool get _isReddit => isRedditHost(identity.host);
+
   /// Query parameters authenticating a Philomena request, or empty
   /// when anonymous.
   Map<String, String> get _philomenaAuth =>
@@ -84,6 +86,9 @@ class PoolClient {
     if (_isPixiv) {
       throw UnsupportedError('Pools are not available on Pixiv.');
     }
+    if (_isReddit) {
+      throw UnsupportedError('Pools are not available on Reddit.');
+    }
     if (_isFurAffinity) {
       // FurAffinity has no pools (its folders are not pools).
       throw UnsupportedError('Pools are not available on FurAffinity.');
@@ -116,6 +121,9 @@ class PoolClient {
     }
     if (_isPixiv) {
       throw UnsupportedError('Pools are not available on Pixiv.');
+    }
+    if (_isReddit) {
+      throw UnsupportedError('Pools are not available on Reddit.');
     }
     if (_isFurAffinity) {
       throw UnsupportedError('Pools are not available on FurAffinity.');

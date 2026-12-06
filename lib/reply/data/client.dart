@@ -14,6 +14,9 @@ class ReplyClient {
     if (isPixivHost(dio.options.baseUrl)) {
       throw UnsupportedError('Forums are not available on Pixiv.');
     }
+    if (isRedditHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Forums are not available on Reddit.');
+    }
   }
 
   Future<Reply> get({required int id, CancelToken? cancelToken}) {

@@ -28,6 +28,7 @@ class PostClient {
     required this.traits,
     required this.identity,
     this.twitterRetryDelay,
+    this.redditDelay,
     this.twitterNitterInstances,
     this.furAffinityWebReadDocument,
     this.furAffinityWebToggleFavorite,
@@ -43,6 +44,9 @@ class PostClient {
   /// Test hooks for Twitter failover/retry pacing and instance
   /// order. Production leaves both null.
   final TwitterRetryDelay? twitterRetryDelay;
+
+  /// Test hook for Reddit pacing/429 waits.
+  final RedditDelay? redditDelay;
   final List<String>? twitterNitterInstances;
 
   /// Test hooks for the hidden-WebView FurAffinity fallbacks.
@@ -106,6 +110,11 @@ class PostClient {
   /// Whether this client talks to Pixiv (website ajax JSON:
   /// guest public works, WebView session for R18/bookmarks).
   bool get _isPixiv => isPixivHost(identity.host);
+
+  bool get _isReddit => isRedditHost(identity.host);
+
+  final Map<String, Map<int, String?>> _redditCursors = {};
+  final Map<String, Set<int>> _redditSeenIds = {};
 
   /// The Nitter instance this identity searches Twitter through.
   String get _twitterNitterInstance => twitterNitterInstance(identity.headers);
@@ -252,6 +261,15 @@ class PostClient {
   void _throwIfPixiv(String action) {
     if (_isPixiv) {
       throw UnsupportedError('$action is not supported on Pixiv.');
+    }
+  }
+
+  void _throwIfReddit(String action) {
+    if (_isReddit) {
+      throw UnsupportedError(
+        '$action is not supported on Reddit: the source is '
+        'guest-only and read-only.',
+      );
     }
   }
 
@@ -764,6 +782,9 @@ class PostClient {
   }
 
   Future<Post> get({required int id, CancelToken? cancelToken}) async {
+    if (_isReddit) {
+      return _getReddit(id, cancelToken: cancelToken);
+    }
     if (_isPixiv) {
       return _getPixiv(id, cancelToken: cancelToken);
     }
@@ -877,7 +898,12 @@ class PostClient {
     QueryMap? query,
     CancelToken? cancelToken,
   }) {
-    if (_isTwitter || _isDeviantArt || _isYerf || _isBluesky || _isPixiv) {
+    if (_isTwitter ||
+        _isDeviantArt ||
+        _isYerf ||
+        _isBluesky ||
+        _isPixiv ||
+        _isReddit) {
       // Text-only tweets/posts have no file (the tile shows the
       // unavailable icon and the detail page shows the text), so
       // the file-null filter would drop them: only Flash posts
@@ -916,6 +942,14 @@ class PostClient {
     QueryMap? query,
     CancelToken? cancelToken,
   }) {
+    if (_isReddit) {
+      return _searchReddit(
+        page: page,
+        limit: limit,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
     if (_isPixiv) {
       return _searchPixiv(
         page: page,
@@ -1143,6 +1177,17 @@ class PostClient {
     CancelToken? cancelToken,
   }) async {
     if (ids.isEmpty) return [];
+    if (_isReddit) {
+      final List<Post> found = [];
+      for (final int id in ids) {
+        try {
+          found.add(await get(id: id, cancelToken: cancelToken));
+        } on Object catch (_) {
+          continue;
+        }
+      }
+      return found;
+    }
     if (_isPixiv) {
       final List<Post> found = [];
       for (final int id in ids) {
@@ -1238,6 +1283,7 @@ class PostClient {
     _throwIfYerf('Artist recommendations');
     _throwIfBluesky('Artist recommendations');
     _throwIfPixiv('Artist recommendations');
+    _throwIfReddit('Artist recommendations');
     return dio
         .get(
           '/posts/$id/similar/artist.json',
@@ -1316,6 +1362,36 @@ class PostClient {
       ]..sort((a, b) => b.createdAt.compareTo(a.createdAt));
       return merged;
     }
+    if (_isReddit) {
+      // Subscribed tags name subreddits (with or without r/).
+      final List<String> subreddits = tags
+          .map(
+            (tag) => normalizeRedditSubreddit(
+              tag.toLowerCase().startsWith('r_') ? tag.substring(2) : tag,
+            ),
+          )
+          .whereType<String>()
+          .take(40)
+          .toList();
+      if (subreddits.isEmpty) return [];
+      final List<List<Post>> pages = [];
+      for (final String subreddit in subreddits) {
+        pages.add(
+          await this.page(
+            page: page,
+            query: {'tags': 'r/$subreddit order:new'},
+            limit: limit,
+            cancelToken: cancelToken,
+          ),
+        );
+      }
+      final Set<int> seen = {};
+      return [
+        for (final List<Post> posts in pages)
+          for (final Post post in posts)
+            if (seen.add(post.id)) post,
+      ]..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    }
     tags = tags.where((e) => !e.contains(' ') && !e.contains(':')).toList();
     if (tags.isEmpty) return [];
     int max = 40;
@@ -1346,6 +1422,7 @@ class PostClient {
     _throwIfYerf('Editing posts');
     _throwIfBluesky('Editing posts');
     _throwIfPixiv('Editing posts');
+    _throwIfReddit('Editing posts');
     return dio.put('/posts/$id.json', data: FormData.fromMap(data));
   }
 
@@ -1362,6 +1439,7 @@ class PostClient {
     // Bluesky has likes (the heart), not up/down votes.
     _throwIfBluesky('Voting');
     _throwIfPixiv('Voting');
+    _throwIfReddit('Voting');
     if (_isPhilomena) {
       // Philomena votes live on the website, not in the JSON API
       // (there is no vote route under /api/v1/json — verified live:
@@ -1401,6 +1479,7 @@ class PostClient {
     _throwIfTwitter('Server-side favorites');
     _throwIfDeviantArt('Server-side favorites');
     _throwIfYerf('Server-side favorites');
+    _throwIfReddit('Server-side favorites');
     if (_isPixiv) {
       final int? selfId = _pixivSelfId();
       if (selfId == null || !hasPixivSession(identity.headers)) {
@@ -1481,6 +1560,7 @@ class PostClient {
     _throwIfTwitter('Adding server-side favorites');
     _throwIfDeviantArt('Adding server-side favorites');
     _throwIfYerf('Adding server-side favorites');
+    _throwIfReddit('Adding server-side favorites');
     if (_isPhilomena) {
       // `POST /images/:id/fave` on the website — the JSON API has no
       // fave route (verified live: POST /api/v1/json/images/:id/fave
@@ -1504,6 +1584,7 @@ class PostClient {
     _throwIfTwitter('Removing server-side favorites');
     _throwIfDeviantArt('Removing server-side favorites');
     _throwIfYerf('Removing server-side favorites');
+    _throwIfReddit('Removing server-side favorites');
     if (_isPhilomena) {
       _throwIfPhilomenaAnonymous('Removing server-side favorites');
       _throwIfPhilomenaNoWebSession('Removing server-side favorites');
@@ -2339,6 +2420,133 @@ class PostClient {
       data: {'repo': did, 'collection': 'app.bsky.feed.like', 'rkey': rkey},
     );
     _blueskyLikeUris.remove(postId);
+  }
+
+  // ----------------------------------------------------------------
+  // Reddit
+  // ----------------------------------------------------------------
+
+  Future<Post> _getReddit(int id, {CancelToken? cancelToken}) async {
+    final decoded = redditDecodeGalleryPagePostId(id);
+    final int parentId = decoded?.parentId ?? id;
+    final int page = decoded?.page ?? 0;
+    final Object? json = await redditJsonGet(
+      dio,
+      '/comments/${redditBase36Id(parentId)}.json',
+      queryParameters: const {'limit': 1},
+      cancelToken: cancelToken,
+      delay: redditDelay,
+    );
+    final Map<String, dynamic>? submission = redditSubmissionFromComments(json);
+    final Post? post = submission == null
+        ? null
+        : redditPostFromJson(submission, page: page);
+    if (post == null) {
+      throw const RedditException(
+        'That Reddit post is unavailable (deleted or private).',
+      );
+    }
+    return post;
+  }
+
+  Future<List<Post>> _searchReddit({
+    int? page,
+    int? limit,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final RedditSearchQuery translated = redditSearchQuery(
+      query?['tags'] ?? '',
+      configuredSubreddit: redditConfiguredSubreddit(identity.headers),
+    );
+    final int pageNumber = page ?? 1;
+    if (translated.kind == RedditQueryKind.post) {
+      return [await _getReddit(translated.postId!, cancelToken: cancelToken)];
+    }
+    if (translated.kind == RedditQueryKind.galleryChildren) {
+      final Object? json = await redditJsonGet(
+        dio,
+        '/comments/${redditBase36Id(translated.postId!)}.json',
+        queryParameters: const {'limit': 1},
+        cancelToken: cancelToken,
+        delay: redditDelay,
+      );
+      final Map<String, dynamic>? submission = redditSubmissionFromComments(
+        json,
+      );
+      if (submission == null) return [];
+      final int count = redditGalleryPageCount(submission);
+      final List<Post> children = [
+        for (int i = 1; i < count; i++)
+          if (redditPostFromJson(submission, page: i) case final Post post)
+            post,
+      ];
+      final int perPage = limit ?? 75;
+      final int start = (pageNumber - 1) * perPage;
+      if (start >= children.length) return [];
+      return children.sublist(start).take(perPage).toList();
+    }
+
+    final String path = switch (translated.kind) {
+      RedditQueryKind.listing =>
+        '/r/${translated.subreddit}/${translated.sort}.json',
+      RedditQueryKind.search => '/r/${translated.subreddit}/search.json',
+      RedditQueryKind.author => '/user/${translated.username}/submitted.json',
+      _ => throw StateError('handled above'),
+    };
+    final String key =
+        '$path|${translated.sort}|${translated.time}|${translated.query}|${translated.rating}|${limit ?? 75}';
+    final Map<int, String?> pages = _redditCursors.putIfAbsent(
+      key,
+      () => {1: null},
+    );
+    int start = 1;
+    for (final int p in pages.keys) {
+      if (p <= pageNumber && p > start) start = p;
+    }
+    final Set<int> seen = _redditSeenIds.putIfAbsent(key, () => {});
+    if (start == 1) seen.clear();
+    List<Post> result = const [];
+    for (int p = start; p <= pageNumber; p++) {
+      if (!pages.containsKey(p)) return [];
+      final Object? json = await redditJsonGet(
+        dio,
+        path,
+        queryParameters: {
+          'limit': (limit ?? 75).clamp(1, 100),
+          if (pages[p] != null) 'after': pages[p],
+          if (translated.kind == RedditQueryKind.search) ...{
+            'q': translated.query,
+            'restrict_sr': 1,
+            'sort': translated.sort == 'hot' ? 'relevance' : translated.sort,
+            't': translated.time,
+            'include_over_18': 'on',
+          },
+          if (translated.kind == RedditQueryKind.listing &&
+              (translated.sort == 'top' || translated.sort == 'controversial'))
+            't': translated.time,
+          if (translated.kind == RedditQueryKind.author) ...{
+            'sort': translated.sort,
+            't': translated.time,
+          },
+        },
+        cancelToken: cancelToken,
+        delay: redditDelay,
+      );
+      final ({List<Post> posts, String? after}) listing =
+          redditPostsFromListing(json);
+      if (listing.after != null) pages[p + 1] = listing.after;
+      final List<Post> filtered = listing.posts
+          .where(
+            (post) =>
+                translated.rating == null ||
+                post.rating.name == translated.rating,
+          )
+          .where((post) => seen.add(post.id))
+          .toList();
+      if (p == pageNumber) result = filtered;
+    }
+    return result;
   }
 
   // ----------------------------------------------------------------

@@ -46,6 +46,8 @@ class SourcePreset {
   /// Whether the site is Pixiv (website ajax JSON: guest public
   /// works, optional WebView sign-in for R18/bookmarks).
   bool get isPixiv => isPixivHost(host);
+
+  bool get isReddit => isRedditHost(host);
 }
 
 /// The sites the app supports, in picker order.
@@ -90,6 +92,9 @@ const List<SourcePreset> sourcePresets = [
   // sign-in is a website session (PHPSESSID from a WebView)
   // unlocking R18 and bookmarks. See PIXIV.md.
   SourcePreset(name: 'Pixiv', host: 'https://www.pixiv.net'),
+  // Reddit is guest-only/read-only through old.reddit.com JSON.
+  // The home subreddit is configurable in the add/edit form.
+  SourcePreset(name: 'Reddit', host: 'https://www.reddit.com'),
 ];
 
 /// The preset for [host] (a full URL or a bare hostname), or `null`

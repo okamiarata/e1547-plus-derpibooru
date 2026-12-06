@@ -95,6 +95,27 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
         ),
       );
     }
+    if (isRedditHost(client.host)) {
+      return AdaptiveScaffold(
+        appBar: const DefaultAppBar(
+          title: Text('Pools'),
+          actions: [ContextDrawerButton()],
+        ),
+        drawer: const RouterDrawer(),
+        body: LimitedWidthLayout(
+          child: const Center(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: Text(
+                'Reddit has no pools. Gallery posts page through '
+                'their children in the detail view.',
+                textAlign: TextAlign.center,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     if (isTwitterHost(client.host)) {
       // Twitter has no pools: the Pools page lists Twitter lists
       // instead (see TWITTER.md and TwitterListsPage) — no pool

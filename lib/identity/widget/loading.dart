@@ -72,7 +72,11 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
     String? apikey = widget.apikey;
     Map<String, String> headers = Map.of(identity?.headers ?? {});
     try {
-      if (isPixivHost(host)) {
+      if (isRedditHost(host)) {
+        username = null;
+        headers.remove(HttpHeaders.authorizationHeader);
+        headers.remove(philomenaApiKeyHeader);
+      } else if (isPixivHost(host)) {
         // Pixiv sign-in is the website session (PHPSESSID from
         // the WebView capture), not an API key: keep any stored
         // session cookies, drop stale auth headers. Guest clears

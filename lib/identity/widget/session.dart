@@ -383,6 +383,46 @@ class PixivSessionWarning extends StatelessWidget {
   }
 }
 
+class RedditAvailabilityWarning extends StatelessWidget {
+  const RedditAvailabilityWarning({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    Client? client;
+    try {
+      client = context.watch<Client?>();
+    } on Object catch (_) {
+      client = null;
+    }
+    if (client == null || !isRedditHost(client.identity.host)) {
+      return const SizedBox.shrink();
+    }
+    final Client activeClient = client;
+    return ValueListenableBuilder<bool?>(
+      valueListenable: activeClient.accounts.redditAvailable,
+      builder: (context, available, child) {
+        if (available != false) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          child: Row(
+            children: [
+              Icon(Icons.warning_amber, size: 20, color: Colors.amber[700]),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  'Reddit guest JSON did not answer — it may be '
+                  'blocked on this connection.',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
 /// The website sign-in page for an identity's host, used by the
 /// "Host unavailable" Resolve flow (see [HostUnavailablePage]).
 ///

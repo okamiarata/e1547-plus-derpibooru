@@ -21,6 +21,7 @@ class UserDrawerHeader extends StatelessWidget {
           TwitterNitterInstanceWarning(),
           BlueskySessionWarning(),
           PixivSessionWarning(),
+          RedditAvailabilityWarning(),
         ],
       ),
     );

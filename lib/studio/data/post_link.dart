@@ -160,12 +160,26 @@ Future<PublicationLinkResolution> resolvePublicationLink(
           host: parsed.host,
           kind: 'pixiv',
         );
+      case 'reddit':
+        final Post? post = await fetchRedditPostByLink(client, link);
+        if (post == null) {
+          return const PublicationLinkFailed(
+            'That Reddit post is unavailable.',
+          );
+        }
+        return PublicationLinkResolved(
+          post: post,
+          host: parsed.host,
+          kind: 'reddit',
+        );
     }
   } on DioException catch (e) {
     return PublicationLinkFailed(_dioErrorMessage(e));
   } on PixivException catch (e) {
     return PublicationLinkFailed(e.message);
   } on BlueskyException catch (e) {
+    return PublicationLinkFailed(e.message);
+  } on RedditException catch (e) {
     return PublicationLinkFailed(e.message);
   } on Object catch (e) {
     return PublicationLinkFailed('Could not read that post: $e');
@@ -272,7 +286,7 @@ Future<String> templateImageUrlForPaste(
     PublicationLinkUnsupported() => throw const TemplateImageUrlException(
       'That is not an image link or a post link. Paste a direct '
       'image URL, or the link of a post on Derpibooru, e621, '
-      'FurAffinity, Twitter, Bluesky or Pixiv.',
+      'FurAffinity, Twitter, Bluesky, Pixiv or Reddit.',
     ),
   };
 }

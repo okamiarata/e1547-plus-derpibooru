@@ -90,6 +90,10 @@ CharacterPublicationLink? parseCharacterPublicationLink(String link) {
   if (pixiv != null && pixiv.kind == 'artwork') {
     return (host: 'pixiv.net', kind: 'pixiv', id: pixiv.id);
   }
+  final RedditLink? reddit = parseRedditLink(link);
+  if (reddit != null && reddit.kind == 'post' && reddit.numericPostId != null) {
+    return (host: 'reddit.com', kind: 'reddit', id: reddit.numericPostId!);
+  }
   final List<String> segments = uri.pathSegments
       .where((segment) => segment.isNotEmpty)
       .toList();
@@ -133,7 +137,7 @@ Future<CharacterTagSyncResult> syncCharacterTagsFromLink(
   if (parsed == null) {
     throw const CharacterTagSyncException(
       'That link is not a Derpibooru, e621, blep.art, FurAffinity, '
-      'Twitter, Bluesky or Pixiv post.',
+      'Twitter, Bluesky, Pixiv or Reddit post.',
     );
   }
   final Dio dio = Dio(
@@ -250,12 +254,32 @@ Future<CharacterTagSyncResult> syncCharacterTagsFromLink(
           source: parsed.host,
           link: link,
         );
+      case 'reddit':
+        final Post? post = await fetchRedditPostByLink(dio, link);
+        if (post == null) {
+          throw const CharacterTagSyncException(
+            'That Reddit post is unavailable.',
+          );
+        }
+        final List<String> tags = post.tags['general'] ?? const [];
+        if (tags.isEmpty) {
+          throw const CharacterTagSyncException(
+            'No subreddit/flair tags found on that Reddit post.',
+          );
+        }
+        return CharacterTagSyncResult(
+          tags: tags,
+          source: parsed.host,
+          link: link,
+        );
     }
   } on DioException catch (e) {
     throw CharacterTagSyncException(_dioErrorMessage(e));
   } on PixivException catch (e) {
     throw CharacterTagSyncException(e.message);
   } on BlueskyException catch (e) {
+    throw CharacterTagSyncException(e.message);
+  } on RedditException catch (e) {
     throw CharacterTagSyncException(e.message);
   }
   throw const CharacterTagSyncException('Unsupported publication link.');

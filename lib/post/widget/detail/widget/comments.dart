@@ -85,7 +85,8 @@ class SliverPostCommentSection extends StatelessWidget {
     // section.
     if (isTwitterHost(client.identity.host) ||
         isBlueskyHost(client.identity.host) ||
-        isPixivHost(client.identity.host)) {
+        isPixivHost(client.identity.host) ||
+        isRedditHost(client.identity.host)) {
       return const SliverToBoxAdapter(child: SizedBox.shrink());
     }
     return FilterControllerProvider(

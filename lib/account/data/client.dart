@@ -134,6 +134,7 @@ class AccountClient with Disposable {
 
   /// Whether the last check found the Pixiv session dead.
   final ValueNotifier<bool> pixivSessionExpired = ValueNotifier<bool>(false);
+  final ValueNotifier<bool?> redditAvailable = ValueNotifier<bool?>(null);
 
   /// Whether the configured Nitter instance answered the last
   /// availability check: `true` when it answered, `false` when it
@@ -172,10 +173,25 @@ class AccountClient with Disposable {
     blueskySessionExpired.dispose();
     pixivAvailable.dispose();
     pixivSessionExpired.dispose();
+    redditAvailable.dispose();
     super.dispose();
   }
 
   Future<void> available() async {
+    if (isRedditHost(identity.host)) {
+      try {
+        await redditJsonGet(
+          dio,
+          '/r/${redditConfiguredSubreddit(identity.headers)}/hot.json',
+          queryParameters: const {'limit': 1},
+        );
+        redditAvailable.value = true;
+      } on RedditException {
+        redditAvailable.value = false;
+        rethrow;
+      }
+      return;
+    }
     if (isPixivHost(identity.host)) {
       try {
         if (identity.username != null && !hasPixivSession(identity.headers)) {
@@ -519,6 +535,7 @@ class AccountClient with Disposable {
     if (isBlueskyHost(identity.host)) return;
     // Pixiv denylist stays local; nothing to push.
     if (isPixivHost(identity.host)) return;
+    if (isRedditHost(identity.host)) return;
     try {
       if (!listEquals(previous.denylist, traits.denylist)) {
         Map<String, dynamic> body = {
@@ -543,7 +560,9 @@ class AccountClient with Disposable {
       get(cancelToken: cancelToken);
 
   Future<Account?> get({CancelToken? cancelToken}) async {
-    if (identity.username == null) return null;
+    if (identity.username == null || isRedditHost(identity.host)) {
+      return null;
+    }
     if (isPixivHost(identity.host)) {
       final int? id =
           pixivUserIdFromSession(identity.headers) ??

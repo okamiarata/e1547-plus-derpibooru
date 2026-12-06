@@ -63,8 +63,16 @@ class UserClient {
 
   bool get _isPixiv => isPixivHost(identity.host);
 
+  bool get _isReddit => isRedditHost(identity.host);
+
   // Technically missing users()
   Future<User> get({required int id, CancelToken? cancelToken}) async {
+    if (_isReddit) {
+      throw UnsupportedError(
+        'Reddit users cannot be looked up by numeric id. '
+        'Use the username instead.',
+      );
+    }
     if (_isPixiv) {
       final Map<String, dynamic> json = await pixivAjaxGet(
         dio,
@@ -140,6 +148,22 @@ class UserClient {
     required String name,
     CancelToken? cancelToken,
   }) async {
+    if (_isReddit) {
+      final String username = name.trim().replaceFirst('@', '');
+      final Object? json = await redditJsonGet(
+        dio,
+        '/user/$username/about.json',
+        cancelToken: cancelToken,
+      );
+      final User? user = redditUserFromProfile(json);
+      if (user == null) {
+        throw UnsupportedError(
+          'Could not load user $name on Reddit: the account '
+          'does not exist.',
+        );
+      }
+      return user;
+    }
     if (_isPixiv) {
       final int? id = int.tryParse(name.trim());
       if (id == null) {
@@ -387,6 +411,28 @@ class UserClient {
     QueryMap? query,
     CancelToken? cancelToken,
   }) async {
+    if (_isReddit) {
+      final String q =
+          (query?['search[name_matches]']?.toString() ??
+                  query?['q']?.toString() ??
+                  '')
+              .replaceAll('*', '')
+              .trim();
+      if (q.isEmpty || (page ?? 1) > 1) return [];
+      final Object? json = await redditJsonGet(
+        dio,
+        '/users/search.json',
+        queryParameters: {'q': q, 'limit': (limit ?? 25).clamp(1, 100)},
+        cancelToken: cancelToken,
+      );
+      final Object? data = json is Map ? json['data'] : null;
+      final Object? children = data is Map ? data['children'] : null;
+      return [
+        if (children is List)
+          for (final Object? child in children)
+            if (redditPartialUserFromSearch(child) case final user?) user,
+      ];
+    }
     if (_isPixiv) {
       final String? idList = query?['search[id]'];
       if (idList != null && idList.isNotEmpty) {

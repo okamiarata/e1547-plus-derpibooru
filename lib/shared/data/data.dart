@@ -20,6 +20,7 @@ export 'philomena.dart';
 export 'pixiv.dart';
 export 'provider.dart';
 export 'rails.dart';
+export 'reddit.dart';
 export 'share.dart';
 export 'sql.dart';
 export 'text.dart';

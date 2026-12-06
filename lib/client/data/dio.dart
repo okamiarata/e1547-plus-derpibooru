@@ -47,10 +47,13 @@ Dio createDefaultDio(
   headers.remove(philomenaApiKeyHeader);
   headers.remove(philomenaBrowserUserAgentHeader);
   headers.remove(twitterNitterInstanceHeader);
+  headers.remove(redditSubredditHeader);
   for (final String key in blueskySessionHeaders) {
     headers.remove(key);
   }
-  if (isBlueskyHost(identity.host) || isPixivHost(identity.host)) {
+  if (isBlueskyHost(identity.host) ||
+      isPixivHost(identity.host) ||
+      isRedditHost(identity.host)) {
     // A Bluesky identity never carries a Basic Authorization
     // header (sign-in is the app-password session above); drop a
     // stale one so it cannot leak to the API or image hosts.

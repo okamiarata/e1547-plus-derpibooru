@@ -52,6 +52,7 @@ IdentityStatus identityStatusWithAvailability(
   bool? furAffinityAvailable,
   bool? blueskyAvailable,
   bool? pixivAvailable,
+  bool? redditAvailable,
 }) {
   final IdentityStatus status = identityStatus(identity);
   if (status == IdentityStatus.ok &&
@@ -74,6 +75,11 @@ IdentityStatus identityStatusWithAvailability(
       pixivAvailable == false) {
     return IdentityStatus.warning;
   }
+  if (status == IdentityStatus.ok &&
+      isRedditHost(identity.host) &&
+      redditAvailable == false) {
+    return IdentityStatus.warning;
+  }
   return status;
 }
 
@@ -84,7 +90,9 @@ IdentityStatus identityStatus(Identity identity) {
     // identity is fully set up.
     return IdentityStatus.ok;
   }
-  if (isDeviantArtHost(identity.host) || isYerfHost(identity.host)) {
+  if (isDeviantArtHost(identity.host) ||
+      isYerfHost(identity.host) ||
+      isRedditHost(identity.host)) {
     // DeviantArt (RSS) and yerf are guest-only too: there is no
     // sign-in, so a guest identity is fully set up.
     return IdentityStatus.ok;

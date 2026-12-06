@@ -40,6 +40,7 @@ Widget networkIcon(String? network, {double? size}) {
     String _ when name.contains('mastodon') => FontAwesomeIcons.mastodon,
     String _ when name.contains('whatsapp') => FontAwesomeIcons.whatsapp,
     String _ when name.contains('pixiv') => FontAwesomeIcons.pixiv,
+    String _ when name.contains('reddit') => FontAwesomeIcons.reddit,
     String _ when name.contains('furaffinity') || name.contains('barq') =>
       FontAwesomeIcons.paw,
     _ => null,
@@ -74,7 +75,12 @@ const Set<String> _e621ArtistHosts = {'e621.net', 'e926.net', 'blep.art'};
 
 String _bareHost(String host) {
   String name = host.trim().toLowerCase();
-  if (name.startsWith('www.')) name = name.substring(4);
+  for (final String prefix in const ['www.', 'old.', 'm.', 'np.', 'sh.']) {
+    if (name.startsWith(prefix)) {
+      name = name.substring(prefix.length);
+      break;
+    }
+  }
   return name;
 }
 
@@ -137,6 +143,11 @@ String _bareHost(String host) {
   } else if (host == 'bsky.app') {
     tagsFor = (name) => 'user:$name';
     if (segments.length >= 2 && segments[0] == 'profile') {
+      artist = Uri.decodeComponent(segments[1]);
+    }
+  } else if (host == 'reddit.com') {
+    tagsFor = (name) => 'user:$name';
+    if (segments.length >= 2 && (segments[0] == 'user' || segments[0] == 'u')) {
       artist = Uri.decodeComponent(segments[1]);
     }
   } else if (host == 'pixiv.net') {

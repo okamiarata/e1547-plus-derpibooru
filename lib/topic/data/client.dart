@@ -21,6 +21,9 @@ class TopicClient {
     if (isPixivHost(identity.host)) {
       throw UnsupportedError('Forums are not available on Pixiv.');
     }
+    if (isRedditHost(identity.host)) {
+      throw UnsupportedError('Forums are not available on Reddit.');
+    }
   }
 
   Future<Topic> get({required int id, CancelToken? cancelToken}) {

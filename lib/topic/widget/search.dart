@@ -18,7 +18,8 @@ class TopicsPage extends StatelessWidget {
       return const RouterDrawerEntry<TopicsPage>(child: PhilomenaForumsPage());
     }
     if (isBlueskyHost(context.watch<Client>().host) ||
-        isPixivHost(context.watch<Client>().host)) {
+        isPixivHost(context.watch<Client>().host) ||
+        isRedditHost(context.watch<Client>().host)) {
       // Bluesky has no forum.
       return RouterDrawerEntry<TopicsPage>(
         child: AdaptiveScaffold(
@@ -31,7 +32,9 @@ class TopicsPage extends StatelessWidget {
             child: Padding(
               padding: const EdgeInsets.all(24),
               child: Text(
-                isPixivHost(context.watch<Client>().host)
+                isRedditHost(context.watch<Client>().host)
+                    ? 'Reddit has no forum in the app.'
+                    : isPixivHost(context.watch<Client>().host)
                     ? 'Pixiv has no forum.'
                     : 'Bluesky has no forum.',
                 textAlign: TextAlign.center,
