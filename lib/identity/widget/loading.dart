@@ -72,14 +72,28 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
     String? apikey = widget.apikey;
     Map<String, String> headers = Map.of(identity?.headers ?? {});
     try {
-      if (isRedditHost(host) ||
-          isAnthroArtHost(host) ||
-          isFursuitDbHost(host)) {
+      if (isAnthroArtHost(host) || isFursuitDbHost(host)) {
         // Guest-only sources: no username, no API key, and no
         // stale auth header carried over from another source.
         username = null;
         headers.remove(HttpHeaders.authorizationHeader);
         headers.remove(philomenaApiKeyHeader);
+      } else if (isRedditHost(host)) {
+        // Reddit sign-in is the website session (reddit_session
+        // from the WebView capture), not an API key: keep any
+        // stored session cookies, drop stale auth headers.
+        // Guest clears the session cookies (logout). The home
+        // subreddit config rides in extraHeaders either way.
+        headers.remove(HttpHeaders.authorizationHeader);
+        headers.remove(philomenaApiKeyHeader);
+        if (username == null) {
+          headers = clearRedditSessionHeaders(headers);
+        } else {
+          username = username.trim().replaceFirst(
+            RegExp(r'^(u/|@)', caseSensitive: false),
+            '',
+          );
+        }
       } else if (isPixivHost(host)) {
         // Pixiv sign-in is the website session (PHPSESSID from
         // the WebView capture), not an API key: keep any stored

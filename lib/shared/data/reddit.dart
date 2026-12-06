@@ -2,32 +2,59 @@ import 'dart:async';
 
 import 'package:dio/dio.dart';
 
-/// Reddit guest Gallery support.
+/// Reddit Gallery support.
 ///
-/// The adapter reads the public JSON listings on
-/// `old.reddit.com` (`/r/<subreddit>/<sort>.json`,
-/// `/r/<subreddit>/search.json`, `/comments/<id>.json`,
-/// `/user/<name>/submitted.json`). Okami verified those endpoints
-/// from his phone for both SFW and NSFW subreddits; datacenter IPs
-/// can still receive Reddit's bot wall, so failures are surfaced
-/// honestly instead of being hidden behind a generic load error.
+/// The adapter reads JSON listings on `old.reddit.com`
+/// (`/r/<subreddit>/<sort>.json`, `/r/<subreddit>/search.json`,
+/// `/comments/<id>.json`, `/user/<name>/submitted.json`). Guest
+/// reading works on some connections, but Reddit can wall off
+/// guest JSON while the same browser, signed in, loads it fine —
+/// so an identity may also carry a website session captured from
+/// an in-app WebView (the FurAffinity/Pixiv pattern), and its
+/// `Cookie` header rides along on every JSON request. Guest
+/// remains a complete fallback mode.
 ///
-/// This is deliberately guest-only. No OAuth client credentials
-/// are shipped or invented, and no account write (vote/save) is
-/// attempted. The configured subreddit is per-identity config in
-/// the headers map, like Twitter's Nitter instance, and is never
-/// sent as an HTTP header.
+/// No OAuth client credentials are shipped or invented, and no
+/// account write (vote/save/comment) is attempted: the session
+/// only proves the reads. The configured subreddit is
+/// per-identity config in the headers map, like Twitter's Nitter
+/// instance, and is never sent as an HTTP header.
 const String redditBaseUrl = 'https://old.reddit.com';
 const String redditCanonicalBaseUrl = 'https://www.reddit.com';
 const String redditDefaultSubreddit = 'furry';
 const String redditSubredditHeader = 'X-Reddit-Subreddit';
 const String redditUserAgent = 'android:net.e1547.fluffyhoof:21.2.1';
 
+/// Cookie names that carry a Reddit website session.
+/// `reddit_session` is the principal logged-in cookie (the one
+/// old-Reddit JSON reads); `token_v2` is its modern companion
+/// from the current website login flow. Both are captured,
+/// refreshed and disconnected together, but only
+/// `reddit_session` proves a stored session on its own.
+const Set<String> redditSessionCookieNames = {'reddit_session', 'token_v2'};
+
 const String redditBlockedHelp =
     'Reddit blocked the guest JSON request from this connection. '
     'Guest reading works on some residential/mobile connections '
-    'but Reddit may wall it off; try again later or on another '
-    'connection.';
+    'but Reddit may wall it off; sign in on the website '
+    '(Edit account → Website session), try again later, or use '
+    'another connection.';
+
+const String redditChallengeHelp =
+    'Reddit answered with a bot check instead of content. '
+    'Sign in on the website (Edit account → Website session) '
+    'so the app carries your session, or wait and try again.';
+
+const String redditSignedBlockedHelp =
+    'Reddit blocked the request even with your session. The '
+    'session may have expired, or this connection is walled '
+    'off; reconnect the website session (Edit account → '
+    'Website session) or try another connection.';
+
+const String redditSessionExpiredHelp =
+    'Your Reddit session expired or is not connected. Sign in '
+    'again on the website (Edit account → Website session); '
+    'guest browsing may still work.';
 
 typedef RedditDelay = Future<void> Function(Duration duration);
 
@@ -79,6 +106,254 @@ String redditConfiguredSubreddit(Map<String, String>? headers) =>
     normalizeRedditSubreddit(headers?[redditSubredditHeader]) ??
     redditDefaultSubreddit;
 
+Map<String, String> _parseRedditCookieHeader(String? header) {
+  final Map<String, String> result = {};
+  if (header == null || header.isEmpty) return result;
+  for (final String pair in header.split(';')) {
+    final int split = pair.indexOf('=');
+    if (split <= 0) continue;
+    final String name = pair.substring(0, split).trim();
+    if (name.isEmpty) continue;
+    result[name] = pair.substring(split + 1).trim();
+  }
+  return result;
+}
+
+/// The stored `Cookie` header value in [headers], looked up
+/// case-insensitively so a differently-cased key can never hide
+/// the session.
+String? redditStoredCookieHeader(Map<String, String>? headers) {
+  if (headers == null) return null;
+  for (final MapEntry<String, String> entry in headers.entries) {
+    if (entry.key.toLowerCase() == 'cookie') return entry.value;
+  }
+  return null;
+}
+
+/// Whether [headers] carry a Reddit website session: a non-empty
+/// `reddit_session` cookie. `token_v2` alone does not count —
+/// old-Reddit JSON reads `reddit_session`.
+bool hasRedditSession(Map<String, String>? headers) {
+  final String? value = _parseRedditCookieHeader(
+    redditStoredCookieHeader(headers),
+  )['reddit_session'];
+  return value != null && value.isNotEmpty;
+}
+
+bool _cookieHeaderHasSession(String? cookieHeader) {
+  final String? value = _parseRedditCookieHeader(
+    cookieHeader,
+  )['reddit_session'];
+  return value != null && value.isNotEmpty;
+}
+
+/// Whether captured cookie names include the session cookie.
+/// Presence alone never auto-saves (see
+/// [redditCaptureShouldAutoSave]): the WebView jar keeps the old
+/// session on purpose, so the login and challenge pages load
+/// with it already present.
+bool redditCaptureHasSession(Iterable<String> presentCookieNames) =>
+    presentCookieNames.contains('reddit_session');
+
+/// [headers] with the Reddit session cookies removed from the
+/// stored `Cookie` header (disconnect / Guest + Save). Other
+/// cookies and per-identity config (home subreddit, captured
+/// browser user agent) survive.
+Map<String, String> clearRedditSessionHeaders(Map<String, String>? headers) {
+  final Map<String, String> result = Map.of(headers ?? {});
+  String? cookieKey;
+  for (final String key in result.keys) {
+    if (key.toLowerCase() == 'cookie') cookieKey = key;
+  }
+  if (cookieKey == null) return result;
+  final Map<String, String> cookies = _parseRedditCookieHeader(
+    result[cookieKey],
+  )..removeWhere((name, value) => redditSessionCookieNames.contains(name));
+  if (cookies.isEmpty) {
+    result.remove(cookieKey);
+  } else {
+    result[cookieKey] = cookies.entries
+        .map((entry) => '${entry.key}=${entry.value}')
+        .join('; ');
+  }
+  return result;
+}
+
+/// Merges the `Set-Cookie` values of a response into an existing
+/// `Cookie` header value, keeping only [redditSessionCookieNames].
+///
+/// Returns the new header value, or `null` when nothing changed.
+/// Only refreshes a session the app already holds: without a
+/// stored `reddit_session`, an incoming one is an anonymous mint,
+/// not a rotation. Empty values (a logout/expiry tombstone) are
+/// never folded in — they would erase the stored session on the
+/// word of one response. Callers additionally gate persistence
+/// on a response that proves the session (see
+/// [redditResponseProvesSession]).
+String? refreshRedditSessionCookies(
+  String? currentCookieHeader,
+  List<String>? setCookieValues,
+) {
+  if (setCookieValues == null || setCookieValues.isEmpty) return null;
+  final Map<String, String> cookies = _parseRedditCookieHeader(
+    currentCookieHeader,
+  );
+  final String? current = cookies['reddit_session'];
+  if (current == null || current.isEmpty) return null;
+  bool changed = false;
+  for (final String raw in setCookieValues) {
+    final int split = raw.indexOf('=');
+    if (split <= 0) continue;
+    final String name = raw.substring(0, split).trim();
+    if (!redditSessionCookieNames.contains(name)) continue;
+    final String rest = raw.substring(split + 1);
+    final int end = rest.indexOf(';');
+    final String value = (end < 0 ? rest : rest.substring(0, end)).trim();
+    if (value.isEmpty) continue;
+    if (cookies[name] != value) {
+      cookies[name] = value;
+      changed = true;
+    }
+  }
+  if (!changed) return null;
+  return cookies.entries
+      .map((entry) => '${entry.key}=${entry.value}')
+      .join('; ');
+}
+
+/// Whether an HTML body is a Reddit bot-wall / challenge page.
+bool isRedditChallengeHtml(String html) {
+  final String lower = html.toLowerCase();
+  return lower.contains('whoa there') ||
+      lower.contains('blocked by network security') ||
+      lower.contains("you've been blocked") ||
+      lower.contains('you have been blocked') ||
+      lower.contains('verify you are human') ||
+      lower.contains('just a moment') ||
+      lower.contains('challenge-platform') ||
+      lower.contains('cf-chl') ||
+      lower.contains('attention required');
+}
+
+/// Whether an HTML body is a Reddit login page (the form a
+/// signed-out visitor gets), as opposed to a signed-in page that
+/// merely links to one.
+bool isRedditLoginHtml(String html) {
+  final String lower = html.toLowerCase();
+  return lower.contains('name="passwd"') ||
+      lower.contains("name='passwd'") ||
+      lower.contains('id="login-form"') ||
+      lower.contains("id='login-form'") ||
+      lower.contains('log in to reddit') ||
+      lower.contains('login to reddit');
+}
+
+String? _validRedditUsername(String? value) {
+  if (value == null) return null;
+  String name = value.trim();
+  try {
+    name = Uri.decodeComponent(name);
+  } on Object catch (_) {
+    // Keep the raw value; the pattern below rejects junk.
+  }
+  name = name.replaceAll('&quot;', '').trim();
+  if (!RegExp(r'^[A-Za-z0-9_-]{3,20}$').hasMatch(name)) return null;
+  return name;
+}
+
+/// The signed-in username a Reddit page proves, or null for a
+/// guest, login or challenge page. This is the capture proof:
+/// cookie presence alone proves nothing, because the jar keeps
+/// the old session while the login form loads.
+///
+/// Recognized proofs, strongest first: the old-Reddit header
+/// (`<span class="user">` naming the user, with a logout
+/// affordance on the page), the old-Reddit config blob
+/// (`"logged": true` / a non-empty `"modhash"` next to
+/// `"user": "<name>"`), and the current website's bootstrap
+/// (`"isLoggedIn": true` with a current-user username).
+String? redditLoggedInUsername(String html) {
+  if (html.isEmpty || isRedditChallengeHtml(html)) return null;
+
+  final RegExpMatch? oldHeader = RegExp(
+    r'class="user"[^>]*>\s*<a[^>]+href="[^"]*/user/([^"/<]+)',
+    caseSensitive: false,
+  ).firstMatch(html);
+  if (oldHeader != null &&
+      RegExp(r'logout', caseSensitive: false).hasMatch(html)) {
+    final String? name = _validRedditUsername(oldHeader.group(1));
+    if (name != null) return name;
+  }
+
+  final bool configLogged =
+      RegExp(r'"logged"\s*:\s*true').hasMatch(html) ||
+      RegExp(r'"modhash"\s*:\s*"[A-Za-z0-9_-]{8,}"').hasMatch(html);
+  if (configLogged) {
+    final RegExpMatch? user = RegExp(
+      r'"user"\s*:\s*"([^"]+)"',
+    ).firstMatch(html);
+    final String? name = _validRedditUsername(user?.group(1));
+    if (name != null) return name;
+  }
+
+  if (RegExp(r'"isLoggedIn"\s*:\s*true').hasMatch(html)) {
+    for (final RegExp pattern in [
+      RegExp(r'"currentUser"\s*:\s*\{[^}]*"username"\s*:\s*"([^"]+)"'),
+      RegExp(r'"user"\s*:\s*\{[^}]*"username"\s*:\s*"([^"]+)"'),
+      RegExp(r'"username"\s*:\s*"([^"]+)"'),
+    ]) {
+      final String? name = _validRedditUsername(
+        pattern.firstMatch(html)?.group(1),
+      );
+      if (name != null) return name;
+    }
+  }
+  return null;
+}
+
+/// Whether a capture page proves a fresh Reddit login: the
+/// session cookie is present AND the loaded page names the
+/// signed-in user, and it is neither the login page nor a bot
+/// check. Without that proof the WebView stays open — saving on
+/// cookie presence alone would store the stale session and close
+/// before the user can sign in (the FurAffinity lesson).
+bool redditCaptureShouldAutoSave({
+  required Iterable<String> presentCookieNames,
+  required String pageHtml,
+  String? pageUrl,
+}) {
+  if (!redditCaptureHasSession(presentCookieNames)) return false;
+  final String path = Uri.tryParse(pageUrl ?? '')?.path.toLowerCase() ?? '';
+  if (path.startsWith('/login') || path.startsWith('/register')) {
+    return false;
+  }
+  if (isRedditChallengeHtml(pageHtml) || isRedditLoginHtml(pageHtml)) {
+    return false;
+  }
+  return redditLoggedInUsername(pageHtml) != null;
+}
+
+/// Whether a response proves the stored Reddit session is signed
+/// in, so a `Set-Cookie` rotation from it may be persisted: an
+/// HTML page naming the logged-in user, or the `/api/me.json`
+/// identity payload. A public listing proves nothing — Reddit
+/// serves it to guests too, and may mint an anonymous
+/// `reddit_session` on it that must never overwrite the stored
+/// session.
+bool redditResponseProvesSession({required String path, Object? data}) {
+  if (data is String) return redditLoggedInUsername(data) != null;
+  if (path.contains('/api/me')) {
+    if (data is Map) {
+      final Object? inner = data['data'];
+      if (inner is Map) {
+        return _validRedditUsername(inner['name']?.toString()) != null;
+      }
+      return _validRedditUsername(data['name']?.toString()) != null;
+    }
+  }
+  return false;
+}
+
 class RedditException implements Exception {
   const RedditException(this.message, {this.statusCode});
 
@@ -89,15 +364,33 @@ class RedditException implements Exception {
   String toString() => message;
 }
 
+/// Reddit refused the request outright (guest wall, or a
+/// signed-in request it would not serve either).
 class RedditBlockedException extends RedditException {
   const RedditBlockedException([super.message = redditBlockedHelp])
     : super(statusCode: 403);
 }
 
+/// Reddit answered with a bot check instead of content. Kept
+/// distinct from a plain block and from an expired session so
+/// the dot, drawer warning and errors can say which happened.
+class RedditChallengeException extends RedditBlockedException {
+  const RedditChallengeException([super.message = redditChallengeHelp]);
+}
+
+/// The stored website session is missing or no longer signed
+/// in. Guest browsing may still work; signing in again on the
+/// website restores the session reads.
+class RedditSessionExpiredException extends RedditException {
+  const RedditSessionExpiredException([
+    super.message = redditSessionExpiredHelp,
+  ]) : super(statusCode: 401);
+}
+
 class RedditRateLimitException extends RedditException {
   const RedditRateLimitException({this.retryAfter})
     : super(
-        'Reddit rate-limited the guest request. '
+        'Reddit rate-limited the request. '
         'Wait a bit and try again.',
         statusCode: 429,
       );
@@ -251,7 +544,7 @@ class RedditSearchQuery {
   final String? rating;
 }
 
-/// Translates the Gallery tag box to Reddit guest JSON.
+/// Translates the Gallery tag box to Reddit JSON.
 ///
 /// - empty: configured subreddit, hot
 /// - `r/<sub>` / `subreddit:<sub>`: that subreddit
@@ -313,8 +606,8 @@ RedditSearchQuery redditSearchQuery(
       }
     } else if (lower.startsWith('fav:')) {
       throw const RedditException(
-        'Reddit favorites need an account; this guest source '
-        'cannot read them.',
+        'Reddit favorites are not available in the app: '
+        'the source is read-only, session or not.',
       );
     } else if (lower.startsWith('user:') || lower.startsWith('uploader:')) {
       username = token.substring(token.indexOf(':') + 1).replaceFirst('@', '');
@@ -365,28 +658,111 @@ RedditSearchQuery redditSearchQuery(
 DateTime? _lastRedditRequestAt;
 Future<void> _redditPacing = Future<void>.value();
 
-/// One paced guest JSON GET. Requests are serialized with at
-/// least one second between starts; a 429 is retried once when
-/// `Retry-After` asks for five seconds or less. A 403/bot wall is
-/// never retried aggressively.
+/// Extra flag marking a guest-fallback request (see
+/// [redditJsonGet]): interceptors must not fold its `Set-Cookie`
+/// values into the stored session — a guest answer may mint an
+/// anonymous `reddit_session` that would overwrite the real one.
+const String redditGuestFallbackExtra = 'redditGuestFallback';
+
+String? _dioHeader(Dio dio, String name) {
+  for (final MapEntry<String, dynamic> entry in dio.options.headers.entries) {
+    if (entry.key.toLowerCase() == name.toLowerCase()) {
+      final String? value = entry.value?.toString().trim();
+      return value == null || value.isEmpty ? null : value;
+    }
+  }
+  return null;
+}
+
+/// One paced JSON GET. Requests are serialized with at least
+/// one second between starts; a 429 is retried once when
+/// `Retry-After` asks for five seconds or less. A 403/bot wall
+/// is never retried aggressively.
+///
+/// When the Dio carries a stored website session (`Cookie`
+/// header with `reddit_session`), it is applied explicitly —
+/// together with the browser user agent the session was captured
+/// under, which `createDefaultDio` puts on the Dio — instead of
+/// the app agent a guest request identifies with. If Reddit
+/// refuses the signed-in request (blocked, challenge, or a dead
+/// session) and [allowGuestFallback] is on, the request is
+/// retried once as guest, without the cookie: a stale session
+/// must not make reads worse than guest. The availability check
+/// turns the fallback off when it means to prove the session
+/// itself.
 Future<Object?> redditJsonGet(
   Dio dio,
   String path, {
   Map<String, dynamic>? queryParameters,
   CancelToken? cancelToken,
   RedditDelay? delay,
+  bool allowGuestFallback = true,
 }) {
   final Future<Object?> result = _redditPacing.then(
-    (_) => _redditJsonGetOnce(
+    (_) => _redditJsonGetWithFallback(
       dio,
       path,
       queryParameters: queryParameters,
       cancelToken: cancelToken,
       delay: delay,
+      allowGuestFallback: allowGuestFallback,
     ),
   );
   _redditPacing = result.then<void>((_) {}, onError: (_) {});
   return result;
+}
+
+Future<Object?> _redditJsonGetWithFallback(
+  Dio dio,
+  String path, {
+  Map<String, dynamic>? queryParameters,
+  CancelToken? cancelToken,
+  RedditDelay? delay,
+  required bool allowGuestFallback,
+}) async {
+  try {
+    return await _redditJsonGetOnce(
+      dio,
+      path,
+      queryParameters: queryParameters,
+      cancelToken: cancelToken,
+      delay: delay,
+    );
+  } on RedditException catch (error) {
+    final bool sessionRefused =
+        error is RedditBlockedException ||
+        error is RedditSessionExpiredException;
+    if (!allowGuestFallback ||
+        !sessionRefused ||
+        !_cookieHeaderHasSession(_dioHeader(dio, 'Cookie'))) {
+      rethrow;
+    }
+    try {
+      return await _redditJsonGetOnce(
+        _redditGuestDio(dio),
+        path,
+        queryParameters: queryParameters,
+        cancelToken: cancelToken,
+        delay: delay,
+        guestFallback: true,
+      );
+    } on RedditException {
+      // Guest failed too: surface the signed-in failure, which
+      // names the fix (sign in again / bot check), not the
+      // guest wall behind it.
+      throw error;
+    }
+  }
+}
+
+/// A clone of [dio] with the stored `Cookie` header removed, so
+/// the guest-fallback request cannot leak the session through
+/// Dio's base-header merge. Adapter, interceptors and timeouts
+/// are shared with the original.
+Dio _redditGuestDio(Dio dio) {
+  final Map<String, dynamic> headers = Map.of(dio.options.headers)
+    ..removeWhere((key, value) => key.toLowerCase() == 'cookie');
+  return dio.clone(options: dio.options.copyWith(headers: headers));
 }
 
 Future<Object?> _redditJsonGetOnce(
@@ -396,6 +772,7 @@ Future<Object?> _redditJsonGetOnce(
   CancelToken? cancelToken,
   RedditDelay? delay,
   bool retriedRateLimit = false,
+  bool guestFallback = false,
 }) async {
   final RedditDelay wait = delay ?? Future.delayed;
   final DateTime now = DateTime.now();
@@ -407,6 +784,8 @@ Future<Object?> _redditJsonGetOnce(
   }
   _lastRedditRequestAt = DateTime.now();
 
+  final String? cookie = guestFallback ? null : _dioHeader(dio, 'Cookie');
+  final bool signedIn = _cookieHeaderHasSession(cookie);
   final Response response;
   try {
     response = await dio.get(
@@ -414,19 +793,32 @@ Future<Object?> _redditJsonGetOnce(
       queryParameters: {'raw_json': 1, ...?queryParameters},
       cancelToken: cancelToken,
       options: Options(
-        headers: const {
+        headers: {
           'Accept': 'application/json',
-          'User-Agent': redditUserAgent,
+          // Signed-in requests present the browser agent the
+          // session was captured under (on the Dio's base
+          // headers); guests identify the app.
+          'User-Agent': signedIn
+              ? (_dioHeader(dio, 'User-Agent') ?? redditUserAgent)
+              : redditUserAgent,
+          if (cookie != null) 'Cookie': cookie,
         },
+        extra: {if (guestFallback) redditGuestFallbackExtra: true},
         validateStatus: (status) => status != null && status < 500,
       ),
     );
   } on DioException catch (e) {
     final int? status = e.response?.statusCode;
-    if (status == 403) throw const RedditBlockedException();
     if (status == 429) {
       throw RedditRateLimitException(
         retryAfter: _retryAfter(e.response?.headers),
+      );
+    }
+    if (status == 401 || status == 403) {
+      throw _redditRefusal(
+        e.response?.data,
+        signedIn: signedIn,
+        status: status,
       );
     }
     throw RedditException(
@@ -437,7 +829,6 @@ Future<Object?> _redditJsonGetOnce(
   }
 
   final int status = response.statusCode ?? 200;
-  if (status == 403) throw const RedditBlockedException();
   if (status == 429) {
     final Duration? retryAfter = _retryAfter(response.headers);
     if (!retriedRateLimit &&
@@ -451,9 +842,13 @@ Future<Object?> _redditJsonGetOnce(
         cancelToken: cancelToken,
         delay: delay,
         retriedRateLimit: true,
+        guestFallback: guestFallback,
       );
     }
     throw RedditRateLimitException(retryAfter: retryAfter);
+  }
+  if (status == 401 || status == 403) {
+    throw _redditRefusal(response.data, signedIn: signedIn, status: status);
   }
   if (status == 404) {
     throw const RedditException(
@@ -469,21 +864,25 @@ Future<Object?> _redditJsonGetOnce(
   }
   final Object? data = response.data;
   if (data is String) {
+    if (isRedditChallengeHtml(data)) {
+      throw const RedditChallengeException();
+    }
     final String lower = data.toLowerCase();
-    if (lower.contains('whoa there') ||
-        lower.contains('blocked') ||
+    if (isRedditLoginHtml(data) ||
         lower.contains('welcome to reddit') ||
         lower.contains('<html')) {
-      throw const RedditBlockedException();
+      throw _redditRefusal(data, signedIn: signedIn, status: 401);
     }
     throw const RedditException(
-      'Reddit answered with a page instead of guest JSON. '
+      'Reddit answered with a page instead of JSON. '
       'Try again later.',
     );
   }
   if (data is Map && data['error'] != null) {
     final int? error = int.tryParse(data['error'].toString());
-    if (error == 403) throw const RedditBlockedException();
+    if (error == 401 || error == 403) {
+      throw _redditRefusal(data, signedIn: signedIn, status: error);
+    }
     if (error == 429) throw const RedditRateLimitException();
     throw RedditException(
       'Reddit: ${data['message'] ?? 'request failed'}',
@@ -491,6 +890,31 @@ Future<Object?> _redditJsonGetOnce(
     );
   }
   return data;
+}
+
+/// Classifies a refused Reddit answer: a bot check is a
+/// challenge whoever asked; a login page or a 401 means the
+/// stored session is dead; a plain 403 is a wall — the guest
+/// wall for a guest request, and for a signed-in one a refusal
+/// that may be an expired session or a walled connection (the
+/// availability check tells those apart by proving the session
+/// on an HTML page first).
+RedditException _redditRefusal(
+  Object? data, {
+  required bool signedIn,
+  int? status,
+}) {
+  if (data is String && isRedditChallengeHtml(data)) {
+    return const RedditChallengeException();
+  }
+  if (signedIn &&
+      (status == 401 || (data is String && isRedditLoginHtml(data)))) {
+    return const RedditSessionExpiredException();
+  }
+  if (signedIn) {
+    return const RedditBlockedException(redditSignedBlockedHelp);
+  }
+  return const RedditBlockedException();
 }
 
 Duration? _retryAfter(Headers? headers) {

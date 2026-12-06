@@ -303,7 +303,7 @@ class PostClient {
     if (_isReddit) {
       throw UnsupportedError(
         '$action is not supported on Reddit: the source is '
-        'guest-only and read-only.',
+        'read-only, session or not.',
       );
     }
   }

@@ -315,6 +315,130 @@ class PixivWebSessionSection extends StatelessWidget {
   }
 }
 
+/// The WebView page that captures a Reddit website session
+/// (`reddit_session` + `token_v2`). Guest browsing needs no
+/// session where Reddit serves guest JSON; sign-in is for the
+/// connections where it walls guest JSON off while the signed-in
+/// browser loads it fine.
+CookieCapturePage redditWebSessionCapturePage(
+  BuildContext context,
+  Identity identity,
+) {
+  final String host = linkToDisplay(identity.host);
+  return CookieCapturePage(
+    title: Text('Sign in on $host'),
+    initialUrl: 'https://www.reddit.com/login/',
+    captureAllCookies: true,
+    useDefaultUserAgent: true,
+    sessionCookieNames: redditSessionCookieNames,
+    instructions: Text(
+      'Sign in with your Reddit account (solve the bot check if '
+      'it appears). The app saves the session when the sign-in '
+      'lands — or tap the check button to save it now.',
+      style: Theme.of(context).textTheme.bodySmall,
+    ),
+  );
+}
+
+/// Website session for a Reddit identity, shown on its Edit
+/// account page. Guest is a complete setup; the session only
+/// proves the JSON reads where guest JSON is walled off. The
+/// source stays read-only either way.
+class RedditWebSessionSection extends StatelessWidget {
+  const RedditWebSessionSection({super.key, required this.identity});
+
+  final Identity identity;
+
+  Future<void> disconnect(BuildContext context) async {
+    final IdentityClient client = context.read<IdentityClient>();
+    await client.replace(
+      identity.copyWith(headers: clearRedditSessionHeaders(identity.headers)),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Identity active = context.watch<IdentityClient>().identity;
+    final bool isActive = active.id == identity.id;
+    final Identity shown = isActive ? active : identity;
+    final bool connected = hasRedditSession(shown.headers);
+    final bool guest = shown.username == null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 24),
+        Text('Website session', style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 8),
+        Text(
+          guest
+              ? 'Guest browsing reads public JSON where Reddit '
+                    'serves it. Sign in above first, then connect '
+                    'the website session if Reddit blocks guest '
+                    'reading on this connection.'
+              : 'Reddit has no API key: when Reddit walls off '
+                    'guest JSON, the website session is what '
+                    'proves the reads. Sign in on the website and '
+                    'the app saves the session. Votes and saves '
+                    'stay unavailable — the source is read-only.',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Icon(
+              connected || guest ? Icons.check_circle : Icons.warning_amber,
+              size: 18,
+              color: connected || guest
+                  ? Theme.of(context).colorScheme.primary
+                  : Theme.of(context).colorScheme.error,
+            ),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                connected
+                    ? 'Website session connected'
+                    : guest
+                    ? 'Guest — public JSON only'
+                    : 'No website session connected',
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        if (isActive && !guest) ...[
+          OutlinedButton(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (context) => philomenaDesktopWebView
+                    ? RedditDesktopSessionCapturePage(identity: identity)
+                    : redditWebSessionCapturePage(context, identity),
+              ),
+            ),
+            child: Text(
+              connected
+                  ? 'Reconnect website session'
+                  : 'Sign in on the website',
+            ),
+          ),
+          if (connected) ...[
+            const SizedBox(height: 8),
+            OutlinedButton(
+              onPressed: () => disconnect(context),
+              child: const Text('Disconnect website session'),
+            ),
+          ],
+        ] else if (!guest)
+          Text(
+            'Activate this account first, then come back here to '
+            'connect its website session.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+      ],
+    );
+  }
+}
+
 /// Amber warning under the drawer profile when the active Pixiv
 /// identity failed its availability check (expired session or
 /// Pixiv not answering). Guest browsing still works.
@@ -383,6 +507,12 @@ class PixivSessionWarning extends StatelessWidget {
   }
 }
 
+/// Amber warning under the drawer profile when the active
+/// Reddit identity failed its availability check. The message
+/// tells the states apart — session missing/expired, bot check,
+/// rate limit, guest wall — because each has a different fix.
+/// Tapping opens Edit account, where the website session is
+/// connected. Guest fallback may still read.
 class RedditAvailabilityWarning extends StatelessWidget {
   const RedditAvailabilityWarning({super.key});
 
@@ -402,20 +532,68 @@ class RedditAvailabilityWarning extends StatelessWidget {
       valueListenable: activeClient.accounts.redditAvailable,
       builder: (context, available, child) {
         if (available != false) return const SizedBox.shrink();
-        return Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          child: Row(
-            children: [
-              Icon(Icons.warning_amber, size: 20, color: Colors.amber[700]),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  'Reddit guest JSON did not answer — it may be '
-                  'blocked on this connection.',
-                  style: Theme.of(context).textTheme.bodySmall,
+        return ValueListenableBuilder<bool>(
+          valueListenable: activeClient.accounts.redditSessionExpired,
+          builder: (context, expired, child) => ValueListenableBuilder<bool>(
+            valueListenable: activeClient.accounts.redditChallenge,
+            builder: (context, challenge, child) =>
+                ValueListenableBuilder<bool>(
+                  valueListenable: activeClient.accounts.redditRateLimited,
+                  builder: (context, rateLimited, child) {
+                    final bool guest = activeClient.identity.username == null;
+                    final String message = expired
+                        ? 'Reddit session expired or not connected '
+                              '— sign in again on the website. '
+                              'Guest browsing may still work. '
+                              'Tap to sign in.'
+                        : challenge
+                        ? 'Reddit answered with a bot check — '
+                              'sign in on the website or wait '
+                              'and try again. Tap to check '
+                              'the account.'
+                        : rateLimited
+                        ? 'Reddit rate-limited the check — '
+                              'wait a bit and try again.'
+                        : guest
+                        ? 'Reddit blocked guest reading on '
+                              'this connection — sign in on '
+                              'the website or try another '
+                              'connection. Tap to sign in.'
+                        : 'Reddit did not answer — reads may '
+                              'not load. Tap to check the '
+                              'account.';
+                    return InkWell(
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (context) =>
+                              IdentityPage(identity: activeClient.identity),
+                        ),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 12,
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.warning_amber,
+                              size: 20,
+                              color: Colors.amber[700],
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Text(
+                                message,
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
                 ),
-              ),
-            ],
           ),
         );
       },
@@ -446,6 +624,9 @@ Widget hostSessionCapturePage(BuildContext context, Identity identity) {
     if (isPixivHost(identity.host)) {
       return PixivDesktopSessionCapturePage(identity: identity);
     }
+    if (isRedditHost(identity.host)) {
+      return RedditDesktopSessionCapturePage(identity: identity);
+    }
   }
   if (isFurAffinityHost(identity.host)) {
     return furAffinityWebSessionCapturePage(context, identity);
@@ -455,6 +636,9 @@ Widget hostSessionCapturePage(BuildContext context, Identity identity) {
   }
   if (isPixivHost(identity.host)) {
     return pixivWebSessionCapturePage(context, identity);
+  }
+  if (isRedditHost(identity.host)) {
+    return redditWebSessionCapturePage(context, identity);
   }
   return const CookieCapturePage();
 }

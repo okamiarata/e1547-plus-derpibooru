@@ -47,6 +47,9 @@ class SourcePreset {
   /// works, optional WebView sign-in for R18/bookmarks).
   bool get isPixiv => isPixivHost(host);
 
+  /// Whether the site is Reddit (old.reddit.com JSON: guest
+  /// reads, optional WebView sign-in when Reddit walls off
+  /// guest JSON; read-only either way).
   bool get isReddit => isRedditHost(host);
 
   /// Whether the site is anthro.art (read-only, guest-only:
@@ -102,8 +105,12 @@ const List<SourcePreset> sourcePresets = [
   // sign-in is a website session (PHPSESSID from a WebView)
   // unlocking R18 and bookmarks. See PIXIV.md.
   SourcePreset(name: 'Pixiv', host: 'https://www.pixiv.net'),
-  // Reddit is guest-only/read-only through old.reddit.com JSON.
-  // The home subreddit is configurable in the add/edit form.
+  // Reddit is read-only through old.reddit.com JSON. Guest
+  // reads work where Reddit serves them; the optional sign-in
+  // is a website session (reddit_session from a WebView) for
+  // connections where guest JSON is walled off. The home
+  // subreddit is configurable in the add/edit form. See
+  // REDDIT.md.
   SourcePreset(name: 'Reddit', host: 'https://www.reddit.com'),
   // anthro.art is read-only and guest-only: list/detail data is
   // embedded JSON in the HTML, NSFW tiers are excluded

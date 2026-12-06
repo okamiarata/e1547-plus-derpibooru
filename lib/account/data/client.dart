@@ -97,6 +97,7 @@ class AccountClient with Disposable {
     required this.postsService,
     this.twitterRetryDelay,
     this.twitterNitterInstances,
+    this.redditDelay,
     BlueskySessionStore? blueskySession,
   }) : blueskySession =
            blueskySession ?? BlueskySessionStore(headers: identity.headers);
@@ -109,6 +110,9 @@ class AccountClient with Disposable {
   /// Test hooks for Twitter failover/retry pacing and instances.
   final TwitterRetryDelay? twitterRetryDelay;
   final List<String>? twitterNitterInstances;
+
+  /// Test hook for Reddit request pacing.
+  final RedditDelay? redditDelay;
 
   /// The Bluesky session shared with the post/user clients.
   final BlueskySessionStore blueskySession;
@@ -134,7 +138,25 @@ class AccountClient with Disposable {
 
   /// Whether the last check found the Pixiv session dead.
   final ValueNotifier<bool> pixivSessionExpired = ValueNotifier<bool>(false);
+
+  /// Whether Reddit answered the last availability check:
+  /// guest = the JSON listing answered; signed in = the stored
+  /// session proved itself on an HTML page and the JSON listing
+  /// answered with it. `false` drops the dot to amber and shows
+  /// the drawer warning; guest reads may still work, so it never
+  /// blocks with a Resolve page.
   final ValueNotifier<bool?> redditAvailable = ValueNotifier<bool?>(null);
+
+  /// Whether the last check found the Reddit session missing or
+  /// dead (as opposed to a bot check, a rate limit, or the host
+  /// simply not answering).
+  final ValueNotifier<bool> redditSessionExpired = ValueNotifier<bool>(false);
+
+  /// Whether the last check hit Reddit's bot check.
+  final ValueNotifier<bool> redditChallenge = ValueNotifier<bool>(false);
+
+  /// Whether the last check was rate-limited by Reddit.
+  final ValueNotifier<bool> redditRateLimited = ValueNotifier<bool>(false);
 
   /// Whether the configured Nitter instance answered the last
   /// availability check: `true` when it answered, `false` when it
@@ -174,20 +196,63 @@ class AccountClient with Disposable {
     pixivAvailable.dispose();
     pixivSessionExpired.dispose();
     redditAvailable.dispose();
+    redditSessionExpired.dispose();
+    redditChallenge.dispose();
+    redditRateLimited.dispose();
     super.dispose();
   }
 
   Future<void> available() async {
     if (isRedditHost(identity.host)) {
       try {
+        if (identity.username != null && !hasRedditSession(identity.headers)) {
+          // A username without a session is a sign-in waiting to
+          // be connected. Guest reads may still work, so this is
+          // a warning, never a blocking page.
+          throw const RedditSessionExpiredException();
+        }
+        if (identity.username != null) {
+          // Prove the session itself first: the old-Reddit home
+          // page must name the signed-in user. A JSON listing
+          // alone proves nothing — Reddit serves it to guests.
+          await _redditSessionProof();
+        }
         await redditJsonGet(
           dio,
           '/r/${redditConfiguredSubreddit(identity.headers)}/hot.json',
           queryParameters: const {'limit': 1},
+          delay: redditDelay,
+          // Signed in, the probe must prove the session reads;
+          // a guest fallback answering would hide a dead one.
+          allowGuestFallback: identity.username == null,
         );
         redditAvailable.value = true;
+        redditSessionExpired.value = false;
+        redditChallenge.value = false;
+        redditRateLimited.value = false;
+      } on RedditSessionExpiredException {
+        redditAvailable.value = false;
+        redditSessionExpired.value = true;
+        redditChallenge.value = false;
+        redditRateLimited.value = false;
+        rethrow;
+      } on RedditChallengeException {
+        redditAvailable.value = false;
+        redditSessionExpired.value = false;
+        redditChallenge.value = true;
+        redditRateLimited.value = false;
+        rethrow;
+      } on RedditRateLimitException {
+        redditAvailable.value = false;
+        redditSessionExpired.value = false;
+        redditChallenge.value = false;
+        redditRateLimited.value = true;
+        rethrow;
       } on RedditException {
         redditAvailable.value = false;
+        redditSessionExpired.value = false;
+        redditChallenge.value = false;
+        redditRateLimited.value = false;
         rethrow;
       }
       return;
@@ -542,6 +607,73 @@ class AccountClient with Disposable {
       return furAffinityLoggedInUser(furAffinityParseHtml(html)) != null;
     } on Object {
       return false;
+    }
+  }
+
+  /// Proves the stored Reddit session on the old-Reddit home
+  /// page: it must name the signed-in user (see
+  /// [redditLoggedInUsername]). A bot check throws
+  /// [RedditChallengeException], a rate limit
+  /// [RedditRateLimitException], and a page with no signed-in
+  /// user [RedditSessionExpiredException] — the three states the
+  /// dot and drawer warning tell apart. A different username
+  /// than the identity's does not throw: the name is typed by
+  /// hand when the account is added, and a typo must not block
+  /// the app on every launch (the FurAffinity rule).
+  Future<void> _redditSessionProof() async {
+    final Response response;
+    try {
+      response = await dio.get(
+        '$redditBaseUrl/',
+        options: Options(
+          responseType: ResponseType.plain,
+          headers: {
+            'Accept': 'text/html,application/xhtml+xml',
+            if (redditStoredCookieHeader(identity.headers) != null)
+              HttpHeaders.cookieHeader: redditStoredCookieHeader(
+                identity.headers,
+              ),
+            HttpHeaders.userAgentHeader:
+                philomenaBrowserUserAgent(identity.headers) ??
+                dio.options.headers[HttpHeaders.userAgentHeader] ??
+                redditUserAgent,
+          },
+          validateStatus: (status) => status != null && status < 500,
+        ),
+      );
+    } on DioException catch (e) {
+      final int? status = e.response?.statusCode;
+      if (status == 429) throw const RedditRateLimitException();
+      final Object? data = e.response?.data;
+      if (data is String && isRedditChallengeHtml(data)) {
+        throw const RedditChallengeException();
+      }
+      if (status == 401 || status == 403) {
+        throw const RedditBlockedException(redditSignedBlockedHelp);
+      }
+      throw RedditException(
+        'Could not reach Reddit${status != null ? ' (HTTP $status)' : ''}. '
+        'Check your connection and try again.',
+        statusCode: status,
+      );
+    }
+    final int status = response.statusCode ?? 200;
+    final Object? data = response.data;
+    if (status == 429) throw const RedditRateLimitException();
+    if (data is String && isRedditChallengeHtml(data)) {
+      throw const RedditChallengeException();
+    }
+    if (status == 401 || status == 403) {
+      throw const RedditBlockedException(redditSignedBlockedHelp);
+    }
+    if (status >= 400) {
+      throw RedditException(
+        'Reddit answered HTTP $status. Try again later.',
+        statusCode: status,
+      );
+    }
+    if (data is! String || redditLoggedInUsername(data) == null) {
+      throw const RedditSessionExpiredException();
     }
   }
 

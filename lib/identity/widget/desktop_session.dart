@@ -136,6 +136,26 @@ class PixivDesktopSessionCapturePage extends DesktopSessionCapturePage {
       );
 }
 
+/// The desktop capture page for Reddit: sign-in on the website,
+/// session is the `reddit_session` cookie (with `token_v2`).
+/// Guest browsing needs none where Reddit serves guest JSON.
+class RedditDesktopSessionCapturePage extends DesktopSessionCapturePage {
+  const RedditDesktopSessionCapturePage({super.key, required super.identity})
+    : super(
+        signInPath: '/login/',
+        sessionCookieNames: redditSessionCookieNames,
+        instructions:
+            'Sign in with your Reddit account in the browser '
+            'window that just opened (solve the bot check if it '
+            'appears). Then tap Save below — or just close the '
+            'browser window, and the app saves the session.',
+        notSignedInMessage:
+            'No website session found yet — sign in on the '
+            'website first, then tap Save.',
+        saveSession: saveRedditDesktopWebSession,
+      );
+}
+
 class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
   Webview? _webview;
   Timer? _poll;
@@ -145,6 +165,10 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
   String? _error;
   Map<String, String> _cookies = {};
   String? _userAgent;
+
+  /// Last polled page HTML (Reddit only): its session proof is
+  /// the page naming the signed-in user, exactly like mobile.
+  String? _pageHtml;
 
   String get _host => linkToDisplay(widget.identity.host);
 
@@ -166,6 +190,18 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
       if (value == null) return false;
       final int split = value.indexOf('_');
       return split > 0 && int.tryParse(value.substring(0, split)) != null;
+    }
+    if (isRedditHost(widget.identity.host)) {
+      // The jar keeps the old `reddit_session` on purpose, so
+      // cookie presence alone would save the stale session from
+      // the login or bot-check page. Only a page naming the
+      // signed-in user proves a fresh login (the mobile rule).
+      final String? html = _pageHtml;
+      if (html == null) return false;
+      return redditCaptureShouldAutoSave(
+        presentCookieNames: _cookies.keys,
+        pageHtml: html,
+      );
     }
     return widget.sessionCookieNames.any(_cookies.containsKey);
   }
@@ -239,10 +275,16 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
       };
       String? agent = _userAgent;
       agent ??= await _readUserAgent(webview);
+      String? pageHtml = _pageHtml;
+      if (isRedditHost(widget.identity.host)) {
+        pageHtml = await _readPageHtml(webview) ?? pageHtml;
+      }
       if (!mounted) return;
+      final bool wasSignedIn = _signedIn;
       final bool changed =
           agent != _userAgent || !_mapsEqual(cookies, _cookies);
-      if (changed) {
+      _pageHtml = pageHtml;
+      if (changed || _signedIn != wasSignedIn) {
         setState(() {
           _cookies = cookies;
           _userAgent = agent;
@@ -262,6 +304,18 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
       );
       final String? agent = result is String ? result.trim() : null;
       return agent == null || agent.isEmpty ? null : agent;
+    } on Object catch (_) {
+      return null;
+    }
+  }
+
+  Future<String?> _readPageHtml(Webview webview) async {
+    try {
+      final Object? result = await webview.evaluateJavaScript(
+        'document.documentElement.outerHTML',
+      );
+      final String? html = result is String ? result.trim() : null;
+      return html == null || html.isEmpty ? null : html;
     } on Object catch (_) {
       return null;
     }
@@ -460,6 +514,9 @@ Future<bool> saveDesktopWebSession({
     final int split = value.indexOf('_');
     return split > 0 && int.tryParse(value.substring(0, split)) != null;
   }
+  if (isRedditHost(identity.host)) {
+    return redditCaptureHasSession(cookies.keys);
+  }
   return sessionCookieNames.any(cookies.containsKey);
 }
 
@@ -509,6 +566,21 @@ Future<bool> savePixivDesktopWebSession({
   userAgent: userAgent,
 );
 
+/// Saves a Reddit website session captured from a desktop
+/// browser window (see [saveDesktopWebSession]).
+Future<bool> saveRedditDesktopWebSession({
+  required IdentityClient client,
+  required Identity identity,
+  required Map<String, String> cookies,
+  String? userAgent,
+}) => saveDesktopWebSession(
+  client: client,
+  identity: identity,
+  cookies: cookies,
+  sessionCookieNames: redditSessionCookieNames,
+  userAgent: userAgent,
+);
+
 String _normalizedHost(String host) {
   String name = host.trim().toLowerCase();
   final Uri? uri = Uri.tryParse(name);
@@ -525,7 +597,10 @@ String _normalizedHost(String host) {
 
 bool _cookieBelongsToHost(String domain, String host) {
   final String name = domain.startsWith('.') ? domain.substring(1) : domain;
-  return name == host || host.endsWith('.$name');
+  // The host itself, a parent domain cookie, or a subdomain of
+  // the host (old.reddit.com cookies for a reddit.com identity:
+  // the session is minted on www but read on old).
+  return name == host || host.endsWith('.$name') || name.endsWith('.$host');
 }
 
 bool _mapsEqual(Map<String, String> a, Map<String, String> b) {

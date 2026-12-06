@@ -69,12 +69,20 @@ Dio createDefaultDio(
         // captured from the WebView when a website session exists:
         // Anubis denies the app's agent on Derpibooru's HTML pages
         // outright, and Cloudflare binds its clearance to the agent
-        // it was solved under on FurAffinity. Other hosts keep the
-        // app's agent, which identifies the app.
-        HttpHeaders.userAgentHeader:
-            isPhilomenaHost(identity.host) ||
-                isFurAffinityHost(identity.host) ||
-                isPixivHost(identity.host)
+        // it was solved under on FurAffinity. A signed-in Reddit
+        // identity does the same — the session was minted under
+        // that agent, and Reddit walls off agents it does not
+        // recognize — while a Reddit guest identifies the app
+        // with the adapter's agent. Other hosts keep the app's
+        // agent, which identifies the app.
+        HttpHeaders.userAgentHeader: isRedditHost(identity.host)
+            ? (hasRedditSession(identity.headers)
+                  ? philomenaBrowserUserAgent(identity.headers) ??
+                        redditUserAgent
+                  : redditUserAgent)
+            : isPhilomenaHost(identity.host) ||
+                  isFurAffinityHost(identity.host) ||
+                  isPixivHost(identity.host)
             ? philomenaBrowserUserAgent(identity.headers) ??
                   AppInfo.instance.userAgent
             : AppInfo.instance.userAgent,
@@ -91,18 +99,22 @@ Dio createDefaultDio(
       receiveTimeout: const Duration(seconds: 30),
     ),
   );
-  // Philomena and FurAffinity hosts use dart:io's adapter instead
-  // of Cronet (NativeAdapter): Cronet regenerates the Cookie header
-  // from its own cookie store, which for Derpibooru only ever learned
-  // the anonymous `_philomena_key` mints the JSON API hands out on
-  // every search, so the captured website session and Anubis cookies
-  // never reached the server and every CSRF fetch came back as a bot
-  // challenge page (HTTP 200, no csrf meta) even right after a fresh
-  // reconnect. dart:io has no automatic cookie handling and sends
-  // the stored Cookie header verbatim. Other hosts keep Cronet.
+  // Philomena, FurAffinity, Pixiv and Reddit hosts use dart:io's
+  // adapter instead of Cronet (NativeAdapter): Cronet regenerates
+  // the Cookie header from its own cookie store, which for
+  // Derpibooru only ever learned the anonymous `_philomena_key`
+  // mints the JSON API hands out on every search, so the captured
+  // website session and Anubis cookies never reached the server
+  // and every CSRF fetch came back as a bot challenge page (HTTP
+  // 200, no csrf meta) even right after a fresh reconnect.
+  // dart:io has no automatic cookie handling and sends the stored
+  // Cookie header verbatim — which is also what a captured
+  // Reddit `reddit_session` needs to reach old.reddit.com JSON.
+  // Other hosts keep Cronet.
   if (isPhilomenaHost(identity.host) ||
       isFurAffinityHost(identity.host) ||
-      isPixivHost(identity.host)) {
+      isPixivHost(identity.host) ||
+      isRedditHost(identity.host)) {
     dio.httpClientAdapter = IOHttpClientAdapter();
   } else {
     dio.httpClientAdapter = NativeAdapter();
@@ -237,6 +249,52 @@ Dio createDefaultDio(
         },
         onError: (error, handler) {
           foldSetCookies(error.response);
+          handler.next(error);
+        },
+      ),
+    );
+  }
+  if (isRedditHost(identity.host)) {
+    // Reddit rotates `reddit_session` / `token_v2` via
+    // `Set-Cookie`; fold a rotation in only from a response that
+    // proves the session (see [redditResponseProvesSession]).
+    // A public listing proves nothing — Reddit serves it to
+    // guests and may mint an anonymous `reddit_session` on it —
+    // and a guest-fallback answer (see [redditGuestFallbackExtra])
+    // must never overwrite the stored session either.
+    void foldRedditSetCookies(Response? response) {
+      if (response == null) return;
+      if (!isRedditHost(response.requestOptions.uri.host)) return;
+      if (response.requestOptions.extra[redditGuestFallbackExtra] == true) {
+        return;
+      }
+      final int status = response.statusCode ?? 0;
+      if (status < 200 || status >= 400) return;
+      if (!redditResponseProvesSession(
+        path: response.requestOptions.uri.path,
+        data: response.data,
+      )) {
+        return;
+      }
+      final String? refreshed = refreshRedditSessionCookies(
+        dio.options.headers[HttpHeaders.cookieHeader] as String?,
+        response.headers[HttpHeaders.setCookieHeader],
+      );
+      if (refreshed == null) return;
+      dio.options.headers[HttpHeaders.cookieHeader] = refreshed;
+      final Map<String, String> persisted = Map.of(identity.headers ?? {});
+      persisted[HttpHeaders.cookieHeader] = refreshed;
+      onHeadersChanged?.call(persisted);
+    }
+
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onResponse: (response, handler) {
+          foldRedditSetCookies(response);
+          handler.next(response);
+        },
+        onError: (error, handler) {
+          foldRedditSetCookies(error.response);
           handler.next(error);
         },
       ),

@@ -4217,26 +4217,33 @@ def main() -> int:
           and "i.pximg.net" in pixiv_doc
           and "No borrowed" in pixiv_doc)
 
-    # --- Reddit: guest-only old.reddit.com JSON Gallery. No
-    # OAuth credentials and no credential-dependent live checks.
+    # --- Reddit: old.reddit.com JSON Gallery, guest or with a
+    # captured website session. No OAuth credentials and no
+    # credential-dependent live checks.
     reddit_shared_src = (
         root / "lib/shared/data/reddit.dart").read_text()
     reddit_post_src = (
         root / "lib/post/data/reddit.dart").read_text()
     reddit_doc = (root / "REDDIT.md").read_text()
-    check("reddit: guest JSON adapter (configured subreddit, "
-          "after pagination, over_18 rating, clean media only)",
+    check("reddit: JSON adapter (guest or website session, "
+          "configured subreddit, after pagination, over_18 "
+          "rating, clean media only)",
           "isRedditHost" in reddit_shared_src
           and "redditConfiguredSubreddit" in reddit_shared_src
+          and "redditSessionCookieNames" in reddit_shared_src
+          and "redditCaptureShouldAutoSave" in reddit_shared_src
+          and "hasRedditSession" in reddit_shared_src
           and "redditSearchQuery" in reddit_shared_src
           and "parseRedditLink" in reddit_shared_src
           and "RedditBlockedException" in reddit_shared_src
+          and "RedditSessionExpiredException" in reddit_shared_src
           and "RedditRateLimitException" in reddit_shared_src
           and "redditPostFromJson" in reddit_post_src
           and "fetchRedditPostByLink" in reddit_post_src
           and "variants.obfuscated" in reddit_post_src
           and "'Reddit'" in presets_src
           and "old.reddit.com" in reddit_doc
+          and "reddit_session" in reddit_doc
           and "No OAuth credentials" in reddit_doc
           and "blur" in reddit_doc)
 

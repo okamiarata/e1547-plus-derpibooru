@@ -300,19 +300,197 @@ void main() {
       );
     });
 
-    test('preset and guest status are complete', () {
+    test('preset and both modes have honest local status', () {
       expect(sourcePresetForHost('https://www.reddit.com')?.name, 'Reddit');
-      expect(
-        identityStatus(
-          const Identity(
+      Identity identity({String? username, Map<String, String>? headers}) =>
+          Identity(
             id: 1,
             host: 'https://www.reddit.com',
-            username: null,
-            headers: {redditSubredditHeader: 'furry'},
+            username: username,
+            headers: headers,
+          );
+      expect(
+        identityStatus(identity(headers: {redditSubredditHeader: 'furry'})),
+        IdentityStatus.ok,
+      );
+      expect(
+        identityStatus(identity(username: 'okami')),
+        IdentityStatus.warning,
+      );
+      expect(
+        identityStatus(
+          identity(
+            username: 'okami',
+            headers: const {'Cookie': 'reddit_session=secret'},
           ),
         ),
         IdentityStatus.ok,
       );
+      expect(
+        identityStatusWithAvailability(
+          identity(
+            username: 'okami',
+            headers: const {'Cookie': 'reddit_session=secret'},
+          ),
+          redditAvailable: false,
+        ),
+        IdentityStatus.warning,
+      );
+    });
+  });
+
+  group('session and capture proof', () {
+    const String oldSignedIn =
+        '<span class="user"><a href="https://old.reddit.com/user/okami">'
+        ' okami</a></span><form action="/logout" method="post"></form>';
+    const String configSignedIn =
+        '<script>r.config = {"logged": true, "user": "okami", '
+        ' "modhash": "abcdefgh12345678"};</script>';
+    const String newSignedIn =
+        '<script>{"isLoggedIn": true, "currentUser": '
+        ' {"username": "okami"}}</script>';
+    const String loginPage =
+        '<form id="login-form"><input name="passwd" type="password">'
+        ' </form>';
+    const String challengePage =
+        '<title>Just a moment...</title><div class="challenge-platform">'
+        ' </div>';
+
+    test('stored reddit_session proves a session, token_v2 alone does not', () {
+      expect(
+        hasRedditSession(const {
+          'Cookie': 'reddit_session=secret; token_v2=companion',
+        }),
+        isTrue,
+      );
+      expect(hasRedditSession(const {'cookie': 'token_v2=companion'}), isFalse);
+      expect(hasRedditSession(const {'Cookie': 'reddit_session='}), isFalse);
+      expect(hasRedditSession(null), isFalse);
+      expect(redditCaptureHasSession(const ['reddit_session']), isTrue);
+      expect(redditCaptureHasSession(const ['token_v2']), isFalse);
+    });
+
+    test('logged-in username proof covers old, config and new pages', () {
+      expect(redditLoggedInUsername(oldSignedIn), 'okami');
+      expect(redditLoggedInUsername(configSignedIn), 'okami');
+      expect(redditLoggedInUsername(newSignedIn), 'okami');
+      expect(redditLoggedInUsername(loginPage), isNull);
+      expect(redditLoggedInUsername(challengePage), isNull);
+      expect(
+        redditLoggedInUsername(
+          '<a href="https://www.reddit.com/user/artist_one">artist</a>',
+        ),
+        isNull,
+      );
+    });
+
+    test('auto-save requires cookie plus signed-in page proof', () {
+      for (final String page in [oldSignedIn, configSignedIn, newSignedIn]) {
+        expect(
+          redditCaptureShouldAutoSave(
+            presentCookieNames: const ['reddit_session', 'token_v2'],
+            pageHtml: page,
+            pageUrl: 'https://www.reddit.com/',
+          ),
+          isTrue,
+        );
+      }
+      expect(
+        redditCaptureShouldAutoSave(
+          presentCookieNames: const ['reddit_session'],
+          pageHtml: loginPage,
+          pageUrl: 'https://www.reddit.com/login/',
+        ),
+        isFalse,
+      );
+      expect(
+        redditCaptureShouldAutoSave(
+          presentCookieNames: const ['reddit_session'],
+          pageHtml: challengePage,
+        ),
+        isFalse,
+      );
+      expect(
+        redditCaptureShouldAutoSave(
+          presentCookieNames: const ['token_v2'],
+          pageHtml: oldSignedIn,
+        ),
+        isFalse,
+      );
+      expect(
+        redditCaptureShouldAutoSave(
+          presentCookieNames: const [],
+          pageHtml: oldSignedIn,
+        ),
+        isFalse,
+      );
+    });
+
+    test('disconnect clears only the session cookies', () {
+      expect(
+        clearRedditSessionHeaders(const {
+          'Cookie': 'reddit_session=secret; token_v2=companion; other=keep',
+          redditSubredditHeader: 'furry',
+        }),
+        {'Cookie': 'other=keep', redditSubredditHeader: 'furry'},
+      );
+      expect(
+        clearRedditSessionHeaders(const {'Cookie': 'reddit_session=secret'}),
+        isEmpty,
+      );
+    });
+
+    test('Set-Cookie refresh only rotates a held session', () {
+      expect(
+        refreshRedditSessionCookies('reddit_session=old; other=keep', const [
+          'reddit_session=new; Path=/; Secure',
+          'token_v2=fresh; Path=/',
+        ]),
+        'reddit_session=new; other=keep; token_v2=fresh',
+      );
+      // No stored session: an incoming cookie is an anonymous
+      // mint, never a rotation.
+      expect(
+        refreshRedditSessionCookies('other=keep', const [
+          'reddit_session=mint; Path=/',
+        ]),
+        isNull,
+      );
+      // Empty tombstones never erase the stored session.
+      expect(
+        refreshRedditSessionCookies('reddit_session=old', const [
+          'reddit_session=; Path=/; Max-Age=0',
+        ]),
+        isNull,
+      );
+      expect(
+        refreshRedditSessionCookies('reddit_session=old', const [
+          'unrelated=value; Path=/',
+        ]),
+        isNull,
+      );
+    });
+
+    test('response proof gates rotation persistence', () {
+      expect(redditResponseProvesSession(path: '/', data: oldSignedIn), isTrue);
+      expect(
+        redditResponseProvesSession(
+          path: '/api/me.json',
+          data: const {
+            'data': {'name': 'okami'},
+          },
+        ),
+        isTrue,
+      );
+      // A public listing proves nothing.
+      expect(
+        redditResponseProvesSession(
+          path: '/r/furry/hot.json',
+          data: listing([submission()]),
+        ),
+        isFalse,
+      );
+      expect(redditResponseProvesSession(path: '/', data: loginPage), isFalse);
     });
   });
 
@@ -448,6 +626,110 @@ void main() {
       expect(calls, 2);
     });
 
+    test('stored session cookie and browser agent are applied', () async {
+      final _FakeAdapter adapter = _FakeAdapter([
+        ((_) => true, (_) => _json(listing([submission(id: 'aaa')]))),
+      ]);
+      final Dio dio = _dio(
+        adapter,
+        headers: const {
+          'Cookie': 'reddit_session=secret; token_v2=companion',
+          'User-Agent': 'Mozilla/5.0 (Linux; Android 14) Chrome/120',
+        },
+      );
+      await redditJsonGet(dio, '/r/furry/hot.json', delay: (_) async {});
+      final RequestOptions request = adapter.requests.single;
+      expect(
+        request.headers['Cookie'],
+        'reddit_session=secret; token_v2=companion',
+      );
+      expect(
+        request.headers['User-Agent'],
+        'Mozilla/5.0 (Linux; Android 14) Chrome/120',
+      );
+    });
+
+    test('refused session falls back to guest without the cookie', () async {
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) => options.headers['Cookie'] != null,
+          (_) => _html('blocked', status: 403),
+        ),
+        ((_) => true, (_) => _json(listing([submission(id: 'aaa')]))),
+      ]);
+      final Dio dio = _dio(
+        adapter,
+        headers: const {'Cookie': 'reddit_session=stale'},
+      );
+      final Object? json = await redditJsonGet(
+        dio,
+        '/r/furry/hot.json',
+        delay: (_) async {},
+      );
+      expect(redditPostsFromListing(json).posts.single.id, isNotNull);
+      expect(adapter.requests, hasLength(2));
+      expect(adapter.requests.first.headers['Cookie'], 'reddit_session=stale');
+      expect(adapter.requests.last.headers['Cookie'], isNull);
+      expect(adapter.requests.last.headers['User-Agent'], redditUserAgent);
+      expect(adapter.requests.last.extra[redditGuestFallbackExtra], isTrue);
+    });
+
+    test('expired session and challenge stay distinguishable', () async {
+      // Login page for the session, wall for the guest fallback:
+      // the session error surfaces.
+      final _FakeAdapter expired = _FakeAdapter([
+        (
+          (options) => options.headers['Cookie'] != null,
+          (_) => _html(
+            '<form id="login-form"><input name="passwd"></form>',
+            status: 401,
+          ),
+        ),
+        ((_) => true, (_) => _html('blocked', status: 403)),
+      ]);
+      await expectLater(
+        redditJsonGet(
+          _dio(expired, headers: const {'Cookie': 'reddit_session=dead'}),
+          '/r/furry/hot.json',
+          delay: (_) async {},
+        ),
+        throwsA(isA<RedditSessionExpiredException>()),
+      );
+
+      final _FakeAdapter challenged = _FakeAdapter([
+        (
+          (_) => true,
+          (_) => _html(
+            '<title>Just a moment...</title>challenge-platform',
+            status: 403,
+          ),
+        ),
+      ]);
+      await expectLater(
+        redditJsonGet(
+          _dio(challenged, headers: const {'Cookie': 'reddit_session=secret'}),
+          '/r/furry/hot.json',
+          delay: (_) async {},
+        ),
+        throwsA(isA<RedditChallengeException>()),
+      );
+
+      // No guest fallback when the caller proves the session.
+      final _FakeAdapter proof = _FakeAdapter([
+        ((_) => true, (_) => _html('blocked', status: 403)),
+      ]);
+      await expectLater(
+        redditJsonGet(
+          _dio(proof, headers: const {'Cookie': 'reddit_session=secret'}),
+          '/r/furry/hot.json',
+          delay: (_) async {},
+          allowGuestFallback: false,
+        ),
+        throwsA(isA<RedditBlockedException>()),
+      );
+      expect(proof.requests, hasLength(1));
+    });
+
     test('guest writes and favorites guard before network', () async {
       final _FakeAdapter adapter = _FakeAdapter([]);
       final PostClient client = postClient(adapter);
@@ -524,8 +806,8 @@ void main() {
   });
 }
 
-Dio _dio(_FakeAdapter adapter) =>
-    Dio(BaseOptions(baseUrl: 'https://www.reddit.com'))
+Dio _dio(_FakeAdapter adapter, {Map<String, dynamic>? headers}) =>
+    Dio(BaseOptions(baseUrl: 'https://www.reddit.com', headers: headers))
       ..httpClientAdapter = adapter;
 
 ResponseBody _json(

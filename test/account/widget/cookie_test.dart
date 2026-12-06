@@ -18,6 +18,17 @@ void main() {
       ]);
     });
 
+    test('Reddit harvests both www and old subdomains', () {
+      expect(captureUrlsForHost('https://www.reddit.com'), [
+        'https://www.reddit.com',
+        'https://old.reddit.com',
+      ]);
+      expect(captureUrlsForHost('https://old.reddit.com'), [
+        'https://old.reddit.com',
+        'https://www.reddit.com',
+      ]);
+    });
+
     test('the WebView current URL is added when it differs', () {
       expect(
         captureUrlsForHost(

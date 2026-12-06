@@ -113,8 +113,16 @@ class _AvailabilityCheckState extends State<AvailabilityCheck> {
       scope.warn('Pixiv session expired, guest mode still works');
     } on PixivException catch (_) {
       scope.warn('Pixiv did not answer the availability check');
+    } on RedditSessionExpiredException catch (_) {
+      // Guest fallback may still read: no blocking Resolve page,
+      // the amber dot and drawer warning carry this.
+      scope.warn('Reddit session expired or missing, guest may still work');
+    } on RedditChallengeException catch (_) {
+      scope.warn('Reddit answered with a bot check');
+    } on RedditRateLimitException catch (_) {
+      scope.warn('Reddit rate-limited the availability check');
     } on RedditException catch (_) {
-      scope.warn('Reddit guest JSON did not answer the availability check');
+      scope.warn('Reddit did not answer the availability check');
     } on AnthroArtException catch (_) {
       scope.warn('anthro.art did not answer the availability check');
     } on FursuitDbException catch (_) {

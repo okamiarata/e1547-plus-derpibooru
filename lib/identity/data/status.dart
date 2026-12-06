@@ -92,14 +92,23 @@ IdentityStatus identityStatus(Identity identity) {
   }
   if (isDeviantArtHost(identity.host) ||
       isYerfHost(identity.host) ||
-      isRedditHost(identity.host) ||
       isAnthroArtHost(identity.host) ||
       isFursuitDbHost(identity.host)) {
-    // DeviantArt (RSS), yerf, Reddit, anthro.art and
-    // db.fursuit.me are
+    // DeviantArt (RSS), yerf, anthro.art and db.fursuit.me are
     // guest-only too: there is no sign-in, so a guest identity
     // is fully set up.
     return IdentityStatus.ok;
+  }
+  if (isRedditHost(identity.host)) {
+    // Reddit has both modes: guest is a complete setup (public
+    // JSON where Reddit serves it), signed-in is complete while
+    // the website session is stored. A username without a
+    // session is a warning, never an error, because guest
+    // browsing may still work.
+    if (identity.username == null) return IdentityStatus.ok;
+    return hasRedditSession(identity.headers)
+        ? IdentityStatus.ok
+        : IdentityStatus.warning;
   }
   if (isBlueskyHost(identity.host)) {
     // Bluesky has both modes: guest is a complete setup (public

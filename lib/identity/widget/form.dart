@@ -73,8 +73,10 @@ class _AccountFormState extends State<AccountForm> {
       case true:
         // FurAffinity has no API key: the username alone is enough
         // (the website session is connected right after adding).
+        // Pixiv and Reddit are the same.
         if (isFurAffinityHost(hostController.text) ||
-            isPixivHost(hostController.text)) {
+            isPixivHost(hostController.text) ||
+            isRedditHost(hostController.text)) {
           return usernameController.text.trim().isNotEmpty;
         }
         return usernameController.text.trim().isNotEmpty &&
@@ -93,8 +95,10 @@ class _AccountFormState extends State<AccountForm> {
   /// switches to sign-in mode (and hides Guest) as soon as its host
   /// is typed or picked. Twitter is the opposite — guest-only, no
   /// sign-in — so the form switches to Guest (and hides Sign in)
-  /// as soon as its host is typed or picked. DeviantArt (RSS) and
-  /// yerf are guest-only too.
+  /// as soon as its host is typed or picked. DeviantArt (RSS),
+  /// yerf, anthro.art and db.fursuit.me are guest-only too.
+  /// Reddit keeps both modes: guest, or sign in for the website
+  /// session.
   void _onHostChanged() {
     if (!isEditing &&
         isFurAffinityHost(hostController.text) &&
@@ -105,7 +109,6 @@ class _AccountFormState extends State<AccountForm> {
         (isTwitterHost(hostController.text) ||
             isDeviantArtHost(hostController.text) ||
             isYerfHost(hostController.text) ||
-            isRedditHost(hostController.text) ||
             isAnthroArtHost(hostController.text) ||
             isFursuitDbHost(hostController.text)) &&
         withAuth != false) {
@@ -133,11 +136,12 @@ class _AccountFormState extends State<AccountForm> {
     // password.
     final bool furAffinity = isFurAffinityHost(hostController.text);
     final bool pixiv = isPixivHost(hostController.text);
+    final bool redditHost = isRedditHost(hostController.text);
     // Twitter search runs through a Nitter instance, stored as
     // per-identity config in the headers map (never sent as a
     // header). An empty field falls back to the default instance.
     final bool twitter = isTwitterHost(hostController.text);
-    final bool reddit = isRedditHost(hostController.text);
+    final bool reddit = redditHost;
     showDialog(
       context: context,
       barrierDismissible: false,
@@ -145,7 +149,7 @@ class _AccountFormState extends State<AccountForm> {
         identity: widget.identity,
         host: hostController.text,
         username: withAuth! ? usernameController.text : null,
-        apikey: withAuth! && !furAffinity && !pixiv
+        apikey: withAuth! && !furAffinity && !pixiv && !reddit
             ? apikeyController.text
             : null,
         extraHeaders: twitter
@@ -356,7 +360,6 @@ class _AccountFormState extends State<AccountForm> {
                   !isTwitterHost(hostController.text) &&
                   !isDeviantArtHost(hostController.text) &&
                   !isYerfHost(hostController.text) &&
-                  !isRedditHost(hostController.text) &&
                   !isAnthroArtHost(hostController.text) &&
                   !isFursuitDbHost(hostController.text),
               onChanged: (value) => setState(() {
@@ -388,6 +391,8 @@ class _AccountFormState extends State<AccountForm> {
                               : isPixivHost(hostController.text)
                               ? 'The number in your profile URL '
                                     '(pixiv.net/users/<id>).'
+                              : isRedditHost(hostController.text)
+                              ? 'Your Reddit username, without u/.'
                               : null,
                         ),
                       ),
@@ -396,9 +401,10 @@ class _AccountFormState extends State<AccountForm> {
                         builder: (context, _) {
                           // FurAffinity has no API key: the website
                           // session is the login, connected right
-                          // after adding.
+                          // after adding. Pixiv and Reddit neither.
                           if (isFurAffinityHost(hostController.text) ||
-                              isPixivHost(hostController.text)) {
+                              isPixivHost(hostController.text) ||
+                              isRedditHost(hostController.text)) {
                             return const SizedBox.shrink();
                           }
                           return ApikeyFormField(
@@ -837,6 +843,11 @@ class _AuthModeSelector extends StatelessWidget {
   }
 }
 
+/// Tells the user what Reddit guest vs sign-in means: guest
+/// reads public JSON where Reddit serves it, sign-in connects
+/// the website session right after adding (no API key) for
+/// connections where guest JSON is walled off. Read-only either
+/// way.
 class _RedditAddInfoCard extends StatelessWidget {
   const _RedditAddInfoCard();
 
@@ -846,13 +857,25 @@ class _RedditAddInfoCard extends StatelessWidget {
       margin: const EdgeInsets.only(top: 12),
       child: Padding(
         padding: const EdgeInsets.all(12),
-        child: Text(
-          'Reddit is guest-only and read-only through '
-          'old.reddit.com JSON. Choose the home subreddit below; '
-          'search r/<name> for another one. Reddit can block '
-          'guest JSON on some connections, and votes/saves need '
-          'an account this source does not use.',
-          style: Theme.of(context).textTheme.bodySmall,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Guest or sign in — your choice',
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Reddit is read-only through old.reddit.com JSON. '
+              'As guest you can browse where Reddit serves guest '
+              'JSON; signing in connects your website session '
+              'right after adding (Reddit has no API key) for '
+              'connections where guest reading is blocked. '
+              'Choose the home subreddit below; search r/<name> '
+              'for another one. Votes and saves stay unavailable.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
         ),
       ),
     );

@@ -107,6 +107,7 @@ void main() {
       identity: identity,
     ),
     twitterRetryDelay: (_) async {},
+    redditDelay: (_) async {},
     twitterNitterInstances:
         twitterNitterInstances ??
         (isTwitterHost(identity.host)
@@ -487,6 +488,175 @@ void main() {
       expect(client.furAffinityAvailable.value, isNull);
       client.dispose();
       dio.close();
+    });
+  });
+
+  group('Reddit availability', () {
+    Identity redditIdentity({String? username, bool session = false}) =>
+        Identity(
+          id: 3,
+          host: 'https://www.reddit.com',
+          username: username,
+          headers: {
+            redditSubredditHeader: 'furry',
+            if (session)
+              HttpHeaders.cookieHeader:
+                  'reddit_session=secret; token_v2=companion',
+          },
+        );
+
+    const String signedInPage =
+        '<span class="user"><a href="https://old.reddit.com/user/okami">'
+        ' okami</a></span><form action="/logout"></form>';
+    const Map<String, dynamic> listing = {
+      'kind': 'Listing',
+      'data': {'children': <dynamic>[]},
+    };
+
+    test('guest passes on the JSON listing alone', () async {
+      final List<String> requested = [];
+      final Dio dio = stubDio(
+        (options) async => ok(options, listing),
+        requested,
+      );
+      final AccountClient client = accountClient(dio, redditIdentity());
+
+      await client.available();
+
+      expect(client.redditAvailable.value, isTrue);
+      expect(client.redditSessionExpired.value, isFalse);
+      expect(requested.single, contains('/r/furry/hot.json'));
+      client.dispose();
+      dio.close();
+    });
+
+    test('guest wall records blocked, not expired', () async {
+      final Dio dio = stubDio((options) async {
+        return Response(
+          requestOptions: options,
+          statusCode: 403,
+          data: 'blocked',
+        );
+      }, []);
+      final AccountClient client = accountClient(dio, redditIdentity());
+
+      await expectLater(
+        client.available,
+        throwsA(isA<RedditBlockedException>()),
+      );
+      expect(client.redditAvailable.value, isFalse);
+      expect(client.redditSessionExpired.value, isFalse);
+      expect(client.redditChallenge.value, isFalse);
+      client.dispose();
+      dio.close();
+    });
+
+    test('username without session is expired, no network', () async {
+      final List<String> requested = [];
+      final Dio dio = stubDio((options) async => ok(options), requested);
+      final AccountClient client = accountClient(
+        dio,
+        redditIdentity(username: 'okami'),
+      );
+
+      await expectLater(
+        client.available,
+        throwsA(isA<RedditSessionExpiredException>()),
+      );
+      expect(client.redditAvailable.value, isFalse);
+      expect(client.redditSessionExpired.value, isTrue);
+      expect(requested, isEmpty);
+      client.dispose();
+      dio.close();
+    });
+
+    test('signed-in proves page then JSON, cookie on both', () async {
+      final List<RequestOptions> seen = [];
+      final Dio dio = stubDio((options) async {
+        seen.add(options);
+        return ok(options, options.uri.path == '/' ? signedInPage : listing);
+      }, []);
+      dio.options.headers[HttpHeaders.cookieHeader] =
+          'reddit_session=secret; token_v2=companion';
+      final AccountClient client = accountClient(
+        dio,
+        redditIdentity(username: 'okami', session: true),
+      );
+
+      await client.available();
+
+      expect(client.redditAvailable.value, isTrue);
+      expect(client.redditSessionExpired.value, isFalse);
+      expect(seen, hasLength(2));
+      for (final RequestOptions request in seen) {
+        expect(
+          request.headers[HttpHeaders.cookieHeader],
+          'reddit_session=secret; token_v2=companion',
+        );
+      }
+      client.dispose();
+      dio.close();
+    });
+
+    test('signed-out page is an expired session', () async {
+      final Dio dio = stubDio(
+        (options) async =>
+            ok(options, '<form id="login-form"><input name="passwd"></form>'),
+        [],
+      );
+      final AccountClient client = accountClient(
+        dio,
+        redditIdentity(username: 'okami', session: true),
+      );
+
+      await expectLater(
+        client.available,
+        throwsA(isA<RedditSessionExpiredException>()),
+      );
+      expect(client.redditSessionExpired.value, isTrue);
+      expect(client.redditChallenge.value, isFalse);
+      client.dispose();
+      dio.close();
+    });
+
+    test('bot check and rate limit record their own states', () async {
+      final Dio challenged = stubDio(
+        (options) async =>
+            ok(options, '<title>Just a moment...</title>challenge-platform'),
+        [],
+      );
+      final AccountClient challengeClient = accountClient(
+        challenged,
+        redditIdentity(username: 'okami', session: true),
+      );
+      await expectLater(
+        challengeClient.available,
+        throwsA(isA<RedditChallengeException>()),
+      );
+      expect(challengeClient.redditChallenge.value, isTrue);
+      expect(challengeClient.redditSessionExpired.value, isFalse);
+      challengeClient.dispose();
+      challenged.close();
+
+      final Dio limited = stubDio((options) async {
+        return Response(
+          requestOptions: options,
+          statusCode: 429,
+          data: 'slow down',
+        );
+      }, []);
+      final AccountClient limitedClient = accountClient(
+        limited,
+        redditIdentity(),
+      );
+      await expectLater(
+        limitedClient.available,
+        throwsA(isA<RedditRateLimitException>()),
+      );
+      expect(limitedClient.redditRateLimited.value, isTrue);
+      expect(limitedClient.redditSessionExpired.value, isFalse);
+      limitedClient.dispose();
+      limited.close();
     });
   });
 

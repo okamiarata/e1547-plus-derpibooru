@@ -55,6 +55,16 @@ class IdentityPage extends StatelessWidget {
           );
           return;
         }
+        if (isRedditHost(active.host)) {
+          Navigator.of(context).pushReplacement(
+            MaterialPageRoute(
+              builder: (context) => philomenaDesktopWebView
+                  ? RedditDesktopSessionCapturePage(identity: active)
+                  : redditWebSessionCapturePage(context, active),
+            ),
+          );
+          return;
+        }
       }
     }
     Navigator.of(context).maybePop();
@@ -124,6 +134,11 @@ class IdentityPage extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 24),
                     child: PixivWebSessionSection(identity: editedIdentity),
+                  ),
+                if (editedIdentity != null && isRedditHost(editedIdentity.host))
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: RedditWebSessionSection(identity: editedIdentity),
                   ),
                 if (editedIdentity != null &&
                     isBlueskyHost(editedIdentity.host))

@@ -404,8 +404,10 @@ PartialUser? redditPartialUserFromSearch(Object? value) {
   );
 }
 
-/// Fetches the post a Reddit link points at as guest, for the
-/// shared References/tag-sync/template paths.
+/// Fetches the post a Reddit link points at, for the shared
+/// References/tag-sync/template paths. The Dio carries the
+/// stored website session when the active identity has one;
+/// otherwise this reads as guest.
 Future<Post?> fetchRedditPostByLink(
   Dio dio,
   String link, {

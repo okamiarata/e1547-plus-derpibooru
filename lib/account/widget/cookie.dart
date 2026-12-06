@@ -244,9 +244,11 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
     if (uri == null) return;
     final bool isFurAffinity = isFurAffinityHost(context.read<Client>().host);
     final bool isPixiv = isPixivHost(context.read<Client>().host);
+    final bool isReddit = isRedditHost(context.read<Client>().host);
     final String path = uri.path;
     if (!isFurAffinity &&
         !isPixiv &&
+        !isReddit &&
         path != '/' &&
         !path.startsWith('/user/')) {
       return;
@@ -286,6 +288,22 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
           !pixivCaptureShouldAutoSave(
             presentCookieNames: present,
             pageHtml: html,
+          )) {
+        return;
+      }
+    } else if (isReddit) {
+      // Same lesson again: the jar keeps the old
+      // `reddit_session`, so the login form and the bot-check
+      // page both load with it present. Only a page naming the
+      // signed-in user (and neither login nor challenge) proves
+      // a fresh login.
+      final String? html = await _readCapturePageHtml();
+      if (!mounted || _autoSaved) return;
+      if (html == null ||
+          !redditCaptureShouldAutoSave(
+            presentCookieNames: present,
+            pageHtml: html,
+            pageUrl: url,
           )) {
         return;
       }
@@ -406,8 +424,22 @@ bool isCloudflareCookie(String name) {
 List<String> captureUrlsForHost(String host, {String? currentUrl}) {
   final String origin = normalizeHostUrl(host);
   final List<String> urls = [origin];
+  if (isRedditHost(host)) {
+    // The session is minted on www.reddit.com but read on
+    // old.reddit.com; cookies set host-only for either one are
+    // invisible to a query for the other, so harvest both.
+    for (final String url in const [
+      'https://www.reddit.com',
+      'https://old.reddit.com',
+    ]) {
+      if (!urls.contains(url)) urls.add(url);
+    }
+  }
   final Uri? uri = Uri.tryParse(origin);
-  if (uri != null && uri.host.isNotEmpty && !uri.host.startsWith('www.')) {
+  if (!isRedditHost(host) &&
+      uri != null &&
+      uri.host.isNotEmpty &&
+      !uri.host.startsWith('www.')) {
     final String www = '${uri.scheme}://www.${uri.host}';
     if (!urls.contains(www)) urls.add(www);
   }
