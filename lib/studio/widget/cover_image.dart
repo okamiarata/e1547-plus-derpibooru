@@ -107,7 +107,7 @@ class _CoverImageState extends State<CoverImage> {
           if (file == null) {
             return const Icon(Icons.image_not_supported, size: 48);
           }
-          return Image.file(
+          final Widget image = Image.file(
             file,
             fit: BoxFit.cover,
             // Gapless: a rebuild (or a new file resolving) keeps
@@ -115,6 +115,11 @@ class _CoverImageState extends State<CoverImage> {
             gaplessPlayback: true,
             errorBuilder: (context, error, stackTrace) =>
                 const Icon(Icons.image_not_supported, size: 48),
+          );
+          if (!widget.interactive) return image;
+          return InkWell(
+            onTap: () => openMediaViewer(context, file: file, title: 'Image'),
+            child: image,
           );
         },
       );
@@ -133,6 +138,9 @@ class _CoverImageState extends State<CoverImage> {
                       onTap: () => pushResolvedPostDetail(context, post),
                       child: CachedNetworkImage(
                         imageUrl: publicationPostCoverUrl(post)!,
+                        httpHeaders: mediaHttpHeaders(
+                          publicationPostCoverUrl(post)!,
+                        ),
                         cacheManager: context.read<BaseCacheManager>(),
                         fit: BoxFit.cover,
                         // Gapless: keep the old image up across
@@ -147,6 +155,9 @@ class _CoverImageState extends State<CoverImage> {
                     )
                   : CachedNetworkImage(
                       imageUrl: publicationPostCoverUrl(post)!,
+                      httpHeaders: mediaHttpHeaders(
+                        publicationPostCoverUrl(post)!,
+                      ),
                       cacheManager: context.read<BaseCacheManager>(),
                       fit: BoxFit.cover,
                       useOldImageOnUrlChange: true,
@@ -162,8 +173,9 @@ class _CoverImageState extends State<CoverImage> {
         },
       );
     }
-    return CachedNetworkImage(
+    final Widget image = CachedNetworkImage(
       imageUrl: widget.image.value,
+      httpHeaders: mediaHttpHeaders(widget.image.value),
       cacheManager: context.read<BaseCacheManager>(),
       fit: BoxFit.cover,
       // Gapless: keep the old image up across rebuilds instead
@@ -173,6 +185,15 @@ class _CoverImageState extends State<CoverImage> {
           const Center(child: HexagonalLoadingIndicator()),
       errorWidget: (context, url, error) =>
           const Icon(Icons.image_not_supported, size: 48),
+    );
+    if (!widget.interactive) return image;
+    return InkWell(
+      onTap: () => openMediaViewer(
+        context,
+        imageUrl: widget.image.value,
+        title: 'Image',
+      ),
+      child: image,
     );
   }
 
@@ -421,7 +442,7 @@ class CoverImageField extends StatelessWidget {
             child: Card(
               clipBehavior: Clip.antiAlias,
               margin: EdgeInsets.zero,
-              child: CoverImage(image: cover, interactive: false),
+              child: CoverImage(image: cover),
             ),
           )
         else

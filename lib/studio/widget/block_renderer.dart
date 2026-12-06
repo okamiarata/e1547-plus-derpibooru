@@ -172,7 +172,7 @@ class ExternalLinkGridTile extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       margin: EdgeInsets.zero,
       child: InkWell(
-        onTap: onTap ?? () => launch(url),
+        onTap: onTap ?? () => openInlineLink(context, url),
         child: ColoredBox(
           color: Theme.of(context).colorScheme.surfaceContainerHighest,
           child: Center(
@@ -432,12 +432,17 @@ class _BlockDisplay extends StatelessWidget {
     return switch (block.type) {
       JournalBlockType.text => Padding(
         padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
-        child: Text(block.text, style: Theme.of(context).textTheme.bodyLarge),
+        child: LinkedJournalText(
+          spans: block.textSpans,
+          style: Theme.of(context).textTheme.bodyLarge,
+          linkResolver: linkResolver,
+        ),
       ),
       JournalBlockType.heading => Padding(
         padding: const EdgeInsets.only(top: 12, bottom: 4, left: 4, right: 4),
-        child: Text(
-          block.text,
+        child: LinkedJournalText(
+          spans: block.textSpans,
+          linkResolver: linkResolver,
           style: TextStyle(
             fontSize: switch (block.headingLevel) {
               1 => 24,
@@ -451,7 +456,10 @@ class _BlockDisplay extends StatelessWidget {
           ),
         ),
       ),
-      JournalBlockType.table => _TableBlock(block: block),
+      JournalBlockType.table => _TableBlock(
+        block: block,
+        linkResolver: linkResolver,
+      ),
       JournalBlockType.image => const SizedBox.shrink(),
       JournalBlockType.grid => _BlockImageGrid(
         blocks: block.gridImages,
@@ -471,6 +479,10 @@ class _BlockDisplay extends StatelessWidget {
       JournalBlockType.context => _ContextBlockTile(
         loreEntryId: block.loreEntryId,
       ),
+      JournalBlockType.video => _VideoBlock(
+        block: block,
+        linkResolver: linkResolver,
+      ),
       JournalBlockType.link => _LinkBlockCard(
         block: block,
         linkResolver: linkResolver,
@@ -484,14 +496,20 @@ class _BlockDisplay extends StatelessWidget {
 /// when [JournalBlock.tableHasHeader] is true, the rest plain
 /// cells. Empty tables render nothing.
 class _TableBlock extends StatelessWidget {
-  const _TableBlock({required this.block});
+  const _TableBlock({required this.block, this.linkResolver});
 
   final JournalBlock block;
 
+  final PublicationLinkResolver? linkResolver;
+
   @override
   Widget build(BuildContext context) {
-    final List<List<String>> rows = block.tableRows;
+    final List<List<List<JournalTextSpan>>> rows = block.tableCellSpans;
     if (rows.isEmpty) return const SizedBox.shrink();
+    final int columns = rows.fold(
+      0,
+      (max, row) => row.length > max ? row.length : max,
+    );
     final ColorScheme colors = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
@@ -507,17 +525,20 @@ class _TableBlock extends StatelessWidget {
                     ? BoxDecoration(color: colors.surfaceContainerHighest)
                     : null,
                 children: [
-                  for (final String cell in rows[i])
+                  for (int j = 0; j < columns; j++)
                     Padding(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 10,
                         vertical: 6,
                       ),
-                      child: Text(
-                        cell,
+                      child: LinkedJournalText(
+                        spans: j < rows[i].length
+                            ? rows[i][j]
+                            : const <JournalTextSpan>[],
                         style: i == 0 && block.tableHasHeader
                             ? const TextStyle(fontWeight: FontWeight.bold)
                             : null,
+                        linkResolver: linkResolver,
                       ),
                     ),
                 ],
@@ -576,10 +597,16 @@ class _BlockImageLarge extends StatelessWidget {
         return _ResolvedLargePostTile(
           url: value,
           caption: caption,
+          captionSpans: block.imageCaptionSpans,
           linkResolver: linkResolver,
         );
       case 'file':
-        return _LargeLocalFileImage(fileName: value, caption: caption);
+        return _LargeLocalFileImage(
+          fileName: value,
+          caption: caption,
+          captionSpans: block.imageCaptionSpans,
+          linkResolver: linkResolver,
+        );
       case 'url':
       default:
         // A post link stored as a plain URL still resolves to
@@ -590,6 +617,7 @@ class _BlockImageLarge extends StatelessWidget {
           return _ResolvedLargePostTile(
             url: value,
             caption: caption,
+            captionSpans: block.imageCaptionSpans,
             linkResolver: linkResolver,
           );
         }
@@ -601,24 +629,25 @@ class _BlockImageLarge extends StatelessWidget {
               _NaturalAspectImage(
                 provider: CachedNetworkImageProvider(
                   value,
+                  headers: mediaHttpHeaders(value, referer: block.imageReferer),
                   cacheManager: context.read<BaseCacheManager>(),
                 ),
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (context) => _BlockImageViewerPage(
-                      imageUrl: value,
-                      caption: caption,
-                    ),
-                  ),
+                onTap: () => openMediaViewer(
+                  context,
+                  imageUrl: value,
+                  caption: caption,
+                  referer: block.imageReferer,
+                  title: 'Image',
                 ),
               ),
               if (caption != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 4, left: 4, right: 4),
-                  child: Text(
-                    caption,
+                  child: LinkedJournalText(
+                    spans: block.imageCaptionSpans,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
+                    linkResolver: linkResolver,
                   ),
                 ),
             ],
@@ -637,12 +666,15 @@ class _ResolvedLargePostTile extends StatefulWidget {
   const _ResolvedLargePostTile({
     required this.url,
     this.caption,
+    this.captionSpans = const [],
     this.linkResolver,
   });
 
   final String url;
 
   final String? caption;
+
+  final List<JournalTextSpan> captionSpans;
 
   final PublicationLinkResolver? linkResolver;
 
@@ -687,10 +719,11 @@ class _ResolvedLargePostTileState extends State<_ResolvedLargePostTile> {
                 if (widget.caption != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 4, left: 4, right: 4),
-                    child: Text(
-                      widget.caption!,
+                    child: LinkedJournalText(
+                      spans: widget.captionSpans,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
+                      linkResolver: widget.linkResolver,
                     ),
                   ),
               ],
@@ -706,7 +739,7 @@ class _ResolvedLargePostTileState extends State<_ResolvedLargePostTile> {
             icon: Icons.photo,
             title: 'Post',
             subtitle: host.isEmpty ? null : host,
-            onTap: () => launch(widget.url),
+            onTap: () => openInlineLink(context, widget.url),
           ),
           null =>
             snapshot.hasError
@@ -742,11 +775,20 @@ class _ResolvedLargePostTileState extends State<_ResolvedLargePostTile> {
 /// folder at its own aspect, tap opens it full-screen — or the
 /// placeholder when it is gone.
 class _LargeLocalFileImage extends StatelessWidget {
-  const _LargeLocalFileImage({required this.fileName, this.caption});
+  const _LargeLocalFileImage({
+    required this.fileName,
+    this.caption,
+    this.captionSpans = const [],
+    this.linkResolver,
+  });
 
   final String fileName;
 
   final String? caption;
+
+  final List<JournalTextSpan> captionSpans;
+
+  final PublicationLinkResolver? linkResolver;
 
   @override
   Widget build(BuildContext context) {
@@ -772,20 +814,21 @@ class _LargeLocalFileImage extends StatelessWidget {
             children: [
               _NaturalAspectImage(
                 provider: FileImage(file),
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (context) =>
-                        _BlockLocalFileViewerPage(file: file, caption: caption),
-                  ),
+                onTap: () => openMediaViewer(
+                  context,
+                  file: file,
+                  caption: caption,
+                  title: 'Image',
                 ),
               ),
               if (caption != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 4, left: 4, right: 4),
-                  child: Text(
-                    caption,
+                  child: LinkedJournalText(
+                    spans: captionSpans,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
+                    linkResolver: linkResolver,
                   ),
                 ),
             ],
@@ -885,43 +928,6 @@ class _NaturalAspectImageState extends State<_NaturalAspectImage> {
   }
 }
 
-/// A local file full-screen, like [_BlockImageViewerPage] for
-/// URLs: the image contained, with its caption below.
-class _BlockLocalFileViewerPage extends StatelessWidget {
-  const _BlockLocalFileViewerPage({required this.file, this.caption});
-
-  final File file;
-
-  final String? caption;
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: const TransparentAppBar(
-        child: DefaultAppBar(title: Text('Image')),
-      ),
-      drawer: const RouterDrawer(),
-      body: Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Expanded(
-              child: Image.file(
-                file,
-                fit: BoxFit.contain,
-                errorBuilder: (context, error, stackTrace) =>
-                    const Icon(Icons.image_not_supported, size: 48),
-              ),
-            ),
-            if (caption != null)
-              Padding(padding: const EdgeInsets.all(16), child: Text(caption!)),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 /// One image block: a URL image, a post link tile, or a local
 /// file from the notes folder (`studio_notes/`).
 class _BlockImageTile extends StatelessWidget {
@@ -945,6 +951,8 @@ class _BlockImageTile extends StatelessWidget {
         return _LocalFileImageTile(
           fileName: value,
           caption: block.imageCaption,
+          captionSpans: block.imageCaptionSpans,
+          linkResolver: linkResolver,
         );
       case 'url':
       default:
@@ -960,13 +968,12 @@ class _BlockImageTile extends StatelessWidget {
           );
         }
         return InkWell(
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (context) => _BlockImageViewerPage(
-                imageUrl: value,
-                caption: block.imageCaption,
-              ),
-            ),
+          onTap: () => openMediaViewer(
+            context,
+            imageUrl: value,
+            caption: block.imageCaption,
+            referer: block.imageReferer,
+            title: 'Image',
           ),
           child: Card(
             clipBehavior: Clip.antiAlias,
@@ -977,6 +984,10 @@ class _BlockImageTile extends StatelessWidget {
                 Expanded(
                   child: CachedNetworkImage(
                     imageUrl: value,
+                    httpHeaders: mediaHttpHeaders(
+                      value,
+                      referer: block.imageReferer,
+                    ),
                     cacheManager: context.read<BaseCacheManager>(),
                     fit: BoxFit.cover,
                     placeholder: (context, url) =>
@@ -988,10 +999,11 @@ class _BlockImageTile extends StatelessWidget {
                 if (block.imageCaption != null)
                   Padding(
                     padding: const EdgeInsets.all(8),
-                    child: Text(
-                      block.imageCaption!,
+                    child: LinkedJournalText(
+                      spans: block.imageCaptionSpans,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
+                      linkResolver: linkResolver,
                     ),
                   ),
               ],
@@ -1005,11 +1017,20 @@ class _BlockImageTile extends StatelessWidget {
 /// A local-file image block: the file from the notes folder,
 /// or the placeholder when it is gone.
 class _LocalFileImageTile extends StatelessWidget {
-  const _LocalFileImageTile({required this.fileName, this.caption});
+  const _LocalFileImageTile({
+    required this.fileName,
+    this.caption,
+    this.captionSpans = const [],
+    this.linkResolver,
+  });
 
   final String fileName;
 
   final String? caption;
+
+  final List<JournalTextSpan> captionSpans;
+
+  final PublicationLinkResolver? linkResolver;
 
   @override
   Widget build(BuildContext context) {
@@ -1019,32 +1040,43 @@ class _LocalFileImageTile extends StatelessWidget {
       ).localNotesFile(fileName),
       builder: (context, snapshot) {
         final File? file = snapshot.data;
-        return Card(
-          clipBehavior: Clip.antiAlias,
-          margin: EdgeInsets.zero,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(
-                child: file == null
-                    ? const Icon(Icons.image_not_supported, size: 48)
-                    : Image.file(
-                        file,
-                        fit: BoxFit.cover,
-                        errorBuilder: (context, error, stackTrace) =>
-                            const Icon(Icons.image_not_supported, size: 48),
-                      ),
-              ),
-              if (caption != null)
-                Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: Text(
-                    caption!,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+        return InkWell(
+          onTap: file == null
+              ? null
+              : () => openMediaViewer(
+                  context,
+                  file: file,
+                  caption: caption,
+                  title: 'Image',
                 ),
-            ],
+          child: Card(
+            clipBehavior: Clip.antiAlias,
+            margin: EdgeInsets.zero,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: file == null
+                      ? const Icon(Icons.image_not_supported, size: 48)
+                      : Image.file(
+                          file,
+                          fit: BoxFit.cover,
+                          errorBuilder: (context, error, stackTrace) =>
+                              const Icon(Icons.image_not_supported, size: 48),
+                        ),
+                ),
+                if (caption != null)
+                  Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: LinkedJournalText(
+                      spans: captionSpans,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      linkResolver: linkResolver,
+                    ),
+                  ),
+              ],
+            ),
           ),
         );
       },
@@ -1189,7 +1221,7 @@ class _PostBlockTileState extends State<_PostBlockTile> {
             icon: Icons.photo,
             title: 'Post',
             subtitle: host.isEmpty ? null : host,
-            onTap: () => launch(widget.url),
+            onTap: () => openInlineLink(context, widget.url),
           ),
           null =>
             snapshot.hasError
@@ -1279,6 +1311,92 @@ class _PostBlockMessageCard extends StatelessWidget {
   }
 }
 
+/// A video block: poster (or icon) with a play affordance;
+/// tap opens the shared Gallery media viewer.
+class _VideoBlock extends StatelessWidget {
+  const _VideoBlock({required this.block, this.linkResolver});
+
+  final JournalBlock block;
+
+  final PublicationLinkResolver? linkResolver;
+
+  @override
+  Widget build(BuildContext context) {
+    final String url = block.videoUrl ?? '';
+    final String? poster = block.videoPoster;
+    final String? caption = block.videoCaption;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            onTap: url.isEmpty
+                ? null
+                : () => openMediaViewer(
+                    context,
+                    videoUrl: url,
+                    posterUrl: poster,
+                    caption: caption,
+                    referer: block.videoReferer,
+                    title: 'Video',
+                  ),
+            child: AspectRatio(
+              aspectRatio: 16 / 9,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (poster != null && poster.isNotEmpty)
+                    CachedNetworkImage(
+                      imageUrl: poster,
+                      httpHeaders: mediaHttpHeaders(
+                        poster,
+                        referer: block.videoReferer,
+                      ),
+                      cacheManager: context.read<BaseCacheManager>(),
+                      fit: BoxFit.cover,
+                      placeholder: (context, url) =>
+                          const Center(child: HexagonalLoadingIndicator()),
+                      errorWidget: (context, url, error) => ColoredBox(
+                        color: Theme.of(
+                          context,
+                        ).colorScheme.surfaceContainerHighest,
+                        child: const Icon(Icons.video_library, size: 56),
+                      ),
+                    )
+                  else
+                    ColoredBox(
+                      color: Theme.of(
+                        context,
+                      ).colorScheme.surfaceContainerHighest,
+                      child: const Icon(Icons.video_library, size: 56),
+                    ),
+                  const Center(
+                    child: CircleAvatar(
+                      radius: 28,
+                      child: Icon(Icons.play_arrow, size: 34),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (caption != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 4, left: 4, right: 4),
+              child: LinkedJournalText(
+                spans: block.videoCaptionSpans,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                linkResolver: linkResolver,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 /// A link block as a card — never bare text with a hyperlink:
 /// the site's favicon, the user's title (or the host when
 /// there is none), the host, and the user's description. Tap
@@ -1295,21 +1413,7 @@ class _LinkBlockCard extends StatelessWidget {
   Future<void> _open(BuildContext context) async {
     final String url = block.linkUrl?.trim() ?? '';
     if (url.isEmpty) return;
-    if (parseCharacterPublicationLink(url) != null) {
-      final PublicationLinkResolver resolver =
-          linkResolver ?? PublicationLinkResolver();
-      final PublicationLinkResolution resolution = await resolvePostLinkForTile(
-        context,
-        url,
-        resolver,
-      );
-      if (!context.mounted) return;
-      if (resolution is PublicationLinkResolved) {
-        pushResolvedPostDetail(context, resolution.post);
-        return;
-      }
-    }
-    await launch(url);
+    await openInlineLink(context, url, linkResolver: linkResolver);
   }
 
   @override
@@ -1592,45 +1696,6 @@ class _ContextBlockTile extends StatelessWidget {
           ),
         );
       },
-    );
-  }
-}
-
-/// Full-screen view of one URL image from a block.
-class _BlockImageViewerPage extends StatelessWidget {
-  const _BlockImageViewerPage({required this.imageUrl, this.caption});
-
-  final String imageUrl;
-
-  final String? caption;
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: const TransparentAppBar(
-        child: DefaultAppBar(title: Text('Image')),
-      ),
-      drawer: const RouterDrawer(),
-      body: Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Expanded(
-              child: CachedNetworkImage(
-                imageUrl: imageUrl,
-                cacheManager: context.read<BaseCacheManager>(),
-                fit: BoxFit.contain,
-                placeholder: (context, url) =>
-                    const HexagonalLoadingIndicator(),
-                errorWidget: (context, url, error) =>
-                    const Icon(Icons.image_not_supported, size: 48),
-              ),
-            ),
-            if (caption != null)
-              Padding(padding: const EdgeInsets.all(16), child: Text(caption!)),
-          ],
-        ),
-      ),
     );
   }
 }

@@ -336,7 +336,7 @@ class _FinishedPageState extends State<FinishedPage> {
                         dense: true,
                         leading: const Icon(Icons.link, size: 20),
                         title: Text(url, overflow: TextOverflow.ellipsis),
-                        onTap: () => launch(url),
+                        onTap: () => openInlineLink(context, url),
                       ),
                   ],
                 ),

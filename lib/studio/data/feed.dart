@@ -162,6 +162,7 @@ class FeedItem {
     this.published,
     this.kind = FeedItemKind.article,
     this.tags = const [],
+    this.isExcerpt = false,
     required this.feedTitle,
     required this.feedUrl,
   });
@@ -189,6 +190,12 @@ class FeedItem {
   /// Empty when the feed carries none.
   final List<String> tags;
 
+  /// True when [content] is only a feed excerpt ending in a
+  /// read-more link to [link] (Flayrah's RSS shape). The reader
+  /// fetches the full article body on open/download instead of
+  /// rendering the excerpt as if it were complete.
+  final bool isExcerpt;
+
   /// Title of the feed this item came from (for grouping).
   final String feedTitle;
 
@@ -198,4 +205,36 @@ class FeedItem {
   /// Whether the reader has anything to render from the feed
   /// itself (otherwise it loads the article URL in the WebView).
   bool get hasContent => content != null && content!.trim().isNotEmpty;
+
+  FeedItem copyWith({
+    String? title,
+    String? link,
+    Object? summary = _unset,
+    Object? content = _unset,
+    Object? mediaUrl = _unset,
+    Object? imageUrl = _unset,
+    Object? published = _unset,
+    FeedItemKind? kind,
+    List<String>? tags,
+    bool? isExcerpt,
+    String? feedTitle,
+    String? feedUrl,
+  }) => FeedItem(
+    title: title ?? this.title,
+    link: link ?? this.link,
+    summary: identical(summary, _unset) ? this.summary : summary as String?,
+    content: identical(content, _unset) ? this.content : content as String?,
+    mediaUrl: identical(mediaUrl, _unset) ? this.mediaUrl : mediaUrl as String?,
+    imageUrl: identical(imageUrl, _unset) ? this.imageUrl : imageUrl as String?,
+    published: identical(published, _unset)
+        ? this.published
+        : published as DateTime?,
+    kind: kind ?? this.kind,
+    tags: tags ?? this.tags,
+    isExcerpt: isExcerpt ?? this.isExcerpt,
+    feedTitle: feedTitle ?? this.feedTitle,
+    feedUrl: feedUrl ?? this.feedUrl,
+  );
+
+  static const Object _unset = Object();
 }

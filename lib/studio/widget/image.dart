@@ -1,10 +1,10 @@
 import 'dart:io';
 
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
-import 'package:provider/provider.dart';
 
 /// Shows one of a character's images: a local file from the
 /// characters folder, or a remote image (e.g. the linked
@@ -17,6 +17,7 @@ class CharacterImageView extends StatelessWidget {
     this.height,
     this.width,
     this.fit = BoxFit.cover,
+    this.interactive = false,
   });
 
   final CharacterRepository repository;
@@ -29,6 +30,11 @@ class CharacterImageView extends StatelessWidget {
 
   final BoxFit fit;
 
+  /// True where the image itself is content (character detail):
+  /// tap opens the shared media viewer. False for avatars and
+  /// card thumbnails, where the surrounding tap navigates.
+  final bool interactive;
+
   @override
   Widget build(BuildContext context) {
     if (image.isLocal) {
@@ -39,21 +45,38 @@ class CharacterImageView extends StatelessWidget {
           if (file == null) {
             return _placeholder(context);
           }
-          return Image.file(file, height: height, width: width, fit: fit);
+          final Widget view = Image.file(
+            file,
+            height: height,
+            width: width,
+            fit: fit,
+          );
+          if (!interactive) return view;
+          return InkWell(
+            onTap: () => openMediaViewer(context, file: file, title: 'Image'),
+            child: view,
+          );
         },
       );
     }
     // The cache manager comes from the tree, like every other
     // image in the app: the test cache manager serves no images,
     // and the real one is the app's configured cache.
-    return CachedNetworkImage(
+    final Widget view = CachedNetworkImage(
       imageUrl: image.path,
+      httpHeaders: mediaHttpHeaders(image.path),
       cacheManager: context.read<BaseCacheManager>(),
       height: height,
       width: width,
       fit: fit,
       placeholder: (context, url) => _placeholder(context),
       errorWidget: (context, url, error) => _placeholder(context),
+    );
+    if (!interactive) return view;
+    return InkWell(
+      onTap: () =>
+          openMediaViewer(context, imageUrl: image.path, title: 'Image'),
+      child: view,
     );
   }
 
@@ -121,6 +144,7 @@ class CharacterAvatar extends StatelessWidget {
       context,
       CachedNetworkImage(
         imageUrl: image.path,
+        httpHeaders: mediaHttpHeaders(image.path),
         fit: BoxFit.cover,
         cacheManager: context.read<BaseCacheManager>(),
         placeholder: (context, url) => _initials(context),

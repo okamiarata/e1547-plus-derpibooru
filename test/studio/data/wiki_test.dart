@@ -38,19 +38,32 @@ void main() {
   );
 
   group('wikiSites', () {
-    test('lists WikiFur EN + ES, MLP Fandom and Wikipedia EN + ES', () {
+    test('lists built-in MediaWiki sources without duplicating MLP', () {
       expect(wikiSites.map((wiki) => wiki.id), [
         'wikifur-en',
         'wikifur-es',
         'mlp-fandom',
         'wikipedia-en',
         'wikipedia-es',
+        'equestripedia',
+        'therian-fandom',
+        'bronies-fandom',
       ]);
-      expect(wikiSites[2].supportsExtracts, isFalse);
-      expect(wikiSites[0].supportsExtracts, isTrue);
-      expect(wikiSites[1].supportsExtracts, isTrue);
-      expect(wikiSites[3].supportsExtracts, isTrue);
-      expect(wikiSites[4].supportsExtracts, isTrue);
+      final Map<String, WikiSite> byId = {
+        for (final WikiSite site in wikiSites) site.id: site,
+      };
+      expect(byId['mlp-fandom']!.supportsExtracts, isFalse);
+      expect(
+        byId['equestripedia']!.apiUrl,
+        'https://equestripedia.org/w/api.php',
+      );
+      expect(
+        byId['equestripedia']!.articleUrl,
+        'https://equestripedia.org/wiki/',
+      );
+      expect(byId['therian-fandom']!.name, 'Therian Wiki (Fandom)');
+      expect(byId['therian-fandom']!.supportsExtracts, isFalse);
+      expect(byId['bronies-fandom']!.supportsExtracts, isFalse);
     });
 
     test('articleLink builds the article URL from a title', () {
@@ -93,6 +106,34 @@ void main() {
       expect(results[0].url, 'https://mlp.fandom.com/wiki/Twilight_Sparkle');
       expect(results[1].title, 'Princess Twilight Sparkle - Part 1');
       expect(results[1].summary, isEmpty);
+    });
+
+    test('redirect destinations are deduped and thumbnails parsed', () {
+      final List<WikiSearchResult> results = parseWikiSearchJson({
+        'query': {
+          'redirects': [
+            {'from': 'Club Yiff', 'to': 'Club Fur'},
+          ],
+          'pages': {
+            '1': {
+              'title': 'Club Fur',
+              'index': 1,
+              'fullurl': 'https://en.wikifur.com/wiki/Club_Fur',
+              'extract': 'Club Fur.',
+              'thumbnail': {'source': 'https://example.com/club.jpg'},
+            },
+            '2': {
+              'title': 'Club Fur',
+              'index': 2,
+              'fullurl': 'https://en.wikifur.com/wiki/Club_Fur',
+              'extract': 'Duplicate.',
+            },
+          },
+        },
+      }, wikifurEn);
+      expect(results.length, 1);
+      expect(results.single.title, 'Club Fur');
+      expect(results.single.imageUrl, 'https://example.com/club.jpg');
     });
 
     test('a response without pages is an empty result, not an error', () {

@@ -2,7 +2,10 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:e1547/settings/settings.dart';
+import 'package:e1547/studio/data/feed.dart';
 import 'package:e1547/studio/data/feed_parser.dart';
+import 'package:html/dom.dart' as dom;
+import 'package:html/parser.dart' as html_parser;
 
 /// Fetches RSS/Atom feeds over plain HTTP. No account, no key,
 /// no background refresh: the Feeds page calls [fetchFeed] when
@@ -48,6 +51,30 @@ class FeedClient {
       throw FeedParseException('The feed at $url came back empty.');
     }
     return parseFeed(body, feedUrl: url);
+  }
+
+  /// Fetches and extracts the full article body for an excerpt
+  /// item (Flayrah). Returns the original item unchanged when it
+  /// is not an excerpt, the page cannot be read, or extraction
+  /// does not produce a body longer than the excerpt. This runs
+  /// only on reader open/download, never during feed refresh.
+  Future<FeedItem> fetchFullArticle(FeedItem item) async {
+    if (!item.isExcerpt && !feedContentIsExcerpt(item.content, item.link)) {
+      return item;
+    }
+    try {
+      final Response<String> response = await _dio.get<String>(item.link);
+      final int? status = response.statusCode;
+      if (status != null && (status < 200 || status >= 300)) return item;
+      final String? body = extractArticleBodyHtml(response.data ?? '');
+      if (body == null) return item;
+      final int excerptLength = _plainLength(item.content);
+      final int bodyLength = _plainLength(body);
+      if (bodyLength < 200 || bodyLength <= excerptLength) return item;
+      return item.copyWith(content: body, isExcerpt: false);
+    } on Object catch (_) {
+      return item;
+    }
   }
 
   String _readableError(String url, DioException error) {
@@ -236,4 +263,93 @@ String? youTubeChannelIdFromPage(String html) {
     r'youtube\.com/channel/(UC[a-zA-Z0-9_-]{22})',
   );
   return canonical.firstMatch(html)?.group(1);
+}
+
+int _plainLength(String? html) {
+  if (html == null) return 0;
+  return html
+      .replaceAll(RegExp(r'<[^>]*>'), ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim()
+      .length;
+}
+
+/// Extracts the article body node from a full article page.
+/// Drupal/WordPress/generic article containers are tried in
+/// specificity order; navigation, sharing, comments and other
+/// page furniture are removed from the extracted clone.
+String? extractArticleBodyHtml(String pageHtml) {
+  if (pageHtml.trim().isEmpty) return null;
+  final dom.Document document = html_parser.parse(pageHtml);
+  const List<String> selectors = [
+    '[itemprop="articleBody"]',
+    '.field--name-body',
+    '.node__content',
+    '.entry-content',
+    '.post-content',
+    'article .content',
+    'article',
+    'main',
+    '#content',
+    '.content',
+  ];
+  dom.Element? best;
+  int bestLength = 0;
+  for (final String selector in selectors) {
+    for (final dom.Element candidate in document.querySelectorAll(selector)) {
+      final dom.Element clone = candidate.clone(true);
+      _stripArticleChrome(clone);
+      final int length = clone.text
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim()
+          .length;
+      // Prefer the first specific selector with substantial text;
+      // only fall through to broader containers when needed.
+      if (length >= 200) {
+        best = clone;
+        bestLength = length;
+        break;
+      }
+      if (length > bestLength) {
+        best = clone;
+        bestLength = length;
+      }
+    }
+    if (bestLength >= 200) break;
+  }
+  if (best == null || bestLength < 200) return null;
+  final String html = best.innerHtml.trim();
+  return html.isEmpty ? null : html;
+}
+
+void _stripArticleChrome(dom.Element root) {
+  const List<String> selectors = [
+    'script',
+    'style',
+    'noscript',
+    'nav',
+    'aside',
+    'form',
+    'header',
+    'footer',
+    '.share',
+    '.sharing',
+    '.social',
+    '.comments',
+    '#comments',
+    '.comment',
+    '.related',
+    '.newsletter',
+    '.advertisement',
+    '.ads',
+    '.breadcrumb',
+    '.pager',
+    '.pagination',
+  ];
+  for (final String selector in selectors) {
+    for (final dom.Element element
+        in root.querySelectorAll(selector).toList()) {
+      element.remove();
+    }
+  }
 }

@@ -168,6 +168,15 @@ void main() {
       expect(blocks[0].headingLevel, 1);
       expect(blocks[0].text, 'Big title');
       expect(blocks[1].text, 'The wolf is a domestic dog and a grey wolf.');
+      expect(
+        blocks[1].textSpans
+            .where((span) => span.url != null)
+            .map((span) => (span.text, span.url)),
+        containsAll([
+          ('domestic dog', 'https://e621.net/wiki_pages/domestic_dog'),
+          ('grey wolf', 'https://en.wikipedia.org/wiki/Wolf'),
+        ]),
+      );
       expect(blocks[2].headingLevel, 6);
       expect(blocks[2].text, 'Tiny header');
       expect(blocks[3].text, 'Second paragraph with italics.');
@@ -202,6 +211,25 @@ void main() {
       expect(blocks.single.type, JournalBlockType.link);
       expect(blocks.single.linkUrl, 'https://example.com/more');
       expect(blocks.single.linkTitle, 'Read more');
+    });
+
+    test('thumb ids are collected in order without duplicates', () {
+      expect(
+        dtextExamplePostIds('thumb #2413130 thumb #3460691\nthumb #2413130'),
+        [2413130, 3460691],
+      );
+      final List<JournalBlock> blocks = dtextToBlocks(
+        'See >>123 and [[wolf]].',
+      );
+      expect(
+        blocks.single.textSpans
+            .where((span) => span.url != null)
+            .map((span) => span.url),
+        containsAll([
+          'https://e621.net/posts/123',
+          'https://e621.net/wiki_pages/wolf',
+        ]),
+      );
     });
 
     test('thumb lines, sections and rules are skipped', () {

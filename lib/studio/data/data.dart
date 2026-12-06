@@ -40,6 +40,7 @@ export 'studio_repository.dart';
 export 'studio_task.dart';
 export 'tag_sync.dart';
 export 'template.dart';
+export 'urban_dictionary.dart';
 export 'useful_page.dart';
 export 'wiki.dart';
 export 'wiki_article.dart';

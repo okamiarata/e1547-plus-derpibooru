@@ -183,7 +183,15 @@ void main() {
       expect(mark!.saved, isTrue);
       expect(mark.title, 'Wolf');
       expect(mark.feedTitle, 'WikiFur (English)');
-      expect(journalBlocksFromJson(mark.content), wolfArticle.blocks);
+      expect(
+        wikiArticleFromStoredContent(
+          mark.content,
+          fallbackTitle: 'Wolf',
+          fallbackWikiName: 'WikiFur (English)',
+          fallbackArticleUrl: wolfArticle.articleUrl,
+        )?.blocks,
+        wolfArticle.blocks,
+      );
     });
 
     testWidgets('a failed load renders the downloaded copy offline', (
@@ -430,9 +438,9 @@ void main() {
         () => find.text('Caliber Wolf').evaluate().isNotEmpty,
       );
 
-      await tester.ensureVisible(find.text('Caliber Wolf'));
+      await tester.ensureVisible(find.text('Caliber Wolf').first);
       await pumpPage(tester);
-      await tester.tap(find.text('Caliber Wolf'));
+      await tester.tap(find.text('Caliber Wolf').first);
       await pumpUntil(
         tester,
         () => find.text('Description').evaluate().isNotEmpty,

@@ -1238,7 +1238,7 @@ class _WorkDetailPageState extends State<WorkDetailPage> {
                   return _WorkGridTileShell(
                     title: url,
                     media: _workGridPlaceholder(context, Icons.link),
-                    onTap: () => launch(url),
+                    onTap: () => openInlineLink(context, url),
                   );
                 },
               ),
@@ -1584,7 +1584,7 @@ class _WorkLinkTileState extends State<_WorkLinkTile> {
           pushResolvedPostDetail(context, post);
         case PublicationLinkFailed():
         case PublicationLinkUnsupported():
-          await launch(url);
+          await openInlineLink(context, url);
       }
     } finally {
       if (mounted) setState(() => _resolving = false);

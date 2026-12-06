@@ -1119,6 +1119,8 @@ mixin _FeedMarkWatcher<T extends StatefulWidget> on State<T> {
 
   bool _watching = false;
 
+  String? _lastMarkKey;
+
   /// The mark key of the item this state shows (its link URL).
   String get markKey;
 
@@ -1129,6 +1131,20 @@ mixin _FeedMarkWatcher<T extends StatefulWidget> on State<T> {
     if (studio != null && !_watching) {
       _watching = true;
       StudioRepository.version.addListener(_reloadMark);
+    }
+    if (_lastMarkKey != markKey) {
+      _lastMarkKey = markKey;
+      mark = null;
+      _reloadMark();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant T oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_lastMarkKey != markKey) {
+      _lastMarkKey = markKey;
+      mark = null;
       _reloadMark();
     }
   }
@@ -1146,8 +1162,9 @@ mixin _FeedMarkWatcher<T extends StatefulWidget> on State<T> {
   }
 
   Future<void> _loadMark() async {
-    final FeedMark? loaded = await studio?.getFeedMark(markKey);
-    if (mounted) {
+    final String key = markKey;
+    final FeedMark? loaded = await studio?.getFeedMark(key);
+    if (mounted && key == markKey) {
       setState(() => mark = loaded);
     }
   }
@@ -1258,14 +1275,23 @@ class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (item.imageUrl != null)
-              CachedNetworkImage(
-                imageUrl: item.imageUrl!,
-                height: 180,
-                width: double.infinity,
-                fit: BoxFit.cover,
-                cacheManager: context.read<BaseCacheManager>(),
-                placeholder: (context, url) => _headerFallback(item),
-                errorWidget: (context, url, error) => _headerFallback(item),
+              InkWell(
+                onTap: () => openMediaViewer(
+                  context,
+                  imageUrl: item.imageUrl,
+                  caption: item.title,
+                  title: 'Image',
+                ),
+                child: CachedNetworkImage(
+                  imageUrl: item.imageUrl!,
+                  httpHeaders: mediaHttpHeaders(item.imageUrl!),
+                  height: 180,
+                  width: double.infinity,
+                  fit: BoxFit.cover,
+                  cacheManager: context.read<BaseCacheManager>(),
+                  placeholder: (context, url) => _headerFallback(item),
+                  errorWidget: (context, url, error) => _headerFallback(item),
+                ),
               ),
             Padding(
               padding: const EdgeInsets.all(12),
@@ -1341,7 +1367,7 @@ class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
                     ),
                   ),
                   const SizedBox(width: 4),
-                  FeedItemActions(item: item),
+                  FeedItemActions(key: ValueKey(item.link), item: item),
                 ],
               ),
             ),
@@ -1387,6 +1413,7 @@ class FeedItemActions extends StatefulWidget {
     required this.item,
     this.direction = Axis.vertical,
     this.contentSnapshot,
+    this.contentSnapshotLoader,
   });
 
   final FeedItem item;
@@ -1397,6 +1424,10 @@ class FeedItemActions extends StatefulWidget {
 
   /// The content Download stores for offline reading, when any.
   final String? Function()? contentSnapshot;
+
+  /// Async variant for content that must be fetched first
+  /// (a wiki article from a search card, a full Flayrah body).
+  final Future<String?> Function()? contentSnapshotLoader;
 
   @override
   State<FeedItemActions> createState() => _FeedItemActionsState();
@@ -1437,6 +1468,29 @@ class _FeedItemActionsState extends State<FeedItemActions>
   String? get _downloadContent =>
       widget.contentSnapshot?.call() ?? widget.item.content;
 
+  Future<String?> _loadDownloadContent() async {
+    final Future<String?> Function()? loader = widget.contentSnapshotLoader;
+    if (loader != null) {
+      try {
+        final String? loaded = await loader();
+        if (loaded != null && loaded.isNotEmpty) return loaded;
+      } on Object catch (_) {
+        // Fall back to whatever snapshot the item already has.
+      }
+    }
+    if (widget.item.isExcerpt) {
+      try {
+        final FeedItem full = await FeedClient().fetchFullArticle(widget.item);
+        if (full.content != null && full.content!.isNotEmpty) {
+          return full.content;
+        }
+      } on Object catch (_) {
+        // Keep the excerpt rather than failing the download.
+      }
+    }
+    return _downloadContent;
+  }
+
   @override
   Widget build(BuildContext context) {
     if (studio == null) return const SizedBox.shrink();
@@ -1468,7 +1522,7 @@ class _FeedItemActionsState extends State<FeedItemActions>
               case 'download':
                 await _setFields(
                   saved: !saved,
-                  content: saved ? null : _downloadContent,
+                  content: saved ? null : await _loadDownloadContent(),
                 );
               case 'browser':
                 await launch(widget.item.link);

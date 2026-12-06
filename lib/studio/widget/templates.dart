@@ -376,6 +376,7 @@ class _TemplateDetailDialog extends StatelessWidget {
                           repository: repository,
                           width: 180,
                           height: 180,
+                          interactive: true,
                         ),
                       ),
                     ),
@@ -892,6 +893,7 @@ class _TemplateDialogState extends State<_TemplateDialog> {
                     image: TemplateImageView(
                       image: _images[i],
                       repository: widget.repository,
+                      interactive: true,
                     ),
                     fileName: studioEditorImageDisplayName(_images[i]),
                     onDelete: () => setState(

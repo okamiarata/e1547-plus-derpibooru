@@ -19,6 +19,18 @@ LoreEntry loreEntryFromWikiResult(WikiSearchResult result) {
   );
 }
 
+/// Imported entry from the fetched destination article, so a
+/// redirect imports the destination title/blocks/URL instead
+/// of a REDIRECT stub.
+LoreEntry loreEntryFromWikiArticle(WikiArticle article) {
+  return LoreEntry(
+    title: article.title,
+    blocks: article.blocks,
+    source: LoreSource.imported,
+    sourceUrl: article.articleUrl,
+  );
+}
+
 /// The Lore / Wiki section (round 25): lore about characters,
 /// places and more, written with the same text/block engine as
 /// Journals ([BlockEditor]).
@@ -494,8 +506,8 @@ class _LoreEntryDetailPageState extends State<LoreEntryDetailPage> {
                 if (entry.sourceUrl != null) ...[
                   const SizedBox(height: 8),
                   FilledButton.tonalIcon(
-                    onPressed: () => launch(entry.sourceUrl!),
-                    icon: const Icon(Icons.open_in_browser),
+                    onPressed: () => openInlineLink(context, entry.sourceUrl!),
+                    icon: const Icon(Icons.menu_book),
                     label: Text(
                       entry.source == LoreSource.link
                           ? 'Open wiki'
@@ -504,7 +516,7 @@ class _LoreEntryDetailPageState extends State<LoreEntryDetailPage> {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    entry.sourceUrl!,
+                    Uri.tryParse(entry.sourceUrl!)?.host ?? entry.sourceUrl!,
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ],
@@ -893,7 +905,11 @@ class _WikiImportDialog extends StatefulWidget {
 class _WikiImportDialogState extends State<_WikiImportDialog> {
   final WikiClient _client = WikiClient();
 
-  WikiSite _wiki = wikiSites.first;
+  WikiSite _wiki = builtInWikiSites.first;
+
+  List<WikiSite> _customWikis = const [];
+
+  bool _importing = false;
 
   final TextEditingController _searchController = TextEditingController();
 
@@ -904,9 +920,49 @@ class _WikiImportDialogState extends State<_WikiImportDialog> {
   String? _error;
 
   @override
+  void initState() {
+    super.initState();
+    _loadCustomWikis();
+  }
+
+  Future<void> _loadCustomWikis() async {
+    try {
+      final List<CustomWiki> customs = await StudioRepository(
+        database: context.read<AppStorage>().sqlite,
+      ).allCustomWikis();
+      if (!mounted) return;
+      setState(
+        () => _customWikis = customs.map((wiki) => wiki.asSite).toList(),
+      );
+    } on Object catch (_) {
+      // Built-ins still work without the custom list.
+    }
+  }
+
+  @override
   void dispose() {
     _searchController.dispose();
     super.dispose();
+  }
+
+  Future<void> _pick(WikiSearchResult result) async {
+    setState(() {
+      _importing = true;
+      _error = null;
+    });
+    try {
+      final WikiArticle article = await fetchWikiSearchResult(
+        result,
+        wikiClient: _client,
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop(loreEntryFromWikiArticle(article));
+    } on Object catch (_) {
+      if (!mounted) return;
+      // A fetch failure still imports the summary rather than
+      // losing the pick entirely.
+      Navigator.of(context).pop(loreEntryFromWikiResult(result));
+    }
   }
 
   Future<void> _search() async {
@@ -917,7 +973,11 @@ class _WikiImportDialogState extends State<_WikiImportDialog> {
       _error = null;
     });
     try {
-      final List<WikiSearchResult> results = await _client.search(_wiki, query);
+      final List<WikiSearchResult> results = await searchWikiSite(
+        _wiki,
+        query,
+        wikiClient: _client,
+      );
       if (!mounted) return;
       setState(() {
         _results = results;
@@ -948,7 +1008,10 @@ class _WikiImportDialogState extends State<_WikiImportDialog> {
                 border: OutlineInputBorder(),
               ),
               items: [
-                for (final WikiSite site in wikiSites)
+                for (final WikiSite site in [
+                  ...builtInWikiSites,
+                  ..._customWikis,
+                ])
                   DropdownMenuItem<WikiSite>(
                     value: site,
                     child: Text(site.name),
@@ -980,7 +1043,7 @@ class _WikiImportDialogState extends State<_WikiImportDialog> {
             ],
             const SizedBox(height: 8),
             Flexible(
-              child: _searching
+              child: _searching || _importing
                   ? const Padding(
                       padding: EdgeInsets.all(16),
                       child: HexagonalLoadingIndicator(),
@@ -991,10 +1054,10 @@ class _WikiImportDialogState extends State<_WikiImportDialog> {
                       itemBuilder: (context, index) {
                         final WikiSearchResult result = _results[index];
                         return WikiSearchResultCard(
+                          key: ValueKey(result.url),
                           result: result,
-                          onTap: () => Navigator.of(
-                            context,
-                          ).pop(loreEntryFromWikiResult(result)),
+                          showActions: false,
+                          onTap: _importing ? null : () => _pick(result),
                         );
                       },
                     ),

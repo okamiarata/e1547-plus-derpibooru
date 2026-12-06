@@ -56,11 +56,13 @@ void main() {
       expect(first.published, DateTime.utc(2026, 12, 2, 3, 27, 49));
       expect(first.kind, FeedItemKind.article);
       expect(first.feedTitle, 'flayrah - furry food for thought');
-      // CDATA HTML stripped, entities decoded, no tags left
-      // (the link text "read more" survives — only the markup goes).
+      // CDATA HTML stripped, entities decoded, and the final
+      // read-more excerpt marker removed.
       expect(first.summary, contains('One thousand furries attended'));
       expect(first.summary, contains('first furry convention'));
-      expect(first.summary, contains('read more'));
+      expect(first.summary, isNot(contains('read more')));
+      expect(first.isExcerpt, isTrue);
+      expect(first.content, isNot(contains('read more')));
       expect(first.summary, isNot(contains('<')));
       expect(first.summary, isNot(contains('href')));
       expect(first.summary, contains('’'));

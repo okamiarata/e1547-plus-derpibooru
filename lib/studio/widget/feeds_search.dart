@@ -1,9 +1,11 @@
 import 'dart:async';
 
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 
 /// Which tab the feeds search opens on: the subscribed feeds'
 /// items, or the wikis (WikiFur EN/ES + MLP Fandom wiki). The
@@ -171,6 +173,8 @@ class _FeedItemsTabState extends State<_FeedItemsTab> {
 
   String _searchedQuery = '';
 
+  int _searchGeneration = 0;
+
   @override
   void didUpdateWidget(_FeedItemsTab oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -180,6 +184,7 @@ class _FeedItemsTabState extends State<_FeedItemsTab> {
   }
 
   Future<void> _search() async {
+    final int generation = ++_searchGeneration;
     final String query = widget.query;
     if (query.isEmpty) {
       setState(() {
@@ -241,7 +246,7 @@ class _FeedItemsTabState extends State<_FeedItemsTab> {
         _loading = false;
       });
     } on Object catch (_) {
-      if (!mounted) return;
+      if (!mounted || generation != _searchGeneration) return;
       setState(() {
         _error = 'Could not search the feeds — check the connection.';
         _loading = false;
@@ -333,9 +338,11 @@ class _WikiTabState extends State<_WikiTab> {
 
   String _searchedQuery = '';
 
+  int _searchGeneration = 0;
+
   /// Every wiki the tab searches: the built-ins plus the
   /// user-added ones.
-  List<WikiSite> get _allWikis => [...wikiSites, ..._customWikis];
+  List<WikiSite> get _allWikis => [...builtInWikiSites, ..._customWikis];
 
   @override
   void initState() {
@@ -382,6 +389,7 @@ class _WikiTabState extends State<_WikiTab> {
   }
 
   Future<void> _search() async {
+    final int generation = ++_searchGeneration;
     final String query = widget.query;
     if (query.isEmpty) {
       setState(() {
@@ -401,24 +409,39 @@ class _WikiTabState extends State<_WikiTab> {
     try {
       final List<WikiSite> wikis = _wiki == null ? _allWikis : [_wiki!];
       final Map<WikiSite, String> errors = {};
-      final List<List<WikiSearchResult>> fetched = await Future.wait(
+      final List<WikiSearchResult> results = [];
+      bool anyCompleted = false;
+      await Future.wait(
         wikis.map((wiki) async {
           try {
-            return await _client.search(wiki, query);
+            final List<WikiSearchResult> found = await searchWikiSite(
+              wiki,
+              query,
+              wikiClient: _client,
+            );
+            if (!mounted || generation != _searchGeneration) return;
+            results.addAll(found);
           } on WikiSearchException catch (error) {
+            if (!mounted || generation != _searchGeneration) return;
             errors[wiki] = error.message;
-            return const <WikiSearchResult>[];
           }
+          anyCompleted = true;
+          if (!mounted || generation != _searchGeneration) return;
+          setState(() {
+            _results = List<WikiSearchResult>.of(results);
+            _errors = Map<WikiSite, String>.of(errors);
+          });
         }),
       );
-      if (!mounted) return;
+      if (!mounted || generation != _searchGeneration) return;
       setState(() {
-        _results = fetched.expand((results) => results).toList();
+        _results = results;
         _errors = errors;
         _loading = false;
       });
+      if (!anyCompleted) return;
     } on Object catch (_) {
-      if (!mounted) return;
+      if (!mounted || generation != _searchGeneration) return;
       setState(() {
         _error = 'Could not search the wikis — check the connection.';
         _loading = false;
@@ -434,42 +457,46 @@ class _WikiTabState extends State<_WikiTab> {
           padding: LimitedWidthLayout.of(
             context,
           ).padding.add(defaultActionListPadding),
-          child: Wrap(
-            spacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              ChoiceChip(
-                label: const Text('All wikis'),
-                selected: _wiki == null,
-                onSelected: (_) {
-                  setState(() => _wiki = null);
-                  _search();
-                },
-              ),
-              for (final WikiSite wiki in _allWikis)
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
                 ChoiceChip(
-                  label: Text(wiki.name),
-                  selected: _wiki == wiki,
+                  label: const Text('All wikis'),
+                  selected: _wiki == null,
                   onSelected: (_) {
-                    setState(() => _wiki = wiki);
+                    setState(() => _wiki = null);
                     _search();
                   },
                 ),
-              // Adding and removing wikis lives here, next to
-              // the chips (not in the manage page — the chips
-              // are where the wikis are picked).
-              ActionChip(
-                avatar: const Icon(Icons.add, size: 18),
-                label: const Text('Add wiki'),
-                onPressed: () async {
-                  final bool? changed = await showDialog<bool>(
-                    context: context,
-                    builder: (context) => const _ManageWikisDialog(),
-                  );
-                  if (changed == true) _reloadCustomWikis();
-                },
-              ),
-            ],
+                // Adding and removing wikis lives here, next to
+                // the chips (not in the manage page — the chips
+                // are where the wikis are picked).
+                ActionChip(
+                  avatar: const Icon(Icons.add, size: 18),
+                  label: const Text('Add wiki'),
+                  onPressed: () async {
+                    final bool? changed = await showDialog<bool>(
+                      context: context,
+                      builder: (context) => const _ManageWikisDialog(),
+                    );
+                    if (changed == true) _reloadCustomWikis();
+                  },
+                ),
+                const SizedBox(width: 8),
+                for (final WikiSite wiki in _allWikis) ...[
+                  ChoiceChip(
+                    label: Text(wiki.name),
+                    selected: _wiki == wiki,
+                    onSelected: (_) {
+                      setState(() => _wiki = wiki);
+                      _search();
+                    },
+                  ),
+                  const SizedBox(width: 8),
+                ],
+              ],
+            ),
           ),
         ),
         Expanded(child: _resultsView()),
@@ -484,9 +511,10 @@ class _WikiTabState extends State<_WikiTab> {
           icon: Icons.menu_book,
           title: 'Search the wikis',
           body:
-              'WikiFur (English and Español), the MLP Fandom wiki, '
-              'Wikipedia (English and Español) and your own added '
-              'wikis — type a query above to search their articles.',
+              'WikiFur, MLP, Equestripedia, Therian, Bronies, '
+              'Wikipedia, the Gallery source wikis (e621 and '
+              'Philomena tag descriptions), Urban Dictionary and '
+              'your own added wikis — type a query above to search.',
         );
       }
       return ListView(
@@ -499,14 +527,15 @@ class _WikiTabState extends State<_WikiTab> {
             icon: Icons.menu_book,
             title: 'Search the wikis',
             body:
-                'WikiFur (English and Español), the MLP Fandom wiki, '
-                'Wikipedia (English and Español) and your own added '
-                'wikis — type a query above to search their articles.',
+                'WikiFur, MLP, Equestripedia, Therian, Bronies, '
+                'Wikipedia, the Gallery source wikis (e621 and '
+                'Philomena tag descriptions), Urban Dictionary and '
+                'your own added wikis — type a query above to search.',
           ),
         ],
       );
     }
-    if (_loading) {
+    if (_loading && _results.isEmpty && _errors.isEmpty) {
       return const Center(child: HexagonalLoadingIndicator());
     }
     if (_error != null) {
@@ -536,6 +565,12 @@ class _WikiTabState extends State<_WikiTab> {
       ).padding.add(defaultActionListPadding),
       children: [
         if (_savedWikis.isNotEmpty) _savedSection(),
+        for (final WikiSearchResult result in _results)
+          WikiSearchResultCard(
+            key: ValueKey(result.url),
+            result: result,
+            wikiClient: _client,
+          ),
         for (final MapEntry<WikiSite, String> error in _errors.entries)
           Card(
             child: Padding(
@@ -561,8 +596,6 @@ class _WikiTabState extends State<_WikiTab> {
               ),
             ),
           ),
-        for (final WikiSearchResult result in _results)
-          WikiSearchResultCard(result: result, wikiClient: _client),
       ],
     );
   }
@@ -599,6 +632,7 @@ class WikiSearchResultCard extends StatelessWidget {
     required this.result,
     this.onTap,
     this.wikiClient,
+    this.showActions = true,
   });
 
   final WikiSearchResult result;
@@ -610,8 +644,20 @@ class WikiSearchResultCard extends StatelessWidget {
   /// passes nothing and gets a real client).
   final WikiClient? wikiClient;
 
+  /// Like and "+" on the card, same as Feeds/Journal/Stories.
+  /// Hidden in the Lore import picker, where tap means choose.
+  final bool showActions;
+
   @override
   Widget build(BuildContext context) {
+    final FeedItem item = FeedItem(
+      title: result.title,
+      link: result.url,
+      feedTitle: result.wiki.name,
+      feedUrl: result.wiki.articleUrl,
+      imageUrl: result.imageUrl,
+      summary: result.summary.isEmpty ? null : result.summary,
+    );
     return Card(
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -623,44 +669,108 @@ class WikiSearchResultCard extends StatelessWidget {
                   title: result.title,
                   wikiName: result.wiki.name,
                   articleUrl: result.url,
-                  loader: () => (wikiClient ?? WikiClient()).fetchArticle(
-                    result.wiki,
-                    result.title,
-                  ),
+                  loader: () =>
+                      fetchWikiSearchResult(result, wikiClient: wikiClient),
                 ),
               ),
             ),
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const Icon(Icons.article, size: 18),
-                  const SizedBox(width: 6),
-                  Chip(
-                    label: Text(result.wiki.name),
-                    visualDensity: VisualDensity.compact,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (result.imageUrl != null)
+              InkWell(
+                onTap: () => openMediaViewer(
+                  context,
+                  imageUrl: result.imageUrl,
+                  caption: result.title,
+                  title: 'Image',
+                ),
+                child: CachedNetworkImage(
+                  imageUrl: result.imageUrl!,
+                  httpHeaders: mediaHttpHeaders(result.imageUrl!),
+                  height: 180,
+                  width: double.infinity,
+                  fit: BoxFit.cover,
+                  cacheManager: context.read<BaseCacheManager>(),
+                  placeholder: (context, url) => ColoredBox(
+                    color: Theme.of(
+                      context,
+                    ).colorScheme.surfaceContainerHighest,
+                    child: const SizedBox(
+                      height: 180,
+                      child: Center(child: Icon(Icons.menu_book, size: 40)),
+                    ),
                   ),
+                  errorWidget: (context, url, error) => ColoredBox(
+                    color: Theme.of(
+                      context,
+                    ).colorScheme.surfaceContainerHighest,
+                    child: const SizedBox(
+                      height: 180,
+                      child: Center(
+                        child: Icon(Icons.image_not_supported, size: 40),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(Icons.menu_book, size: 18),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                result.wiki.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          result.title,
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        if (result.summary.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            result.summary,
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  if (showActions) ...[
+                    const SizedBox(width: 4),
+                    FeedItemActions(
+                      key: ValueKey(result.url),
+                      item: item,
+                      contentSnapshotLoader: () async {
+                        final WikiArticle article = await fetchWikiSearchResult(
+                          result,
+                          wikiClient: wikiClient,
+                        );
+                        return wikiArticleToStoredJson(article);
+                      },
+                    ),
+                  ],
                 ],
               ),
-              const SizedBox(height: 8),
-              Text(
-                result.title,
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              if (result.summary.isNotEmpty) ...[
-                const SizedBox(height: 4),
-                Text(
-                  result.summary,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ],
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

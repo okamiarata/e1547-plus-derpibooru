@@ -659,7 +659,7 @@ class _StoryDetailPageState extends State<StoryDetailPage> {
               child: Card(
                 clipBehavior: Clip.antiAlias,
                 margin: EdgeInsets.zero,
-                child: CoverImage(image: story.cover!, interactive: false),
+                child: CoverImage(image: story.cover!),
               ),
             ),
             const SizedBox(height: 16),
@@ -736,10 +736,7 @@ class _StoryDetailPageState extends State<StoryDetailPage> {
                                 child: SizedBox(
                                   width: 48,
                                   height: 48,
-                                  child: CoverImage(
-                                    image: chapter.cover!,
-                                    interactive: false,
-                                  ),
+                                  child: CoverImage(image: chapter.cover!),
                                 ),
                               )
                             : CircleAvatar(

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:desktop_webview_window/desktop_webview_window.dart';
@@ -207,6 +208,8 @@ class FeedReaderPage extends StatefulWidget {
 }
 
 class _FeedReaderPageState extends State<FeedReaderPage> {
+  late FeedItem _item = widget.item;
+
   WebViewController? _controller;
 
   bool _loading = true;
@@ -222,10 +225,53 @@ class _FeedReaderPageState extends State<FeedReaderPage> {
     _controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setBackgroundColor(Colors.transparent)
+      ..addJavaScriptChannel(
+        'FluffyHoofMedia',
+        onMessageReceived: (message) {
+          try {
+            final Object? decoded = jsonDecode(message.message);
+            if (decoded is Map<String, dynamic>) {
+              final String kind = decoded['kind'] as String? ?? '';
+              final String url = decoded['url'] as String? ?? '';
+              if (url.isEmpty || !mounted) return;
+              openMediaViewer(
+                context,
+                imageUrl: kind == 'image' ? url : null,
+                videoUrl: kind == 'video' ? url : null,
+                posterUrl: decoded['poster'] as String?,
+                caption: decoded['alt'] as String?,
+                title: kind == 'video' ? 'Video' : 'Image',
+              );
+            }
+          } on Object catch (_) {
+            // Ignore malformed media messages from article HTML.
+          }
+        },
+      )
       ..setNavigationDelegate(
         NavigationDelegate(
-          onPageFinished: (_) {
+          onPageFinished: (_) async {
             if (mounted) setState(() => _loading = false);
+            await _controller?.runJavaScript(r'''
+              (function() {
+                if (window.__fluffyHoofMediaBound) return;
+                window.__fluffyHoofMediaBound = true;
+                document.addEventListener('click', function(event) {
+                  var el = event.target.closest('img, video');
+                  if (!el) return;
+                  var url = el.currentSrc || el.src || el.getAttribute('data-src') || '';
+                  if (!url) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  FluffyHoofMedia.postMessage(JSON.stringify({
+                    kind: el.tagName.toLowerCase() === 'video' ? 'video' : 'image',
+                    url: url,
+                    poster: el.poster || null,
+                    alt: el.alt || null
+                  }));
+                }, true);
+              })();
+            ''');
           },
           onWebResourceError: (error) {
             if (mounted && error.isForMainFrame == true) {
@@ -239,9 +285,18 @@ class _FeedReaderPageState extends State<FeedReaderPage> {
             // The injected document itself and same-site links
             // stay in the reader; anything else is an external
             // link and opens in the browser instead.
-            if (uri.scheme == 'about' ||
-                uri.scheme == 'data' ||
-                uri.host == base.host) {
+            if (uri.scheme == 'about' || uri.scheme == 'data') {
+              return NavigationDecision.navigate;
+            }
+            if (parseCharacterPublicationLink(request.url) != null ||
+                isWikiArticleUrl(request.url) ||
+                isDirectImageUrl(request.url) ||
+                isDirectVideoUrl(request.url) ||
+                isYouTubeUrl(request.url)) {
+              openInlineLink(context, request.url);
+              return NavigationDecision.prevent;
+            }
+            if (uri.host == base.host) {
               return NavigationDecision.navigate;
             }
             launch(request.url);
@@ -257,58 +312,45 @@ class _FeedReaderPageState extends State<FeedReaderPage> {
     if (_started || _controller == null) return;
     _started = true;
     final ThemeData theme = Theme.of(context);
-    if (widget.item.hasContent) {
-      _controller!.loadHtmlString(
-        buildFeedReaderHtml(
-          item: widget.item,
-          background: theme.scaffoldBackgroundColor,
-          foreground: theme.colorScheme.onSurface,
-          muted: theme.colorScheme.onSurfaceVariant,
-          link: theme.colorScheme.primary,
-        ),
-        baseUrl: widget.item.link,
-      );
-    } else {
-      // No live body: a downloaded copy renders offline instead
-      // of loading the article URL (which needs the network) —
-      // the reader only falls through to the URL when nothing
-      // was downloaded (see [_loadSavedContent]).
-      unawaited(_loadSavedOrLive(theme));
-    }
+    unawaited(_loadInitial(theme));
   }
 
-  /// Loads the downloaded body when the item was downloaded,
-  /// else the article URL itself (the old behavior — a feed
-  /// item with no body and no download still reads live).
-  Future<void> _loadSavedOrLive(ThemeData theme) async {
+  Future<FeedItem> _resolveItem() async {
+    FeedItem item = widget.item;
     final String? saved = await _loadSavedContent();
+    if (saved != null &&
+        saved.trim().isNotEmpty &&
+        !feedContentIsExcerpt(saved, item.link)) {
+      item = item.copyWith(content: saved, isExcerpt: false);
+    }
+    if (item.isExcerpt) {
+      try {
+        item = await FeedClient().fetchFullArticle(item);
+      } on Object catch (_) {
+        // Keep the excerpt if the article page cannot be read.
+      }
+    }
+    return item;
+  }
+
+  Future<void> _loadInitial(ThemeData theme) async {
+    final FeedItem item = await _resolveItem();
     if (!mounted || _controller == null) return;
-    if (saved != null && saved.trim().isNotEmpty) {
+    setState(() => _item = item);
+    if (item.hasContent) {
       _controller!.loadHtmlString(
         buildFeedReaderHtml(
-          item: FeedItem(
-            title: widget.item.title,
-            link: widget.item.link,
-            summary: widget.item.summary,
-            content: saved,
-            mediaUrl: widget.item.mediaUrl,
-            imageUrl: widget.item.imageUrl,
-            published: widget.item.published,
-            kind: widget.item.kind,
-            tags: widget.item.tags,
-            feedTitle: widget.item.feedTitle,
-            feedUrl: widget.item.feedUrl,
-          ),
+          item: item,
           background: theme.scaffoldBackgroundColor,
           foreground: theme.colorScheme.onSurface,
           muted: theme.colorScheme.onSurfaceVariant,
           link: theme.colorScheme.primary,
         ),
-        baseUrl: widget.item.link,
+        baseUrl: item.link,
       );
-      return;
+    } else {
+      _controller!.loadRequest(Uri.parse(item.link));
     }
-    _controller!.loadRequest(Uri.parse(widget.item.link));
   }
 
   /// The downloaded body of this item, when it was downloaded
@@ -336,7 +378,7 @@ class _FeedReaderPageState extends State<FeedReaderPage> {
       appBar: TransparentAppBar(
         child: DefaultAppBar(
           title: Text(
-            widget.item.title,
+            _item.title,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
@@ -345,7 +387,19 @@ class _FeedReaderPageState extends State<FeedReaderPage> {
             // card ([FeedItemActions], horizontal here): the
             // reader is where an article is actually read, so
             // the save controls belong here too.
-            FeedItemActions(item: widget.item, direction: Axis.horizontal),
+            FeedItemActions(
+              key: ValueKey(_item.link),
+              item: _item,
+              direction: Axis.horizontal,
+              contentSnapshotLoader: () async {
+                FeedItem item = _item;
+                if (item.isExcerpt) {
+                  item = await FeedClient().fetchFullArticle(item);
+                  if (mounted) setState(() => _item = item);
+                }
+                return item.content;
+              },
+            ),
             if (_controller != null)
               IconButton(
                 icon: const Icon(Icons.refresh),
@@ -365,13 +419,13 @@ class _FeedReaderPageState extends State<FeedReaderPage> {
       // getLeadingConfiguration) — the menu is reachable from
       // every section instead of the back arrow replacing it.
       drawer: const RouterDrawer(),
-      body: widget.contentBuilder?.call(context, widget.item) ?? _body(context),
+      body: widget.contentBuilder?.call(context, _item) ?? _body(context),
     );
   }
 
   Widget _body(BuildContext context) {
     if (philomenaDesktopWebView) {
-      return _FeedReaderDesktop(item: widget.item);
+      return _FeedReaderDesktop(item: _item);
     }
     final WebViewController? controller = _controller;
     if (controller == null) {
@@ -439,6 +493,24 @@ class _FeedReaderDesktopState extends State<_FeedReaderDesktop> {
 
   Future<void> _open() async {
     final ThemeData theme = Theme.of(context);
+    FeedItem item = widget.item;
+    try {
+      final StudioRepository? repository = _maybeStudioRepository(context);
+      final FeedMark? mark = await repository?.getFeedMark(item.link);
+      if (mark != null &&
+          mark.saved &&
+          mark.content != null &&
+          mark.content!.trim().isNotEmpty &&
+          !feedContentIsExcerpt(mark.content, item.link)) {
+        item = item.copyWith(content: mark.content, isExcerpt: false);
+      }
+      if (item.isExcerpt) {
+        item = await FeedClient().fetchFullArticle(item);
+      }
+    } on Object catch (_) {
+      // Open whatever body the feed carried.
+    }
+    if (!mounted) return;
     try {
       if (!await WebviewWindow.isWebviewAvailable()) {
         throw UnsupportedError(
@@ -448,14 +520,14 @@ class _FeedReaderDesktopState extends State<_FeedReaderDesktop> {
         );
       }
       final String url;
-      if (widget.item.hasContent) {
+      if (item.hasContent) {
         final Directory temp = await getTemporaryDirectory();
         final File file = File(
           '${temp.path}/feed-reader-${DateTime.now().microsecondsSinceEpoch}.html',
         );
         await file.writeAsString(
           buildFeedReaderHtml(
-            item: widget.item,
+            item: item,
             background: theme.scaffoldBackgroundColor,
             foreground: theme.colorScheme.onSurface,
             muted: theme.colorScheme.onSurfaceVariant,
@@ -464,10 +536,10 @@ class _FeedReaderDesktopState extends State<_FeedReaderDesktop> {
         );
         url = file.uri.toString();
       } else {
-        url = widget.item.link;
+        url = item.link;
       }
       final Webview webview = await WebviewWindow.create(
-        configuration: CreateConfiguration(title: widget.item.title),
+        configuration: CreateConfiguration(title: item.title),
       );
       await webview.launch(url);
       if (mounted) setState(() => _opened = true);

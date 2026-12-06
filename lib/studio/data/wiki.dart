@@ -4,20 +4,22 @@ import 'package:dio/dio.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/studio/data/journal_block.dart';
 import 'package:e1547/studio/data/wiki_article.dart';
+import 'package:flutter/foundation.dart';
 
-/// A wiki searchable from the Feeds mode. Every entry is a
-/// MediaWiki wiki with a public `api.php` — the search is one
-/// anonymous GET, no key and no account (see `WikiClient`).
+/// Which backend a Wikis-tab source uses. Most are MediaWiki;
+/// Gallery sources and Urban Dictionary have their own adapters
+/// dispatched in `wiki_source.dart`.
+enum WikiSiteKind { mediaWiki, e621, philomena, urbanDictionary }
+
+/// A wiki/dictionary searchable from the Feeds Wikis tab.
 ///
-/// [apiUrl] is the `api.php` endpoint, [articleUrl] the base
-/// article URL a title is appended to (only used as a fallback
-/// when the API does not return a full URL — it always does for
-/// the wikis below, via `prop=info&inprop=url`).
-/// [supportsExtracts] says whether the wiki returns a plain-text
-/// summary with the search: WikiFur does (TextExtracts enabled),
-/// Fandom wikis do not (their API answers `prop=extracts` with
-/// "Unrecognized value"), so Fandom results show title + link
-/// only. Verified live 2026-12-04 (see FEEDS.md).
+/// For MediaWiki, [apiUrl] is the `api.php` endpoint and
+/// [articleUrl] the base article URL. [supportsExtracts] says
+/// whether search can request a plain-text summary: WikiFur and
+/// Wikipedia do; Fandom does not. Equestripedia could not be
+/// live-verified from the VM because its WAF returned 403, so it
+/// keeps the MediaWiki default and still needs a phone check.
+@immutable
 class WikiSite {
   const WikiSite({
     required this.id,
@@ -25,6 +27,8 @@ class WikiSite {
     required this.apiUrl,
     required this.articleUrl,
     this.supportsExtracts = true,
+    this.kind = WikiSiteKind.mediaWiki,
+    this.sourceHost,
   });
 
   final String id;
@@ -37,8 +41,23 @@ class WikiSite {
 
   final bool supportsExtracts;
 
-  String articleLink(String title) =>
-      '$articleUrl${Uri.encodeComponent(title.replaceAll(' ', '_'))}';
+  final WikiSiteKind kind;
+
+  /// Bare Gallery host for e621/Philomena sources.
+  final String? sourceHost;
+
+  String articleLink(String title) {
+    if (kind == WikiSiteKind.urbanDictionary) {
+      return '$articleUrl${Uri.encodeQueryComponent(title)}';
+    }
+    return '$articleUrl${Uri.encodeComponent(title.replaceAll(' ', '_'))}';
+  }
+
+  @override
+  bool operator ==(Object other) => other is WikiSite && other.id == id;
+
+  @override
+  int get hashCode => id.hashCode;
 }
 
 /// A user-added wiki (Part C): a MediaWiki wiki like the
@@ -127,6 +146,26 @@ const List<WikiSite> wikiSites = [
     apiUrl: 'https://es.wikipedia.org/w/api.php',
     articleUrl: 'https://es.wikipedia.org/wiki/',
   ),
+  WikiSite(
+    id: 'equestripedia',
+    name: 'Equestripedia',
+    apiUrl: 'https://equestripedia.org/w/api.php',
+    articleUrl: 'https://equestripedia.org/wiki/',
+  ),
+  WikiSite(
+    id: 'therian-fandom',
+    name: 'Therian Wiki (Fandom)',
+    apiUrl: 'https://therian.fandom.com/api.php',
+    articleUrl: 'https://therian.fandom.com/wiki/',
+    supportsExtracts: false,
+  ),
+  WikiSite(
+    id: 'bronies-fandom',
+    name: 'Bronies Wiki (Fandom)',
+    apiUrl: 'https://bronies.fandom.com/api.php',
+    articleUrl: 'https://bronies.fandom.com/wiki/',
+    supportsExtracts: false,
+  ),
 ];
 
 /// One wiki search result: title, plain-text summary when the
@@ -138,15 +177,18 @@ class WikiSearchResult {
     required this.summary,
     required this.url,
     required this.wiki,
+    this.imageUrl,
+    this.tag,
+    this.sourceHost,
   });
 
   final String title;
-
   final String summary;
-
   final String url;
-
   final WikiSite wiki;
+  final String? imageUrl;
+  final String? tag;
+  final String? sourceHost;
 }
 
 /// Parses a MediaWiki `action=query&generator=search` response
@@ -165,28 +207,59 @@ List<WikiSearchResult> parseWikiSearchJson(
   if (query is! Map<String, dynamic>) return const [];
   final Object? pages = query['pages'];
   if (pages is! Map<String, dynamic>) return const [];
+
+  // With redirects=1 MediaWiki returns destination pages and a
+  // redirects map. Keep destinations only and dedupe them, so a
+  // redirect title never becomes a stub result/article.
+  final Map<String, String> redirectTargets = {};
+  final Object? redirects = query['redirects'];
+  if (redirects is List) {
+    for (final Object? item in redirects) {
+      if (item is Map<String, dynamic>) {
+        final String? from = item['from'] as String?;
+        final String? to = item['to'] as String?;
+        if (from != null && to != null) redirectTargets[from] = to;
+      }
+    }
+  }
+
   final List<Map<String, dynamic>> entries = pages.values
       .whereType<Map<String, dynamic>>()
+      .where((page) => page['missing'] == null)
       .toList();
   entries.sort((a, b) {
     final int ia = (a['index'] as num?)?.toInt() ?? 0;
     final int ib = (b['index'] as num?)?.toInt() ?? 0;
     return ia.compareTo(ib);
   });
-  return entries.map((page) {
-    final String title = page['title'] as String? ?? '';
+  final List<WikiSearchResult> results = [];
+  final Set<String> seen = {};
+  for (final Map<String, dynamic> page in entries) {
+    String title = page['title'] as String? ?? '';
+    title = redirectTargets[title] ?? title;
+    if (title.isEmpty) continue;
     final String summary = (page['extract'] as String? ?? '').trim();
     final String url =
         (page['fullurl'] as String?) ??
         (page['canonicalurl'] as String?) ??
         wiki.articleLink(title);
-    return WikiSearchResult(
-      title: title,
-      summary: summary,
-      url: url,
-      wiki: wiki,
+    if (!seen.add(url)) continue;
+    String? imageUrl;
+    final Object? thumbnail = page['thumbnail'];
+    if (thumbnail is Map<String, dynamic>) {
+      imageUrl = thumbnail['source'] as String?;
+    }
+    results.add(
+      WikiSearchResult(
+        title: title,
+        summary: summary,
+        url: url,
+        wiki: wiki,
+        imageUrl: imageUrl,
+      ),
     );
-  }).toList();
+  }
+  return results;
 }
 
 /// Searches one wiki through its public MediaWiki API, no key:
@@ -225,10 +298,15 @@ class WikiClient {
           'generator': 'search',
           'gsrsearch': trimmed,
           'gsrlimit': 10,
-          'prop': 'extracts|info',
-          'exintro': 1,
-          'explaintext': 1,
-          'exchars': 300,
+          'redirects': 1,
+          'prop': wiki.supportsExtracts
+              ? 'extracts|info|pageimages'
+              : 'info|pageimages',
+          if (wiki.supportsExtracts) 'exintro': 1,
+          if (wiki.supportsExtracts) 'explaintext': 1,
+          if (wiki.supportsExtracts) 'exchars': 300,
+          'piprop': 'thumbnail',
+          'pithumbsize': 640,
           'inprop': 'url',
           'format': 'json',
         },
@@ -272,6 +350,7 @@ class WikiClient {
           'action': 'parse',
           'page': trimmed,
           'prop': 'text',
+          'redirects': 1,
           'format': 'json',
         },
       );
@@ -289,16 +368,20 @@ class WikiClient {
         '${error['info'] != null ? ': ${error['info']}' : '.'}',
       );
     }
-    final List<JournalBlock> blocks = wikiArticleBlocksFromParseJson(data);
     final Object? parse = data['parse'];
     final String parsedTitle =
         parse is Map<String, dynamic> && parse['title'] is String
         ? parse['title'] as String
         : trimmed;
+    final String articleUrl = wiki.articleLink(parsedTitle);
+    final List<JournalBlock> blocks = wikiArticleBlocksFromParseJson(
+      data,
+      baseUrl: articleUrl,
+    );
     return WikiArticle(
       title: parsedTitle,
       wikiName: wiki.name,
-      articleUrl: wiki.articleLink(parsedTitle),
+      articleUrl: articleUrl,
       blocks: blocks,
     );
   }

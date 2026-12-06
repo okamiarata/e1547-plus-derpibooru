@@ -10,7 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 ///
 /// Fixtures in `test/studio/data/fixtures/feeds/`:
 /// - `wikifur-parse.json`: a `parse` response shaped on the
-///   live MediaWiki API — an infobox table (skipped), headings,
+///   live MediaWiki API — an infobox table (kept), headings,
 ///   paragraphs with links and a footnote marker, a content
 ///   image, a logo image inside a thumb div (chrome — dropped),
 ///   nested lists, a numbered list, a table with `<th>` header
@@ -61,35 +61,109 @@ void main() {
       expect(headings[1].headingLevel, 3);
     });
 
-    test('paragraphs become text blocks, links keep their text', () {
+    test('paragraphs become text blocks and preserve inline links', () {
       final List<JournalBlock> texts = blocks
           .where((block) => block.type == JournalBlockType.text)
           .toList();
       expect(texts.first.text, 'The wolf is a wild canine with a coat of fur.');
+      expect(
+        texts.first.textSpans
+            .where((span) => span.url != null)
+            .map((span) => (span.text, span.url)),
+        containsAll([
+          ('canine', '/wiki/Canine'),
+          ('fur', 'https://en.wikipedia.org/wiki/Fur'),
+        ]),
+      );
       // The footnote marker [1] is dropped, not rendered.
       expect(texts.first.text.contains('[1]'), isFalse);
     });
 
-    test('the infobox table is skipped, the content table kept', () {
+    test('the infobox and content tables are kept', () {
       final List<JournalBlock> tables = blocks
           .where((block) => block.type == JournalBlockType.table)
           .toList();
-      expect(tables.length, 1);
-      expect(tables.single.tableHasHeader, isTrue);
-      expect(tables.single.tableRows, [
+      expect(tables.length, 2);
+      expect(tables.first.tableRows, [
+        ['Species', 'Canis lupus'],
+      ]);
+      expect(tables.last.tableHasHeader, isTrue);
+      expect(tables.last.tableRows, [
         ['Name', 'Range'],
         ['Grey wolf', 'North'],
         ['Red wolf', 'South'],
       ]);
-      // The infobox content never becomes a block.
+    });
+
+    test('root-relative and Fandom lazy images become real URLs', () {
+      final List<JournalBlock> converted = wikiArticleBlocksFromHtml(
+        '<p><img src="/w/images/wolf.jpg" width="320" height="200"></p> '
+        '<p><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" '
+        ' data-src="https://static.wikia.nocookie.net/mlp/images/twilight.png" '
+        ' width="300" height="300"></p> '
+        '<div class="magnify"><img src="/w/skins/magnify-clip.png"></div>',
+        baseUrl: 'https://en.wikifur.com/wiki/Wolf',
+      );
+      final List<JournalBlock> images = converted
+          .where((block) => block.type == JournalBlockType.image)
+          .toList();
+      expect(images.map((block) => block.imageValue), [
+        'https://en.wikifur.com/w/images/wolf.jpg',
+        'https://static.wikia.nocookie.net/mlp/images/twilight.png',
+      ]);
       expect(
-        blocks.any(
-          (block) =>
-              block.type == JournalBlockType.text &&
-              block.text.contains('Canis lupus'),
-        ),
+        images.any((block) => block.imageValue.startsWith('data:')),
         isFalse,
       );
+    });
+
+    test('infobox image becomes header and infobox rows a table', () {
+      final List<JournalBlock> converted = wikiArticleBlocksFromHtml(
+        '<table class="infobox"><tr><td colspan="2">'
+        ' <img src="/images/twilight.png" width="250" height="250">'
+        ' </td></tr><tr><th>Species</th><td><a href="/wiki/Unicorn">Unicorn</a></td></tr></table>',
+        baseUrl: 'https://example.org/wiki/Twilight_Sparkle',
+      );
+      final WikiArticle article = WikiArticle(
+        title: 'Twilight Sparkle',
+        wikiName: 'Example',
+        articleUrl: 'https://example.org/wiki/Twilight_Sparkle',
+        blocks: converted,
+      );
+      expect(article.headerImageUrl, 'https://example.org/images/twilight.png');
+      final JournalBlock table = converted.singleWhere(
+        (block) => block.type == JournalBlockType.table,
+      );
+      expect(table.tableRows, [
+        ['Species', 'Unicorn'],
+      ]);
+      expect(
+        table.tableCellSpans[0][1].single.url,
+        'https://example.org/wiki/Unicorn',
+      );
+    });
+
+    test('tiny banner is not header when a real image follows', () {
+      final WikiArticle article = WikiArticle(
+        title: 'Banner',
+        wikiName: 'Example',
+        articleUrl: 'https://example.org/wiki/Banner',
+        blocks: [
+          JournalBlock.image(
+            kind: 'url',
+            value: 'https://example.org/banner.png',
+            width: 46,
+            height: 18,
+          ),
+          JournalBlock.image(
+            kind: 'url',
+            value: 'https://example.org/real.png',
+            width: 320,
+            height: 200,
+          ),
+        ],
+      );
+      expect(article.headerImageUrl, 'https://example.org/real.png');
     });
 
     test('lists become indented text blocks with bullets', () {
@@ -216,6 +290,12 @@ void main() {
     });
 
     test('feed item links do not match', () {
+      expect(
+        isWikiArticleUrl(
+          'https://www.urbandictionary.com/define.php?term=yeet',
+        ),
+        isTrue,
+      );
       expect(isWikiArticleUrl('https://flayrah.com/1234'), isFalse);
       expect(isWikiArticleUrl('https://e621.net/posts/1234'), isFalse);
       expect(isWikiArticleUrl('https://derpibooru.org/images/1234'), isFalse);

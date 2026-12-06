@@ -329,28 +329,74 @@ class _JournalPageState extends State<JournalPage> {
 ///
 /// Shared by [JournalEntryCard] and [NoteCard], so a note's
 /// header never depends on which card renders it.
-List<NoteImage> journalHeroImages(StudioNote note) {
-  if (note.heroMode == NoteHeroMode.grid) {
-    if (note.images.isNotEmpty) return note.images;
+/// Every image that can be a journal hero: attached images,
+/// large image blocks, images inside Image grid blocks, post
+/// blocks, and link blocks pointing at a direct image or a
+/// Gallery post. Deduplicated by kind + value, in content order.
+List<NoteImage> journalHeroCandidates(
+  List<NoteImage> images,
+  List<JournalBlock> blocks,
+) {
+  final List<NoteImage> candidates = [];
+  final Set<String> seen = {};
+  void add(NoteImage image) {
+    if (image.value.isEmpty) return;
+    if (seen.add('${image.kind}:${image.value}')) candidates.add(image);
   }
-  final String? hero = note.heroImage ?? note.images.firstOrNull?.value;
-  if (hero == null) return const [];
-  // The hero value is just a string: match it back to the
-  // attached image (or image block) it came from, so a local
-  // file hero keeps its 'file' kind. Wrapping it as a URL
-  // broke the card: a bare file name can never load as a
-  // network image, so the header showed the broken-image
-  // placeholder for every locally attached hero.
-  final NoteImage? attached = note.images
-      .where((image) => image.value == hero)
-      .firstOrNull;
-  if (attached != null) return [attached];
-  for (final JournalBlock block in note.blocks) {
-    if (block.type == JournalBlockType.image && block.imageValue == hero) {
-      return [NoteImage(kind: block.imageKind, value: hero)];
+
+  for (final NoteImage image in images) {
+    add(image);
+  }
+  for (final JournalBlock block in blocks) {
+    switch (block.type) {
+      case JournalBlockType.image:
+        add(NoteImage(kind: block.imageKind, value: block.imageValue));
+      case JournalBlockType.grid:
+        for (final JournalBlock image in block.gridImages) {
+          add(NoteImage(kind: image.imageKind, value: image.imageValue));
+        }
+      case JournalBlockType.post:
+        final String? url = block.postUrl;
+        if (url != null && url.isNotEmpty) add(NoteImage.post(url));
+      case JournalBlockType.link:
+        final String? url = block.linkUrl;
+        if (url != null &&
+            (isDirectImageUrl(url) ||
+                parseCharacterPublicationLink(url) != null)) {
+          add(
+            parseCharacterPublicationLink(url) != null
+                ? NoteImage.post(url)
+                : NoteImage.url(url),
+          );
+        }
+      case JournalBlockType.video:
+        final String? poster = block.videoPoster;
+        if (poster != null && poster.isNotEmpty) add(NoteImage.url(poster));
+      default:
+        break;
     }
   }
-  return [NoteImage.url(hero)];
+  return candidates;
+}
+
+List<NoteImage> journalHeroImages(StudioNote note) {
+  final List<NoteImage> candidates = journalHeroCandidates(
+    note.images,
+    note.blocks,
+  );
+  if (note.heroMode == NoteHeroMode.grid) {
+    if (candidates.isNotEmpty) return candidates;
+  }
+  final String? hero = note.heroImage;
+  if (hero != null) {
+    final NoteImage? match = candidates
+        .where((image) => image.value == hero)
+        .firstOrNull;
+    if (match != null) return [match];
+    return [NoteImage.url(hero)];
+  }
+  if (candidates.isNotEmpty) return [candidates.first];
+  return const [];
 }
 
 /// A note as a contact-style Card (build 2, item 8): the image
@@ -407,16 +453,7 @@ class _NoteCardState extends State<NoteCard> {
   /// else the first image block. Empty when the note carries
   /// no image itself — the card then falls back to
   /// [_linkImageFuture].
-  List<NoteImage> _syncHeaderImages(StudioNote note) {
-    final List<NoteImage> hero = journalHeroImages(note);
-    if (hero.isNotEmpty) return hero;
-    for (final JournalBlock block in note.blocks) {
-      if (block.type == JournalBlockType.image) {
-        return [NoteImage(kind: block.imageKind, value: block.imageValue)];
-      }
-    }
-    return const [];
-  }
+  List<NoteImage> _syncHeaderImages(StudioNote note) => journalHeroImages(note);
 
   /// The first linked element that carries an image, in link
   /// order: an image/feed link's URL (a direct image or a post
@@ -564,6 +601,7 @@ class JournalEntryCard extends StatefulWidget {
     this.onMarkChanged,
     this.onTap,
     this.linkResolver,
+    this.interactiveCover = false,
   });
 
   final StudioNote note;
@@ -575,6 +613,11 @@ class JournalEntryCard extends StatefulWidget {
   final VoidCallback? onTap;
 
   final PublicationLinkResolver? linkResolver;
+
+  /// True on the detail page, where the hero is content and
+  /// opens in the media viewer; false on list cards, where the
+  /// card tap opens the journal.
+  final bool interactiveCover;
 
   @override
   State<JournalEntryCard> createState() => _JournalEntryCardState();
@@ -721,7 +764,7 @@ class _JournalEntryCardState extends State<JournalEntryCard> {
                       linkResolver: _linkResolver,
                       // The cover never swallows the tap: the
                       // card itself opens the journal.
-                      interactive: false,
+                      interactive: widget.interactiveCover,
                     ),
                   ),
                 )
@@ -733,7 +776,7 @@ class _JournalEntryCardState extends State<JournalEntryCard> {
                     linkResolver: _linkResolver,
                     // The cover never swallows the tap: the
                     // card itself opens the journal.
-                    interactive: false,
+                    interactive: widget.interactiveCover,
                   ),
                 ),
             Padding(
@@ -1101,7 +1144,11 @@ class _JournalDetailPageState extends State<JournalDetailPage> {
                 context,
               ).padding.add(defaultActionListPadding),
               children: [
-                JournalEntryCard(note: note, onTap: () {}),
+                JournalEntryCard(
+                  note: note,
+                  onTap: () {},
+                  interactiveCover: true,
+                ),
                 const SizedBox(height: 16),
                 BlockListView(
                   blocks: displayBlocksForNote(note),
@@ -1205,13 +1252,11 @@ class _LinkedContentGrid extends StatelessWidget {
             clipBehavior: Clip.antiAlias,
             margin: EdgeInsets.zero,
             child: InkWell(
-              onTap: () {
-                if (!const E621LinkParser().open(context, url)) {
-                  launch(url);
-                }
-              },
+              onTap: () =>
+                  openMediaViewer(context, imageUrl: url, title: 'Image'),
               child: CachedNetworkImage(
                 imageUrl: url,
+                httpHeaders: mediaHttpHeaders(url),
                 cacheManager: context.read<BaseCacheManager>(),
                 fit: BoxFit.cover,
                 placeholder: (context, url) =>
@@ -1370,7 +1415,7 @@ class _LinkedContentChip extends StatelessWidget {
           label: host.isNotEmpty ? host : link.targetType,
           onTap: link.targetLink == null
               ? null
-              : () => launch(link.targetLink!),
+              : () => openInlineLink(context, link.targetLink!),
         );
     }
   }
@@ -1945,20 +1990,18 @@ class _HeroPicker extends StatelessWidget {
 
   final ValueChanged<String?> onSelected;
 
-  List<String> get _candidates {
-    final List<String> values = [
-      for (final NoteImage image in images) image.value,
-      for (final JournalBlock block in blocks)
-        if (block.type == JournalBlockType.image) block.imageValue,
-    ];
-    return values.toSet().toList();
-  }
+  List<String> get _candidates => journalHeroCandidates(
+    images,
+    blocks,
+  ).map((image) => image.value).toSet().toList();
 
   @override
   Widget build(BuildContext context) {
     final List<String> candidates = _candidates;
     if (candidates.isEmpty) {
-      return const Text('Attach an image or add an image block first.');
+      return const Text(
+        'Attach an image or add an image, grid, post or link block first.',
+      );
     }
     return DropdownButtonFormField<String?>(
       initialValue: candidates.contains(selected) ? selected : null,

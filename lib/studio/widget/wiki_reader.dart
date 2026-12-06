@@ -1,6 +1,8 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:dio/dio.dart';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/client/client.dart';
+import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:flutter/material.dart';
@@ -120,6 +122,12 @@ class _WikiReaderPageState extends State<WikiReaderPage> {
   /// the live fetch (the banner says so).
   bool _offline = false;
 
+  int _urbanPage = 1;
+
+  bool _loadingMore = false;
+
+  bool _urbanExhausted = false;
+
   @override
   void initState() {
     super.initState();
@@ -179,14 +187,44 @@ class _WikiReaderPageState extends State<WikiReaderPage> {
     if (repository == null) return null;
     final FeedMark? mark = await repository.getFeedMark(widget.articleUrl);
     if (mark == null || !mark.saved) return null;
-    final List<JournalBlock> blocks = journalBlocksFromJson(mark.content);
-    if (blocks.isEmpty) return null;
-    return WikiArticle(
-      title: widget.title,
-      wikiName: widget.wikiName,
-      articleUrl: widget.articleUrl,
-      blocks: blocks,
+    return wikiArticleFromStoredContent(
+      mark.content,
+      fallbackTitle: widget.title,
+      fallbackWikiName: widget.wikiName,
+      fallbackArticleUrl: widget.articleUrl,
     );
+  }
+
+  Future<void> _loadMoreUrban(WikiArticle article) async {
+    final String term = article.tag ?? article.title;
+    setState(() => _loadingMore = true);
+    try {
+      final WikiArticle? next = await UrbanDictionaryClient().fetchArticle(
+        term,
+        page: _urbanPage + 1,
+      );
+      if (!mounted) return;
+      if (next == null || next.blocks.isEmpty) {
+        setState(() {
+          _urbanExhausted = true;
+          _loadingMore = false;
+        });
+        return;
+      }
+      setState(() {
+        _urbanPage += 1;
+        _article = article.copyWith(
+          blocks: [...article.blocks, ...next.blocks],
+        );
+        _loadingMore = false;
+      });
+    } on Object catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _urbanExhausted = true;
+        _loadingMore = false;
+      });
+    }
   }
 
   @override
@@ -203,6 +241,7 @@ class _WikiReaderPageState extends State<WikiReaderPage> {
           actions: [
             if (article != null)
               FeedItemActions(
+                key: ValueKey(article.articleUrl),
                 item: FeedItem(
                   title: article.title,
                   link: article.articleUrl,
@@ -214,7 +253,7 @@ class _WikiReaderPageState extends State<WikiReaderPage> {
                 // The download snapshot: the article's blocks
                 // JSON — the reader renders the stored blocks
                 // offline (see [_loadSavedArticle]).
-                contentSnapshot: () => journalBlocksToJson(article.blocks),
+                contentSnapshot: () => wikiArticleToStoredJson(article),
               ),
             if (_loading)
               const Padding(
@@ -259,6 +298,7 @@ class _WikiReaderPageState extends State<WikiReaderPage> {
       );
     }
     final String? headerImage = article.headerImageUrl;
+    final JournalBlock? headerBlock = article.headerImageBlock;
     return LimitedWidthLayout.builder(
       builder: (context) => SingleChildScrollView(
         padding: LimitedWidthLayout.of(
@@ -283,17 +323,31 @@ class _WikiReaderPageState extends State<WikiReaderPage> {
                 padding: const EdgeInsets.only(bottom: 8),
                 child: AspectRatio(
                   aspectRatio: 16 / 9,
-                  child: CachedNetworkImage(
-                    imageUrl: headerImage,
-                    fit: BoxFit.cover,
-                    cacheManager: context.read<BaseCacheManager>(),
-                    placeholder: (context, url) =>
-                        const Center(child: HexagonalLoadingIndicator()),
-                    errorWidget: (context, url, error) => ColoredBox(
-                      color: Theme.of(
-                        context,
-                      ).colorScheme.surfaceContainerHighest,
-                      child: const Icon(Icons.image_not_supported, size: 48),
+                  child: InkWell(
+                    onTap: () => openMediaViewer(
+                      context,
+                      imageUrl: headerImage,
+                      caption: headerBlock?.imageCaption ?? article.title,
+                      referer: headerBlock?.imageReferer ?? article.articleUrl,
+                      title: 'Image',
+                    ),
+                    child: CachedNetworkImage(
+                      imageUrl: headerImage,
+                      httpHeaders: mediaHttpHeaders(
+                        headerImage,
+                        referer:
+                            headerBlock?.imageReferer ?? article.articleUrl,
+                      ),
+                      fit: BoxFit.cover,
+                      cacheManager: context.read<BaseCacheManager>(),
+                      placeholder: (context, url) =>
+                          const Center(child: HexagonalLoadingIndicator()),
+                      errorWidget: (context, url, error) => ColoredBox(
+                        color: Theme.of(
+                          context,
+                        ).colorScheme.surfaceContainerHighest,
+                        child: const Icon(Icons.image_not_supported, size: 48),
+                      ),
                     ),
                   ),
                 ),
@@ -316,9 +370,164 @@ class _WikiReaderPageState extends State<WikiReaderPage> {
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
             ),
+            if (article.sourceKind == 'e621' &&
+                article.tag != null &&
+                article.tag!.isNotEmpty)
+              _E621WikiPostSections(article: article),
+            if (article.sourceKind == 'urban-dictionary' &&
+                !_urbanExhausted) ...[
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: _loadingMore ? null : () => _loadMoreUrban(article),
+                icon: _loadingMore
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.expand_more),
+                label: const Text('Load more definitions'),
+              ),
+            ],
           ],
         ),
       ),
+    );
+  }
+}
+
+class _E621WikiPostSections extends StatefulWidget {
+  const _E621WikiPostSections({required this.article});
+
+  final WikiArticle article;
+
+  @override
+  State<_E621WikiPostSections> createState() => _E621WikiPostSectionsState();
+}
+
+class _E621WikiPostSectionsState extends State<_E621WikiPostSections> {
+  late final Future<({List<Post> examples, List<Post> recent})> _future =
+      _load();
+
+  String get _host => widget.article.sourceHost ?? 'e621.net';
+
+  Future<({List<Post> examples, List<Post> recent})> _load() async {
+    final List<Post> examples = [];
+    for (final int id in widget.article.examplePostIds) {
+      final PublicationLinkResolution resolution = await resolvePublicationLink(
+        'https://$_host/posts/$id',
+      );
+      if (resolution is PublicationLinkResolved) examples.add(resolution.post);
+    }
+    List<Post> recent = const [];
+    try {
+      final Response<dynamic> response =
+          await Dio(
+            BaseOptions(
+              headers: {'user-agent': 'FluffyHoof'},
+              connectTimeout: const Duration(seconds: 15),
+              receiveTimeout: const Duration(seconds: 30),
+            ),
+          ).get<dynamic>(
+            'https://$_host/posts.json',
+            queryParameters: {
+              'tags': widget.article.tag,
+              'limit': 12,
+              'v2': 'true',
+              'mode': 'extended',
+            },
+          );
+      if (response.data is List) {
+        recent = (response.data as List).map<Post>(E621Post.fromJson).toList();
+      }
+    } on Object catch (_) {
+      recent = const [];
+    }
+    return (examples: examples, recent: recent);
+  }
+
+  Widget _grid(List<Post> posts) {
+    return GridView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 3,
+        mainAxisSpacing: 4,
+        crossAxisSpacing: 4,
+      ),
+      itemCount: posts.length,
+      itemBuilder: (context, index) {
+        final Post post = posts[index];
+        return PostImageTile(
+          post: post,
+          onTap: () => pushResolvedPostDetail(context, post),
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final String tag = widget.article.tag ?? '';
+    return FutureBuilder<({List<Post> examples, List<Post> recent})>(
+      future: _future,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Padding(
+            padding: EdgeInsets.symmetric(vertical: 16),
+            child: Center(child: HexagonalLoadingIndicator()),
+          );
+        }
+        final ({List<Post> examples, List<Post> recent}) data =
+            snapshot.data ?? (examples: const <Post>[], recent: const <Post>[]);
+        if (data.examples.isEmpty && data.recent.isEmpty) {
+          return const SizedBox.shrink();
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (data.examples.isNotEmpty) ...[
+              const SizedBox(height: 20),
+              Text(
+                'Example posts',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 8),
+              _grid(data.examples),
+            ],
+            if (data.recent.isNotEmpty) ...[
+              const SizedBox(height: 20),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Recent posts',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (context) => ArtistGalleryPage(
+                          host: _host,
+                          artist: tag,
+                          searchTags: tag,
+                          pageUrl:
+                              'https://$_host/posts?tags=${Uri.encodeQueryComponent(tag)}',
+                        ),
+                      ),
+                    ),
+                    icon: const Icon(Icons.grid_view),
+                    label: const Text('View all'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              _grid(data.recent),
+            ],
+          ],
+        );
+      },
     );
   }
 }

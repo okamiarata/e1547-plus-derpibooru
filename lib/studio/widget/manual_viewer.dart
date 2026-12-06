@@ -128,6 +128,7 @@ class _ManualWorkViewerPageState extends State<ManualWorkViewerPage> {
       image = InteractiveViewer(
         child: Image.network(
           entry.thumbnailUrl!,
+          headers: mediaHttpHeaders(entry.thumbnailUrl!),
           errorBuilder: (context, _, _) =>
               const _ViewerPlaceholder(icon: Icons.broken_image),
         ),
@@ -136,6 +137,7 @@ class _ManualWorkViewerPageState extends State<ManualWorkViewerPage> {
       image = InteractiveViewer(
         child: Image.network(
           entry.url,
+          headers: mediaHttpHeaders(entry.url),
           errorBuilder: (context, _, _) =>
               const _ViewerPlaceholder(icon: Icons.broken_image),
         ),
@@ -400,7 +402,7 @@ class _ManualLinkRowState extends State<_ManualLinkRow> {
         if (mounted) pushResolvedPostDetail(context, post);
       case PublicationLinkFailed():
       case PublicationLinkUnsupported():
-        await launch(widget.url);
+        await openInlineLink(context, widget.url);
     }
   }
 
@@ -424,6 +426,7 @@ class _ManualLinkRowState extends State<_ManualLinkRow> {
               ? const Icon(Icons.link)
               : Image.network(
                   thumbnail,
+                  headers: mediaHttpHeaders(thumbnail),
                   width: 48,
                   height: 48,
                   fit: BoxFit.cover,
@@ -455,7 +458,7 @@ class _ManualLinkRowState extends State<_ManualLinkRow> {
             if (resolution != null) {
               _open(resolution);
             } else {
-              launch(widget.url);
+              openInlineLink(context, widget.url);
             }
           },
         );

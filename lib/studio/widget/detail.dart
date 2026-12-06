@@ -269,6 +269,7 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
                     : CharacterImageView(
                         repository: _repository,
                         image: mainImage,
+                        interactive: true,
                       ),
               ),
             ),
@@ -315,6 +316,7 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
                   child: CharacterImageView(
                     repository: _repository,
                     image: character.images[index],
+                    interactive: true,
                   ),
                 ),
               ),

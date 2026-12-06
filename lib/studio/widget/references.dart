@@ -1423,7 +1423,7 @@ class _YouTubeTile extends StatelessWidget {
           const Center(child: _PlayBadge()),
         ],
       ),
-      onTap: () => launch(reference.path),
+      onTap: () => openInlineLink(context, reference.path),
       onLongPress: onEdit,
     );
   }
@@ -1473,7 +1473,7 @@ class _ExternalLinkTile extends StatelessWidget {
           ),
         ),
       ),
-      onTap: () => launch(reference.path),
+      onTap: () => openInlineLink(context, reference.path),
       onLongPress: onEdit,
     );
   }
@@ -1759,7 +1759,7 @@ class ReferenceViewerPage extends StatelessWidget {
       // viewer must not depend on who opened the page.
       final File? file = localFile;
       if (file != null) {
-        return _localMedia(file);
+        return _localMedia(context, file);
       }
       return FutureBuilder<File?>(
         future: StudioRepository(
@@ -1776,30 +1776,47 @@ class ReferenceViewerPage extends StatelessWidget {
               Icons.image_not_supported,
             );
           }
-          return _localMedia(resolved);
+          return _localMedia(context, resolved);
         },
       );
     }
     if (_isVideo) {
       return _ReferenceVideoPlayer(url: reference.path);
     }
-    return CachedNetworkImage(
-      imageUrl: reference.path,
-      // The app's cache manager, like the gallery: the default
-      // manager would open its own cache directory.
-      cacheManager: context.read<BaseCacheManager>(),
-      fit: BoxFit.contain,
-      placeholder: (context, url) => _loadingMedia(context),
-      errorWidget: (context, url, error) =>
-          _referenceMediaPlaceholder(context, Icons.image_not_supported),
+    return InkWell(
+      onTap: () => openMediaViewer(
+        context,
+        imageUrl: reference.path,
+        caption: reference.title,
+        title: 'Image',
+      ),
+      child: CachedNetworkImage(
+        imageUrl: reference.path,
+        httpHeaders: mediaHttpHeaders(reference.path),
+        // The app's cache manager, like the gallery: the default
+        // manager would open its own cache directory.
+        cacheManager: context.read<BaseCacheManager>(),
+        fit: BoxFit.contain,
+        placeholder: (context, url) => _loadingMedia(context),
+        errorWidget: (context, url, error) =>
+            _referenceMediaPlaceholder(context, Icons.image_not_supported),
+      ),
     );
   }
 
-  Widget _localMedia(File file) {
+  Widget _localMedia(BuildContext context, File file) {
     if (_isVideo) {
       return _ReferenceVideoPlayer(url: file.path);
     }
-    return Image.file(file, fit: BoxFit.contain);
+    return InkWell(
+      onTap: () => openMediaViewer(
+        context,
+        file: file,
+        caption: reference.title,
+        title: 'Image',
+      ),
+      child: Image.file(file, fit: BoxFit.contain),
+    );
   }
 }
 

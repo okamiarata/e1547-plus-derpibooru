@@ -9,21 +9,31 @@ import 'package:flutter/foundation.dart';
 /// an ordered list of blocks, each with a `type` and a `data`
 /// payload whose keys depend on the type:
 ///
-/// - `text`: `{'text': String}` — a paragraph of plain text.
-/// - `heading`: `{'text': String, 'level': int}` — a heading,
-///   level 1–6 (wiki article headings and manual section
-///   titles); renders bold and larger, bigger for lower levels.
+/// - `text`: `{'text': String, 'spans': [...]?}` — a paragraph.
+///   The plain text is always present for search/editor use;
+///   optional spans preserve inline hyperlinks.
+/// - `heading`: `{'text': String, 'level': int, 'spans': [...]?}`
+///   — a heading, level 1–6 (wiki article headings and manual
+///   section titles); renders bold and larger, bigger for lower
+///   levels.
 /// - `image`: `{'kind': 'file' | 'url' | 'post', 'value': String,
-///   'caption': String?}` — an image by local file name, direct
-///   URL, or post link (resolved to its image URL by the caller,
-///   like the References links).
+///   'caption': String?, 'captionSpans': [...]?,
+///   'width': int?, 'height': int?, 'referer': String?}` — an
+///   image by local file name, direct URL, or post link
+///   (resolved to its image URL by the caller, like the
+///   References links).
 /// - `grid`: `{'images': [image payload, ...]}` — several images
 ///   shown together in a grid; each entry has the same payload
 ///   as an image block (`kind`, `value`, `caption`).
-/// - `table`: `{'rows': [[cell, ...], ...], 'hasHeader': bool}` —
-///   a table; the first row is the header when `hasHeader` is
-///   true (a wiki table with `<th>` cells, or a DText `[table]`
-///   whose first row uses `[th]`), else a plain first row.
+/// - `table`: `{'rows': [[cell, ...], ...], 'hasHeader': bool,
+///   'cellSpans': [[[span, ...], ...], ...]?}` — a table; the
+///   first row is the header when `hasHeader` is true (a wiki
+///   table with `<th>` cells, or a DText `[table]` whose first
+///   row uses `[th]`), else a plain first row. Cell spans
+///   preserve hyperlinks inside cells.
+/// - `video`: `{'url': String, 'poster': String?,
+///   'caption': String?, 'captionSpans': [...]?,
+///   'referer': String?}` — a direct video file or embed page.
 /// - `character`: `{'character_id': int}` — a character from the
 ///   gallery (own character or mainstream).
 /// - `post`: `{'url': String}` — a gallery post link.
@@ -50,7 +60,8 @@ enum JournalBlockType {
   post('Post'),
   reference('Reference'),
   context('Context'),
-  link('Link');
+  link('Link'),
+  video('Video');
 
   const JournalBlockType(this.label);
 
@@ -63,6 +74,61 @@ enum JournalBlockType {
       );
 }
 
+/// One run of text inside a text, heading, table-cell or
+/// caption payload. [url] is present only for a hyperlink; the
+/// renderer colors it with the active theme accent and resolves
+/// known in-app destinations instead of using a source site's
+/// link color or browser.
+@immutable
+class JournalTextSpan {
+  const JournalTextSpan({required this.text, this.url});
+
+  factory JournalTextSpan.fromJson(Map<String, dynamic> json) =>
+      JournalTextSpan(
+        text: json['text'] as String? ?? '',
+        url: json['url'] as String?,
+      );
+
+  final String text;
+  final String? url;
+
+  Map<String, dynamic> toJson() => {
+    'text': text,
+    if (url != null && url!.isNotEmpty) 'url': url,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is JournalTextSpan && other.text == text && other.url == url;
+
+  @override
+  int get hashCode => Object.hash(text, url);
+}
+
+/// Parses stored span JSON tolerantly. Malformed entries are
+/// skipped; an empty result means the caller should use the
+/// block's plain text.
+List<JournalTextSpan> journalTextSpansFromJson(Object? raw) {
+  if (raw is! List) return const [];
+  return raw
+      .whereType<Map<String, dynamic>>()
+      .map(JournalTextSpan.fromJson)
+      .where((span) => span.text.isNotEmpty)
+      .toList();
+}
+
+/// Serializes spans only when at least one carries a link. Plain
+/// runs do not need a second copy of the text in storage.
+List<Map<String, dynamic>>? journalTextSpansToJson(
+  List<JournalTextSpan>? spans,
+) {
+  if (spans == null || spans.isEmpty) return null;
+  if (!spans.any((span) => span.url != null && span.url!.isNotEmpty)) {
+    return null;
+  }
+  return spans.map((span) => span.toJson()).toList();
+}
+
 /// One ordered element of a note/journal, a story chapter or a
 /// lore entry. The block-type list above documents the payload
 /// shape per type. The factories below are the only way the UI
@@ -72,16 +138,46 @@ enum JournalBlockType {
 class JournalBlock {
   const JournalBlock({required this.type, this.data = const {}});
 
-  /// A text paragraph.
-  factory JournalBlock.text(String text) =>
-      JournalBlock(type: JournalBlockType.text, data: {'text': text});
+  /// A text paragraph, optionally with linked [spans]. When
+  /// spans are supplied their joined text is authoritative, so
+  /// plain-text search and editing can never drift from the
+  /// rendered links.
+  factory JournalBlock.text(String text, {List<JournalTextSpan>? spans}) {
+    final List<JournalTextSpan>? usable =
+        spans != null && spans.any((span) => span.text.isNotEmpty)
+        ? spans
+        : null;
+    return JournalBlock(
+      type: JournalBlockType.text,
+      data: {
+        'text': usable?.map((span) => span.text).join() ?? text,
+        if (journalTextSpansToJson(usable) != null)
+          'spans': journalTextSpansToJson(usable),
+      },
+    );
+  }
 
   /// A heading: [level] 1–6, clamped (a wiki `h1` is level 1,
   /// a DText `h6.` is level 6).
-  factory JournalBlock.heading(String text, {int level = 2}) => JournalBlock(
-    type: JournalBlockType.heading,
-    data: {'text': text, 'level': level.clamp(1, 6)},
-  );
+  factory JournalBlock.heading(
+    String text, {
+    int level = 2,
+    List<JournalTextSpan>? spans,
+  }) {
+    final List<JournalTextSpan>? usable =
+        spans != null && spans.any((span) => span.text.isNotEmpty)
+        ? spans
+        : null;
+    return JournalBlock(
+      type: JournalBlockType.heading,
+      data: {
+        'text': usable?.map((span) => span.text).join() ?? text,
+        'level': level.clamp(1, 6),
+        if (journalTextSpansToJson(usable) != null)
+          'spans': journalTextSpansToJson(usable),
+      },
+    );
+  }
 
   /// An image: [kind] is `'file'` (a local file name), `'url'`
   /// (a direct image URL) or `'post'` (a post link).
@@ -89,12 +185,21 @@ class JournalBlock {
     required String kind,
     required String value,
     String? caption,
+    List<JournalTextSpan>? captionSpans,
+    int? width,
+    int? height,
+    String? referer,
   }) => JournalBlock(
     type: JournalBlockType.image,
     data: {
       'kind': kind,
       'value': value,
       if (caption != null) 'caption': caption,
+      if (journalTextSpansToJson(captionSpans) != null)
+        'captionSpans': journalTextSpansToJson(captionSpans),
+      if (width != null && width > 0) 'width': width,
+      if (height != null && height > 0) 'height': height,
+      if (referer != null && referer.isNotEmpty) 'referer': referer,
     },
   );
 
@@ -119,10 +224,32 @@ class JournalBlock {
   factory JournalBlock.table(
     List<List<String>> rows, {
     bool hasHeader = true,
-  }) => JournalBlock(
-    type: JournalBlockType.table,
-    data: {'rows': rows, 'hasHeader': hasHeader},
-  );
+    List<List<List<JournalTextSpan>>>? cellSpans,
+  }) {
+    final bool hasLinkedCells =
+        cellSpans != null &&
+        cellSpans.any(
+          (row) => row.any(
+            (cell) =>
+                cell.any((span) => span.url != null && span.url!.isNotEmpty),
+          ),
+        );
+    return JournalBlock(
+      type: JournalBlockType.table,
+      data: {
+        'rows': rows,
+        'hasHeader': hasHeader,
+        if (hasLinkedCells)
+          'cellSpans': [
+            for (final List<List<JournalTextSpan>> row in cellSpans)
+              [
+                for (final List<JournalTextSpan> cell in row)
+                  cell.map((span) => span.toJson()).toList(),
+              ],
+          ],
+      },
+    );
+  }
 
   /// A character from the gallery.
   factory JournalBlock.character(int characterId) => JournalBlock(
@@ -162,6 +289,25 @@ class JournalBlock {
     },
   );
 
+  /// A direct video file or embed page.
+  factory JournalBlock.video({
+    required String url,
+    String? poster,
+    String? caption,
+    List<JournalTextSpan>? captionSpans,
+    String? referer,
+  }) => JournalBlock(
+    type: JournalBlockType.video,
+    data: {
+      'url': url,
+      if (poster != null && poster.isNotEmpty) 'poster': poster,
+      if (caption != null) 'caption': caption,
+      if (journalTextSpansToJson(captionSpans) != null)
+        'captionSpans': journalTextSpansToJson(captionSpans),
+      if (referer != null && referer.isNotEmpty) 'referer': referer,
+    },
+  );
+
   factory JournalBlock.fromJson(Map<String, dynamic> json) => JournalBlock(
     type: JournalBlockType.fromName(json['type'] as String?),
     data: json['data'] is Map<String, dynamic>
@@ -176,6 +322,14 @@ class JournalBlock {
 
   /// The text of a text block, else ''.
   String get text => data['text'] as String? ?? '';
+
+  /// Linked runs for a text/heading block. Falls back to one
+  /// plain run when no span payload was stored.
+  List<JournalTextSpan> get textSpans {
+    final List<JournalTextSpan> spans = journalTextSpansFromJson(data['spans']);
+    if (spans.isNotEmpty) return spans;
+    return text.isEmpty ? const [] : [JournalTextSpan(text: text)];
+  }
 
   /// The level of a heading block (1–6, default 2).
   int get headingLevel {
@@ -197,6 +351,43 @@ class JournalBlock {
   /// Whether a table block's first row is its header.
   bool get tableHasHeader => data['hasHeader'] as bool? ?? true;
 
+  /// Linked runs per table cell, aligned with [tableRows] when
+  /// present. Missing/malformed cells fall back to plain text.
+  List<List<List<JournalTextSpan>>> get tableCellSpans {
+    final List<List<String>> rows = tableRows;
+    final Object? raw = data['cellSpans'];
+    if (raw is! List) {
+      return [
+        for (final List<String> row in rows)
+          [
+            for (final String cell in row)
+              [if (cell.isNotEmpty) JournalTextSpan(text: cell)],
+          ],
+      ];
+    }
+    return [
+      for (int r = 0; r < rows.length; r++)
+        [
+          for (int c = 0; c < rows[r].length; c++)
+            () {
+              if (r < raw.length && raw[r] is List) {
+                final List<dynamic> rawRow = raw[r] as List<dynamic>;
+                if (c < rawRow.length) {
+                  final List<JournalTextSpan> spans = journalTextSpansFromJson(
+                    rawRow[c],
+                  );
+                  if (spans.isNotEmpty) return spans;
+                }
+              }
+              final String cell = rows[r][c];
+              return cell.isEmpty
+                  ? const <JournalTextSpan>[]
+                  : [JournalTextSpan(text: cell)];
+            }(),
+        ],
+    ];
+  }
+
   /// The kind of an image block (`'file'` / `'url'` / `'post'`).
   String get imageKind => data['kind'] as String? ?? 'url';
 
@@ -205,6 +396,22 @@ class JournalBlock {
 
   /// The caption of an image block, if any.
   String? get imageCaption => data['caption'] as String?;
+
+  /// Linked caption runs, falling back to the plain caption.
+  List<JournalTextSpan> get imageCaptionSpans {
+    final List<JournalTextSpan> spans = journalTextSpansFromJson(
+      data['captionSpans'],
+    );
+    if (spans.isNotEmpty) return spans;
+    final String? caption = imageCaption;
+    return caption == null || caption.isEmpty
+        ? const []
+        : [JournalTextSpan(text: caption)];
+  }
+
+  int? get imageWidth => (data['width'] as num?)?.toInt();
+  int? get imageHeight => (data['height'] as num?)?.toInt();
+  String? get imageReferer => data['referer'] as String?;
 
   /// The images of a grid block, as image blocks (malformed
   /// entries are skipped, never thrown on).
@@ -215,6 +422,22 @@ class JournalBlock {
         .whereType<Map<String, dynamic>>()
         .map((entry) => JournalBlock(type: JournalBlockType.image, data: entry))
         .toList();
+  }
+
+  String? get videoUrl => data['url'] as String?;
+  String? get videoPoster => data['poster'] as String?;
+  String? get videoCaption => data['caption'] as String?;
+  String? get videoReferer => data['referer'] as String?;
+
+  List<JournalTextSpan> get videoCaptionSpans {
+    final List<JournalTextSpan> spans = journalTextSpansFromJson(
+      data['captionSpans'],
+    );
+    if (spans.isNotEmpty) return spans;
+    final String? caption = videoCaption;
+    return caption == null || caption.isEmpty
+        ? const []
+        : [JournalTextSpan(text: caption)];
   }
 
   /// The gallery character id of a character block, if any.

@@ -203,13 +203,16 @@ FeedParseResult parseFeedJson(
         link.isEmpty) {
       continue;
     }
-    final String? summary = _plainText(
-      (rawItem['summary'] as String?) ??
-          (rawItem['content_text'] as String?) ??
-          (rawItem['content_html'] as String?),
-    );
     final String? contentHtml = rawItem['content_html'] as String?;
     final String? contentText = rawItem['content_text'] as String?;
+    final String? summary = _summaryWithoutExcerpt(
+      (rawItem['summary'] as String?) ?? contentText ?? contentHtml,
+      link,
+    );
+    final ({String? content, bool isExcerpt}) body = _contentAndExcerpt(
+      contentHtml ?? contentText,
+      link,
+    );
     final DateTime? published = _parseDate(
       (rawItem['date_published'] as String?) ??
           (rawItem['date_modified'] as String?),
@@ -223,7 +226,8 @@ FeedParseResult parseFeedJson(
         title: itemTitle.trim(),
         link: link.trim(),
         summary: summary,
-        content: _asHtmlContent(contentHtml ?? contentText),
+        content: body.content,
+        isExcerpt: body.isExcerpt,
         mediaUrl: _jsonMediaUrl(rawItem),
         imageUrl: imageCandidates.firstOrNull,
         published: published,
@@ -295,19 +299,8 @@ List<FeedItem> _dropRepeatedCovers(
 /// A copy of [item] with a different featured image (the repeat
 /// filter rebuilds the item instead of mutating it — `FeedItem`
 /// is immutable).
-FeedItem _withImageUrl(FeedItem item, String? imageUrl) => FeedItem(
-  title: item.title,
-  link: item.link,
-  summary: item.summary,
-  content: item.content,
-  mediaUrl: item.mediaUrl,
-  imageUrl: imageUrl,
-  published: item.published,
-  kind: item.kind,
-  tags: item.tags,
-  feedTitle: item.feedTitle,
-  feedUrl: item.feedUrl,
-);
+FeedItem _withImageUrl(FeedItem item, String? imageUrl) =>
+    item.copyWith(imageUrl: imageUrl);
 
 /// Audio/video attachment URL of a JSON Feed item, if any.
 /// Other attachment types (an image, a PDF) are not media the
@@ -458,7 +451,11 @@ List<FeedItem> _sorted(List<FeedItem> items) {
   }
   final String? description = _text(_child(item, 'description'));
   final String? encoded = _text(_child(item, 'encoded'));
-  final String? summary = _plainText(description ?? encoded);
+  final String? summary = _summaryWithoutExcerpt(description ?? encoded, link);
+  final ({String? content, bool isExcerpt}) body = _contentAndExcerpt(
+    encoded ?? description,
+    link,
+  );
   final DateTime? published = _parseDate(
     _text(_child(item, 'pubDate')) ?? _text(_child(item, 'date')),
   );
@@ -471,7 +468,8 @@ List<FeedItem> _sorted(List<FeedItem> items) {
       title: title.trim(),
       link: link.trim(),
       summary: summary,
-      content: _asHtmlContent(encoded ?? description),
+      content: body.content,
+      isExcerpt: body.isExcerpt,
       mediaUrl: _mediaUrl(item),
       imageUrl: imageCandidates.firstOrNull,
       published: published,
@@ -496,10 +494,15 @@ List<FeedItem> _sorted(List<FeedItem> items) {
   }
   final XmlElement? mediaGroup = _child(entry, 'group');
   final String? contentRaw = _text(_child(entry, 'content'));
-  final String? summary = _plainText(
+  final String? summary = _summaryWithoutExcerpt(
     _text(_child(mediaGroup, 'description')) ??
         _text(_child(entry, 'summary')) ??
         contentRaw,
+    link,
+  );
+  final ({String? content, bool isExcerpt}) body = _contentAndExcerpt(
+    contentRaw,
+    link,
   );
   final DateTime? published = _parseDate(
     _text(_child(entry, 'published')) ?? _text(_child(entry, 'updated')),
@@ -510,7 +513,8 @@ List<FeedItem> _sorted(List<FeedItem> items) {
       title: title.trim(),
       link: link.trim(),
       summary: summary,
-      content: _asHtmlContent(contentRaw),
+      content: body.content,
+      isExcerpt: body.isExcerpt,
       mediaUrl: _mediaUrl(entry),
       imageUrl: imageCandidates.firstOrNull,
       published: published,
@@ -645,6 +649,61 @@ DateTime? _parseRfc822(String value) {
   }
   return DateTime.utc(year, month, day, hour, minute, second).subtract(offset);
 }
+
+/// Whether feed HTML is an excerpt whose final meaningful link
+/// is a read-more/continue-reading link back to the item itself.
+/// This is Flayrah's RSS shape; full bodies that merely contain
+/// such words in prose do not match because the anchor must be
+/// at the end and point at the item URL.
+bool feedContentIsExcerpt(String? html, String itemLink) {
+  if (html == null || html.trim().isEmpty) return false;
+  final RegExpMatch? match = _excerptAnchorPattern.firstMatch(html);
+  if (match == null) return false;
+  final String href = _decodeEntities(match.group(1) ?? '').trim();
+  return _sameFeedUrl(href, itemLink);
+}
+
+final RegExp _excerptAnchorPattern = RegExp(
+  r"""<a\b[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*>\s*(?:read\s+more|continue\s+reading|more)\s*(?:&hellip;|…|\.\.\.)?\s*</a>\s*(?:</p>\s*)?(?:</div>\s*)?$""",
+  caseSensitive: false,
+  dotAll: true,
+);
+
+bool _sameFeedUrl(String a, String b) {
+  String normalize(String value) {
+    final Uri? uri = Uri.tryParse(value.trim());
+    if (uri == null || uri.host.isEmpty) return value.trim().toLowerCase();
+    String path = uri.path;
+    if (path.length > 1 && path.endsWith('/')) {
+      path = path.substring(0, path.length - 1);
+    }
+    return '${uri.scheme.toLowerCase()}://${uri.host.toLowerCase()}$path'
+        '${uri.hasQuery ? '?${uri.query}' : ''}';
+  }
+
+  return normalize(a) == normalize(b);
+}
+
+/// Removes the trailing read-more anchor from excerpt HTML/text.
+String? stripFeedExcerptMarker(String? raw, String itemLink) {
+  if (raw == null) return null;
+  if (!feedContentIsExcerpt(raw, itemLink)) return raw;
+  return raw.replaceFirst(_excerptAnchorPattern, '').trim();
+}
+
+({String? content, bool isExcerpt}) _contentAndExcerpt(
+  String? raw,
+  String itemLink,
+) {
+  final bool excerpt = feedContentIsExcerpt(raw, itemLink);
+  return (
+    content: _asHtmlContent(stripFeedExcerptMarker(raw, itemLink)),
+    isExcerpt: excerpt,
+  );
+}
+
+String? _summaryWithoutExcerpt(String? raw, String itemLink) =>
+    _plainText(stripFeedExcerptMarker(raw, itemLink));
 
 /// Strips HTML tags from a feed description and decodes the
 /// entities that survive XML parsing (CDATA content arrives

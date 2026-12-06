@@ -130,6 +130,9 @@ class _BlockEditorState extends State<BlockEditor> {
       case JournalBlockType.context:
         final int? id = await _showLorePickerDialog(context);
         if (id != null) _addBlock(JournalBlock.context(id));
+      case JournalBlockType.video:
+        final JournalBlock? block = await _showAddVideoDialog(context);
+        if (block != null) _addBlock(block);
       case JournalBlockType.link:
         final JournalBlock? block = await _showAddLinkDialog(context);
         if (block != null) _addBlock(block);
@@ -258,6 +261,7 @@ IconData _blockIcon(JournalBlockType type) => switch (type) {
   JournalBlockType.post => Icons.photo,
   JournalBlockType.reference => Icons.bookmark,
   JournalBlockType.context => Icons.menu_book,
+  JournalBlockType.video => Icons.videocam,
   JournalBlockType.link => Icons.link,
 };
 
@@ -286,17 +290,25 @@ class _EditableBlock {
 
   final TextEditingController? controller;
 
-  _EditableBlock withText(String text) => _EditableBlock(
-    block: block.copyWith(data: {...block.data, 'text': text}),
-    controller: controller,
-    id: id,
-  );
+  _EditableBlock withText(String text) {
+    final Map<String, Object?> data = {...block.data, 'text': text}
+      ..remove('spans');
+    return _EditableBlock(
+      block: block.copyWith(data: data),
+      controller: controller,
+      id: id,
+    );
+  }
 
-  _EditableBlock withImageCaption(String caption) => _EditableBlock(
-    block: block.copyWith(data: {...block.data, 'caption': caption}),
-    controller: controller,
-    id: id,
-  );
+  _EditableBlock withImageCaption(String caption) {
+    final Map<String, Object?> data = {...block.data, 'caption': caption}
+      ..remove('captionSpans');
+    return _EditableBlock(
+      block: block.copyWith(data: data),
+      controller: controller,
+      id: id,
+    );
+  }
 
   /// Replaces the whole block (grid / link edits) keeping the
   /// row's stable id — and the text controller, which is null
@@ -445,6 +457,12 @@ class _BlockRow extends StatelessWidget {
           block: block,
           enabled: enabled,
           titleFuture: _loreTitle(context, block.loreEntryId),
+        );
+      case JournalBlockType.video:
+        return _VideoBlockEditor(
+          block: block,
+          enabled: enabled,
+          onChanged: onBlockChanged,
         );
       case JournalBlockType.link:
         return _LinkBlockEditor(
@@ -830,8 +848,25 @@ class _TableBlockEditor extends StatelessWidget {
   }
 
   void _emit(List<List<String>> rows, {bool? hasHeader}) {
+    final List<List<List<JournalTextSpan>>> oldSpans = block.tableCellSpans;
+    final List<List<List<JournalTextSpan>>> cellSpans = [
+      for (int r = 0; r < rows.length; r++)
+        [
+          for (int c = 0; c < rows[r].length; c++)
+            if (r < oldSpans.length &&
+                c < oldSpans[r].length &&
+                oldSpans[r][c].map((span) => span.text).join() == rows[r][c])
+              oldSpans[r][c]
+            else
+              [JournalTextSpan(text: rows[r][c])],
+        ],
+    ];
     onChanged(
-      JournalBlock.table(rows, hasHeader: hasHeader ?? block.tableHasHeader),
+      JournalBlock.table(
+        rows,
+        hasHeader: hasHeader ?? block.tableHasHeader,
+        cellSpans: cellSpans,
+      ),
     );
   }
 
@@ -995,11 +1030,19 @@ class _ImageBlockPreview extends StatelessWidget {
             }
             final File? file = snapshot.data;
             if (file == null) return _placeholder(context);
-            return Image.file(
-              file,
-              fit: BoxFit.cover,
-              errorBuilder: (context, error, stackTrace) =>
-                  _placeholder(context),
+            return InkWell(
+              onTap: () => openMediaViewer(
+                context,
+                file: file,
+                caption: block.imageCaption,
+                title: 'Image',
+              ),
+              child: Image.file(
+                file,
+                fit: BoxFit.cover,
+                errorBuilder: (context, error, stackTrace) =>
+                    _placeholder(context),
+              ),
             );
           },
         );
@@ -1014,13 +1057,23 @@ class _ImageBlockPreview extends StatelessWidget {
             parseCharacterPublicationLink(value) != null) {
           media = ResolvedPostGridTile(url: value);
         } else {
-          media = CachedNetworkImage(
-            imageUrl: value,
-            cacheManager: context.read<BaseCacheManager>(),
-            fit: BoxFit.cover,
-            placeholder: (context, url) =>
-                const Center(child: HexagonalLoadingIndicator()),
-            errorWidget: (context, url, error) => _placeholder(context),
+          media = InkWell(
+            onTap: () => openMediaViewer(
+              context,
+              imageUrl: value,
+              caption: block.imageCaption,
+              referer: block.imageReferer,
+              title: 'Image',
+            ),
+            child: CachedNetworkImage(
+              imageUrl: value,
+              httpHeaders: mediaHttpHeaders(value, referer: block.imageReferer),
+              cacheManager: context.read<BaseCacheManager>(),
+              fit: BoxFit.cover,
+              placeholder: (context, url) =>
+                  const Center(child: HexagonalLoadingIndicator()),
+              errorWidget: (context, url, error) => _placeholder(context),
+            ),
           );
         }
     }
@@ -1035,6 +1088,251 @@ class _ImageBlockPreview extends StatelessWidget {
 
   Widget _placeholder(BuildContext context) =>
       const Center(child: Icon(Icons.image_not_supported, size: 48));
+}
+
+/// Editor for a video block: URL, optional poster and caption.
+/// Tap the preview to open the shared media viewer.
+class _VideoBlockEditor extends StatefulWidget {
+  const _VideoBlockEditor({
+    required this.block,
+    required this.enabled,
+    required this.onChanged,
+  });
+
+  final JournalBlock block;
+  final bool enabled;
+  final ValueChanged<JournalBlock> onChanged;
+
+  @override
+  State<_VideoBlockEditor> createState() => _VideoBlockEditorState();
+}
+
+class _VideoBlockEditorState extends State<_VideoBlockEditor> {
+  late final TextEditingController _urlController = TextEditingController(
+    text: widget.block.videoUrl ?? '',
+  );
+  late final TextEditingController _posterController = TextEditingController(
+    text: widget.block.videoPoster ?? '',
+  );
+  late final TextEditingController _captionController = TextEditingController(
+    text: widget.block.videoCaption ?? '',
+  );
+
+  @override
+  void dispose() {
+    _urlController.dispose();
+    _posterController.dispose();
+    _captionController.dispose();
+    super.dispose();
+  }
+
+  void _emit() {
+    widget.onChanged(
+      JournalBlock.video(
+        url: _urlController.text.trim(),
+        poster: _posterController.text.trim().isEmpty
+            ? null
+            : _posterController.text.trim(),
+        caption: _captionController.text.trim().isEmpty
+            ? null
+            : _captionController.text.trim(),
+        referer: widget.block.videoReferer,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final String url = widget.block.videoUrl ?? '';
+    final String? poster = widget.block.videoPoster;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const Icon(Icons.videocam),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Video',
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        AspectRatio(
+          aspectRatio: 16 / 9,
+          child: InkWell(
+            onTap: url.isEmpty
+                ? null
+                : () => openMediaViewer(
+                    context,
+                    videoUrl: url,
+                    posterUrl: poster,
+                    caption: widget.block.videoCaption,
+                    referer: widget.block.videoReferer,
+                    title: 'Video',
+                  ),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (poster != null && poster.isNotEmpty)
+                  CachedNetworkImage(
+                    imageUrl: poster,
+                    httpHeaders: mediaHttpHeaders(
+                      poster,
+                      referer: widget.block.videoReferer,
+                    ),
+                    cacheManager: context.read<BaseCacheManager>(),
+                    fit: BoxFit.cover,
+                    errorWidget: (context, url, error) => ColoredBox(
+                      color: Theme.of(
+                        context,
+                      ).colorScheme.surfaceContainerHighest,
+                      child: const Icon(Icons.video_library, size: 48),
+                    ),
+                  )
+                else
+                  ColoredBox(
+                    color: Theme.of(
+                      context,
+                    ).colorScheme.surfaceContainerHighest,
+                    child: const Icon(Icons.video_library, size: 48),
+                  ),
+                const Center(
+                  child: CircleAvatar(child: Icon(Icons.play_arrow)),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _urlController,
+          decoration: const InputDecoration(
+            labelText: 'Video URL *',
+            border: OutlineInputBorder(),
+          ),
+          keyboardType: TextInputType.url,
+          enabled: widget.enabled,
+          onChanged: (_) => _emit(),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _posterController,
+          decoration: const InputDecoration(
+            labelText: 'Poster image URL (optional)',
+            border: OutlineInputBorder(),
+          ),
+          keyboardType: TextInputType.url,
+          enabled: widget.enabled,
+          onChanged: (_) => _emit(),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _captionController,
+          decoration: const InputDecoration(
+            labelText: 'Caption (optional)',
+            border: OutlineInputBorder(),
+          ),
+          enabled: widget.enabled,
+          onChanged: (_) => _emit(),
+        ),
+      ],
+    );
+  }
+}
+
+Future<JournalBlock?> _showAddVideoDialog(BuildContext context) {
+  return showDialog<JournalBlock>(
+    context: context,
+    builder: (context) => const _AddVideoDialog(),
+  );
+}
+
+class _AddVideoDialog extends StatefulWidget {
+  const _AddVideoDialog();
+
+  @override
+  State<_AddVideoDialog> createState() => _AddVideoDialogState();
+}
+
+class _AddVideoDialogState extends State<_AddVideoDialog> {
+  final TextEditingController _urlController = TextEditingController();
+  final TextEditingController _posterController = TextEditingController();
+  final TextEditingController _captionController = TextEditingController();
+
+  @override
+  void dispose() {
+    _urlController.dispose();
+    _posterController.dispose();
+    _captionController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Add video'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _urlController,
+              decoration: const InputDecoration(
+                labelText: 'Video URL *',
+                border: OutlineInputBorder(),
+              ),
+              keyboardType: TextInputType.url,
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _posterController,
+              decoration: const InputDecoration(
+                labelText: 'Poster image URL (optional)',
+                border: OutlineInputBorder(),
+              ),
+              keyboardType: TextInputType.url,
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _captionController,
+              decoration: const InputDecoration(
+                labelText: 'Caption (optional)',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () {
+            final String url = _urlController.text.trim();
+            if (url.isEmpty) return;
+            Navigator.of(context).pop(
+              JournalBlock.video(
+                url: url,
+                poster: _posterController.text.trim().isEmpty
+                    ? null
+                    : _posterController.text.trim(),
+                caption: _captionController.text.trim().isEmpty
+                    ? null
+                    : _captionController.text.trim(),
+              ),
+            );
+          },
+          child: const Text('Add'),
+        ),
+      ],
+    );
+  }
 }
 
 /// The editor view of a linked block (character, post,

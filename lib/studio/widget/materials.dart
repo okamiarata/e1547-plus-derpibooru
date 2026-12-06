@@ -417,6 +417,7 @@ class MaterialImageView extends StatelessWidget {
     this.height,
     this.width,
     this.fit = BoxFit.cover,
+    this.interactive = false,
   });
 
   final CharacterImage image;
@@ -429,6 +430,8 @@ class MaterialImageView extends StatelessWidget {
 
   final BoxFit fit;
 
+  final bool interactive;
+
   @override
   Widget build(BuildContext context) {
     if (image.isLocal) {
@@ -437,17 +440,34 @@ class MaterialImageView extends StatelessWidget {
         builder: (context, snapshot) {
           final File? file = snapshot.data;
           if (file == null) return _placeholder(context);
-          return Image.file(file, height: height, width: width, fit: fit);
+          final Widget view = Image.file(
+            file,
+            height: height,
+            width: width,
+            fit: fit,
+          );
+          if (!interactive) return view;
+          return InkWell(
+            onTap: () => openMediaViewer(context, file: file, title: 'Image'),
+            child: view,
+          );
         },
       );
     }
-    return CachedNetworkImage(
+    final Widget view = CachedNetworkImage(
       imageUrl: image.path,
+      httpHeaders: mediaHttpHeaders(image.path),
       height: height,
       width: width,
       fit: fit,
       placeholder: (context, url) => _placeholder(context),
       errorWidget: (context, url, error) => _placeholder(context),
+    );
+    if (!interactive) return view;
+    return InkWell(
+      onTap: () =>
+          openMediaViewer(context, imageUrl: image.path, title: 'Image'),
+      child: view,
     );
   }
 
@@ -470,6 +490,7 @@ class TemplateImageView extends StatelessWidget {
     this.height,
     this.width,
     this.fit = BoxFit.cover,
+    this.interactive = false,
   });
 
   final CharacterImage image;
@@ -482,6 +503,8 @@ class TemplateImageView extends StatelessWidget {
 
   final BoxFit fit;
 
+  final bool interactive;
+
   @override
   Widget build(BuildContext context) {
     if (image.isLocal) {
@@ -490,17 +513,34 @@ class TemplateImageView extends StatelessWidget {
         builder: (context, snapshot) {
           final File? file = snapshot.data;
           if (file == null) return _placeholder(context);
-          return Image.file(file, height: height, width: width, fit: fit);
+          final Widget view = Image.file(
+            file,
+            height: height,
+            width: width,
+            fit: fit,
+          );
+          if (!interactive) return view;
+          return InkWell(
+            onTap: () => openMediaViewer(context, file: file, title: 'Image'),
+            child: view,
+          );
         },
       );
     }
-    return CachedNetworkImage(
+    final Widget view = CachedNetworkImage(
       imageUrl: image.path,
+      httpHeaders: mediaHttpHeaders(image.path),
       height: height,
       width: width,
       fit: fit,
       placeholder: (context, url) => _placeholder(context),
       errorWidget: (context, url, error) => _placeholder(context),
+    );
+    if (!interactive) return view;
+    return InkWell(
+      onTap: () =>
+          openMediaViewer(context, imageUrl: image.path, title: 'Image'),
+      child: view,
     );
   }
 
@@ -1021,6 +1061,7 @@ class _MaterialDialogState extends State<_MaterialDialog> {
                     image: MaterialImageView(
                       image: _images[i],
                       repository: widget.repository,
+                      interactive: true,
                     ),
                     fileName: studioEditorImageDisplayName(_images[i]),
                     onDelete: () => setState(
