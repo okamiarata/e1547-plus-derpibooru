@@ -86,6 +86,10 @@ CharacterPublicationLink? parseCharacterPublicationLink(String link) {
       ),
     );
   }
+  final PixivLink? pixiv = parsePixivLink(link);
+  if (pixiv != null && pixiv.kind == 'artwork') {
+    return (host: 'pixiv.net', kind: 'pixiv', id: pixiv.id);
+  }
   final List<String> segments = uri.pathSegments
       .where((segment) => segment.isNotEmpty)
       .toList();
@@ -129,7 +133,7 @@ Future<CharacterTagSyncResult> syncCharacterTagsFromLink(
   if (parsed == null) {
     throw const CharacterTagSyncException(
       'That link is not a Derpibooru, e621, blep.art, FurAffinity, '
-      'Twitter or Bluesky post.',
+      'Twitter, Bluesky or Pixiv post.',
     );
   }
   final Dio dio = Dio(
@@ -228,9 +232,29 @@ Future<CharacterTagSyncResult> syncCharacterTagsFromLink(
           source: parsed.host,
           link: link,
         );
+      case 'pixiv':
+        final Post? post = await fetchPixivPostByLink(dio, link);
+        if (post == null) {
+          throw const CharacterTagSyncException(
+            'That Pixiv artwork is unavailable.',
+          );
+        }
+        final List<String> tags = post.tags['general'] ?? const [];
+        if (tags.isEmpty) {
+          throw const CharacterTagSyncException(
+            'No tags found on that Pixiv artwork.',
+          );
+        }
+        return CharacterTagSyncResult(
+          tags: tags,
+          source: parsed.host,
+          link: link,
+        );
     }
   } on DioException catch (e) {
     throw CharacterTagSyncException(_dioErrorMessage(e));
+  } on PixivException catch (e) {
+    throw CharacterTagSyncException(e.message);
   } on BlueskyException catch (e) {
     throw CharacterTagSyncException(e.message);
   }

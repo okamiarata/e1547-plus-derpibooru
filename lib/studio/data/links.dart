@@ -1,6 +1,7 @@
 import 'package:e1547/post/data/post.dart';
 import 'package:e1547/shared/data/bluesky.dart';
 import 'package:e1547/shared/data/danbooru.dart';
+import 'package:e1547/shared/data/pixiv.dart';
 import 'package:e1547/shared/data/twitter.dart';
 
 /// Hosts whose posts live under `/images/<id>`.
@@ -35,7 +36,7 @@ String _bareHost(String host) {
 /// FurAffinity keeps it too (its adapter translates it to
 /// `@username`).
 String uploaderSearchTag(String host, String username) =>
-    isDanbooruUploadHost(host) || isBlueskyHost(host)
+    isDanbooruUploadHost(host) || isBlueskyHost(host) || isPixivHost(host)
     ? 'user:$username'
     : 'uploader:$username';
 
@@ -66,6 +67,10 @@ String uploaderSearchTag(String host, String username) =>
       postId: postId,
       url: blueskyPostUrl(bluesky.handle!, bluesky.rkey!),
     );
+  }
+  final PixivLink? pixiv = parsePixivLink(url);
+  if (pixiv != null && pixiv.kind == 'artwork') {
+    return (host: 'pixiv.net', postId: pixiv.id, url: pixiv.url);
   }
   final Uri? uri = Uri.tryParse(url.trim());
   if (uri == null || uri.host.isEmpty) return null;
@@ -179,6 +184,10 @@ String manualPublishedUrl({required String host, required int postId}) {
   }
   if (bare == 'furaffinity.net') {
     return 'https://$bare/view/$postId';
+  }
+  if (bare == 'pixiv.net') {
+    final int illustId = pixivDecodePagePostId(postId)?.illustId ?? postId;
+    return pixivArtworkUrl(illustId);
   }
   if (bare == 'bsky.app') {
     // A Bluesky id carries no handle/rkey; only a ref seen this

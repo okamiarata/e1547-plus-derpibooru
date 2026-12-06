@@ -67,6 +67,7 @@ const List<String> suggestedSocialNetworks = [
   'Mastodon',
   'WhatsApp',
   'FurAffinity',
+  'Pixiv',
   'Barq',
 ];
 
@@ -123,7 +124,8 @@ class ContactMethodEntry {
 
   /// The profile URL a bare handle resolves to, for the networks
   /// whose profiles live at a fixed address (Telegram, Instagram,
-  /// X, Facebook, Bluesky, FurAffinity, Barq, and WhatsApp
+  /// X, Facebook, Bluesky, FurAffinity, Pixiv (numeric user id
+  /// only), Barq, and WhatsApp
   /// when the value is a phone number). Null when the handle
   /// cannot be resolved — Discord and Mastodon handles, unknown
   /// networks, and anything that is already a URL — so the
@@ -151,6 +153,10 @@ class ContactMethodEntry {
     }
     if (networkName.contains('furaffinity')) {
       return 'https://www.furaffinity.net/user/$encoded';
+    }
+    if (networkName.contains('pixiv')) {
+      final int? id = int.tryParse(handle);
+      return id == null || id <= 0 ? null : 'https://www.pixiv.net/users/$id';
     }
     if (networkName.contains('barq')) {
       return 'https://barq.app/@$encoded';

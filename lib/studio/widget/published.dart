@@ -78,7 +78,8 @@ bool isPublishedWorksHost(String host) =>
     isPhilomenaHost(host) ||
     isDanbooruUploadHost(host) ||
     isFurAffinityHost(host) ||
-    isBlueskyHost(host);
+    isBlueskyHost(host) ||
+    isPixivHost(host);
 
 /// The badge icon for a mark: an outlined bookmark when unmarked,
 /// a handshake for a commission, a palette for an artwork, a swap
@@ -1255,6 +1256,7 @@ class _ManualPublishedTileState extends State<ManualPublishedTile> {
     } else if (entry.thumbnailUrl != null) {
       image = Image.network(
         entry.thumbnailUrl!,
+        headers: mediaHttpHeaders(entry.thumbnailUrl!),
         fit: BoxFit.cover,
         errorBuilder: (context, _, _) =>
             const _ManualTilePlaceholder(icon: Icons.broken_image),

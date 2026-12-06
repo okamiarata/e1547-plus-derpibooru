@@ -31,6 +31,8 @@ class CommentClient {
 
   bool get _isBluesky => isBlueskyHost(identity.host);
 
+  bool get _isPixiv => isPixivHost(identity.host);
+
   /// Throws when this host has no comments at all.
   void _throwIfNoComments() {
     if (_isTwitter) {
@@ -46,6 +48,9 @@ class CommentClient {
       // Bluesky replies are a thread, not a comments section:
       // the detail page shows the THREAD button instead.
       throw UnsupportedError('Comments are not available on Bluesky.');
+    }
+    if (_isPixiv) {
+      throw UnsupportedError('Comments are not available on Pixiv.');
     }
   }
 

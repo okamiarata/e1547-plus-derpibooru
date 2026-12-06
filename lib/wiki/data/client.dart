@@ -17,6 +17,9 @@ class WikiClient {
     if (isBlueskyHost(dio.options.baseUrl)) {
       throw UnsupportedError('Bluesky has no wiki.');
     }
+    if (isPixivHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Pixiv has no wiki.');
+    }
   }
 
   Future<Wiki> _get(String lookup, {CancelToken? cancelToken}) {

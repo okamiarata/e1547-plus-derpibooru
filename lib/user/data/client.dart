@@ -61,8 +61,26 @@ class UserClient {
   /// and actor search through the AT Protocol AppView.
   bool get _isBluesky => isBlueskyHost(identity.host);
 
+  bool get _isPixiv => isPixivHost(identity.host);
+
   // Technically missing users()
-  Future<User> get({required int id, CancelToken? cancelToken}) {
+  Future<User> get({required int id, CancelToken? cancelToken}) async {
+    if (_isPixiv) {
+      final Map<String, dynamic> json = await pixivAjaxGet(
+        dio,
+        '/ajax/user/$id',
+        queryParameters: {'full': 1, 'lang': 'en'},
+        cancelToken: cancelToken,
+      );
+      final User? user = pixivUserFromProfile(json);
+      if (user == null) {
+        throw UnsupportedError(
+          'Could not load Pixiv user $id: the account does not '
+          'exist.',
+        );
+      }
+      return user;
+    }
     if (_isBluesky) {
       throw UnsupportedError(
         'Bluesky users cannot be looked up by numeric id. '
@@ -122,6 +140,16 @@ class UserClient {
     required String name,
     CancelToken? cancelToken,
   }) async {
+    if (_isPixiv) {
+      final int? id = int.tryParse(name.trim());
+      if (id == null) {
+        throw UnsupportedError(
+          'Pixiv users are looked up by numeric id '
+          '(pixiv.net/users/<id>), not by display name.',
+        );
+      }
+      return get(id: id, cancelToken: cancelToken);
+    }
     if (_isBluesky) {
       final String actor = normalizeBlueskyIdentifier(name);
       final Map<String, dynamic> json = await _bluesky.get(
@@ -359,6 +387,52 @@ class UserClient {
     QueryMap? query,
     CancelToken? cancelToken,
   }) async {
+    if (_isPixiv) {
+      final String? idList = query?['search[id]'];
+      if (idList != null && idList.isNotEmpty) {
+        final List<PartialUser> result = [];
+        for (final String part in idList.split(',')) {
+          final int? id = int.tryParse(part.trim());
+          if (id == null) continue;
+          try {
+            final User user = await get(id: id, cancelToken: cancelToken);
+            result.add(
+              PartialUser(
+                id: user.id,
+                name: user.name,
+                avatarId: null,
+                avatarUrl: user.avatarUrl,
+              ),
+            );
+          } on Object catch (_) {
+            continue;
+          }
+        }
+        return result;
+      }
+      final String q = (query?['search[name_matches]'] ?? query?['q'] ?? '')
+          .replaceAll('*', '')
+          .trim();
+      if (q.isEmpty) return [];
+      final Map<String, dynamic> json = await pixivAjaxGet(
+        dio,
+        '/ajax/search/users/${Uri.encodeComponent(q)}',
+        queryParameters: {
+          'word': q,
+          'p': page ?? 1,
+          's_mode': 's_usr',
+          'lang': 'en',
+        },
+        cancelToken: cancelToken,
+      );
+      final Object? body = json['body'];
+      final Object? users = body is Map ? body['users'] : null;
+      return [
+        if (users is List)
+          for (final Object? user in users)
+            if (pixivPartialUserFromSearch(user) case final partial?) partial,
+      ];
+    }
     if (_isBluesky) {
       final String q = (query?['search[name_matches]'] ?? query?['q'] ?? '')
           .replaceAll('*', '')

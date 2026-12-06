@@ -549,6 +549,7 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
           ? const _EditorPreviewPlaceholder(icon: Icons.image)
           : Image.network(
               imageUrl,
+              headers: mediaHttpHeaders(imageUrl),
               height: 220,
               fit: BoxFit.contain,
               errorBuilder: (context, _, _) =>
@@ -798,6 +799,7 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
                         ? const Icon(Icons.link)
                         : Image.network(
                             link.thumbnailUrl!,
+                            headers: mediaHttpHeaders(link.thumbnailUrl!),
                             width: 48,
                             height: 48,
                             fit: BoxFit.cover,
@@ -976,6 +978,7 @@ class DepictedCharacterAvatar extends StatelessWidget {
     return _circularImage(
       Image.network(
         image.path,
+        headers: mediaHttpHeaders(image.path),
         width: radius * 2,
         height: radius * 2,
         fit: BoxFit.cover,
@@ -1343,6 +1346,7 @@ class _CreateDepictedDialogState extends State<_CreateDepictedDialog> {
     } else {
       media = Image.network(
         image.path,
+        headers: mediaHttpHeaders(image.path),
         fit: BoxFit.cover,
         errorBuilder: (context, _, _) => ColoredBox(
           color: Theme.of(context).colorScheme.surfaceContainerHighest,

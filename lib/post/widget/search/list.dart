@@ -42,11 +42,13 @@ class PostList extends StatelessWidget {
                 ),
               ),
             ),
-          if (state.error is FurAffinityChallengeException)
+          if (state.error is FurAffinityChallengeException ||
+              state.error is PixivChallengeException)
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
                 child: _FurAffinityChallengeBanner(
+                  pixiv: state.error is PixivChallengeException,
                   onSignedIn: () => query.invalidate(),
                 ),
               ),
@@ -121,7 +123,12 @@ class _BlueskySignInBanner extends StatelessWidget {
 /// on a Cloudflare challenge. Tapping "Sign in again" opens the
 /// visible website sign-in; when it returns, the list retries.
 class _FurAffinityChallengeBanner extends StatelessWidget {
-  const _FurAffinityChallengeBanner({required this.onSignedIn});
+  const _FurAffinityChallengeBanner({
+    required this.onSignedIn,
+    this.pixiv = false,
+  });
+
+  final bool pixiv;
 
   final Future<void> Function() onSignedIn;
 
@@ -134,7 +141,9 @@ class _FurAffinityChallengeBanner extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              'FurAffinity asked for a browser check',
+              pixiv
+                  ? 'Pixiv asked for a browser check'
+                  : 'FurAffinity asked for a browser check',
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 8),

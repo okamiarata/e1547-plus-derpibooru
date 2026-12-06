@@ -68,7 +68,8 @@ class _AccountFormState extends State<AccountForm> {
       case true:
         // FurAffinity has no API key: the username alone is enough
         // (the website session is connected right after adding).
-        if (isFurAffinityHost(hostController.text)) {
+        if (isFurAffinityHost(hostController.text) ||
+            isPixivHost(hostController.text)) {
           return usernameController.text.trim().isNotEmpty;
         }
         return usernameController.text.trim().isNotEmpty &&
@@ -122,6 +123,7 @@ class _AccountFormState extends State<AccountForm> {
     // here would instead store a Basic header with an empty
     // password.
     final bool furAffinity = isFurAffinityHost(hostController.text);
+    final bool pixiv = isPixivHost(hostController.text);
     // Twitter search runs through a Nitter instance, stored as
     // per-identity config in the headers map (never sent as a
     // header). An empty field falls back to the default instance.
@@ -133,7 +135,9 @@ class _AccountFormState extends State<AccountForm> {
         identity: widget.identity,
         host: hostController.text,
         username: withAuth! ? usernameController.text : null,
-        apikey: withAuth! && !furAffinity ? apikeyController.text : null,
+        apikey: withAuth! && !furAffinity && !pixiv
+            ? apikeyController.text
+            : null,
         extraHeaders: twitter
             ? {
                 twitterNitterInstanceHeader: normalizeTwitterNitterInstance(
@@ -224,6 +228,9 @@ class _AccountFormState extends State<AccountForm> {
                 }
                 if (isBlueskyHost(hostController.text)) {
                   return const _BlueskyAddInfoCard();
+                }
+                if (isPixivHost(hostController.text)) {
+                  return const _PixivAddInfoCard();
                 }
                 return const SizedBox.shrink();
               },
@@ -319,10 +326,15 @@ class _AccountFormState extends State<AccountForm> {
                           controller: usernameController,
                           labelText: isBlueskyHost(hostController.text)
                               ? 'Identifier'
+                              : isPixivHost(hostController.text)
+                              ? 'Pixiv user ID'
                               : 'Username',
                           helperText: isBlueskyHost(hostController.text)
                               ? 'Your handle (name.bsky.social), email '
                                     'or DID.'
+                              : isPixivHost(hostController.text)
+                              ? 'The number in your profile URL '
+                                    '(pixiv.net/users/<id>).'
                               : null,
                         ),
                       ),
@@ -332,7 +344,8 @@ class _AccountFormState extends State<AccountForm> {
                           // FurAffinity has no API key: the website
                           // session is the login, connected right
                           // after adding.
-                          if (isFurAffinityHost(hostController.text)) {
+                          if (isFurAffinityHost(hostController.text) ||
+                              isPixivHost(hostController.text)) {
                             return const SizedBox.shrink();
                           }
                           return ApikeyFormField(
@@ -646,6 +659,50 @@ class _BlueskyAddInfoCard extends StatelessWidget {
                     'hashtag/text search, your timeline and likes. '
                     'Post ratings come from content labels and are '
                     'approximate.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Tells the user what Pixiv guest vs sign-in means: guest reads
+/// public works, sign-in is a website session connected right
+/// after adding (no API key) unlocking R18 and bookmarks.
+class _PixivAddInfoCard extends StatelessWidget {
+  const _PixivAddInfoCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Icon(Icons.info_outline, size: 20),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Guest or sign in — your choice',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'As guest you can browse public works and the '
+                    'daily ranking. Signing in connects your '
+                    'website session right after adding (Pixiv has '
+                    'no API key) and unlocks R18 works and '
+                    'bookmarks.',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ],

@@ -120,6 +120,19 @@ class IdentityStatusBadgeForIdentity extends StatelessWidget {
         child: child,
       );
     }
+    if (isPixivHost(identity.host)) {
+      return ValueListenableBuilder<bool?>(
+        valueListenable: client.accounts.pixivAvailable,
+        builder: (context, pixivAvailable, child) => IdentityStatusBadge(
+          status: identityStatusWithAvailability(
+            identity,
+            pixivAvailable: pixivAvailable,
+          ),
+          child: child!,
+        ),
+        child: child,
+      );
+    }
     return IdentityStatusBadge(status: identityStatus(identity), child: child);
   }
 }

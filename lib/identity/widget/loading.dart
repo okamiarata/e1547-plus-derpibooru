@@ -72,7 +72,27 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
     String? apikey = widget.apikey;
     Map<String, String> headers = Map.of(identity?.headers ?? {});
     try {
-      if (isBlueskyHost(host)) {
+      if (isPixivHost(host)) {
+        // Pixiv sign-in is the website session (PHPSESSID from
+        // the WebView capture), not an API key: keep any stored
+        // session cookies, drop stale auth headers. Guest clears
+        // the session cookie (logout).
+        headers.remove(HttpHeaders.authorizationHeader);
+        headers.remove(philomenaApiKeyHeader);
+        if (username == null) {
+          final Map<String, String> cookies =
+              parseCookieHeader(headers[HttpHeaders.cookieHeader])..removeWhere(
+                (name, value) => pixivSessionCookieNames.contains(name),
+              );
+          if (cookies.isEmpty) {
+            headers.remove(HttpHeaders.cookieHeader);
+          } else {
+            headers[HttpHeaders.cookieHeader] = cookies.entries
+                .map((entry) => '${entry.key}=${entry.value}')
+                .join('; ');
+          }
+        }
+      } else if (isBlueskyHost(host)) {
         username = await _blueskyLogin(
           identity: identity,
           username: username,

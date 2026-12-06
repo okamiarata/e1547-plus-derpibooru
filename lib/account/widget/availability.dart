@@ -109,6 +109,10 @@ class _AvailabilityCheckState extends State<AvailabilityCheck> {
       scope.warn('Bluesky session expired, guest mode still works');
     } on BlueskyException catch (_) {
       scope.warn('Bluesky API did not answer the availability check');
+    } on PixivSessionExpiredException catch (_) {
+      scope.warn('Pixiv session expired, guest mode still works');
+    } on PixivException catch (_) {
+      scope.warn('Pixiv did not answer the availability check');
     } on TwitterFxUnavailableException catch (_) {
       // FxTwitter is down/empty, but Nitter search was still
       // probed separately. No blocking page — the yellow dot and

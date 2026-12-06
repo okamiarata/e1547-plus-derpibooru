@@ -84,7 +84,8 @@ class SliverPostCommentSection extends StatelessWidget {
     // Twitter and Bluesky replies are threads, not a comments
     // section.
     if (isTwitterHost(client.identity.host) ||
-        isBlueskyHost(client.identity.host)) {
+        isBlueskyHost(client.identity.host) ||
+        isPixivHost(client.identity.host)) {
       return const SliverToBoxAdapter(child: SizedBox.shrink());
     }
     return FilterControllerProvider(

@@ -54,6 +54,12 @@ class TagClient {
         'hashtags, not tags.',
       );
     }
+    if (isPixivHost(dio.options.baseUrl)) {
+      throw UnsupportedError(
+        'Tag lists are not available on Pixiv: search by tag '
+        'word instead.',
+      );
+    }
     return dio
         .get(
           '/tags.json',
@@ -84,6 +90,9 @@ class TagClient {
     }
     if (isBlueskyHost(dio.options.baseUrl)) {
       throw UnsupportedError('Tag previews are not available on Bluesky.');
+    }
+    if (isPixivHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Tag previews are not available on Pixiv.');
     }
     return dio
         .post(
@@ -123,6 +132,9 @@ class TagClient {
     }
     if (isBlueskyHost(dio.options.baseUrl)) {
       // No hashtag autocomplete endpoint: search is free text.
+      return [];
+    }
+    if (isPixivHost(dio.options.baseUrl)) {
       return [];
     }
     if (isDeviantArtHost(dio.options.baseUrl) ||
@@ -204,6 +216,9 @@ class TagClient {
     }
     if (isBlueskyHost(dio.options.baseUrl)) {
       throw UnsupportedError('Tag aliases are not available on Bluesky.');
+    }
+    if (isPixivHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Tag aliases are not available on Pixiv.');
     }
     return dio
         .get(

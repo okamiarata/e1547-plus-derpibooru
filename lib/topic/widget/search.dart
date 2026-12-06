@@ -17,19 +17,25 @@ class TopicsPage extends StatelessWidget {
     if (isPhilomenaHost(context.watch<Client>().host)) {
       return const RouterDrawerEntry<TopicsPage>(child: PhilomenaForumsPage());
     }
-    if (isBlueskyHost(context.watch<Client>().host)) {
+    if (isBlueskyHost(context.watch<Client>().host) ||
+        isPixivHost(context.watch<Client>().host)) {
       // Bluesky has no forum.
-      return const RouterDrawerEntry<TopicsPage>(
+      return RouterDrawerEntry<TopicsPage>(
         child: AdaptiveScaffold(
-          appBar: DefaultAppBar(
+          appBar: const DefaultAppBar(
             title: Text('Topics'),
             actions: [ContextDrawerButton()],
           ),
-          drawer: RouterDrawer(),
+          drawer: const RouterDrawer(),
           body: Center(
             child: Padding(
-              padding: EdgeInsets.all(24),
-              child: Text('Bluesky has no forum.', textAlign: TextAlign.center),
+              padding: const EdgeInsets.all(24),
+              child: Text(
+                isPixivHost(context.watch<Client>().host)
+                    ? 'Pixiv has no forum.'
+                    : 'Bluesky has no forum.',
+                textAlign: TextAlign.center,
+              ),
             ),
           ),
         ),

@@ -129,6 +129,12 @@ class AccountClient with Disposable {
   /// opposed to the API simply not answering).
   final ValueNotifier<bool> blueskySessionExpired = ValueNotifier<bool>(false);
 
+  /// Whether Pixiv answered the last availability check.
+  final ValueNotifier<bool?> pixivAvailable = ValueNotifier<bool?>(null);
+
+  /// Whether the last check found the Pixiv session dead.
+  final ValueNotifier<bool> pixivSessionExpired = ValueNotifier<bool>(false);
+
   /// Whether the configured Nitter instance answered the last
   /// availability check: `true` when it answered, `false` when it
   /// did not, `null` when it has not been checked yet. Only Twitter
@@ -164,10 +170,66 @@ class AccountClient with Disposable {
     furAffinityAvailable.dispose();
     blueskyAvailable.dispose();
     blueskySessionExpired.dispose();
+    pixivAvailable.dispose();
+    pixivSessionExpired.dispose();
     super.dispose();
   }
 
   Future<void> available() async {
+    if (isPixivHost(identity.host)) {
+      try {
+        if (identity.username != null && !hasPixivSession(identity.headers)) {
+          pixivAvailable.value = false;
+          pixivSessionExpired.value = true;
+          throw const PixivSessionExpiredException();
+        }
+        if (identity.username != null) {
+          // Prove the session itself: the home page must name
+          // the signed-in user, a 200 alone proves nothing.
+          final Response response = await dio.get(
+            '$pixivBaseUrl/',
+            options: Options(
+              responseType: ResponseType.plain,
+              headers: const {'Referer': '$pixivBaseUrl/'},
+              validateStatus: (status) => status != null && status < 500,
+            ),
+          );
+          final Object? data = response.data;
+          if (data is String && isPixivChallengeHtml(data)) {
+            throw const PixivChallengeException();
+          }
+          if (data is! String || pixivLoggedInUserId(data) == null) {
+            pixivAvailable.value = false;
+            pixivSessionExpired.value = true;
+            throw const PixivSessionExpiredException();
+          }
+        } else {
+          await pixivAjaxGet(
+            dio,
+            '/ranking.php',
+            queryParameters: {
+              'mode': 'daily',
+              'content': 'illust',
+              'format': 'json',
+              'p': 1,
+            },
+          );
+        }
+        pixivAvailable.value = true;
+        pixivSessionExpired.value = false;
+        return;
+      } on PixivSessionExpiredException {
+        pixivAvailable.value = false;
+        pixivSessionExpired.value = true;
+        rethrow;
+      } on PixivException {
+        pixivAvailable.value = false;
+        rethrow;
+      } on DioException {
+        pixivAvailable.value = false;
+        rethrow;
+      }
+    }
     if (isBlueskyHost(identity.host)) {
       try {
         if (identity.username != null && blueskySession.hasSession) {
@@ -455,6 +517,8 @@ class AccountClient with Disposable {
     if (isYerfHost(identity.host)) return;
     // Bluesky denylist stays local; nothing to push.
     if (isBlueskyHost(identity.host)) return;
+    // Pixiv denylist stays local; nothing to push.
+    if (isPixivHost(identity.host)) return;
     try {
       if (!listEquals(previous.denylist, traits.denylist)) {
         Map<String, dynamic> body = {
@@ -480,6 +544,30 @@ class AccountClient with Disposable {
 
   Future<Account?> get({CancelToken? cancelToken}) async {
     if (identity.username == null) return null;
+    if (isPixivHost(identity.host)) {
+      final int? id =
+          pixivUserIdFromSession(identity.headers) ??
+          int.tryParse(identity.username!);
+      if (id == null) return null;
+      final Map<String, dynamic> json = await pixivAjaxGet(
+        dio,
+        '/ajax/user/$id',
+        queryParameters: {'full': 1, 'lang': 'en'},
+        cancelToken: cancelToken,
+      );
+      final User? user = pixivUserFromProfile(json);
+      if (user == null) return null;
+      if (user.avatarUrl != null) {
+        traits.value = traits.value.copyWith(avatar: user.avatarUrl);
+      }
+      return Account(
+        id: user.id,
+        name: user.name,
+        avatarId: null,
+        blacklistedTags: null,
+        perPage: null,
+      );
+    }
     if (isBlueskyHost(identity.host)) {
       final Map<String, dynamic> json = await _bluesky.get(
         'app.bsky.actor.getProfile',

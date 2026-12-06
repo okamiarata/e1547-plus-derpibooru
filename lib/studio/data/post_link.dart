@@ -147,9 +147,23 @@ Future<PublicationLinkResolution> resolvePublicationLink(
           host: parsed.host,
           kind: 'bluesky',
         );
+      case 'pixiv':
+        final Post? post = await fetchPixivPostByLink(client, link);
+        if (post == null) {
+          return const PublicationLinkFailed(
+            'That Pixiv artwork is unavailable.',
+          );
+        }
+        return PublicationLinkResolved(
+          post: post,
+          host: parsed.host,
+          kind: 'pixiv',
+        );
     }
   } on DioException catch (e) {
     return PublicationLinkFailed(_dioErrorMessage(e));
+  } on PixivException catch (e) {
+    return PublicationLinkFailed(e.message);
   } on BlueskyException catch (e) {
     return PublicationLinkFailed(e.message);
   } on Object catch (e) {
@@ -257,7 +271,7 @@ Future<String> templateImageUrlForPaste(
     PublicationLinkUnsupported() => throw const TemplateImageUrlException(
       'That is not an image link or a post link. Paste a direct '
       'image URL, or the link of a post on Derpibooru, e621, '
-      'FurAffinity, Twitter or Bluesky.',
+      'FurAffinity, Twitter, Bluesky or Pixiv.',
     ),
   };
 }

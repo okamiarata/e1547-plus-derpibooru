@@ -2,6 +2,7 @@ import 'package:e1547/app/app.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/markup/markup.dart';
 import 'package:e1547/post/post.dart';
+import 'package:e1547/shared/shared.dart';
 import 'package:e1547/topic/topic.dart';
 import 'package:e1547/user/user.dart';
 import 'package:flutter/gestures.dart';
@@ -472,6 +473,7 @@ class _PhilomenaImagePreview extends StatelessWidget {
         constraints: const BoxConstraints(maxHeight: 320),
         child: Image.network(
           url,
+          headers: mediaHttpHeaders(url),
           fit: BoxFit.contain,
           errorBuilder: (context, error, stackTrace) => Text(
             alt.isNotEmpty ? alt : url,

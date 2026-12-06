@@ -332,6 +332,9 @@ String tagPostUrl(String host, int id) {
     // [tagPostToFeedItem]).
     return blueskyPostRefForId(id)?.webUrl ?? 'https://bsky.app/';
   }
+  if (isPixivHost(host)) {
+    return pixivArtworkUrl(pixivDecodePagePostId(id)?.illustId ?? id);
+  }
   return 'https://${_tagPostHost(host)}/posts/$id';
 }
 

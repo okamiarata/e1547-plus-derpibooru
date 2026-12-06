@@ -219,6 +219,7 @@ class E621LinkParser extends BranchLinkParser {
     // navigation only resolves it on a Twitter identity.
     const TwitterLinkParser(),
     const BlueskyLinkParser(),
+    const PixivLinkParser(),
   ];
 }
 
@@ -271,6 +272,32 @@ class BlueskyLinkParser extends LinkParser {
         type: LinkType.user,
         id: parsed.handle,
         host: 'https://bsky.app',
+      ),
+      _ => null,
+    };
+  }
+}
+
+/// Pixiv links (`pixiv.net/artworks/<id>`, `/users/<id>`, with
+/// optional locale prefix): artwork to post, user to profile.
+/// Host-aware like Twitter/Bluesky.
+class PixivLinkParser extends LinkParser {
+  const PixivLinkParser();
+
+  @override
+  Link? parse(String link) {
+    final PixivLink? parsed = parsePixivLink(link);
+    if (parsed == null) return null;
+    return switch (parsed.kind) {
+      'artwork' => Link(
+        type: LinkType.post,
+        id: parsed.id,
+        host: 'https://www.pixiv.net',
+      ),
+      'user' => Link(
+        type: LinkType.user,
+        id: parsed.id,
+        host: 'https://www.pixiv.net',
       ),
       _ => null,
     };

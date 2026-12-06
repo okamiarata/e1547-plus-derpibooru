@@ -51,6 +51,7 @@ IdentityStatus identityStatusWithAvailability(
   bool? fxTwitterAvailable,
   bool? furAffinityAvailable,
   bool? blueskyAvailable,
+  bool? pixivAvailable,
 }) {
   final IdentityStatus status = identityStatus(identity);
   if (status == IdentityStatus.ok &&
@@ -66,6 +67,11 @@ IdentityStatus identityStatusWithAvailability(
   if (status == IdentityStatus.ok &&
       isBlueskyHost(identity.host) &&
       blueskyAvailable == false) {
+    return IdentityStatus.warning;
+  }
+  if (status == IdentityStatus.ok &&
+      isPixivHost(identity.host) &&
+      pixivAvailable == false) {
     return IdentityStatus.warning;
   }
   return status;
@@ -91,6 +97,16 @@ IdentityStatus identityStatus(Identity identity) {
     // error, because guest browsing still works.
     if (identity.username == null) return IdentityStatus.ok;
     return hasBlueskySession(identity.headers)
+        ? IdentityStatus.ok
+        : IdentityStatus.warning;
+  }
+  if (isPixivHost(identity.host)) {
+    // Pixiv has both modes: guest is complete (public works),
+    // signed-in is complete while the website session is stored.
+    // A username without a session is a warning, never an error,
+    // because guest browsing still works.
+    if (identity.username == null) return IdentityStatus.ok;
+    return hasPixivSession(identity.headers)
         ? IdentityStatus.ok
         : IdentityStatus.warning;
   }

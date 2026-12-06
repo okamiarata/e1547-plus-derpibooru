@@ -17,6 +17,7 @@ export 'listenable.dart';
 export 'map.dart';
 export 'media_headers.dart';
 export 'philomena.dart';
+export 'pixiv.dart';
 export 'provider.dart';
 export 'rails.dart';
 export 'share.dart';

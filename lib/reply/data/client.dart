@@ -11,6 +11,9 @@ class ReplyClient {
     if (isBlueskyHost(dio.options.baseUrl)) {
       throw UnsupportedError('Forums are not available on Bluesky.');
     }
+    if (isPixivHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Forums are not available on Pixiv.');
+    }
   }
 
   Future<Reply> get({required int id, CancelToken? cancelToken}) {

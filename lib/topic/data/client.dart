@@ -18,6 +18,9 @@ class TopicClient {
     if (isBlueskyHost(identity.host)) {
       throw UnsupportedError('Forums are not available on Bluesky.');
     }
+    if (isPixivHost(identity.host)) {
+      throw UnsupportedError('Forums are not available on Pixiv.');
+    }
   }
 
   Future<Topic> get({required int id, CancelToken? cancelToken}) {

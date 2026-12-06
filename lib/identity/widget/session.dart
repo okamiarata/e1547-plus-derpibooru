@@ -187,6 +187,202 @@ CookieCapturePage furAffinityWebSessionCapturePage(
   );
 }
 
+/// The WebView page that captures a Pixiv website session
+/// (PHPSESSID). Guest browsing needs no session; sign-in unlocks
+/// R18 works and bookmarks.
+CookieCapturePage pixivWebSessionCapturePage(
+  BuildContext context,
+  Identity identity,
+) {
+  final String host = linkToDisplay(identity.host);
+  return CookieCapturePage(
+    title: Text('Sign in on $host'),
+    initialUrl: 'https://accounts.pixiv.net/login',
+    captureAllCookies: true,
+    useDefaultUserAgent: true,
+    sessionCookieNames: pixivSessionCookieNames,
+    instructions: Text(
+      'Sign in with your Pixiv account (solve the bot check if '
+      'it appears). The app saves the session when the sign-in '
+      'lands — or tap the check button to save it now.',
+      style: Theme.of(context).textTheme.bodySmall,
+    ),
+  );
+}
+
+/// Website session for a Pixiv identity, shown on its Edit
+/// account page. Guest is a complete setup; the session only
+/// unlocks R18 and bookmarks.
+class PixivWebSessionSection extends StatelessWidget {
+  const PixivWebSessionSection({super.key, required this.identity});
+
+  final Identity identity;
+
+  Future<void> disconnect(BuildContext context) async {
+    final IdentityClient client = context.read<IdentityClient>();
+    final Map<String, String> headers = Map.of(identity.headers ?? {});
+    final String? cookie = headers[HttpHeaders.cookieHeader];
+    if (cookie == null) return;
+    final Map<String, String> cookies = parseCookieHeader(cookie)
+      ..removeWhere((name, value) => pixivSessionCookieNames.contains(name));
+    if (cookies.isEmpty) {
+      headers.remove(HttpHeaders.cookieHeader);
+    } else {
+      headers[HttpHeaders.cookieHeader] = cookies.entries
+          .map((entry) => '${entry.key}=${entry.value}')
+          .join('; ');
+    }
+    await client.replace(identity.copyWith(headers: headers));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Identity active = context.watch<IdentityClient>().identity;
+    final bool isActive = active.id == identity.id;
+    final Identity shown = isActive ? active : identity;
+    final bool connected = hasPixivSession(shown.headers);
+    final bool guest = shown.username == null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 24),
+        Text('Website session', style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 8),
+        Text(
+          guest
+              ? 'Guest browsing reads public works. Sign in above '
+                    'first, then connect the website session to '
+                    'unlock R18 works and bookmarks.'
+              : 'Pixiv has no API key: R18 works and bookmarks '
+                    'need a website session. Sign in on the '
+                    'website and the app saves the session.',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Icon(
+              connected || guest ? Icons.check_circle : Icons.warning_amber,
+              size: 18,
+              color: connected || guest
+                  ? Theme.of(context).colorScheme.primary
+                  : Theme.of(context).colorScheme.error,
+            ),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                connected
+                    ? 'Website session connected'
+                    : guest
+                    ? 'Guest — public works only'
+                    : 'No website session connected',
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        if (isActive && !guest) ...[
+          OutlinedButton(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (context) => philomenaDesktopWebView
+                    ? PixivDesktopSessionCapturePage(identity: identity)
+                    : pixivWebSessionCapturePage(context, identity),
+              ),
+            ),
+            child: Text(
+              connected
+                  ? 'Reconnect website session'
+                  : 'Sign in on the website',
+            ),
+          ),
+          if (connected) ...[
+            const SizedBox(height: 8),
+            OutlinedButton(
+              onPressed: () => disconnect(context),
+              child: const Text('Disconnect website session'),
+            ),
+          ],
+        ] else if (!guest)
+          Text(
+            'Activate this account first, then come back here to '
+            'connect its website session.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+      ],
+    );
+  }
+}
+
+/// Amber warning under the drawer profile when the active Pixiv
+/// identity failed its availability check (expired session or
+/// Pixiv not answering). Guest browsing still works.
+class PixivSessionWarning extends StatelessWidget {
+  const PixivSessionWarning({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    Client? client;
+    try {
+      client = context.watch<Client?>();
+    } on Object catch (_) {
+      client = null;
+    }
+    if (client == null || !isPixivHost(client.identity.host)) {
+      return const SizedBox.shrink();
+    }
+    final Client activeClient = client;
+    return ValueListenableBuilder<bool?>(
+      valueListenable: activeClient.accounts.pixivAvailable,
+      builder: (context, available, child) {
+        if (available != false) return const SizedBox.shrink();
+        return ValueListenableBuilder<bool>(
+          valueListenable: activeClient.accounts.pixivSessionExpired,
+          builder: (context, expired, child) {
+            final String message = expired
+                ? 'Pixiv session expired — R18 and bookmarks need '
+                      'sign-in again. Guest browsing still works. '
+                      'Tap to sign in.'
+                : 'Pixiv did not answer — reads may not load. '
+                      'Tap to check the account.';
+            return InkWell(
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (context) =>
+                      IdentityPage(identity: activeClient.identity),
+                ),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 12,
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.warning_amber,
+                      size: 20,
+                      color: Colors.amber[700],
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        message,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
 /// The website sign-in page for an identity's host, used by the
 /// "Host unavailable" Resolve flow (see [HostUnavailablePage]).
 ///
@@ -207,12 +403,18 @@ Widget hostSessionCapturePage(BuildContext context, Identity identity) {
     if (isPhilomenaHost(identity.host)) {
       return PhilomenaDesktopSessionCapturePage(identity: identity);
     }
+    if (isPixivHost(identity.host)) {
+      return PixivDesktopSessionCapturePage(identity: identity);
+    }
   }
   if (isFurAffinityHost(identity.host)) {
     return furAffinityWebSessionCapturePage(context, identity);
   }
   if (isPhilomenaHost(identity.host)) {
     return philomenaWebSessionCapturePage(context, identity);
+  }
+  if (isPixivHost(identity.host)) {
+    return pixivWebSessionCapturePage(context, identity);
   }
   return const CookieCapturePage();
 }

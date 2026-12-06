@@ -16,6 +16,9 @@ class FlagClient {
     if (isBlueskyHost(dio.options.baseUrl)) {
       throw UnsupportedError('Flags are not available on Bluesky.');
     }
+    if (isPixivHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Flags are not available on Pixiv.');
+    }
     return dio
         .get(
           '/post_flags.json',
@@ -33,6 +36,9 @@ class FlagClient {
   Future<void> create(int postId, String flag, {int? parent}) {
     if (isBlueskyHost(dio.options.baseUrl)) {
       throw UnsupportedError('Flags are not available on Bluesky.');
+    }
+    if (isPixivHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Flags are not available on Pixiv.');
     }
     return dio.post(
       '/post_flags.json',

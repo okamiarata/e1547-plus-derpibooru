@@ -86,6 +86,10 @@ class PostClient {
   /// public reads, app-password sign-in for search/likes).
   bool get _isBluesky => isBlueskyHost(identity.host);
 
+  /// Whether this client talks to Pixiv (website ajax JSON:
+  /// guest public works, WebView session for R18/bookmarks).
+  bool get _isPixiv => isPixivHost(identity.host);
+
   /// The Nitter instance this identity searches Twitter through.
   String get _twitterNitterInstance => twitterNitterInstance(identity.headers);
 
@@ -227,6 +231,17 @@ class PostClient {
       throw UnsupportedError('$action is not supported on Bluesky.');
     }
   }
+
+  void _throwIfPixiv(String action) {
+    if (_isPixiv) {
+      throw UnsupportedError('$action is not supported on Pixiv.');
+    }
+  }
+
+  /// Bookmark ids by illust id, from the last fetch of each
+  /// work: un-bookmarking needs the bookmark id, not the
+  /// illust id.
+  final Map<int, int> _pixivBookmarkIds = {};
 
   /// Throws when a FurAffinity action needs a signed-in identity.
   /// FurAffinity has no guest browsing at all: without a session
@@ -680,6 +695,9 @@ class PostClient {
   }
 
   Future<Post> get({required int id, CancelToken? cancelToken}) async {
+    if (_isPixiv) {
+      return _getPixiv(id, cancelToken: cancelToken);
+    }
     if (_isBluesky) {
       return _getBluesky(id, cancelToken: cancelToken);
     }
@@ -790,7 +808,7 @@ class PostClient {
     QueryMap? query,
     CancelToken? cancelToken,
   }) {
-    if (_isTwitter || _isDeviantArt || _isYerf || _isBluesky) {
+    if (_isTwitter || _isDeviantArt || _isYerf || _isBluesky || _isPixiv) {
       // Text-only tweets/posts have no file (the tile shows the
       // unavailable icon and the detail page shows the text), so
       // the file-null filter would drop them: only Flash posts
@@ -829,6 +847,14 @@ class PostClient {
     QueryMap? query,
     CancelToken? cancelToken,
   }) {
+    if (_isPixiv) {
+      return _searchPixiv(
+        page: page,
+        limit: limit,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
     if (_isBluesky) {
       return _searchBluesky(
         page: page,
@@ -1048,6 +1074,17 @@ class PostClient {
     CancelToken? cancelToken,
   }) async {
     if (ids.isEmpty) return [];
+    if (_isPixiv) {
+      final List<Post> found = [];
+      for (final int id in ids) {
+        try {
+          found.add(await get(id: id, cancelToken: cancelToken));
+        } on Object catch (_) {
+          continue;
+        }
+      }
+      return found;
+    }
     if (_isBluesky) {
       return _blueskyByIds(ids, cancelToken: cancelToken);
     }
@@ -1131,6 +1168,7 @@ class PostClient {
     _throwIfDeviantArt('Artist recommendations');
     _throwIfYerf('Artist recommendations');
     _throwIfBluesky('Artist recommendations');
+    _throwIfPixiv('Artist recommendations');
     return dio
         .get(
           '/posts/$id/similar/artist.json',
@@ -1179,6 +1217,36 @@ class PostClient {
         cancelToken: cancelToken,
       );
     }
+    if (_isPixiv) {
+      // Pixiv search has no reliable OR operator in this adapter:
+      // joining subscribed tags would silently become an AND
+      // search. Fetch each tag's same page and merge newest-first,
+      // deduped by artwork id. The 40-tag cap mirrors the generic
+      // OR chunk below so a huge subscription list cannot fan out
+      // into unbounded ajax requests.
+      final List<String> subscribed = tags
+          .map((tag) => tag.trim())
+          .where((tag) => tag.isNotEmpty && !tag.contains(':'))
+          .take(40)
+          .toList();
+      if (subscribed.isEmpty) return [];
+      final List<List<Post>> pages = await Future.wait([
+        for (final String tag in subscribed)
+          this.page(
+            page: page,
+            query: {'tags': tag},
+            limit: limit,
+            cancelToken: cancelToken,
+          ),
+      ]);
+      final Set<int> seen = {};
+      final List<Post> merged = [
+        for (final List<Post> posts in pages)
+          for (final Post post in posts)
+            if (seen.add(post.id)) post,
+      ]..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      return merged;
+    }
     tags = tags.where((e) => !e.contains(' ') && !e.contains(':')).toList();
     if (tags.isEmpty) return [];
     int max = 40;
@@ -1208,6 +1276,7 @@ class PostClient {
     _throwIfDeviantArt('Editing posts');
     _throwIfYerf('Editing posts');
     _throwIfBluesky('Editing posts');
+    _throwIfPixiv('Editing posts');
     return dio.put('/posts/$id.json', data: FormData.fromMap(data));
   }
 
@@ -1223,6 +1292,7 @@ class PostClient {
     _throwIfYerf('Voting');
     // Bluesky has likes (the heart), not up/down votes.
     _throwIfBluesky('Voting');
+    _throwIfPixiv('Voting');
     if (_isPhilomena) {
       // Philomena votes live on the website, not in the JSON API
       // (there is no vote route under /api/v1/json — verified live:
@@ -1262,6 +1332,20 @@ class PostClient {
     _throwIfTwitter('Server-side favorites');
     _throwIfDeviantArt('Server-side favorites');
     _throwIfYerf('Server-side favorites');
+    if (_isPixiv) {
+      final int? selfId = _pixivSelfId();
+      if (selfId == null || !hasPixivSession(identity.headers)) {
+        throw const PixivException(
+          'Pixiv bookmarks need sign-in. $pixivSessionHelp',
+        );
+      }
+      return _searchPixiv(
+        page: page,
+        limit: limit,
+        query: {'tags': 'fav:$selfId'},
+        cancelToken: cancelToken,
+      ).then(_filterTwitter);
+    }
     if (_isBluesky) {
       // Favorites are the signed-in actor's likes.
       final String? username = identity.username;
@@ -1323,6 +1407,7 @@ class PostClient {
   }
 
   Future<void> addFavorite(int postId) {
+    if (_isPixiv) return _pixivSetBookmark(postId, bookmark: true);
     if (_isBluesky) return _blueskySetLike(postId, like: true);
     _throwIfTwitter('Adding server-side favorites');
     _throwIfDeviantArt('Adding server-side favorites');
@@ -1345,6 +1430,7 @@ class PostClient {
   }
 
   Future<void> removeFavorite(int postId) {
+    if (_isPixiv) return _pixivSetBookmark(postId, bookmark: false);
     if (_isBluesky) return _blueskySetLike(postId, like: false);
     _throwIfTwitter('Removing server-side favorites');
     _throwIfDeviantArt('Removing server-side favorites');
@@ -2184,5 +2270,320 @@ class PostClient {
       data: {'repo': did, 'collection': 'app.bsky.feed.like', 'rkey': rkey},
     );
     _blueskyLikeUris.remove(postId);
+  }
+
+  // ----------------------------------------------------------------
+  // Pixiv
+  // ----------------------------------------------------------------
+
+  int? _pixivSelfId() =>
+      pixivUserIdFromSession(identity.headers) ??
+      int.tryParse(identity.username ?? '');
+
+  void _pixivRememberBookmark(int illustId, Map<String, dynamic> json) {
+    final ({bool bookmarked, int? bookmarkId}) state = pixivBookmarkState(json);
+    if (state.bookmarkId != null) {
+      _pixivBookmarkIds[illustId] = state.bookmarkId!;
+    } else if (!state.bookmarked) {
+      _pixivBookmarkIds.remove(illustId);
+    }
+  }
+
+  Future<Post> _getPixiv(int id, {CancelToken? cancelToken}) async {
+    final ({int illustId, int page})? decoded = pixivDecodePagePostId(id);
+    final int illustId = decoded?.illustId ?? id;
+    final int page = decoded?.page ?? 0;
+    final Map<String, dynamic> json = await pixivAjaxGet(
+      dio,
+      '/ajax/illust/$illustId',
+      queryParameters: {'lang': 'en'},
+      cancelToken: cancelToken,
+    );
+    final Object? body = json['body'];
+    if (body is Map) {
+      _pixivRememberBookmark(
+        illustId,
+        body.map((k, v) => MapEntry(k.toString(), v)),
+      );
+    }
+    List<Object?>? pages;
+    if (page > 0) {
+      final Map<String, dynamic> pagesJson = await pixivAjaxGet(
+        dio,
+        '/ajax/illust/$illustId/pages',
+        queryParameters: {'lang': 'en'},
+        cancelToken: cancelToken,
+      );
+      final Object? pagesBody = pagesJson['body'];
+      if (pagesBody is List) pages = pagesBody.cast<Object?>();
+    }
+    final Post? post = pixivPostFromDetail(json, page: page, pages: pages);
+    if (post == null) {
+      throw const PixivException(
+        'That Pixiv artwork is unavailable (deleted, private, or '
+        'R18 without sign-in).',
+      );
+    }
+    return post;
+  }
+
+  Future<List<Post>> _searchPixiv({
+    int? page,
+    int? limit,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final String tags = query?['tags'] ?? '';
+    final PixivSearchQuery translated = pixivSearchQuery(tags);
+    final int pageNumber = page ?? 1;
+    switch (translated.kind) {
+      case PixivQueryKind.artwork:
+        return [
+          await _getPixiv(translated.illustId!, cancelToken: cancelToken),
+        ];
+      case PixivQueryKind.pages:
+        final int illustId = translated.illustId!;
+        final Map<String, dynamic> json = await pixivAjaxGet(
+          dio,
+          '/ajax/illust/$illustId',
+          queryParameters: {'lang': 'en'},
+          cancelToken: cancelToken,
+        );
+        final Map<String, dynamic> pagesJson = await pixivAjaxGet(
+          dio,
+          '/ajax/illust/$illustId/pages',
+          queryParameters: {'lang': 'en'},
+          cancelToken: cancelToken,
+        );
+        final Object? pagesBody = pagesJson['body'];
+        final List<Object?> pages = pagesBody is List
+            ? pagesBody.cast<Object?>()
+            : const [];
+        final List<Post> children = [
+          for (int i = 1; i < pages.length; i++)
+            if (pixivPostFromDetail(json, page: i, pages: pages)
+                case final Post post)
+              post,
+        ];
+        final int perPage = limit ?? 75;
+        final int start = (pageNumber - 1) * perPage;
+        if (start >= children.length) return [];
+        return children.sublist(start).take(perPage).toList();
+      case PixivQueryKind.ranking:
+        final Map<String, dynamic> json = await pixivAjaxGet(
+          dio,
+          '/ranking.php',
+          queryParameters: {
+            'mode': 'daily',
+            'content': 'illust',
+            'format': 'json',
+            'p': pageNumber,
+          },
+          cancelToken: cancelToken,
+        );
+        return pixivPostsFromRanking(json);
+      case PixivQueryKind.author:
+        return _pixivAuthorWorks(
+          translated.userId!,
+          page: pageNumber,
+          cancelToken: cancelToken,
+        );
+      case PixivQueryKind.bookmarks:
+        final int offset = (pageNumber - 1) * 48;
+        final Map<String, dynamic> json = await pixivAjaxGet(
+          dio,
+          '/ajax/user/${translated.userId}/illusts/bookmarks',
+          queryParameters: {
+            'tag': '',
+            'offset': offset,
+            'limit': 48,
+            'rest': 'show',
+            'lang': 'en',
+          },
+          cancelToken: cancelToken,
+        );
+        final List<Post> posts = pixivPostsFromBookmarks(json);
+        return posts;
+      case PixivQueryKind.search:
+        final String word = translated.word;
+        final Map<String, dynamic> json = await pixivAjaxGet(
+          dio,
+          '/ajax/search/artworks/${Uri.encodeComponent(word)}',
+          queryParameters: {
+            'word': word,
+            'order': translated.order,
+            'mode': translated.mode,
+            'p': pageNumber,
+            's_mode': 's_tag',
+            'type': 'all',
+            'lang': 'en',
+          },
+          cancelToken: cancelToken,
+        );
+        return pixivPostsFromSearch(json);
+    }
+  }
+
+  /// An author's works: profile/top lists the work ids, then
+  /// profile/illusts hydrates one page of them (48 at a time,
+  /// newest first).
+  Future<List<Post>> _pixivAuthorWorks(
+    int userId, {
+    required int page,
+    CancelToken? cancelToken,
+  }) async {
+    final Map<String, dynamic> top = await pixivAjaxGet(
+      dio,
+      '/ajax/user/$userId/profile/top',
+      queryParameters: {'lang': 'en'},
+      cancelToken: cancelToken,
+    );
+    final Object? body = top['body'];
+    final Set<int> ids = {};
+    if (body is Map) {
+      for (final String section in ['illusts', 'manga']) {
+        final Object? works = body[section];
+        if (works is Map) {
+          for (final Object? key in works.keys) {
+            final int? id = int.tryParse(key.toString());
+            if (id != null) ids.add(id);
+          }
+        }
+      }
+    }
+    final List<int> sorted = ids.toList()..sort((a, b) => b.compareTo(a));
+    const int perPage = 48;
+    final int start = (page - 1) * perPage;
+    if (start >= sorted.length) return [];
+    final List<int> slice = sorted.sublist(start).take(perPage).toList();
+    final Map<String, dynamic> json = await pixivAjaxGet(
+      dio,
+      '/ajax/user/$userId/profile/illusts',
+      queryParameters: {
+        'ids[]': slice,
+        'work_category': 'illustManga',
+        'is_first_page': page == 1 ? 1 : 0,
+        'lang': 'en',
+      },
+      cancelToken: cancelToken,
+    );
+    return pixivPostsFromWorks(json);
+  }
+
+  /// Bookmark/un-bookmark (the heart). Writes need the website
+  /// session plus the CSRF token from a Pixiv page.
+  Future<void> _pixivSetBookmark(int postId, {required bool bookmark}) async {
+    if (!hasPixivSession(identity.headers)) {
+      throw const PixivException(
+        'Pixiv bookmarks need sign-in. $pixivSessionHelp',
+      );
+    }
+    final int illustId = pixivDecodePagePostId(postId)?.illustId ?? postId;
+    final String token = await _pixivCsrfToken();
+    try {
+      if (bookmark) {
+        final Response response = await dio.post(
+          '$pixivBaseUrl/ajax/illusts/bookmarks/add',
+          data: {
+            'illust_id': illustId.toString(),
+            'restrict': 0,
+            'comment': '',
+            'tags': <String>[],
+          },
+          options: Options(
+            headers: {'Referer': '$pixivBaseUrl/', 'x-csrf-token': token},
+            validateStatus: (status) => status != null && status < 500,
+          ),
+        );
+        _pixivThrowOnAjaxError(response);
+        final Object? data = response.data;
+        if (data is Map) {
+          final Object? body = data['body'];
+          if (body is Map) {
+            final int id =
+                int.tryParse(body['last_bookmark_id']?.toString() ?? '') ?? 0;
+            if (id > 0) _pixivBookmarkIds[illustId] = id;
+          }
+        }
+        return;
+      }
+      int? bookmarkId = _pixivBookmarkIds[illustId];
+      if (bookmarkId == null) {
+        // Cold toggle: fetch the detail to learn the bookmark id.
+        await _getPixiv(illustId);
+        bookmarkId = _pixivBookmarkIds[illustId];
+      }
+      if (bookmarkId == null) return;
+      final Response response = await dio.post(
+        '$pixivBaseUrl/ajax/illusts/bookmarks/delete',
+        data: {'bookmark_id': bookmarkId.toString()},
+        options: Options(
+          headers: {'Referer': '$pixivBaseUrl/', 'x-csrf-token': token},
+          validateStatus: (status) => status != null && status < 500,
+        ),
+      );
+      _pixivThrowOnAjaxError(response);
+      _pixivBookmarkIds.remove(illustId);
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 403) {
+        throw const PixivChallengeException();
+      }
+      throw PixivException(
+        'Pixiv bookmark failed (HTTP ${e.response?.statusCode}). '
+        'Try again later.',
+        statusCode: e.response?.statusCode,
+      );
+    }
+  }
+
+  void _pixivThrowOnAjaxError(Response response) {
+    final Object? data = response.data;
+    if (data is String && isPixivChallengeHtml(data)) {
+      throw const PixivChallengeException();
+    }
+    if (data is Map && data['error'] == true) {
+      throw PixivException(
+        'Pixiv: ${data['message'] ?? 'bookmark failed'}',
+        statusCode: response.statusCode,
+      );
+    }
+    if ((response.statusCode ?? 200) >= 400) {
+      if (response.statusCode == 403) {
+        throw const PixivChallengeException();
+      }
+      throw PixivException(
+        'Pixiv answered HTTP ${response.statusCode}. Try again later.',
+        statusCode: response.statusCode,
+      );
+    }
+  }
+
+  Future<String> _pixivCsrfToken() async {
+    final Response response;
+    try {
+      response = await dio.get(
+        '$pixivBaseUrl/',
+        options: Options(
+          responseType: ResponseType.plain,
+          headers: const {'Referer': '$pixivBaseUrl/'},
+          validateStatus: (status) => status != null && status < 500,
+        ),
+      );
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 403) {
+        throw const PixivChallengeException();
+      }
+      throw const PixivException(
+        'Could not reach Pixiv to bookmark. Try again later.',
+      );
+    }
+    final Object? data = response.data;
+    final String? token = data is String ? pixivCsrfToken(data) : null;
+    if (token == null) {
+      throw const PixivException(
+        'Pixiv session expired or challenged. $pixivSessionHelp',
+      );
+    }
+    return token;
   }
 }

@@ -243,8 +243,14 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
     final Uri? uri = Uri.tryParse(url);
     if (uri == null) return;
     final bool isFurAffinity = isFurAffinityHost(context.read<Client>().host);
+    final bool isPixiv = isPixivHost(context.read<Client>().host);
     final String path = uri.path;
-    if (!isFurAffinity && path != '/' && !path.startsWith('/user/')) return;
+    if (!isFurAffinity &&
+        !isPixiv &&
+        path != '/' &&
+        !path.startsWith('/user/')) {
+      return;
+    }
     final List<Cookie> cookies = await _readCaptureCookies();
     if (!mounted || _autoSaved) return;
     final Set<String> present = cookies.map((cookie) => cookie.name).toSet();
@@ -265,6 +271,19 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
       if (!mounted || _autoSaved) return;
       if (html == null ||
           !furAffinityCaptureShouldAutoSave(
+            presentCookieNames: present,
+            pageHtml: html,
+          )) {
+        return;
+      }
+    } else if (isPixiv) {
+      // Same lesson as FurAffinity: PHPSESSID exists for guests
+      // and the jar keeps the old session, so only a page naming
+      // the signed-in user proves a fresh login.
+      final String? html = await _readCapturePageHtml();
+      if (!mounted || _autoSaved) return;
+      if (html == null ||
+          !pixivCaptureShouldAutoSave(
             presentCookieNames: present,
             pageHtml: html,
           )) {

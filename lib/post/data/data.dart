@@ -12,6 +12,7 @@ export 'params.dart';
 export 'philomena.dart';
 export 'philomena_desktop.dart';
 export 'philomena_web.dart';
+export 'pixiv.dart';
 export 'post.dart';
 export 'query.dart';
 export 'twitter.dart';

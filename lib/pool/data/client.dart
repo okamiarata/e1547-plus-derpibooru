@@ -45,6 +45,8 @@ class PoolClient {
 
   bool get _isBluesky => isBlueskyHost(identity.host);
 
+  bool get _isPixiv => isPixivHost(identity.host);
+
   /// Query parameters authenticating a Philomena request, or empty
   /// when anonymous.
   Map<String, String> get _philomenaAuth =>
@@ -79,6 +81,9 @@ class PoolClient {
     if (_isBluesky) {
       throw UnsupportedError('Pools are not available on Bluesky.');
     }
+    if (_isPixiv) {
+      throw UnsupportedError('Pools are not available on Pixiv.');
+    }
     if (_isFurAffinity) {
       // FurAffinity has no pools (its folders are not pools).
       throw UnsupportedError('Pools are not available on FurAffinity.');
@@ -108,6 +113,9 @@ class PoolClient {
     }
     if (_isBluesky) {
       throw UnsupportedError('Pools are not available on Bluesky.');
+    }
+    if (_isPixiv) {
+      throw UnsupportedError('Pools are not available on Pixiv.');
     }
     if (_isFurAffinity) {
       throw UnsupportedError('Pools are not available on FurAffinity.');

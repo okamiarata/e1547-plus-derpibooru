@@ -35,6 +35,16 @@ class IdentityPage extends StatelessWidget {
           );
           return;
         }
+        if (isPixivHost(active.host)) {
+          Navigator.of(context).pushReplacement(
+            MaterialPageRoute(
+              builder: (context) => philomenaDesktopWebView
+                  ? PixivDesktopSessionCapturePage(identity: active)
+                  : pixivWebSessionCapturePage(context, active),
+            ),
+          );
+          return;
+        }
         if (isFurAffinityHost(active.host)) {
           Navigator.of(context).pushReplacement(
             MaterialPageRoute(
@@ -109,6 +119,11 @@ class IdentityPage extends StatelessWidget {
                     child: FurAffinityWebSessionSection(
                       identity: editedIdentity,
                     ),
+                  ),
+                if (editedIdentity != null && isPixivHost(editedIdentity.host))
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: PixivWebSessionSection(identity: editedIdentity),
                   ),
                 if (editedIdentity != null &&
                     isBlueskyHost(editedIdentity.host))

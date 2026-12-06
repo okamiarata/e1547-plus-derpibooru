@@ -4132,8 +4132,8 @@ def main() -> int:
           (root / "CHARACTERS_SYNC.md").read_text())
 
     # --- round 24 (J): DeviantArt via public RSS + oEmbed and
-    # yerf as read-only guest sources; anthro.art stays
-    # unimplemented (no public API). ---
+    # yerf as read-only guest sources; anthro.art is viable but
+    # stays unimplemented pending phone verification. ---
     da_shared_src = (
         root / "lib/shared/data/deviantart.dart").read_text()
     da_post_src = (root / "lib/post/data/deviantart.dart").read_text()
@@ -4159,7 +4159,7 @@ def main() -> int:
           and "OAuth" in (root / "NEW_SOURCES.md").read_text())
     check("round24-J: yerf archive adapter (guest, browse by "
           "artist) with a favicon, and anthro.art documented as "
-          "not viable, not implemented",
+          "viable, not implemented",
           "isYerfHost" in yerf_shared_src
           and "yerfPostId" in yerf_shared_src
           and "parseYerfLink" in yerf_shared_src
@@ -4171,7 +4171,7 @@ def main() -> int:
           and "yerfArtistNameFromHtml" in yerf_post_src
           and "Yerf Archive" in presets_src
           and (root / "assets/icon/favicons/yerf.metafur.org.png").exists()
-          and "anthro.art — not viable, not implemented" in
+          and "anthro.art — viable, not implemented" in
           (root / "NEW_SOURCES.md").read_text()
           and not (root / "lib/shared/data/anthroart.dart").exists()
           and "anthro.art" not in presets_src)
@@ -4197,6 +4197,31 @@ def main() -> int:
           and "fetchBlueskyPostByLink" in bluesky_post_src
           and "'Bluesky'" in presets_src
           and "app password" in (root / "BLUESKY.md").read_text())
+
+    # --- Pixiv: guest public works plus website-session sign-in
+    # over the site ajax endpoints (see PIXIV.md). No borrowed
+    # app-API credentials and no credential-dependent live checks.
+    pixiv_shared_src = (
+        root / "lib/shared/data/pixiv.dart").read_text()
+    pixiv_post_src = (
+        root / "lib/post/data/pixiv.dart").read_text()
+    pixiv_doc = (root / "PIXIV.md").read_text()
+    check("pixiv: website ajax adapter (guest, PHPSESSID sign-in, "
+          "xRestrict rating, manga pages, pximg Referer)",
+          "isPixivHost" in pixiv_shared_src
+          and "pixivSessionCookieNames" in pixiv_shared_src
+          and "pixivCaptureShouldAutoSave" in pixiv_shared_src
+          and "pixivSearchQuery" in pixiv_shared_src
+          and "pixivRatingName" in pixiv_shared_src
+          and "parsePixivLink" in pixiv_shared_src
+          and "pixivPostFromListItem" in pixiv_post_src
+          and "pixivPostFromDetail" in pixiv_post_src
+          and "fetchPixivPostByLink" in pixiv_post_src
+          and "pixivAjaxGet" in pixiv_post_src
+          and "'Pixiv'" in presets_src
+          and "PHPSESSID" in pixiv_doc
+          and "i.pximg.net" in pixiv_doc
+          and "No borrowed" in pixiv_doc)
 
     # --- round 24 (status): Twitter availability also proves the
     # Nitter instance, and FurAffinity availability proves the

@@ -117,6 +117,25 @@ class FurAffinityDesktopSessionCapturePage extends DesktopSessionCapturePage {
        );
 }
 
+/// The desktop capture page for Pixiv: sign-in on the website,
+/// session is the PHPSESSID cookie. Guest browsing needs none.
+class PixivDesktopSessionCapturePage extends DesktopSessionCapturePage {
+  const PixivDesktopSessionCapturePage({super.key, required super.identity})
+    : super(
+        signInPath: '/login',
+        sessionCookieNames: pixivSessionCookieNames,
+        instructions:
+            'Sign in with your Pixiv account in the browser '
+            'window that just opened (solve the bot check if it '
+            'appears). Then tap Save below — or just close the '
+            'browser window, and the app saves the session.',
+        notSignedInMessage:
+            'No website session found yet — sign in on the '
+            'website first, then tap Save.',
+        saveSession: savePixivDesktopWebSession,
+      );
+}
+
 class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
   Webview? _webview;
   Timer? _poll;
@@ -139,6 +158,14 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
   bool get _signedIn {
     if (isFurAffinityHost(widget.identity.host)) {
       return furAffinityCaptureHasSession(_cookies.keys);
+    }
+    if (isPixivHost(widget.identity.host)) {
+      // A signed-in PHPSESSID embeds the numeric user id
+      // (<id>_<token>); the guest mint does not.
+      final String? value = _cookies['PHPSESSID'];
+      if (value == null) return false;
+      final int split = value.indexOf('_');
+      return split > 0 && int.tryParse(value.substring(0, split)) != null;
     }
     return widget.sessionCookieNames.any(_cookies.containsKey);
   }
@@ -427,6 +454,12 @@ Future<bool> saveDesktopWebSession({
   if (isFurAffinityHost(identity.host)) {
     return furAffinityCaptureHasSession(cookies.keys);
   }
+  if (isPixivHost(identity.host)) {
+    final String? value = cookies['PHPSESSID'];
+    if (value == null) return false;
+    final int split = value.indexOf('_');
+    return split > 0 && int.tryParse(value.substring(0, split)) != null;
+  }
   return sessionCookieNames.any(cookies.containsKey);
 }
 
@@ -458,6 +491,21 @@ Future<bool> saveFurAffinityDesktopWebSession({
   identity: identity,
   cookies: cookies,
   sessionCookieNames: furAffinitySessionCookieNames,
+  userAgent: userAgent,
+);
+
+/// Saves a Pixiv website session captured from a desktop
+/// browser window (see [saveDesktopWebSession]).
+Future<bool> savePixivDesktopWebSession({
+  required IdentityClient client,
+  required Identity identity,
+  required Map<String, String> cookies,
+  String? userAgent,
+}) => saveDesktopWebSession(
+  client: client,
+  identity: identity,
+  cookies: cookies,
+  sessionCookieNames: pixivSessionCookieNames,
   userAgent: userAgent,
 );
 

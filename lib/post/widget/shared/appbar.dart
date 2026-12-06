@@ -46,6 +46,7 @@ List<PopupMenuItem<VoidCallback>> postMenuUserActions(
   // Bluesky, Twitter, DeviantArt and Yerf have no post editing,
   // comments section, reports or flags in the app.
   if (isBlueskyHost(host) ||
+      isPixivHost(host) ||
       isTwitterHost(host) ||
       isDeviantArtHost(host) ||
       isYerfHost(host)) {

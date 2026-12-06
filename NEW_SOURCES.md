@@ -1,7 +1,10 @@
 # New sources: DeviantArt (RSS), yerf, anthro.art
 
 Bluesky (guest + app-password sign-in, official AT Protocol
-API) is documented separately in `BLUESKY.md`.
+API) is documented separately in `BLUESKY.md`. Pixiv (guest
+public works + website-session sign-in for R18/bookmarks,
+website ajax only, no borrowed app-API credentials) is
+documented separately in `PIXIV.md`.
 
 New read-only guest sources added in round 24 (2026-12-03), workstream J.
 The research that drove this is
@@ -186,35 +189,17 @@ client end to end (front page, artist gallery by slug and by
 `user:`, multi-term search error, cached detail, artist profile,
 unsupported actions).
 
-## anthro.art — not viable, not implemented
+## anthro.art — viable, not implemented
 
-anthro.art is **not implemented**, deliberately. From the research
-(verified live 2026-12-03):
-
-- A closed-source Vue SPA by a single developer (Kameloh), launched
-  in closed alpha (invite-only) in July 2023. **No public API**,
-  no documentation, no repository, no verifiable JSON endpoint.
-- The front page shows only the news board for guests; `/posts/` is
-  nearly empty for guests; there is **no public listing and no
-  public search**.
-- A single post page (`/p/<id>/`, e.g. `/p/824/`) *is* public and
-  readable, but the content arrives as unresolved Vue templates
-  (`{{ formattedTotalComments }}`, `{{ viewTypeText }}`) and the
-  main image is not in the static HTML at all — the data loads via
-  JS/XHR endpoints that cannot be discovered with a text fetch.
-- **Activity signals are stale**: the news board stops in October
-  2023 and the development Patreon in August 2023; the developer
-  mentions working on another site (`kame.art`). Before any work,
-  someone with an account would have to confirm the site is still
-  alive and has new content.
-
-What it would take (not started): a real-browser investigation
-with a signed-in session — open `/posts/`, a profile and a search,
-capture the XHR calls (method, URL, parameters, JSON), and only
-then design a client (most likely WebView login with session
-cookies, like FurAffinity, plus HTTP calls replicating the
-discovered XHR). Do not implement an anthro.art adapter from
-guessed endpoints.
+anthro.art is **not implemented yet**. The older verdict above
+was superseded by fresh probes on 2026-12-05: public listing
+data is embedded as JSON in the HTML, pagination is 0-based
+(`pageno=`), thumbnails derive the full image by removing the
+`_325` suffix, detail rating is `viewType` 1–5 while list items
+carry `isNsfw`, and guests only receive Everyone+Teen content
+server-side. A future adapter still needs phone verification
+for rating tiers, multi-image works, video and login behavior;
+do not treat this note as an implemented source.
 
 ## What is left pending
 
@@ -230,8 +215,8 @@ guessed endpoints.
 - **yerf on a real device**: parsing is verified against live
   HTML, but the client flow (front page → artist gallery →
   detail) has only run against the local test server.
-- **anthro.art**: nothing, until the XHR investigation above
-  happens and the site is confirmed alive.
+- **anthro.art**: viable but not implemented; phone verification
+  is still needed before building it.
 - **Mapping checks**: the philomena mapping script checks for
   these sources are *not* in this round — see the report for the
   list to add (the parent agent owns `tool/philomena_mapping_check.py`

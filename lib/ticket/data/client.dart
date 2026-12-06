@@ -16,6 +16,9 @@ class TicketClient {
     if (isBlueskyHost(dio.options.baseUrl)) {
       throw UnsupportedError('Reports are not available on Bluesky.');
     }
+    if (isPixivHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Reports are not available on Pixiv.');
+    }
     return dio.post(
       '/tickets',
       queryParameters: {

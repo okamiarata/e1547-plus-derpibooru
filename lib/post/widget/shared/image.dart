@@ -176,6 +176,7 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       _wide ? widget.cacheSize : null,
       CachedNetworkImageProvider(
         url,
+        headers: mediaHttpHeaders(url),
         cacheManager: context.read<BaseCacheManager>(),
       ),
     );
@@ -235,6 +236,8 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       fadeInDuration: fades,
       fadeOutDuration: fades,
       imageUrl: url,
+      httpHeaders: mediaHttpHeaders(url),
+      cacheManager: context.read<BaseCacheManager>(),
       errorWidget: (context, url, error) {
         load?.report(url, ImageFailed(error));
         if (!widget.stacked) return const SizedBox.shrink();
@@ -258,7 +261,6 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
           : null,
       memCacheWidth: _wide ? null : widget.cacheSize,
       memCacheHeight: _wide ? widget.cacheSize : null,
-      cacheManager: context.read<BaseCacheManager>(),
     );
   }
 }

@@ -20,6 +20,7 @@ class UserDrawerHeader extends StatelessWidget {
           FurAffinityWebSessionWarning(),
           TwitterNitterInstanceWarning(),
           BlueskySessionWarning(),
+          PixivSessionWarning(),
         ],
       ),
     );

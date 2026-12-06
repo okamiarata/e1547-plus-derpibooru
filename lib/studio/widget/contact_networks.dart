@@ -16,7 +16,7 @@ import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 ///
 /// Brand icons come from `font_awesome_flutter` where they exist
 /// (Telegram, Instagram, X/Twitter, Discord, Facebook, Bluesky,
-/// Mastodon, WhatsApp). FurAffinity and Barq have NO brand icon in
+/// Mastodon, WhatsApp, Pixiv). FurAffinity and Barq have NO brand icon in
 /// Font Awesome, so both share ONE consistent fallback: the solid
 /// paw — both are furry sites, and one fallback keeps the list
 /// looking uniform instead of two different stand-ins. Unknown
@@ -39,6 +39,7 @@ Widget networkIcon(String? network, {double? size}) {
     String _ when name.contains('bluesky') => FontAwesomeIcons.bluesky,
     String _ when name.contains('mastodon') => FontAwesomeIcons.mastodon,
     String _ when name.contains('whatsapp') => FontAwesomeIcons.whatsapp,
+    String _ when name.contains('pixiv') => FontAwesomeIcons.pixiv,
     String _ when name.contains('furaffinity') || name.contains('barq') =>
       FontAwesomeIcons.paw,
     _ => null,
@@ -95,6 +96,8 @@ String _bareHost(String host) {
 ///   uploader search).
 /// - Bluesky (`bsky.app`): `/profile/<handle>` → the
 ///   `user:<handle>` author feed (the handle keeps its dots).
+/// - Pixiv (`pixiv.net`): `/users/<id>` (optional locale prefix)
+///   → the `user:<id>` author works search.
 ///
 /// Post links (`…/images/<id>`, `…/posts/<id>`, `…/view/<id>`)
 /// are NOT artist pages and return null — the caller opens those
@@ -135,6 +138,18 @@ String _bareHost(String host) {
     tagsFor = (name) => 'user:$name';
     if (segments.length >= 2 && segments[0] == 'profile') {
       artist = Uri.decodeComponent(segments[1]);
+    }
+  } else if (host == 'pixiv.net') {
+    tagsFor = (name) => 'user:$name';
+    final List<String> pixivSegments =
+        segments.length >= 3 &&
+            RegExp(r'^[a-z]{2}(-[a-z]{2})?$').hasMatch(segments.first)
+        ? segments.sublist(1)
+        : segments;
+    if (pixivSegments.length >= 2 &&
+        pixivSegments[0] == 'users' &&
+        int.tryParse(pixivSegments[1]) != null) {
+      artist = pixivSegments[1];
     }
   } else {
     return null;

@@ -50,7 +50,7 @@ Dio createDefaultDio(
   for (final String key in blueskySessionHeaders) {
     headers.remove(key);
   }
-  if (isBlueskyHost(identity.host)) {
+  if (isBlueskyHost(identity.host) || isPixivHost(identity.host)) {
     // A Bluesky identity never carries a Basic Authorization
     // header (sign-in is the app-password session above); drop a
     // stale one so it cannot leak to the API or image hosts.
@@ -67,7 +67,9 @@ Dio createDefaultDio(
         // it was solved under on FurAffinity. Other hosts keep the
         // app's agent, which identifies the app.
         HttpHeaders.userAgentHeader:
-            isPhilomenaHost(identity.host) || isFurAffinityHost(identity.host)
+            isPhilomenaHost(identity.host) ||
+                isFurAffinityHost(identity.host) ||
+                isPixivHost(identity.host)
             ? philomenaBrowserUserAgent(identity.headers) ??
                   AppInfo.instance.userAgent
             : AppInfo.instance.userAgent,
@@ -93,7 +95,9 @@ Dio createDefaultDio(
   // challenge page (HTTP 200, no csrf meta) even right after a fresh
   // reconnect. dart:io has no automatic cookie handling and sends
   // the stored Cookie header verbatim. Other hosts keep Cronet.
-  if (isPhilomenaHost(identity.host) || isFurAffinityHost(identity.host)) {
+  if (isPhilomenaHost(identity.host) ||
+      isFurAffinityHost(identity.host) ||
+      isPixivHost(identity.host)) {
     dio.httpClientAdapter = IOHttpClientAdapter();
   } else {
     dio.httpClientAdapter = NativeAdapter();

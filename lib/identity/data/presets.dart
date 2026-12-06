@@ -42,6 +42,10 @@ class SourcePreset {
   /// Whether the site is Bluesky (AT Protocol: guest public
   /// reads, optional app-password sign-in for search and likes).
   bool get isBluesky => isBlueskyHost(host);
+
+  /// Whether the site is Pixiv (website ajax JSON: guest public
+  /// works, optional WebView sign-in for R18/bookmarks).
+  bool get isPixiv => isPixivHost(host);
 }
 
 /// The sites the app supports, in picker order.
@@ -81,6 +85,11 @@ const List<SourcePreset> sourcePresets = [
   // (never the main password) that unlocks hashtag/text search,
   // the timeline and likes. See BLUESKY.md.
   SourcePreset(name: 'Bluesky', host: 'https://bsky.app'),
+  // Pixiv has no official reader API: the adapter uses the
+  // website's ajax JSON. Guest reads public works; the optional
+  // sign-in is a website session (PHPSESSID from a WebView)
+  // unlocking R18 and bookmarks. See PIXIV.md.
+  SourcePreset(name: 'Pixiv', host: 'https://www.pixiv.net'),
 ];
 
 /// The preset for [host] (a full URL or a bare hostname), or `null`
