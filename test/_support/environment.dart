@@ -42,6 +42,7 @@ class TestEnvironment {
   static Future<TestEnvironment> start({
     List<String> denylist = const [],
     Credentials? credentials,
+    String? host,
   }) async {
     SharedPreferences.setMockInitialValues({});
     final AppDatabase sqlite = AppDatabase(NativeDatabase.memory());
@@ -62,15 +63,15 @@ class TestEnvironment {
       traits: traits,
       settings: Settings(await SharedPreferences.getInstance()),
     );
-    await env._connect(credentials: credentials);
+    await env._connect(credentials: credentials, host: host);
     return env;
   }
 
-  Future<void> _connect({Credentials? credentials}) async {
+  Future<void> _connect({Credentials? credentials, String? host}) async {
     client = Client(
       identity: await IdentityRepository(sqlite).add(
         IdentityRequest(
-          host: fake.url,
+          host: host ?? fake.url,
           username: credentials?.username,
           headers: credentials == null
               ? null

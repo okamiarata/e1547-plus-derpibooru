@@ -11,9 +11,22 @@ const IconData _postDeletedIcon = Icons.delete;
 
 const IconData _postUnsupportedIcon = Icons.open_in_new;
 
+/// FurAffinity list items have no full file URL by design: the
+/// thumbnail in `sample`/`preview` is the image to show until the
+/// detail fetch fills `file`. Other sources use `file == null`
+/// for censored or text-only posts, so this bypass is deliberately
+/// host-specific rather than generic thumbnail presence.
+bool _hasFurAffinityThumbnail(BuildContext context, PostSummary post) =>
+    isFurAffinityHost(context.watch<Client>().host) &&
+    ((post.sample?.isNotEmpty ?? false) || (post.preview?.isNotEmpty ?? false));
+
 IconData? postFileIcon(BuildContext context, PostSummary post) {
   if (post.isDeleted) return _postDeletedIcon;
-  if (post.file == null) return _postUnavailableIcon(context);
+  if (post.file == null) {
+    return _hasFurAffinityThumbnail(context, post)
+        ? null
+        : _postUnavailableIcon(context);
+  }
   if (post.type == PostType.unsupported) return _postUnsupportedIcon;
   return null;
 }
@@ -38,10 +51,12 @@ class PostImageOverlay extends StatelessWidget {
         );
       }
 
-      return IconMessage(
-        title: const Text('Post is unavailable'),
-        icon: Icon(_postUnavailableIcon(context)),
-      );
+      if (!_hasFurAffinityThumbnail(context, post)) {
+        return IconMessage(
+          title: const Text('Post is unavailable'),
+          icon: Icon(_postUnavailableIcon(context)),
+        );
+      }
     }
 
     PostFilter? filter = context.watch<PostFilter?>();
@@ -52,7 +67,7 @@ class PostImageOverlay extends StatelessWidget {
       );
     }
 
-    if (post.type == PostType.unsupported) {
+    if (post.file != null && post.type == PostType.unsupported) {
       return IconMessage(
         title: Text('${post.ext} files are not supported'),
         icon: const Icon(_postUnsupportedIcon),
