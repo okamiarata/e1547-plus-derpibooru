@@ -50,7 +50,9 @@ class CommentClient {
       throw UnsupportedError('Comments are not available on Bluesky.');
     }
     if (_isPixiv) {
-      throw UnsupportedError('Comments are not available on Pixiv.');
+      throw UnsupportedError(
+        'Comments are not available in the app for Pixiv.',
+      );
     }
   }
 

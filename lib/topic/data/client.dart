@@ -57,6 +57,7 @@ class TopicClient {
   Future<List<PhilomenaForum>> philomenaForums({
     CancelToken? cancelToken,
   }) async {
+    _throwIfBluesky();
     final Response response = await dio.get(
       '/api/v1/json/forums',
       queryParameters: {..._philomenaAuth}.toQuery(),
@@ -75,6 +76,7 @@ class TopicClient {
     int? limit,
     CancelToken? cancelToken,
   }) async {
+    _throwIfBluesky();
     final Response response = await dio.get(
       '/api/v1/json/forums/$forum/topics',
       queryParameters: {
@@ -100,6 +102,7 @@ class TopicClient {
     int? limit,
     CancelToken? cancelToken,
   }) async {
+    _throwIfBluesky();
     final Response response = await dio.get(
       '/api/v1/json/forums/$forum/topics/$topic/posts',
       queryParameters: {

@@ -55,6 +55,28 @@ class StudioRepository {
 
   void _bump() => version.value++;
 
+  /// Canonical host key for published marks. Identity hosts may
+  /// carry `www.` (Pixiv's preset does), while publication-link
+  /// parsers return the bare host; marks must meet in the middle.
+  static String _canonicalMarkHost(String host) {
+    String name = host.trim().toLowerCase();
+    final Uri? uri = Uri.tryParse(name);
+    if (uri != null && uri.host.isNotEmpty) {
+      name = uri.host;
+    } else {
+      name = name.split('/').first;
+    }
+    if (name.startsWith('www.')) name = name.substring(4);
+    return name;
+  }
+
+  /// Host spellings a mark may already be stored under: the
+  /// canonical bare host and its `www.` variant.
+  static List<String> _markHostVariants(String host) {
+    final String canonical = _canonicalMarkHost(host);
+    return [canonical, 'www.$canonical'];
+  }
+
   Future<void> _log({
     required String action,
     required String section,
@@ -655,15 +677,26 @@ class StudioRepository {
 
   /// The mark on one post, if any.
   Future<PublishedWorkMark?> getMark(String host, int postId) async {
+    final List<String> variants = _markHostVariants(host);
     final List<QueryRow> rows = await database
         .customSelect(
           'SELECT * FROM studio_published_table '
-          'WHERE host = ? AND post_id = ?',
-          variables: [Variable.withString(host), Variable.withInt(postId)],
+          'WHERE host IN (?, ?) AND post_id = ?',
+          variables: [
+            Variable.withString(variants[0]),
+            Variable.withString(variants[1]),
+            Variable.withInt(postId),
+          ],
         )
         .get();
     if (rows.isEmpty) return null;
-    return PublishedWorkMark.fromRow(rows.single.data);
+    // Canonical spelling wins if both variants somehow exist.
+    for (final QueryRow row in rows) {
+      if (row.data['host'] == variants[0]) {
+        return PublishedWorkMark.fromRow(row.data);
+      }
+    }
+    return PublishedWorkMark.fromRow(rows.first.data);
   }
 
   /// All marks on one host, keyed by post id (one query for a
@@ -678,16 +711,24 @@ class StudioRepository {
   /// separate from [allMarks] so the works-page link picker,
   /// which only needs kinds, keeps its signature.
   Future<Map<int, PublishedWorkMark>> allMarkDetails(String host) async {
+    final List<String> variants = _markHostVariants(host);
     final List<QueryRow> rows = await database
         .customSelect(
-          'SELECT * FROM studio_published_table WHERE host = ?',
-          variables: [Variable.withString(host)],
+          'SELECT * FROM studio_published_table WHERE host IN (?, ?)',
+          variables: [
+            Variable.withString(variants[0]),
+            Variable.withString(variants[1]),
+          ],
         )
         .get();
     final Map<int, PublishedWorkMark> marks = {};
-    for (final QueryRow row in rows) {
-      final PublishedWorkMark mark = PublishedWorkMark.fromRow(row.data);
-      marks[mark.postId] = mark;
+    // www. variant first, canonical spelling overwrites it.
+    for (final String variant in variants.reversed) {
+      for (final QueryRow row in rows) {
+        if (row.data['host'] != variant) continue;
+        final PublishedWorkMark mark = PublishedWorkMark.fromRow(row.data);
+        marks[mark.postId] = mark;
+      }
     }
     return marks;
   }
@@ -704,6 +745,7 @@ class StudioRepository {
     bool? nsfw,
     StudioMedium? medium,
   }) async {
+    final String canonical = _canonicalMarkHost(host);
     final PublishedWorkMark? existing = await getMark(host, postId);
     final bool flag = nsfw ?? existing?.nsfw ?? false;
     final StudioMedium? storedMedium = medium ?? existing?.medium;
@@ -712,7 +754,7 @@ class StudioRepository {
       '(host, post_id, kind, marked_at, nsfw, medium) '
       'VALUES (?, ?, ?, ?, ?, ?)',
       [
-        host,
+        canonical,
         postId,
         kind.name,
         DateTime.now().toIso8601String(),
@@ -720,10 +762,14 @@ class StudioRepository {
         storedMedium?.name,
       ],
     );
+    await database.customStatement(
+      'DELETE FROM studio_published_table WHERE host = ? AND post_id = ?',
+      ['www.$canonical', postId],
+    );
     await _log(
       action: 'marked',
       section: 'published',
-      target: '#$postId on $host',
+      target: '#$postId on $canonical',
       detail: kind.label,
     );
     _bump();
@@ -741,15 +787,16 @@ class StudioRepository {
   ) async {
     final PublishedWorkMark? mark = await getMark(host, postId);
     if (mark == null) return;
+    final List<String> variants = _markHostVariants(host);
     await database.customStatement(
       'UPDATE studio_published_table SET medium = ? '
-      'WHERE host = ? AND post_id = ?',
-      [medium?.name, host, postId],
+      'WHERE host IN (?, ?) AND post_id = ?',
+      [medium?.name, variants[0], variants[1], postId],
     );
     await _log(
       action: 'marked',
       section: 'published',
-      target: '#$postId on $host',
+      target: '#$postId on ${variants[0]}',
       detail: medium == null ? 'No medium' : medium.label,
     );
     _bump();
@@ -762,15 +809,16 @@ class StudioRepository {
   Future<void> setMarkNsfw(String host, int postId, bool nsfw) async {
     final PublishedWorkMark? mark = await getMark(host, postId);
     if (mark == null) return;
+    final List<String> variants = _markHostVariants(host);
     await database.customStatement(
       'UPDATE studio_published_table SET nsfw = ? '
-      'WHERE host = ? AND post_id = ?',
-      [if (nsfw) 1 else 0, host, postId],
+      'WHERE host IN (?, ?) AND post_id = ?',
+      [if (nsfw) 1 else 0, variants[0], variants[1], postId],
     );
     await _log(
       action: 'marked',
       section: 'published',
-      target: '#$postId on $host',
+      target: '#$postId on ${variants[0]}',
       detail: nsfw ? 'NSFW' : 'SFW',
     );
     _bump();
@@ -778,14 +826,16 @@ class StudioRepository {
 
   /// Removes a post's mark.
   Future<void> clearMark(String host, int postId) async {
+    final List<String> variants = _markHostVariants(host);
     await database.customStatement(
-      'DELETE FROM studio_published_table WHERE host = ? AND post_id = ?',
-      [host, postId],
+      'DELETE FROM studio_published_table '
+      'WHERE host IN (?, ?) AND post_id = ?',
+      [variants[0], variants[1], postId],
     );
     await _log(
       action: 'unmarked',
       section: 'published',
-      target: '#$postId on $host',
+      target: '#$postId on ${variants[0]}',
     );
     _bump();
   }

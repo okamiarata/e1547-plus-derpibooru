@@ -81,6 +81,21 @@ bool isPublishedWorksHost(String host) =>
     isBlueskyHost(host) ||
     isPixivHost(host);
 
+/// Canonical host key for published marks/manual resolution:
+/// identity hosts may carry `www.` (Pixiv's preset does), while
+/// publication-link parsers return the bare host.
+String _publishedHostKey(String host) {
+  String name = host.trim().toLowerCase();
+  final Uri? uri = Uri.tryParse(name);
+  if (uri != null && uri.host.isNotEmpty) {
+    name = uri.host;
+  } else {
+    name = name.split('/').first;
+  }
+  if (name.startsWith('www.')) name = name.substring(4);
+  return name;
+}
+
 /// The badge icon for a mark: an outlined bookmark when unmarked,
 /// a handshake for a commission, a palette for an artwork, a swap
 /// for an art trade, a heart for a fan art.
@@ -230,7 +245,7 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
         .toList();
     final Map<String, Map<int, PublishedWorkMark>> marks = {};
     for (final Identity identity in sections) {
-      final String host = Uri.parse(identity.host).host;
+      final String host = _publishedHostKey(identity.host);
       marks[host] = await _repository.allMarkDetails(host);
     }
     final List<ManualPublishedWork> manual = await _repository
@@ -302,7 +317,7 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
     final _PublishedWorksData data = await _dataFuture;
     Identity? identity;
     for (final Identity candidate in data.sections) {
-      if (Uri.parse(candidate.host).host == host) {
+      if (_publishedHostKey(candidate.host) == _publishedHostKey(host)) {
         identity = candidate;
         break;
       }
@@ -503,18 +518,19 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
                           mediumFilter: _mediumFilter,
                           hideNsfw: hideNsfw,
                           marks:
-                              data.marks[Uri.parse(identity.host).host] ?? {},
+                              data.marks[_publishedHostKey(identity.host)] ??
+                              {},
                           onMark: (post, kind) => _setMark(
-                            Uri.parse(identity.host).host,
+                            _publishedHostKey(identity.host),
                             post,
                             kind,
                           ),
                           onToggleNsfw: (post) => _toggleMarkNsfw(
-                            Uri.parse(identity.host).host,
+                            _publishedHostKey(identity.host),
                             post,
                           ),
                           onMedium: (post, medium) => _setMarkMedium(
-                            Uri.parse(identity.host).host,
+                            _publishedHostKey(identity.host),
                             post,
                             medium,
                           ),
@@ -607,7 +623,7 @@ class _SourceSectionState extends State<_SourceSection> {
 
   @override
   Widget build(BuildContext context) {
-    final String host = Uri.parse(widget.identity.host).host;
+    final String host = _publishedHostKey(widget.identity.host);
     final String username = widget.identity.username!;
     final Widget header = SliverToBoxAdapter(
       child: Padding(
@@ -1517,7 +1533,8 @@ class _AddManualDialogState extends State<_AddManualDialog> {
     setState(
       () => _error =
           'That is not a post URL on a supported source '
-          '(Derpibooru, e621, FurAffinity), or a direct image URL.',
+          '(Derpibooru, e621, FurAffinity, Twitter, Bluesky, '
+          'Pixiv), or a direct image URL.',
     );
   }
 

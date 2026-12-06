@@ -13,14 +13,16 @@ class ArtistDisplay extends StatelessWidget {
   Widget build(BuildContext context) {
     // FurAffinity, Twitter, DeviantArt and Bluesky authors are
     // looked up by handle, and the handle is shown instead of a
-    // numeric id (Bluesky's is a DID hash).
+    // numeric id (Bluesky's is a DID hash). Pixiv shows the
+    // display name too, but its users resolve by numeric id, so
+    // navigation must not go through the name.
     final String host = context.read<Client>().host;
+    final bool isPixiv = isPixivHost(host);
     final bool byHandle =
         isFurAffinityHost(host) ||
         isTwitterHost(host) ||
         isDeviantArtHost(host) ||
-        isBlueskyHost(host) ||
-        isPixivHost(host);
+        isBlueskyHost(host);
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -66,7 +68,7 @@ class ArtistDisplay extends StatelessWidget {
                         const Icon(Icons.person, size: 14),
                         const SizedBox(width: 4),
                         Text(
-                          byHandle
+                          byHandle || isPixiv
                               ? post.uploaderName ?? ''
                               : post.uploaderId.toString(),
                         ),

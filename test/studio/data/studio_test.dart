@@ -287,6 +287,19 @@ void main() {
       expect(await repository.getMark('derpibooru.org', 1), isNull);
     });
 
+    test('published marks canonicalize www host spelling', () async {
+      await repository.setMark('www.pixiv.net', 123, PublishedWorkKind.artwork);
+      expect(
+        (await repository.getMark('pixiv.net', 123))?.kind,
+        PublishedWorkKind.artwork,
+      );
+      expect(await repository.allMarks('https://www.pixiv.net'), {
+        123: PublishedWorkKind.artwork,
+      });
+      await repository.clearMark('pixiv.net', 123);
+      expect(await repository.getMark('www.pixiv.net', 123), isNull);
+    });
+
     test('tasks: insert, update, set done, delete', () async {
       final int id = await repository.insertTask(
         StudioTask(title: 'Buy paper', dueDate: DateTime(2026, 12, 10)),

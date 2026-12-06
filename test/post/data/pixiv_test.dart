@@ -9,6 +9,7 @@ import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/data/contact.dart';
 import 'package:e1547/studio/data/links.dart';
 import 'package:e1547/studio/widget/contact_networks.dart';
+import 'package:e1547/topic/data/client.dart';
 import 'package:e1547/traits/traits.dart';
 import 'package:e1547/user/user.dart';
 import 'package:flutter/foundation.dart';
@@ -410,6 +411,15 @@ void main() {
           host: 'pixiv.net',
           postId: pixivPagePostId(123456789, 2),
         ),
+        'https://www.pixiv.net/artworks/123456789',
+      );
+      final Post child = pixivPostFromDetail(
+        detail(),
+        page: 2,
+        pages: pages(),
+      )!;
+      expect(
+        postPageUrl(post: child, host: 'https://www.pixiv.net'),
         'https://www.pixiv.net/artworks/123456789',
       );
     });
@@ -862,6 +872,29 @@ void main() {
         client.getByName(name: 'Artist Name'),
         throwsA(isA<UnsupportedError>()),
       );
+    });
+
+    test('forum client guards Pixiv before Philomena endpoints', () async {
+      final _FakeAdapter adapter = _FakeAdapter([]);
+      final TopicClient client = TopicClient(
+        dio: _dio(adapter),
+        identity: const Identity(
+          id: 1,
+          host: 'https://www.pixiv.net',
+          username: null,
+          headers: null,
+        ),
+      );
+      await expectLater(client.philomenaForums(), throwsUnsupportedError);
+      await expectLater(
+        client.philomenaTopics(forum: 'general'),
+        throwsUnsupportedError,
+      );
+      await expectLater(
+        client.philomenaTopicPosts(forum: 'general', topic: '1'),
+        throwsUnsupportedError,
+      );
+      expect(adapter.requests, isEmpty);
     });
   });
 }
