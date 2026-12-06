@@ -15,7 +15,9 @@ import '../../_support/harness.dart';
 /// FA session-fix tests (diagnosis `fa-session-not-saved-diagnosis.md`
 /// §7): the hidden-WebView clearance sync reaches the live Dio, the
 /// availability probe retries through the browser, and the capture
-/// auto-save proves a login with BOTH `a` and `b`.
+/// auto-save proves a login with BOTH `a` and `b` plus the loaded
+/// page naming the user — never on the login form or the challenge
+/// page, where the jar still holds the old session.
 ///
 /// No live reads are possible from this machine (Cloudflare blocks
 /// every request from a datacenter IP), and the WebView navigation
@@ -249,6 +251,96 @@ void main() {
         throwsA(isA<FurAffinitySessionExpiredException>()),
       );
       expect(client.furAffinityAvailable.value, isFalse);
+    });
+  });
+
+  group('furAffinityCaptureShouldAutoSave (follow-up: the sign-in '
+      'WebView must not auto-save on the login form or the challenge '
+      'page)', () {
+    /// The auto-save decision exactly as `_maybeAutoSave` makes it
+    /// on a FurAffinity host: the cookies must prove a session AND
+    /// the loaded page must prove the login. The jar still holds
+    /// the old session on purpose, so the cookie half alone would
+    /// fire on the very first page finish.
+    bool autoSave({required List<String> cookies, required String html}) =>
+        furAffinityCaptureShouldAutoSave(
+          presentCookieNames: cookies,
+          pageHtml: html,
+        );
+
+    test('(a) a challenge page never auto-saves, even with old a+b', () {
+      expect(
+        autoSave(
+          cookies: ['a', 'b', 'cf_clearance'],
+          html: loadFaFixture('challenge.html'),
+        ),
+        isFalse,
+      );
+    });
+
+    test('(b) the logged-out login form never auto-saves, even with '
+        'old a+b', () {
+      expect(
+        autoSave(
+          cookies: ['a', 'b', 'cf_clearance'],
+          html: loadFaFixture('loggedout.html'),
+        ),
+        isFalse,
+      );
+    });
+
+    test('(c) a logged-in landing auto-saves', () {
+      expect(
+        autoSave(
+          cookies: ['a', 'b', 'cf_clearance'],
+          html: loadFaFixture('loggedin.html'),
+        ),
+        isTrue,
+      );
+    });
+
+    test('(c) any logged-in landing auto-saves, whatever its path', () {
+      // /msg/submissions/ and /controls/ carry the same site
+      // chrome as the home page: the proof is the page naming the
+      // user, never the URL, so the real post-login redirects
+      // auto-save without a path check.
+      const String submissionsPage = '''
+<html><body>
+<div class="mobile-navigation"><div class="nav-ac-container">
+<article class="nav-ac-content"><div class="mobile-nav-content-container">
+<div class="aligncenter"><h2><a href="/user/creepygamertip/">creepygamertip</a></h2></div>
+</div></article></div></div>
+</body></html>''';
+      expect(
+        autoSave(cookies: ['a', 'b', 'cf_clearance'], html: submissionsPage),
+        isTrue,
+      );
+    });
+
+    test('a challenge page never auto-saves even if it named a user', () {
+      // Defense in depth: the explicit challenge exclusion wins
+      // over the user link, so a challenge interstitial can never
+      // auto-save.
+      const String challengedUserPage = '''
+<html><body><div id="challenge-platform"></div>
+<div class="mobile-navigation"><div class="aligncenter"><h2><a href="/user/creepygamertip/">creepygamertip</a></h2></div></div>
+</body></html>''';
+      expect(
+        autoSave(cookies: ['a', 'b', 'cf_clearance'], html: challengedUserPage),
+        isFalse,
+      );
+    });
+
+    test('no session cookies never auto-saves, even on a logged-in '
+        'page', () {
+      expect(
+        autoSave(cookies: [], html: loadFaFixture('loggedin.html')),
+        isFalse,
+      );
+      expect(
+        autoSave(cookies: ['b'], html: loadFaFixture('loggedin.html')),
+        isFalse,
+      );
     });
   });
 }

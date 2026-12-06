@@ -2619,12 +2619,13 @@ def main() -> int:
           "(Journal went global in round 25; Materials is creator-only, "
           "YCH joined in round 24), "
           "characters has 3 (Characters + Stories + Lore/Wiki, round 25) "
-          "and feeds has 12 "
+          "and feeds has 13 "
           "(Feeds + 7 categories + Wiki + Favorites + History, round 25; "
-          "Saved joined in Part C)",
+          "Saved joined in Part C; New Submissions joined in build 3 "
+          "part 3, replacing the Timeline in feeds mode)",
           nav_src.count("visible: _visibleInCreator,") == 14
           and nav_src.count("visible: _visibleInCharacters,") == 3
-          and nav_src.count("visible: _visibleInFeeds,") == 12)
+          and nav_src.count("visible: _visibleInFeeds,") == 13)
     # Round 18 replaced the creator placeholders with real pages
     # (see the round-18 checks below); the routes and Submit are
     # unchanged.
@@ -2664,7 +2665,7 @@ def main() -> int:
     editor_src = (root / "lib/studio/widget/editor.dart").read_text()
     check("source: characters table is raw SQL in the app database "
           "(schema v23, created on fresh installs and upgrades)",
-          "int get schemaVersion => 24" in storage_src
+          "int get schemaVersion => 25" in storage_src
           and "charactersTableSql" in storage_src
           and "CREATE TABLE IF NOT EXISTS characters_table" in storage_src
           and "if (from < 10)" in storage_src)
@@ -3244,7 +3245,7 @@ def main() -> int:
     links_src = (root / "lib/studio/data/links.dart").read_text()
     check("source: schema v15 adds the manual, drafts and work-links "
           "tables plus the reference and work columns",
-          "schemaVersion => 24" in storage_src
+          "schemaVersion => 25" in storage_src
           and "studioTablesV12Sql" in storage_src
           and "CREATE TABLE IF NOT EXISTS studio_manual_published_table"
           in storage_src
@@ -3480,7 +3481,7 @@ def main() -> int:
           and "Icons.favorite" in published_widget_src)
     check("source: round 22 published UI — marks and manual works "
           "carry an NSFW flag (schema v14, current v23)",
-          "schemaVersion => 24" in storage_src
+          "schemaVersion => 25" in storage_src
           and "studioTablesV14Sql" in storage_src
           and "ALTER TABLE studio_published_table ADD COLUMN nsfw"
           in storage_src
@@ -3541,7 +3542,7 @@ def main() -> int:
           in storage_src
           and "ALTER TABLE studio_references_table ADD COLUMN medium TEXT;"
           in storage_src
-          and "int get schemaVersion => 24;" in storage_src
+          and "int get schemaVersion => 25;" in storage_src
           and "if (from < 15)" in storage_src)
     check("source: round 22 medium — the repository persists the "
           "column on marks, manual entries, works and references",
@@ -3985,7 +3986,7 @@ def main() -> int:
           and "Unmarked" not in published_widget_src)
     check("round24-D/E/F: schema v22 carries the new tables and "
           "columns, and tests cover them",
-          "int get schemaVersion => 24" in storage_src
+          "int get schemaVersion => 25" in storage_src
           and "studioTablesV16Sql" in storage_src
           and "if (from < 16)" in storage_src
           and "CREATE TABLE IF NOT EXISTS studio_custom_types_table"
@@ -4020,7 +4021,7 @@ def main() -> int:
     check("round24-H: feeds and useful_pages tables live in schema v22",
           "CREATE TABLE IF NOT EXISTS feeds (" in storage_src
           and "CREATE TABLE IF NOT EXISTS useful_pages (" in storage_src
-          and "int get schemaVersion => 24" in storage_src)
+          and "int get schemaVersion => 25" in storage_src)
     check("round24-H: seven feed categories with labels, falling "
           "back to General, and three item kinds",
           "news('News')" in feed_src
@@ -4034,6 +4035,27 @@ def main() -> int:
           and "article('Article')" in feed_src
           and "video('Video')" in feed_src
           and "audio('Audio')" in feed_src)
+    check("build3-part3: New Submissions — schema v25 adds the "
+          "tag_feed_settings toggle (default OFF), the Timeline "
+          "becomes New Submissions in feeds mode only, and "
+          "ON-toggle tags join the main feed",
+          "int get schemaVersion => 25" in storage_src
+          and "CREATE TABLE IF NOT EXISTS tag_feed_settings" in storage_src
+          and "add_to_feed INTEGER NOT NULL DEFAULT 0" in storage_src
+          and "if (from < 25)" in storage_src
+          and "class TagSubscriptionRepository" in
+          (root / "lib/studio/data/feed_repository.dart").read_text()
+          and "class NewSubmissionsSource" in
+          (root / "lib/studio/data/feed_repository.dart").read_text()
+          and "tagFeedSubscription()" in
+          (root / "lib/studio/data/feed_repository.dart").read_text()
+          and "'/new-submissions'" in nav_src
+          and "'New Submissions'" in nav_src
+          and "NewSubmissionsPage" in nav_src
+          and "class NewSubmissionsPage" in
+          (root / "lib/follow/widget/timeline.dart").read_text()
+          and "class TagSubscriptionsManagePage" in
+          (root / "lib/follow/widget/timeline.dart").read_text())
     check("round24-H: the feed parser dispatches by document and "
           "detects the item kind (YouTube, video/audio enclosures)",
           "FeedParseResult parseFeed(" in feed_parser_src

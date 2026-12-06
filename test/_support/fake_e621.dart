@@ -315,8 +315,10 @@ class FakeE621 {
         final wanted = ids.group(1)!.split(',').map(int.parse).toSet();
         posts = posts.where((e) => wanted.contains(e['id'])).toList();
       }
-      final uploader = RegExp(r'^user:(.+)$').firstMatch(tag);
+      final uploader = RegExp(r'^(?:user|uploader):(.+)$').firstMatch(tag);
       if (uploader != null) {
+        // `user:` on Danbooru-family hosts, `uploader:` everywhere else
+        // (Philomena) — both name the post's uploader here.
         final Object? id = [
           state.user,
           ...state.users,

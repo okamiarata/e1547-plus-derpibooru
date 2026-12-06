@@ -148,6 +148,13 @@ Future<(TraitsClient traits, Client client)> _createClientForIdentity({
 /// posts on every configured source, each with a local mark, plus
 /// manually added works.
 ///
+/// Manually added works come FIRST (Okami's rule, 2026-12-05):
+/// the Manual section sits at the top of the page, above every
+/// source section, so hand-added works are never buried under
+/// the detected uploads. Within the Manual section the entries
+/// stay newest first (`allManualPublished` orders by created_at
+/// DESC).
+///
 /// Every source identity that has a username and a supported host
 /// (Philomena / Danbooru family / FurAffinity) gets its own
 /// section with its own client, so each section runs its own
@@ -476,6 +483,15 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
                           ),
                         ),
                       ),
+                      // Manual works first (Okami's rule,
+                      // 2026-12-05): the hand-added section sits
+                      // above every source section, never below
+                      // the detected uploads.
+                      if (manual.isNotEmpty)
+                        _ManualSection(
+                          entries: manual,
+                          repository: _repository,
+                        ),
                       for (final Identity identity in data.sections)
                         _SourceSection(
                           key: ValueKey(identity.id),
@@ -499,11 +515,6 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
                             post,
                             medium,
                           ),
-                        ),
-                      if (manual.isNotEmpty)
-                        _ManualSection(
-                          entries: manual,
-                          repository: _repository,
                         ),
                     ],
                   ),
@@ -1027,6 +1038,9 @@ class _MarkMenuRow extends StatelessWidget {
 
 /// The "Manual" section: hand-added works in the same tile grid,
 /// with the kind badge menu and a delete button on each tile.
+/// It renders first on the page, above the source sections
+/// (Okami's rule, 2026-12-05: manually added works are the
+/// priority and must appear at the top).
 class _ManualSection extends StatelessWidget {
   const _ManualSection({required this.entries, required this.repository});
 

@@ -41,8 +41,14 @@ bool _visibleInCharacters(BuildContext context) =>
 bool _visibleInFeeds(BuildContext context) =>
     _drawerMode(context) == DrawerMode.feeds;
 
-bool _visibleInViewerOrCreator(BuildContext context) =>
-    _drawerMode(context) != DrawerMode.characters;
+/// The Timeline keeps its followed posts in viewer and creator
+/// mode; in feeds mode its place is taken by New Submissions
+/// (dedicated build 3, Part 3), so it is hidden there — and in
+/// characters mode, which has no follows at all.
+bool _visibleInViewerOrCreator(BuildContext context) {
+  final DrawerMode mode = _drawerMode(context);
+  return mode == DrawerMode.viewer || mode == DrawerMode.creator;
+}
 
 final List<RouterDrawerDestination> rootDestintations = [
   NamedRouterDrawerDestination(
@@ -141,6 +147,22 @@ final List<RouterDrawerDestination> rootDestintations = [
     unique: true,
     group: _drawerFollowsGroup,
     visible: _visibleInViewerOrCreator,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/new-submissions',
+    name: 'New Submissions',
+    icon: const Icon(Icons.fiber_new),
+    // The feeds-mode Timeline (dedicated build 3, Part 3):
+    // the same destination renamed, showing the new images of
+    // all subscribed tags on all gallery sources instead of the
+    // active source's followed posts. A separate route — not a
+    // rename of /timeline — because the drawer name is static:
+    // the viewer/creator Timeline keeps its name and page.
+    // It sits in the follows group, in the Timeline's place.
+    builder: (context) => const NewSubmissionsPage(),
+    unique: true,
+    group: _drawerFollowsGroup,
+    visible: _visibleInFeeds,
   ),
   NamedRouterDrawerDestination(
     path: '/subscriptions',

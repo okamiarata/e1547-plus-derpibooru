@@ -34,8 +34,8 @@ void main() {
 
     tearDown(() => sqlite.close());
 
-    test('schemaVersion is 22 and every new table exists', () async {
-      expect(sqlite.schemaVersion, 24);
+    test('schemaVersion is 25 and every new table exists', () async {
+      expect(sqlite.schemaVersion, 25);
       // Touch the database so onCreate runs, then ask sqlite.
       await studio.allNotes();
       final List<QueryRow> rows = await sqlite
@@ -760,7 +760,7 @@ void main() {
 
       // Reopen with the app database: the 21 -> 22 upgrade runs.
       final AppDatabase sqlite = AppDatabase(NativeDatabase(file));
-      expect(sqlite.schemaVersion, 24);
+      expect(sqlite.schemaVersion, 25);
       final StudioRepository studio = StudioRepository(database: sqlite);
       final CharacterRepository characters = CharacterRepository(
         database: sqlite,
@@ -840,8 +840,14 @@ class _V21Database extends GeneratedDatabase {
 
 /// The v21 shape of the tables the migration touches: the v21
 /// CREATE TABLEs (base + the v14/v15/v17/v19/v20/v21 additions),
-/// without any v22 column or table.
+/// without any v22 column or table. Plus a stub
+/// identities_table: every real database has the full table,
+/// and the v25 upgrade creates a trigger on it, so the fixture
+/// needs the table (only its id column matters here).
 const String _v21TablesSql = '''
+CREATE TABLE identities_table (
+  id INTEGER PRIMARY KEY AUTOINCREMENT
+);
 CREATE TABLE characters_table (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,

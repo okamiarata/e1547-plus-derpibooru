@@ -5,11 +5,20 @@ import 'package:e1547/markup/markup.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/query/query.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/data/links.dart';
 import 'package:e1547/ticket/ticket.dart';
 import 'package:e1547/traits/traits.dart';
 import 'package:e1547/user/user.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
+/// The search params listing [user]'s own uploads on [host]:
+/// `user:<name>` on Danbooru-family hosts, `uploader:<name>`
+/// everywhere else — Philomena answers nothing to `user:`
+/// (live probe: Derpibooru `user:okamiarata` → 0 results,
+/// `uploader:okamiarata` → 11).
+PostParams userUploadsParams({required String host, required User user}) =>
+    PostParams(tags: uploaderSearchTag(host, user.name));
 
 class UserPage extends StatelessWidget {
   const UserPage({super.key, required this.user, this.summary});
@@ -21,7 +30,7 @@ class UserPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final Client client = context.watch<Client>();
     final UserStats? stats = user.stats;
-    final PostParams uploads = PostParams(tags: 'user:${user.name}');
+    final PostParams uploads = userUploadsParams(host: client.host, user: user);
     final PostParams favorites = PostParams(tags: 'fav:${user.name}');
     void open(PostParams params) => Navigator.of(
       context,

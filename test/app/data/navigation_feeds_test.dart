@@ -1,5 +1,6 @@
 import 'package:e1547/app/app.dart';
 import 'package:e1547/client/client.dart';
+import 'package:e1547/follow/follow.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/query/query.dart';
 import 'package:e1547/settings/settings.dart';
@@ -99,6 +100,11 @@ void main() {
     // The drawer ListView only builds visible entries, so each
     // name is scrolled into view before asserting it (the
     // last entries sit below the fold at the test size).
+    // One tile (56) per scroll: a larger step jumps the offset
+    // past an entry without ever building it — the viewport
+    // only builds its visible range, and the ensureVisible
+    // jumps before it advance the position without a frame
+    // in between, so a 200 step can skip a whole entry.
     for (final String name in [
       'News',
       'Music',
@@ -111,7 +117,7 @@ void main() {
       'Feed Favorites',
       'Feed History',
     ]) {
-      await tester.scrollUntilVisible(find.text(name), 200);
+      await tester.scrollUntilVisible(find.text(name), 56);
       expect(find.text(name), findsOneWidget);
     }
   });
@@ -349,5 +355,47 @@ void main() {
     await openDrawer(tester);
 
     expect(find.text('Artists'), findsNothing);
+  });
+
+  testWidgets('New Submissions replaces Timeline in feeds mode only', (
+    tester,
+  ) async {
+    env.settings.drawerMode.value = DrawerMode.feeds;
+    await tester.pumpWidget(wrapDrawerOnly());
+    await tester.pumpAndSettle();
+    await openDrawer(tester);
+
+    await tester.scrollUntilVisible(find.text('New Submissions'), 200);
+    expect(find.text('New Submissions'), findsOneWidget);
+    expect(find.text('Timeline'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    env.settings.drawerMode.value = DrawerMode.viewer;
+    await tester.pumpWidget(wrapDrawerOnly());
+    await tester.pumpAndSettle();
+    await openDrawer(tester);
+
+    await tester.scrollUntilVisible(find.text('Timeline'), 200);
+    expect(find.text('Timeline'), findsOneWidget);
+    expect(find.text('New Submissions'), findsNothing);
+  });
+
+  testWidgets('the New Submissions entry opens the page', (tester) async {
+    env.settings.drawerMode.value = DrawerMode.feeds;
+    await tester.pumpWidget(wrap());
+    await tester.pumpAndSettle();
+    await openDrawer(tester);
+
+    await tester.scrollUntilVisible(find.text('New Submissions'), 200);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('New Submissions'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(NewSubmissionsPage), findsOneWidget);
+    final Route? route = ModalRoute.of(
+      tester.element(find.byType(NewSubmissionsPage)),
+    );
+    expect(route?.settings.name, '/new-submissions');
   });
 }

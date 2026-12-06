@@ -194,6 +194,36 @@ void main() {
     expect(find.text('#pony'), findsWidgets);
   });
 
+  testWidgets('manually added files sit at the top of the grid', (
+    tester,
+  ) async {
+    await pumpGrid(tester);
+    // Row-major order of the built tiles: the local file first,
+    // then the rest newest first (Board, Link, Video, Url — the
+    // reverse of their insert order, since the file was inserted
+    // first and is the oldest).
+    const List<String> titles = [
+      'File owo',
+      'Board owo',
+      'Link owo',
+      'Video owo',
+      'Url owo',
+    ];
+    final List<Offset> tops = [
+      for (final String title in titles) tester.getTopLeft(find.text(title)),
+    ];
+    for (int i = 0; i + 1 < tops.length; i++) {
+      final bool before =
+          tops[i].dy < tops[i + 1].dy ||
+          (tops[i].dy == tops[i + 1].dy && tops[i].dx < tops[i + 1].dx);
+      expect(
+        before,
+        isTrue,
+        reason: '${titles[i]} should precede ${titles[i + 1]}',
+      );
+    }
+  });
+
   testWidgets('search filters by title', (tester) async {
     await pumpGrid(tester);
     await tester.enterText(find.byType(TextField), 'File');

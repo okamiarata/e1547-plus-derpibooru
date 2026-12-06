@@ -1,9 +1,14 @@
+import 'dart:async';
+
+import 'package:e1547/app/app.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/follow/follow.dart';
+import 'package:e1547/identity/identity.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/query/query.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/studio.dart';
 import 'package:e1547/traits/traits.dart';
 import 'package:flutter/material.dart';
 
@@ -90,6 +95,722 @@ class FollowTimelinePostList extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// New Submissions: the feeds-mode Timeline (dedicated build 3,
+/// Part 3). The viewer Timeline shows the followed posts of the
+/// active source only; this page aggregates the new images of
+/// ALL subscribed tags on ALL gallery sources (see
+/// [NewSubmissionsSource]), newest first, in a grid — one
+/// header above each item with the source's icon in full color
+/// and the source name in gray, slightly opaque text (the icon
+/// itself is never grayed).
+///
+/// Tapping a tile opens the in-app gallery detail for that post
+/// ([pushResolvedPostDetail] — the post is already fetched, and
+/// the detail must not go through the active source's loading
+/// page, which would fetch the wrong post on another host).
+/// Denied posts are hidden with the active source's filter, like
+/// the Timeline ([PostFilter]).
+///
+/// The Manage Subscriptions button at the top opens
+/// [TagSubscriptionsManagePage]: sources expandable, their
+/// subscriptions with add/remove and the per-tag add-to-feed
+/// toggle. A toggle change refreshes this page through
+/// [TagSubscriptionRepository.version].
+class NewSubmissionsPage extends StatefulWidget {
+  const NewSubmissionsPage({super.key, this.source});
+
+  /// Test seam: the source answering instead of the live post
+  /// clients. Production passes nothing and the page builds a
+  /// real one from the stored identities.
+  final NewSubmissionsSource? source;
+
+  @override
+  State<NewSubmissionsPage> createState() => _NewSubmissionsPageState();
+}
+
+class _NewSubmissionsPageState extends State<NewSubmissionsPage> {
+  late final TagSubscriptionRepository _tagRepository =
+      TagSubscriptionRepository(database: context.read<AppStorage>().sqlite);
+
+  late final NewSubmissionsSource _source =
+      widget.source ??
+      NewSubmissionsSource(
+        storage: context.read<AppStorage>(),
+        subscriptions: _tagRepository,
+        identities: IdentityRepository(context.read<AppStorage>().sqlite),
+        activeClient: _maybeClient(context),
+      );
+
+  /// The source is owned by this page unless the test injected
+  /// one — only the owned one is disposed here.
+  bool get _ownsSource => widget.source == null;
+
+  /// The active client, or null when the tree provides none
+  /// (a bare test context) — the page still loads, through
+  /// throwaway clients only, without the denylist filter.
+  static Client? _maybeClient(BuildContext context) {
+    try {
+      return context.read<Client>();
+    } on Object catch (_) {
+      return null;
+    }
+  }
+
+  List<SourcedPost> _posts = [];
+
+  Map<String, String> _errors = {};
+
+  bool _hasSubscriptions = false;
+
+  bool _loading = true;
+
+  bool _loadingMore = false;
+
+  bool _hasMore = false;
+
+  int _page = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    TagSubscriptionRepository.version.addListener(_refresh);
+    unawaited(_refresh());
+  }
+
+  @override
+  void dispose() {
+    TagSubscriptionRepository.version.removeListener(_refresh);
+    if (_ownsSource) _source.dispose();
+    super.dispose();
+  }
+
+  /// Reloads page 1 (and whether any tag is subscribed at all):
+  /// pull-to-refresh, a toggle change, or a subscription
+  /// add/remove behind this page.
+  Future<void> _refresh() async {
+    if (!mounted) return;
+    setState(() {
+      _loading = true;
+      _page = 0;
+    });
+    final NewSubmissionsLoad load = await _source.fetchPage(1);
+    final bool hasSubscriptions = (await _tagRepository.all()).isNotEmpty;
+    if (!mounted) return;
+    setState(() {
+      _posts = load.posts;
+      _errors = load.errors;
+      _hasSubscriptions = hasSubscriptions;
+      _loading = false;
+      _page = 1;
+      _hasMore = load.posts.isNotEmpty;
+    });
+  }
+
+  /// Appends the next page of every source, deduped against
+  /// what is already shown.
+  Future<void> _loadMore() async {
+    if (_loadingMore || !_hasMore) return;
+    setState(() => _loadingMore = true);
+    final NewSubmissionsLoad load = await _source.fetchPage(_page + 1);
+    if (!mounted) return;
+    final Set<String> seen = _posts
+        .map((item) => '${item.identity.host}:${item.post.id}')
+        .toSet();
+    setState(() {
+      _loadingMore = false;
+      _errors = load.errors;
+      _page++;
+      _hasMore = load.posts.isNotEmpty;
+      for (final SourcedPost item in load.posts) {
+        if (seen.add('${item.identity.host}:${item.post.id}')) {
+          _posts.add(item);
+        }
+      }
+    });
+  }
+
+  void _openManage() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => const TagSubscriptionsManagePage(),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Client? client = _maybeClient(context);
+    final Widget page = RouterDrawerEntry<NewSubmissionsPage>(
+      child: AdaptiveScaffold(
+        appBar: const DefaultAppBar(title: Text('New Submissions')),
+        drawer: const RouterDrawer(),
+        body: _body(context),
+      ),
+    );
+    // The denylist filter, like the Timeline's: without a
+    // client there is no denylist to apply.
+    if (client == null) return page;
+    return FilterControllerProvider(
+      create: (_) => PostFilter(client),
+      keys: (_) => [client],
+      child: page,
+    );
+  }
+
+  Widget _body(BuildContext context) {
+    if (_loading) {
+      return const Center(child: HexagonalLoadingIndicator());
+    }
+    return TileLayout(
+      child: Builder(
+        builder: (context) {
+          // Denied posts hide, like the Timeline — the filter
+          // is the active source's, applied to every source's
+          // posts (a denied tag means the same everywhere).
+          final PostFilter? filter = context.watch<PostFilter?>();
+          final List<SourcedPost> visible = filter == null
+              ? _posts
+              : _posts.where((item) => filter.allows(item.post)).toList();
+          return PullToRefresh(
+            onRefresh: _refresh,
+            child: CustomScrollView(
+              primary: true,
+              slivers: [
+                // The top button is redundant while the empty
+                // state shows its own — it only renders once a
+                // subscription exists.
+                if (_hasSubscriptions)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                      child: FilledButton.tonalIcon(
+                        onPressed: _openManage,
+                        icon: const Icon(Icons.manage_accounts),
+                        label: const Text('Manage Subscriptions'),
+                      ),
+                    ),
+                  ),
+                for (final MapEntry<String, String> error in _errors.entries)
+                  SliverToBoxAdapter(child: _errorCard(error)),
+                if (!_hasSubscriptions)
+                  SliverToBoxAdapter(child: _emptySubscriptions(context))
+                else if (visible.isEmpty && _errors.isEmpty)
+                  const SliverToBoxAdapter(
+                    child: Card(
+                      child: ListTile(
+                        leading: Icon(Icons.inbox),
+                        title: Text('No new submissions'),
+                        subtitle: Text(
+                          'None of your subscribed tags has new images '
+                          'yet.',
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  SliverPadding(
+                    padding: defaultActionListPadding,
+                    sliver: SliverGrid(
+                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: TileLayout.of(context).crossAxisCount,
+                        childAspectRatio:
+                            1 / TileLayout.of(context).tileHeightFactor,
+                        mainAxisSpacing: 4,
+                        crossAxisSpacing: 4,
+                      ),
+                      delegate: SliverChildBuilderDelegate(
+                        (context, index) =>
+                            _NewSubmissionTile(item: visible[index]),
+                        childCount: visible.length,
+                      ),
+                    ),
+                  ),
+                if (_hasMore)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: FilledButton(
+                        onPressed: _loadingMore ? null : _loadMore,
+                        child: _loadingMore
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Text('Load more'),
+                      ),
+                    ),
+                  )
+                else if (visible.isNotEmpty)
+                  const SliverToBoxAdapter(
+                    child: Padding(
+                      padding: EdgeInsets.all(16),
+                      child: Center(child: Text('No more posts')),
+                    ),
+                  ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _errorCard(MapEntry<String, String> error) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: Card(
+        child: ListTile(
+          leading: const Icon(Icons.warning_amber),
+          title: Text('Could not load ${error.key}'),
+          subtitle: Text(error.value),
+          trailing: IconButton(
+            icon: const Icon(Icons.refresh),
+            tooltip: 'Retry',
+            onPressed: _refresh,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _emptySubscriptions(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.fiber_new, size: 48),
+            const SizedBox(height: 16),
+            const Text(
+              'No subscriptions yet',
+              style: TextStyle(fontSize: 20),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Subscribe to a tag on any of your gallery sources '
+              '— Derpibooru, e621, FurAffinity and the rest — and '
+              'its new images will show up here.',
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              onPressed: _openManage,
+              icon: const Icon(Icons.add),
+              label: const Text('Manage Subscriptions'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// One New Submissions grid cell: the source header above the
+/// post tile — the source's icon in FULL COLOR (never grayed)
+/// and the source name in gray, slightly opaque text (the
+/// correction: only the text is gray, and it stays readable).
+/// Tapping the tile opens the in-app gallery detail.
+class _NewSubmissionTile extends StatelessWidget {
+  const _NewSubmissionTile({required this.item});
+
+  final SourcedPost item;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 0, 4, 4),
+          child: Row(
+            children: [
+              SiteFavicon(url: item.identity.host, size: 18),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Dimmed(
+                  opacity: 0.6,
+                  child: Text(
+                    linkToDisplay(item.identity.host),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: ImageCacheSizeProvider(
+            size: TileLayout.of(context).tileSize * 2,
+            child: PostTile(
+              post: item.post,
+              onTap: () => pushResolvedPostDetail(context, item.post),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Manage Subscriptions: every gallery source (identity)
+/// expandable, with its subscribed tags (follows of type
+/// `update` or `notify`), add / remove per source, and the
+/// per-tag add-to-feed toggle (default OFF).
+///
+/// Add and remove go through [FollowRepository] directly —
+/// the follow belongs to that identity, not necessarily to the
+/// active source — and the toggle through
+/// [TagSubscriptionRepository]. Any of the three bumps
+/// [TagSubscriptionRepository.version], so the New Submissions
+/// page and the main feed behind this page refresh when it
+/// closes.
+class TagSubscriptionsManagePage extends StatefulWidget {
+  const TagSubscriptionsManagePage({super.key});
+
+  @override
+  State<TagSubscriptionsManagePage> createState() =>
+      _TagSubscriptionsManagePageState();
+}
+
+class _TagSubscriptionsManagePageState
+    extends State<TagSubscriptionsManagePage> {
+  late final TagSubscriptionRepository _tagRepository =
+      TagSubscriptionRepository(database: context.read<AppStorage>().sqlite);
+
+  late final FollowRepository _followRepository = FollowRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+
+  late final IdentityRepository _identityRepository = IdentityRepository(
+    context.read<AppStorage>().sqlite,
+  );
+
+  /// The loaded data, kept across reloads: a toggle or an
+  /// add/remove reloads the rows in the background while the
+  /// list stays mounted — swapping the list for a spinner on
+  /// every reload would collapse every expanded source.
+  _ManageData? _data;
+
+  bool _loading = true;
+
+  Object? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_reload());
+  }
+
+  Future<_ManageData> _load() async {
+    final List<Identity> identities = await _identityRepository.all();
+    final List<TagSubscription> subscriptions = await _tagRepository.all();
+    return _ManageData(identities: identities, subscriptions: subscriptions);
+  }
+
+  Future<void> _reload() async {
+    try {
+      final _ManageData data = await _load();
+      if (!mounted) return;
+      setState(() {
+        _data = data;
+        _error = null;
+        _loading = false;
+      });
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = error;
+        _loading = false;
+      });
+    }
+  }
+
+  /// The cross-page refresh signal: the toggle bumps it itself
+  /// (see `setAddToFeed`); add/remove bump it here, since
+  /// [FollowRepository] has no version notifier of its own.
+  void _subscriptionsChanged() {
+    TagSubscriptionRepository.version.value++;
+    unawaited(_reload());
+  }
+
+  Future<void> _toggle(TagSubscription subscription, bool value) async {
+    await _tagRepository.setAddToFeed(
+      identityId: subscription.identityId,
+      tag: subscription.tag,
+      value: value,
+    );
+    await _reload();
+  }
+
+  Future<void> _remove(TagSubscription subscription) async {
+    final Follow? follow = await _followRepository.getByTags(
+      subscription.tag,
+      subscription.identityId,
+    );
+    if (follow != null) {
+      await _followRepository.remove(follow.id);
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Removed ${subscription.tag}')));
+    }
+    _subscriptionsChanged();
+  }
+
+  Future<void> _add(Identity identity, String tag) async {
+    await _followRepository.add(FollowRequest(tags: tag), identity.id);
+    if (mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Subscribed to $tag')));
+    }
+    _subscriptionsChanged();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: const TransparentAppBar(
+        child: DefaultAppBar(
+          title: Text('Manage Subscriptions'),
+          actions: [ContextDrawerButton()],
+        ),
+      ),
+      // The drawer keeps the menu button (☰) on this pushed
+      // page too, next to the back button — the menu is
+      // reachable from every section instead of the back arrow
+      // replacing it (see FeedReaderPage).
+      drawer: const RouterDrawer(),
+      body: LimitedWidthLayout.builder(
+        builder: (context) {
+          if (_loading && _data == null) {
+            return const Center(child: HexagonalLoadingIndicator());
+          }
+          if (_error != null && _data == null) {
+            return const IconMessage(
+              icon: Icon(Icons.warning_amber),
+              title: Text('Failed to load the subscriptions'),
+            );
+          }
+          final _ManageData data = _data!;
+          if (data.identities.isEmpty) {
+            return const Center(
+              child: Padding(
+                padding: EdgeInsets.all(32),
+                child: Text(
+                  'No gallery sources yet — add a source first, '
+                  'then subscribe to its tags here.',
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            );
+          }
+          return ListView(
+            padding: LimitedWidthLayout.of(
+              context,
+            ).padding.add(defaultActionListPadding),
+            children: [
+              for (final Identity identity in data.identities)
+                _SourceSection(
+                  identity: identity,
+                  subscriptions: data.subscriptions
+                      .where((s) => s.identityId == identity.id)
+                      .toList(),
+                  onToggle: _toggle,
+                  onRemove: _remove,
+                  onAdd: (tag) => _add(identity, tag),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _ManageData {
+  const _ManageData({required this.identities, required this.subscriptions});
+
+  final List<Identity> identities;
+
+  final List<TagSubscription> subscriptions;
+}
+
+/// One expandable source in the manage page: its favicon +
+/// name, its subscribed tags with the add-to-feed toggle and
+/// remove, and the add-tag row at the bottom.
+class _SourceSection extends StatelessWidget {
+  const _SourceSection({
+    required this.identity,
+    required this.subscriptions,
+    required this.onToggle,
+    required this.onRemove,
+    required this.onAdd,
+  });
+
+  final Identity identity;
+
+  final List<TagSubscription> subscriptions;
+
+  final Future<void> Function(TagSubscription subscription, bool value)
+  onToggle;
+
+  final Future<void> Function(TagSubscription subscription) onRemove;
+
+  final Future<void> Function(String tag) onAdd;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: ExpansionTile(
+        leading: SiteFavicon(url: identity.host, size: 26),
+        title: Text(linkToDisplay(identity.host)),
+        subtitle: identity.username == null
+            ? null
+            : Text(identity.usernameOrAnon),
+        children: [
+          if (subscriptions.isEmpty)
+            const ListTile(title: Text('No subscriptions on this source yet')),
+          for (final TagSubscription subscription in subscriptions)
+            ListTile(
+              title: Text(subscription.tag),
+              subtitle: Text(
+                subscription.addToFeed
+                    ? 'Also in the main feed'
+                    : 'New Submissions only',
+              ),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text('Add to feed'),
+                  Switch(
+                    value: subscription.addToFeed,
+                    onChanged: (value) => onToggle(subscription, value),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.delete),
+                    tooltip: 'Remove subscription',
+                    onPressed: () => onRemove(subscription),
+                  ),
+                ],
+              ),
+            ),
+          _AddTagRow(subscriptions: subscriptions, onAdd: onAdd),
+        ],
+      ),
+    );
+  }
+}
+
+/// The add-tag row at the bottom of one source's section: a
+/// single tag (no spaces — the fetch drops spaced tags, like
+/// the Timeline) subscribed as an `update` follow.
+class _AddTagRow extends StatefulWidget {
+  const _AddTagRow({required this.subscriptions, required this.onAdd});
+
+  final List<TagSubscription> subscriptions;
+
+  final Future<void> Function(String tag) onAdd;
+
+  @override
+  State<_AddTagRow> createState() => _AddTagRowState();
+}
+
+class _AddTagRowState extends State<_AddTagRow> {
+  final TextEditingController _controller = TextEditingController();
+
+  String? _error;
+
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _add() async {
+    final String tag = _controller.text.trim();
+    if (tag.isEmpty) {
+      setState(() => _error = 'Enter a tag.');
+      return;
+    }
+    if (tag.contains(' ')) {
+      setState(() => _error = 'Use a single tag, no spaces.');
+      return;
+    }
+    if (widget.subscriptions.any(
+      (s) => s.tag.toLowerCase() == tag.toLowerCase(),
+    )) {
+      setState(() => _error = 'Already subscribed to $tag.');
+      return;
+    }
+    setState(() {
+      _error = null;
+      _busy = true;
+    });
+    await widget.onAdd(tag);
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _controller.clear();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _controller,
+                  decoration: const InputDecoration(
+                    labelText: 'Tag',
+                    hintText: 'wolf',
+                    border: OutlineInputBorder(),
+                  ),
+                  textInputAction: TextInputAction.done,
+                  onSubmitted: (_) => _busy ? null : _add(),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: FilledButton(
+                  onPressed: _busy ? null : _add,
+                  child: const Text('Subscribe'),
+                ),
+              ),
+            ],
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              _error!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ],
+        ],
       ),
     );
   }

@@ -962,6 +962,59 @@ void main() {
       expect(find.byType(PostTile), findsOneWidget);
       await disposePage(tester);
     });
+
+    testWidgets('manual works list above the source sections', (tester) async {
+      // A source section with uploads: reuse the e926/user_34
+      // identity when an earlier test already added it, else
+      // set it up here (fixture post 1000 belongs to user_34,
+      // marked a commission so the Commissions page keeps it).
+      // all() is a watch().future: awaited in the fake-async
+      // body it completes but leaves Drift's stream scheduling
+      // pending in the zone, and the test never ends — read it
+      // in runAsync instead.
+      final List<Identity> existing =
+          await tester.runAsync(() => identities.all()) ?? <Identity>[];
+      final bool hasSource = existing.any(
+        (identity) =>
+            identity.username == 'user_34' &&
+            identity.host.contains('e926.net'),
+      );
+      if (!hasSource) {
+        await identities.add(
+          const IdentityRequest(host: 'https://e926.net', username: 'user_34'),
+        );
+        env.fake.state.posts[0]['uploader_id'] = 3044;
+        await repository.setMark(
+          'e926.net',
+          1000,
+          PublishedWorkKind.commission,
+        );
+      }
+      await repository.insertManualPublished(
+        ManualPublishedWork(
+          kind: PublishedWorkKind.commission,
+          title: 'Manual owo',
+          url: 'https://example.com/manual',
+        ),
+      );
+      await tester.pumpWidget(wrapPage());
+      await env.settle(tester, animating: true);
+      await settleSections(
+        tester,
+        () =>
+            find.byType(PostTile).evaluate().isNotEmpty &&
+            find.text('Manual (1)').evaluate().isNotEmpty,
+      );
+
+      expect(find.text('Manual (1)'), findsOneWidget);
+      expect(find.text('e926.net — user_34'), findsOneWidget);
+      final Offset manualTop = tester.getTopLeft(find.text('Manual (1)'));
+      final Offset sourceTop = tester.getTopLeft(
+        find.text('e926.net — user_34'),
+      );
+      expect(manualTop.dy, lessThan(sourceTop.dy));
+      await disposePage(tester);
+    });
   });
 }
 

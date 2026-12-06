@@ -1,7 +1,15 @@
+import 'package:dio/dio.dart';
 import 'package:drift/drift.dart';
 import 'package:e1547/app/app.dart';
+import 'package:e1547/client/client.dart';
+import 'package:e1547/follow/follow.dart';
+import 'package:e1547/identity/identity.dart';
+import 'package:e1547/pool/pool.dart';
+import 'package:e1547/post/post.dart';
+import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/data/feed.dart';
 import 'package:e1547/studio/data/useful_page.dart';
+import 'package:e1547/traits/traits.dart';
 import 'package:flutter/foundation.dart';
 
 /// Stores the subscribed feeds in the app's Drift database
@@ -136,5 +144,400 @@ class UsefulPagesRepository {
       id,
     ]);
     version.value++;
+  }
+}
+
+/// One subscribed gallery tag on one source, for New Submissions
+/// (dedicated build 3, Part 3): the tag follows of type `update`
+/// or `notify` (the same tags the viewer Timeline shows, see
+/// `useTimelineTags`), across ALL saved identities — not just the
+/// active source. `addToFeed` is the per-tag toggle: OFF by
+/// default, the tag's posts show only in New Submissions; ON,
+/// they also appear in the main Feeds stream (see
+/// `TagSubscriptionRepository` and `tagPostToFeedItem`).
+@immutable
+class TagSubscription {
+  const TagSubscription({
+    required this.identityId,
+    required this.host,
+    required this.tag,
+    required this.type,
+    this.addToFeed = false,
+  });
+
+  /// The identity (gallery source) the tag is followed on.
+  final int identityId;
+
+  /// The identity's host URL (e.g. `https://derpibooru.org`).
+  final String host;
+
+  /// The followed tag (single tag, no spaces — see `byTags`).
+  final String tag;
+
+  final FollowType type;
+
+  /// True when the tag's posts also belong in the main feed.
+  final bool addToFeed;
+}
+
+/// Stores the per-tag "add to feed" toggle in the app's Drift
+/// database (table `tag_feed_settings`, schema v25 — same raw-SQL
+/// pattern as `FeedRepository`). The subscriptions themselves are
+/// the follows: this repository only reads them (joined across
+/// `follows_table`, `follows_identities_table` and
+/// `identities_table`) and stores the toggle.
+///
+/// [version] is static on purpose, like `FeedRepository.version`:
+/// a toggle change in the manage page refreshes the New
+/// Submissions page and the main feed behind it.
+class TagSubscriptionRepository {
+  TagSubscriptionRepository({required this.database});
+
+  final AppDatabase database;
+
+  static final ValueNotifier<int> version = ValueNotifier<int>(0);
+
+  /// All subscribed tags (follows of type `update` or `notify`)
+  /// on every source, with their toggle — host, then tag order.
+  /// A follow whose identity was removed never appears (the
+  /// join drops it); a tag followed on two sources appears once
+  /// per source, each with its own toggle.
+  Future<List<TagSubscription>> all() async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT i.id AS identity_id, i.host AS host, '
+          'f.tags AS tag, f.type AS type, '
+          'COALESCE(s.add_to_feed, 0) AS add_to_feed '
+          'FROM follows_table f '
+          'JOIN follows_identities_table fi ON fi.follow = f.id '
+          'JOIN identities_table i ON i.id = fi.identity '
+          'LEFT JOIN tag_feed_settings s ON s.identity = i.id '
+          'AND s.tag = f.tags '
+          "WHERE f.type IN ('update', 'notify') "
+          'ORDER BY i.host ASC, f.tags ASC',
+        )
+        .get();
+    return rows.map((row) {
+      final String typeName = row.read<String>('type');
+      return TagSubscription(
+        identityId: row.read<int>('identity_id'),
+        host: row.read<String>('host'),
+        tag: row.read<String>('tag'),
+        type: FollowType.values.asNameMap()[typeName] ?? FollowType.update,
+        addToFeed: row.read<int>('add_to_feed') != 0,
+      );
+    }).toList();
+  }
+
+  /// The subscribed tags whose toggle is ON: the only ones whose
+  /// posts belong in the main feed.
+  Future<List<TagSubscription>> addToFeed() async {
+    final List<TagSubscription> subscriptions = await all();
+    return subscriptions.where((s) => s.addToFeed).toList();
+  }
+
+  /// The toggle of one tag on one source: false when never set
+  /// (no row yet — the default is OFF).
+  Future<bool> isAddToFeed({
+    required int identityId,
+    required String tag,
+  }) async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT add_to_feed FROM tag_feed_settings '
+          'WHERE identity = ? AND tag = ?',
+          variables: [Variable.withInt(identityId), Variable.withString(tag)],
+        )
+        .get();
+    if (rows.isEmpty) return false;
+    return rows.single.read<int>('add_to_feed') != 0;
+  }
+
+  /// Sets the toggle of one tag on one source (upsert — a tag
+  /// with no row yet gets one). The row is keyed by identity +
+  /// tag, not by the follow row, so the toggle survives an
+  /// unsubscribe + resubscribe.
+  Future<void> setAddToFeed({
+    required int identityId,
+    required String tag,
+    required bool value,
+  }) async {
+    final int stored = value ? 1 : 0;
+    await database.customStatement(
+      'INSERT INTO tag_feed_settings (identity, tag, add_to_feed) '
+      'VALUES (?, ?, ?) ON CONFLICT(identity, tag) DO UPDATE SET '
+      'add_to_feed = excluded.add_to_feed',
+      [identityId, tag, stored],
+    );
+    version.value++;
+  }
+}
+
+/// The virtual URL of the tag-posts feed in the main Feeds
+/// stream (see [tagFeedSubscription]): not a fetchable URL —
+/// `FeedsPage` loads it through [NewSubmissionsSource] instead
+/// of `FeedClient`, like the FurAffinity feed.
+const String tagFeedUrl = 'tagfeed://subscriptions';
+
+/// The title of the tag-posts feed subscription and of its
+/// section in the source filter.
+const String tagFeedTitle = 'Tag subscriptions';
+
+/// The tag-posts feed subscription: the virtual URL, the title,
+/// category `FeedCategory.general` (the `FeedSubscription`
+/// default — a general-interest feed, the category chips list
+/// it like any feed).
+FeedSubscription tagFeedSubscription() =>
+    FeedSubscription(url: tagFeedUrl, title: tagFeedTitle);
+
+/// The bare host name of an identity host URL: scheme, `www.`
+/// and path stripped, lowercased — the part the post page URL
+/// is built from.
+String _tagPostHost(String host) {
+  String name = host.trim().toLowerCase();
+  if (name.startsWith('https://')) {
+    name = name.substring('https://'.length);
+  } else if (name.startsWith('http://')) {
+    name = name.substring('http://'.length);
+  }
+  if (name.startsWith('www.')) name = name.substring('www.'.length);
+  final int slash = name.indexOf('/');
+  if (slash >= 0) name = name.substring(0, slash);
+  return name;
+}
+
+/// The gallery post page URL of a post id on [host] (an identity
+/// host URL, e.g. `https://derpibooru.org`): Philomena
+/// `…/images/<id>`, FurAffinity `…/view/<id>/`, Twitter
+/// `…/i/status/<id>`, anything else `…/posts/<id>` (e621 family,
+/// Yerf). The result round-trips through the publication-link
+/// parser for the supported kinds, so a tap on the item resolves
+/// to the in-app gallery detail.
+String tagPostUrl(String host, int id) {
+  if (isPhilomenaHost(host)) {
+    return 'https://${_tagPostHost(host)}/images/$id';
+  }
+  if (isFurAffinityHost(host)) {
+    return 'https://www.furaffinity.net/view/$id/';
+  }
+  if (isTwitterHost(host)) {
+    return 'https://x.com/i/status/$id';
+  }
+  return 'https://${_tagPostHost(host)}/posts/$id';
+}
+
+/// The origin URL of a gallery source (for the feed icon):
+/// `https://<host>`, so `FeedSourceIcon` shows the source's
+/// favicon for the item.
+String tagPostOrigin(String host) => 'https://${_tagPostHost(host)}';
+
+/// A gallery post as a main-feed item (the same shape as the
+/// FurAffinity feed conversion): the post description as title
+/// (`Post <id>` when empty), the post page link, the author as
+/// summary, the sample as image, the post date (so the merged
+/// stream orders it chronologically), and the source name +
+/// origin as feed title + URL (so the card header shows the
+/// source's icon + name). No tags: a post's full tag list would
+/// flood the card with chips.
+FeedItem tagPostToFeedItem(Post post, Identity identity) {
+  final String title = post.description.trim();
+  final String? author = post.uploaderName;
+  return FeedItem(
+    title: title.isEmpty ? 'Post ${post.id}' : title,
+    link: tagPostUrl(identity.host, post.id),
+    summary: author == null || author.isEmpty ? null : 'by $author',
+    imageUrl: post.sample ?? post.preview ?? post.file,
+    published: post.createdAt,
+    feedTitle: linkToDisplay(identity.host),
+    feedUrl: tagPostOrigin(identity.host),
+  );
+}
+
+/// One post of New Submissions: the post and the source it came
+/// from (the identity carries the host for the header icon +
+/// name, and the post's own client for the detail page).
+typedef SourcedPost = ({Post post, Identity identity});
+
+/// One New Submissions load: the merged posts, and the per-source
+/// errors (host display name -> message) — one dead source must
+/// not hide the others, like the Feeds page's error cards.
+class NewSubmissionsLoad {
+  const NewSubmissionsLoad({required this.posts, this.errors = const {}});
+
+  final List<SourcedPost> posts;
+
+  final Map<String, String> errors;
+}
+
+/// Fetches gallery posts by subscribed tag, one identity at a
+/// time. The production fetch reuses the active client's posts
+/// when the identity is the active one and builds a throwaway
+/// [PostClient] for the other identities (the same pattern as
+/// the FurAffinity feed source): the throwaway carries the
+/// identity's stored session and the shared query cache, and
+/// this source owns its Dio (dispose closes it).
+typedef TagPostsFetcher =
+    Future<List<Post>> Function({
+      required Identity identity,
+      required List<String> tags,
+      required int page,
+    });
+
+class NewSubmissionsSource {
+  NewSubmissionsSource({
+    required this.storage,
+    required this.subscriptions,
+    required this.identities,
+    this.activeClient,
+    this.fetcher,
+  });
+
+  final AppStorage storage;
+
+  final TagSubscriptionRepository subscriptions;
+
+  final IdentityRepository identities;
+
+  /// The active client, when the tree provides one: its posts
+  /// are reused for the active identity instead of building a
+  /// throwaway client for it. Null in a bare context (tests
+  /// without a client) — every identity then gets a throwaway.
+  final Client? activeClient;
+
+  /// Test seam: answers instead of the live post clients.
+  /// Production passes nothing and fetches through the clients
+  /// (see [_defaultFetcher]).
+  final TagPostsFetcher? fetcher;
+
+  final Map<int, PostClient> _postClients = {};
+
+  final List<Dio> _ownedDios = [];
+
+  void dispose() {
+    for (final Dio dio in _ownedDios) {
+      dio.close();
+    }
+    _ownedDios.clear();
+    _postClients.clear();
+  }
+
+  /// One page of the new submissions, newest first: page 1 of
+  /// every subscribed tag on every source, merged by post date
+  /// (ties break by post id, then host, so the order is stable
+  /// across refreshes). Further pages fetch the next page of
+  /// every source the same way. A source whose fetch fails
+  /// contributes its error instead of its posts — the other
+  /// sources still show.
+  ///
+  /// [addToFeedOnly] narrows to the tags whose toggle is ON:
+  /// the main feed's load (see `FeedsPage`).
+  Future<NewSubmissionsLoad> fetchPage(
+    int page, {
+    bool addToFeedOnly = false,
+  }) async {
+    final List<TagSubscription> all = addToFeedOnly
+        ? await subscriptions.addToFeed()
+        : await subscriptions.all();
+    if (all.isEmpty) return const NewSubmissionsLoad(posts: []);
+    final List<Identity> known = await identities.all();
+    final Map<int, Identity> byId = {
+      for (final Identity identity in known) identity.id: identity,
+    };
+    final Map<int, List<String>> tagsByIdentity = {};
+    for (final TagSubscription subscription in all) {
+      // A subscription whose identity is gone (removed without
+      // the trigger firing, or a stale row) is skipped — it has
+      // no client to fetch with.
+      if (!byId.containsKey(subscription.identityId)) continue;
+      tagsByIdentity
+          .putIfAbsent(subscription.identityId, () => [])
+          .add(subscription.tag);
+    }
+    final TagPostsFetcher fetch = fetcher ?? _defaultFetcher;
+    final List<SourcedPost> posts = [];
+    final Map<String, String> errors = {};
+    await Future.wait(
+      tagsByIdentity.entries.map((entry) async {
+        final Identity identity = byId[entry.key]!;
+        try {
+          final List<Post> fetched = await fetch(
+            identity: identity,
+            tags: entry.value,
+            page: page,
+          );
+          for (final Post post in fetched) {
+            posts.add((post: post, identity: identity));
+          }
+        } on Object catch (error) {
+          errors[linkToDisplay(identity.host)] = error.toString();
+        }
+      }),
+    );
+    final Set<String> seen = {};
+    posts.retainWhere(
+      (item) => seen.add('${item.identity.host}:${item.post.id}'),
+    );
+    posts.sort((a, b) {
+      final int byDate = b.post.createdAt.compareTo(a.post.createdAt);
+      if (byDate != 0) return byDate;
+      final int byId = b.post.id.compareTo(a.post.id);
+      if (byId != 0) return byId;
+      return a.identity.host.compareTo(b.identity.host);
+    });
+    return NewSubmissionsLoad(posts: posts, errors: errors);
+  }
+
+  /// Whether any subscribed tag has its toggle ON: the main
+  /// feed's load asks first, so the virtual tag feed stays out
+  /// of the stream entirely when nothing is toggled on.
+  Future<bool> hasAddToFeedTags() async =>
+      (await subscriptions.addToFeed()).isNotEmpty;
+
+  /// The main feed's tag items: page 1 of the ON-toggle tags
+  /// only, as feed items — the `FeedsPage` load merges them
+  /// into its stream under the virtual tag feed.
+  Future<List<FeedItem>> fetchFeedItems() async {
+    final NewSubmissionsLoad load = await fetchPage(1, addToFeedOnly: true);
+    return load.posts
+        .map((item) => tagPostToFeedItem(item.post, item.identity))
+        .toList();
+  }
+
+  Future<List<Post>> _defaultFetcher({
+    required Identity identity,
+    required List<String> tags,
+    required int page,
+  }) => _postClientFor(identity).byTags(tags: tags, page: page);
+
+  /// The post client for [identity]: the active client's posts
+  /// when it is the active identity, else a cached throwaway
+  /// client bound to the identity (see the class doc).
+  /// [PostClient] never reads traits, so the throwaway carries
+  /// default ones.
+  PostClient _postClientFor(Identity identity) {
+    if (activeClient != null && activeClient!.identity.id == identity.id) {
+      return activeClient!.posts;
+    }
+    final PostClient? cached = _postClients[identity.id];
+    if (cached != null) return cached;
+    final Dio dio = createDefaultDio(identity, queryCache: storage.queryCache);
+    final PostClient posts = PostClient(
+      dio: dio,
+      pools: PoolClient(dio: dio, identity: identity),
+      traits: ValueNotifier(
+        Traits(
+          id: identity.id,
+          userId: null,
+          denylist: const [],
+          homeTags: '',
+          avatar: null,
+          perPage: null,
+        ),
+      ),
+      identity: identity,
+    );
+    _postClients[identity.id] = posts;
+    _ownedDios.add(dio);
+    return posts;
   }
 }

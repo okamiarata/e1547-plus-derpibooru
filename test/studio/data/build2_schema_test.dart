@@ -31,8 +31,8 @@ void main() {
       await sqlite.close();
     });
 
-    test('schemaVersion is 24', () async {
-      expect(sqlite.schemaVersion, 24);
+    test('schemaVersion is 25', () async {
+      expect(sqlite.schemaVersion, 25);
     });
 
     test('a story round-trips its cover, tags and category', () async {
@@ -238,7 +238,7 @@ void main() {
 
       // Reopen with the app database: the 22 -> 23 upgrade runs.
       final AppDatabase sqlite = AppDatabase(NativeDatabase(file));
-      expect(sqlite.schemaVersion, 24);
+      expect(sqlite.schemaVersion, 25);
       final CharacterRepository characters = CharacterRepository(
         database: sqlite,
       );
@@ -291,8 +291,14 @@ class _V22Database extends GeneratedDatabase {
 /// The v22 shape of the three tables the migration touches:
 /// the stories table with its v22 `kind` column, the chapters
 /// table with its v22 `blocks` column, and the notes table with
-/// its hero columns — without any v23 column.
+/// its hero columns — without any v23 column. Plus a stub
+/// identities_table: every real database has the full table,
+/// and the v25 upgrade creates a trigger on it, so the fixture
+/// needs the table (only its id column matters here).
 const String _v22TablesSql = '''
+CREATE TABLE identities_table (
+  id INTEGER PRIMARY KEY AUTOINCREMENT
+);
 CREATE TABLE character_stories_table (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   title TEXT NOT NULL,

@@ -601,6 +601,34 @@ CREATE TABLE IF NOT EXISTS custom_wikis (
 );
 ''';
 
+/// Dedicated build 3, Part 3 additions (schema v25): the
+/// per-tag "add to feed" toggle for New Submissions
+/// (`tag_feed_settings`, see `TagSubscriptionRepository`).
+/// One row per (gallery source identity, subscribed tag):
+/// `add_to_feed` is 0 by default — a tag's posts show only in
+/// New Submissions until the user turns it on, and only then do
+/// they also appear in the main Feeds stream. The row is keyed
+/// by identity + tag, not by the follow row, so the toggle
+/// survives an unsubscribe + resubscribe; deleting the identity
+/// drops its rows (trigger below, same shape as the
+/// delete_identity_follows trigger in onCreate).
+///
+/// Run after `studioTablesV24Sql` on fresh installs and under
+/// `if (from < 25)` on upgrade.
+const String studioTablesV25Sql = '''
+CREATE TABLE IF NOT EXISTS tag_feed_settings (
+  identity INTEGER NOT NULL,
+  tag TEXT NOT NULL,
+  add_to_feed INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (identity, tag)
+);
+CREATE TRIGGER IF NOT EXISTS delete_identity_tag_feed_settings
+AFTER DELETE ON identities_table
+BEGIN
+  DELETE FROM tag_feed_settings WHERE identity = OLD.id;
+END;
+''';
+
 @DriftDatabase(
   tables: [
     IdentitiesTable,
@@ -619,7 +647,7 @@ class AppDatabase extends $AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 24;
+  int get schemaVersion => 25;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -641,6 +669,7 @@ class AppDatabase extends $AppDatabase {
         await customStatement(studioTablesV22Sql);
         await customStatement(studioTablesV23Sql);
         await customStatement(studioTablesV24Sql);
+        await customStatement(studioTablesV25Sql);
         await customStatement('''
               CREATE TRIGGER delete_identity_follows
               AFTER DELETE ON identities_table
@@ -783,6 +812,9 @@ class AppDatabase extends $AppDatabase {
       }
       if (from < 24) {
         await customStatement(studioTablesV24Sql);
+      }
+      if (from < 25) {
+        await customStatement(studioTablesV25Sql);
       }
     },
     beforeOpen: (details) => customStatement('PRAGMA foreign_keys = ON'),

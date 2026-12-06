@@ -6,6 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/logs/logs.dart';
+import 'package:e1547/post/post.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
@@ -46,14 +47,20 @@ class CookieCapturePage extends StatefulWidget {
   /// Cookie names that prove a session exists (e.g. FurAffinity's
   /// `a` + `b`, or Philomena's session cookies). When set, the page
   /// auto-saves and closes the moment the WebView lands on a page
-  /// with those cookies present — the navigation is the
-  /// login-success signal (like NOC, which harvests on landing on
-  /// `/` or `/user/*`), and the cookies are the confirmation. On
+  /// that proves a login — the navigation is the login-success
+  /// signal (like NOC, which harvests on landing on `/` or
+  /// `/user/*`), and the cookies are the confirmation. On
   /// FurAffinity both `a` and `b` must be present (a lone `b` is
-  /// the anonymous mint on the login form), so the redirect target
-  /// after `/login/` does not matter; other hosts keep the
-  /// home/user-page landing check. When null (the generic
-  /// Cloudflare-only page), only the manual ✓ button saves.
+  /// the anonymous mint on the login form) AND the loaded page must
+  /// name the logged-in user (see
+  /// [furAffinityCaptureShouldAutoSave]): the jar still holds the
+  /// old session on purpose, so cookie presence alone would save
+  /// the stale session and close the sign-in on the login form or
+  /// the challenge page itself. The redirect target after `/login/`
+  /// still does not matter — any landing that names the user proves
+  /// the login; other hosts keep the home/user-page landing check.
+  /// When null (the generic Cloudflare-only page), only the manual
+  /// ✓ button saves.
   final Set<String>? sessionCookieNames;
 
   /// Optional explanation shown above the WebView.
@@ -137,6 +144,23 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
     return cookies;
   }
 
+  /// The HTML of the page the capture WebView currently shows, or
+  /// null when it cannot be read. `outerHTML` comes back
+  /// JSON-encoded on Android (see [_decodeJavaScriptString]).
+  Future<String?> _readCapturePageHtml() async {
+    try {
+      final Object result = await controller.runJavaScriptReturningResult(
+        'document.documentElement.outerHTML',
+      );
+      final String? html = _decodeJavaScriptString(result);
+      if (html == null || html.isEmpty) return null;
+      return html;
+    } on Object catch (e, stacktrace) {
+      logger.warn('Failed to read capture page HTML', null, e, stacktrace);
+      return null;
+    }
+  }
+
   /// Saves [cookies] into the active identity's headers (merging
   /// with the stored `Cookie` header) and reads back the WebView's
   /// browser user agent when capturing all cookies. Returns whether
@@ -190,19 +214,28 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
     return _saveCapture(context, cookies);
   }
 
-  /// Auto-saves when the WebView lands on a page with the session
-  /// cookies present.
+  /// Auto-saves when the WebView lands on a page that proves a
+  /// login and holds the session cookies.
   ///
-  /// FurAffinity proves a login with BOTH `a` and `b` (a lone `b`
-  /// is the anonymous mint on the login form — see
-  /// [furAffinityCaptureHasSession]). With both present the login
-  /// is proven on any page, so the redirect target after `/login/`
-  /// does not matter and no path check applies. Other hosts keep
-  /// the home/user-page landing check — that navigation is the
+  /// FurAffinity needs BOTH `a` and `b` (a lone `b` is the
+  /// anonymous mint on the login form — see
+  /// [furAffinityCaptureHasSession]) AND the loaded page naming
+  /// the logged-in user (see [furAffinityCaptureShouldAutoSave]).
+  /// The cookies alone prove nothing about the page that just
+  /// loaded — the jar keeps the old session on purpose (see
+  /// [clearCloudflareCookiesForHost]) — so without the page proof
+  /// the auto-save would fire on the login form and on the
+  /// Cloudflare challenge page itself, saving the stale session
+  /// and closing the sign-in before the user can type or the
+  /// challenge can finish. The redirect target after `/login/`
+  /// still does not matter: any landing that names the user proves
+  /// the login, so no path check applies. Other hosts keep the
+  /// home/user-page landing check — that navigation is the
   /// login-success signal there — with any session cookie present
   /// (their session names have no login-only member, so the path
   /// is what proves the login). The manual ✓ button stays as the
-  /// fallback.
+  /// fallback, and a page that cannot be read proves nothing and
+  /// leaves the WebView open for it.
   Future<void> _maybeAutoSave(String url) async {
     final Set<String>? sessionNames = widget.sessionCookieNames;
     if (sessionNames == null || sessionNames.isEmpty) return;
@@ -215,10 +248,31 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
     final List<Cookie> cookies = await _readCaptureCookies();
     if (!mounted || _autoSaved) return;
     final Set<String> present = cookies.map((cookie) => cookie.name).toSet();
-    final bool hasSession = isFurAffinity
-        ? furAffinityCaptureHasSession(present)
-        : sessionNames.any(present.contains);
-    if (!hasSession) return;
+    if (isFurAffinity) {
+      // The jar still holds the old session on purpose (see
+      // [clearCloudflareCookiesForHost]), so `a` + `b` being
+      // present proves nothing about the page that just loaded:
+      // the login form and the Cloudflare challenge page both
+      // load with the old session in the jar. Only a page that
+      // names the logged-in user proves a fresh login — on any
+      // landing path, so the real post-login redirects
+      // (`/msg/submissions/`, `/controls/`, ...) still auto-save.
+      // Without that proof the WebView stays open: the user
+      // finishes the sign-in (or the challenge finishes) and the
+      // next page finish re-checks; the manual ✓ stays as the
+      // fallback.
+      final String? html = await _readCapturePageHtml();
+      if (!mounted || _autoSaved) return;
+      if (html == null ||
+          !furAffinityCaptureShouldAutoSave(
+            presentCookieNames: present,
+            pageHtml: html,
+          )) {
+        return;
+      }
+    } else if (!sessionNames.any(present.contains)) {
+      return;
+    }
     _autoSaved = true;
     final bool saved = await _saveCapture(context, cookies);
     if (!mounted) return;

@@ -136,6 +136,23 @@ class StudioReference {
 
   bool get isLocal => kind == StudioReferenceKind.file;
 
+  /// Whether this reference is a file stored in the app (a
+  /// manually added file, not a pointer at remote content): a
+  /// `file` reference always is, and a `video` reference is one
+  /// when its path is a file name rather than a URL — the same
+  /// local/remote split the grid tile uses (see `_videoTile` in
+  /// `references.dart`, which treats a non-openable path as a
+  /// local video file). `url` and `link` references are never
+  /// local files.
+  bool get isManualFile {
+    if (kind == StudioReferenceKind.file) return true;
+    if (kind != StudioReferenceKind.video) return false;
+    final Uri? uri = Uri.tryParse(path.trim());
+    return uri == null ||
+        (uri.scheme != 'http' && uri.scheme != 'https') ||
+        uri.host.isEmpty;
+  }
+
   Map<String, dynamic> toJson() => {
     'id': id,
     'title': title,
@@ -176,4 +193,25 @@ class StudioReference {
     categoryValue: categoryValue ?? this.categoryValue,
     createdAt: createdAt ?? this.createdAt,
   );
+}
+
+/// Creator-mode ordering rule (Okami, 2026-12-05): manually added
+/// files first, then newest first. The one shared ordering helper
+/// for every reference list — `StudioRepository.allReferences`
+/// applies it, so the References page, the reference picker, the
+/// work-detail references grid, the attachment preview strips,
+/// the note link picker and creator search all show local files
+/// at the top without each sorting on its own.
+///
+/// Within each group (local files, then everything else) the
+/// order is `createdAt` descending, `id` descending as the
+/// tiebreak — the same newest-first order the lists had before,
+/// only with the manual files pulled to the top.
+int compareReferencesManualFirst(StudioReference a, StudioReference b) {
+  final bool aManual = a.isManualFile;
+  final bool bManual = b.isManualFile;
+  if (aManual != bManual) return aManual ? -1 : 1;
+  final int byDate = b.createdAt.compareTo(a.createdAt);
+  if (byDate != 0) return byDate;
+  return (b.id ?? 0).compareTo(a.id ?? 0);
 }

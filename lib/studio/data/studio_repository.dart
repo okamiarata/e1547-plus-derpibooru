@@ -380,6 +380,12 @@ class StudioRepository {
     reference.createdAt.toIso8601String(),
   ];
 
+  /// All references, optionally for one work — manually added
+  /// files first, then newest first (see
+  /// [compareReferencesManualFirst], Okami's rule 2026-12-05).
+  /// Every reference list in creator mode reads through here,
+  /// so the order holds on the References page, the picker, the
+  /// work-detail grid and the preview strips alike.
   Future<List<StudioReference>> allReferences({int? workId}) async {
     final List<QueryRow> rows = await database
         .customSelect(
@@ -390,7 +396,11 @@ class StudioRepository {
           variables: workId == null ? [] : [Variable.withInt(workId)],
         )
         .get();
-    return rows.map((row) => StudioReference.fromRow(row.data)).toList();
+    final List<StudioReference> references = rows
+        .map((row) => StudioReference.fromRow(row.data))
+        .toList();
+    references.sort(compareReferencesManualFirst);
+    return references;
   }
 
   Future<StudioReference?> getReference(int id) async {

@@ -58,6 +58,57 @@ void main() {
       .map((e) => e.post.id)
       .toList();
 
+  test(
+    'a profile searches uploads with uploader: off Danbooru, user: on it',
+    () {
+      final User user = uploader();
+      // Philomena answers nothing to `user:` — Derpibooru, Furbooru,
+      // Ponybooru and Tantabus all search uploads with `uploader:`.
+      expect(
+        userUploadsParams(host: 'derpibooru.org', user: user).tags,
+        'uploader:uploader',
+      );
+      expect(
+        userUploadsParams(host: 'https://derpibooru.org', user: user).tags,
+        'uploader:uploader',
+      );
+      expect(
+        userUploadsParams(host: 'tantabus.ai', user: user).tags,
+        'uploader:uploader',
+      );
+      expect(
+        userUploadsParams(host: 'furbooru.org', user: user).tags,
+        'uploader:uploader',
+      );
+      expect(
+        userUploadsParams(host: 'ponybooru.org', user: user).tags,
+        'uploader:uploader',
+      );
+      expect(
+        userUploadsParams(host: 'www.derpibooru.org', user: user).tags,
+        'uploader:uploader',
+      );
+      expect(
+        userUploadsParams(host: 'furaffinity.net', user: user).tags,
+        'uploader:uploader',
+      );
+      // Danbooru-family hosts keep `user:` — e621 answers nothing to
+      // `uploader:` there.
+      expect(
+        userUploadsParams(host: 'e621.net', user: user).tags,
+        'user:uploader',
+      );
+      expect(
+        userUploadsParams(host: 'e926.net', user: user).tags,
+        'user:uploader',
+      );
+      expect(
+        userUploadsParams(host: 'blep.art', user: user).tags,
+        'user:uploader',
+      );
+    },
+  );
+
   displayTest('a profile lists the uploads and the favorites of its user', (
     tester,
   ) async {
@@ -66,6 +117,34 @@ void main() {
     expect(row(tester, 'Uploads'), [posts[0]]);
     expect(row(tester, 'Favorites'), unorderedEquals([posts[1], posts[2]]));
   });
+
+  displayTest(
+    'a profile on a non-Danbooru host lists uploads through uploader:',
+    (tester) async {
+      // The test host is not a Danbooru host, so the profile searches
+      // `uploader:<name>` (the Philomena shape) — the row must still
+      // list exactly this user's uploads, not every post.
+      await show(tester);
+
+      expect(row(tester, 'Uploads'), [posts[0]]);
+      // The fake answers `user:` too, so the row alone cannot
+      // catch a revert to `user:` — assert the query sent.
+      expect(
+        env.fake.requests.any(
+          (request) =>
+              request.path == '/posts.json' &&
+              request.query['tags'] == 'uploader:uploader',
+        ),
+        isTrue,
+      );
+      expect(
+        env.fake.requests.any(
+          (request) => request.query['tags'] == 'user:uploader',
+        ),
+        isFalse,
+      );
+    },
+  );
 
   displayTest('a profile row updates with changes to its posts', (
     tester,

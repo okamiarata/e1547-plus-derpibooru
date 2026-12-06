@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/app/app.dart';
+import 'package:e1547/client/client.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
@@ -142,6 +143,7 @@ class FeedsPage extends StatefulWidget {
     this.manage = true,
     this.client,
     this.furAffinityFeedSource,
+    this.tagSource,
     this.initialCategory,
     this.readerContentBuilder,
   });
@@ -157,6 +159,12 @@ class FeedsPage extends StatefulWidget {
   /// Production passes nothing and the page resolves it from the
   /// stored identities.
   final FurAffinityFeedSource? furAffinityFeedSource;
+
+  /// Test seam: the tag-posts source answering instead of the
+  /// live one (see [NewSubmissionsSource]). Production passes
+  /// nothing and the page builds a real one from the stored
+  /// identities.
+  final NewSubmissionsSource? tagSource;
 
   final FeedCategory? initialCategory;
 
@@ -207,6 +215,43 @@ class _FeedsPageState extends State<FeedsPage> {
 
   /// The identity [_faFeedSource] was built for.
   int? _faFeedSourceIdentityId;
+
+  /// The tag-posts source for the main feed's ON-toggle tags
+  /// (dedicated build 3, Part 3 — see [NewSubmissionsSource]):
+  /// owned by this page unless the test injected one through
+  /// [FeedsPage.tagSource] — only the owned one is disposed
+  /// here. The main feed shows ONLY the tags whose toggle is ON;
+  /// OFF tags stay in New Submissions (see [_loadTagFeed]).
+  ///
+  /// Lazily created on first use and kept nullable: a `late
+  /// final` here would be initialized by [dispose] whenever the
+  /// page is disposed before [_load] reaches [_loadTagFeed],
+  /// and its `context.read` then throws on the deactivated
+  /// element ("Looking up a deactivated widget's ancestor is
+  /// unsafe").
+  NewSubmissionsSource? _ownedTagSource;
+
+  NewSubmissionsSource get _tagSource =>
+      widget.tagSource ??
+      (_ownedTagSource ??= NewSubmissionsSource(
+        storage: context.read<AppStorage>(),
+        subscriptions: TagSubscriptionRepository(
+          database: context.read<AppStorage>().sqlite,
+        ),
+        identities: IdentityRepository(context.read<AppStorage>().sqlite),
+        activeClient: _maybeClient(context),
+      ));
+
+  /// The active client, or null when the tree provides none
+  /// (a bare test context) — the tag source still loads, through
+  /// throwaway clients only.
+  static Client? _maybeClient(BuildContext context) {
+    try {
+      return context.read<Client>();
+    } on Object catch (_) {
+      return null;
+    }
+  }
 
   late Future<_FeedsData> _dataFuture = _load();
 
@@ -279,12 +324,36 @@ class _FeedsPageState extends State<FeedsPage> {
         }
       }),
     );
+    // The tag-posts load (dedicated build 3, Part 3): the posts
+    // of the subscribed tags whose add-to-feed toggle is ON, as
+    // feed items under the virtual tag feed — merged into the
+    // stream with the RSS items. OFF tags never reach this load.
+    final _FeedLoad? tagLoad = await _loadTagFeed();
     return _FeedsData(
-      feeds: feeds,
-      loads: loads,
+      feeds: [...feeds, if (tagLoad != null) tagFeedSubscription()],
+      loads: [...loads, if (tagLoad != null) tagLoad],
       journals: journals,
       stories: stories,
     );
+  }
+
+  /// One tag-posts load: the ON-toggle tags' posts as feed items
+  /// (see [NewSubmissionsSource.fetchFeedItems]), or null when
+  /// no tag has its toggle ON — then the virtual feed stays out
+  /// of the stream entirely. A failed fetch is the feed's error
+  /// card, never a silent empty feed (one dead source must not
+  /// hide the others).
+  Future<_FeedLoad?> _loadTagFeed() async {
+    try {
+      if (!await _tagSource.hasAddToFeedTags()) return null;
+      final List<FeedItem> items = await _tagSource.fetchFeedItems();
+      return _FeedLoad(feed: tagFeedSubscription(), items: items);
+    } on Object catch (error) {
+      return _FeedLoad(
+        feed: tagFeedSubscription(),
+        error: 'Could not load the tag posts: $error',
+      );
+    }
   }
 
   /// One FurAffinity feed load: new items since the last refresh,
@@ -346,6 +415,10 @@ class _FeedsPageState extends State<FeedsPage> {
     super.initState();
     _filter = widget.initialCategory;
     FeedRepository.version.addListener(_refresh);
+    // A tag toggle (or a subscription add/remove in the manage
+    // page) reloads the main feed too: the ON-toggle tags are
+    // part of this stream (see [_loadTagFeed]).
+    TagSubscriptionRepository.version.addListener(_refresh);
     // Journals edited in their detail page reload here WITHOUT
     // refetching any feed: StudioRepository.notesVersion bumps
     // only on note/journal CRUD, never on feed-mark writes (a
@@ -379,10 +452,12 @@ class _FeedsPageState extends State<FeedsPage> {
   @override
   void dispose() {
     FeedRepository.version.removeListener(_refresh);
+    TagSubscriptionRepository.version.removeListener(_refresh);
     StudioRepository.notesVersion.removeListener(_refreshJournals);
     CharacterRepository.version.removeListener(_refreshStories);
     StudioRepository.version.removeListener(_refreshSavedMarks);
     _faFeedSource?.dispose();
+    _ownedTagSource?.dispose();
     super.dispose();
   }
 
@@ -789,12 +864,18 @@ class _FeedsPageState extends State<FeedsPage> {
   /// keep applying on top, through each item's own category).
   /// Built from [FeedSourceFilter.availableSources].
   Future<void> _showSourceSheet() async {
-    final List<FeedSubscription> feeds = (await _repository.all())
-      ..sort(
-        (a, b) => a.displayTitle.toLowerCase().compareTo(
-          b.displayTitle.toLowerCase(),
-        ),
-      );
+    final List<FeedSubscription> feeds = await _repository.all();
+    // The virtual tag-posts feed is not a persisted feed, so it
+    // never appears above — offer it here when any tag has its
+    // toggle ON, so the stream can be filtered to tag posts
+    // (it is already part of the loaded stream, see [_load]).
+    if (await _tagSource.hasAddToFeedTags()) {
+      feeds.add(tagFeedSubscription());
+    }
+    feeds.sort(
+      (a, b) =>
+          a.displayTitle.toLowerCase().compareTo(b.displayTitle.toLowerCase()),
+    );
     if (!mounted) return;
     final FeedSourceFilter? picked =
         await showModalBottomSheet<FeedSourceFilter>(
@@ -1097,6 +1178,7 @@ class FeedItemCard extends StatefulWidget {
     super.key,
     required this.item,
     this.readerContentBuilder,
+    this.resolveLink,
   });
 
   final FeedItem item;
@@ -1104,6 +1186,14 @@ class FeedItemCard extends StatefulWidget {
   /// Test seam, forwarded to [FeedReaderPage].
   final Widget Function(BuildContext context, FeedItem item)?
   readerContentBuilder;
+
+  /// Test seam: resolves a gallery post link instead of the live
+  /// [resolvePublicationLink]. Production passes nothing.
+  final Future<PublicationLinkResolution> Function(
+    String link, {
+    String? furAffinityCookie,
+  })?
+  resolveLink;
 
   @override
   State<FeedItemCard> createState() => _FeedItemCardState();
@@ -1113,7 +1203,37 @@ class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
   @override
   String get markKey => widget.item.link;
 
-  void _openReader() {
+  /// Opens the item: a gallery post link (a tag-post item, a
+  /// FurAffinity feed item, or any feed item linking a post)
+  /// resolves to the in-app gallery detail instead of the
+  /// article reader — the standing post-link rule, resolved the
+  /// same way the References grid resolves its links. A link
+  /// that is not a publication link, or one that fails to
+  /// resolve, falls back to the reader, which loads the URL
+  /// itself — never a silent tap.
+  Future<void> _openReader() async {
+    final FeedItem item = widget.item;
+    if (parseCharacterPublicationLink(item.link) != null) {
+      // The stored FurAffinity session rides the resolution
+      // when the tree provides the identities (a bare test
+      // context has none — public posts resolve without it).
+      String? furAffinityCookie;
+      try {
+        furAffinityCookie = await furAffinitySessionCookie(context);
+      } on Object catch (_) {
+        furAffinityCookie = null;
+      }
+      final PublicationLinkResolution resolution =
+          await (widget.resolveLink ?? resolvePublicationLink)(
+            item.link,
+            furAffinityCookie: furAffinityCookie,
+          );
+      if (resolution is PublicationLinkResolved && mounted) {
+        pushResolvedPostDetail(context, resolution.post);
+        return;
+      }
+    }
+    if (!mounted) return;
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (context) => FeedReaderPage(

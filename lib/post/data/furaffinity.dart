@@ -568,6 +568,40 @@ String _extensionOf(String url) {
   return (username: username, displayUsername: display);
 }
 
+/// Whether the HTML of a FurAffinity page proves the user is signed
+/// in: the page is not a Cloudflare challenge page and it names the
+/// logged-in user (see [furAffinityLoggedInUser]).
+///
+/// Cookie presence alone proves nothing about the page that just
+/// loaded: the sign-in WebView's jar still holds the old session
+/// cookies on purpose (see `clearCloudflareCookiesForHost` in
+/// `lib/account/widget/cookie.dart`), so a gate on `a` + `b` fires
+/// on the login form and on the challenge page itself — saving the
+/// stale session and closing the sign-in before the user can type
+/// a password or Cloudflare can finish. Only the page naming the
+/// user proves a fresh login, on any landing path (`/`, `/user/*`,
+/// `/msg/submissions/`, `/controls/`, ...).
+bool furAffinityCapturePageProvesLogin(String html) {
+  if (isFurAffinityChallengeHtml(html)) return false;
+  return furAffinityLoggedInUser(furAffinityParseHtml(html)) != null;
+}
+
+/// Whether a FurAffinity capture page that just finished loading
+/// [pageHtml] may auto-save the cookies it holds
+/// ([presentCookieNames]): the cookies must prove a session (see
+/// [furAffinityCaptureHasSession]) AND the page itself must prove
+/// the login (see [furAffinityCapturePageProvesLogin]). Either half
+/// alone is not enough — the jar keeps the old `a` + `b` on
+/// purpose, and a page that names nobody is a login form, a
+/// challenge, or a logged-out load.
+bool furAffinityCaptureShouldAutoSave({
+  required Iterable<String> presentCookieNames,
+  required String pageHtml,
+}) {
+  if (!furAffinityCaptureHasSession(presentCookieNames)) return false;
+  return furAffinityCapturePageProvesLogin(pageHtml);
+}
+
 /// A parsed FurAffinity user page (`/user/:name/`).
 ///
 /// FurAffinity user ids are UUIDs, not ints, so e1547's numeric id
