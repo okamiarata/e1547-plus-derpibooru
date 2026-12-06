@@ -51,6 +51,11 @@ extension PostQuerying on PostClient {
   QueryLoader<int, Post> get postLoader => _postLoaders[this] ??= postCache
       .loader((ids) => byIds(ids: ids, hidden: true), limit: maxPageLimit);
 
+  bool get _isPartialDetailHost =>
+      isFurAffinityHost(identity.host) ||
+      isFursuitDbHost(identity.host) ||
+      isTailspaceHost(identity.host);
+
   Query<Post> useGet({required int id, bool? vendored}) => Query(
     cache: queryCache,
     key: [...queryKey, id],
@@ -59,13 +64,19 @@ extension PostQuerying on PostClient {
     // submissions), which left the cached list partial on screen
     // with no error and no retry. A direct fetch replaces the
     // partial with the full submission or surfaces the failure.
-    queryFn:
-        isFurAffinityHost(identity.host) ||
-            isFursuitDbHost(identity.host) ||
-            isTailspaceHost(identity.host)
+    queryFn: _isPartialDetailHost
         ? () => get(id: id)
         : () => postLoader.require(id),
-    config: postCache.getConfig(vendored: vendored),
+    // A list page seeds this same key with a partial post. With
+    // the default stale window, opening the detail right after
+    // the grid loaded returned that partial as a successful
+    // query without fetching, and the loading page rendered it
+    // as "Post not found". Partial-detail sources always fetch
+    // the full post on open.
+    config: postCache.getConfig(
+      vendored: vendored,
+      staleDuration: _isPartialDetailHost ? Duration.zero : null,
+    ),
   );
 
   Query<List<PartialPost>> useArtistRecommendations({required int id}) => Query(

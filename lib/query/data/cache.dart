@@ -54,12 +54,14 @@ class QueryBridge<T, K> {
   static ShouldFetch<T> vendorFetch<T>(bool? vendored) =>
       (vendored ?? false) ? _vendoredFetch : _liveFetch;
 
-  QueryConfig<T> getConfig({bool? vendored}) => QueryConfig(
-    shouldFetch: vendorFetch<T>(vendored),
-    storeQuery: fromJson != null,
-    storageDuration: fromJson != null ? queryStorageDuration : null,
-    storageDeserializer: fromJson,
-  );
+  QueryConfig<T> getConfig({bool? vendored, Duration? staleDuration}) =>
+      QueryConfig(
+        shouldFetch: vendorFetch<T>(vendored),
+        staleDuration: staleDuration,
+        storeQuery: fromJson != null,
+        storageDuration: fromJson != null ? queryStorageDuration : null,
+        storageDeserializer: fromJson,
+      );
 
   T? get(K id) {
     final itemQuery = _getQuery(id);

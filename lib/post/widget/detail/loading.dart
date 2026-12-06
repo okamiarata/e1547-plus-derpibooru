@@ -31,7 +31,8 @@ class PostLoadingPage extends StatelessWidget {
                     isTailspacePartialPost(data)));
         final Object? error = state.error;
         return LoadingPage(
-          isLoading: state.isLoading || state.isInitial,
+          isLoading:
+              (state.isLoading || state.isInitial || partial) && !state.isError,
           isError: state.isError,
           isEmpty: data == null || partial,
           skeleton: (context) => PostDetail(

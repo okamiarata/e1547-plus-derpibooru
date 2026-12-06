@@ -5,6 +5,7 @@ import 'package:e1547/identity/identity.dart';
 import 'package:e1547/pool/pool.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/query/query.dart';
+import 'package:e1547/shared/shared.dart';
 import 'package:e1547/traits/traits.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -108,6 +109,58 @@ void main() {
       expect(full.createdAt.millisecondsSinceEpoch, greaterThan(0));
       expect(full.size, greaterThan(0));
       expect(full.allTags, isNotEmpty);
+    });
+
+    test('detail query fetches over a fresh cached list partial', () async {
+      final List<String> paths = [];
+      final Dio dio = scriptedDio((options) async {
+        paths.add(options.uri.path);
+        return ok(options, viewHtml(favorited: false));
+      });
+      dio.queryCache = CachedQuery.asNewInstance();
+      dio.queryIdentity = faIdentity.id;
+      final PostClient client = postClient(dio);
+      client.postCache.set(
+        Post(
+          id: 49338772,
+          file: null,
+          sample: 'https://t.furaffinity.net/thumb.jpg',
+          preview: 'https://t.furaffinity.net/thumb.jpg',
+          width: 400,
+          height: 200,
+          ext: 'jpg',
+          size: 0,
+          variants: null,
+          tags: const {'general': []},
+          uploaderId: 0,
+          uploaderName: 'artist',
+          createdAt: DateTime.fromMillisecondsSinceEpoch(0),
+          updatedAt: null,
+          score: 0,
+          vote: null,
+          isDeleted: false,
+          rating: Rating.s,
+          favCount: 0,
+          isFavorited: false,
+          commentCount: 0,
+          description: 'partial',
+          sources: const [],
+          pools: const [],
+          relationships: const Relationships(
+            parentId: null,
+            hasChildren: false,
+            hasActiveChildren: null,
+            children: [],
+          ),
+        ),
+      );
+
+      final Post? post = (await client.useGet(id: 49338772).fetch()).data;
+
+      expect(paths, ['/view/49338772']);
+      expect(post, isNotNull);
+      expect(isFurAffinityPartialPost(post!), isFalse);
+      expect(post.file, contains('d.furaffinity.net'));
     });
 
     test('cache merge never overwrites full with partial', () {
