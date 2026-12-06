@@ -22,6 +22,9 @@ class TicketClient {
     if (isRedditHost(dio.options.baseUrl)) {
       throw UnsupportedError('Reports are not available on Reddit.');
     }
+    if (isAnthroArtHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Reports are not available on anthro.art.');
+    }
     return dio.post(
       '/tickets',
       queryParameters: {

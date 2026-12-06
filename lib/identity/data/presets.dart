@@ -48,6 +48,11 @@ class SourcePreset {
   bool get isPixiv => isPixivHost(host);
 
   bool get isReddit => isRedditHost(host);
+
+  /// Whether the site is anthro.art (read-only, guest-only:
+  /// embedded-JSON list/detail pages — no account, no sign-in,
+  /// no API key; guests only receive Everyone+Teen posts).
+  bool get isAnthroArt => isAnthroArtHost(host);
 }
 
 /// The sites the app supports, in picker order.
@@ -95,6 +100,11 @@ const List<SourcePreset> sourcePresets = [
   // Reddit is guest-only/read-only through old.reddit.com JSON.
   // The home subreddit is configurable in the add/edit form.
   SourcePreset(name: 'Reddit', host: 'https://www.reddit.com'),
+  // anthro.art is read-only and guest-only: list/detail data is
+  // embedded JSON in the HTML, NSFW tiers are excluded
+  // server-side for guests, and there is no sign-in. See
+  // ANTHRO_ART.md.
+  SourcePreset(name: 'anthro.art', host: 'https://anthro.art'),
 ];
 
 /// The preset for [host] (a full URL or a bare hostname), or `null`

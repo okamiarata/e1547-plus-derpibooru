@@ -35,6 +35,8 @@ class CommentClient {
 
   bool get _isReddit => isRedditHost(identity.host);
 
+  bool get _isAnthroArt => isAnthroArtHost(identity.host);
+
   /// Throws when this host has no comments at all.
   void _throwIfNoComments() {
     if (_isTwitter) {
@@ -59,6 +61,11 @@ class CommentClient {
     if (_isReddit) {
       throw UnsupportedError(
         'Comments are not available in the app for Reddit.',
+      );
+    }
+    if (_isAnthroArt) {
+      throw UnsupportedError(
+        'Comments are not available in the app for anthro.art.',
       );
     }
   }

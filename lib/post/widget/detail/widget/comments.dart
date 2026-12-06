@@ -17,6 +17,9 @@ class CommentDisplay extends StatelessWidget {
     // Bluesky replies are a thread too: a THREAD button opens it.
     final client = context.watch<Client>();
     if (isTwitterHost(client.identity.host)) return const SizedBox();
+    // anthro.art comments need an account this guest source
+    // does not use: no comments button, no section below.
+    if (isAnthroArtHost(client.identity.host)) return const SizedBox();
     if (isBlueskyHost(client.identity.host)) {
       if (post.commentCount <= 0) return const SizedBox();
       return Column(
@@ -86,7 +89,8 @@ class SliverPostCommentSection extends StatelessWidget {
     if (isTwitterHost(client.identity.host) ||
         isBlueskyHost(client.identity.host) ||
         isPixivHost(client.identity.host) ||
-        isRedditHost(client.identity.host)) {
+        isRedditHost(client.identity.host) ||
+        isAnthroArtHost(client.identity.host)) {
       return const SliverToBoxAdapter(child: SizedBox.shrink());
     }
     return FilterControllerProvider(

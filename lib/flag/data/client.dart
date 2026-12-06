@@ -22,6 +22,9 @@ class FlagClient {
     if (isRedditHost(dio.options.baseUrl)) {
       throw UnsupportedError('Flags are not available on Reddit.');
     }
+    if (isAnthroArtHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Flags are not available on anthro.art.');
+    }
     return dio
         .get(
           '/post_flags.json',
@@ -45,6 +48,9 @@ class FlagClient {
     }
     if (isRedditHost(dio.options.baseUrl)) {
       throw UnsupportedError('Flags are not available on Reddit.');
+    }
+    if (isAnthroArtHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Flags are not available on anthro.art.');
     }
     return dio.post(
       '/post_flags.json',

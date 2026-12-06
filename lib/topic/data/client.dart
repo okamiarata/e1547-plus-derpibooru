@@ -24,6 +24,9 @@ class TopicClient {
     if (isRedditHost(identity.host)) {
       throw UnsupportedError('Forums are not available on Reddit.');
     }
+    if (isAnthroArtHost(identity.host)) {
+      throw UnsupportedError('Forums are not available on anthro.art.');
+    }
   }
 
   Future<Topic> get({required int id, CancelToken? cancelToken}) {

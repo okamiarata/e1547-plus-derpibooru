@@ -4131,8 +4131,8 @@ def main() -> int:
           (root / "CHARACTERS_SYNC.md").read_text())
 
     # --- round 24 (J): DeviantArt via public RSS + oEmbed and
-    # yerf as read-only guest sources; anthro.art is viable but
-    # stays unimplemented pending phone verification. ---
+    # yerf as read-only guest sources. anthro.art, once only
+    # viable-but-unimplemented here, is implemented below. ---
     da_shared_src = (
         root / "lib/shared/data/deviantart.dart").read_text()
     da_post_src = (root / "lib/post/data/deviantart.dart").read_text()
@@ -4157,8 +4157,7 @@ def main() -> int:
           (root / "lib/identity/data/status.dart").read_text()
           and "OAuth" in (root / "NEW_SOURCES.md").read_text())
     check("round24-J: yerf archive adapter (guest, browse by "
-          "artist) with a favicon, and anthro.art documented as "
-          "viable, not implemented",
+          "artist) with a favicon",
           "isYerfHost" in yerf_shared_src
           and "yerfPostId" in yerf_shared_src
           and "parseYerfLink" in yerf_shared_src
@@ -4169,11 +4168,7 @@ def main() -> int:
           and "yerfPostFromItem" in yerf_post_src
           and "yerfArtistNameFromHtml" in yerf_post_src
           and "Yerf Archive" in presets_src
-          and (root / "assets/icon/favicons/yerf.metafur.org.png").exists()
-          and "anthro.art — viable, not implemented" in
-          (root / "NEW_SOURCES.md").read_text()
-          and not (root / "lib/shared/data/anthroart.dart").exists()
-          and "anthro.art" not in presets_src)
+          and (root / "assets/icon/favicons/yerf.metafur.org.png").exists())
 
     # --- Bluesky: guest + app-password sign-in over the official
     # AT Protocol API (see BLUESKY.md). No credential-dependent
@@ -4244,6 +4239,35 @@ def main() -> int:
           and "old.reddit.com" in reddit_doc
           and "No OAuth credentials" in reddit_doc
           and "blur" in reddit_doc)
+
+    # --- anthro.art: guest-only embedded-JSON Gallery. No
+    # account/API key and no credential-dependent live checks.
+    anthro_shared_src = (
+        root / "lib/shared/data/anthroart.dart").read_text()
+    anthro_post_src = (
+        root / "lib/post/data/anthroart.dart").read_text()
+    anthro_doc = (root / "ANTHRO_ART.md").read_text()
+    check("anthro.art: guest embedded-JSON adapter (postsData/"
+          "createPostViewer, 0-based pageno, viewType rating, "
+          "derived full image, honest empty tags)",
+          "isAnthroArtHost" in anthro_shared_src
+          and "anthroArtSearchQuery" in anthro_shared_src
+          and "parseAnthroArtLink" in anthro_shared_src
+          and "anthroArtFullImageUrl" in anthro_shared_src
+          and "AnthroArtException" in anthro_shared_src
+          and "anthroArtListPageFromHtml" in anthro_post_src
+          and "anthroArtPostFromDetailHtml" in anthro_post_src
+          and "anthroArtRatingFromViewType" in anthro_post_src
+          and "anthroArtTagsFromHtml" in anthro_post_src
+          and "fetchAnthroArtPostByLink" in anthro_post_src
+          and "'anthro.art'" in presets_src
+          and "isAnthroArtHost" in
+          (root / "lib/identity/data/status.dart").read_text()
+          and "pageno" in anthro_doc
+          and "Everyone+Teen" in anthro_doc
+          and "are not exposed on the detail" in anthro_doc
+          and "anthro.art — implemented (guest)" in
+          (root / "NEW_SOURCES.md").read_text())
 
     # --- round 24 (status): Twitter availability also proves the
     # Nitter instance, and FurAffinity availability proves the

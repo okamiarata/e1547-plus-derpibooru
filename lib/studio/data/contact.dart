@@ -69,6 +69,7 @@ const List<String> suggestedSocialNetworks = [
   'FurAffinity',
   'Pixiv',
   'Reddit',
+  'anthro.art',
   'Barq',
 ];
 
@@ -161,6 +162,9 @@ class ContactMethodEntry {
     }
     if (networkName.contains('reddit')) {
       return 'https://www.reddit.com/user/$encoded';
+    }
+    if (networkName.contains('anthro')) {
+      return 'https://anthro.art/$encoded';
     }
     if (networkName.contains('barq')) {
       return 'https://barq.app/@$encoded';

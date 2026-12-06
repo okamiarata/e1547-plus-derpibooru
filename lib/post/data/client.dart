@@ -113,6 +113,23 @@ class PostClient {
 
   bool get _isReddit => isRedditHost(identity.host);
 
+  /// Whether this client talks to anthro.art instead of an
+  /// e621/Danbooru host. anthro.art has no API: list/detail
+  /// data is embedded JSON in the HTML, read as guest (see
+  /// `anthroart.dart`).
+  bool get _isAnthroArt => isAnthroArtHost(identity.host);
+
+  /// anthro.art list posts by id, cached when a list page is
+  /// fetched: the detail fetch merges onto the list post (its
+  /// thumbnail preview and title survive the rating upgrade).
+  final Map<int, Post> _anthroArtPosts = {};
+
+  /// Post ids already returned per anthro.art walk (key -> ids):
+  /// numbered `pageno=` pages shift as new posts land, so items
+  /// are deduped by id across the pages of one query. Cleared
+  /// when the query restarts (page 1).
+  final Map<String, Set<int>> _anthroArtSeenIds = {};
+
   final Map<String, Map<int, String?>> _redditCursors = {};
   final Map<String, Set<int>> _redditSeenIds = {};
 
@@ -268,6 +285,15 @@ class PostClient {
     if (_isReddit) {
       throw UnsupportedError(
         '$action is not supported on Reddit: the source is '
+        'guest-only and read-only.',
+      );
+    }
+  }
+
+  void _throwIfAnthroArt(String action) {
+    if (_isAnthroArt) {
+      throw UnsupportedError(
+        '$action is not supported on anthro.art: the source is '
         'guest-only and read-only.',
       );
     }
@@ -782,6 +808,9 @@ class PostClient {
   }
 
   Future<Post> get({required int id, CancelToken? cancelToken}) async {
+    if (_isAnthroArt) {
+      return _getAnthroArt(id, cancelToken: cancelToken);
+    }
     if (_isReddit) {
       return _getReddit(id, cancelToken: cancelToken);
     }
@@ -903,7 +932,8 @@ class PostClient {
         _isYerf ||
         _isBluesky ||
         _isPixiv ||
-        _isReddit) {
+        _isReddit ||
+        _isAnthroArt) {
       // Text-only tweets/posts have no file (the tile shows the
       // unavailable icon and the detail page shows the text), so
       // the file-null filter would drop them: only Flash posts
@@ -942,6 +972,14 @@ class PostClient {
     QueryMap? query,
     CancelToken? cancelToken,
   }) {
+    if (_isAnthroArt) {
+      return _searchAnthroArt(
+        page: page,
+        limit: limit,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
     if (_isReddit) {
       return _searchReddit(
         page: page,
@@ -1202,7 +1240,7 @@ class PostClient {
     if (_isBluesky) {
       return _blueskyByIds(ids, cancelToken: cancelToken);
     }
-    if (_isDeviantArt || _isYerf) {
+    if (_isDeviantArt || _isYerf || _isAnthroArt) {
       // Neither source has a bulk lookup: one detail fetch per
       // id, skipping unavailable ones instead of failing the whole
       // batch. `hidden` has no equivalent and is ignored.
@@ -1284,6 +1322,7 @@ class PostClient {
     _throwIfBluesky('Artist recommendations');
     _throwIfPixiv('Artist recommendations');
     _throwIfReddit('Artist recommendations');
+    _throwIfAnthroArt('Artist recommendations');
     return dio
         .get(
           '/posts/$id/similar/artist.json',
@@ -1392,6 +1431,34 @@ class PostClient {
             if (seen.add(post.id)) post,
       ]..sort((a, b) => b.createdAt.compareTo(a.createdAt));
     }
+    if (_isAnthroArt) {
+      // Subscribed tags are searched one at a time (multi-tag
+      // behaviour on the site is unverified, so joining them
+      // could silently change the meaning) and merged newest
+      // first, deduped by post id. Sequential, like every
+      // anthro.art read. The 40-tag cap mirrors Pixiv's.
+      final List<String> subscribed = tags
+          .map((tag) => tag.trim())
+          .where((tag) => tag.isNotEmpty && !tag.contains(':'))
+          .take(40)
+          .toList();
+      if (subscribed.isEmpty) return [];
+      final Set<int> seen = {};
+      final List<Post> merged = [];
+      for (final String tag in subscribed) {
+        final List<Post> posts = await this.page(
+          page: page,
+          query: {'tags': tag},
+          limit: limit,
+          cancelToken: cancelToken,
+        );
+        for (final Post post in posts) {
+          if (seen.add(post.id)) merged.add(post);
+        }
+      }
+      merged.sort((a, b) => b.id.compareTo(a.id));
+      return merged;
+    }
     tags = tags.where((e) => !e.contains(' ') && !e.contains(':')).toList();
     if (tags.isEmpty) return [];
     int max = 40;
@@ -1423,6 +1490,7 @@ class PostClient {
     _throwIfBluesky('Editing posts');
     _throwIfPixiv('Editing posts');
     _throwIfReddit('Editing posts');
+    _throwIfAnthroArt('Editing posts');
     return dio.put('/posts/$id.json', data: FormData.fromMap(data));
   }
 
@@ -1440,6 +1508,7 @@ class PostClient {
     _throwIfBluesky('Voting');
     _throwIfPixiv('Voting');
     _throwIfReddit('Voting');
+    _throwIfAnthroArt('Voting');
     if (_isPhilomena) {
       // Philomena votes live on the website, not in the JSON API
       // (there is no vote route under /api/v1/json — verified live:
@@ -1480,6 +1549,7 @@ class PostClient {
     _throwIfDeviantArt('Server-side favorites');
     _throwIfYerf('Server-side favorites');
     _throwIfReddit('Server-side favorites');
+    _throwIfAnthroArt('Server-side favorites');
     if (_isPixiv) {
       final int? selfId = _pixivSelfId();
       if (selfId == null || !hasPixivSession(identity.headers)) {
@@ -1561,6 +1631,7 @@ class PostClient {
     _throwIfDeviantArt('Adding server-side favorites');
     _throwIfYerf('Adding server-side favorites');
     _throwIfReddit('Adding server-side favorites');
+    _throwIfAnthroArt('Adding server-side favorites');
     if (_isPhilomena) {
       // `POST /images/:id/fave` on the website — the JSON API has no
       // fave route (verified live: POST /api/v1/json/images/:id/fave
@@ -1585,6 +1656,7 @@ class PostClient {
     _throwIfDeviantArt('Removing server-side favorites');
     _throwIfYerf('Removing server-side favorites');
     _throwIfReddit('Removing server-side favorites');
+    _throwIfAnthroArt('Removing server-side favorites');
     if (_isPhilomena) {
       _throwIfPhilomenaAnonymous('Removing server-side favorites');
       _throwIfPhilomenaNoWebSession('Removing server-side favorites');
@@ -2420,6 +2492,83 @@ class PostClient {
       data: {'repo': did, 'collection': 'app.bsky.feed.like', 'rkey': rkey},
     );
     _blueskyLikeUris.remove(postId);
+  }
+
+  // ----------------------------------------------------------------
+  // anthro.art
+  // ----------------------------------------------------------------
+
+  /// One anthro.art post detail (`GET /p/<id>/`), merged onto
+  /// the cached list post when there is one (rating upgrade,
+  /// counts, description, author, date).
+  Future<Post> _getAnthroArt(int id, {CancelToken? cancelToken}) async {
+    final String html = await anthroArtHtmlGet(
+      dio,
+      anthroArtPostUrl(id),
+      cancelToken: cancelToken,
+    );
+    final Post post = anthroArtPostFromDetailHtml(
+      html,
+      id: id,
+      listPost: _anthroArtPosts[id],
+    );
+    _anthroArtPosts[id] = post;
+    return post;
+  }
+
+  /// anthro.art search: empty query is the plain `/posts/` list
+  /// (newest first), plain words are the site's `tags=` search,
+  /// `user:`/`uploader:`/`artist:` is that user's gallery, and
+  /// `id:` is one detail. Pagination is the site's 0-based
+  /// `pageno=` (app page 1 sends no `pageno`), deduped by post
+  /// id across the walk because new posts shift the windows.
+  Future<List<Post>> _searchAnthroArt({
+    int? page,
+    int? limit,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final AnthroArtSearchQuery translated = anthroArtSearchQuery(
+      query?['tags'] ?? '',
+    );
+    final int pageNumber = page ?? 1;
+    if (translated.kind == AnthroArtQueryKind.post) {
+      if (pageNumber > 1) return [];
+      return [
+        await _getAnthroArt(translated.postId!, cancelToken: cancelToken),
+      ];
+    }
+    final String url = switch (translated.kind) {
+      AnthroArtQueryKind.user => anthroArtGalleryUrl(translated.username!),
+      _ => '$anthroArtBaseUrl/posts/',
+    };
+    final String key = '$url|${translated.tags}|${translated.rating}';
+    final Set<int> seen = _anthroArtSeenIds.putIfAbsent(key, () => {});
+    if (pageNumber <= 1) seen.clear();
+    final String html = await anthroArtHtmlGet(
+      dio,
+      url,
+      queryParameters: {
+        if (translated.kind == AnthroArtQueryKind.list &&
+            translated.tags.isNotEmpty)
+          'tags': translated.tags,
+        if (pageNumber > 1) 'pageno': pageNumber - 1,
+      },
+      cancelToken: cancelToken,
+    );
+    final ({List<Post> posts, bool hasNextPage, List<AnthroArtTag> tags})
+    parsed = anthroArtListPageFromHtml(html);
+    for (final Post post in parsed.posts) {
+      _anthroArtPosts[post.id] = post;
+    }
+    return parsed.posts
+        .where(
+          (post) =>
+              translated.rating == null ||
+              post.rating.name == translated.rating,
+        )
+        .where((post) => seen.add(post.id))
+        .toList();
   }
 
   // ----------------------------------------------------------------

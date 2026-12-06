@@ -23,7 +23,8 @@ class ArtistDisplay extends StatelessWidget {
         isTwitterHost(host) ||
         isDeviantArtHost(host) ||
         isBlueskyHost(host) ||
-        isRedditHost(host);
+        isRedditHost(host) ||
+        isAnthroArtHost(host);
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -107,7 +108,8 @@ class ArtistName extends StatelessWidget {
         isYerfHost(host) ||
         isBlueskyHost(host) ||
         isPixivHost(host) ||
-        isRedditHost(host)) {
+        isRedditHost(host) ||
+        isAnthroArtHost(host)) {
       return Padding(
         padding: const EdgeInsets.all(4),
         child: Row(

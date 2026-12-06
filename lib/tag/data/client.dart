@@ -66,6 +66,12 @@ class TagClient {
         'r/<subreddit> or by words instead.',
       );
     }
+    if (isAnthroArtHost(dio.options.baseUrl)) {
+      throw UnsupportedError(
+        'Tag lists are not available on anthro.art: search by '
+        'tag word instead.',
+      );
+    }
     return dio
         .get(
           '/tags.json',
@@ -102,6 +108,9 @@ class TagClient {
     }
     if (isRedditHost(dio.options.baseUrl)) {
       throw UnsupportedError('Tag previews are not available on Reddit.');
+    }
+    if (isAnthroArtHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Tag previews are not available on anthro.art.');
     }
     return dio
         .post(
@@ -143,7 +152,9 @@ class TagClient {
       // No hashtag autocomplete endpoint: search is free text.
       return [];
     }
-    if (isPixivHost(dio.options.baseUrl) || isRedditHost(dio.options.baseUrl)) {
+    if (isPixivHost(dio.options.baseUrl) ||
+        isRedditHost(dio.options.baseUrl) ||
+        isAnthroArtHost(dio.options.baseUrl)) {
       return [];
     }
     if (isDeviantArtHost(dio.options.baseUrl) ||
@@ -231,6 +242,9 @@ class TagClient {
     }
     if (isRedditHost(dio.options.baseUrl)) {
       throw UnsupportedError('Tag aliases are not available on Reddit.');
+    }
+    if (isAnthroArtHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Tag aliases are not available on anthro.art.');
     }
     return dio
         .get(

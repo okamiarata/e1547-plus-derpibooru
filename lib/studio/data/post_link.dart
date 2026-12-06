@@ -160,6 +160,18 @@ Future<PublicationLinkResolution> resolvePublicationLink(
           host: parsed.host,
           kind: 'pixiv',
         );
+      case 'anthroart':
+        final Post? post = await fetchAnthroArtPostByLink(client, link);
+        if (post == null) {
+          return const PublicationLinkFailed(
+            'That anthro.art post is unavailable.',
+          );
+        }
+        return PublicationLinkResolved(
+          post: post,
+          host: parsed.host,
+          kind: 'anthroart',
+        );
       case 'reddit':
         final Post? post = await fetchRedditPostByLink(client, link);
         if (post == null) {
@@ -180,6 +192,8 @@ Future<PublicationLinkResolution> resolvePublicationLink(
   } on BlueskyException catch (e) {
     return PublicationLinkFailed(e.message);
   } on RedditException catch (e) {
+    return PublicationLinkFailed(e.message);
+  } on AnthroArtException catch (e) {
     return PublicationLinkFailed(e.message);
   } on Object catch (e) {
     return PublicationLinkFailed('Could not read that post: $e');
@@ -286,7 +300,7 @@ Future<String> templateImageUrlForPaste(
     PublicationLinkUnsupported() => throw const TemplateImageUrlException(
       'That is not an image link or a post link. Paste a direct '
       'image URL, or the link of a post on Derpibooru, e621, '
-      'FurAffinity, Twitter, Bluesky, Pixiv or Reddit.',
+      'FurAffinity, Twitter, Bluesky, Pixiv, Reddit or anthro.art.',
     ),
   };
 }

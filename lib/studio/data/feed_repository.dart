@@ -340,6 +340,9 @@ String tagPostUrl(String host, int id) {
       redditBase36Id(redditDecodeGalleryPagePostId(id)?.parentId ?? id),
     );
   }
+  if (isAnthroArtHost(host)) {
+    return anthroArtPostUrl(id);
+  }
   return 'https://${_tagPostHost(host)}/posts/$id';
 }
 

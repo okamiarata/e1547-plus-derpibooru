@@ -105,7 +105,8 @@ class _AccountFormState extends State<AccountForm> {
         (isTwitterHost(hostController.text) ||
             isDeviantArtHost(hostController.text) ||
             isYerfHost(hostController.text) ||
-            isRedditHost(hostController.text)) &&
+            isRedditHost(hostController.text) ||
+            isAnthroArtHost(hostController.text)) &&
         withAuth != false) {
       setState(() => withAuth = false);
     }
@@ -249,6 +250,9 @@ class _AccountFormState extends State<AccountForm> {
                 if (isRedditHost(hostController.text)) {
                   return const _RedditAddInfoCard();
                 }
+                if (isAnthroArtHost(hostController.text)) {
+                  return const _AnthroArtAddInfoCard();
+                }
                 return const SizedBox.shrink();
               },
             ),
@@ -348,7 +352,8 @@ class _AccountFormState extends State<AccountForm> {
                   !isTwitterHost(hostController.text) &&
                   !isDeviantArtHost(hostController.text) &&
                   !isYerfHost(hostController.text) &&
-                  !isRedditHost(hostController.text),
+                  !isRedditHost(hostController.text) &&
+                  !isAnthroArtHost(hostController.text),
               onChanged: (value) => setState(() {
                 withAuth = value;
                 error = null;
@@ -842,6 +847,27 @@ class _RedditAddInfoCard extends StatelessWidget {
           'search r/<name> for another one. Reddit can block '
           'guest JSON on some connections, and votes/saves need '
           'an account this source does not use.',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ),
+    );
+  }
+}
+
+class _AnthroArtAddInfoCard extends StatelessWidget {
+  const _AnthroArtAddInfoCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: const EdgeInsets.only(top: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Text(
+          'anthro.art is guest-only and read-only in the app: '
+          'browse and search Everyone+Teen posts, with no '
+          'account, API key, favorites or votes. Adult posts '
+          'are hidden from guests by the site itself.',
           style: Theme.of(context).textTheme.bodySmall,
         ),
       ),

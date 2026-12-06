@@ -65,8 +65,16 @@ class UserClient {
 
   bool get _isReddit => isRedditHost(identity.host);
 
+  bool get _isAnthroArt => isAnthroArtHost(identity.host);
+
   // Technically missing users()
   Future<User> get({required int id, CancelToken? cancelToken}) async {
+    if (_isAnthroArt) {
+      throw UnsupportedError(
+        'anthro.art users cannot be looked up by numeric id. '
+        'Use the username instead.',
+      );
+    }
     if (_isReddit) {
       throw UnsupportedError(
         'Reddit users cannot be looked up by numeric id. '
@@ -148,6 +156,25 @@ class UserClient {
     required String name,
     CancelToken? cancelToken,
   }) async {
+    if (_isAnthroArt) {
+      // The gallery page carries the user's postsData blob; an
+      // unknown user has no usable blob (or 404s), so the user
+      // cannot be confirmed.
+      final String username = name.trim().replaceFirst('@', '');
+      final String html = await anthroArtHtmlGet(
+        dio,
+        anthroArtGalleryUrl(username),
+        cancelToken: cancelToken,
+      );
+      final User? user = anthroArtUserFromGalleryHtml(html, username: username);
+      if (user == null) {
+        throw UnsupportedError(
+          'Could not load user $name on anthro.art: the account '
+          'does not exist.',
+        );
+      }
+      return user;
+    }
     if (_isReddit) {
       final String username = name.trim().replaceFirst('@', '');
       final Object? json = await redditJsonGet(
@@ -522,6 +549,12 @@ class UserClient {
         }
       }
       return result;
+    }
+    if (_isAnthroArt) {
+      throw UnsupportedError(
+        'User lists are not available on anthro.art: the site '
+        'has no user search endpoint.',
+      );
     }
     if (_isPhilomena) {
       // The JSON API has no user list or user search endpoint

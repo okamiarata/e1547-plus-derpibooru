@@ -48,6 +48,7 @@ List<PopupMenuItem<VoidCallback>> postMenuUserActions(
   if (isBlueskyHost(host) ||
       isPixivHost(host) ||
       isRedditHost(host) ||
+      isAnthroArtHost(host) ||
       isTwitterHost(host) ||
       isDeviantArtHost(host) ||
       isYerfHost(host)) {

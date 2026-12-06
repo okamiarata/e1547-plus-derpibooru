@@ -23,6 +23,9 @@ class WikiClient {
     if (isRedditHost(dio.options.baseUrl)) {
       throw UnsupportedError('Reddit has no wiki in the app.');
     }
+    if (isAnthroArtHost(dio.options.baseUrl)) {
+      throw UnsupportedError('anthro.art has no wiki in the app.');
+    }
   }
 
   Future<Wiki> _get(String lookup, {CancelToken? cancelToken}) {

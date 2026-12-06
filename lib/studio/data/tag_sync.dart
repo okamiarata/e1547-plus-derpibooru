@@ -94,6 +94,12 @@ CharacterPublicationLink? parseCharacterPublicationLink(String link) {
   if (reddit != null && reddit.kind == 'post' && reddit.numericPostId != null) {
     return (host: 'reddit.com', kind: 'reddit', id: reddit.numericPostId!);
   }
+  final AnthroArtLink? anthroArt = parseAnthroArtLink(link);
+  if (anthroArt != null &&
+      anthroArt.kind == 'post' &&
+      anthroArt.postId != null) {
+    return (host: 'anthro.art', kind: 'anthroart', id: anthroArt.postId!);
+  }
   final List<String> segments = uri.pathSegments
       .where((segment) => segment.isNotEmpty)
       .toList();
@@ -137,7 +143,7 @@ Future<CharacterTagSyncResult> syncCharacterTagsFromLink(
   if (parsed == null) {
     throw const CharacterTagSyncException(
       'That link is not a Derpibooru, e621, blep.art, FurAffinity, '
-      'Twitter, Bluesky, Pixiv or Reddit post.',
+      'Twitter, Bluesky, Pixiv, Reddit or anthro.art post.',
     );
   }
   final Dio dio = Dio(
@@ -254,6 +260,22 @@ Future<CharacterTagSyncResult> syncCharacterTagsFromLink(
           source: parsed.host,
           link: link,
         );
+      case 'anthroart':
+        // anthro.art does not expose per-post tags to guests
+        // (searchable, but absent from the detail page and its
+        // JSON), so there is nothing honest to sync: the title,
+        // author and community are not tags and are not
+        // invented into tags here.
+        final Post? post = await fetchAnthroArtPostByLink(dio, link);
+        if (post == null) {
+          throw const CharacterTagSyncException(
+            'That anthro.art post is unavailable.',
+          );
+        }
+        throw const CharacterTagSyncException(
+          'anthro.art does not expose per-post tags, so there '
+          'are no tags to sync from that post.',
+        );
       case 'reddit':
         final Post? post = await fetchRedditPostByLink(dio, link);
         if (post == null) {
@@ -280,6 +302,8 @@ Future<CharacterTagSyncResult> syncCharacterTagsFromLink(
   } on BlueskyException catch (e) {
     throw CharacterTagSyncException(e.message);
   } on RedditException catch (e) {
+    throw CharacterTagSyncException(e.message);
+  } on AnthroArtException catch (e) {
     throw CharacterTagSyncException(e.message);
   }
   throw const CharacterTagSyncException('Unsupported publication link.');

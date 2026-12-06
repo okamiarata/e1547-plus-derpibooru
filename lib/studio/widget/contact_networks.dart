@@ -150,6 +150,12 @@ String _bareHost(String host) {
     if (segments.length >= 2 && (segments[0] == 'user' || segments[0] == 'u')) {
       artist = Uri.decodeComponent(segments[1]);
     }
+  } else if (host == 'anthro.art') {
+    tagsFor = (name) => 'user:$name';
+    final AnthroArtLink? parsed = parseAnthroArtLink(url);
+    if (parsed != null && parsed.kind == 'user') {
+      artist = parsed.username;
+    }
   } else if (host == 'pixiv.net') {
     tagsFor = (name) => 'user:$name';
     final List<String> pixivSegments =

@@ -221,6 +221,7 @@ class E621LinkParser extends BranchLinkParser {
     const BlueskyLinkParser(),
     const PixivLinkParser(),
     const RedditLinkParser(),
+    const AnthroArtLinkParser(),
   ];
 }
 
@@ -322,6 +323,32 @@ class RedditLinkParser extends LinkParser {
         type: LinkType.user,
         id: parsed.username,
         host: 'https://www.reddit.com',
+      ),
+      _ => null,
+    };
+  }
+}
+
+/// anthro.art links (`anthro.art/p/<id>/`, `/<username>/`,
+/// `/<username>/gallery/`): a post resolves to the post, a user
+/// to the profile. Host-aware like Twitter/Reddit.
+class AnthroArtLinkParser extends LinkParser {
+  const AnthroArtLinkParser();
+
+  @override
+  Link? parse(String link) {
+    final AnthroArtLink? parsed = parseAnthroArtLink(link);
+    if (parsed == null) return null;
+    return switch (parsed.kind) {
+      'post' when parsed.postId != null => Link(
+        type: LinkType.post,
+        id: parsed.postId,
+        host: 'https://anthro.art',
+      ),
+      'user' when parsed.username != null => Link(
+        type: LinkType.user,
+        id: parsed.username,
+        host: 'https://anthro.art',
       ),
       _ => null,
     };

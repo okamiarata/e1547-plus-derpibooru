@@ -1,4 +1,5 @@
 import 'package:e1547/post/data/post.dart';
+import 'package:e1547/shared/data/anthroart.dart';
 import 'package:e1547/shared/data/bluesky.dart';
 import 'package:e1547/shared/data/danbooru.dart';
 import 'package:e1547/shared/data/pixiv.dart';
@@ -43,7 +44,8 @@ String uploaderSearchTag(String host, String username) =>
     isDanbooruUploadHost(host) ||
         isBlueskyHost(host) ||
         isPixivHost(host) ||
-        isRedditHost(host)
+        isRedditHost(host) ||
+        isAnthroArtHost(host)
     ? 'user:$username'
     : 'uploader:$username';
 
@@ -82,6 +84,10 @@ String uploaderSearchTag(String host, String username) =>
   final RedditLink? reddit = parseRedditLink(url);
   if (reddit != null && reddit.kind == 'post') {
     return (host: 'reddit.com', postId: reddit.numericPostId, url: reddit.url);
+  }
+  final AnthroArtLink? anthroArt = parseAnthroArtLink(url);
+  if (anthroArt != null && anthroArt.kind == 'post') {
+    return (host: 'anthro.art', postId: anthroArt.postId, url: anthroArt.url);
   }
   final Uri? uri = Uri.tryParse(url.trim());
   if (uri == null || uri.host.isEmpty) return null;
@@ -205,6 +211,9 @@ String manualPublishedUrl({required String host, required int postId}) {
         redditDecodeGalleryPagePostId(postId)?.parentId ?? postId;
     return redditPostUrl(redditBase36Id(parentId));
   }
+  if (bare == 'anthro.art') {
+    return anthroArtPostUrl(postId);
+  }
   if (bare == 'bsky.app') {
     // A Bluesky id carries no handle/rkey; only a ref seen this
     // run can rebuild the canonical URL.
@@ -264,7 +273,8 @@ String canonicalHostedPostUrl({required String host, required String path}) {
   if (segments.length == 2 &&
       (segments[0] == 'posts' ||
           segments[0] == 'images' ||
-          segments[0] == 'view')) {
+          segments[0] == 'view' ||
+          segments[0] == 'p')) {
     final int? postId = int.tryParse(segments[1]);
     if (postId != null) {
       final String url = manualPublishedUrl(host: host, postId: postId);

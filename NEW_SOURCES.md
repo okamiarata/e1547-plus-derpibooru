@@ -189,17 +189,16 @@ client end to end (front page, artist gallery by slug and by
 `user:`, multi-term search error, cached detail, artist profile,
 unsupported actions).
 
-## anthro.art — viable, not implemented
+## anthro.art — implemented (guest)
 
-anthro.art is **not implemented yet**. The older verdict above
-was superseded by fresh probes on 2026-12-05: public listing
-data is embedded as JSON in the HTML, pagination is 0-based
-(`pageno=`), thumbnails derive the full image by removing the
-`_325` suffix, detail rating is `viewType` 1–5 while list items
-carry `isNsfw`, and guests only receive Everyone+Teen content
-server-side. A future adapter still needs phone verification
-for rating tiers, multi-image works, video and login behavior;
-do not treat this note as an implemented source.
+anthro.art is **implemented** as a guest-only, read-only source
+(see `ANTHRO_ART.md`): public listing data is embedded as JSON
+in the HTML, pagination is 0-based (`pageno=`), thumbnails
+derive the full image by removing the `_325` suffix, detail
+rating is `viewType` 1–5 while list items carry `isNsfw`, and
+guests only receive Everyone+Teen content server-side. Phone
+verification is still needed for NSFW rating tiers, multi-image
+works, video and any future login behavior.
 
 ## What is left pending
 
@@ -215,8 +214,8 @@ do not treat this note as an implemented source.
 - **yerf on a real device**: parsing is verified against live
   HTML, but the client flow (front page → artist gallery →
   detail) has only run against the local test server.
-- **anthro.art**: viable but not implemented; phone verification
-  is still needed before building it.
+- **anthro.art**: implemented guest-only; phone verification is
+  still needed for NSFW tiers, multi-image works and video.
 - **Mapping checks**: the philomena mapping script checks for
   these sources are *not* in this round — see the report for the
   list to add (the parent agent owns `tool/philomena_mapping_check.py`

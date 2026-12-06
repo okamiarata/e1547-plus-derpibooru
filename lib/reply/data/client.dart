@@ -17,6 +17,9 @@ class ReplyClient {
     if (isRedditHost(dio.options.baseUrl)) {
       throw UnsupportedError('Forums are not available on Reddit.');
     }
+    if (isAnthroArtHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Forums are not available on anthro.art.');
+    }
   }
 
   Future<Reply> get({required int id, CancelToken? cancelToken}) {

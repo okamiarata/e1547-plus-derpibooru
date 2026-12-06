@@ -115,6 +115,8 @@ class _AvailabilityCheckState extends State<AvailabilityCheck> {
       scope.warn('Pixiv did not answer the availability check');
     } on RedditException catch (_) {
       scope.warn('Reddit guest JSON did not answer the availability check');
+    } on AnthroArtException catch (_) {
+      scope.warn('anthro.art did not answer the availability check');
     } on TwitterFxUnavailableException catch (_) {
       // FxTwitter is down/empty, but Nitter search was still
       // probed separately. No blocking page — the yellow dot and

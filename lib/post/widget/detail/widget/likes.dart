@@ -27,7 +27,8 @@ class LikeDisplay extends StatelessWidget {
         !isYerfHost(host) &&
         !isBlueskyHost(host) &&
         !isPixivHost(host) &&
-        !isRedditHost(host);
+        !isRedditHost(host) &&
+        !isAnthroArtHost(host);
 
     return Column(
       children: [
@@ -152,6 +153,18 @@ class FavoriteButton extends StatelessWidget {
                 );
                 return isLiked;
               }
+              if (isAnthroArtHost(client.identity.host)) {
+                messenger.showSnackBar(
+                  const SnackBar(
+                    duration: Duration(seconds: 3),
+                    content: Text(
+                      'anthro.art favorites need an account; this '
+                      'guest source is read-only.',
+                    ),
+                  ),
+                );
+                return isLiked;
+              }
               final result = await mutate(post.id);
               if (result.isError) {
                 // Surface the specific failure (session expired,
@@ -188,7 +201,8 @@ class FavoriteButton extends StatelessWidget {
                   settings.upvoteFavs.value &&
                   !isBlueskyHost(client.identity.host) &&
                   !isPixivHost(client.identity.host) &&
-                  !isRedditHost(client.identity.host)) {
+                  !isRedditHost(client.identity.host) &&
+                  !isAnthroArtHost(client.identity.host)) {
                 // upvote is best-effort once the favorite succeeded
                 await client.posts.useVote(id: post.id).mutate((
                   upvote: true,

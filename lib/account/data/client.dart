@@ -489,6 +489,16 @@ class AccountClient with Disposable {
       await dio.get('/', options: Options(responseType: ResponseType.plain));
       return;
     }
+    if (isAnthroArtHost(identity.host)) {
+      // anthro.art is guest-only: the post list proves the site
+      // answers and still serves its embedded JSON.
+      final String html = await anthroArtHtmlGet(
+        dio,
+        '$anthroArtBaseUrl/posts/',
+      );
+      anthroArtListPageFromHtml(html);
+      return;
+    }
     await dio.head('/posts.json', queryParameters: {'limit': 1});
   }
 
@@ -536,6 +546,7 @@ class AccountClient with Disposable {
     // Pixiv denylist stays local; nothing to push.
     if (isPixivHost(identity.host)) return;
     if (isRedditHost(identity.host)) return;
+    if (isAnthroArtHost(identity.host)) return;
     try {
       if (!listEquals(previous.denylist, traits.denylist)) {
         Map<String, dynamic> body = {
@@ -560,7 +571,9 @@ class AccountClient with Disposable {
       get(cancelToken: cancelToken);
 
   Future<Account?> get({CancelToken? cancelToken}) async {
-    if (identity.username == null || isRedditHost(identity.host)) {
+    if (identity.username == null ||
+        isRedditHost(identity.host) ||
+        isAnthroArtHost(identity.host)) {
       return null;
     }
     if (isPixivHost(identity.host)) {
