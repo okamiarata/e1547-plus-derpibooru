@@ -15,8 +15,21 @@ extension PostQuerying on PostClient {
 
   CachedQuery get queryCache => dio.queryCache!;
 
-  QueryBridge<Post, int> get postCache =>
-      queryCache.bridge(queryKey, fromJson: Post.fromJson);
+  QueryBridge<Post, int> get postCache => queryCache.bridge(
+    queryKey,
+    fromJson: Post.fromJson,
+    // A FurAffinity list page carries thumbnail partials: saving
+    // one must never overwrite the full submission a detail fetch
+    // already cached (that is how the detail kept showing the
+    // enlarged thumb, epoch date and 0 B).
+    merge: isFurAffinityHost(identity.host)
+        ? (existing, incoming) =>
+              isFurAffinityPartialPost(incoming) &&
+                  !isFurAffinityPartialPost(existing)
+              ? existing
+              : incoming
+        : null,
+  );
 
   QueryBridge<PartialPost, int> get partialPostCache => queryCache.bridge([
     ...queryKey,
@@ -29,7 +42,14 @@ extension PostQuerying on PostClient {
   Query<Post> useGet({required int id, bool? vendored}) => Query(
     cache: queryCache,
     key: [...queryKey, id],
-    queryFn: () => postLoader.require(id),
+    // FurAffinity detail reads go straight to get(): the batch
+    // loader swallows per-id failures (byIds skips unavailable
+    // submissions), which left the cached list partial on screen
+    // with no error and no retry. A direct fetch replaces the
+    // partial with the full submission or surfaces the failure.
+    queryFn: isFurAffinityHost(identity.host)
+        ? () => get(id: id)
+        : () => postLoader.require(id),
     config: postCache.getConfig(vendored: vendored),
   );
 
@@ -97,14 +117,34 @@ extension PostQuerying on PostClient {
     return query;
   }
 
-  InfiniteQuery<List<int>, int> _usePage({required QueryMap? query}) =>
+  InfiniteQuery<List<int>, int> _usePage({required QueryMap? query}) {
+    // The FurAffinity empty Gallery home used to be watched
+    // submissions and is now global Recent Submissions: a distinct
+    // key keeps a stored watched page from posing as the home.
+    final bool faRecent =
+        isFurAffinityHost(identity.host) &&
+        (query?['tags'] ?? '').trim().isEmpty;
+    return InfiniteQuery<List<int>, int>(
+      cache: queryCache,
+      key: [...queryKey, if (faRecent) 'fa-recent', query],
+      getNextArg: (state) => state.nextPage,
+      config: pagedIdConfig(),
+      queryFn: (page) =>
+          this.page(page: page, query: query).then(postCache.savePage),
+    );
+  }
+
+  /// Watched submissions on FurAffinity, for the viewer Timeline:
+  /// the Gallery home is global Recent Submissions, so watched
+  /// artists live here (and in the Feeds FurAffinity feed).
+  InfiniteQuery<List<int>, int> useFurAffinityWatched() =>
       InfiniteQuery<List<int>, int>(
         cache: queryCache,
-        key: [...queryKey, query],
+        key: [...queryKey, 'fa-watched'],
         getNextArg: (state) => state.nextPage,
         config: pagedIdConfig(),
         queryFn: (page) =>
-            this.page(page: page, query: query).then(postCache.savePage),
+            furAffinityHomeFeed(page: page).then(postCache.savePage),
       );
 
   InfiniteQuery<List<int>, int> useFavorites() => InfiniteQuery<List<int>, int>(

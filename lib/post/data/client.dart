@@ -11,6 +11,16 @@ import 'package:e1547/traits/traits.dart';
 import 'package:flutter/foundation.dart';
 import 'package:html/dom.dart';
 
+/// Test hook for the hidden-WebView FurAffinity document read:
+/// returns the page HTML for [url] on [host].
+typedef FurAffinityWebReadDocument =
+    Future<String> Function({required String host, required String url});
+
+/// Test hook for the hidden-WebView FurAffinity fav toggle:
+/// navigates the website helper to [favUrl] on [host].
+typedef FurAffinityWebToggleFavorite =
+    Future<void> Function({required String host, required String favUrl});
+
 class PostClient {
   PostClient({
     required this.dio,
@@ -19,6 +29,8 @@ class PostClient {
     required this.identity,
     this.twitterRetryDelay,
     this.twitterNitterInstances,
+    this.furAffinityWebReadDocument,
+    this.furAffinityWebToggleFavorite,
     BlueskySessionStore? blueskySession,
   }) : blueskySession =
            blueskySession ?? BlueskySessionStore(headers: identity.headers);
@@ -32,6 +44,11 @@ class PostClient {
   /// order. Production leaves both null.
   final TwitterRetryDelay? twitterRetryDelay;
   final List<String>? twitterNitterInstances;
+
+  /// Test hooks for the hidden-WebView FurAffinity fallbacks.
+  /// Production leaves both null and uses [FurAffinityWebExecutor].
+  final FurAffinityWebReadDocument? furAffinityWebReadDocument;
+  final FurAffinityWebToggleFavorite? furAffinityWebToggleFavorite;
 
   /// The Bluesky session for this identity, shared with the
   /// user/account clients when built through the app client.
@@ -305,9 +322,13 @@ class PostClient {
       // page is the login form. Say so plainly instead of returning
       // an empty feed that looks like "no results".
       if (furAffinityLoggedInUser(doc) == null) {
-        throw UnsupportedError(
-          'FurAffinity: you are not signed in. '
-          '$_furAffinityWebSessionHelp',
+        // Dio may be signed out while the hidden WebView still
+        // holds the live session: this is a fallback trigger like
+        // a challenge, and only surfaces as the session error when
+        // the WebView is signed out too.
+        throw FurAffinitySignedOutException(
+          requestOptions: response.requestOptions,
+          response: response,
         );
       }
       return doc;
@@ -364,17 +385,23 @@ class PostClient {
 
     try {
       return await viaDio();
-    } on FurAffinityChallengeException catch (challenge) {
+    } on DioException catch (failure) {
+      if (failure is! FurAffinityChallengeException &&
+          failure is! FurAffinitySignedOutException) {
+        rethrow;
+      }
       final String html;
       try {
-        html = await FurAffinityWebExecutor.readDocument(
-          host: identity.host,
-          url: _faAbsoluteUrl(path, queryParameters),
-        );
+        html =
+            await (furAffinityWebReadDocument ??
+                FurAffinityWebExecutor.readDocument)(
+              host: identity.host,
+              url: _faAbsoluteUrl(path, queryParameters),
+            );
       } on Object {
         // The helper could not run (not mounted, busy, no desktop
-        // WebView runtime): the original challenge stands.
-        throw challenge;
+        // WebView runtime): the original failure stands.
+        throw failure;
       }
       // The WebView fetch has no Dio response to parse against:
       // synthesize a 200 so the shared parse checks the body the
@@ -460,14 +487,17 @@ class PostClient {
     return result;
   }
 
-  /// The FurAffinity watched-submissions home feed
+  /// The FurAffinity watched-submissions feed
   /// (`/msg/submissions/new@72`), one page at a time — the input
   /// of the FurAffinity feed source, which derives its per-author
-  /// cursors from this stream. An empty search is this feed, so
-  /// this is `page` with an empty tags query, plus the signed-in
-  /// guards: FurAffinity has no guest browsing, so a guest or
-  /// session-less call throws [UnsupportedError] instead of
-  /// returning an empty feed that looks like "no results".
+  /// cursors from this stream, and of the viewer Timeline on
+  /// FurAffinity. It is NOT the Gallery home: the empty Gallery
+  /// search is global Recent Submissions (see
+  /// [_furAffinityRecentSubmissions]), like every other source's
+  /// home. Signed-in guards included: FurAffinity has no guest
+  /// browsing, so a guest or session-less call throws
+  /// [UnsupportedError] instead of returning an empty feed that
+  /// looks like "no results".
   Future<List<Post>> furAffinityHomeFeed({
     int page = 1,
     CancelToken? cancelToken,
@@ -479,18 +509,59 @@ class PostClient {
     }
     _throwIfFurAffinityGuest('FurAffinity feed');
     _throwIfFurAffinityNoSession('FurAffinity feed');
-    return this.page(
+    return _faPagedList(
+      key: 'feed',
+      firstUrl: '/msg/submissions/new@72',
       page: page,
-      query: const {'tags': ''},
       cancelToken: cancelToken,
+    );
+  }
+
+  /// Global Recent Submissions (`/browse/`), the empty Gallery
+  /// home on FurAffinity. Browse paginates by page number; new
+  /// submissions landing mid-scroll shift the windows, so pages
+  /// are deduped by submission id like search. The rating flags
+  /// follow the same rule as search — all three unless the
+  /// account's own site settings restrict them — so the home
+  /// never silently hides Mature/Adult from an account allowed
+  /// to see them.
+  Future<List<Post>> _furAffinityRecentSubmissions({
+    int? page,
+    int? limit,
+    CancelToken? cancelToken,
+  }) async {
+    final int browsePage = page ?? 1;
+    final Set<int> seen = _faSearchSeenIds.putIfAbsent(
+      'recent-submissions',
+      () => {},
+    );
+    if (browsePage == 1) seen.clear();
+    final Document doc = await _faGetDocument(
+      '/browse/',
+      queryParameters: {
+        'cat': 0,
+        'atype': 0,
+        'species': 0,
+        'rating_general': 1,
+        'rating_mature': 1,
+        'rating_adult': 1,
+        'per_page': min(limit ?? 48, 72),
+        'page': browsePage,
+      },
+      cancelToken: cancelToken,
+    );
+    return dedupeFaPosts(
+      seen,
+      furAffinityListPage(doc, baseUrl: _faBaseUrl).posts,
     );
   }
 
   /// FurAffinity search: `GET /search/` with the translated query.
   ///
-  /// An empty query is the home feed instead: the watched-users
-  /// submissions feed (`/msg/submissions/new@72`), which paginates
-  /// by sid window rather than by page number.
+  /// An empty query is the Gallery home instead: global Recent
+  /// Submissions (`/browse/`), paginated by page number. Watched
+  /// submissions stay in the Timeline and the Feeds FurAffinity
+  /// feed ([furAffinityHomeFeed]).
   Future<List<Post>> _searchFurAffinity({
     int? page,
     int? limit,
@@ -499,10 +570,9 @@ class PostClient {
   }) async {
     final String tags = query?['tags'] ?? '';
     if (tags.trim().isEmpty) {
-      return _faPagedList(
-        key: 'feed',
-        firstUrl: '/msg/submissions/new@72',
-        page: page ?? 1,
+      return _furAffinityRecentSubmissions(
+        page: page,
+        limit: limit,
         cancelToken: cancelToken,
       );
     }
@@ -534,11 +604,15 @@ class PostClient {
   /// The toggle is a plain `GET` to the `/fav/:id/?key=...` (or
   /// `/unfav/:id/?key=...`) link scraped from the submission page —
   /// that is what the site's own button does, and what the
-  /// community clients do — followed by re-parsing the returned
-  /// page for the new state. When Dio is challenged, the same GET
-  /// runs inside the hidden WebView instead (whose cookies and
-  /// clearance are live), and the state is confirmed with a fresh
-  /// submission fetch.
+  /// community clients do. The submission is always re-read first:
+  /// a grid partial carries no fav state at all, and a cached link
+  /// can be stale. Dio goes first; on a challenge, a signed-out
+  /// answer, a 403, an unparseable answer or any other recoverable
+  /// failure the current state is confirmed before falling back to
+  /// the hidden WebView (whose cookies and clearance are live), so
+  /// a Dio toggle that actually landed is never undone by a second
+  /// toggle. The final state is confirmed with a fresh submission
+  /// fetch either way.
   Future<void> _faToggleFavorite({
     required int id,
     required bool favorite,
@@ -546,57 +620,52 @@ class PostClient {
   }) async {
     _throwIfFurAffinityGuest('Favorites');
     _throwIfFurAffinityNoSession('Favorites');
-    String? favUrl = _faFavUrls[id];
-    bool? current = _faFavStates[id];
-    if (favUrl == null || current == null) {
-      await get(id: id, cancelToken: cancelToken);
-      favUrl = _faFavUrls[id];
-      current = _faFavStates[id];
-      if (favUrl == null || current == null) {
+    final Post currentPost = await get(id: id, cancelToken: cancelToken);
+    if (currentPost.isFavorited == favorite) return;
+    final String? favUrl = _faFavUrls[id];
+    if (favUrl == null || favUrl.contains('/fav/') != favorite) {
+      throw const FormatException(
+        'FurAffinity: could not load the fav button for this '
+        'submission (the submission page markup may have changed).',
+      );
+    }
+
+    Future<bool> confirmed() async =>
+        (await get(id: id, cancelToken: cancelToken)).isFavorited == favorite;
+
+    Future<void> viaWebView() async {
+      await (furAffinityWebToggleFavorite ??
+          FurAffinityWebExecutor.toggleFavorite)(
+        host: identity.host,
+        favUrl: favUrl,
+      );
+      if (!await confirmed()) {
         throw UnsupportedError(
-          'Could not load the fav button for this submission.',
+          'The favorite did not change on FurAffinity. Try again.',
         );
       }
     }
-    if (current == favorite) return;
-    // The scraped link is the action for the current state: `/fav/`
-    // adds, `/unfav/` removes. If it disagrees with the cached
-    // state, the page changed under us — re-read it once.
-    if (favUrl.contains('/fav/') != favorite) {
-      await get(id: id, cancelToken: cancelToken);
-      favUrl = _faFavUrls[id];
-      current = _faFavStates[id];
-      if (favUrl == null || current == null || current == favorite) return;
-    }
-    bool challenged = false;
-    // The response of a fav-toggle GET: a challenge means the
-    // WebView executor runs it instead; anything else is the
-    // submission page re-parsed for the new state. A 400 with a
-    // body is accepted like a 200 (see [_faGetDocument]).
-    Future<void> acceptResponse(Response response) async {
-      if (response.realUri.path.startsWith('/login')) {
-        throw UnsupportedError(
-          'Your FurAffinity session has expired. '
-          '$_furAffinityWebSessionHelp',
-        );
-      }
+
+    // The response of a fav-toggle GET: a challenge or signed-out
+    // page means the WebView executor runs it instead; anything
+    // else is the submission page re-parsed for the new state. A
+    // 400 with a body is accepted like a 200 (see [_faGetDocument]).
+    Future<bool> acceptResponse(Response response) async {
+      if (response.realUri.path.startsWith('/login')) return false;
       final String html = response.data as String? ?? '';
       if (isCloudflareChallenge(response) || isFurAffinityChallengeHtml(html)) {
-        challenged = true;
-        return;
+        return false;
       }
+      final Document doc = furAffinityParseHtml(html);
+      if (furAffinityLoggedInUser(doc) == null) return false;
       final parsed = furAffinitySubmissionPage(
-        furAffinityParseHtml(html),
+        doc,
         id: id,
         baseUrl: _faBaseUrl,
       );
       _faFavUrls[id] = parsed.favUrl;
       _faFavStates[id] = parsed.isFavorited;
-      if (parsed.isFavorited != favorite) {
-        throw UnsupportedError(
-          'The favorite did not change on FurAffinity. Try again.',
-        );
-      }
+      return parsed.isFavorited == favorite;
     }
 
     try {
@@ -605,34 +674,34 @@ class PostClient {
         options: Options(responseType: ResponseType.plain),
         cancelToken: cancelToken,
       );
-      await acceptResponse(response);
-      if (!challenged) return;
+      if (await acceptResponse(response)) return;
     } on DioException catch (e) {
       final Response? bad = e.response;
       if (bad != null &&
           bad.statusCode == 400 &&
           bad.data is String &&
           (bad.data as String).isNotEmpty) {
-        await acceptResponse(bad);
-        if (!challenged) return;
-      } else if (isCloudflareChallenge(e.response)) {
-        challenged = true;
-      } else {
-        rethrow;
+        try {
+          if (await acceptResponse(bad)) return;
+        } on Object {
+          // Fall through to confirm + WebView fallback below.
+        }
       }
+      if (isClosedClientError(e)) rethrow;
+    } on Object {
+      // Unparseable answer: fall through to confirm + fallback.
     }
-    if (challenged) {
-      await FurAffinityWebExecutor.toggleFavorite(
-        host: identity.host,
-        favUrl: favUrl,
-      );
-      final Post post = await get(id: id, cancelToken: cancelToken);
-      if (post.isFavorited != favorite) {
-        throw UnsupportedError(
-          'The favorite did not change on FurAffinity. Try again.',
-        );
-      }
+    // Dio did not prove the new state. It may still have landed
+    // (an answer we could not parse): confirm before toggling
+    // again in the WebView, or the fallback would undo it.
+    try {
+      if (await confirmed()) return;
+    } on Object {
+      // The confirmation read failed too (challenge/session):
+      // the WebView toggle + its own confirmation decides, and
+      // surfaces the specific error if it cannot.
     }
+    await viaWebView();
   }
 
   /// Throws when a Philomena action needs a signed-in identity (an API

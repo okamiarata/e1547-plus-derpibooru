@@ -15,19 +15,35 @@ class PostLoadingPage extends StatelessWidget {
     final query = client.posts.useGet(id: id);
     final Widget page = QueryBuilder(
       query: query,
-      builder: (context, state) => LoadingPage(
-        isLoading: state.isLoading || state.isInitial,
-        isError: state.isError,
-        isEmpty: state.data == null,
-        skeleton: (context) => PostDetail(
-          post: const PostGhost(),
-          summary: client.posts.partialPostCache.get(id),
-        ),
-        onError: const Text('Failed to load post'),
-        onRetry: query.invalidate,
-        onEmpty: const Text('Post not found'),
-        child: (context) => PostDetail(post: state.data!),
-      ),
+      builder: (context, state) {
+        // A cached FurAffinity list partial is not a loaded
+        // detail: it stays in the loading/error state until the
+        // full submission replaces it, instead of showing the
+        // enlarged thumbnail with epoch date and 0 B as if done.
+        final Post? data = state.data;
+        final bool partial =
+            data != null &&
+            isFurAffinityHost(client.identity.host) &&
+            isFurAffinityPartialPost(data);
+        final Object? error = state.error;
+        return LoadingPage(
+          isLoading: state.isLoading || state.isInitial,
+          isError: state.isError,
+          isEmpty: data == null || partial,
+          skeleton: (context) => PostDetail(
+            post: const PostGhost(),
+            summary: client.posts.partialPostCache.get(id) ?? data,
+          ),
+          onError: Text(
+            error == null
+                ? 'Failed to load post'
+                : 'Failed to load post: $error',
+          ),
+          onRetry: query.invalidate,
+          onEmpty: const Text('Post not found'),
+          child: (context) => PostDetail(post: state.data!),
+        );
+      },
     );
     if (context.watch<PostFilter?>() != null) return page;
     return FilterControllerProvider(

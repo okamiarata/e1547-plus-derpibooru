@@ -24,6 +24,17 @@ import 'package:html/parser.dart' show parse;
 
 final _logger = Logger('FurAffinity');
 
+/// Whether [post] is only a FurAffinity list figure, not the full
+/// submission: list figures carry the thumbnail in sample/preview,
+/// no file, zero size and the epoch date. A full submission always
+/// has a file URL (image, story, audio or video download), so this
+/// is the shared test detail/cache code uses to avoid presenting
+/// the thumbnail partial as a completed detail.
+bool isFurAffinityPartialPost(Post post) =>
+    post.file == null &&
+    post.size == 0 &&
+    post.createdAt.millisecondsSinceEpoch == 0;
+
 /// One parsed FurAffinity list item, or `null` when the figure
 /// cannot be parsed (a malformed figure must not break the grid).
 Post? furAffinityPostFromFigure(Element figure) {
@@ -115,17 +126,22 @@ Post? furAffinityPostFromFigure(Element figure) {
 /// `page` query parameter, which the caller passes.
 ///
 /// Search figures are scoped to `section#gallery-search-results`
-/// when the page has one (Ceylo's `FASearchPage`, June 2026):
-/// a search page can carry other figures outside the results, and
-/// only the ones inside the section are results. Other list pages
-/// have no such section and fall back to every `sid-` figure.
+/// and Recent Submissions (Browse) figures to
+/// `section#gallery-browse` when the page has one (Ceylo's
+/// `FASearchPage`, June 2026): those pages can carry other figures
+/// outside the results, and only the ones inside the section are
+/// results. Other list pages have no such section and fall back to
+/// every `sid-` figure.
 ({List<Post> posts, String? nextUrl}) furAffinityListPage(
   Document doc, {
   required String baseUrl,
 }) {
-  final List<Element> scoped = doc.querySelectorAll(
+  List<Element> scoped = doc.querySelectorAll(
     'section#gallery-search-results figure',
   );
+  if (scoped.isEmpty) {
+    scoped = doc.querySelectorAll('section#gallery-browse figure');
+  }
   final List<Element> figures = scoped.isNotEmpty
       ? scoped
       : doc.querySelectorAll('figure[id^="sid-"]');
@@ -227,7 +243,10 @@ furAffinitySearchPageInfo(Document doc) {
   required int id,
   required String baseUrl,
 }) {
-  final Element? img = doc.querySelector('img#submissionImg');
+  final Element? img =
+      doc.querySelector('img#submissionImg') ??
+      doc.querySelector('img[data-fullview-src]') ??
+      doc.querySelector('.submission-area img');
   final String? previewSrc = img?.attributes['data-preview-src'];
   final String? fullviewSrc = img?.attributes['data-fullview-src'];
   final String? preview = previewSrc == null || previewSrc.isEmpty
@@ -236,9 +255,8 @@ furAffinitySearchPageInfo(Document doc) {
       ? 'https:$previewSrc'
       : previewSrc;
 
-  final Element? options = doc.querySelector('#submission-options');
   String? downloadHref;
-  for (final Element link in options?.querySelectorAll('a') ?? []) {
+  for (final Element link in doc.querySelectorAll('a')) {
     if (link.text.trim() == 'Download') {
       downloadHref = link.attributes['href'];
       break;
@@ -350,11 +368,11 @@ furAffinitySearchPageInfo(Document doc) {
   final List<String> keywords = _submissionTags(doc);
 
   Element? favLink;
-  for (final Element link in doc.querySelectorAll(
-    '#submission-options a.button',
-  )) {
+  for (final Element link in doc.querySelectorAll('a')) {
     final String text = link.text.trim();
-    if (text == '+Fav' || text == '-Fav') {
+    final String href = link.attributes['href'] ?? '';
+    if ((text == '+Fav' && href.contains('/fav/')) ||
+        (text == '-Fav' && href.contains('/unfav/'))) {
       favLink = link;
       break;
     }
@@ -372,7 +390,8 @@ furAffinitySearchPageInfo(Document doc) {
   final String favUrl = favHref.startsWith('http')
       ? favHref
       : '$baseUrl$favHref';
-  final bool isFavorited = favLink.text.trim() == '-Fav';
+  final bool isFavorited =
+      favLink.text.trim() == '-Fav' || favHref.contains('/unfav/');
 
   final Element? descriptionNode = doc.querySelector(
     '.submission-description-text',

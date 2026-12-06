@@ -32,7 +32,10 @@ void main() {
     headers: {'Cookie': 'a=1; b=2'},
   );
 
-  PostClient postClient(Dio dio) => PostClient(
+  PostClient postClient(
+    Dio dio, {
+    FurAffinityWebToggleFavorite? toggleFavorite,
+  }) => PostClient(
     dio: dio,
     pools: PoolClient(dio: dio, identity: faIdentity),
     traits: ValueNotifier(
@@ -46,6 +49,7 @@ void main() {
       ),
     ),
     identity: faIdentity,
+    furAffinityWebToggleFavorite: toggleFavorite,
   );
 
   Dio rejectingDio({
@@ -127,7 +131,12 @@ void main() {
           },
         ),
       );
-      final PostClient client = postClient(dio);
+      final PostClient client = postClient(
+        dio,
+        // The WebView fallback also leaves it unfaved, so the
+        // confirmed final state reports "did not change".
+        toggleFavorite: ({required host, required favUrl}) async {},
+      );
       await client.get(id: 49338772);
       expect(
         () => client.addFavorite(49338772),

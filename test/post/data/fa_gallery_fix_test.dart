@@ -97,9 +97,9 @@ void main() {
       addTearDown(dio.close);
       final PostClient client = postClient(dio);
 
-      final List<Post> first = await client.page(query: {'tags': ''}, page: 1);
+      final List<Post> first = await client.furAffinityHomeFeed();
       expect(first, hasLength(72));
-      final List<Post> second = await client.page(query: {'tags': ''}, page: 2);
+      final List<Post> second = await client.furAffinityHomeFeed(page: 2);
       // All 72 are already in the first page: deduped away.
       expect(second, isEmpty);
     });
@@ -119,9 +119,9 @@ void main() {
       addTearDown(dio.close);
       final PostClient client = postClient(dio);
 
-      final List<Post> first = await client.page(query: {'tags': ''}, page: 1);
+      final List<Post> first = await client.furAffinityHomeFeed();
       expect(first, hasLength(72));
-      final List<Post> second = await client.page(query: {'tags': ''}, page: 2);
+      final List<Post> second = await client.furAffinityHomeFeed(page: 2);
       expect(second, hasLength(72));
       expect(
         second
@@ -135,10 +135,7 @@ void main() {
       answers['https://furaffinity.net/msg/submissions/new@72'] = loadFixture(
         'feed-lastpage.html',
       );
-      final List<Post> refreshed = await client.page(
-        query: {'tags': ''},
-        page: 1,
-      );
+      final List<Post> refreshed = await client.furAffinityHomeFeed();
       expect(refreshed, hasLength(10));
       expect(
         refreshed
@@ -151,10 +148,7 @@ void main() {
       // and never again after the refresh.
       expect(requested.where((url) => url.contains('new~58873864')).length, 1);
       // The refreshed window has no next link: past the end.
-      final List<Post> pastEnd = await client.page(
-        query: {'tags': ''},
-        page: 2,
-      );
+      final List<Post> pastEnd = await client.furAffinityHomeFeed(page: 2);
       expect(pastEnd, isEmpty);
     });
   });
@@ -229,7 +223,8 @@ void main() {
       );
     });
 
-    test('a login-form read never takes the fallback path', () async {
+    test('a login-form read degrades to the signed-out error when the '
+        'website helper cannot run', () async {
       final (Dio dio, List<String> requested) = scriptedDio((options) {
         if (options.uri.path == '/view/49338772') {
           return loadFixture('loggedout.html');
@@ -239,15 +234,16 @@ void main() {
       addTearDown(dio.close);
       final PostClient client = postClient(dio);
 
-      // An expired session is not a challenge: the read fails with
-      // "not signed in" without ever consulting the helper.
+      // Dio signed out while the WebView may still hold the live
+      // session: the read takes the fallback path, and with no
+      // helper in a test the specific signed-out error surfaces.
       await expectLater(
         () => client.get(id: 49338772),
         throwsA(
-          isA<UnsupportedError>().having(
+          isA<FurAffinitySignedOutException>().having(
             (e) => e.message,
             'message',
-            contains('not signed in'),
+            contains('session has expired'),
           ),
         ),
       );

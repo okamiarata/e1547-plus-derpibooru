@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/query/query.dart';
@@ -150,14 +151,33 @@ class FavoriteButton extends StatelessWidget {
                 );
                 return isLiked;
               }
-              if ((await mutate(post.id)).isError) {
+              final result = await mutate(post.id);
+              if (result.isError) {
+                // Surface the specific failure (session expired,
+                // browser check, unparseable page) when the
+                // mutation carries one, instead of only the
+                // generic toast.
+                final Object? error = result.error;
+                final String detail = !isFurAffinityHost(client.identity.host)
+                    ? ''
+                    : switch (error) {
+                        UnsupportedError(:final message) =>
+                          message?.toString() ?? '',
+                        FormatException(:final message) => message,
+                        DioException(:final message) => message ?? '',
+                        _ => '',
+                      };
                 messenger.showSnackBar(
                   SnackBar(
-                    duration: const Duration(seconds: 1),
+                    duration: const Duration(seconds: 5),
                     content: Text(
-                      isLiked
-                          ? 'Failed to remove Post #${post.id} from favorites'
-                          : 'Failed to add Post #${post.id} to favorites',
+                      detail.isEmpty
+                          ? isLiked
+                                ? 'Failed to remove Post #${post.id} '
+                                      'from favorites'
+                                : 'Failed to add Post #${post.id} '
+                                      'to favorites'
+                          : detail,
                     ),
                   ),
                 );

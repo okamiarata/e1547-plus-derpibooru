@@ -18,6 +18,32 @@ class FollowsTimelinePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final client = context.watch<Client>();
+    // FurAffinity has no followed tags: its Timeline is watched
+    // submissions (the Gallery home is global Recent Submissions).
+    if (isFurAffinityHost(client.identity.host)) {
+      return RouterDrawerEntry<FollowsTimelinePage>(
+        child: FilterControllerProvider(
+          create: (_) => PostFilter(client),
+          keys: (_) => [client],
+          child: AdaptiveScaffold(
+            appBar: const DefaultAppBar(
+              title: Text('Timeline'),
+              actions: [ContextDrawerButton()],
+            ),
+            drawer: const RouterDrawer(),
+            body: LimitedWidthLayout(
+              child: ListenableBuilder(
+                listenable: context.watch<Settings>().tileSize,
+                builder: (context, child) => TileLayout(
+                  tileSize: context.watch<Settings>().tileSize.value,
+                  child: const FurAffinityWatchedTimeline(),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     return RouterDrawerEntry<FollowsTimelinePage>(
       child: FilterControllerProvider(
         create: (_) => PostFilter(client),
@@ -88,6 +114,40 @@ class FollowTimelinePostList extends StatelessWidget {
               SliverPadding(
                 padding: defaultActionListPadding,
                 sliver: PostTimelineSliver(
+                  state: state.paging,
+                  fetchNextPage: query.getNextPage,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Watched submissions grid: the FurAffinity viewer Timeline.
+/// Images stay in a grid like every other post surface.
+class FurAffinityWatchedTimeline extends StatelessWidget {
+  const FurAffinityWatchedTimeline({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final client = context.watch<Client>();
+    final query = client.posts.useFurAffinityWatched();
+    return PagedQueryBuilder(
+      query: query,
+      getItem: (id) => client.posts.useGet(id: id, vendored: true),
+      builder: (context, state) => QueryFilter(
+        state: state,
+        builder: (context, state) => PullToRefresh(
+          onRefresh: query.invalidate,
+          child: CustomScrollView(
+            primary: true,
+            slivers: [
+              SliverPadding(
+                padding: defaultActionListPadding,
+                sliver: PostGridSliver(
                   state: state.paging,
                   fetchNextPage: query.getNextPage,
                 ),

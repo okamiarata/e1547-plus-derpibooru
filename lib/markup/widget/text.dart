@@ -364,7 +364,7 @@ class DTextBody extends StatelessWidget {
     final action = _buildLinkAction(context, node, local: local);
     final children = node.children;
     final preview = LinkPreviewProvider.of(context);
-    final previewLink = local ? context.read<Client>().withHost(href) : href;
+    final previewLink = local ? _canonicalLocalLink(context, href) : href;
     final spans = children != null && children.isNotEmpty
         ? _inlineSpans(context, children)
         : [TextSpan(text: _linkDisplay(href, node.title))];
@@ -392,7 +392,21 @@ class DTextBody extends StatelessWidget {
     }
     final action = const E621LinkParser().parseOnTap(context, href);
     if (action != null) return action;
-    return () => launch(context.read<Client>().withHost(href));
+    return () => launch(_canonicalLocalLink(context, href));
+  }
+
+  /// Hosts a local link, rewriting the generic `/posts/<id>`
+  /// shape to FurAffinity's `/view/<id>` on that source (the
+  /// generic shape 404s there).
+  String _canonicalLocalLink(BuildContext context, String href) {
+    final Client client = context.read<Client>();
+    if (isFurAffinityHost(client.identity.host)) {
+      final RegExpMatch? match = RegExp(r'^/posts/(\d+)/?$').firstMatch(href);
+      if (match != null) {
+        return 'https://www.furaffinity.net/view/${match.group(1)}';
+      }
+    }
+    return client.withHost(href);
   }
 
   bool _isLocalLink(String href) {

@@ -76,6 +76,12 @@ class _PostDetailGalleryState extends State<PostDetailGallery>
           if (id != null) {
             if (context.read<Client>().posts.postCache.get(id)
                 case final Post post) {
+              // A cached FurAffinity list partial is not a detail:
+              // fetch the full submission instead of showing it.
+              if (isFurAffinityHost(context.read<Client>().identity.host) &&
+                  isFurAffinityPartialPost(post)) {
+                return PostLoadingPage(id);
+              }
               return PostDetail(post: post);
             }
             return SkeletonPage(
@@ -109,17 +115,24 @@ class _PostDetailGalleryState extends State<PostDetailGallery>
                 ),
                 onEmpty: const Text('No posts'),
                 onError: const Text('Failed to load posts'),
-                itemBuilder: (context, item, index) => SubScrollController(
-                  builder: (context, scrollController) =>
-                      PrimaryScrollController(
-                        controller: scrollController,
-                        child: PostDetail(
-                          post: item,
-                          onTapImage: () =>
-                              _pushFullscreen(context, item, pageController),
-                        ),
+                itemBuilder: (context, item, index) =>
+                    isFurAffinityHost(context.read<Client>().identity.host) &&
+                        isFurAffinityPartialPost(item)
+                    ? PostLoadingPage(item.id)
+                    : SubScrollController(
+                        builder: (context, scrollController) =>
+                            PrimaryScrollController(
+                              controller: scrollController,
+                              child: PostDetail(
+                                post: item,
+                                onTapImage: () => _pushFullscreen(
+                                  context,
+                                  item,
+                                  pageController,
+                                ),
+                              ),
+                            ),
                       ),
-                ),
               ),
               onPageChanged: (index) {
                 final items = state.paging.items;

@@ -8,15 +8,19 @@
 /// `/unfav/:id/?key=...`) link scraped from the submission page, so
 /// there is no CSRF token to read (FurAffinity pages have no
 /// csrf-token meta tag — that is why the desktop executor needs a
-/// `readyScript` instead of its usual CSRF wait). The script just
-/// fetches the link in the real browser, whose cookies and
-/// Cloudflare clearance are live, and posts the status back.
+/// `readyScript` instead of its usual CSRF wait). The hidden
+/// browser navigates to the link itself, exactly like tapping the
+/// site's own button: a top-level navigation completes a
+/// Cloudflare JavaScript challenge that a `fetch` from the
+/// previously loaded page cannot, and it does not depend on which
+/// page the helper happens to be showing.
 ///
 /// Mobile runs in the hidden embedded WebView mounted by
 /// `PhilomenaWebViewHost` (which also mounts for FurAffinity
 /// hosts); desktop runs in a hidden native browser window
 /// ([PhilomenaDesktopWebExecutor]).
 
+import 'package:dio/dio.dart';
 import 'package:e1547/logs/logs.dart';
 import 'package:e1547/post/data/philomena_desktop.dart';
 import 'package:e1547/post/data/philomena_web.dart';
@@ -34,51 +38,46 @@ abstract final class FurAffinityWebExecutor {
       "document.documentElement.innerHTML.indexOf('challenge-platform') "
       "=== -1 ? 'YES' : 'NO'";
 
-  /// GETs [favUrl] from inside the hidden WebView. Throws
-  /// [UnsupportedError] with a readable message when the toggle
-  /// does not go through (challenge page, expired session, or any
-  /// other failure) — the caller then re-reads the submission page
-  /// to confirm the state, or surfaces the message.
+  /// Navigates the hidden WebView to [favUrl], performing the
+  /// toggle like the site's own button. Throws a readable error
+  /// when the navigation lands on a challenge or login page — the
+  /// caller then re-reads the submission page to confirm the
+  /// state, or surfaces the message.
   static Future<void> toggleFavorite({
     required String host,
     required String favUrl,
   }) async {
-    final String escaped = favUrl.replaceAll("'", r"\'");
-    if (philomenaDesktopWebView) {
-      final String script =
-          '''
-        (async () => {
-          const post = (value) => window.desktopWebview.postMessage('${PhilomenaDesktopWebExecutor.channelName}', value);
-          try {
-            const res = await fetch('$escaped', {redirect: 'follow'});
-            post('status:' + res.status);
-          } catch (e) {
-            post('error:' + e);
-          }
-        })();
-      ''';
-      final String result = await PhilomenaDesktopWebExecutor.run(
-        host: host,
-        script: script,
-        readyScript: desktopReadyScript,
-      );
-      _logger.debug('Website fav toggle answered', {'result': result});
-      _checkResult(result, favUrl);
-      return;
-    }
-    final String script =
+    String script(String post) =>
         '''
-      (async () => {
-        const post = (value) => ${PhilomenaWebExecutor.channelName}.postMessage(value);
-        try {
-          const res = await fetch('$escaped', {redirect: 'follow'});
-          post('status:' + res.status);
-        } catch (e) {
-          post('error:' + e);
+      (() => {
+        const post = (value) => $post;
+        const html = document.documentElement.innerHTML;
+        if (location.pathname.startsWith('/login')) {
+          post('error:login');
+        } else if (html.indexOf('challenge-platform') !== -1) {
+          post('error:challenge');
+        } else {
+          post('status:200');
         }
       })();
     ''';
-    final String result = await PhilomenaWebExecutor.run(script);
+    final String result;
+    if (philomenaDesktopWebView) {
+      result = await PhilomenaDesktopWebExecutor.navigateAndRun(
+        host: host,
+        url: favUrl,
+        script: script(
+          'window.desktopWebview.postMessage('
+          "'${PhilomenaDesktopWebExecutor.channelName}', value)",
+        ),
+        readyScript: desktopReadyScript,
+      );
+    } else {
+      result = await PhilomenaWebExecutor.navigateAndRun(
+        favUrl,
+        script('${PhilomenaWebExecutor.channelName}.postMessage(value)'),
+      );
+    }
     _logger.debug('Website fav toggle answered', {'result': result});
     _checkResult(result, favUrl);
   }
@@ -163,6 +162,14 @@ abstract final class FurAffinityWebExecutor {
   }
 
   static void _checkResult(String result, String favUrl) {
+    if (result == 'error:challenge') {
+      throw FurAffinityChallengeException.forPath(favUrl);
+    }
+    if (result == 'error:login') {
+      throw FurAffinitySignedOutException(
+        requestOptions: RequestOptions(path: favUrl),
+      );
+    }
     if (result.startsWith('status:')) {
       final int status = int.tryParse(result.substring('status:'.length)) ?? 0;
       if (status >= 200 && status < 300) return;

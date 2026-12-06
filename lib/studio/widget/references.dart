@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/app/app.dart';
+import 'package:e1547/client/client.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
@@ -989,6 +990,15 @@ bool _isImagePath(String path) {
 /// resolved posts the same way instead of duplicating the route
 /// boilerplate.
 void pushResolvedPostDetail(BuildContext context, Post post) {
+  // A FurAffinity list partial resolved on the FurAffinity source
+  // itself still needs its full submission fetch.
+  final Client? client = context.read<Client?>();
+  if (client != null &&
+      isFurAffinityHost(client.identity.host) &&
+      isFurAffinityPartialPost(post)) {
+    pushPostLoadingPage(context, post.id);
+    return;
+  }
   final int? cacheSize = context.read<ImageCacheSize?>()?.size;
   final PostFilter? filter = context.read<PostFilter?>();
   Navigator.of(context).push(

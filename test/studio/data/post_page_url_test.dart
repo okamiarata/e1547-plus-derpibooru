@@ -50,7 +50,27 @@ void main() {
     test('FurAffinity uses /view/<id>', () {
       expect(
         postPageUrl(post: samplePost(id: 456), host: 'furaffinity.net'),
-        'https://furaffinity.net/view/456',
+        'https://www.furaffinity.net/view/456',
+      );
+    });
+
+    test('manual and stored FurAffinity links use /view/, never /posts/', () {
+      expect(
+        manualPublishedUrl(host: 'https://furaffinity.net', postId: 67262330),
+        'https://www.furaffinity.net/view/67262330',
+      );
+      expect(
+        canonicalHostedPostUrl(
+          host: 'https://furaffinity.net',
+          path: '/posts/67262330',
+        ),
+        'https://www.furaffinity.net/view/67262330',
+      );
+      expect(
+        parsePublishedPostUrl(
+          'https://www.furaffinity.net/view/67262330/',
+        )!.url,
+        'https://www.furaffinity.net/view/67262330',
       );
     });
 

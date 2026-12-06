@@ -33,11 +33,17 @@ class QueryBridge<T, K> {
     required this.baseKey,
     required this.getId,
     this.fromJson,
+    this.merge,
   });
 
   final CachedQuery cache;
   final List<Object> baseKey;
   final K Function(T) getId;
+
+  /// Combines a cached item with an incoming one on [set] (e.g. a
+  /// full FurAffinity submission must not be overwritten by the
+  /// thumbnail partial a later list page carries). Null replaces.
+  final T Function(T existing, T incoming)? merge;
 
   final Deserializer<T>? fromJson;
 
@@ -73,8 +79,13 @@ class QueryBridge<T, K> {
     }
   }
 
-  void set(T item) =>
-      cache.setQueryData<T>(key: [...baseKey, getId(item)], data: item);
+  void set(T item) {
+    final T? existing = merge == null ? null : get(getId(item));
+    cache.setQueryData<T>(
+      key: [...baseKey, getId(item)],
+      data: existing == null ? item : merge!(existing, item),
+    );
+  }
 
   List<K> savePage(List<T> items) {
     for (final item in items) {
@@ -139,11 +150,13 @@ extension QueryCacheBridging on CachedQuery {
     List<Object> key, {
     K Function(T)? getId,
     Deserializer<T>? fromJson,
+    T Function(T existing, T incoming)? merge,
   }) => QueryBridge(
     cache: this,
     baseKey: key,
     getId: getId ?? _dynamicGetId,
     fromJson: fromJson,
+    merge: merge,
   );
 
   Future<void> invalidateKey(

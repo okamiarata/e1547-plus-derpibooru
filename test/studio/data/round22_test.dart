@@ -142,12 +142,12 @@ void main() {
       expect(parsePublishedPostUrl('https://furaffinity.net/view/456789/'), (
         host: 'furaffinity.net',
         postId: 456789,
-        url: 'https://furaffinity.net/view/456789',
+        url: 'https://www.furaffinity.net/view/456789',
       ));
       expect(parsePublishedPostUrl('https://www.furaffinity.net/view/10'), (
         host: 'furaffinity.net',
         postId: 10,
-        url: 'https://furaffinity.net/view/10',
+        url: 'https://www.furaffinity.net/view/10',
       ));
     });
 
@@ -186,7 +186,7 @@ void main() {
       );
       expect(
         manualPublishedUrl(host: 'furaffinity.net', postId: 5),
-        'https://furaffinity.net/view/5',
+        'https://www.furaffinity.net/view/5',
       );
       expect(
         manualPublishedUrl(host: 'example.com', postId: 6),

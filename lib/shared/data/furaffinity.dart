@@ -342,6 +342,24 @@ class FurAffinityChallengeException extends DioException {
       FurAffinityChallengeException(requestOptions: RequestOptions(path: path));
 }
 
+/// Thrown when FurAffinity serves the signed-out/login page instead
+/// of content. Dio can receive this while the hidden WebView still
+/// holds a live website session, so reads and the fav toggle treat
+/// it like a challenge for fallback purposes; when the WebView is
+/// signed out too, this specific message is what the UI shows.
+class FurAffinitySignedOutException extends DioException {
+  FurAffinitySignedOutException({
+    required super.requestOptions,
+    super.response,
+  }) : super(
+         message:
+             'Your FurAffinity session has expired. Connect the '
+             'website session again: open this account, tap Edit, '
+             'then "Website session", and sign in on the website '
+             '(tick "Remember me").',
+       );
+}
+
 /// Thrown when a FurAffinity read fails because its Dio was closed
 /// under it — a client rebuild disposed the old client mid-load
 /// (see `isClosedClientError`) — instead of a bare "Failed to load

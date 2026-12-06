@@ -3,6 +3,7 @@ import 'package:e1547/client/client.dart';
 import 'package:e1547/history/history.dart';
 import 'package:e1547/markup/markup.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/data/links.dart';
 import 'package:e1547/tag/tag.dart';
 import 'package:flutter/material.dart';
 
@@ -132,7 +133,13 @@ class _HistoryTileDropdown extends StatelessWidget {
         PopupMenuTile(
           title: 'Share',
           icon: Icons.share,
-          value: () => Share.text(context, client.withHost(entry.link)),
+          value: () => Share.text(
+            context,
+            canonicalHostedPostUrl(
+              host: client.identity.host,
+              path: entry.link,
+            ),
+          ),
         ),
         PopupMenuTile(
           title: 'Delete',

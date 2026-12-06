@@ -70,7 +70,8 @@ of sending the stored one.
 
 | e1547 call | FurAffinity request |
 |---|---|
-| Home feed (empty search) | `GET /msg/submissions/new@72` — the watched-users submissions feed, paged by sid window (`new~<sid>@72`) |
+| Gallery home (empty search) | `GET /browse/` — global Recent Submissions, paged by page number, deduped by submission id |
+| Timeline / Feeds FA feed | `GET /msg/submissions/new@72` — the watched-users submissions feed, paged by sid window (`new~<sid>@72`) |
 | Search | `GET /search/?q=...&order-by=...&order-direction=...&range=all&mode=extended&page=&perpage=72` |
 | Submission | `GET /view/:id` |
 | Favorites | `GET /favorites/:user/` (+ `/:fav_id/next` pages) |
@@ -150,19 +151,21 @@ The toggle is a plain `GET` to the `/fav/:id/?key=...` (or
 that is what the site's own button does, and what Ceylo's and
 Rehtt's apps do — followed by re-parsing the returned page for
 the new state. The `fav_key` only exists on the submission page,
-so it is cached when a submission is fetched (`_faFavUrls` /
-`_faFavStates`); a stale cache (the scraped link disagrees with
-the cached state) re-fetches the submission once. A redirect to
-`/login` means the session expired.
+so the submission is always re-read before toggling (a grid
+partial carries no fav state, and a cached link can be stale).
 
-When Dio is challenged, the same `GET` runs inside the hidden
-WebView instead (`FurAffinityWebExecutor.toggleFavorite` — mobile:
-the embedded WebView mounted by `PhilomenaWebViewHost`, which also
-mounts for FurAffinity hosts; desktop: a hidden native browser
-window via `PhilomenaDesktopWebExecutor.run` with a `readyScript`
-probe, since FurAffinity pages have no csrf-token meta tag), and
-the state is confirmed with a fresh submission fetch. Dio is never
-the only path for writes.
+When Dio is challenged, signed out, refused or answers a page
+that cannot be parsed, the current state is confirmed first (so a
+toggle that landed is never undone) and the hidden WebView then
+navigates to the fav link itself, like the site's own button
+(`FurAffinityWebExecutor.toggleFavorite` — mobile: the embedded
+WebView mounted by `PhilomenaWebViewHost`, which also mounts for
+FurAffinity hosts; desktop: a hidden native browser window via
+`PhilomenaDesktopWebExecutor.navigateAndRun` with a `readyScript`
+probe, since FurAffinity pages have no csrf-token meta tag). The
+final state is confirmed with a fresh submission fetch, and
+session/challenge/parse failures surface specifically. Dio is
+never the only path for writes.
 
 ## Upload
 
@@ -329,8 +332,9 @@ Ceylo/FurAffinityApp. `test/post/data/furaffinity_test.dart`
   faapi and faexport all fail), so the parser is verified against
   fixtures only. Real-device testing on a phone is required (see
   below).
-- The home feed is the watched-submissions feed, not the global
-  frontpage (`/` is unparsed in v1).
+- The Gallery home is global Recent Submissions (`/browse/`);
+  watched submissions live in the viewer Timeline and the Feeds
+  FurAffinity feed. The frontpage (`/`) itself is unparsed.
 - No swipe gallery on the detail page (list items carry only the
   thumb; the detail fetches the full submission).
 - `byIds` fetches one submission per id, sequentially (1 s pacing
@@ -358,8 +362,9 @@ phone (and, for desktop, his computer):
 1. Add a FurAffinity source (preset) with his username → the
    website sign-in opens right away; sign in (username + password,
    "Remember me") → status dot turns green.
-2. Home feed loads (watched-submissions feed) and scrolls to the
-   next sid window.
+2. Gallery home loads global Recent Submissions and pages;
+   Timeline loads watched submissions and scrolls to the next
+   sid window.
 3. A search (e.g. a tag he knows) returns results; a second page
    loads.
 4. Open a submission: full image, real size, tags, fav count,

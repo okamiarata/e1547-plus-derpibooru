@@ -8,6 +8,7 @@ import 'package:e1547/post/post.dart';
 import 'package:e1547/query/query.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/data/links.dart';
 import 'package:flutter/material.dart';
 
 class PostImageTile extends StatelessWidget {
@@ -391,7 +392,10 @@ class PostFeedTile extends StatelessWidget {
               icon: const Icon(Icons.share),
               onPressed: () => Share.text(
                 context,
-                context.read<Client>().withHost(post.link),
+                postPageUrl(
+                  post: post,
+                  host: context.read<Client>().identity.host,
+                ),
               ),
             ),
           ],
@@ -412,7 +416,12 @@ class PostFeedTile extends StatelessWidget {
               icon: Icons.file_download,
             ),
           PopupMenuTile(
-            value: () => launch(context.read<Client>().withHost(post.link)),
+            value: () => launch(
+              postPageUrl(
+                post: post,
+                host: context.read<Client>().identity.host,
+              ),
+            ),
             title: 'Browse',
             icon: Icons.open_in_browser,
           ),

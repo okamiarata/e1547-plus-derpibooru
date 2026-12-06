@@ -89,7 +89,7 @@ String uploaderSearchTag(String host, String username) =>
     return (host: host, postId: postId, url: 'https://$host/posts/$postId');
   }
   if (host == 'furaffinity.net' && segments[0] == 'view') {
-    return (host: host, postId: postId, url: 'https://$host/view/$postId');
+    return (host: host, postId: postId, url: 'https://www.$host/view/$postId');
   }
   return null;
 }
@@ -183,7 +183,7 @@ String manualPublishedUrl({required String host, required int postId}) {
     return 'https://$bare/posts/$postId';
   }
   if (bare == 'furaffinity.net') {
-    return 'https://$bare/view/$postId';
+    return 'https://www.$bare/view/$postId';
   }
   if (bare == 'pixiv.net') {
     final int illustId = pixivDecodePagePostId(postId)?.illustId ?? postId;
@@ -226,4 +226,29 @@ String postPageUrl({required Post post, required String host}) {
     return 'https://x.com/i/status/${post.id}';
   }
   return manualPublishedUrl(host: host, postId: post.id);
+}
+
+/// Canonical URL for a stored local post [path] (history entries
+/// keep the generic `/posts/<id>` shape) on [host]: FurAffinity
+/// posts live under `/view/<id>` and Philomena posts under
+/// `/images/<id>`, so sharing the stored path verbatim 404s there.
+/// Non-post paths are hosted unchanged.
+String canonicalHostedPostUrl({required String host, required String path}) {
+  final Uri? uri = Uri.tryParse(path);
+  final List<String> segments =
+      uri?.pathSegments.where((segment) => segment.isNotEmpty).toList() ??
+      const [];
+  if (segments.length == 2 &&
+      (segments[0] == 'posts' ||
+          segments[0] == 'images' ||
+          segments[0] == 'view')) {
+    final int? postId = int.tryParse(segments[1]);
+    if (postId != null) {
+      final String url = manualPublishedUrl(host: host, postId: postId);
+      if (url.isNotEmpty && !url.endsWith('/')) return url;
+    }
+  }
+  final String bare = _bareHost(host);
+  if (bare.isEmpty) return path;
+  return path.startsWith('/') ? 'https://$bare$path' : 'https://$bare/$path';
 }
