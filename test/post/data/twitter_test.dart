@@ -300,15 +300,13 @@ void main() {
       expect(nextCursor, isNull);
     });
 
-    test('finds no tweets in a challenge page', () {
+    test('rejects a challenge page as unparseable', () {
       final String html = loadHtml('search-challenge.html');
       expect(isNitterChallengeHtml(html), isTrue);
-      final (:posts, :nextCursor) = twitterSearchPageFromHtml(
-        html,
-        twitterDefaultNitterInstance,
+      expect(
+        () => twitterSearchPageFromHtml(html, twitterDefaultNitterInstance),
+        throwsFormatException,
       );
-      expect(posts, isEmpty);
-      expect(nextCursor, isNull);
     });
 
     test('does not mistake a results page for a challenge', () {
@@ -521,19 +519,19 @@ void main() {
       expect(nextCursor, 'DAABCgABHYqEqUf__6cKAAIdiguogddBgggAAwAAAAIAAA');
     });
 
-    test('finds no lists in the unsupported per-user lists page', () {
+    test('rejects the unsupported per-user lists page as unparseable', () {
       // `/{handle}/lists` does not exist in Nitter: the instance
       // answers 200 with an "Unsupported feature" overlay, so
       // there is no per-user lists route to implement — the
-      // `f=lists` search is the only way to find lists.
+      // `f=lists` search is the only way to find lists. The page
+      // has no timeline markers, so failover treats it as an
+      // unparseable instance response.
       final String html = loadHtml('lists-unsupported.html');
       expect(html, contains('Unsupported feature'));
-      final (:lists, :nextCursor) = twitterListsFromHtml(
-        html,
-        'https://nohup.cz',
+      expect(
+        () => twitterListsFromHtml(html, 'https://nohup.cz'),
+        throwsFormatException,
       );
-      expect(lists, isEmpty);
-      expect(nextCursor, isNull);
     });
   });
 
@@ -763,6 +761,8 @@ void main() {
           ),
         ),
         identity: identity,
+        twitterRetryDelay: (_) async {},
+        twitterNitterInstances: ['http://127.0.0.1:${server.port}'],
       );
     });
 
@@ -848,7 +848,12 @@ void main() {
           twitterNitterInstanceHeader: 'http://127.0.0.1:${server.port}',
         },
       );
-      client = PoolClient(dio: createDefaultDio(identity), identity: identity);
+      client = PoolClient(
+        dio: createDefaultDio(identity),
+        identity: identity,
+        twitterRetryDelay: (_) async {},
+        twitterNitterInstances: ['http://127.0.0.1:${server.port}'],
+      );
     });
 
     tearDown(() async {
@@ -944,6 +949,326 @@ void main() {
         () => e621.twitterListTimeline(id: 1),
         throwsA(isA<UnsupportedError>()),
       );
+    });
+  });
+
+  group('Twitter failover and FxTwitter retry', () {
+    Dio fakeDio(
+      Future<Response<dynamic>> Function(RequestOptions options) answer,
+      List<String> requested,
+    ) {
+      final Dio dio = Dio(BaseOptions(baseUrl: 'https://x.com'));
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) async {
+            requested.add(options.uri.toString());
+            try {
+              handler.resolve(await answer(options));
+            } on DioException catch (e) {
+              handler.reject(e);
+            }
+          },
+        ),
+      );
+      return dio;
+    }
+
+    Response<dynamic> ok(RequestOptions options, Object data) =>
+        Response(requestOptions: options, statusCode: 200, data: data);
+
+    DioException refused(
+      RequestOptions options,
+      int status, {
+      Map<String, List<String>>? headers,
+    }) => DioException(
+      requestOptions: options,
+      response: Response(
+        requestOptions: options,
+        statusCode: status,
+        headers: Headers.fromMap(headers ?? const {}),
+      ),
+      type: DioExceptionType.badResponse,
+    );
+
+    PostClient postClient(Dio dio, List<Duration> delays) {
+      const Identity identity = Identity(
+        id: 1,
+        host: 'https://x.com',
+        username: null,
+        headers: null,
+      );
+      return PostClient(
+        dio: dio,
+        pools: PoolClient(dio: dio, identity: identity),
+        traits: ValueNotifier(
+          const Traits(
+            id: 1,
+            userId: null,
+            denylist: [],
+            homeTags: '',
+            avatar: null,
+            perPage: null,
+          ),
+        ),
+        identity: identity,
+        twitterRetryDelay: (delay) async => delays.add(delay),
+      );
+    }
+
+    test('failover order starts configured, then verified set', () {
+      final List<String> order = twitterNitterFailoverInstances(
+        'https://xitter.cf',
+      );
+      expect(order.first, 'https://xitter.cf');
+      expect(order, hasLength(8));
+      expect(order.toSet(), hasLength(8));
+      expect(
+        twitterNitterFailoverInstances('https://custom.example'),
+        hasLength(9),
+      );
+    });
+
+    test('first instance 429 fails over and honors Retry-After', () async {
+      final List<String> requested = [];
+      final List<Duration> delays = [];
+      final Dio dio = fakeDio((options) async {
+        if (options.uri.host == 'nohup.cz') {
+          throw refused(
+            options,
+            429,
+            headers: {
+              HttpHeaders.retryAfterHeader: ['2'],
+            },
+          );
+        }
+        return ok(options, loadHtml('search-photo.html'));
+      }, requested);
+
+      final fetched = await fetchTwitterNitter(
+        dio: dio,
+        configuredInstance: twitterDefaultNitterInstance,
+        path: '/search',
+        queryParameters: const {'f': 'tweets', 'q': 'furry'},
+        delay: (delay) async => delays.add(delay),
+        parse: twitterSearchPageFromHtml,
+      );
+
+      expect(fetched.instance, 'https://shitter.thepixora.com');
+      expect(fetched.value.posts.single.id, photoTweetId);
+      expect(delays, [const Duration(seconds: 2)]);
+      expect(requested.map((url) => Uri.parse(url).host), [
+        'nohup.cz',
+        'shitter.thepixora.com',
+      ]);
+      dio.close();
+    });
+
+    test('challenge and unparseable pages fail over', () async {
+      final List<String> requested = [];
+      final Dio dio = fakeDio((options) async {
+        return switch (options.uri.host) {
+          'one.example' => ok(options, '<html>Checking your browser</html>'),
+          'two.example' => ok(options, '<html>not a timeline</html>'),
+          _ => ok(options, loadHtml('search-empty.html')),
+        };
+      }, requested);
+
+      final fetched = await fetchTwitterNitter(
+        dio: dio,
+        configuredInstance: 'https://one.example',
+        instances: const [
+          'https://one.example',
+          'https://two.example',
+          'https://three.example',
+        ],
+        path: '/search',
+        delay: (_) async {},
+        parse: twitterSearchPageFromHtml,
+      );
+
+      expect(fetched.instance, 'https://three.example');
+      expect(fetched.value.posts, isEmpty);
+      expect(requested, hasLength(3));
+      dio.close();
+    });
+
+    test('all instances failing gives a readable all-failed error', () async {
+      final Dio dio = fakeDio((options) async {
+        throw refused(options, options.uri.host == 'one.example' ? 429 : 503);
+      }, []);
+
+      await expectLater(
+        fetchTwitterNitter(
+          dio: dio,
+          configuredInstance: 'https://one.example',
+          instances: const ['https://one.example', 'https://two.example'],
+          path: '/search',
+          delay: (_) async {},
+          parse: twitterSearchPageFromHtml,
+        ),
+        throwsA(
+          isA<TwitterNitterFailoverException>()
+              .having((e) => e.attempts, 'attempts', hasLength(2))
+              .having(
+                (e) => e.message,
+                'message',
+                allOf(
+                  contains('None of the Nitter instances answered'),
+                  contains('Tried 2 instances'),
+                ),
+              ),
+        ),
+      );
+      dio.close();
+    });
+
+    test(
+      'PostClient search survives a 429 on the configured instance',
+      () async {
+        final List<String> requested = [];
+        final List<Duration> delays = [];
+        final Dio dio = fakeDio((options) async {
+          if (options.uri.host == 'nohup.cz') throw refused(options, 429);
+          return ok(options, loadHtml('search-photo.html'));
+        }, requested);
+        final PostClient client = postClient(dio, delays);
+
+        final List<Post> posts = await client.page(query: {'tags': 'furry'});
+
+        expect(posts.single.id, photoTweetId);
+        expect(requested.map((url) => Uri.parse(url).host), [
+          'nohup.cz',
+          'shitter.thepixora.com',
+        ]);
+        expect(delays, [twitterNitterFailoverDelay]);
+        dio.close();
+      },
+    );
+
+    test('PoolClient list search fails over too', () async {
+      final List<Duration> delays = [];
+      final Dio dio = fakeDio((options) async {
+        if (options.uri.host == 'nohup.cz') throw refused(options, 503);
+        return ok(options, loadHtml('lists-search-furry.html'));
+      }, []);
+      const Identity identity = Identity(
+        id: 1,
+        host: 'https://x.com',
+        username: null,
+        headers: null,
+      );
+      final PoolClient client = PoolClient(
+        dio: dio,
+        identity: identity,
+        twitterRetryDelay: (delay) async => delays.add(delay),
+      );
+
+      final (:lists, :nextCursor) = await client.searchTwitterLists(
+        query: 'furry',
+      );
+
+      expect(lists, hasLength(9));
+      expect(nextCursor, isNotNull);
+      expect(delays, [twitterNitterFailoverDelay]);
+      dio.close();
+    });
+
+    test('FxTwitter 404 flap retries once, definitive 400 does not', () async {
+      int statusCalls = 0;
+      final List<Duration> delays = [];
+      final Dio dio = fakeDio((options) async {
+        statusCalls++;
+        if (statusCalls == 1) throw refused(options, 404);
+        return ok(options, loadJson('status-photo.json'));
+      }, []);
+      final PostClient client = postClient(dio, delays);
+
+      final Post post = await client.get(id: photoTweetId);
+
+      expect(post.id, photoTweetId);
+      expect(statusCalls, 2);
+      expect(delays, [twitterFxRetryDelay]);
+      dio.close();
+
+      int badCalls = 0;
+      final Dio badDio = fakeDio((options) async {
+        badCalls++;
+        throw refused(options, 400);
+      }, []);
+      await expectLater(
+        fxTwitterGet(
+          badDio,
+          '$fxTwitterApiBase/2/status/$photoTweetId',
+          delay: (_) async {},
+        ),
+        throwsA(isA<DioException>()),
+      );
+      expect(badCalls, 1);
+      badDio.close();
+    });
+
+    test('empty trends retry once before returning trends', () async {
+      int calls = 0;
+      final List<Duration> delays = [];
+      final Dio dio = fakeDio((options) async {
+        calls++;
+        return ok(
+          options,
+          calls == 1 ? {'trends': <dynamic>[]} : loadJson('trends.json'),
+        );
+      }, []);
+      final PostClient client = postClient(dio, delays);
+
+      final List<TwitterTrend> trends = await client.trends();
+
+      expect(trends, hasLength(6));
+      expect(calls, 2);
+      expect(delays, [twitterFxRetryDelay]);
+      dio.close();
+    });
+
+    test('empty trends twice return empty after the retry', () async {
+      int calls = 0;
+      final Dio dio = fakeDio((options) async {
+        calls++;
+        return ok(options, {'trends': <dynamic>[]});
+      }, []);
+      final PostClient client = postClient(dio, []);
+
+      expect(await client.trends(), isEmpty);
+      expect(calls, 2);
+      dio.close();
+    });
+
+    test('profile 404 flap retries before timeline fallback', () async {
+      int profileCalls = 0;
+      final List<Duration> delays = [];
+      final Dio dio = fakeDio((options) async {
+        if (options.uri.path.endsWith('/statuses')) {
+          throw refused(options, 404);
+        }
+        profileCalls++;
+        if (profileCalls == 1) throw refused(options, 404);
+        return ok(options, loadJson('profile-nasa.json'));
+      }, []);
+      const Identity identity = Identity(
+        id: 1,
+        host: 'https://x.com',
+        username: null,
+        headers: null,
+      );
+      final UserClient client = UserClient(
+        dio: dio,
+        identity: identity,
+        twitterRetryDelay: (delay) async => delays.add(delay),
+      );
+
+      final User user = await client.getByName(name: 'NASA');
+
+      expect(user.name, 'NASA');
+      expect(profileCalls, 2);
+      expect(delays, [twitterFxRetryDelay]);
+      dio.close();
     });
   });
 }

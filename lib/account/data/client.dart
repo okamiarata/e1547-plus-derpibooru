@@ -41,6 +41,28 @@ class TwitterNitterUnavailableException extends DioException {
   final String? reason;
 }
 
+/// Thrown by [AccountClient.available] when FxTwitter does not
+/// answer after its retry, or answers with no trends. Search may
+/// still work through Nitter, so this is a warning (amber dot and
+/// drawer warning), not a blocking host-unavailable page.
+class TwitterFxUnavailableException extends DioException {
+  TwitterFxUnavailableException({
+    required super.requestOptions,
+    super.response,
+    String? reason,
+    super.error,
+  }) : reason = reason,
+       super(
+         message:
+             'FxTwitter did not answer the availability check'
+             '${reason == null ? '' : ' ($reason)'}. Profiles, '
+             'tweets and trends may not load; Nitter search is '
+             'checked separately.',
+       );
+
+  final String? reason;
+}
+
 /// Thrown by [AccountClient.available] when FurAffinity answers but
 /// the stored website session is not signed in (anymore): the home
 /// page carries no logged-in user, so the session cookies are
@@ -73,12 +95,18 @@ class AccountClient with Disposable {
     required this.identity,
     required this.traits,
     required this.postsService,
+    this.twitterRetryDelay,
+    this.twitterNitterInstances,
   });
 
   final Dio dio;
   final Identity identity;
   final ValueNotifier<Traits> traits;
   final PostClient postsService;
+
+  /// Test hooks for Twitter failover/retry pacing and instances.
+  final TwitterRetryDelay? twitterRetryDelay;
+  final List<String>? twitterNitterInstances;
 
   /// Whether the configured Nitter instance answered the last
   /// availability check: `true` when it answered, `false` when it
@@ -88,6 +116,12 @@ class AccountClient with Disposable {
   /// [identityStatus] cannot know whether the instance answers
   /// (see `identityStatusWithAvailability`).
   final ValueNotifier<bool?> nitterAvailable = ValueNotifier<bool?>(null);
+
+  /// Whether FxTwitter answered the last availability check with
+  /// trends: `true` when it did, `false` when it failed after the
+  /// retry or returned no trends, `null` before the first check.
+  /// Only Twitter identities set this.
+  final ValueNotifier<bool?> fxTwitterAvailable = ValueNotifier<bool?>(null);
 
   /// Whether FurAffinity answered the last availability check with
   /// a live session: `true` when the home page named the signed-in
@@ -105,6 +139,7 @@ class AccountClient with Disposable {
   @override
   void dispose() {
     nitterAvailable.dispose();
+    fxTwitterAvailable.dispose();
     furAffinityAvailable.dispose();
     super.dispose();
   }
@@ -217,49 +252,89 @@ class AccountClient with Disposable {
       return;
     }
     if (isTwitterHost(identity.host)) {
-      // Twitter is guest-only and has no account: the FxTwitter
-      // proxy answers the probe instead of x.com itself (the app
-      // never contacts x.com).
-      await dio.get('$fxTwitterApiBase/2/trends');
-      // ...but search — everything past the trends home — runs
-      // through the configured Nitter instance, and FxTwitter
-      // being up says nothing about it (round 24: the trends home
-      // loaded while every search failed with a green dot, because
-      // the default instance answered 403). Probe the instance
-      // root: it is the cheapest request that proves the instance
-      // answers at all — a dead instance 403s the root too, and a
-      // challenging one serves its shield page here as well as on
-      // search. A failure is not a dead source, so it throws a
-      // typed error the availability check turns into a warning
-      // instead of a blocking page, and records it for the dot.
-      final String instance = twitterNitterInstance(identity.headers);
+      // Twitter has two independent halves: FxTwitter serves
+      // profiles/tweets/trends, Nitter serves search and lists.
+      // Probe both even when one fails, record both results for
+      // the dot/drawer, then throw the first typed warning. The
+      // Nitter probe is a real search (with the same failover as
+      // user searches), not just the instance root: a rate-limited
+      // instance can answer `/` and still 429 `/search`.
+      TwitterFxUnavailableException? fxFailure;
       try {
-        final Response probe = await dio.get(
-          '$instance/',
-          options: Options(responseType: ResponseType.plain),
-        );
-        if (isNitterChallengeHtml(probe.data as String? ?? '')) {
-          throw TwitterNitterUnavailableException(
-            requestOptions: probe.requestOptions,
-            response: probe,
-            instance: instance,
-            reason: 'challenge page',
+        bool hasTrends = false;
+        Response? lastResponse;
+        for (int attempt = 0; attempt < 2 && !hasTrends; attempt++) {
+          lastResponse = await fxTwitterGet(
+            dio,
+            '$fxTwitterApiBase/2/trends',
+            delay: twitterRetryDelay ?? Future.delayed,
+          );
+          final Object? data = lastResponse.data;
+          hasTrends =
+              data is Map<String, dynamic> &&
+              twitterTrendsFromJson(data).isNotEmpty;
+          if (!hasTrends && attempt == 0) {
+            await (twitterRetryDelay ?? Future.delayed)(twitterFxRetryDelay);
+          }
+        }
+        fxTwitterAvailable.value = hasTrends;
+        if (!hasTrends) {
+          fxFailure = TwitterFxUnavailableException(
+            requestOptions:
+                lastResponse?.requestOptions ??
+                RequestOptions(path: '$fxTwitterApiBase/2/trends'),
+            response: lastResponse,
+            reason: 'no trends returned',
           );
         }
-        nitterAvailable.value = true;
-      } on TwitterNitterUnavailableException {
-        nitterAvailable.value = false;
-        rethrow;
       } on DioException catch (e) {
-        nitterAvailable.value = false;
-        throw TwitterNitterUnavailableException(
+        fxTwitterAvailable.value = false;
+        fxFailure = TwitterFxUnavailableException(
           requestOptions: e.requestOptions,
           response: e.response,
+          reason: e.response?.statusCode == null
+              ? e.type.name
+              : 'HTTP ${e.response!.statusCode}',
+          error: e,
+        );
+      }
+
+      final String instance = twitterNitterInstance(identity.headers);
+      TwitterNitterUnavailableException? nitterFailure;
+      try {
+        await fetchTwitterNitter(
+          dio: dio,
+          configuredInstance: instance,
+          path: '/search',
+          queryParameters: const {'f': 'tweets', 'q': 'art'},
+          instances: twitterNitterInstances,
+          delay: twitterRetryDelay ?? Future.delayed,
+          parse: twitterSearchPageFromHtml,
+        );
+        nitterAvailable.value = true;
+      } on TwitterNitterFailoverException catch (e) {
+        nitterAvailable.value = false;
+        nitterFailure = TwitterNitterUnavailableException(
+          requestOptions: RequestOptions(path: '$instance/search'),
           instance: instance,
           reason: e.message,
           error: e,
         );
+      } on DioException catch (e) {
+        nitterAvailable.value = false;
+        nitterFailure = TwitterNitterUnavailableException(
+          requestOptions: e.requestOptions,
+          response: e.response,
+          instance: instance,
+          reason: e.response?.statusCode == null
+              ? e.type.name
+              : 'HTTP ${e.response!.statusCode}',
+          error: e,
+        );
       }
+
+      if (nitterFailure != null) throw nitterFailure;
+      if (fxFailure != null) throw fxFailure;
       return;
     }
     if (isDeviantArtHost(identity.host)) {

@@ -31,27 +31,20 @@ fully proven on a real device.
   status dot is **green by setup** (`identityStatus` returns `ok`
   — there is no sign-in to miss), but the availability check can
   drop it to amber (see below).
-- `AccountClient.available()` probes **both halves** of the source
-  (round 24): FxTwitter `/2/trends` first, then the configured
-  Nitter instance root (`GET {instance}/`, plain response).
-  FxTwitter being up says nothing about search — every search goes
-  through Nitter, and a dead instance 403s the root too (verified
-  2026-12-03: `nitter.jaydenha.uk` root and search both 403,
-  `nohup.cz` both 200), so the root probe is the cheapest request
-  that proves the instance answers; a 200 that serves a
-  bot-challenge page (`isNitterChallengeHtml`) counts as down as
-  well. A dead instance throws `TwitterNitterUnavailableException`
-  and records `AccountClient.nitterAvailable == false`. It is not
-  a dead source — trends and profiles still load through FxTwitter
-  — so the availability check does **not** push a blocking "host
-  unavailable" page: the switcher dot drops to amber
-  (`identityStatusWithAvailability`) and the drawer shows
-  `TwitterNitterInstanceWarning`, which opens Edit account to
-  change the "Nitter instance". `identityStatus` itself stays
-  local-only (round 8 design): Twitter is always `ok` by setup,
-  and the network result is overlaid on top of it. The search page
-  already explains an instance failure with
-  `twitterNitterInstanceHelp`.
+- `AccountClient.available()` probes **both halves** of the source:
+  FxTwitter `/2/trends` (with the one-retry rule below; a second
+  empty trends answer counts as FxTwitter down) and a real Nitter
+  search (`GET {instance}/search?f=tweets&q=art`) through the same
+  failover helper as user searches. Both halves are probed even if
+  one fails, and the results are recorded separately
+  (`nitterAvailable`, `fxTwitterAvailable`). Either half down
+  throws its typed warning exception, drops the switcher dot to
+  amber (`identityStatusWithAvailability`), and shows the drawer
+  warning naming which half failed; it does not push a blocking
+  "host unavailable" page, because the other half may still work.
+  `identityStatus` itself stays local-only (round 8 design):
+  Twitter is always `ok` by setup, and the network result is
+  overlaid on top of it.
 - The **Nitter instance is per-identity config**, stored in the
   identity's headers map under `X-Twitter-Nitter-Instance` — the
   same pattern as the Philomena API key: it is never sent as an
@@ -71,7 +64,31 @@ fully proven on a real device.
   host is Twitter (add and edit), with the suggested instances as
   chips; `LoginLoadingDialog` merges it via the new `extraHeaders`
   parameter (existing extra headers are left untouched when it is
-  not passed). An empty field falls back to the default.
+  not passed). An empty field falls back to the default. All eight
+  suggestions render as chips.
+- **Nitter failover:** every Nitter read (tweet search, list
+  search, list timeline, availability search probe) starts with the
+  configured instance — or, for a later search page, the instance
+  that issued the cursor — then tries the eight verified
+  suggestions in their stable order, deduplicated. A custom
+  configured instance therefore caps at nine attempts; each
+  candidate is tried once. Failover happens on 403/challenge,
+  408, 429, 5xx, timeouts/connection errors, and HTML with no
+  timeline markers. Attempts are paced by at least 250 ms,
+  honoring `Retry-After` up to a five-second cap. Search pages
+  remember the responding instance with the cursor and drop tweet
+  ids already seen in the walk, so a failover page cannot repeat
+  results. If every candidate fails, the error says none answered
+  and lists each host's reason.
+- **FxTwitter retry:** profile, timeline/statuses, single status,
+  thread, trends, resolved status links, References and tag sync
+  share `fxTwitterGet`, which retries once after 750 ms (or capped
+  `Retry-After`) on 404 flap, 408, 429, 5xx and transport errors.
+  Other 4xx answers are not retried. A status read that still
+  returns no status after the retry is treated as deleted,
+  protected or otherwise unavailable. Empty trends are also
+  retried once; a second empty answer shows a readable empty
+  state with retry and fallback searches instead of a dead page.
 - One guest identity per host: adding a second Twitter guest
   reuses the existing identity (the app's duplicate rule), so the
   new instance value is dropped — to change the instance, edit the

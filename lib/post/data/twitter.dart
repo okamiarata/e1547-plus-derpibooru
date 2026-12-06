@@ -33,6 +33,8 @@
 /// rest); a single tweet that fails to parse throws a
 /// [FormatException] with a readable message.
 
+library;
+
 import 'package:dio/dio.dart';
 import 'package:e1547/logs/logs.dart';
 import 'package:e1547/post/post.dart';
@@ -372,6 +374,15 @@ String twitterPreviewVariantUrl(String url, String variant) {
   return uri.replace(queryParameters: params).toString();
 }
 
+/// Whether [html] looks like a Nitter timeline/search page rather
+/// than an error, shield or unrelated page. Empty results still
+/// carry the timeline footer/end markers; a page with none of the
+/// markers is unparseable for failover purposes.
+bool isNitterTimelineHtml(String html) =>
+    html.contains('timeline-item') ||
+    html.contains('timeline-footer') ||
+    html.contains('timeline-end');
+
 /// A parsed Nitter search page: the tweets on it, and the `cursor`
 /// of the "Load more" link when the page has one (the next page is
 /// fetched with the same `q` plus `cursor=<cursor>` — see
@@ -387,6 +398,9 @@ String twitterPreviewVariantUrl(String url, String variant) {
   String html,
   String instance,
 ) {
+  if (!isNitterTimelineHtml(html)) {
+    throw const FormatException('Nitter page has no timeline');
+  }
   final Document doc = parse(html);
   final List<Post> posts = doc
       .querySelectorAll('div.timeline-item')
@@ -561,6 +575,34 @@ Post? twitterPostFromNitterItem(Element item, String instance) {
 /// `syncCharacterTagsFromLink`). Returns the tweet's text, author,
 /// media and `#hashtags` (as tags), or `null` when the link is not
 /// a Twitter status link or the tweet is unavailable.
+/// Fetches one tweet through FxTwitter, retrying the proxy's
+/// transient/404 flap once. A 200 without a status is also retried
+/// once; after that it is treated as deleted/protected and returns
+/// `null`. Transport failures after the retry are rethrown.
+Future<Post?> fetchTwitterStatusPost(
+  Dio dio,
+  int id, {
+  CancelToken? cancelToken,
+  TwitterRetryDelay? delay,
+}) async {
+  for (int attempt = 0; attempt < 2; attempt++) {
+    final Response response = await fxTwitterGet(
+      dio,
+      '$fxTwitterApiBase/2/status/$id',
+      cancelToken: cancelToken,
+      delay: delay ?? Future.delayed,
+    );
+    final Map<String, dynamic> data = response.data as Map<String, dynamic>;
+    final Map<String, dynamic>? status =
+        data['status'] as Map<String, dynamic>?;
+    if (status != null) return twitterPostFromStatus(status);
+    if (attempt == 0) {
+      await (delay ?? Future.delayed)(twitterFxRetryDelay);
+    }
+  }
+  return null;
+}
+
 Future<
   ({
     String text,
@@ -570,19 +612,21 @@ Future<
     List<String> tags,
   })?
 >
-resolveTwitterStatusLink(Dio dio, String link) async {
+resolveTwitterStatusLink(
+  Dio dio,
+  String link, {
+  TwitterRetryDelay? delay,
+}) async {
   final TwitterLink? parsed = parseTwitterLink(link);
   if (parsed == null || parsed.kind != 'status' || parsed.statusId == null) {
     return null;
   }
-  final Response response = await dio.get(
-    '$fxTwitterApiBase/2/status/${parsed.statusId}',
+  final Post? post = await fetchTwitterStatusPost(
+    dio,
+    parsed.statusId!,
+    delay: delay,
   );
-  final Map<String, dynamic> data = response.data as Map<String, dynamic>;
-  final Map<String, dynamic>? status = data['status'] as Map<String, dynamic>?;
-  if (status == null) return null;
-  final Post post = twitterPostFromStatus(status);
-  if (post.uploaderName == null) return null;
+  if (post == null || post.uploaderName == null) return null;
   return (
     text: post.description,
     handle: post.uploaderName!,
@@ -659,6 +703,9 @@ class TwitterList {
   String html,
   String instance,
 ) {
+  if (!isNitterTimelineHtml(html)) {
+    throw const FormatException('Nitter page has no list timeline');
+  }
   final Document doc = parse(html);
   final List<TwitterList> lists = doc
       .querySelectorAll('div.timeline-item.list-result')

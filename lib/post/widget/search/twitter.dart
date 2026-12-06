@@ -68,9 +68,46 @@ class _TwitterTrendsPageState extends State<TwitterTrendsPage> {
             }
             final List<TwitterTrend> trends = snapshot.data ?? const [];
             if (trends.isEmpty) {
-              return const IconMessage(
-                title: Text('No trends right now'),
-                icon: Icon(Icons.trending_up),
+              return IconMessage(
+                title: const Text(
+                  'No trends right now. FxTwitter returned an '
+                  'empty list; search still works through Nitter.',
+                  textAlign: TextAlign.center,
+                ),
+                icon: const Icon(Icons.trending_up),
+                action: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    FilledButton(
+                      onPressed: _reload,
+                      child: const Text('Try again'),
+                    ),
+                    const SizedBox(height: 12),
+                    Wrap(
+                      alignment: WrapAlignment.center,
+                      spacing: 8,
+                      children: [
+                        for (final String query in const [
+                          '#furry',
+                          'furry art',
+                          '#art',
+                        ])
+                          ActionChip(
+                            label: Text(query),
+                            onPressed: () {
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (context) => PostsPage(
+                                    params: PostParams(tags: query),
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
               );
             }
             return RefreshIndicator(

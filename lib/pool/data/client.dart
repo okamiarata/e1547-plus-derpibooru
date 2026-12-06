@@ -9,10 +9,19 @@ import 'package:e1547/tag/tag.dart';
 import 'package:flutter/foundation.dart';
 
 class PoolClient {
-  PoolClient({required this.dio, required this.identity});
+  PoolClient({
+    required this.dio,
+    required this.identity,
+    this.twitterRetryDelay,
+    this.twitterNitterInstances,
+  });
 
   final Dio dio;
   final Identity identity;
+
+  /// Test hooks for Twitter failover pacing/instance order.
+  final TwitterRetryDelay? twitterRetryDelay;
+  final List<String>? twitterNitterInstances;
 
   bool get _isPhilomena => isPhilomenaHost(identity.host);
 
@@ -174,25 +183,26 @@ class PoolClient {
     // "everything" search), so it returns no lists instead of
     // erroring — the same rule as the post search.
     if (q.isEmpty) return (lists: const <TwitterList>[], nextCursor: null);
-    final String instance = _twitterNitterInstance;
     try {
-      final Response response = await dio.get(
-        '$instance/search',
+      final fetched = await fetchTwitterNitter(
+        dio: dio,
+        configuredInstance: _twitterNitterInstance,
+        path: '/search',
         queryParameters: {
           'f': 'lists',
           'q': q,
           if (cursor != null) 'cursor': cursor,
         },
-        options: Options(responseType: ResponseType.plain),
         cancelToken: cancelToken,
+        instances: twitterNitterInstances,
+        delay: twitterRetryDelay ?? Future.delayed,
+        parse: twitterListsFromHtml,
       );
-      final String html = response.data as String? ?? '';
-      if (isNitterChallengeHtml(html)) {
-        throw UnsupportedError(twitterNitterInstanceHelp);
-      }
-      return twitterListsFromHtml(html, instance);
+      return fetched.value;
+    } on TwitterNitterFailoverException catch (e) {
+      throw UnsupportedError(e.message);
     } on DioException catch (e) {
-      throw UnsupportedError(_twitterNitterError(e, instance));
+      throw UnsupportedError(_twitterNitterError(e, _twitterNitterInstance));
     }
   }
 
@@ -213,21 +223,22 @@ class PoolClient {
         'Twitter lists are only available on Twitter / X.',
       );
     }
-    final String instance = _twitterNitterInstance;
     try {
-      final Response response = await dio.get(
-        '$instance/i/lists/$id',
+      final fetched = await fetchTwitterNitter(
+        dio: dio,
+        configuredInstance: _twitterNitterInstance,
+        path: '/i/lists/$id',
         queryParameters: {if (cursor != null) 'cursor': cursor},
-        options: Options(responseType: ResponseType.plain),
         cancelToken: cancelToken,
+        instances: twitterNitterInstances,
+        delay: twitterRetryDelay ?? Future.delayed,
+        parse: twitterSearchPageFromHtml,
       );
-      final String html = response.data as String? ?? '';
-      if (isNitterChallengeHtml(html)) {
-        throw UnsupportedError(twitterNitterInstanceHelp);
-      }
-      return twitterSearchPageFromHtml(html, instance);
+      return fetched.value;
+    } on TwitterNitterFailoverException catch (e) {
+      throw UnsupportedError(e.message);
     } on DioException catch (e) {
-      throw UnsupportedError(_twitterNitterError(e, instance));
+      throw UnsupportedError(_twitterNitterError(e, _twitterNitterInstance));
     }
   }
 

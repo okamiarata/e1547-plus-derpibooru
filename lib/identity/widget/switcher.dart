@@ -74,15 +74,23 @@ class IdentityStatusBadgeForIdentity extends StatelessWidget {
       );
     }
     if (isTwitterHost(identity.host)) {
+      final Client activeClient = client;
       return ValueListenableBuilder<bool?>(
-        valueListenable: client.accounts.nitterAvailable,
-        builder: (context, nitterAvailable, child) => IdentityStatusBadge(
-          status: identityStatusWithAvailability(
-            identity,
-            nitterAvailable: nitterAvailable,
-          ),
-          child: child!,
-        ),
+        valueListenable: activeClient.accounts.nitterAvailable,
+        builder: (context, nitterAvailable, child) =>
+            ValueListenableBuilder<bool?>(
+              valueListenable: activeClient.accounts.fxTwitterAvailable,
+              builder: (context, fxTwitterAvailable, child) =>
+                  IdentityStatusBadge(
+                    status: identityStatusWithAvailability(
+                      identity,
+                      nitterAvailable: nitterAvailable,
+                      fxTwitterAvailable: fxTwitterAvailable,
+                    ),
+                    child: child!,
+                  ),
+              child: child,
+            ),
         child: child,
       );
     }

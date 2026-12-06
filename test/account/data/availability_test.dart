@@ -21,8 +21,9 @@ import '../../_support/harness.dart';
 /// answers every request from canned responses) — no real network:
 ///
 /// - Twitter: FxTwitter `/2/trends` says nothing about the Nitter
-///   instance search runs through, so `available()` probes the
-///   configured instance root too. A dead instance throws
+///   instance search runs through, so `available()` probes a real
+///   Nitter search path too, with the same failover. A dead search
+///   path throws
 ///   [TwitterNitterUnavailableException] and records
 ///   `nitterAvailable == false` for the switcher dot and the
 ///   drawer warning; a live one records `true`.
@@ -69,8 +70,21 @@ void main() {
     return dio;
   }
 
-  Response<dynamic> ok(RequestOptions options, [Object? data]) =>
-      Response(requestOptions: options, statusCode: 200, data: data ?? '');
+  Response<dynamic> ok(RequestOptions options, [Object? data]) => Response(
+    requestOptions: options,
+    statusCode: 200,
+    data:
+        data ??
+        (options.uri.host == 'api.fxtwitter.com'
+            ? {
+                'trends': [
+                  {'name': 'art'},
+                ],
+              }
+            : options.uri.path == '/search'
+            ? '<div class="timeline-end"></div>'
+            : ''),
+  );
 
   DioException refused(RequestOptions options, int status) => DioException(
     requestOptions: options,
@@ -78,7 +92,11 @@ void main() {
     type: DioExceptionType.badResponse,
   );
 
-  AccountClient accountClient(Dio dio, Identity identity) => AccountClient(
+  AccountClient accountClient(
+    Dio dio,
+    Identity identity, {
+    List<String>? twitterNitterInstances,
+  }) => AccountClient(
     dio: dio,
     identity: identity,
     traits: ValueNotifier(traits),
@@ -88,6 +106,12 @@ void main() {
       traits: ValueNotifier(traits),
       identity: identity,
     ),
+    twitterRetryDelay: (_) async {},
+    twitterNitterInstances:
+        twitterNitterInstances ??
+        (isTwitterHost(identity.host)
+            ? [twitterNitterInstance(identity.headers)]
+            : null),
   );
 
   Identity twitterIdentity({Map<String, String>? headers}) =>
@@ -123,7 +147,7 @@ void main() {
         requested,
         containsAll([
           'https://api.fxtwitter.com/2/trends',
-          'https://nitter.example/',
+          'https://nitter.example/search?f=tweets&q=art',
         ]),
       );
       client.dispose();
@@ -138,7 +162,10 @@ void main() {
       await client.available();
 
       expect(client.nitterAvailable.value, isTrue);
-      expect(requested, contains('$twitterDefaultNitterInstance/'));
+      expect(
+        requested,
+        contains('$twitterDefaultNitterInstance/search?f=tweets&q=art'),
+      );
       client.dispose();
       dio.close();
     });
@@ -196,7 +223,7 @@ void main() {
           isA<TwitterNitterUnavailableException>().having(
             (e) => e.reason,
             'reason',
-            'challenge page',
+            contains('unparseable page'),
           ),
         ),
       );
@@ -205,7 +232,7 @@ void main() {
       dio.close();
     });
 
-    test('an FxTwitter failure leaves the instance unprobed', () async {
+    test('an FxTwitter failure still probes Nitter search', () async {
       final List<String> requested = [];
       final Dio dio = stubDio((options) async {
         if (options.uri.toString().startsWith('https://api.fxtwitter.com')) {
@@ -215,9 +242,74 @@ void main() {
       }, requested);
       final AccountClient client = accountClient(dio, twitterIdentity());
 
-      await expectLater(client.available, throwsA(isA<DioException>()));
-      expect(client.nitterAvailable.value, isNull);
-      expect(requested.any((url) => url.contains('nitter')), isFalse);
+      await expectLater(
+        client.available,
+        throwsA(isA<TwitterFxUnavailableException>()),
+      );
+      expect(client.fxTwitterAvailable.value, isFalse);
+      expect(client.nitterAvailable.value, isTrue);
+      expect(
+        requested.any((url) => url.contains('/search?f=tweets&q=art')),
+        isTrue,
+      );
+      client.dispose();
+      dio.close();
+    });
+
+    test('empty FxTwitter trends record FxTwitter unavailable', () async {
+      final Dio dio = stubDio((options) async {
+        if (options.uri.host == 'api.fxtwitter.com') {
+          return ok(options, {'trends': <dynamic>[]});
+        }
+        return ok(options);
+      }, []);
+      final AccountClient client = accountClient(dio, twitterIdentity());
+
+      await expectLater(
+        client.available,
+        throwsA(
+          isA<TwitterFxUnavailableException>().having(
+            (e) => e.reason,
+            'reason',
+            'no trends returned',
+          ),
+        ),
+      );
+      expect(client.fxTwitterAvailable.value, isFalse);
+      expect(client.nitterAvailable.value, isTrue);
+      client.dispose();
+      dio.close();
+    });
+
+    test('search probe fails over to the next Nitter instance', () async {
+      final List<String> requested = [];
+      final Dio dio = stubDio((options) async {
+        if (options.uri.host == 'one.example') {
+          throw refused(options, 429);
+        }
+        return ok(options);
+      }, requested);
+      final AccountClient client = accountClient(
+        dio,
+        twitterIdentity(
+          headers: {twitterNitterInstanceHeader: 'https://one.example'},
+        ),
+        twitterNitterInstances: const [
+          'https://one.example',
+          'https://two.example',
+        ],
+      );
+
+      await client.available();
+
+      expect(client.nitterAvailable.value, isTrue);
+      expect(client.fxTwitterAvailable.value, isTrue);
+      expect(
+        requested
+            .where((url) => url.contains('/search'))
+            .map((url) => Uri.parse(url).host),
+        ['one.example', 'two.example'],
+      );
       client.dispose();
       dio.close();
     });
@@ -551,6 +643,13 @@ void main() {
         ),
         IdentityStatus.warning,
       );
+      expect(
+        identityStatusWithAvailability(
+          twitterIdentity(),
+          fxTwitterAvailable: false,
+        ),
+        IdentityStatus.warning,
+      );
     });
 
     test(
@@ -680,12 +779,40 @@ void main() {
 
       twitterClient.accounts.nitterAvailable.value = false;
       await tester.pump();
-      expect(find.textContaining('did not answer'), findsOneWidget);
-      expect(find.textContaining('https://nitter.example'), findsOneWidget);
+      expect(
+        find.textContaining('No Nitter instance answered'),
+        findsOneWidget,
+      );
 
       twitterClient.accounts.nitterAvailable.value = true;
+      twitterClient.accounts.fxTwitterAvailable.value = false;
+      await tester.pump();
+      expect(find.textContaining('FxTwitter did not answer'), findsOneWidget);
+
+      twitterClient.accounts.fxTwitterAvailable.value = true;
       await tester.pump();
       expect(find.textContaining('did not answer'), findsNothing);
+    });
+
+    testWidgets('Twitter form shows all eight Nitter suggestions', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        env.app(
+          const Scaffold(
+            body: SingleChildScrollView(
+              child: AccountForm(initialHost: 'https://x.com'),
+            ),
+          ),
+          providers: [Provider<ClientFactory>.value(value: ClientFactory())],
+        ),
+      );
+      await tester.pump();
+
+      for (final String instance in twitterNitterInstanceSuggestions) {
+        expect(find.text(Uri.parse(instance).host), findsOneWidget);
+      }
+      expect(find.byType(ActionChip), findsNWidgets(8));
     });
   });
 

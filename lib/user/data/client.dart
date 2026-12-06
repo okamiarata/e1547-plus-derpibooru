@@ -6,10 +6,17 @@ import 'package:e1547/user/user.dart';
 import 'package:xml/xml.dart';
 
 class UserClient {
-  UserClient({required this.dio, required this.identity});
+  UserClient({
+    required this.dio,
+    required this.identity,
+    this.twitterRetryDelay,
+  });
 
   final Dio dio;
   final Identity identity;
+
+  /// Test hook for FxTwitter retry pacing.
+  final TwitterRetryDelay? twitterRetryDelay;
 
   /// Whether this client talks to a Philomena host (Derpibooru,
   /// Furbooru, Ponybooru, Tantabus) instead of an e621/Danbooru host.
@@ -211,9 +218,11 @@ class UserClient {
       // carries the author's full profile, so the newest status is
       // the profile.
       try {
-        final Response response = await dio.get(
+        final Response response = await fxTwitterGet(
+          dio,
           '$fxTwitterApiBase/2/profile/$name',
           cancelToken: cancelToken,
+          delay: twitterRetryDelay ?? Future.delayed,
         );
         final Map<String, dynamic> data = response.data as Map<String, dynamic>;
         final Map<String, dynamic>? user =
@@ -223,10 +232,12 @@ class UserClient {
         if (e.response?.statusCode != 404) rethrow;
       }
       try {
-        final Response response = await dio.get(
+        final Response response = await fxTwitterGet(
+          dio,
           '$fxTwitterApiBase/2/profile/$name/statuses',
           queryParameters: {'count': 1},
           cancelToken: cancelToken,
+          delay: twitterRetryDelay ?? Future.delayed,
         );
         final Map<String, dynamic> data = response.data as Map<String, dynamic>;
         final List<dynamic> results = data['results'] as List? ?? [];

@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:e1547/post/post.dart';
-import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/data/links.dart';
 import 'package:e1547/studio/data/tag_sync.dart';
 
@@ -120,20 +119,8 @@ Future<PublicationLinkResolution> resolvePublicationLink(
           kind: 'furaffinity',
         );
       case 'twitter':
-        final Response response = await client.get(
-          '$fxTwitterApiBase/2/status/${parsed.id}',
-        );
-        final Map<String, dynamic> data = response.data as Map<String, dynamic>;
-        final Map<String, dynamic>? status =
-            data['status'] as Map<String, dynamic>?;
-        if (status == null) {
-          return const PublicationLinkFailed(
-            'That tweet is unavailable (deleted, protected, or the '
-            'FxTwitter proxy could not read it).',
-          );
-        }
-        final Post post = twitterPostFromStatus(status);
-        if (post.uploaderName == null) {
+        final Post? post = await fetchTwitterStatusPost(client, parsed.id);
+        if (post == null || post.uploaderName == null) {
           return const PublicationLinkFailed(
             'That tweet is unavailable (deleted, protected, or the '
             'FxTwitter proxy could not read it).',

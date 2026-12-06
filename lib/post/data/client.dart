@@ -17,12 +17,19 @@ class PostClient {
     required this.pools,
     required this.traits,
     required this.identity,
+    this.twitterRetryDelay,
+    this.twitterNitterInstances,
   });
 
   final Dio dio;
   final PoolClient pools;
   final ValueNotifier<Traits> traits;
   final Identity identity;
+
+  /// Test hooks for Twitter failover/retry pacing and instance
+  /// order. Production leaves both null.
+  final TwitterRetryDelay? twitterRetryDelay;
+  final List<String>? twitterNitterInstances;
 
   /// Whether this client talks to a Philomena host (Derpibooru, Furbooru,
   /// Ponybooru, Tantabus) instead of an e621/Danbooru host.
@@ -55,12 +62,21 @@ class PostClient {
   String get _twitterNitterInstance => twitterNitterInstance(identity.headers);
 
   /// Next-page cursors for Twitter searches: search text -> page
-  /// number -> `cursor` that fetches that page. Page 1 has no
-  /// cursor (`null`); each fetched page stores the next page's
-  /// cursor when the "Load more" link has one. The infinite scroll
-  /// fetches pages in order, so a walk is normally a single hop —
-  /// the same pattern as [_faNextPages].
-  final Map<String, Map<int, String?>> _twitterSearchCursors = {};
+  /// number -> cursor plus the instance that issued it. Page 1 has
+  /// no cursor; each fetched page stores the next page's cursor
+  /// and responding instance when the "Load more" link has one.
+  /// Failover starts from that instance for the next page, so the
+  /// cursor is first presented to the instance that produced it.
+  /// The infinite scroll fetches pages in order, so a walk is
+  /// normally a single hop — the same pattern as [_faNextPages].
+  final Map<String, Map<int, ({String? cursor, String? instance})>>
+  _twitterSearchCursors = {};
+
+  /// Tweet ids already returned per Twitter search. If failover
+  /// moves a cursor page to another instance and that instance
+  /// repeats an earlier window, duplicates are dropped instead of
+  /// appearing twice in the grid. Cleared when a walk restarts.
+  final Map<String, Set<int>> _twitterSearchSeenIds = {};
 
   /// The site's base URL, used to absolutize relative links scraped
   /// from its pages (fav links, next-page forms).
@@ -674,22 +690,22 @@ class PostClient {
       return cached;
     }
     if (_isTwitter) {
-      // A single tweet, via FxTwitter v2.
+      // A single tweet, via FxTwitter v2, with one retry for the
+      // proxy's transient/404 flap.
       try {
-        final Response response = await dio.get(
-          '$fxTwitterApiBase/2/status/$id',
+        final Post? post = await fetchTwitterStatusPost(
+          dio,
+          id,
           cancelToken: cancelToken,
+          delay: twitterRetryDelay,
         );
-        final Map<String, dynamic> data = response.data as Map<String, dynamic>;
-        final Map<String, dynamic>? status =
-            data['status'] as Map<String, dynamic>?;
-        if (status == null) {
+        if (post == null) {
           throw UnsupportedError(
             'That tweet is unavailable (deleted, protected, or the '
             'FxTwitter proxy could not read it).',
           );
         }
-        return twitterPostFromStatus(status);
+        return post;
       } on DioException catch (e) {
         throw UnsupportedError(_twitterFxError(e, 'tweet'));
       }
@@ -1280,55 +1296,75 @@ class PostClient {
     if (translated.q.trim().isEmpty) return [];
     final int pageNumber = page ?? 1;
     final String key = '${translated.f}|${translated.q}';
-    final Map<int, String?> pages = _twitterSearchCursors.putIfAbsent(
-      key,
-      () => {1: null},
-    );
+    final Map<int, ({String? cursor, String? instance})> pages =
+        _twitterSearchCursors.putIfAbsent(
+          key,
+          () => {1: (cursor: null, instance: null)},
+        );
     int start = 1;
     for (final int p in pages.keys) {
       if (p <= pageNumber && p > start) start = p;
     }
+    final Set<int> seen = _twitterSearchSeenIds.putIfAbsent(key, () => {});
+    if (start == 1) seen.clear();
     List<Post> result = const [];
     for (int p = start; p <= pageNumber; p++) {
       if (!pages.containsKey(p)) return [];
-      final ({List<Post> posts, String? nextCursor}) parsed =
+      final ({String? cursor, String? instance}) pageState = pages[p]!;
+      final ({List<Post> posts, String? nextCursor, String instance}) parsed =
           await _fetchTwitterSearchPage(
             q: translated.q,
             f: translated.f,
-            cursor: pages[p],
+            cursor: pageState.cursor,
+            preferredInstance: pageState.instance,
             cancelToken: cancelToken,
           );
-      if (parsed.nextCursor != null) pages[p + 1] = parsed.nextCursor;
-      if (p == pageNumber) result = parsed.posts;
+      if (parsed.nextCursor != null) {
+        pages[p + 1] = (cursor: parsed.nextCursor, instance: parsed.instance);
+      }
+      final List<Post> deduped = parsed.posts
+          .where((post) => seen.add(post.id))
+          .toList();
+      if (p == pageNumber) result = deduped;
     }
     return result;
   }
 
-  /// Fetches one Nitter search page and parses it. A bot-challenge
-  /// page, a refusal, or a server error becomes a readable error
-  /// telling the user the instance did not answer and can be
-  /// changed in the source's settings.
-  Future<({List<Post> posts, String? nextCursor})> _fetchTwitterSearchPage({
+  /// Fetches one Nitter search page with failover across the
+  /// configured instance and Okami's verified suggestions, then
+  /// parses it. The responding instance is returned with the page
+  /// so its cursor is first presented back to that instance.
+  Future<({List<Post> posts, String? nextCursor, String instance})>
+  _fetchTwitterSearchPage({
     required String q,
     required String f,
     String? cursor,
+    String? preferredInstance,
     CancelToken? cancelToken,
   }) async {
-    final String instance = _twitterNitterInstance;
     try {
-      final Response response = await dio.get(
-        '$instance/search',
+      final ({({List<Post> posts, String? nextCursor}) value, String instance})
+      fetched = await fetchTwitterNitter(
+        dio: dio,
+        configuredInstance: preferredInstance ?? _twitterNitterInstance,
+        path: '/search',
         queryParameters: {'f': f, 'q': q, if (cursor != null) 'cursor': cursor},
-        options: Options(responseType: ResponseType.plain),
         cancelToken: cancelToken,
+        instances: twitterNitterInstances,
+        delay: twitterRetryDelay ?? Future.delayed,
+        parse: twitterSearchPageFromHtml,
       );
-      final String html = response.data as String? ?? '';
-      if (isNitterChallengeHtml(html)) {
-        throw UnsupportedError(twitterNitterInstanceHelp);
-      }
-      return twitterSearchPageFromHtml(html, instance);
+      return (
+        posts: fetched.value.posts,
+        nextCursor: fetched.value.nextCursor,
+        instance: fetched.instance,
+      );
+    } on TwitterNitterFailoverException catch (e) {
+      throw UnsupportedError(e.message);
     } on DioException catch (e) {
-      throw UnsupportedError(_twitterSearchError(e, instance));
+      throw UnsupportedError(
+        _twitterSearchError(e, preferredInstance ?? _twitterNitterInstance),
+      );
     }
   }
 
@@ -1376,11 +1412,20 @@ class PostClient {
       throw UnsupportedError('Trends are only available on Twitter / X.');
     }
     try {
-      final Response response = await dio.get(
-        '$fxTwitterApiBase/2/trends',
-        cancelToken: cancelToken,
-      );
-      return twitterTrendsFromJson(response.data as Map<String, dynamic>);
+      for (int attempt = 0; attempt < 2; attempt++) {
+        final Response response = await fxTwitterGet(
+          dio,
+          '$fxTwitterApiBase/2/trends',
+          cancelToken: cancelToken,
+          delay: twitterRetryDelay ?? Future.delayed,
+        );
+        final List<TwitterTrend> trends = twitterTrendsFromJson(
+          response.data as Map<String, dynamic>,
+        );
+        if (trends.isNotEmpty || attempt == 1) return trends;
+        await (twitterRetryDelay ?? Future.delayed)(twitterFxRetryDelay);
+      }
+      return const [];
     } on DioException catch (e) {
       throw UnsupportedError(_twitterFxError(e, 'trends list'));
     }
@@ -1397,9 +1442,11 @@ class PostClient {
       throw UnsupportedError('Threads are only available on Twitter / X.');
     }
     try {
-      final Response response = await dio.get(
+      final Response response = await fxTwitterGet(
+        dio,
         '$fxTwitterApiBase/2/thread/$id',
         cancelToken: cancelToken,
+        delay: twitterRetryDelay ?? Future.delayed,
       );
       return twitterThreadFromJson(response.data as Map<String, dynamic>);
     } on DioException catch (e) {

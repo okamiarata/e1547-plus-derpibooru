@@ -23,6 +23,13 @@
 /// likes, no posting, no DMs, no follows. The identity's status
 /// dot is always green — a guest Twitter identity is fully set up.
 
+library;
+
+import 'dart:async';
+import 'dart:io';
+
+import 'package:dio/dio.dart';
+
 /// Whether [host] (a full URL such as `https://x.com`, or a bare
 /// hostname) is a Twitter/X host.
 bool isTwitterHost(String host) {
@@ -146,6 +153,225 @@ const String twitterNitterInstanceHelp =
     'down and challenge often — try another one: open this source, '
     'tap Edit, and change the "Nitter instance" to one from the '
     'suggested list.';
+
+/// Delay hook for Twitter retries/failover. Production waits for
+/// real; tests record the requested delays instead of sleeping.
+typedef TwitterRetryDelay = Future<void> Function(Duration delay);
+
+Future<void> _twitterRealDelay(Duration delay) => Future.delayed(delay);
+
+/// Minimum pause between attempts against different Nitter
+/// instances. Failover must not turn one rate-limited instance
+/// into a burst against every other instance.
+const Duration twitterNitterFailoverDelay = Duration(milliseconds: 250);
+
+/// Pause before the single FxTwitter retry. The proxy is known to
+/// flap 404-then-200 on identical reads, so the retry is short but
+/// not immediate.
+const Duration twitterFxRetryDelay = Duration(milliseconds: 750);
+
+/// Longest `Retry-After` wait the app will sit through before
+/// moving to another instance/retrying FxTwitter. A longer value
+/// still means the failed host is not retried in this operation.
+const Duration twitterMaxRetryAfterDelay = Duration(seconds: 5);
+
+/// The ordered Nitter instances one read may try: the configured
+/// instance first, then Okami's verified suggestions in their
+/// stable order, without duplicates. A custom configured instance
+/// therefore gets one attempt before the verified set.
+List<String> twitterNitterFailoverInstances(String configuredInstance) {
+  final String configured = normalizeTwitterNitterInstance(configuredInstance);
+  return [
+    configured,
+    ...twitterNitterInstanceSuggestions.where(
+      (instance) => instance != configured,
+    ),
+  ];
+}
+
+/// Parses a `Retry-After` header (delta-seconds or HTTP date).
+/// Returns `null` when absent/unparseable and never returns a
+/// negative duration.
+Duration? twitterRetryAfterDelay(Headers? headers, {DateTime? now}) {
+  final String? value = headers?.value(HttpHeaders.retryAfterHeader)?.trim();
+  if (value == null || value.isEmpty) return null;
+  final int? seconds = int.tryParse(value);
+  if (seconds != null) {
+    return seconds <= 0 ? Duration.zero : Duration(seconds: seconds);
+  }
+  try {
+    final DateTime retryAt = HttpDate.parse(value);
+    final Duration delay = retryAt.difference(now ?? DateTime.now());
+    return delay.isNegative ? Duration.zero : delay;
+  } on Object {
+    return null;
+  }
+}
+
+Duration _twitterAttemptDelay(Duration minimum, DioException? error) {
+  Duration delay = minimum;
+  final Duration? retryAfter = twitterRetryAfterDelay(error?.response?.headers);
+  if (retryAfter != null && retryAfter > delay) delay = retryAfter;
+  if (delay > twitterMaxRetryAfterDelay) delay = twitterMaxRetryAfterDelay;
+  return delay;
+}
+
+bool _twitterNitterShouldFailOver(DioException error) {
+  if (CancelToken.isCancel(error)) return false;
+  final int? status = error.response?.statusCode;
+  if (status != null) {
+    return status == HttpStatus.forbidden ||
+        status == HttpStatus.requestTimeout ||
+        status == HttpStatus.tooManyRequests ||
+        status >= 500;
+  }
+  return switch (error.type) {
+    DioExceptionType.connectionTimeout ||
+    DioExceptionType.sendTimeout ||
+    DioExceptionType.receiveTimeout ||
+    DioExceptionType.connectionError ||
+    DioExceptionType.unknown => true,
+    _ => false,
+  };
+}
+
+/// Every Nitter instance tried by one read failed.
+class TwitterNitterFailoverException implements Exception {
+  TwitterNitterFailoverException(this.attempts);
+
+  /// One entry per attempted instance, in attempt order. The error
+  /// is the transport/parse failure that made failover move on.
+  final List<({String instance, Object error})> attempts;
+
+  String get message {
+    final String reasons = attempts
+        .map((attempt) {
+          final Object error = attempt.error;
+          final String reason = switch (error) {
+            DioException(:final response?) => 'HTTP ${response.statusCode}',
+            DioException() => error.type.name,
+            FormatException() => 'unparseable page',
+            _ => error.runtimeType.toString(),
+          };
+          return '${Uri.parse(attempt.instance).host}: $reason';
+        })
+        .join(', ');
+    return 'None of the Nitter instances answered. '
+        'Tried ${attempts.length} instance'
+        '${attempts.length == 1 ? '' : 's'} ($reasons). '
+        'Try again later, or change the configured instance in '
+        'this source settings.';
+  }
+
+  @override
+  String toString() => message;
+}
+
+/// Fetches one Nitter HTML page with automatic failover and parses
+/// it with [parse]. The parser receives the responding instance so
+/// relative media URLs resolve against the instance that actually
+/// answered, while the caller keeps that page's cursor for the
+/// next page.
+///
+/// Failover happens on 403/challenge, 408, 429, 5xx, timeouts,
+/// connection failures and pages [parse] rejects as unparseable
+/// ([FormatException]/[UnsupportedError]). Other HTTP statuses
+/// (for example a deleted list's 404) are definitive for this
+/// read and are rethrown immediately. Each instance is tried at
+/// most once, with pacing and `Retry-After` honored up to
+/// [twitterMaxRetryAfterDelay] between attempts.
+Future<({T value, String instance})> fetchTwitterNitter<T>({
+  required Dio dio,
+  required String configuredInstance,
+  required String path,
+  Map<String, dynamic>? queryParameters,
+  CancelToken? cancelToken,
+  required T Function(String html, String instance) parse,
+  List<String>? instances,
+  TwitterRetryDelay delay = _twitterRealDelay,
+}) async {
+  final List<String> candidates =
+      instances ?? twitterNitterFailoverInstances(configuredInstance);
+  final List<({String instance, Object error})> attempts = [];
+
+  for (int index = 0; index < candidates.length; index++) {
+    final String instance = candidates[index];
+    try {
+      final Response response = await dio.get(
+        '$instance$path',
+        queryParameters: queryParameters,
+        options: Options(responseType: ResponseType.plain),
+        cancelToken: cancelToken,
+      );
+      final String html = response.data as String? ?? '';
+      if (isNitterChallengeHtml(html)) {
+        throw const FormatException('Nitter challenge page');
+      }
+      return (value: parse(html, instance), instance: instance);
+    } on DioException catch (error) {
+      if (!_twitterNitterShouldFailOver(error)) rethrow;
+      attempts.add((instance: instance, error: error));
+      if (index + 1 < candidates.length) {
+        await delay(_twitterAttemptDelay(twitterNitterFailoverDelay, error));
+      }
+    } on FormatException catch (error) {
+      attempts.add((instance: instance, error: error));
+      if (index + 1 < candidates.length) {
+        await delay(twitterNitterFailoverDelay);
+      }
+    }
+  }
+  throw TwitterNitterFailoverException(attempts);
+}
+
+/// Whether an FxTwitter failure is worth the single retry: the
+/// documented 404 flap, rate limiting, server errors and transport
+/// failures. Other 4xx answers are definitive for the request.
+bool twitterFxShouldRetry(DioException error) {
+  if (CancelToken.isCancel(error)) return false;
+  final int? status = error.response?.statusCode;
+  if (status != null) {
+    return status == HttpStatus.notFound ||
+        status == HttpStatus.requestTimeout ||
+        status == HttpStatus.tooManyRequests ||
+        status >= 500;
+  }
+  return switch (error.type) {
+    DioExceptionType.connectionTimeout ||
+    DioExceptionType.sendTimeout ||
+    DioExceptionType.receiveTimeout ||
+    DioExceptionType.connectionError ||
+    DioExceptionType.unknown => true,
+    _ => false,
+  };
+}
+
+/// GETs one FxTwitter URL, retrying once after a transient failure
+/// or the proxy's known 404 flap. A second failure is rethrown so
+/// callers can distinguish a deleted/protected tweet or account.
+Future<Response<dynamic>> fxTwitterGet(
+  Dio dio,
+  String url, {
+  Map<String, dynamic>? queryParameters,
+  CancelToken? cancelToken,
+  TwitterRetryDelay delay = _twitterRealDelay,
+}) async {
+  try {
+    return await dio.get(
+      url,
+      queryParameters: queryParameters,
+      cancelToken: cancelToken,
+    );
+  } on DioException catch (error) {
+    if (!twitterFxShouldRetry(error)) rethrow;
+    await delay(_twitterAttemptDelay(twitterFxRetryDelay, error));
+    return dio.get(
+      url,
+      queryParameters: queryParameters,
+      cancelToken: cancelToken,
+    );
+  }
+}
 
 /// A parsed Twitter link: a status or a profile.
 typedef TwitterLink = ({String kind, int? statusId, String? handle});

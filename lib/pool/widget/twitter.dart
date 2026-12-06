@@ -81,7 +81,8 @@ class _TwitterListsPageState extends State<TwitterListsPage> {
           .searchTwitterLists(query: query, cursor: cursor);
       if (!mounted) return;
       setState(() {
-        _lists = [..._lists, ...lists];
+        final Set<int> seen = _lists.map((list) => list.id).toSet();
+        _lists = [..._lists, ...lists.where((list) => seen.add(list.id))];
         _cursor = nextCursor;
         _loadingMore = false;
       });
@@ -332,7 +333,8 @@ class _TwitterListPageState extends State<TwitterListPage> {
           .twitterListTimeline(id: widget.list.id, cursor: cursor);
       if (!mounted) return;
       setState(() {
-        _posts = [..._posts, ...posts];
+        final Set<int> seen = _posts.map((post) => post.id).toSet();
+        _posts = [..._posts, ...posts.where((post) => seen.add(post.id))];
         _cursor = nextCursor;
         _loadingMore = false;
       });

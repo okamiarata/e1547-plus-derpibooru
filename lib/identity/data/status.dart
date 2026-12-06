@@ -48,12 +48,13 @@ enum IdentityStatus {
 IdentityStatus identityStatusWithAvailability(
   Identity identity, {
   bool? nitterAvailable,
+  bool? fxTwitterAvailable,
   bool? furAffinityAvailable,
 }) {
   final IdentityStatus status = identityStatus(identity);
   if (status == IdentityStatus.ok &&
       isTwitterHost(identity.host) &&
-      nitterAvailable == false) {
+      (nitterAvailable == false || fxTwitterAvailable == false)) {
     return IdentityStatus.warning;
   }
   if (status == IdentityStatus.ok &&

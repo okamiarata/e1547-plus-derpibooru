@@ -361,34 +361,61 @@ class TwitterNitterInstanceWarning extends StatelessWidget {
     final Client activeClient = client;
     return ValueListenableBuilder<bool?>(
       valueListenable: activeClient.accounts.nitterAvailable,
-      builder: (context, nitterAvailable, child) {
-        if (nitterAvailable != false) return const SizedBox.shrink();
-        final Identity identity = activeClient.identity;
-        final String instance = twitterNitterInstance(identity.headers);
-        return InkWell(
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (context) => IdentityPage(identity: identity),
-            ),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            child: Row(
-              children: [
-                Icon(Icons.warning_amber, size: 20, color: Colors.amber[700]),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    'The Nitter instance $instance did not answer — '
-                    'search will not load. Tap to change instance.',
-                    style: Theme.of(context).textTheme.bodySmall,
+      builder: (context, nitterAvailable, child) =>
+          ValueListenableBuilder<bool?>(
+            valueListenable: activeClient.accounts.fxTwitterAvailable,
+            builder: (context, fxTwitterAvailable, child) {
+              if (nitterAvailable != false && fxTwitterAvailable != false) {
+                return const SizedBox.shrink();
+              }
+              final Identity identity = activeClient.identity;
+              final String message = switch ((
+                nitterAvailable == false,
+                fxTwitterAvailable == false,
+              )) {
+                (true, true) =>
+                  'Nitter search and FxTwitter did not answer — '
+                      'Twitter reads may not load. Tap to change '
+                      'the Nitter instance.',
+                (true, false) =>
+                  'No Nitter instance answered search — search '
+                      'will not load. Tap to change instance.',
+                _ =>
+                  'FxTwitter did not answer — profiles, tweets '
+                      'and trends may not load. Search is checked '
+                      'separately.',
+              };
+              return InkWell(
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (context) => IdentityPage(identity: identity),
                   ),
                 ),
-              ],
-            ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.warning_amber,
+                        size: 20,
+                        color: Colors.amber[700],
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          message,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
           ),
-        );
-      },
     );
   }
 }

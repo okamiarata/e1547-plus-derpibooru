@@ -242,9 +242,9 @@ class _AccountFormState extends State<AccountForm> {
                       border: OutlineInputBorder(),
                       prefixIcon: Icon(Icons.search),
                       helperText:
-                          'Searches run through this Nitter instance. '
-                          'Instances go down and challenge often — if '
-                          'search stops working, try another one below.',
+                          'Searches start through this Nitter '
+                          'instance and fail over to the verified '
+                          'instances below if it does not answer.',
                       helperMaxLines: 3,
                     ),
                     validator: (value) {
@@ -268,7 +268,7 @@ class _AccountFormState extends State<AccountForm> {
                     spacing: 8,
                     children: [
                       for (final String suggestion
-                          in twitterNitterInstanceSuggestions.take(5))
+                          in twitterNitterInstanceSuggestions)
                         ActionChip(
                           label: Text(
                             Uri.parse(suggestion).host,

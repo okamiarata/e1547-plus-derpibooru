@@ -95,14 +95,17 @@ class _AvailabilityCheckState extends State<AvailabilityCheck> {
       await client.accounts.available();
       scope.info('Client is available');
     } on TwitterNitterUnavailableException catch (e) {
-      // The Nitter instance is down, but the source itself is not:
-      // trends and profiles still load through FxTwitter, and
-      // search already explains itself with a readable error. No
-      // blocking page — the yellow dot and the drawer warning
-      // carry this (see `AccountClient.nitterAvailable`).
-      scope.warn('Nitter instance did not answer, search unavailable', {
-        'instance': e.instance,
-      });
+      // The Nitter instances are down, but the source itself is
+      // not: trends and profiles may still load through FxTwitter,
+      // and search already explains itself with a readable error.
+      // No blocking page — the yellow dot and drawer warning carry
+      // this (see `AccountClient.nitterAvailable`).
+      scope.warn('Nitter search unavailable', {'instance': e.instance});
+    } on TwitterFxUnavailableException catch (_) {
+      // FxTwitter is down/empty, but Nitter search was still
+      // probed separately. No blocking page — the yellow dot and
+      // drawer warning carry this too.
+      scope.warn('FxTwitter unavailable, profiles/trends may fail');
     } on FurAffinitySessionExpiredException catch (e) {
       // FurAffinity answers, but the stored session is not signed
       // in anymore: nothing on the source loads without it, so the

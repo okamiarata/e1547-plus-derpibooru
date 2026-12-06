@@ -2278,7 +2278,7 @@ def main() -> int:
           and "_nitterAbsoluteUrl" in twitter_parser
           and "_nitterPicVariantUrl" in twitter_parser
           and "/pic/orig/" in twitter_parser
-          and "twitterSearchPageFromHtml(html, instance)" in
+          and "parse: twitterSearchPageFromHtml" in
           (root / "lib/post/data/client.dart").read_text())
     check("round24 nitter: real nohup.cz search fixture is present "
           "and parsed to absolute URLs by the Dart tests",
@@ -2322,11 +2322,19 @@ def main() -> int:
           and "twitterListTimeline" in twitter_pool_client
           and "'f': 'lists'" in twitter_pool_client
           and "/i/lists/" in twitter_pool_client
-          and "twitterListsFromHtml(html, instance)" in twitter_pool_client
-          and "twitterSearchPageFromHtml(html, instance)"
-          in twitter_pool_client
+          and "parse: twitterListsFromHtml" in twitter_pool_client
+          and "parse: twitterSearchPageFromHtml" in twitter_pool_client
+          and "fetchTwitterNitter" in twitter_pool_client
           and "_twitterNitterInstance" in twitter_pool_client
           and "_twitterNitterError" in twitter_pool_client)
+    check("twitter fix: shared Nitter failover and FxTwitter retry",
+          "twitterNitterFailoverInstances" in twitter_shared
+          and "fetchTwitterNitter" in twitter_shared
+          and "TwitterNitterFailoverException" in twitter_shared
+          and "twitterRetryAfterDelay" in twitter_shared
+          and "fxTwitterGet" in twitter_shared
+          and "fetchTwitterStatusPost" in twitter_parser
+          and "isNitterTimelineHtml" in twitter_parser)
     twitter_pools_page = (root / "lib/pool/widget/pools.dart").read_text()
     twitter_lists_widget = (root / "lib/pool/widget/twitter.dart").read_text()
     check("round24 lists: Pools page shows Twitter lists instead "
