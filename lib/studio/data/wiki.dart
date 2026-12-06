@@ -180,6 +180,7 @@ class WikiSearchResult {
     this.imageUrl,
     this.tag,
     this.sourceHost,
+    this.examplePostIds = const [],
   });
 
   final String title;
@@ -189,6 +190,22 @@ class WikiSearchResult {
   final String? imageUrl;
   final String? tag;
   final String? sourceHost;
+
+  /// Example post ids named by the article body, when the
+  /// search response carries it (e621 DText / Philomena refs).
+  final List<int> examplePostIds;
+
+  WikiSearchResult copyWith({String? imageUrl, String? summary}) =>
+      WikiSearchResult(
+        title: title,
+        summary: summary ?? this.summary,
+        url: url,
+        wiki: wiki,
+        imageUrl: imageUrl ?? this.imageUrl,
+        tag: tag,
+        sourceHost: sourceHost,
+        examplePostIds: examplePostIds,
+      );
 }
 
 /// Parses a MediaWiki `action=query&generator=search` response
@@ -238,7 +255,7 @@ List<WikiSearchResult> parseWikiSearchJson(
     String title = page['title'] as String? ?? '';
     title = redirectTargets[title] ?? title;
     if (title.isEmpty) continue;
-    final String summary = (page['extract'] as String? ?? '').trim();
+    final String summary = cleanWikiExcerpt(page['extract'] as String? ?? '');
     final String url =
         (page['fullurl'] as String?) ??
         (page['canonicalurl'] as String?) ??

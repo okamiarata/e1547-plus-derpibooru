@@ -1,0 +1,218 @@
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/studio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
+
+/// The one wiki Card used by Feeds Wikis, Gallery Wiki/Tags,
+/// Saved and the Lore picker: cover/hover first, wiki name,
+/// title, clean excerpt, and the same like + "+" actions as
+/// Feeds/Journal/Stories. When no article image is known, the
+/// first valid example post (else first recent post) resolves
+/// as the cover through [resolveWikiCoverUrl].
+class WikiArticleCard extends StatefulWidget {
+  const WikiArticleCard({
+    super.key,
+    required this.title,
+    required this.wikiName,
+    required this.url,
+    this.summary = '',
+    this.imageUrl,
+    this.sourceKind = 'mediawiki',
+    this.sourceHost,
+    this.tag,
+    this.examplePostIds = const [],
+    this.onTap,
+    this.showActions = true,
+    this.contentSnapshotLoader,
+    this.saved = false,
+    this.footerText,
+    this.coverLoader,
+    this.coverInteractive = true,
+  });
+
+  final String title;
+  final String wikiName;
+  final String url;
+  final String summary;
+  final String? imageUrl;
+  final String sourceKind;
+  final String? sourceHost;
+  final String? tag;
+  final List<int> examplePostIds;
+  final VoidCallback? onTap;
+  final bool showActions;
+  final Future<String?> Function()? contentSnapshotLoader;
+  final bool saved;
+  final String? footerText;
+
+  /// Test seam for cover resolution.
+  final Future<String?> Function()? coverLoader;
+
+  /// False in pickers, where tapping the cover chooses.
+  final bool coverInteractive;
+
+  @override
+  State<WikiArticleCard> createState() => _WikiArticleCardState();
+}
+
+class _WikiArticleCardState extends State<WikiArticleCard> {
+  String? _resolvedCover;
+
+  @override
+  void initState() {
+    super.initState();
+    _resolveCover();
+  }
+
+  @override
+  void didUpdateWidget(WikiArticleCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.url != widget.url || oldWidget.imageUrl != widget.imageUrl) {
+      _resolvedCover = null;
+      _resolveCover();
+    }
+  }
+
+  Future<void> _resolveCover() async {
+    if (widget.imageUrl != null) return;
+    if (widget.sourceKind != 'e621' && widget.sourceKind != 'philomena') {
+      return;
+    }
+    if (widget.examplePostIds.isEmpty &&
+        (widget.tag == null || widget.tag!.isEmpty)) {
+      return;
+    }
+    final String? cover =
+        await (widget.coverLoader ??
+            () => resolveWikiCoverUrl(
+              sourceKind: widget.sourceKind,
+              sourceHost: widget.sourceHost,
+              examplePostIds: widget.examplePostIds,
+              tag: widget.tag,
+            ))();
+    if (mounted && cover != null) {
+      setState(() => _resolvedCover = cover);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final String? cover = widget.imageUrl ?? _resolvedCover;
+    final String summary = cleanWikiExcerpt(widget.summary);
+    final FeedItem item = FeedItem(
+      title: widget.title,
+      link: widget.url,
+      feedTitle: widget.wikiName,
+      feedUrl: widget.url,
+      imageUrl: cover,
+      summary: summary.isEmpty ? null : summary,
+    );
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: widget.onTap,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (cover != null)
+              InkWell(
+                onTap: widget.coverInteractive
+                    ? () => openMediaViewer(
+                        context,
+                        imageUrl: cover,
+                        caption: widget.title,
+                        title: 'Image',
+                      )
+                    : widget.onTap,
+                child: CachedNetworkImage(
+                  imageUrl: cover,
+                  httpHeaders: mediaHttpHeaders(cover, referer: widget.url),
+                  height: 180,
+                  width: double.infinity,
+                  fit: BoxFit.cover,
+                  cacheManager: context.read<BaseCacheManager>(),
+                  placeholder: (context, url) => ColoredBox(
+                    color: Theme.of(
+                      context,
+                    ).colorScheme.surfaceContainerHighest,
+                    child: const SizedBox(
+                      height: 180,
+                      child: Center(child: Icon(Icons.menu_book, size: 40)),
+                    ),
+                  ),
+                  errorWidget: (context, url, error) => ColoredBox(
+                    color: Theme.of(
+                      context,
+                    ).colorScheme.surfaceContainerHighest,
+                    child: const SizedBox(
+                      height: 180,
+                      child: Center(
+                        child: Icon(Icons.image_not_supported, size: 40),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(Icons.menu_book, size: 18),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                widget.wikiName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ),
+                            if (widget.saved)
+                              const Icon(Icons.download, size: 18),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          widget.title,
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        if (summary.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            summary,
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                        if (widget.footerText != null) ...[
+                          const SizedBox(height: 4),
+                          Text(widget.footerText!),
+                        ],
+                      ],
+                    ),
+                  ),
+                  if (widget.showActions) ...[
+                    const SizedBox(width: 4),
+                    FeedItemActions(
+                      key: ValueKey(widget.url),
+                      item: item,
+                      contentSnapshotLoader: widget.contentSnapshotLoader,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

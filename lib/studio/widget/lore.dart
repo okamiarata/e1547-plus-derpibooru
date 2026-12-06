@@ -11,9 +11,9 @@ import 'package:flutter/material.dart';
 LoreEntry loreEntryFromWikiResult(WikiSearchResult result) {
   return LoreEntry(
     title: result.title,
-    blocks: result.summary.isEmpty
+    blocks: cleanWikiExcerpt(result.summary).isEmpty
         ? const []
-        : [JournalBlock.text(result.summary)],
+        : [JournalBlock.text(cleanWikiExcerpt(result.summary))],
     source: LoreSource.imported,
     sourceUrl: result.url,
   );
@@ -355,7 +355,7 @@ class _LoreWikiPageState extends State<LoreWikiPage> {
                 const SizedBox(height: 4),
                 Expanded(
                   child: Text(
-                    entry.plainText,
+                    cleanWikiExcerpt(entry.plainText),
                     maxLines: 3,
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.bodySmall,

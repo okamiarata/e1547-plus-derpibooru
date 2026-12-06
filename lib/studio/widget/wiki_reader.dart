@@ -1,5 +1,4 @@
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:dio/dio.dart';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/post/post.dart';
@@ -79,11 +78,14 @@ StudioRepository? _maybeStudioRepository(BuildContext context) {
 /// [WikiReaderPage.load] with a [loader] that fetches one (the
 /// "Watch in wiki" tag resolution).
 class WikiReaderPage extends StatefulWidget {
-  const WikiReaderPage({super.key, required this.article})
-    : loader = null,
-      title = '',
-      wikiName = '',
-      articleUrl = '';
+  const WikiReaderPage({
+    super.key,
+    required this.article,
+    this.postSectionsLoader,
+  }) : loader = null,
+       title = '',
+       wikiName = '',
+       articleUrl = '';
 
   const WikiReaderPage.load({
     super.key,
@@ -91,6 +93,7 @@ class WikiReaderPage extends StatefulWidget {
     required this.wikiName,
     required this.articleUrl,
     required this.loader,
+    this.postSectionsLoader,
   }) : article = null;
 
   /// The loaded article, when the caller already has it.
@@ -106,6 +109,12 @@ class WikiReaderPage extends StatefulWidget {
   final String wikiName;
 
   final String articleUrl;
+
+  /// Test seam for example/recent post sections.
+  final Future<({List<Post> examples, List<Post> recent})> Function(
+    WikiArticle article,
+  )?
+  postSectionsLoader;
 
   @override
   State<WikiReaderPage> createState() => _WikiReaderPageState();
@@ -128,11 +137,16 @@ class _WikiReaderPageState extends State<WikiReaderPage> {
 
   bool _urbanExhausted = false;
 
+  Future<({List<Post> examples, List<Post> recent})>? _postSections;
+
+  String? _resolvedCover;
+
   @override
   void initState() {
     super.initState();
     if (widget.article != null) {
       _article = widget.article;
+      _startPostSections(widget.article!);
     } else {
       _load();
     }
@@ -158,6 +172,7 @@ class _WikiReaderPageState extends State<WikiReaderPage> {
         _article = article;
         _loading = false;
       });
+      _startPostSections(article);
       return;
     }
     // The live fetch failed or found nothing — the downloaded
@@ -170,11 +185,41 @@ class _WikiReaderPageState extends State<WikiReaderPage> {
         _offline = true;
         _loading = false;
       });
+      _startPostSections(saved);
       return;
     }
     setState(() {
       _error = 'No wiki page for this tag — or it could not be loaded.';
       _loading = false;
+    });
+  }
+
+  void _startPostSections(WikiArticle article) {
+    if (article.sourceKind != 'e621' && article.sourceKind != 'philomena') {
+      return;
+    }
+    if ((article.tag == null || article.tag!.isEmpty) &&
+        article.examplePostIds.isEmpty) {
+      return;
+    }
+    final Future<({List<Post> examples, List<Post> recent})> future =
+        widget.postSectionsLoader?.call(article) ??
+        fetchWikiPostSections(
+          sourceKind: article.sourceKind,
+          sourceHost: article.sourceHost,
+          examplePostIds: article.examplePostIds,
+          tag: article.tag,
+        );
+    _postSections = future;
+    future.then((sections) {
+      if (!mounted) return;
+      final String? cover = wikiCoverUrlFromPosts([
+        ...sections.examples,
+        ...sections.recent,
+      ]);
+      if (cover != null && cover != _resolvedCover) {
+        setState(() => _resolvedCover = cover);
+      }
     });
   }
 
@@ -247,13 +292,20 @@ class _WikiReaderPageState extends State<WikiReaderPage> {
                   link: article.articleUrl,
                   feedTitle: article.wikiName,
                   feedUrl: article.articleUrl,
-                  imageUrl: article.headerImageUrl,
+                  imageUrl:
+                      article.headerImageBlock?.imageValue ??
+                      _resolvedCover ??
+                      article.coverImageUrl,
                 ),
                 direction: Axis.horizontal,
                 // The download snapshot: the article's blocks
                 // JSON — the reader renders the stored blocks
                 // offline (see [_loadSavedArticle]).
-                contentSnapshot: () => wikiArticleToStoredJson(article),
+                contentSnapshot: () => wikiArticleToStoredJson(
+                  article.copyWith(
+                    coverImageUrl: _resolvedCover ?? article.coverImageUrl,
+                  ),
+                ),
               ),
             if (_loading)
               const Padding(
@@ -297,7 +349,10 @@ class _WikiReaderPageState extends State<WikiReaderPage> {
         ),
       );
     }
-    final String? headerImage = article.headerImageUrl;
+    final String? headerImage =
+        article.headerImageBlock?.imageValue ??
+        _resolvedCover ??
+        article.coverImageUrl;
     final JournalBlock? headerBlock = article.headerImageBlock;
     return LimitedWidthLayout.builder(
       builder: (context) => SingleChildScrollView(
@@ -370,10 +425,8 @@ class _WikiReaderPageState extends State<WikiReaderPage> {
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
             ),
-            if (article.sourceKind == 'e621' &&
-                article.tag != null &&
-                article.tag!.isNotEmpty)
-              _E621WikiPostSections(article: article),
+            if (_postSections != null)
+              _WikiPostSections(article: article, future: _postSections!),
             if (article.sourceKind == 'urban-dictionary' &&
                 !_urbanExhausted) ...[
               const SizedBox(height: 16),
@@ -396,55 +449,15 @@ class _WikiReaderPageState extends State<WikiReaderPage> {
   }
 }
 
-class _E621WikiPostSections extends StatefulWidget {
-  const _E621WikiPostSections({required this.article});
+class _WikiPostSections extends StatelessWidget {
+  const _WikiPostSections({required this.article, required this.future});
 
   final WikiArticle article;
+  final Future<({List<Post> examples, List<Post> recent})> future;
 
-  @override
-  State<_E621WikiPostSections> createState() => _E621WikiPostSectionsState();
-}
-
-class _E621WikiPostSectionsState extends State<_E621WikiPostSections> {
-  late final Future<({List<Post> examples, List<Post> recent})> _future =
-      _load();
-
-  String get _host => widget.article.sourceHost ?? 'e621.net';
-
-  Future<({List<Post> examples, List<Post> recent})> _load() async {
-    final List<Post> examples = [];
-    for (final int id in widget.article.examplePostIds) {
-      final PublicationLinkResolution resolution = await resolvePublicationLink(
-        'https://$_host/posts/$id',
-      );
-      if (resolution is PublicationLinkResolved) examples.add(resolution.post);
-    }
-    List<Post> recent = const [];
-    try {
-      final Response<dynamic> response =
-          await Dio(
-            BaseOptions(
-              headers: {'user-agent': 'FluffyHoof'},
-              connectTimeout: const Duration(seconds: 15),
-              receiveTimeout: const Duration(seconds: 30),
-            ),
-          ).get<dynamic>(
-            'https://$_host/posts.json',
-            queryParameters: {
-              'tags': widget.article.tag,
-              'limit': 12,
-              'v2': 'true',
-              'mode': 'extended',
-            },
-          );
-      if (response.data is List) {
-        recent = (response.data as List).map<Post>(E621Post.fromJson).toList();
-      }
-    } on Object catch (_) {
-      recent = const [];
-    }
-    return (examples: examples, recent: recent);
-  }
+  String get _host =>
+      article.sourceHost ??
+      (article.sourceKind == 'philomena' ? 'derpibooru.org' : 'e621.net');
 
   Widget _grid(List<Post> posts) {
     return GridView.builder(
@@ -468,9 +481,9 @@ class _E621WikiPostSectionsState extends State<_E621WikiPostSections> {
 
   @override
   Widget build(BuildContext context) {
-    final String tag = widget.article.tag ?? '';
+    final String tag = article.tag ?? '';
     return FutureBuilder<({List<Post> examples, List<Post> recent})>(
-      future: _future,
+      future: future,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Padding(
@@ -505,21 +518,23 @@ class _E621WikiPostSectionsState extends State<_E621WikiPostSections> {
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                   ),
-                  TextButton.icon(
-                    onPressed: () => Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (context) => ArtistGalleryPage(
-                          host: _host,
-                          artist: tag,
-                          searchTags: tag,
-                          pageUrl:
-                              'https://$_host/posts?tags=${Uri.encodeQueryComponent(tag)}',
+                  if (tag.isNotEmpty)
+                    TextButton.icon(
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (context) => ArtistGalleryPage(
+                            host: _host,
+                            artist: tag,
+                            searchTags: tag,
+                            pageUrl: article.sourceKind == 'philomena'
+                                ? 'https://$_host/tags/${Uri.encodeComponent(tag)}'
+                                : 'https://$_host/posts?tags=${Uri.encodeQueryComponent(tag)}',
+                          ),
                         ),
                       ),
+                      icon: const Icon(Icons.grid_view),
+                      label: const Text('View all'),
                     ),
-                    icon: const Icon(Icons.grid_view),
-                    label: const Text('View all'),
-                  ),
                 ],
               ),
               const SizedBox(height: 8),

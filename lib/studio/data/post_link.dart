@@ -90,6 +90,7 @@ Future<PublicationLinkResolution> resolvePublicationLink(
       case 'e621':
         final Response response = await client.get(
           'https://${parsed.host}/posts/${parsed.id}.json',
+          queryParameters: {'v2': true, 'mode': 'extended'},
         );
         return PublicationLinkResolved(
           post: E621Post.fromJson(response.data),

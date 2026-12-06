@@ -25,6 +25,7 @@ class WikiArticle {
     this.tag,
     this.sourceHost,
     this.examplePostIds = const [],
+    this.coverImageUrl,
   });
 
   final String title;
@@ -46,6 +47,11 @@ class WikiArticle {
   /// Post ids named by DText `thumb #123` lines, in page order.
   final List<int> examplePostIds;
 
+  /// Resolved example/recent-post cover, used when the article
+  /// itself carries no suitable content image. Stored with a
+  /// download so Saved keeps its hover/cover offline.
+  final String? coverImageUrl;
+
   WikiArticle copyWith({
     String? title,
     String? wikiName,
@@ -55,6 +61,7 @@ class WikiArticle {
     String? tag,
     String? sourceHost,
     List<int>? examplePostIds,
+    String? coverImageUrl,
   }) => WikiArticle(
     title: title ?? this.title,
     wikiName: wikiName ?? this.wikiName,
@@ -64,6 +71,7 @@ class WikiArticle {
     tag: tag ?? this.tag,
     sourceHost: sourceHost ?? this.sourceHost,
     examplePostIds: examplePostIds ?? this.examplePostIds,
+    coverImageUrl: coverImageUrl ?? this.coverImageUrl,
   );
 
   /// First content image block suitable for the reader header.
@@ -86,8 +94,36 @@ class WikiArticle {
     return null;
   }
 
-  String? get headerImageUrl => headerImageBlock?.imageValue;
+  String? get headerImageUrl => headerImageBlock?.imageValue ?? coverImageUrl;
+
+  /// Clean card excerpt: article text without DText/Philomena
+  /// post references (`thumb #123`, `post #123`, `>>123`).
+  String get excerpt {
+    final String text = blocks
+        .where((block) => block.type == JournalBlockType.text)
+        .map((block) => cleanWikiExcerpt(block.text))
+        .where((value) => value.isNotEmpty)
+        .join(' ');
+    return text.length > 300 ? '${text.substring(0, 297)}…' : text;
+  }
 }
+
+/// Removes post-reference markup from a wiki excerpt. Example
+/// posts render as grids/covers, never as raw reference text.
+String cleanWikiExcerpt(String value) => value
+    .replaceAll(RegExp(r'!\[[^\]]*\]\([^)]*\)'), ' ')
+    .replaceAllMapped(
+      RegExp(r'\[([^\]]+)\]\([^)]*\)'),
+      (match) => match.group(1) ?? ' ',
+    )
+    .replaceAll(RegExp(r'\b(?:thumb|post)\s+#\d+\b', caseSensitive: false), ' ')
+    .replaceAll(RegExp(r'>>\d+s?\b'), ' ')
+    .replaceAll(RegExp(r'\[/?section(?:=[^\]]*)?\]', caseSensitive: false), ' ')
+    .replaceAll(RegExp(r'\bh[1-6]\.\s*', caseSensitive: false), ' ')
+    .replaceAll(RegExp(r'https?://\S+'), ' ')
+    .replaceAll(RegExp(r'(^|\s)[*•-]\s+'), ' ')
+    .replaceAll(RegExp(r'\s+'), ' ')
+    .trim();
 
 /// Serializes a downloaded article with its reader metadata.
 /// Older downloads stored only the block list; the reader below
@@ -100,6 +136,7 @@ String wikiArticleToStoredJson(WikiArticle article) => jsonEncode({
   'tag': article.tag,
   'sourceHost': article.sourceHost,
   'examplePostIds': article.examplePostIds,
+  'coverImageUrl': article.coverImageUrl,
   'blocks': article.blocks.map((block) => block.toJson()).toList(),
 });
 
@@ -147,6 +184,7 @@ WikiArticle? wikiArticleFromStoredContent(
                   .map((id) => id.toInt())
                   .toList()
             : const [],
+        coverImageUrl: decoded['coverImageUrl'] as String?,
       );
     }
   } on Object catch (_) {

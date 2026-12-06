@@ -19,7 +19,7 @@ import 'package:flutter/material.dart';
 /// - **Other hosts**: the WikiFur + Wikipedia fallback search
 ///   scoped to the tag.
 ///
-/// Results are Cards showing the tag's about (not images).
+/// Results use the shared wiki Card (cover, like, "+").
 /// Below the search, a Saved section lists the downloaded
 /// wikis for this source (saved marks whose key belongs to
 /// this source's wiki — e621 wiki pages for e621-family
@@ -212,10 +212,9 @@ class _WikiTagsPageState extends State<WikiTagsPage> {
   }
 }
 
-/// One tag's about as a Card: the tag name, the wiki it came
-/// from, and the first paragraph of its about — tapping opens
-/// the full article in the wiki reader. Never images: the
-/// about is text, and the reader carries the header.
+/// One tag's about as the shared wiki Card: cover/hover from
+/// the first example/recent post, clean excerpt, like and "+"
+/// (Download stores the complete article for Saved).
 class _WikiTagCard extends StatelessWidget {
   const _WikiTagCard({required this.article});
 
@@ -223,53 +222,23 @@ class _WikiTagCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final String preview = article.blocks
-        .where((block) => block.type == JournalBlockType.text)
-        .map((block) => block.text)
-        .firstWhere((text) => text.isNotEmpty, orElse: () => '');
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (context) => WikiReaderPage(article: article),
-          ),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const Icon(Icons.menu_book, size: 18),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      article.wikiName,
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                article.title,
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              if (preview.isNotEmpty) ...[
-                const SizedBox(height: 4),
-                Text(
-                  preview,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ],
-            ],
-          ),
+    return WikiArticleCard(
+      title: article.title,
+      wikiName: article.wikiName,
+      url: article.articleUrl,
+      summary: article.excerpt,
+      imageUrl: article.headerImageUrl,
+      sourceKind: article.sourceKind,
+      sourceHost: article.sourceHost,
+      tag: article.tag ?? article.title,
+      examplePostIds: article.examplePostIds,
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (context) => WikiReaderPage(article: article),
         ),
       ),
+      contentSnapshotLoader: () async =>
+          wikiArticleToStoredJson(await wikiArticleWithResolvedCover(article)),
     );
   }
 }

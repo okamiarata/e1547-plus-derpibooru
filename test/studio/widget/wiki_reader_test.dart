@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:e1547/app/app.dart';
+import 'package:e1547/post/post.dart';
 import 'package:e1547/query/query.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:flutter/material.dart';
@@ -322,7 +323,7 @@ void main() {
       await tester.tap(find.text('Wolf'));
       await pumpPage(tester);
 
-      expect(find.text('The wolf is a wild canine.'), findsOneWidget);
+      expect(find.text('The wolf is a wild canine.'), findsWidgets);
       expect(find.text('Offline copy'), findsNothing);
     });
 
@@ -510,6 +511,147 @@ void main() {
       await tester.tap(find.text('Done'));
       await pumpUntil(tester, () => find.text('My Wiki').evaluate().isEmpty);
       expect(find.text('My Wiki'), findsNothing);
+    });
+  });
+
+  group('Wiki follow-up', () {
+    Post post(int id) => Post(
+      id: id,
+      file: 'https://static1.e621.net/data/$id.png',
+      sample: 'https://static1.e621.net/data/sample/$id.jpg',
+      preview: 'https://static1.e621.net/data/preview/$id.jpg',
+      width: 1000,
+      height: 800,
+      ext: 'png',
+      size: 123,
+      variants: null,
+      tags: const {
+        'general': ['intersex'],
+      },
+      uploaderId: 1,
+      uploaderName: 'artist',
+      createdAt: DateTime.utc(2026),
+      updatedAt: null,
+      score: 1,
+      vote: null,
+      isDeleted: false,
+      rating: Rating.e,
+      favCount: 1,
+      isFavorited: false,
+      commentCount: 0,
+      description: '',
+      sources: const [],
+      pools: const [],
+      relationships: const Relationships(
+        parentId: null,
+        hasChildren: false,
+        hasActiveChildren: false,
+        children: [],
+      ),
+    );
+
+    const WikiArticle intersex = WikiArticle(
+      title: 'intersex',
+      wikiName: 'e621 Wiki',
+      articleUrl: 'https://e621.net/wiki_pages/intersex',
+      blocks: [
+        JournalBlock(
+          type: JournalBlockType.text,
+          data: {'text': 'This tag is appropriate for a character.'},
+        ),
+      ],
+      sourceKind: 'e621',
+      tag: 'intersex',
+      sourceHost: 'e621.net',
+      examplePostIds: [1196306, 1991977],
+    );
+
+    testWidgets('reader shows example grid, recent and example header', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        wrap(
+          WikiReaderPage(
+            article: intersex,
+            postSectionsLoader: (_) async => (
+              examples: [post(1196306), post(1991977)],
+              recent: [post(3000000)],
+            ),
+          ),
+        ),
+      );
+      await pumpUntil(
+        tester,
+        () => find.text('Example posts').evaluate().isNotEmpty,
+      );
+      expect(find.text('Example posts'), findsOneWidget);
+      expect(find.text('Recent posts'), findsOneWidget);
+      expect(find.byType(PostImageTile), findsNWidgets(3));
+    });
+
+    testWidgets('shared wiki card has cover, clean excerpt, like and +', (
+      tester,
+    ) async {
+      await resetMarks();
+      await tester.pumpWidget(
+        wrap(
+          Scaffold(
+            body: WikiArticleCard(
+              title: 'intersex',
+              wikiName: 'e621 Wiki',
+              url: intersex.articleUrl,
+              summary:
+                  'thumb #1196306 This tag is appropriate for a character.',
+              sourceKind: 'e621',
+              sourceHost: 'e621.net',
+              tag: 'intersex',
+              examplePostIds: intersex.examplePostIds,
+              coverLoader: () async =>
+                  'https://static1.e621.net/data/sample/1196306.jpg',
+              onTap: () {},
+            ),
+          ),
+        ),
+      );
+      await pumpUntil(
+        tester,
+        () => find.byTooltip('Add to favorites').evaluate().isNotEmpty,
+      );
+      expect(find.textContaining('thumb #'), findsNothing);
+      expect(
+        find.text('This tag is appropriate for a character.'),
+        findsOneWidget,
+      );
+      expect(find.byTooltip('Save options'), findsOneWidget);
+      expect(find.byTooltip('Add to favorites'), findsOneWidget);
+    });
+
+    testWidgets('saved intersex keeps cover, excerpt and actions', (
+      tester,
+    ) async {
+      await resetMarks();
+      final WikiArticle saved = intersex.copyWith(
+        coverImageUrl: 'https://static1.e621.net/data/sample/1196306.jpg',
+      );
+      await studio.setFeedMarkFields(
+        saved.articleUrl,
+        saved: true,
+        content: wikiArticleToStoredJson(saved),
+        title: saved.title,
+        feedTitle: saved.wikiName,
+        imageUrl: saved.coverImageUrl,
+      );
+      await tester.pumpWidget(wrap(const FeedSavedPage()));
+      await pumpUntil(
+        tester,
+        () => find.text('intersex').evaluate().isNotEmpty,
+      );
+      expect(
+        find.text('This tag is appropriate for a character.'),
+        findsOneWidget,
+      );
+      expect(find.byTooltip('Save options'), findsOneWidget);
+      expect(find.byTooltip('Add to favorites'), findsOneWidget);
     });
   });
 }

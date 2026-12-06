@@ -1,9 +1,7 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 
 /// A [FeedItem] rebuilt from a [FeedMark] snapshot: the saved
 /// sections render from the mark after the feed refreshes (the
@@ -86,9 +84,9 @@ class FeedMarkCard extends StatelessWidget {
   }
 }
 
-/// One saved wiki article: the wiki name + title as a Card,
-/// opening the wiki reader from the stored blocks (offline —
-/// no fetch, the blocks ARE the download).
+/// One saved wiki article as the shared wiki Card, opening
+/// the reader from stored blocks offline. A stored example
+/// cover (or the stored example ids) keeps the hover.
 class _WikiMarkCard extends StatelessWidget {
   const _WikiMarkCard({required this.mark});
 
@@ -102,135 +100,47 @@ class _WikiMarkCard extends StatelessWidget {
       fallbackWikiName: mark.feedTitle ?? 'Wiki',
       fallbackArticleUrl: mark.key,
     );
-    final FeedItem item = FeedItem(
-      title: stored?.title ?? mark.title ?? mark.key,
-      link: mark.key,
+    final String title = stored?.title ?? mark.title ?? mark.key;
+    final String wikiName = stored?.wikiName ?? mark.feedTitle ?? 'Wiki';
+    return WikiArticleCard(
+      title: title,
+      wikiName: wikiName,
+      url: mark.key,
+      summary: stored?.excerpt ?? '',
       imageUrl: mark.imageUrl ?? stored?.headerImageUrl,
-      feedTitle: stored?.wikiName ?? mark.feedTitle ?? 'Wiki',
-      feedUrl: mark.key,
-    );
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () {
-          if (stored != null) {
-            Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (context) => WikiReaderPage(article: stored),
-              ),
-            );
-          } else {
-            Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (context) => WikiReaderPage.load(
-                  title: item.title,
-                  wikiName: item.feedTitle,
-                  articleUrl: mark.key,
-                  loader: () => fetchWikiArticleByUrl(mark.key),
-                ),
-              ),
-            );
-          }
-        },
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (item.imageUrl != null)
-              InkWell(
-                onTap: () => openMediaViewer(
-                  context,
-                  imageUrl: item.imageUrl,
-                  caption: item.title,
-                  title: 'Image',
-                ),
-                child: CachedNetworkImage(
-                  imageUrl: item.imageUrl!,
-                  httpHeaders: mediaHttpHeaders(item.imageUrl!),
-                  height: 180,
-                  width: double.infinity,
-                  fit: BoxFit.cover,
-                  cacheManager: context.read<BaseCacheManager>(),
-                  placeholder: (context, url) => ColoredBox(
-                    color: Theme.of(
-                      context,
-                    ).colorScheme.surfaceContainerHighest,
-                    child: const SizedBox(
-                      height: 180,
-                      child: Center(child: Icon(Icons.menu_book, size: 40)),
-                    ),
-                  ),
-                  errorWidget: (context, url, error) => ColoredBox(
-                    color: Theme.of(
-                      context,
-                    ).colorScheme.surfaceContainerHighest,
-                    child: const SizedBox(
-                      height: 180,
-                      child: Center(
-                        child: Icon(Icons.image_not_supported, size: 40),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            const Icon(Icons.menu_book, size: 18),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                item.feedTitle,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: Theme.of(context).textTheme.bodySmall,
-                              ),
-                            ),
-                            if (mark.saved)
-                              const Icon(Icons.download, size: 18),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          item.title,
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                        if (stored == null)
-                          const Text(
-                            'No stored copy — tap to load it in the app.',
-                          ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  FeedItemActions(
-                    key: ValueKey(mark.key),
-                    item: item,
-                    contentSnapshotLoader: () async {
-                      if (stored != null) {
-                        return wikiArticleToStoredJson(stored);
-                      }
-                      final WikiArticle? article = await fetchWikiArticleByUrl(
-                        mark.key,
-                      );
-                      return article == null
-                          ? null
-                          : wikiArticleToStoredJson(article);
-                    },
-                  ),
-                ],
+      sourceKind: stored?.sourceKind ?? 'mediawiki',
+      sourceHost: stored?.sourceHost,
+      tag: stored?.tag ?? title,
+      examplePostIds: stored?.examplePostIds ?? const [],
+      saved: mark.saved,
+      footerText: stored == null
+          ? 'No stored copy — tap to load it in the app.'
+          : null,
+      onTap: () {
+        if (stored != null) {
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (context) => WikiReaderPage(article: stored),
+            ),
+          );
+        } else {
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (context) => WikiReaderPage.load(
+                title: title,
+                wikiName: wikiName,
+                articleUrl: mark.key,
+                loader: () => fetchWikiArticleByUrl(mark.key),
               ),
             ),
-          ],
-        ),
-      ),
+          );
+        }
+      },
+      contentSnapshotLoader: () async {
+        if (stored != null) return wikiArticleToStoredJson(stored);
+        final WikiArticle? article = await fetchWikiArticleByUrl(mark.key);
+        return article == null ? null : wikiArticleToStoredJson(article);
+      },
     );
   }
 }

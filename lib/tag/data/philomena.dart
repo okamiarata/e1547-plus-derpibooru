@@ -102,7 +102,13 @@ class PhilomenaTagInfo {
   /// nowhere to render those, so they are dropped from the display
   /// text; when nothing else remains, the description is empty.
   String get displayDescription => description
-      .replaceAll(RegExp(r'>>\d+s?'), '')
+      .replaceAll(RegExp(r'!\[[^\]]*\]\([^)]*\)'), ' ')
+      .replaceAllMapped(
+        RegExp(r'\[([^\]]+)\]\([^)]*\)'),
+        (match) => match.group(1) ?? ' ',
+      )
+      .replaceAll(RegExp(r'>>\d+s?\b'), ' ')
+      .replaceAll(RegExp(r'https?://\S+'), ' ')
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
 }

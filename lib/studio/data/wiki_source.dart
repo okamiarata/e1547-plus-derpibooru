@@ -1,8 +1,10 @@
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:e1547/post/post.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/data/chrome_images.dart';
 import 'package:e1547/studio/data/e621_wiki.dart';
 import 'package:e1547/studio/data/journal_block.dart';
 import 'package:e1547/studio/data/urban_dictionary.dart';
@@ -108,7 +110,9 @@ Future<List<WikiSearchResult>> searchWikiSite(
       if (entries.isEmpty) return const [];
       final UrbanDictionaryEntry first = entries.first;
       final String title = first.word.isEmpty ? trimmed : first.word;
-      String summary = urbanDictionaryPlainText(first.definition);
+      String summary = cleanWikiExcerpt(
+        urbanDictionaryPlainText(first.definition),
+      );
       if (summary.length > 300) summary = '${summary.substring(0, 297)}…';
       return [
         WikiSearchResult(
@@ -238,7 +242,8 @@ List<WikiSearchResult> parseE621WikiSearchJson(Object? data, WikiSite site) {
     if (item is! Map<String, dynamic>) continue;
     final String title = item['title'] as String? ?? '';
     if (title.isEmpty) continue;
-    String summary = dtextInlineText(item['body'] as String? ?? '');
+    final String body = item['body'] as String? ?? '';
+    String summary = cleanWikiExcerpt(dtextInlineText(body));
     if (summary.length > 300) summary = '${summary.substring(0, 297)}…';
     results.add(
       WikiSearchResult(
@@ -248,6 +253,7 @@ List<WikiSearchResult> parseE621WikiSearchJson(Object? data, WikiSite site) {
         wiki: site,
         tag: title,
         sourceHost: site.sourceHost,
+        examplePostIds: dtextExamplePostIds(body),
       ),
     );
   }
@@ -289,13 +295,11 @@ List<WikiSearchResult> parsePhilomenaWikiSearchJson(
     final String name = item['name'] as String? ?? '';
     final String slug = item['slug'] as String? ?? '';
     if (name.isEmpty || slug.isEmpty) continue;
-    String summary =
-        (item['short_description'] as String? ??
-                item['description'] as String? ??
-                '')
-            .replaceAll(RegExp(r'>>\d+s?'), '')
-            .replaceAll(RegExp(r'\s+'), ' ')
-            .trim();
+    final String description =
+        item['short_description'] as String? ??
+        item['description'] as String? ??
+        '';
+    String summary = cleanWikiExcerpt(description);
     if (summary.length > 300) summary = '${summary.substring(0, 297)}…';
     results.add(
       WikiSearchResult(
@@ -305,6 +309,7 @@ List<WikiSearchResult> parsePhilomenaWikiSearchJson(
         wiki: site,
         tag: name,
         sourceHost: host,
+        examplePostIds: philomenaExamplePostIds(description),
       ),
     );
   }
@@ -536,6 +541,7 @@ Future<WikiArticle?> _philomenaTagArticle({
     sourceKind: 'philomena',
     tag: info.name,
     sourceHost: hostName,
+    examplePostIds: philomenaExamplePostIds(info.description),
   );
 }
 
@@ -637,6 +643,144 @@ Future<WikiArticle?> _fallbackWikiArticle({
   return null;
 }
 
+/// Example post ids named by Philomena `>>123` references.
+List<int> philomenaExamplePostIds(String text) {
+  final List<int> ids = [];
+  for (final RegExpMatch match in RegExp(r'>>(\d+)s?\b').allMatches(text)) {
+    final int? id = int.tryParse(match.group(1) ?? '');
+    if (id != null && !ids.contains(id)) ids.add(id);
+  }
+  return ids;
+}
+
+/// Example + recent posts for a Gallery-source wiki article.
+/// Examples keep article order; recent excludes examples so a
+/// post never appears in both grids. One batch request per
+/// section (the old per-example resolver omitted e621's
+/// `v2=extended`, so every example silently failed to parse).
+Future<({List<Post> examples, List<Post> recent})> fetchWikiPostSections({
+  required String sourceKind,
+  required String? sourceHost,
+  required List<int> examplePostIds,
+  required String? tag,
+  Dio? dio,
+}) async {
+  final Dio client = dio ?? _defaultDio();
+  List<Post> examples = const [];
+  List<Post> recent = const [];
+  try {
+    if (sourceKind == 'e621') {
+      final String host = sourceHost ?? 'e621.net';
+      if (examplePostIds.isNotEmpty) {
+        examples = await _fetchE621Posts(
+          client,
+          host,
+          'id:${examplePostIds.join(',')}',
+          limit: examplePostIds.length,
+        );
+        final Map<int, Post> byId = {
+          for (final post in examples) post.id: post,
+        };
+        examples = [
+          for (final int id in examplePostIds)
+            if (byId[id] != null) byId[id]!,
+        ];
+      }
+      if (tag != null && tag.isNotEmpty) {
+        recent = await _fetchE621Posts(client, host, tag, limit: 12);
+      }
+    } else if (sourceKind == 'philomena') {
+      final String host = sourceHost ?? 'derpibooru.org';
+      if (examplePostIds.isNotEmpty) {
+        examples = await _fetchPhilomenaPosts(
+          client,
+          host,
+          examplePostIds.map((id) => 'id:$id').join(' || '),
+          limit: examplePostIds.length,
+        );
+        final Map<int, Post> byId = {
+          for (final post in examples) post.id: post,
+        };
+        examples = [
+          for (final int id in examplePostIds)
+            if (byId[id] != null) byId[id]!,
+        ];
+      }
+      if (tag != null && tag.isNotEmpty) {
+        recent = await _fetchPhilomenaPosts(client, host, tag, limit: 12);
+      }
+    }
+  } on Object catch (_) {
+    // A cover/grid failure never hides the article itself.
+  }
+  final Set<int> exampleIds = examples.map((post) => post.id).toSet();
+  recent = recent.where((post) => !exampleIds.contains(post.id)).toList();
+  return (examples: examples, recent: recent);
+}
+
+Future<List<Post>> _fetchE621Posts(
+  Dio dio,
+  String host,
+  String tags, {
+  required int limit,
+}) async {
+  final Response<dynamic> response = await dio.get<dynamic>(
+    'https://$host/posts.json',
+    queryParameters: {
+      'tags': tags,
+      'limit': limit,
+      'v2': 'true',
+      'mode': 'extended',
+    },
+  );
+  if (response.data is! List) return const [];
+  return (response.data as List).map<Post>(E621Post.fromJson).toList();
+}
+
+Future<List<Post>> _fetchPhilomenaPosts(
+  Dio dio,
+  String host,
+  String query, {
+  required int limit,
+}) async {
+  final Response<Map<String, dynamic>> response = await dio
+      .get<Map<String, dynamic>>(
+        'https://$host/api/v1/json/search/images',
+        queryParameters: {'q': query, 'per_page': limit},
+      );
+  final Object? images = response.data?['images'];
+  if (images is! List) return const [];
+  return images.map<Post>(PhilomenaPost.fromJson).toList();
+}
+
+/// First valid example cover, else first recent cover. Chrome,
+/// deleted and file-less posts never become a wiki hover.
+String? wikiCoverUrlFromPosts(Iterable<Post> posts) {
+  for (final Post post in posts) {
+    if (post.isDeleted) continue;
+    final String? url = post.sample ?? post.preview ?? post.file;
+    if (url != null && url.isNotEmpty && !isChromeImageUrl(url)) return url;
+  }
+  return null;
+}
+
+Future<String?> resolveWikiCoverUrl({
+  required String sourceKind,
+  required String? sourceHost,
+  required List<int> examplePostIds,
+  required String? tag,
+  Dio? dio,
+}) async {
+  final sections = await fetchWikiPostSections(
+    sourceKind: sourceKind,
+    sourceHost: sourceHost,
+    examplePostIds: examplePostIds,
+    tag: tag,
+    dio: dio,
+  );
+  return wikiCoverUrlFromPosts([...sections.examples, ...sections.recent]);
+}
+
 String _wikiHostName(String host) {
   final String trimmed = host.trim().toLowerCase();
   final Uri? uri = Uri.tryParse(trimmed);
@@ -648,4 +792,23 @@ String _wikiHostName(String host) {
 
 extension<T> on List<T> {
   T? get firstOrNull => isEmpty ? null : first;
+}
+
+/// Article with its example/recent cover resolved for Download,
+/// so Saved keeps the hover offline.
+Future<WikiArticle> wikiArticleWithResolvedCover(
+  WikiArticle article, {
+  Dio? dio,
+}) async {
+  if (article.headerImageBlock != null || article.coverImageUrl != null) {
+    return article;
+  }
+  final String? cover = await resolveWikiCoverUrl(
+    sourceKind: article.sourceKind,
+    sourceHost: article.sourceHost,
+    examplePostIds: article.examplePostIds,
+    tag: article.tag,
+    dio: dio,
+  );
+  return cover == null ? article : article.copyWith(coverImageUrl: cover);
 }

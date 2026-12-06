@@ -1,11 +1,9 @@
 import 'dart:async';
 
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 
 /// Which tab the feeds search opens on: the subscribed feeds'
 /// items, or the wikis (WikiFur EN/ES + MLP Fandom wiki). The
@@ -636,143 +634,51 @@ class WikiSearchResultCard extends StatelessWidget {
   });
 
   final WikiSearchResult result;
-
   final VoidCallback? onTap;
-
-  /// The client the default tap fetches the article with
-  /// (the search page's client — a test seam; production
-  /// passes nothing and gets a real client).
   final WikiClient? wikiClient;
-
-  /// Like and "+" on the card, same as Feeds/Journal/Stories.
-  /// Hidden in the Lore import picker, where tap means choose.
   final bool showActions;
 
   @override
   Widget build(BuildContext context) {
-    final FeedItem item = FeedItem(
+    return WikiArticleCard(
       title: result.title,
-      link: result.url,
-      feedTitle: result.wiki.name,
-      feedUrl: result.wiki.articleUrl,
+      wikiName: result.wiki.name,
+      url: result.url,
+      summary: result.summary,
       imageUrl: result.imageUrl,
-      summary: result.summary.isEmpty ? null : result.summary,
-    );
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap:
-            onTap ??
-            () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (context) => WikiReaderPage.load(
-                  title: result.title,
-                  wikiName: result.wiki.name,
-                  articleUrl: result.url,
-                  loader: () =>
-                      fetchWikiSearchResult(result, wikiClient: wikiClient),
-                ),
+      sourceKind: switch (result.wiki.kind) {
+        WikiSiteKind.e621 => 'e621',
+        WikiSiteKind.philomena => 'philomena',
+        WikiSiteKind.urbanDictionary => 'urban-dictionary',
+        WikiSiteKind.mediaWiki => 'mediawiki',
+      },
+      sourceHost: result.sourceHost ?? result.wiki.sourceHost,
+      tag: result.tag ?? result.title,
+      examplePostIds: result.examplePostIds,
+      showActions: showActions,
+      coverInteractive: showActions,
+      onTap:
+          onTap ??
+          () => Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (context) => WikiReaderPage.load(
+                title: result.title,
+                wikiName: result.wiki.name,
+                articleUrl: result.url,
+                loader: () =>
+                    fetchWikiSearchResult(result, wikiClient: wikiClient),
               ),
             ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (result.imageUrl != null)
-              InkWell(
-                onTap: () => openMediaViewer(
-                  context,
-                  imageUrl: result.imageUrl,
-                  caption: result.title,
-                  title: 'Image',
-                ),
-                child: CachedNetworkImage(
-                  imageUrl: result.imageUrl!,
-                  httpHeaders: mediaHttpHeaders(result.imageUrl!),
-                  height: 180,
-                  width: double.infinity,
-                  fit: BoxFit.cover,
-                  cacheManager: context.read<BaseCacheManager>(),
-                  placeholder: (context, url) => ColoredBox(
-                    color: Theme.of(
-                      context,
-                    ).colorScheme.surfaceContainerHighest,
-                    child: const SizedBox(
-                      height: 180,
-                      child: Center(child: Icon(Icons.menu_book, size: 40)),
-                    ),
-                  ),
-                  errorWidget: (context, url, error) => ColoredBox(
-                    color: Theme.of(
-                      context,
-                    ).colorScheme.surfaceContainerHighest,
-                    child: const SizedBox(
-                      height: 180,
-                      child: Center(
-                        child: Icon(Icons.image_not_supported, size: 40),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            const Icon(Icons.menu_book, size: 18),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                result.wiki.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: Theme.of(context).textTheme.bodySmall,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          result.title,
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                        if (result.summary.isNotEmpty) ...[
-                          const SizedBox(height: 4),
-                          Text(
-                            result.summary,
-                            maxLines: 3,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  if (showActions) ...[
-                    const SizedBox(width: 4),
-                    FeedItemActions(
-                      key: ValueKey(result.url),
-                      item: item,
-                      contentSnapshotLoader: () async {
-                        final WikiArticle article = await fetchWikiSearchResult(
-                          result,
-                          wikiClient: wikiClient,
-                        );
-                        return wikiArticleToStoredJson(article);
-                      },
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
+          ),
+      contentSnapshotLoader: () async {
+        final WikiArticle article = await fetchWikiSearchResult(
+          result,
+          wikiClient: wikiClient,
+        );
+        return wikiArticleToStoredJson(
+          await wikiArticleWithResolvedCover(article),
+        );
+      },
     );
   }
 }

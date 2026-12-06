@@ -184,7 +184,10 @@ void main() {
     test('e621 link resolves to the post (sample jpg)', () async {
       final ({Dio dio, int Function() requests, List<String> cookies}) fake =
           fakeDio({
-            'https://e621.net/posts/1234567.json': (200, e621Post(id: 1234567)),
+            'https://e621.net/posts/1234567.json?v2=true&mode=extended': (
+              200,
+              e621Post(id: 1234567),
+            ),
           });
       final PublicationLinkResolution result = await resolvePublicationLink(
         'https://e621.net/posts/1234567',

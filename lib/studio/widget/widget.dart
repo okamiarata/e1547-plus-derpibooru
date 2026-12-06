@@ -41,6 +41,7 @@ export 'tasks.dart';
 export 'templates.dart';
 export 'unfinished.dart';
 export 'useful_pages.dart';
+export 'wiki_card.dart';
 export 'wiki_reader.dart';
 export 'wiki_tags.dart';
 export 'works.dart';
