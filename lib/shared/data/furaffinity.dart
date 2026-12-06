@@ -102,6 +102,20 @@ bool hasFurAffinitySession(Map<String, String>? headers) {
   return furAffinitySessionCookieNames.every(cookies.containsKey);
 }
 
+/// Whether the captured cookie names prove a FurAffinity website
+/// session: both `a` and `b` must be present.
+///
+/// FA mints an anonymous `b` on its login form, so a lone `b`
+/// proves nothing — `a` is only set at login. The same guard as
+/// [hasFurAffinitySession], but over captured cookie names instead
+/// of a stored header: a capture page that auto-saves on "any
+/// session cookie present" would save the anonymous mint and close
+/// before the user ever signed in.
+bool furAffinityCaptureHasSession(Iterable<String> presentCookieNames) {
+  final Set<String> present = presentCookieNames.toSet();
+  return furAffinitySessionCookieNames.every(present.contains);
+}
+
 /// The stored FurAffinity website session cookies for [headers], or
 /// an empty map when there is no session.
 Map<String, String> furAffinitySessionCookies(Map<String, String>? headers) {

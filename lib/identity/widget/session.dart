@@ -180,7 +180,8 @@ CookieCapturePage furAffinityWebSessionCapturePage(
     instructions: Text(
       'Sign in with your username and password (solve the bot check '
       'if it appears) and tick "Remember me" so the session lasts. '
-      'Then tap the check button to save the session in the app.',
+      'The app saves the session when the sign-in lands — or tap '
+      'the check button to save it now.',
       style: Theme.of(context).textTheme.bodySmall,
     ),
   );

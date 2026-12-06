@@ -77,7 +77,15 @@ class PhilomenaWebExecutor {
   /// a page, so writes wait for the fresh page.
   static void markLoading() {
     _ready = false;
-    _readyWaiter = Completer<void>();
+    // Reuse a waiter armed by navigateAndRun() before the navigation
+    // started: replacing it would strand that waiter on a completer
+    // nobody completes (a navigation that began while a write was
+    // waiting then hung until the ready timeout instead of resuming
+    // on the fresh page).
+    final Completer<void>? waiter = _readyWaiter;
+    if (waiter == null || waiter.isCompleted) {
+      _readyWaiter = Completer<void>();
+    }
   }
 
   /// Called by the hidden WebView widget when its page finished
@@ -95,7 +103,9 @@ class PhilomenaWebExecutor {
     _pending = null;
   }
 
-  static Future<void> _waitReady() async {
+  static Future<void> _waitReady({
+    Duration timeout = const Duration(seconds: 15),
+  }) async {
     if (_ready) return;
     final Completer<void>? waiter = _readyWaiter;
     if (waiter == null) {
@@ -104,7 +114,61 @@ class PhilomenaWebExecutor {
         'Wait a moment and try the like again.',
       );
     }
-    await waiter.future.timeout(const Duration(seconds: 15));
+    await waiter.future.timeout(timeout);
+  }
+
+  /// Navigates the hidden WebView to [url] with a top-level
+  /// navigation and runs [script] in the loaded page, returning the
+  /// string the script posts back through the [channelName] channel.
+  ///
+  /// A top-level navigation is the only thing that completes a
+  /// Cloudflare JavaScript challenge: a `fetch` from the previously
+  /// loaded page is intercepted by the challenge instead, so a read
+  /// Dio cannot make because the clearance is stale must navigate
+  /// first, then read. The navigation also refreshes the hidden
+  /// WebView's clearance, and the widget's `onPageFinished` sync
+  /// applies it to the live Dio (see `PhilomenaWebView`).
+  ///
+  /// The navigation waits longer than a plain write: the challenge
+  /// itself takes a few seconds in a real browser.
+  static Future<String> navigateAndRun(
+    String url,
+    String script, {
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
+    if (!philomenaWebViewSupported || philomenaDesktopWebView) {
+      throw UnsupportedError(
+        'The mobile website helper does not run on desktop; the '
+        'desktop helper (a native browser window) is used there '
+        'instead.',
+      );
+    }
+    final WebViewController? controller = _controller;
+    if (controller == null) {
+      throw UnsupportedError(
+        'The website helper is not running. '
+        'Restart the app and try the like again.',
+      );
+    }
+    if (_pending != null) {
+      throw StateError('A website write is already running.');
+    }
+    // Arm the ready waiter BEFORE navigating: markLoading() (from
+    // onPageStarted) reuses it, and without it the pre-navigation
+    // ready state would satisfy the wait immediately with the old
+    // page.
+    _ready = false;
+    _readyWaiter = Completer<void>();
+    final Completer<String> pending = Completer<String>();
+    _pending = pending;
+    try {
+      await controller.loadRequest(Uri.parse(url));
+      await _waitReady(timeout: const Duration(seconds: 30));
+      await controller.runJavaScript(script);
+      return await pending.future.timeout(timeout);
+    } finally {
+      if (_pending == pending) _pending = null;
+    }
   }
 
   /// Runs [script] in the hidden WebView and returns the string the

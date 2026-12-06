@@ -93,48 +93,56 @@ abstract final class FurAffinityWebExecutor {
   /// fallback). Reads only — the fav toggle keeps its own path,
   /// and uploads never go through the WebView.
   ///
+  /// The read navigates the hidden browser to [url] with a
+  /// top-level navigation and reads the loaded page itself: a
+  /// `fetch` from the previously loaded page cannot complete a
+  /// Cloudflare JavaScript challenge — the challenge intercepts
+  /// the XHR — while a top-level navigation is exactly what the
+  /// challenge needs. The navigation also refreshes the hidden
+  /// browser's clearance, and the widget's `onPageFinished` sync
+  /// applies it to the live Dio (see `PhilomenaWebView`), so a
+  /// successful fallback cures Dio too.
+  ///
   /// The result is the page HTML regardless of status: an expired
   /// session lands on the login page, which the caller parses like
   /// any other page (and reports as "not signed in"). Only a
-  /// failed fetch throws.
+  /// failed navigation throws.
   static Future<String> readDocument({
     required String host,
     required String url,
   }) async {
-    final String escaped = url.replaceAll("'", r"\'");
     final String result;
     if (philomenaDesktopWebView) {
-      final String script =
+      const String script =
           '''
         (async () => {
           const post = (value) => window.desktopWebview.postMessage('${PhilomenaDesktopWebExecutor.channelName}', value);
           try {
-            const res = await fetch('$escaped', {redirect: 'follow'});
-            post('html:' + await res.text());
+            post('html:' + document.documentElement.outerHTML);
           } catch (e) {
             post('error:' + e);
           }
         })();
       ''';
-      result = await PhilomenaDesktopWebExecutor.run(
+      result = await PhilomenaDesktopWebExecutor.navigateAndRun(
         host: host,
+        url: url,
         script: script,
         readyScript: desktopReadyScript,
       );
     } else {
-      final String script =
+      const String script =
           '''
         (async () => {
           const post = (value) => ${PhilomenaWebExecutor.channelName}.postMessage(value);
           try {
-            const res = await fetch('$escaped', {redirect: 'follow'});
-            post('html:' + await res.text());
+            post('html:' + document.documentElement.outerHTML);
           } catch (e) {
             post('error:' + e);
           }
         })();
       ''';
-      result = await PhilomenaWebExecutor.run(script);
+      result = await PhilomenaWebExecutor.navigateAndRun(url, script);
     }
     _logger.debug('Website document read answered', {
       'url': url,

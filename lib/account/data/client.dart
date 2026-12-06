@@ -146,6 +146,14 @@ class AccountClient with Disposable {
       // Dio throws on a 403 instead of returning the response, so
       // the challenge has to be converted in both places: the
       // thrown error and the (200) response.
+      //
+      // Before declaring the source unavailable, the hidden browser
+      // gets a try: a top-level navigation there completes the
+      // Cloudflare challenge Dio cannot, and the widget sync cures
+      // the live Dio with the fresh clearance. Only when the
+      // browser cannot resolve it either is the stored clearance
+      // dropped (see availability.dart) — a Dio-only failure must
+      // not delete a clearance the browser still holds.
       final Response response;
       try {
         response = await dio.get(
@@ -153,12 +161,19 @@ class AccountClient with Disposable {
           options: Options(responseType: ResponseType.plain),
         );
       } on DioException catch (e) {
-        if (isCloudflareChallenge(e.response)) {
+        if (isCloudflareChallenge(e.response) ||
+            e.response?.statusCode == HttpStatus.forbidden) {
+          if (await _faAvailableViaWebView()) {
+            furAffinityAvailable.value = true;
+            return;
+          }
           furAffinityAvailable.value = false;
-          throw FurAffinityChallengeException(
-            requestOptions: e.requestOptions,
-            response: e.response,
-          );
+          if (isCloudflareChallenge(e.response)) {
+            throw FurAffinityChallengeException(
+              requestOptions: e.requestOptions,
+              response: e.response,
+            );
+          }
         }
         // A plain 403 on a FurAffinity host is a refused clearance
         // or session (see `availabilityFailureNeedsResolve`), so
@@ -169,6 +184,10 @@ class AccountClient with Disposable {
         rethrow;
       }
       if (isCloudflareChallenge(response)) {
+        if (await _faAvailableViaWebView()) {
+          furAffinityAvailable.value = true;
+          return;
+        }
         furAffinityAvailable.value = false;
         throw FurAffinityChallengeException(
           requestOptions: response.requestOptions,
@@ -261,6 +280,30 @@ class AccountClient with Disposable {
       return;
     }
     await dio.head('/posts.json', queryParameters: {'limit': 1});
+  }
+
+  /// Tries the hidden browser for the FurAffinity home page: a
+  /// top-level navigation there completes the Cloudflare challenge
+  /// Dio cannot, and the widget sync applies the fresh clearance to
+  /// the live Dio (see `FurAffinityWebExecutor.readDocument`).
+  /// Returns whether the page names a signed-in user.
+  ///
+  /// Guests have no session to recover, so they never try: a
+  /// challenged guest probe fails the same way with or without the
+  /// browser. Any helper failure (not mounted, busy, no browser
+  /// runtime) returns false — the caller then keeps the original
+  /// Dio failure.
+  Future<bool> _faAvailableViaWebView() async {
+    if (identity.username == null) return false;
+    try {
+      final String html = await FurAffinityWebExecutor.readDocument(
+        host: identity.host,
+        url: normalizeHostUrl(identity.host),
+      );
+      return furAffinityLoggedInUser(furAffinityParseHtml(html)) != null;
+    } on Object {
+      return false;
+    }
   }
 
   Future<void> push({required Traits traits, CancelToken? cancelToken}) async {

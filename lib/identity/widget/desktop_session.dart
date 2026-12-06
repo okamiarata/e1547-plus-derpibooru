@@ -132,7 +132,16 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
   String get _signInUrl =>
       '${normalizeHostUrl(widget.identity.host)}${widget.signInPath}';
 
-  bool get _signedIn => widget.sessionCookieNames.any(_cookies.containsKey);
+  /// Whether the polled cookies prove a session. FurAffinity
+  /// needs BOTH `a` and `b` (a lone `b` is the anonymous mint on
+  /// the login form — see [furAffinityCaptureHasSession]); other
+  /// hosts keep the any-cookie check.
+  bool get _signedIn {
+    if (isFurAffinityHost(widget.identity.host)) {
+      return furAffinityCaptureHasSession(_cookies.keys);
+    }
+    return widget.sessionCookieNames.any(_cookies.containsKey);
+  }
 
   @override
   void initState() {
@@ -411,6 +420,13 @@ Future<bool> saveDesktopWebSession({
       .map((entry) => '${entry.key}=${entry.value}')
       .join('; ');
   await client.replace(identity.copyWith(headers: headers));
+  // FurAffinity needs BOTH `a` and `b` (a lone `b` is the
+  // anonymous mint on the login form — see
+  // [furAffinityCaptureHasSession]); other hosts keep the
+  // any-cookie check.
+  if (isFurAffinityHost(identity.host)) {
+    return furAffinityCaptureHasSession(cookies.keys);
+  }
   return sessionCookieNames.any(cookies.containsKey);
 }
 

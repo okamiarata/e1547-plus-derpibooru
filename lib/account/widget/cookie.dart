@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:dio/dio.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/logs/logs.dart';
@@ -44,12 +45,15 @@ class CookieCapturePage extends StatefulWidget {
 
   /// Cookie names that prove a session exists (e.g. FurAffinity's
   /// `a` + `b`, or Philomena's session cookies). When set, the page
-  /// auto-saves and closes the moment the WebView lands on the
-  /// site's home page or a user page with those cookies present —
-  /// the navigation is the login-success signal (like NOC, which
-  /// harvests on landing on `/` or `/user/*`), and the cookies are
-  /// the confirmation. When null (the generic Cloudflare-only
-  /// page), only the manual ✓ button saves.
+  /// auto-saves and closes the moment the WebView lands on a page
+  /// with those cookies present — the navigation is the
+  /// login-success signal (like NOC, which harvests on landing on
+  /// `/` or `/user/*`), and the cookies are the confirmation. On
+  /// FurAffinity both `a` and `b` must be present (a lone `b` is
+  /// the anonymous mint on the login form), so the redirect target
+  /// after `/login/` does not matter; other hosts keep the
+  /// home/user-page landing check. When null (the generic
+  /// Cloudflare-only page), only the manual ✓ button saves.
   final Set<String>? sessionCookieNames;
 
   /// Optional explanation shown above the WebView.
@@ -178,37 +182,55 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
     return true;
   }
 
-  Future<void> setCookies(BuildContext context) async {
+  /// Saves the cookies the WebView currently holds into the
+  /// active identity's headers. Returns whether anything was saved.
+  Future<bool> setCookies(BuildContext context) async {
     final List<Cookie> cookies = await _readCaptureCookies();
-    if (!context.mounted) return;
-    await _saveCapture(context, cookies);
+    if (!context.mounted) return false;
+    return _saveCapture(context, cookies);
   }
 
-  /// Auto-saves when the WebView lands on the site's home page or
-  /// a user page with the session cookies present: that navigation
-  /// is the login-success signal (the login form redirects there
-  /// on success), and the cookies are the confirmation — a
-  /// logged-out `/` is the login form, not a login, so it saves
-  /// nothing. The manual ✓ button stays as the fallback.
+  /// Auto-saves when the WebView lands on a page with the session
+  /// cookies present.
+  ///
+  /// FurAffinity proves a login with BOTH `a` and `b` (a lone `b`
+  /// is the anonymous mint on the login form — see
+  /// [furAffinityCaptureHasSession]). With both present the login
+  /// is proven on any page, so the redirect target after `/login/`
+  /// does not matter and no path check applies. Other hosts keep
+  /// the home/user-page landing check — that navigation is the
+  /// login-success signal there — with any session cookie present
+  /// (their session names have no login-only member, so the path
+  /// is what proves the login). The manual ✓ button stays as the
+  /// fallback.
   Future<void> _maybeAutoSave(String url) async {
     final Set<String>? sessionNames = widget.sessionCookieNames;
     if (sessionNames == null || sessionNames.isEmpty) return;
     if (_autoSaved || !mounted) return;
     final Uri? uri = Uri.tryParse(url);
     if (uri == null) return;
+    final bool isFurAffinity = isFurAffinityHost(context.read<Client>().host);
     final String path = uri.path;
-    if (path != '/' && !path.startsWith('/user/')) return;
+    if (!isFurAffinity && path != '/' && !path.startsWith('/user/')) return;
     final List<Cookie> cookies = await _readCaptureCookies();
     if (!mounted || _autoSaved) return;
-    if (!sessionNames.any(
-      (name) => cookies.any((cookie) => cookie.name == name),
-    )) {
-      return;
-    }
+    final Set<String> present = cookies.map((cookie) => cookie.name).toSet();
+    final bool hasSession = isFurAffinity
+        ? furAffinityCaptureHasSession(present)
+        : sessionNames.any(present.contains);
+    if (!hasSession) return;
     _autoSaved = true;
     final bool saved = await _saveCapture(context, cookies);
     if (!mounted) return;
-    if (saved) await Navigator.of(context).maybePop();
+    if (saved) {
+      // Visible confirmation: the page closes itself on
+      // auto-save, so without this the user cannot tell a saved
+      // session from a page they closed by accident.
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Website session saved')));
+      await Navigator.of(context).maybePop();
+    }
   }
 
   @override
@@ -233,10 +255,25 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
         child: const Icon(Icons.check),
         onPressed: () async {
           NavigatorState navigator = Navigator.of(context);
+          bool saved = false;
           try {
-            await setCookies(context);
+            saved = await setCookies(context);
           } on Exception catch (e, stacktrace) {
             logger.error('Failed to capture cookies', null, e, stacktrace);
+          }
+          if (saved && context.mounted) {
+            // Visible confirmation, same as the auto-save: without
+            // it the user cannot tell a saved session from a page
+            // they closed by accident.
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  widget.sessionCookieNames == null
+                      ? 'Cookies saved'
+                      : 'Website session saved',
+                ),
+              ),
+            );
           }
           await navigator.maybePop();
         },
@@ -453,6 +490,24 @@ Future<void> syncFurAffinityCloudflareCookiesFromWebView(
   // `hidden_files/fa-home-failure-diagnosis.md` §1). See
   // [IdentityClient.replaceSilently].
   await client.replaceSilently(identity.copyWith(headers: headers));
+}
+
+/// Applies the stored `Cookie` header to a live Dio in memory,
+/// returning whether the live header changed.
+///
+/// The live Dio froze its copy of the headers at construction, so
+/// a rotation the hidden WebView solved (see
+/// [syncFurAffinityCloudflareCookiesFromWebView]) never reaches it
+/// until it is applied here — the same in-memory fold the Dio
+/// interceptors do for `Set-Cookie` rotations (see
+/// `createDefaultDio`). A null stored header applies nothing: the
+/// live Dio keeps whatever it has (wiping it would drop the
+/// session cookies too).
+bool applyStoredCookieHeaderToDio(Dio dio, String? stored) {
+  final String? live = dio.options.headers[HttpHeaders.cookieHeader] as String?;
+  if (stored == null || stored == live) return false;
+  dio.options.headers[HttpHeaders.cookieHeader] = stored;
+  return true;
 }
 
 /// Decodes the result of `runJavaScriptReturningResult` for a string

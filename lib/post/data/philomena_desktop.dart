@@ -211,6 +211,112 @@ class PhilomenaDesktopWebExecutor {
         'the mobile app for now.',
       );
     }
+    return _runScript(entry, script, timeout);
+  }
+
+  /// Navigates the hidden window for [host] to [url] with a
+  /// top-level navigation and runs [script] in the loaded page —
+  /// the desktop twin of [PhilomenaWebExecutor.navigateAndRun].
+  /// A top-level navigation is the only thing that completes a
+  /// Cloudflare JavaScript challenge; a fetch from the previously
+  /// loaded page cannot.
+  static Future<String> navigateAndRun({
+    required String host,
+    required String url,
+    required String script,
+    String? readyScript,
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
+    if (!philomenaDesktopWebView) {
+      throw UnsupportedError(
+        'The desktop website helper only runs on Windows and Linux.',
+      );
+    }
+    final _DesktopWebview entry = await _ensureWebview(
+      host,
+      readyScript: readyScript,
+    );
+    if (entry.pending != null) {
+      throw StateError('A website write is already running.');
+    }
+    // The entry's readiness is for the home page it launched with:
+    // navigating invalidates it, so it is re-waited below.
+    entry.ready = false;
+    await entry.webview.launch(url);
+    // Wait for the navigation to settle on the target URL: launch()
+    // returns before the window reports loading, so the settled-state
+    // check in _waitForCsrf would otherwise read the old page.
+    // Best-effort and bounded: a redirect (e.g. to www.) changes
+    // the URL, and then the readiness probe below is the real gate.
+    await _waitForUrl(entry.webview, url);
+    entry.ready = await _waitForCsrf(entry.webview, readyScript: readyScript);
+    if (!entry.ready) {
+      throw UnsupportedError(
+        'The website helper could not load the site — the bot check '
+        'did not complete, so there is no page to run the action in. '
+        'Connect the website session: open this account, tap Edit, '
+        'then "Website session", and sign in on the website (tick '
+        '"Remember me"). If the check keeps failing, the action needs '
+        'the mobile app for now.',
+      );
+    }
+    return _runScript(entry, script, timeout);
+  }
+
+  /// Waits until the window's navigation settled on [url] (or the
+  /// wait expires): the URL comparison is lenient about a `www.`
+  /// prefix and a trailing slash, which redirects change. Never
+  /// throws — the readiness probe after it is the real gate.
+  static Future<void> _waitForUrl(
+    Webview webview,
+    String url, {
+    Duration timeout = const Duration(seconds: 5),
+  }) async {
+    String normalize(String value) {
+      final Uri? uri = Uri.tryParse(value);
+      if (uri == null) return value;
+      String host = uri.host;
+      if (host.startsWith('www.')) host = host.substring(4);
+      String path = uri.path;
+      if (path.length > 1 && path.endsWith('/')) {
+        path = path.substring(0, path.length - 1);
+      }
+      return '$host$path';
+    }
+
+    final String wanted = normalize(url);
+    final DateTime deadline = DateTime.now().add(timeout);
+    while (DateTime.now().isBefore(deadline)) {
+      try {
+        final WebviewNavigationState state = webview.navigationState.value;
+        if (!state.isLoading &&
+            state.url != null &&
+            normalize(state.url!) == wanted) {
+          return;
+        }
+      } on Object catch (_) {
+        return;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+  }
+
+  /// Runs [script] in [entry]'s window and returns the string the
+  /// script posts back through the [channelName] bridge.
+  ///
+  /// `evaluateJavaScript` throws for async scripts: the script
+  /// returns a Promise, and the plugin cannot serialize that result
+  /// (`PlatformException(javascript_error, Unsupported result type)`,
+  /// verified in the dww-poc on Linux, 2026-12-02) — even though the
+  /// script keeps running in the page and its answer still arrives
+  /// through the bridge. So that specific error is swallowed here
+  /// and the bridge answer below is awaited; any other error (the
+  /// window closed, a bad script) is real and is rethrown.
+  static Future<String> _runScript(
+    _DesktopWebview entry,
+    String script,
+    Duration timeout,
+  ) async {
     final Completer<String> pending = Completer<String>();
     entry.pending = pending;
     try {
