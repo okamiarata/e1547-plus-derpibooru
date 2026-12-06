@@ -80,6 +80,34 @@ class PostClient {
   /// pages in order, so a walk is normally a single hop.
   final Map<String, Map<int, String>> _faNextPages = {};
 
+  /// Submission ids already seen on each FurAffinity list walk
+  /// (key -> ids): the forward-walking pager re-fetches windows as
+  /// new submissions shift them, so pages can overlap — items are
+  /// deduped by id across the walk (the FAFeed `FeedMerge.merge`
+  /// idea: dedupe by submission id, newest first). The set IS the
+  /// per-feed cursor: its max is the highest seen submission id
+  /// (FAFeed's `lastId`). Cleared when a walk restarts (page 1),
+  /// together with the cached next-page URLs.
+  final Map<String, Set<int>> _faSeenIds = {};
+
+  /// Submission ids already returned per FurAffinity search query
+  /// (query tags -> ids): search pages are numbered, not linked,
+  /// so new submissions landing mid-scroll shift results between
+  /// pages — items are deduped by id across the pages of one query
+  /// (audit §2.4), reusing the [_faPagedList] helper. Cleared when
+  /// the query restarts (page 1).
+  final Map<String, Set<int>> _faSearchSeenIds = {};
+
+  /// Drops posts whose submission id is already in [seen],
+  /// recording the survivors — the shared dedup for FurAffinity
+  /// list walks ([_faPagedList]), search pages
+  /// ([_searchFurAffinity]) and the FurAffinity feed source
+  /// (which derives its per-author cursors from the home feed):
+  /// one dedup concept, not a second one. Public so the feed
+  /// source can reuse it.
+  static List<Post> dedupeFaPosts(Set<int> seen, List<Post> posts) =>
+      posts.where((post) => seen.add(post.id)).toList();
+
   /// DeviantArt list posts by deviation id, cached when a gallery
   /// or search page is fetched: the detail fetch needs the
   /// deviation's canonical URL for the oEmbed call, and the id
@@ -184,6 +212,13 @@ class PostClient {
   /// accept `(200...299) || (400 && !body.isEmpty)` on both
   /// platforms — the site answers some pages with a 400 that
   /// still carries the page — while Dio throws on any non-2xx.
+  ///
+  /// When Dio is challenged (a stale clearance), the read is
+  /// retried once inside the hidden WebView, whose cookies and
+  /// clearance are live (see [FurAffinityWebExecutor.readDocument]).
+  /// Reads only: writes keep their own paths. When the helper
+  /// cannot run, the original challenge stands and the UI offers
+  /// Resolve as before.
   Future<Document> _faGetDocument(
     String path, {
     Map<String, dynamic>? queryParameters,
@@ -213,58 +248,112 @@ class PostClient {
       return doc;
     }
 
-    try {
-      final Response response = await dio.get(
-        path,
-        queryParameters: queryParameters?.toQuery(),
-        options: Options(responseType: ResponseType.plain),
-        cancelToken: cancelToken,
-      );
-      return parse(response.data as String? ?? '', response);
-    } on DioException catch (e) {
-      final Response? bad = e.response;
-      if (bad != null &&
-          bad.statusCode == 400 &&
-          bad.data is String &&
-          (bad.data as String).isNotEmpty) {
-        return parse(bad.data as String, bad);
-      }
-      if (isCloudflareChallenge(e.response)) {
-        throw FurAffinityChallengeException(
-          requestOptions: e.requestOptions,
-          response: e.response,
+    Future<Document> viaDio() async {
+      try {
+        final Response response = await dio.get(
+          path,
+          queryParameters: queryParameters?.toQuery(),
+          options: Options(responseType: ResponseType.plain),
+          cancelToken: cancelToken,
         );
+        return parse(response.data as String? ?? '', response);
+      } on DioException catch (e) {
+        final Response? bad = e.response;
+        if (bad != null &&
+            bad.statusCode == 400 &&
+            bad.data is String &&
+            (bad.data as String).isNotEmpty) {
+          return parse(bad.data as String, bad);
+        }
+        if (isCloudflareChallenge(e.response)) {
+          throw FurAffinityChallengeException(
+            requestOptions: e.requestOptions,
+            response: e.response,
+          );
+        }
+        // A plain 403 on a FurAffinity read is a refused clearance
+        // (or session) even without challenge markers: the stored
+        // session cannot fix itself, only a fresh browser sign-in
+        // can — so it is a challenge, not a fetch failure.
+        if (bad?.statusCode == HttpStatus.forbidden) {
+          throw FurAffinityChallengeException(
+            requestOptions: e.requestOptions,
+            response: e.response,
+          );
+        }
+        // The Dio was closed under this load (a client rebuild
+        // disposed the old client mid-request): that is a dead
+        // client, not a dead site or session — say so distinctly so
+        // the retry resolves the current client instead of failing
+        // the same way on the same one.
+        if (isClosedClientError(e)) {
+          throw FurAffinityClientClosedException(
+            requestOptions: e.requestOptions,
+            response: e.response,
+            error: e,
+          );
+        }
+        rethrow;
       }
-      // A plain 403 on a FurAffinity read is a refused clearance
-      // (or session) even without challenge markers: the stored
-      // session cannot fix itself, only a fresh browser sign-in
-      // can — so it is a challenge, not a fetch failure.
-      if (bad?.statusCode == HttpStatus.forbidden) {
-        throw FurAffinityChallengeException(
-          requestOptions: e.requestOptions,
-          response: e.response,
-        );
-      }
-      // The Dio was closed under this load (a client rebuild
-      // disposed the old client mid-request): that is a dead
-      // client, not a dead site or session — say so distinctly so
-      // the retry resolves the current client instead of failing
-      // the same way on the same one.
-      if (isClosedClientError(e)) {
-        throw FurAffinityClientClosedException(
-          requestOptions: e.requestOptions,
-          response: e.response,
-          error: e,
-        );
-      }
-      rethrow;
     }
+
+    try {
+      return await viaDio();
+    } on FurAffinityChallengeException catch (challenge) {
+      final String html;
+      try {
+        html = await FurAffinityWebExecutor.readDocument(
+          host: identity.host,
+          url: _faAbsoluteUrl(path, queryParameters),
+        );
+      } on Object {
+        // The helper could not run (not mounted, busy, no desktop
+        // WebView runtime): the original challenge stands.
+        throw challenge;
+      }
+      // The WebView fetch has no Dio response to parse against:
+      // synthesize a 200 so the shared parse checks the body the
+      // same way (challenge markers, system message, signed-in
+      // user). A parse failure here surfaces as-is — a challenge
+      // page from the WebView is still a challenge, and a login
+      // form is still "not signed in".
+      final Response synthetic = Response(
+        requestOptions: RequestOptions(path: path),
+        statusCode: 200,
+        data: html,
+      );
+      return parse(html, synthetic);
+    }
+  }
+
+  /// The absolute URL a FurAffinity [path] (relative or absolute)
+  /// with [queryParameters] resolves to, for reads that run outside
+  /// Dio (the hidden-WebView fallback in [_faGetDocument]).
+  String _faAbsoluteUrl(String path, Map<String, dynamic>? queryParameters) {
+    final Uri resolved = Uri.parse(_faBaseUrl).resolve(path);
+    if (queryParameters == null || queryParameters.isEmpty) {
+      return resolved.toString();
+    }
+    return resolved
+        .replace(
+          queryParameters: queryParameters.map(
+            (key, value) => MapEntry(key, value.toString()),
+          ),
+        )
+        .toString();
   }
 
   /// Fetches one page of a FurAffinity list that paginates by URL
   /// (favorites, gallery, scraps, watched feed), walking forward
   /// from the highest cached page when the requested page has no
   /// cached URL yet.
+  ///
+  /// Pages can overlap when new submissions shift the sid windows
+  /// mid-scroll, so the returned page is deduped by submission id
+  /// against every page walked before it in this walk
+  /// ([_faSeenIds]); a refresh (page 1) starts a new walk and
+  /// drops the cached next-page URLs, which can point at old
+  /// windows, together with the previous walk's seen ids.
   Future<List<Post>> _faPagedList({
     required String key,
     required String firstUrl,
@@ -275,6 +364,12 @@ class PostClient {
       key,
       () => {1: firstUrl},
     );
+    final Set<int> seen = _faSeenIds.putIfAbsent(key, () => {});
+    if (page == 1) {
+      pages.removeWhere((p, _) => p > 1);
+      pages[1] = firstUrl;
+      seen.clear();
+    }
     int start = 1;
     for (final int p in pages.keys) {
       if (p <= page && p > start) start = p;
@@ -291,9 +386,39 @@ class PostClient {
       );
       final String? nextUrl = parsed.nextUrl;
       if (nextUrl != null) pages[p + 1] = nextUrl;
-      if (p == page) result = parsed.posts;
+      if (p == page) {
+        result = dedupeFaPosts(seen, parsed.posts);
+      } else {
+        seen.addAll(parsed.posts.map((post) => post.id));
+      }
     }
     return result;
+  }
+
+  /// The FurAffinity watched-submissions home feed
+  /// (`/msg/submissions/new@72`), one page at a time — the input
+  /// of the FurAffinity feed source, which derives its per-author
+  /// cursors from this stream. An empty search is this feed, so
+  /// this is `page` with an empty tags query, plus the signed-in
+  /// guards: FurAffinity has no guest browsing, so a guest or
+  /// session-less call throws [UnsupportedError] instead of
+  /// returning an empty feed that looks like "no results".
+  Future<List<Post>> furAffinityHomeFeed({
+    int page = 1,
+    CancelToken? cancelToken,
+  }) {
+    if (!_isFurAffinity) {
+      throw UnsupportedError(
+        'The FurAffinity feed is only available on FurAffinity.',
+      );
+    }
+    _throwIfFurAffinityGuest('FurAffinity feed');
+    _throwIfFurAffinityNoSession('FurAffinity feed');
+    return this.page(
+      page: page,
+      query: const {'tags': ''},
+      cancelToken: cancelToken,
+    );
   }
 
   /// FurAffinity search: `GET /search/` with the translated query.
@@ -316,17 +441,27 @@ class PostClient {
         cancelToken: cancelToken,
       );
     }
+    // Search pages are numbered, not linked: new submissions
+    // landing mid-scroll shift results between pages, so the
+    // page is deduped by submission id against the earlier pages
+    // of this query (audit §2.4), like [_faPagedList].
+    final int searchPage = page ?? 1;
+    final Set<int> seen = _faSearchSeenIds.putIfAbsent(tags.trim(), () => {});
+    if (searchPage == 1) seen.clear();
     final Document doc = await _faGetDocument(
       '/search/',
       queryParameters: {
         ...furAffinitySearchParams(tags),
-        'page': page ?? 1,
+        'page': searchPage,
         // The search form's page size is 72.
         'perpage': min(limit ?? 72, 72),
       },
       cancelToken: cancelToken,
     );
-    return furAffinityListPage(doc, baseUrl: _faBaseUrl).posts;
+    return dedupeFaPosts(
+      seen,
+      furAffinityListPage(doc, baseUrl: _faBaseUrl).posts,
+    );
   }
 
   /// Toggles the favorite state of a FurAffinity submission.

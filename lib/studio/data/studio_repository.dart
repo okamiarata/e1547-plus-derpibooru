@@ -20,6 +20,7 @@ import 'package:e1547/studio/data/quote.dart';
 import 'package:e1547/studio/data/reference.dart';
 import 'package:e1547/studio/data/studio_task.dart';
 import 'package:e1547/studio/data/template.dart';
+import 'package:e1547/studio/data/wiki.dart';
 import 'package:e1547/studio/data/work.dart';
 import 'package:e1547/studio/data/work_link.dart';
 import 'package:flutter/foundation.dart';
@@ -2268,6 +2269,8 @@ class StudioRepository {
     'favorite',
     'watch_later',
     'read',
+    'saved',
+    'content',
     'custom_tags',
     'notes',
     'title',
@@ -2281,6 +2284,8 @@ class StudioRepository {
     if (mark.favorite) 1 else 0,
     if (mark.watchLater) 1 else 0,
     if (mark.read) 1 else 0,
+    if (mark.saved) 1 else 0,
+    mark.content,
     jsonEncode(mark.customTags),
     mark.notes,
     mark.title,
@@ -2323,12 +2328,17 @@ class StudioRepository {
 
   /// Changes only the given fields of one item's mark, keeping
   /// the rest. A mark with nothing left (no flag, no tags, no
-  /// notes) is deleted instead of kept empty.
+  /// notes) is deleted instead of kept empty. [saved] is a
+  /// flag like the others — turning it off also drops the
+  /// stored [content] snapshot, so an un-downloaded item does
+  /// not keep a stale offline copy.
   Future<void> setFeedMarkFields(
     String key, {
     bool? favorite,
     bool? watchLater,
     bool? read,
+    bool? saved,
+    String? content,
     List<String>? customTags,
     String? notes,
     String? title,
@@ -2340,6 +2350,9 @@ class StudioRepository {
       favorite: favorite ?? existing.favorite,
       watchLater: watchLater ?? existing.watchLater,
       read: read ?? existing.read,
+      saved: saved ?? existing.saved,
+      content: content ?? existing.content,
+      clearContent: saved == false,
       customTags: customTags ?? existing.customTags,
       notes: notes ?? existing.notes,
       title: title ?? existing.title,
@@ -2378,6 +2391,12 @@ class StudioRepository {
   /// All read feed items and journals (Feeds History).
   Future<List<FeedMark>> listReadFeedMarks() => _feedMarksWhere('read = 1');
 
+  /// All downloaded feed items and wiki articles (Saved):
+  /// `saved = 1`, newest download first — the row survives
+  /// even with no other flag, so a download is findable here
+  /// after its heart or Watch Later flag is removed.
+  Future<List<FeedMark>> listSavedFeedMarks() => _feedMarksWhere('saved = 1');
+
   /// Marks whose custom tags, notes, title or feed title match
   /// [query] (every word, case-insensitive) — the Feeds search
   /// alongside the live feed's own title/feed match.
@@ -2409,6 +2428,63 @@ class StudioRepository {
         )
         .get();
     return rows.map((row) => FeedMark.fromRow(row.data)).toList();
+  }
+
+  // ---------------------------------------------------------- custom wikis
+
+  /// All user-added wikis (Part C), oldest first — the search
+  /// chips list them after the built-ins.
+  Future<List<CustomWiki>> allCustomWikis() async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT * FROM custom_wikis ORDER BY created_at ASC, id ASC',
+        )
+        .get();
+    return rows.map((row) => CustomWiki.fromRow(row.data)).toList();
+  }
+
+  /// Adds a user wiki (name + `api.php` URL + article base
+  /// URL) and returns it with its row id. The caller validates
+  /// the URLs are non-empty; the search itself fails per-wiki
+  /// (as a card) when an added wiki does not answer.
+  Future<CustomWiki> addCustomWiki({
+    required String name,
+    required String apiUrl,
+    required String articleUrl,
+    bool supportsExtracts = true,
+  }) async {
+    final DateTime now = DateTime.now();
+    final int id = await database.customInsert(
+      'INSERT INTO custom_wikis '
+      '(name, api_url, article_url, supports_extracts, created_at) '
+      'VALUES (?, ?, ?, ?, ?)',
+      variables: [
+        Variable.withString(name.trim()),
+        Variable.withString(apiUrl.trim()),
+        Variable.withString(articleUrl.trim()),
+        Variable.withInt(supportsExtracts ? 1 : 0),
+        Variable.withString(now.toIso8601String()),
+      ],
+    );
+    _bump();
+    return CustomWiki(
+      id: id,
+      name: name.trim(),
+      apiUrl: apiUrl.trim(),
+      articleUrl: articleUrl.trim(),
+      supportsExtracts: supportsExtracts,
+      createdAt: now,
+    );
+  }
+
+  /// Removes a user-added wiki (its search results go with it
+  /// — saved articles keep their marks, they just lose their
+  /// wiki from the chips).
+  Future<void> deleteCustomWiki(int id) async {
+    await database.customStatement('DELETE FROM custom_wikis WHERE id = ?', [
+      id,
+    ]);
+    _bump();
   }
 
   // ----------------------------------------------------- artist requests

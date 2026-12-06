@@ -207,6 +207,41 @@ void main() {
       );
     });
 
+    test('the avatar fallback names the user without the mobile nav', () {
+      // The logged-in avatar (the selector FAAPI and FAFeed both
+      // use for login state): its enclosing link is /user/<name>/
+      // and its alt text is the display name.
+      const String html = '''
+<html><body>
+<div class="menubar"><a href="/user/furrycount"><img class="loggedin_user_avatar avatar" alt="Furrycount" src="//a.furaffinity.net/20260514/furrycount.gif"/></a></div>
+</body></html>''';
+      final ({String username, String displayUsername})? user =
+          furAffinityLoggedInUser(furAffinityParseHtml(html));
+      expect(user?.username, 'furrycount');
+      expect(user?.displayUsername, 'Furrycount');
+    });
+
+    test('the looser mobile-nav shape names the user', () {
+      const String html = '''
+<html><body>
+<div class="mobile-navigation"><div class="aligncenter"><h2><a href="/user/furrycount/">Furrycount</a></h2></div></div>
+</body></html>''';
+      final ({String username, String displayUsername})? user =
+          furAffinityLoggedInUser(furAffinityParseHtml(html));
+      expect(user?.username, 'furrycount');
+      expect(user?.displayUsername, 'Furrycount');
+    });
+
+    test('an avatar without a user link names nobody', () {
+      // The alt text alone is only a display name: without the
+      // enclosing /user/ link there is no username to trust.
+      const String html = '''
+<html><body>
+<img class="loggedin_user_avatar avatar" alt="Furrycount" src="//a.furaffinity.net/20260514/furrycount.gif"/>
+</body></html>''';
+      expect(furAffinityLoggedInUser(furAffinityParseHtml(html)), isNull);
+    });
+
     test('challenge page is detected by its markers, not its title', () {
       expect(isFurAffinityChallengeHtml(loadFixture('challenge.html')), isTrue);
       // The challenge title is localized, so it is never matched on.

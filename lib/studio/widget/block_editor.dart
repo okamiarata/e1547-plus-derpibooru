@@ -106,6 +106,12 @@ class _BlockEditorState extends State<BlockEditor> {
     switch (type) {
       case JournalBlockType.text:
         _addBlock(JournalBlock.text(''));
+      case JournalBlockType.heading:
+        final JournalBlock? block = await _showAddHeadingDialog(context);
+        if (block != null) _addBlock(block);
+      case JournalBlockType.table:
+        final JournalBlock? block = await _showAddTableDialog(context);
+        if (block != null) _addBlock(block);
       case JournalBlockType.image:
         final JournalBlock? block = await _showAddImageDialog(context);
         if (block != null) _addBlock(block);
@@ -244,8 +250,10 @@ class _BlockEditorState extends State<BlockEditor> {
 /// renderer.
 IconData _blockIcon(JournalBlockType type) => switch (type) {
   JournalBlockType.text => Icons.text_fields,
+  JournalBlockType.heading => Icons.title,
   JournalBlockType.image => Icons.image,
   JournalBlockType.grid => Icons.grid_view,
+  JournalBlockType.table => Icons.table_chart,
   JournalBlockType.character => Icons.person,
   JournalBlockType.post => Icons.photo,
   JournalBlockType.reference => Icons.bookmark,
@@ -264,7 +272,9 @@ class _EditableBlock {
 
   factory _EditableBlock.fromBlock(JournalBlock block) => _EditableBlock(
     block: block,
-    controller: block.type == JournalBlockType.text
+    controller:
+        block.type == JournalBlockType.text ||
+            block.type == JournalBlockType.heading
         ? TextEditingController(text: block.text)
         : null,
   );
@@ -377,6 +387,20 @@ class _BlockRow extends StatelessWidget {
           minLines: 3,
           enabled: enabled,
           onChanged: onTextChanged,
+        );
+      case JournalBlockType.heading:
+        return _HeadingBlockEditor(
+          block: block,
+          controller: controller,
+          enabled: enabled,
+          onTextChanged: onTextChanged,
+          onBlockChanged: onBlockChanged,
+        );
+      case JournalBlockType.table:
+        return _TableBlockEditor(
+          block: block,
+          enabled: enabled,
+          onChanged: onBlockChanged,
         );
       case JournalBlockType.image:
         return _ImageBlockEditor(
@@ -711,6 +735,214 @@ class _LinkBlockEditorState extends State<_LinkBlockEditor> {
           maxLines: 2,
           enabled: widget.enabled,
           onChanged: (_) => _emit(),
+        ),
+      ],
+    );
+  }
+}
+
+/// The editor view of a heading block: the text field (same
+/// controller pattern as a text block) plus the level picker —
+/// H1 largest, H6 smallest, matching the renderer.
+class _HeadingBlockEditor extends StatelessWidget {
+  const _HeadingBlockEditor({
+    required this.block,
+    required this.controller,
+    required this.enabled,
+    required this.onTextChanged,
+    required this.onBlockChanged,
+  });
+
+  final JournalBlock block;
+
+  final TextEditingController? controller;
+
+  final bool enabled;
+
+  final ValueChanged<String> onTextChanged;
+
+  final ValueChanged<JournalBlock> onBlockChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        TextField(
+          controller: controller,
+          decoration: const InputDecoration(
+            labelText: 'Heading',
+            border: OutlineInputBorder(),
+          ),
+          enabled: enabled,
+          onChanged: onTextChanged,
+        ),
+        const SizedBox(height: 8),
+        DropdownButton<int>(
+          value: block.headingLevel,
+          items: [
+            for (int level = 1; level <= 6; level++)
+              DropdownMenuItem<int>(
+                value: level,
+                child: Text('Heading $level'),
+              ),
+          ],
+          onChanged: enabled
+              ? (level) {
+                  if (level == null) return;
+                  onBlockChanged(
+                    block.copyWith(data: {...block.data, 'level': level}),
+                  );
+                }
+              : null,
+        ),
+      ],
+    );
+  }
+}
+
+/// The editor view of a table block: one text field per cell
+/// (first row is the header when [JournalBlock.tableHasHeader]
+/// is true), with buttons to add a row or a column and a
+/// header toggle — the same block a wiki import produces, so a
+/// journal or story can carry a real table too.
+class _TableBlockEditor extends StatelessWidget {
+  const _TableBlockEditor({
+    required this.block,
+    required this.enabled,
+    required this.onChanged,
+  });
+
+  final JournalBlock block;
+
+  final bool enabled;
+
+  final ValueChanged<JournalBlock> onChanged;
+
+  List<List<String>> get _rows {
+    final List<List<String>> rows = block.tableRows;
+    if (rows.isEmpty) {
+      return [
+        [''],
+      ];
+    }
+    return rows;
+  }
+
+  void _emit(List<List<String>> rows, {bool? hasHeader}) {
+    onChanged(
+      JournalBlock.table(rows, hasHeader: hasHeader ?? block.tableHasHeader),
+    );
+  }
+
+  void _setCell(int row, int column, String value) {
+    final List<List<String>> rows = _rows
+        .map((cells) => cells.toList())
+        .toList();
+    rows[row][column] = value;
+    _emit(rows);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final List<List<String>> rows = _rows;
+    final int columns = rows.fold<int>(
+      0,
+      (count, row) => row.length > count ? row.length : count,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const Icon(Icons.table_chart),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Table',
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+            ),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('Header row'),
+                Switch(
+                  value: block.tableHasHeader,
+                  onChanged: enabled
+                      ? (value) => _emit(rows, hasHeader: value)
+                      : null,
+                ),
+              ],
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (int row = 0; row < rows.length; row++)
+                Row(
+                  children: [
+                    for (int column = 0; column < columns; column++)
+                      SizedBox(
+                        width: 120,
+                        child: Padding(
+                          padding: const EdgeInsets.all(2),
+                          child: TextFormField(
+                            key: ValueKey('table-$row-$column'),
+                            // Uncontrolled, like the heading text
+                            // field's fallback: the key is stable
+                            // per cell position, so the typed text
+                            // survives the rebuild each keystroke
+                            // causes, and initialValue seeds it
+                            // from the stored block.
+                            initialValue: column < rows[row].length
+                                ? rows[row][column]
+                                : '',
+                            decoration: InputDecoration(
+                              hintText: row == 0 && block.tableHasHeader
+                                  ? 'Header'
+                                  : 'Cell',
+                              border: const OutlineInputBorder(),
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 8,
+                              ),
+                            ),
+                            enabled: enabled,
+                            onChanged: (value) => _setCell(row, column, value),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 4),
+        Wrap(
+          spacing: 8,
+          children: [
+            TextButton.icon(
+              onPressed: enabled
+                  ? () => _emit([...rows, List.filled(columns, '')])
+                  : null,
+              icon: const Icon(Icons.add),
+              label: const Text('Add row'),
+            ),
+            TextButton.icon(
+              onPressed: enabled
+                  ? () => _emit([
+                      for (final List<String> row in rows) [...row, ''],
+                    ])
+                  : null,
+              icon: const Icon(Icons.add),
+              label: const Text('Add column'),
+            ),
+          ],
         ),
       ],
     );
@@ -1199,6 +1431,163 @@ class _AddImageDialogState extends State<_AddImageDialog> {
 }
 
 /// Adds a post block: the gallery post link, pasted as a URL.
+/// The Add-heading dialog: the heading text and its level
+/// (H1–H6, default H2 — the same levels a wiki article
+/// carries).
+Future<JournalBlock?> _showAddHeadingDialog(BuildContext context) {
+  return showDialog<JournalBlock>(
+    context: context,
+    builder: (context) => const _AddHeadingDialog(),
+  );
+}
+
+class _AddHeadingDialog extends StatefulWidget {
+  const _AddHeadingDialog();
+
+  @override
+  State<_AddHeadingDialog> createState() => _AddHeadingDialogState();
+}
+
+class _AddHeadingDialogState extends State<_AddHeadingDialog> {
+  final TextEditingController _textController = TextEditingController();
+
+  int _level = 2;
+
+  @override
+  void dispose() {
+    _textController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Add heading'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _textController,
+            decoration: const InputDecoration(
+              labelText: 'Heading text',
+              border: OutlineInputBorder(),
+            ),
+            autofocus: true,
+          ),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<int>(
+            initialValue: _level,
+            decoration: const InputDecoration(
+              labelText: 'Level',
+              border: OutlineInputBorder(),
+            ),
+            items: [
+              for (int level = 1; level <= 6; level++)
+                DropdownMenuItem<int>(
+                  value: level,
+                  child: Text('Heading $level'),
+                ),
+            ],
+            onChanged: (level) {
+              if (level != null) setState(() => _level = level);
+            },
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(
+            JournalBlock.heading(_textController.text.trim(), level: _level),
+          ),
+          child: const Text('Add'),
+        ),
+      ],
+    );
+  }
+}
+
+/// The Add-table dialog: rows and columns (1–10 each), then an
+/// empty table the editor fills in cell by cell — the first row
+/// is the header.
+Future<JournalBlock?> _showAddTableDialog(BuildContext context) {
+  return showDialog<JournalBlock>(
+    context: context,
+    builder: (context) => const _AddTableDialog(),
+  );
+}
+
+class _AddTableDialog extends StatefulWidget {
+  const _AddTableDialog();
+
+  @override
+  State<_AddTableDialog> createState() => _AddTableDialogState();
+}
+
+class _AddTableDialogState extends State<_AddTableDialog> {
+  int _rows = 2;
+
+  int _columns = 2;
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Add table'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          DropdownButtonFormField<int>(
+            initialValue: _rows,
+            decoration: const InputDecoration(
+              labelText: 'Rows',
+              border: OutlineInputBorder(),
+            ),
+            items: [
+              for (int rows = 1; rows <= 10; rows++)
+                DropdownMenuItem<int>(value: rows, child: Text('$rows')),
+            ],
+            onChanged: (rows) {
+              if (rows != null) setState(() => _rows = rows);
+            },
+          ),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<int>(
+            initialValue: _columns,
+            decoration: const InputDecoration(
+              labelText: 'Columns',
+              border: OutlineInputBorder(),
+            ),
+            items: [
+              for (int columns = 1; columns <= 10; columns++)
+                DropdownMenuItem<int>(value: columns, child: Text('$columns')),
+            ],
+            onChanged: (columns) {
+              if (columns != null) setState(() => _columns = columns);
+            },
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(
+            JournalBlock.table(
+              List.generate(_rows, (_) => List.filled(_columns, '')),
+            ),
+          ),
+          child: const Text('Add'),
+        ),
+      ],
+    );
+  }
+}
+
 Future<String?> _showAddPostDialog(BuildContext context) {
   return showDialog<String>(
     context: context,

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:e1547/app/app.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
@@ -22,15 +24,18 @@ enum FeedsSearchTab { items, wikis }
 ///   and notes match too, so a saved item is findable by what
 ///   was written about it.
 /// - **Wikis** searches the wiki APIs remotely (WikiFur EN/ES,
-///   MLP Fandom wiki): one request per selected wiki, results
+///   MLP Fandom wiki, Wikipedia EN/ES, the e621 wiki and any
+///   user-added wiki): one request per selected wiki, results
 ///   with title, summary and link.
 ///
 /// The query field is shared; switching tabs with a query typed
 /// searches the new tab automatically.
 ///
 /// Tapping a feed item opens the in-app reader ([FeedReaderPage]);
-/// wiki results still open in the browser (they are search hits,
-/// not feed items with a body to read).
+/// tapping a wiki result opens the in-app wiki reader
+/// ([WikiReaderPage]) — the browser is never the default for a
+/// wiki article anymore (the Lore import still picks the result
+/// instead of opening it, via its own onTap).
 class FeedsSearchPage extends StatefulWidget {
   const FeedsSearchPage({
     super.key,
@@ -301,7 +306,19 @@ class _WikiTab extends StatefulWidget {
 class _WikiTabState extends State<_WikiTab> {
   late final WikiClient _client = widget.client ?? WikiClient();
 
+  late final StudioRepository _studio = StudioRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+
   WikiSite? _wiki;
+
+  /// The user-added wikis ([CustomWiki.asSite]), after the
+  /// built-ins in the chips and in the 'All wikis' search.
+  List<WikiSite> _customWikis = const [];
+
+  /// The downloaded wiki articles (saved marks whose key is a
+  /// wiki article link), shown in the Saved section at the top.
+  List<FeedMark> _savedWikis = const [];
 
   List<WikiSearchResult> _results = const [];
 
@@ -315,6 +332,46 @@ class _WikiTabState extends State<_WikiTab> {
   String? _error;
 
   String _searchedQuery = '';
+
+  /// Every wiki the tab searches: the built-ins plus the
+  /// user-added ones.
+  List<WikiSite> get _allWikis => [...wikiSites, ..._customWikis];
+
+  @override
+  void initState() {
+    super.initState();
+    StudioRepository.version.addListener(_onMarksChanged);
+    _reloadCustomWikis();
+    _reloadSavedWikis();
+  }
+
+  @override
+  void dispose() {
+    StudioRepository.version.removeListener(_onMarksChanged);
+    super.dispose();
+  }
+
+  void _onMarksChanged() {
+    unawaited(_reloadSavedWikis());
+  }
+
+  Future<void> _reloadCustomWikis() async {
+    final List<CustomWiki> customs = await _studio.allCustomWikis();
+    if (!mounted) return;
+    setState(() {
+      _customWikis = customs.map((wiki) => wiki.asSite).toList();
+      // A deleted custom wiki stops being the selection.
+      if (_wiki != null && !_allWikis.contains(_wiki)) _wiki = null;
+    });
+  }
+
+  Future<void> _reloadSavedWikis() async {
+    final List<FeedMark> saved = await _studio.listSavedFeedMarks();
+    if (!mounted) return;
+    setState(() {
+      _savedWikis = saved.where((mark) => isWikiArticleUrl(mark.key)).toList();
+    });
+  }
 
   @override
   void didUpdateWidget(_WikiTab oldWidget) {
@@ -342,7 +399,7 @@ class _WikiTabState extends State<_WikiTab> {
       _searchedQuery = query;
     });
     try {
-      final List<WikiSite> wikis = _wiki == null ? wikiSites : [_wiki!];
+      final List<WikiSite> wikis = _wiki == null ? _allWikis : [_wiki!];
       final Map<WikiSite, String> errors = {};
       final List<List<WikiSearchResult>> fetched = await Future.wait(
         wikis.map((wiki) async {
@@ -379,6 +436,7 @@ class _WikiTabState extends State<_WikiTab> {
           ).padding.add(defaultActionListPadding),
           child: Wrap(
             spacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               ChoiceChip(
                 label: const Text('All wikis'),
@@ -388,7 +446,7 @@ class _WikiTabState extends State<_WikiTab> {
                   _search();
                 },
               ),
-              for (final WikiSite wiki in wikiSites)
+              for (final WikiSite wiki in _allWikis)
                 ChoiceChip(
                   label: Text(wiki.name),
                   selected: _wiki == wiki,
@@ -397,6 +455,20 @@ class _WikiTabState extends State<_WikiTab> {
                     _search();
                   },
                 ),
+              // Adding and removing wikis lives here, next to
+              // the chips (not in the manage page — the chips
+              // are where the wikis are picked).
+              ActionChip(
+                avatar: const Icon(Icons.add, size: 18),
+                label: const Text('Add wiki'),
+                onPressed: () async {
+                  final bool? changed = await showDialog<bool>(
+                    context: context,
+                    builder: (context) => const _ManageWikisDialog(),
+                  );
+                  if (changed == true) _reloadCustomWikis();
+                },
+              ),
             ],
           ),
         ),
@@ -407,12 +479,31 @@ class _WikiTabState extends State<_WikiTab> {
 
   Widget _resultsView() {
     if (widget.query.isEmpty) {
-      return const _SearchHint(
-        icon: Icons.menu_book,
-        title: 'Search the wikis',
-        body:
-            'WikiFur (English and Español) and the MLP Fandom wiki — '
-            'type a query above to search their articles.',
+      if (_savedWikis.isEmpty) {
+        return const _SearchHint(
+          icon: Icons.menu_book,
+          title: 'Search the wikis',
+          body:
+              'WikiFur (English and Español), the MLP Fandom wiki, '
+              'Wikipedia (English and Español) and your own added '
+              'wikis — type a query above to search their articles.',
+        );
+      }
+      return ListView(
+        padding: LimitedWidthLayout.of(
+          context,
+        ).padding.add(defaultActionListPadding),
+        children: [
+          _savedSection(),
+          const _SearchHint(
+            icon: Icons.menu_book,
+            title: 'Search the wikis',
+            body:
+                'WikiFur (English and Español), the MLP Fandom wiki, '
+                'Wikipedia (English and Español) and your own added '
+                'wikis — type a query above to search their articles.',
+          ),
+        ],
       );
     }
     if (_loading) {
@@ -425,10 +516,18 @@ class _WikiTabState extends State<_WikiTab> {
       );
     }
     if (_results.isEmpty && _errors.isEmpty) {
-      return _SearchHint(
-        icon: Icons.search_off,
-        title: 'No matches',
-        body: 'No wiki article matches "$_searchedQuery".',
+      return ListView(
+        padding: LimitedWidthLayout.of(
+          context,
+        ).padding.add(defaultActionListPadding),
+        children: [
+          if (_savedWikis.isNotEmpty) _savedSection(),
+          _SearchHint(
+            icon: Icons.search_off,
+            title: 'No matches',
+            body: 'No wiki article matches "$_searchedQuery".',
+          ),
+        ],
       );
     }
     return ListView(
@@ -436,6 +535,7 @@ class _WikiTabState extends State<_WikiTab> {
         context,
       ).padding.add(defaultActionListPadding),
       children: [
+        if (_savedWikis.isNotEmpty) _savedSection(),
         for (final MapEntry<WikiSite, String> error in _errors.entries)
           Card(
             child: Padding(
@@ -462,8 +562,25 @@ class _WikiTabState extends State<_WikiTab> {
             ),
           ),
         for (final WikiSearchResult result in _results)
-          WikiSearchResultCard(result: result),
+          WikiSearchResultCard(result: result, wikiClient: _client),
       ],
+    );
+  }
+
+  /// The Saved section at the top: the downloaded wiki
+  /// articles, opening in the reader from their stored blocks
+  /// (offline — no fetch).
+  Widget _savedSection() {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Saved', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 4),
+          for (final FeedMark mark in _savedWikis) FeedMarkCard(mark: mark),
+        ],
+      ),
     );
   }
 }
@@ -472,22 +589,47 @@ class _WikiTabState extends State<_WikiTab> {
 /// wikis are Cards, never list rows, in every section): the
 /// wiki's name as a chip, the FULL title, and the summary
 /// preview (up to 3 lines; Fandom results carry no summary, so
-/// no preview there). Tapping opens the article in the browser,
-/// or calls [onTap] when given (the Lore import dialog picks
-/// the result instead of opening it).
+/// no preview there). Tapping opens the article in the in-app
+/// wiki reader ([WikiReaderPage]), or calls [onTap] when given
+/// (the Lore import dialog picks the result instead of opening
+/// it).
 class WikiSearchResultCard extends StatelessWidget {
-  const WikiSearchResultCard({super.key, required this.result, this.onTap});
+  const WikiSearchResultCard({
+    super.key,
+    required this.result,
+    this.onTap,
+    this.wikiClient,
+  });
 
   final WikiSearchResult result;
 
   final VoidCallback? onTap;
+
+  /// The client the default tap fetches the article with
+  /// (the search page's client — a test seam; production
+  /// passes nothing and gets a real client).
+  final WikiClient? wikiClient;
 
   @override
   Widget build(BuildContext context) {
     return Card(
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: onTap ?? () => launch(result.url),
+        onTap:
+            onTap ??
+            () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (context) => WikiReaderPage.load(
+                  title: result.title,
+                  wikiName: result.wiki.name,
+                  articleUrl: result.url,
+                  loader: () => (wikiClient ?? WikiClient()).fetchArticle(
+                    result.wiki,
+                    result.title,
+                  ),
+                ),
+              ),
+            ),
         child: Padding(
           padding: const EdgeInsets.all(12),
           child: Column(
@@ -521,6 +663,185 @@ class WikiSearchResultCard extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// The Add / manage wikis dialog (the "Add wiki" chip next to
+/// the wiki search chips): lists the user-added wikis with a
+/// delete button each, and the add form — name, `api.php` URL
+/// and article base URL (any MediaWiki wiki). Returns true when
+/// anything changed, so the tab reloads its chips.
+class _ManageWikisDialog extends StatefulWidget {
+  const _ManageWikisDialog();
+
+  @override
+  State<_ManageWikisDialog> createState() => _ManageWikisDialogState();
+}
+
+class _ManageWikisDialogState extends State<_ManageWikisDialog> {
+  late final StudioRepository _repository = StudioRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+
+  final TextEditingController _nameController = TextEditingController();
+
+  final TextEditingController _apiController = TextEditingController();
+
+  final TextEditingController _articleController = TextEditingController();
+
+  late Future<List<CustomWiki>> _wikisFuture = _load();
+
+  bool _changed = false;
+
+  String? _error;
+
+  Future<List<CustomWiki>> _load() => _repository.allCustomWikis();
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _apiController.dispose();
+    _articleController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _add() async {
+    final String name = _nameController.text.trim();
+    final String apiUrl = _apiController.text.trim();
+    final String articleUrl = _articleController.text.trim();
+    if (name.isEmpty || apiUrl.isEmpty || articleUrl.isEmpty) {
+      setState(() => _error = 'Name, API URL and article URL are all needed.');
+      return;
+    }
+    if (Uri.tryParse(apiUrl)?.hasScheme != true ||
+        Uri.tryParse(articleUrl)?.hasScheme != true) {
+      setState(() => _error = 'Both URLs need a scheme (https://…).');
+      return;
+    }
+    await _repository.addCustomWiki(
+      name: name,
+      apiUrl: apiUrl,
+      articleUrl: articleUrl,
+    );
+    if (!mounted) return;
+    setState(() {
+      _changed = true;
+      _error = null;
+      _wikisFuture = _load();
+      _nameController.clear();
+      _apiController.clear();
+      _articleController.clear();
+    });
+  }
+
+  Future<void> _delete(CustomWiki wiki) async {
+    await _repository.deleteCustomWiki(wiki.id);
+    if (!mounted) return;
+    setState(() {
+      _changed = true;
+      _wikisFuture = _load();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Your wikis'),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              FutureBuilder<List<CustomWiki>>(
+                future: _wikisFuture,
+                builder: (context, snapshot) {
+                  final List<CustomWiki> wikis = snapshot.data ?? const [];
+                  if (wikis.isEmpty) {
+                    return const Padding(
+                      padding: EdgeInsets.only(bottom: 8),
+                      child: Text('No wikis added yet.'),
+                    );
+                  }
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final CustomWiki wiki in wikis)
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(Icons.menu_book),
+                          title: Text(wiki.name),
+                          subtitle: Text(
+                            wiki.apiUrl,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          trailing: IconButton(
+                            icon: const Icon(Icons.delete),
+                            tooltip: 'Delete wiki',
+                            onPressed: () => _delete(wiki),
+                          ),
+                        ),
+                      const Divider(),
+                    ],
+                  );
+                },
+              ),
+              const Text(
+                'Add a wiki',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _nameController,
+                decoration: const InputDecoration(
+                  labelText: 'Name',
+                  hintText: 'My Wiki',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _apiController,
+                decoration: const InputDecoration(
+                  labelText: 'API URL',
+                  hintText: 'https://example.com/w/api.php',
+                  border: OutlineInputBorder(),
+                ),
+                keyboardType: TextInputType.url,
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _articleController,
+                decoration: const InputDecoration(
+                  labelText: 'Article URL',
+                  hintText: 'https://example.com/wiki/',
+                  border: OutlineInputBorder(),
+                ),
+                keyboardType: TextInputType.url,
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 8),
+                Text(_error!, style: const TextStyle(color: Colors.red)),
+              ],
+              const SizedBox(height: 8),
+              FilledButton.icon(
+                onPressed: _add,
+                icon: const Icon(Icons.add),
+                label: const Text('Add wiki'),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(_changed),
+          child: const Text('Done'),
+        ),
+      ],
     );
   }
 }

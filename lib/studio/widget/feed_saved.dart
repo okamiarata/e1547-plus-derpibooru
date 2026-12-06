@@ -18,7 +18,7 @@ FeedItem feedItemFromMark(FeedMark mark) => FeedItem(
 );
 
 /// Which saved-marks list a [_FeedMarksPage] shows.
-enum _FeedMarksMode { favorites, history }
+enum _FeedMarksMode { favorites, history, saved }
 
 /// The Feeds Favorites page (`/feeds/favorites`): all feed items
 /// (and journals) marked as favorite, as Cards. The filter chips
@@ -41,6 +41,104 @@ class FeedHistoryPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) =>
       const _FeedMarksPage(title: 'History', mode: _FeedMarksMode.history);
+}
+
+/// The Feeds Saved page (`/feeds/saved`): all downloaded feed
+/// items and wiki articles, as Cards — the offline copies
+/// (Download in the "+" menu), newest download first. A saved
+/// wiki article opens in the wiki reader from its stored
+/// blocks; a saved feed item opens in the feed reader from its
+/// stored body (see [WikiReaderPage] and [FeedReaderPage]).
+class FeedSavedPage extends StatelessWidget {
+  const FeedSavedPage({super.key});
+
+  @override
+  Widget build(BuildContext context) =>
+      const _FeedMarksPage(title: 'Saved', mode: _FeedMarksMode.saved);
+}
+
+/// One saved mark as a Card, shared by the saved sections and
+/// the Feeds page's Saved view: a journal mark renders with
+/// the journal card, a wiki mark with the wiki article card
+/// (opening the reader from the stored blocks offline), a feed
+/// mark with the feed card built from its snapshot.
+class FeedMarkCard extends StatelessWidget {
+  const FeedMarkCard({super.key, required this.mark});
+
+  final FeedMark mark;
+
+  @override
+  Widget build(BuildContext context) {
+    final int? journalId = mark.journalId;
+    if (journalId != null) {
+      return _JournalMarkCard(mark: mark, journalId: journalId);
+    }
+    if (isWikiArticleUrl(mark.key)) {
+      return _WikiMarkCard(mark: mark);
+    }
+    return FeedItemCard(key: ValueKey(mark.key), item: feedItemFromMark(mark));
+  }
+}
+
+/// One saved wiki article: the wiki name + title as a Card,
+/// opening the wiki reader from the stored blocks (offline —
+/// no fetch, the blocks ARE the download).
+class _WikiMarkCard extends StatelessWidget {
+  const _WikiMarkCard({required this.mark});
+
+  final FeedMark mark;
+
+  @override
+  Widget build(BuildContext context) {
+    final List<JournalBlock> blocks = journalBlocksFromJson(mark.content);
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: blocks.isEmpty
+            ? null
+            : () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (context) => WikiReaderPage(
+                    article: WikiArticle(
+                      title: mark.title ?? mark.key,
+                      wikiName: mark.feedTitle ?? 'Wiki',
+                      articleUrl: mark.key,
+                      blocks: blocks,
+                    ),
+                  ),
+                ),
+              ),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.menu_book, size: 18),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      mark.feedTitle ?? 'Wiki',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                  const Icon(Icons.download, size: 18),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                mark.title ?? mark.key,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              if (blocks.isEmpty)
+                const Text('This download has no stored content.'),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _FeedMarksPage extends StatefulWidget {
@@ -99,6 +197,9 @@ class _FeedMarksPageState extends State<_FeedMarksPage> {
   Future<List<FeedMark>> _load() {
     if (widget.mode == _FeedMarksMode.history) {
       return _repository.listReadFeedMarks();
+    }
+    if (widget.mode == _FeedMarksMode.saved) {
+      return _repository.listSavedFeedMarks();
     }
     return _watchLaterOnly
         ? _repository.listWatchLaterFeedMarks()
@@ -192,6 +293,12 @@ class _FeedMarksPageState extends State<_FeedMarksPage> {
         'Items you mark as read (the "+" menu on a feed card) '
             'show up here.',
       ),
+      _FeedMarksMode.saved => (
+        'Nothing downloaded yet',
+        'Items you download (the "+" menu on a feed card or a '
+            'wiki article) show up here, and open offline from '
+            'their stored copy.',
+      ),
       _FeedMarksMode.favorites =>
         _watchLaterOnly
             ? (
@@ -227,15 +334,10 @@ class _FeedMarksPageState extends State<_FeedMarksPage> {
   }
 
   /// One saved item: a journal mark renders with the journal
-  /// card, a feed mark with the feed card built from its
-  /// snapshot.
-  Widget _markCard(FeedMark mark) {
-    final int? journalId = mark.journalId;
-    if (journalId != null) {
-      return _JournalMarkCard(mark: mark, journalId: journalId);
-    }
-    return FeedItemCard(key: ValueKey(mark.key), item: feedItemFromMark(mark));
-  }
+  /// card, a wiki mark with the wiki article card, a feed mark
+  /// with the feed card built from its snapshot (see
+  /// [FeedMarkCard]).
+  Widget _markCard(FeedMark mark) => FeedMarkCard(mark: mark);
 }
 
 /// One saved journal entry in the Favorites / History lists,

@@ -10,6 +10,9 @@ import 'package:flutter/foundation.dart';
 /// payload whose keys depend on the type:
 ///
 /// - `text`: `{'text': String}` — a paragraph of plain text.
+/// - `heading`: `{'text': String, 'level': int}` — a heading,
+///   level 1–6 (wiki article headings and manual section
+///   titles); renders bold and larger, bigger for lower levels.
 /// - `image`: `{'kind': 'file' | 'url' | 'post', 'value': String,
 ///   'caption': String?}` — an image by local file name, direct
 ///   URL, or post link (resolved to its image URL by the caller,
@@ -17,6 +20,10 @@ import 'package:flutter/foundation.dart';
 /// - `grid`: `{'images': [image payload, ...]}` — several images
 ///   shown together in a grid; each entry has the same payload
 ///   as an image block (`kind`, `value`, `caption`).
+/// - `table`: `{'rows': [[cell, ...], ...], 'hasHeader': bool}` —
+///   a table; the first row is the header when `hasHeader` is
+///   true (a wiki table with `<th>` cells, or a DText `[table]`
+///   whose first row uses `[th]`), else a plain first row.
 /// - `character`: `{'character_id': int}` — a character from the
 ///   gallery (own character or mainstream).
 /// - `post`: `{'url': String}` — a gallery post link.
@@ -35,8 +42,10 @@ import 'package:flutter/foundation.dart';
 /// with their payload kept in `data`, never thrown on.
 enum JournalBlockType {
   text('Text'),
+  heading('Heading'),
   image('Image'),
   grid('Image grid'),
+  table('Table'),
   character('Character'),
   post('Post'),
   reference('Reference'),
@@ -67,6 +76,13 @@ class JournalBlock {
   factory JournalBlock.text(String text) =>
       JournalBlock(type: JournalBlockType.text, data: {'text': text});
 
+  /// A heading: [level] 1–6, clamped (a wiki `h1` is level 1,
+  /// a DText `h6.` is level 6).
+  factory JournalBlock.heading(String text, {int level = 2}) => JournalBlock(
+    type: JournalBlockType.heading,
+    data: {'text': text, 'level': level.clamp(1, 6)},
+  );
+
   /// An image: [kind] is `'file'` (a local file name), `'url'`
   /// (a direct image URL) or `'post'` (a post link).
   factory JournalBlock.image({
@@ -94,6 +110,18 @@ class JournalBlock {
           .map((block) => block.data)
           .toList(),
     },
+  );
+
+  /// A table: [rows] are the cell texts, row by row; the first
+  /// row is the header when [hasHeader] is true (a wiki table
+  /// with `<th>` cells, or a DText `[table]` / `[ltable]` whose
+  /// first row uses `[th]` / is the pipe header row).
+  factory JournalBlock.table(
+    List<List<String>> rows, {
+    bool hasHeader = true,
+  }) => JournalBlock(
+    type: JournalBlockType.table,
+    data: {'rows': rows, 'hasHeader': hasHeader},
   );
 
   /// A character from the gallery.
@@ -148,6 +176,26 @@ class JournalBlock {
 
   /// The text of a text block, else ''.
   String get text => data['text'] as String? ?? '';
+
+  /// The level of a heading block (1–6, default 2).
+  int get headingLevel {
+    final int level = (data['level'] as num?)?.toInt() ?? 2;
+    return level.clamp(1, 6);
+  }
+
+  /// The rows of a table block, as cell texts (malformed rows
+  /// are skipped, never thrown on).
+  List<List<String>> get tableRows {
+    final Object? raw = data['rows'];
+    if (raw is! List) return const [];
+    return raw
+        .whereType<List>()
+        .map((row) => row.map((cell) => cell?.toString() ?? '').toList())
+        .toList();
+  }
+
+  /// Whether a table block's first row is its header.
+  bool get tableHasHeader => data['hasHeader'] as bool? ?? true;
 
   /// The kind of an image block (`'file'` / `'url'` / `'post'`).
   String get imageKind => data['kind'] as String? ?? 'url';

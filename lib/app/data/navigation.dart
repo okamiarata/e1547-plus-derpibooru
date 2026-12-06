@@ -170,6 +170,20 @@ final List<RouterDrawerDestination> rootDestintations = [
     visible: _visibleInViewer,
   ),
   NamedRouterDrawerDestination(
+    path: '/wiki',
+    name: 'Wiki / Tags',
+    icon: const Icon(Icons.menu_book),
+    // The Gallery wiki (Part C): the tag's about, scoped to
+    // the current gallery source's wiki only (e621 wiki for
+    // e621/blep.art, the Philomena tag description for
+    // Philomena hosts, WikiFur + Wikipedia as fallback) —
+    // plus the downloaded wikis for this source.
+    builder: (context) => const WikiTagsPage(),
+    unique: true,
+    group: _drawerCollectionsGroup,
+    visible: _visibleInViewer,
+  ),
+  NamedRouterDrawerDestination(
     path: '/forum',
     name: 'Forum',
     icon: const Icon(Icons.forum),
@@ -444,6 +458,19 @@ final List<RouterDrawerDestination> rootDestintations = [
     // global History entry — the feeds one must stay
     // distinguishable.
     builder: (context) => const FeedHistoryPage(),
+    unique: true,
+    group: _drawerFeedsGroup,
+    visible: _visibleInFeeds,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/feeds/saved',
+    name: 'Feed Saved',
+    icon: const Icon(Icons.download),
+    // The downloaded feed items and wiki articles (Part C):
+    // the offline copies, newest download first. Named 'Feed
+    // Saved' like the other feeds sections, and reachable from
+    // the Feeds page's Saved button and Saved chip too.
+    builder: (context) => const FeedSavedPage(),
     unique: true,
     group: _drawerFeedsGroup,
     visible: _visibleInFeeds,

@@ -31,8 +31,8 @@ void main() {
       await sqlite.close();
     });
 
-    test('schemaVersion is 23', () async {
-      expect(sqlite.schemaVersion, 23);
+    test('schemaVersion is 24', () async {
+      expect(sqlite.schemaVersion, 24);
     });
 
     test('a story round-trips its cover, tags and category', () async {
@@ -238,7 +238,7 @@ void main() {
 
       // Reopen with the app database: the 22 -> 23 upgrade runs.
       final AppDatabase sqlite = AppDatabase(NativeDatabase(file));
-      expect(sqlite.schemaVersion, 23);
+      expect(sqlite.schemaVersion, 24);
       final CharacterRepository characters = CharacterRepository(
         database: sqlite,
       );
@@ -327,6 +327,22 @@ CREATE TABLE studio_notes_table (
   hero_image TEXT,
   hero_mode TEXT,
   created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+-- The real v22 schema creates feed_marks too (without the v24
+-- saved/content columns): the v24 migration ALTERs it, so the
+-- fixture must include it or the migration fails on a table a
+-- real v22 install always has.
+CREATE TABLE IF NOT EXISTS feed_marks (
+  key TEXT PRIMARY KEY,
+  favorite INTEGER NOT NULL DEFAULT 0,
+  watch_later INTEGER NOT NULL DEFAULT 0,
+  read INTEGER NOT NULL DEFAULT 0,
+  custom_tags TEXT NOT NULL DEFAULT '[]',
+  notes TEXT NOT NULL DEFAULT '',
+  title TEXT,
+  feed_title TEXT,
+  image_url TEXT,
   updated_at TEXT NOT NULL
 );
 ''';

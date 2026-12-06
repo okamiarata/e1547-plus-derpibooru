@@ -1,0 +1,393 @@
+import 'package:e1547/studio/data/feed.dart';
+import 'package:e1547/studio/data/feed_client.dart';
+import 'package:e1547/studio/data/furaffinity_feed.dart';
+
+/// A feed the app recommends in the add-feed dialog: one tap
+/// subscribes with the preset category, no URL to type. All
+/// ten were verified live 2026-12-05 (see
+/// `hidden_files/feed-recommendations-blacklist.md`); a `note`
+/// carries the recency or format caveat the card shows under
+/// the description, so Okami sees it before subscribing.
+class FeedRecommendation {
+  const FeedRecommendation({
+    required this.name,
+    required this.url,
+    required this.category,
+    required this.description,
+    this.note,
+  });
+
+  /// Display name on the card.
+  final String name;
+
+  /// The feed URL to subscribe to.
+  final String url;
+
+  /// The category the subscription gets.
+  final FeedCategory category;
+
+  /// One-line description on the card.
+  final String description;
+
+  /// Recency or format caveat, shown under the description
+  /// when present (e.g. "Text-only items — no images").
+  final String? note;
+}
+
+/// The FurAffinity feed: not a URL feed — the virtual
+/// `furaffinity://feed` subscription, read in-app from the
+/// watched-submissions home feed (see `FurAffinityFeedSource`).
+/// It is listed first in the Recommended section, but subscribing
+/// needs a signed-in FurAffinity account: the dialog checks that
+/// first and opens the sign-in flow instead when there is none
+/// (the card's note then reads "Sign in to FurAffinity first").
+const FeedRecommendation furAffinityFeedRecommendation = FeedRecommendation(
+  name: 'FurAffinity',
+  url: furAffinityFeedUrl,
+  category: FeedCategory.general,
+  description: 'New submissions from the artists you watch on FurAffinity.',
+  note: 'Read in the app, newest first — no RSS.',
+);
+
+/// The recommended fixed feeds, in card order.
+const List<FeedRecommendation> recommendedFeeds = [
+  FeedRecommendation(
+    name: 'Furry Refuge',
+    url: 'https://kill-the-newsletter.com/feeds/3j2ds69kgk1j5q55omb4.xml',
+    category: FeedCategory.news,
+    description: 'Furry news newsletter, daily.',
+  ),
+  FeedRecommendation(
+    name: 'Equestria Daily',
+    url: 'https://www.equestriadaily.com/feeds/posts/default',
+    category: FeedCategory.news,
+    description: 'MLP news, art and community posts.',
+  ),
+  FeedRecommendation(
+    name: 'PonyLatino',
+    url: 'https://www.ponylatino.com/feeds/posts/default',
+    category: FeedCategory.news,
+    description: 'Noticias MLP en español.',
+  ),
+  FeedRecommendation(
+    name: 'Furry Times',
+    url: 'https://furrytimes.net/feed/',
+    category: FeedCategory.news,
+    description: 'Furry news and con coverage.',
+  ),
+  FeedRecommendation(
+    name: 'InFurNation',
+    url: 'https://www.infurnation.com/feed/',
+    category: FeedCategory.news,
+    description: 'Furry news and the Good Furry Awards.',
+  ),
+  FeedRecommendation(
+    name: 'Flayrah',
+    url: 'https://www.flayrah.com/rss.xml',
+    category: FeedCategory.news,
+    description: 'Furry news and culture, very active.',
+  ),
+  FeedRecommendation(
+    name: 'Canterlot Comics',
+    url: 'https://www.canterlotcomics.com/news/rss',
+    category: FeedCategory.news,
+    description: 'Weekly comics news roundup.',
+    note: 'Text-only items — no images.',
+  ),
+  FeedRecommendation(
+    name: 'Equestria Gaming',
+    url: 'https://www.equestriagaming.net/feeds/posts/default',
+    category: FeedCategory.games,
+    description: 'Pony games news.',
+    note: 'Last post 12 Nov 2026 — may be slowing down.',
+  ),
+  FeedRecommendation(
+    name: 'Furry Writers\u2019 Guild',
+    url: 'https://furrywritersguild.com/feed/',
+    category: FeedCategory.community,
+    description: 'Furry writing news and open markets.',
+    note: 'Monthly newsletter, mostly text.',
+  ),
+  FeedRecommendation(
+    name: 'Horse Music Herald',
+    url: 'https://horsemusicherald.com/feed/',
+    category: FeedCategory.music,
+    description: 'Pony music videos.',
+    note:
+        'Last post May 2026 — possibly on hiatus. Items are YouTube embeds; '
+        'covers come from the video thumbnail.',
+  ),
+];
+
+/// What kind of input a resolver card asks for, and how the
+/// answer becomes a feed URL.
+enum FeedResolverKind {
+  youTube,
+  instagram,
+  tumblr,
+  patreon,
+  internetArchive,
+  spotify,
+  soundCloud,
+}
+
+/// A recommendation that needs one input before subscribing:
+/// tap the card, type a username / blog / creator / show /
+/// channel, the app resolves it to a feed URL and subscribes.
+/// The feed URL is built from public routes (OpenRSS, native
+/// RSS, SoundCloud's native feed) — no account, no key.
+class FeedResolverRecommendation {
+  const FeedResolverRecommendation({
+    required this.kind,
+    required this.name,
+    required this.category,
+    required this.description,
+    required this.inputLabel,
+    required this.inputHint,
+    this.note,
+  });
+
+  final FeedResolverKind kind;
+
+  /// Display name on the card.
+  final String name;
+
+  /// The category the subscription gets.
+  final FeedCategory category;
+
+  /// One-line description on the card.
+  final String description;
+
+  /// Label of the input the card opens.
+  final String inputLabel;
+
+  /// Placeholder of the input the card opens.
+  final String inputHint;
+
+  /// Caveat shown under the description when present (e.g.
+  /// "Public posts only").
+  final String? note;
+
+  /// Resolves the user's input to a feed URL, or null when it
+  /// cannot be turned into one (the dialog shows an error
+  /// instead of subscribing). The YouTube and SoundCloud
+  /// resolvers read a page to find the ID; the rest build the
+  /// URL from the input alone and never touch the network.
+  Future<String?> resolve(FeedClient client, String input) {
+    switch (kind) {
+      case FeedResolverKind.youTube:
+        return client.youTubeFeedUrl(input);
+      case FeedResolverKind.instagram:
+        return Future.value(instagramFeedUrl(input));
+      case FeedResolverKind.tumblr:
+        return Future.value(tumblrFeedUrl(input));
+      case FeedResolverKind.patreon:
+        return Future.value(patreonFeedUrl(input));
+      case FeedResolverKind.internetArchive:
+        return Future.value(internetArchiveFeedUrl(input));
+      case FeedResolverKind.spotify:
+        return Future.value(spotifyFeedUrl(input));
+      case FeedResolverKind.soundCloud:
+        return client.resolveSoundCloudFeed(input);
+    }
+  }
+}
+
+/// The resolver cards, in card order.
+const List<FeedResolverRecommendation> feedResolverRecommendations = [
+  FeedResolverRecommendation(
+    kind: FeedResolverKind.youTube,
+    name: 'YouTube channel',
+    category: FeedCategory.videos,
+    description:
+        'Any channel: paste its URL, @handle, /user/ or /c/ link, or a playlist URL.',
+    inputLabel: 'Channel URL, @handle or playlist',
+    inputHint: 'https://www.youtube.com/@okamiarata',
+  ),
+  FeedResolverRecommendation(
+    kind: FeedResolverKind.instagram,
+    name: 'Instagram user',
+    category: FeedCategory.general,
+    description: 'Posts from a public Instagram profile, via OpenRSS.',
+    inputLabel: 'Instagram username',
+    inputHint: 'nasa',
+  ),
+  FeedResolverRecommendation(
+    kind: FeedResolverKind.tumblr,
+    name: 'Tumblr blog',
+    category: FeedCategory.general,
+    description: 'A Tumblr blog\u2019s native RSS feed — no bridge needed.',
+    inputLabel: 'Blog name or URL',
+    inputHint: 'staff',
+  ),
+  FeedResolverRecommendation(
+    kind: FeedResolverKind.patreon,
+    name: 'Patreon creator',
+    category: FeedCategory.community,
+    description: 'A creator\u2019s public posts, via OpenRSS.',
+    inputLabel: 'Creator name or page URL',
+    inputHint: 'radiowarnerd',
+    note: 'Public posts only — paywalled posts are not in the feed.',
+  ),
+  FeedResolverRecommendation(
+    kind: FeedResolverKind.internetArchive,
+    name: 'Internet Archive member',
+    category: FeedCategory.general,
+    description: 'A member\u2019s uploads, via OpenRSS.',
+    inputLabel: 'Member name or profile URL',
+    inputHint: '@chrisfreeland27',
+  ),
+  FeedResolverRecommendation(
+    kind: FeedResolverKind.spotify,
+    name: 'Spotify show',
+    category: FeedCategory.music,
+    description: 'New episodes of a Spotify podcast, via OpenRSS.',
+    inputLabel: 'Show URL or ID',
+    inputHint: 'https://open.spotify.com/show/4rOoJ6Egrf8K2IrywzwOMk',
+    note:
+        'Podcasts only. Episodes carry no audio in the feed — no in-app '
+        'playback, episodes open in Spotify.',
+  ),
+  FeedResolverRecommendation(
+    kind: FeedResolverKind.soundCloud,
+    name: 'SoundCloud user',
+    category: FeedCategory.music,
+    description:
+        'A creator\u2019s tracks with playable audio, from SoundCloud\u2019s native feed.',
+    inputLabel: 'SoundCloud username',
+    inputHint: 'eelkekleijn',
+  ),
+];
+
+/// A bare name, an `@name`, or a profile URL — the username
+/// part, or null when the input carries nothing usable.
+String? _usernameFromInput(String input) {
+  final String trimmed = input.trim().replaceAll(RegExp(r'^@+'), '');
+  if (trimmed.isEmpty) return null;
+  final Uri? uri = Uri.tryParse(trimmed);
+  if (uri != null && uri.hasScheme && uri.host.isNotEmpty) {
+    final List<String> segments = uri.pathSegments
+        .where((segment) => segment.isNotEmpty)
+        .toList();
+    if (segments.isEmpty) return null;
+    return segments.first;
+  }
+  final String name = trimmed.split('/').first.trim();
+  if (name.isEmpty) return null;
+  return name;
+}
+
+/// The OpenRSS feed for an Instagram profile: a username,
+/// `@username`, or profile URL becomes
+/// `openrss.org/feed/www.instagram.com/<user>`. Instagram has
+/// no native feeds — this is the only working route (verified
+/// 2026-12-05 on `openrss.org/feed/www.instagram.com/nasa`).
+String? instagramFeedUrl(String input) {
+  final String? username = _usernameFromInput(input);
+  if (username == null) return null;
+  return 'https://openrss.org/feed/www.instagram.com/$username';
+}
+
+/// A Tumblr blog's native RSS feed — no bridge needed (verified
+/// 2026-12-05 on `staff.tumblr.com/rss`). A blog name, a
+/// `<blog>.tumblr.com` URL or a full `/rss` URL all work; the
+/// blog name is the first path segment of a tumblr.com URL, or
+/// the bare name before any dot.
+String? tumblrFeedUrl(String input) {
+  final String trimmed = input.trim();
+  if (trimmed.isEmpty) return null;
+  final Uri? uri = Uri.tryParse(trimmed);
+  if (uri != null && uri.hasScheme && uri.host.isNotEmpty) {
+    if (!uri.host.endsWith('tumblr.com')) return null;
+    if (uri.path.endsWith('/rss')) return trimmed;
+    final String host = uri.host;
+    final String blog = host == 'tumblr.com'
+        ? uri.pathSegments.firstOrNull ?? ''
+        : host.split('.').first;
+    if (blog.isEmpty) return null;
+    return 'https://$blog.tumblr.com/rss';
+  }
+  final String blog = trimmed
+      .split('/')
+      .first
+      .split('.')
+      .first
+      .replaceAll(RegExp(r'^@+'), '')
+      .trim();
+  if (blog.isEmpty) return null;
+  return 'https://$blog.tumblr.com/rss';
+}
+
+/// A Patreon creator's public-posts feed, via OpenRSS: prepend
+/// `openrss.org/` to the creator page (verified 2026-12-05 on
+/// `openrss.org/www.patreon.com/radiowarnerd`). A bare creator
+/// name becomes `openrss.org/www.patreon.com/<name>`; a full
+/// patreon.com URL (including a `/cw/<creator>/posts` page)
+/// keeps its path. Only public posts are reachable — paywalled
+/// content is not in the feed.
+String? patreonFeedUrl(String input) {
+  final String trimmed = input.trim();
+  if (trimmed.isEmpty) return null;
+  final Uri? uri = Uri.tryParse(trimmed);
+  if (uri != null && uri.hasScheme && uri.host.isNotEmpty) {
+    if (uri.host != 'www.patreon.com' && uri.host != 'patreon.com') {
+      return null;
+    }
+    final String path = uri.path.replaceAll(RegExp(r'/$'), '');
+    if (path.isEmpty) return null;
+    return 'https://openrss.org/www.patreon.com$path';
+  }
+  if (trimmed.contains('/')) return null;
+  return 'https://openrss.org/www.patreon.com/$trimmed';
+}
+
+/// An Internet Archive member's uploads feed, via OpenRSS
+/// (verified 2026-12-05 on
+/// `openrss.org/archive.org/details/@chrisfreeland27`). A
+/// `@member` name or a full `archive.org/details/<@member>` URL.
+String? internetArchiveFeedUrl(String input) {
+  final String trimmed = input.trim();
+  if (trimmed.isEmpty) return null;
+  final Uri? uri = Uri.tryParse(trimmed);
+  if (uri != null && uri.hasScheme && uri.host.isNotEmpty) {
+    if (uri.host != 'archive.org' && uri.host != 'www.archive.org') {
+      return null;
+    }
+    final String path = uri.path.replaceAll(RegExp(r'/$'), '');
+    if (!path.startsWith('/details/')) return null;
+    return 'https://openrss.org/archive.org$path';
+  }
+  final String member = trimmed.startsWith('@') ? trimmed : '@$trimmed';
+  return 'https://openrss.org/archive.org/details/$member';
+}
+
+/// A Spotify show's new-episodes feed, via OpenRSS — podcasts
+/// only (verified 2026-12-05 on The Joe Rogan Experience).
+/// A show URL or a bare show ID becomes
+/// `openrss.org/feed/open.spotify.com/show/<id>`. The items
+/// carry no audio: the feed is a list of new episodes, not a
+/// player.
+String? spotifyFeedUrl(String input) {
+  final String trimmed = input.trim();
+  if (trimmed.isEmpty) return null;
+  final Uri? uri = Uri.tryParse(trimmed);
+  if (uri != null && uri.hasScheme && uri.host.isNotEmpty) {
+    if (uri.host == 'openrss.org') return trimmed;
+    if (uri.host != 'open.spotify.com') return null;
+    final List<String> segments = uri.pathSegments;
+    if (segments.length < 2 || segments[0] != 'show') return null;
+    return 'https://openrss.org/feed/open.spotify.com/show/${segments[1]}';
+  }
+  if (trimmed.contains('/')) return null;
+  return 'https://openrss.org/feed/open.spotify.com/show/$trimmed';
+}
+
+// Sources checked 2026-12-05 and deliberately NOT recommended
+// (see hidden_files/feed-recommendations-blacklist.md):
+// xxxfurryyiff — feed dead since May 2019 + NSFW;
+// FurryFurry.cn and FurryGuides — no RSS at all (wiki /
+// events directory, not an article feed); Bandcamp via
+// OpenRSS — the feed exists but is empty / still generating
+// (recheck runs Sun 6 Dec ~09:25); Reddit via OpenRSS —
+// frozen at 12 Nov 2026, fallback only if OpenRSS restores
+// Reddit fetching.

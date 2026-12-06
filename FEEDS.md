@@ -158,14 +158,12 @@ from the reader.
 | **itch.io** | ❌ not implemented | No documented per-creator RSS feed, and no RSS-Bridge bridge found. |
 | **Vimeo** | ❌ not investigated | No fandom need surfaced; same "paste the feed URL" path would apply if a feed exists. |
 
-Limits: YouTube feeds carry only the 15 latest uploads, no duration,
-no live status, and no handle → channel-ID resolution in the app
-itself (a `@handle` URL cannot be converted — YouTube's feed
-endpoint takes a channel ID, and resolving a handle needs the Data
-API with a key; the add form says so). **The workaround is
-RSS-Bridge's YoutubeBridge "By custom name" context, which resolves
-`@handle` / custom names — see below.** Thumbnails are shown as the
-card header image.
+Limits: YouTube feeds carry only the 15 latest uploads, no duration
+and no live status. `@handle` / `/user/` / `/c/` channel pages
+resolve in the app itself: the add form reads the channel page
+and takes the channel ID from its canonical link (no API key,
+verified live 2026-12-05 on `youtube.com/@okamiarata`).
+Thumbnails are shown as the card header image.
 
 ## RSS-Bridge
 
@@ -197,7 +195,7 @@ instance's YoutubeBridge output was verified live the same day):
 
 | Bridge | What it covers | Example (against `https://rss-bridge.org/bridge01/`) |
 |---|---|---|
-| **YoutubeBridge** | Videos by channel ID (`c`), by username (`u`), **by custom name (`custom` — resolves `@handle` / custom names, solving the handle problem)**, by playlist ID (`p`), search result (`s`); 10 newest videos, optional duration filters | `?action=display&bridge=YoutubeBridge&context=By+custom+name&custom=GoogleDevelopers&format=Atom` |
+| **YoutubeBridge** | Videos by channel ID (`c`), by username (`u`), **by custom name (`custom` — also resolves `@handle` / custom names; the app resolves those itself now, so this is a fallback)**, by playlist ID (`p`), search result (`s`); 10 newest videos, optional duration filters | `?action=display&bridge=YoutubeBridge&context=By+custom+name&custom=GoogleDevelopers&format=Atom` |
 | **SoundcloudBridge** | Tracks/albums/playlists/reposts/likes/all by username (`u`, `t`); 10 newest | `?action=display&bridge=SoundcloudBridge&u=furryfm&t=tracks&format=Atom` |
 | **TwitchBridge** | Channel videos (`channel`, `type` = all/archive/highlight/upload/…; default archive) | `?action=display&bridge=TwitchBridge&channel=criticalrole&type=archive&format=Atom` |
 | **BandcampBridge** | New releases by tag (`tag`), by band (`band`), by label (`label`), by album (`band`+`album`); `type` = releases/changes/tracks, `limit` | `?action=display&bridge=BandcampBridge&context=By+band&band=aesoprock&type=releases&limit=5&format=Atom` |
@@ -290,7 +288,7 @@ what the parser does with an incoming feed.
 Used as the **source-expansion reference**: the bridges are the
 way the mode reaches sites with no feed of their own. What was
 taken: the whole section above — YoutubeBridge (incl. the
-`custom` context that solves `@handle` resolution),
+`custom` context that also resolves `@handle`),
 SoundcloudBridge, TwitchBridge, BandcampBridge, MastodonBridge,
 and the documented caveats. The Atom output shape was read from
 `AtomFormat.php` and verified live against the official instance,
@@ -393,7 +391,7 @@ RSS-Bridge YoutubeBridge output, verified 2026-12-04).
   items, dates and summaries should read right.
 - Add a YouTube channel: paste the channel page URL and confirm
   the app builds the feed URL; paste a `@handle` URL and confirm
-  the error message tells you to find the channel ID.
+  it resolves to the same feed.
 - Add a podcast feed with audio enclosures; confirm audio items
   show the music icon and open the episode link.
 - Add a feed through RSS-Bridge: on
@@ -426,9 +424,9 @@ RSS-Bridge YoutubeBridge output, verified 2026-12-04).
 
 - Manual refresh only: no background fetch, no notifications, no
   read/unread state, no offline cache of items.
-- YouTube: 15 latest uploads per channel feed; no handle
-  resolution in-app (use RSS-Bridge's YoutubeBridge "By custom
-  name" for `@handle`).
+- YouTube: 15 latest uploads per channel feed; `@handle` /
+  `/user/` / `/c/` pages resolve in-app by reading the channel
+  page.
 - SoundCloud: paste-your-own-feed-URL only, or follow a username
   through RSS-Bridge's SoundcloudBridge (fragile client_id
   scraping — see the RSS-Bridge caveats).

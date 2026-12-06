@@ -246,12 +246,16 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
 }
 
 /// Discards stored Cloudflare cookies once the host has rejected them.
+///
+/// Silent: this is a header-only rotation — a notified replace
+/// would rebuild the whole `Client`, closing its Dio under any
+/// pending load (see [IdentityClient.replaceSilently]).
 Future<void> dropCloudflareCookies(IdentityClient client) async {
   Map<String, String>? headers = withoutCloudflareCookies(
     client.identity.headers,
   );
   if (headers == null) return;
-  await client.replace(client.identity.copyWith(headers: headers));
+  await client.replaceSilently(client.identity.copyWith(headers: headers));
 }
 
 /// Strips Cloudflare cookies from [headers], or null when nothing changes.
@@ -443,7 +447,12 @@ Future<void> syncFurAffinityCloudflareCookiesFromWebView(
   );
   if (merged == null) return;
   headers[HttpHeaders.cookieHeader] = merged;
-  await client.replace(identity.copyWith(headers: headers));
+  // Silent: a clearance rotation is a header-only change — a
+  // notified replace would rebuild the whole `Client`, closing its
+  // Dio under any pending load (the loop in
+  // `hidden_files/fa-home-failure-diagnosis.md` §1). See
+  // [IdentityClient.replaceSilently].
+  await client.replaceSilently(identity.copyWith(headers: headers));
 }
 
 /// Decodes the result of `runJavaScriptReturningResult` for a string

@@ -570,6 +570,37 @@ ALTER TABLE character_chapters_table ADD COLUMN cover TEXT;
 ALTER TABLE studio_notes_table ADD COLUMN category TEXT NOT NULL DEFAULT 'general';
 ''';
 
+/// Phase-2 Part B additions (schema v24): the FurAffinity feed
+/// cursors — one highest-known submission id per watched author
+/// (`fa_feed_state`, see `FurAffinityFeedRepository`). The feed
+/// itself is never stored: only the cursors are, so a refresh
+/// can tell new submissions from ones already shown.
+///
+/// Part C EXTENDS this same block (feed_marks saved/content,
+/// custom_wikis) — do not bump the version again for the same
+/// build; append to this SQL and the `if (from < 24)` migration
+/// below, keeping v24 one coherent migration.
+///
+/// Run after `studioTablesV23Sql` on fresh installs and under
+/// `if (from < 24)` on upgrade.
+const String studioTablesV24Sql = '''
+CREATE TABLE IF NOT EXISTS fa_feed_state (
+  user TEXT PRIMARY KEY,
+  last_id INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);
+ALTER TABLE feed_marks ADD COLUMN saved INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE feed_marks ADD COLUMN content TEXT;
+CREATE TABLE IF NOT EXISTS custom_wikis (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  api_url TEXT NOT NULL,
+  article_url TEXT NOT NULL,
+  supports_extracts INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL
+);
+''';
+
 @DriftDatabase(
   tables: [
     IdentitiesTable,
@@ -588,7 +619,7 @@ class AppDatabase extends $AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 23;
+  int get schemaVersion => 24;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -609,6 +640,7 @@ class AppDatabase extends $AppDatabase {
         await customStatement(characterStoriesV21Sql);
         await customStatement(studioTablesV22Sql);
         await customStatement(studioTablesV23Sql);
+        await customStatement(studioTablesV24Sql);
         await customStatement('''
               CREATE TRIGGER delete_identity_follows
               AFTER DELETE ON identities_table
@@ -748,6 +780,9 @@ class AppDatabase extends $AppDatabase {
       }
       if (from < 23) {
         await customStatement(studioTablesV23Sql);
+      }
+      if (from < 24) {
+        await customStatement(studioTablesV24Sql);
       }
     },
     beforeOpen: (details) => customStatement('PRAGMA foreign_keys = ON'),

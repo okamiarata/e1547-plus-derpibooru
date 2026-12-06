@@ -38,15 +38,19 @@ void main() {
   );
 
   group('wikiSites', () {
-    test('lists WikiFur EN + ES and the MLP Fandom wiki', () {
+    test('lists WikiFur EN + ES, MLP Fandom and Wikipedia EN + ES', () {
       expect(wikiSites.map((wiki) => wiki.id), [
         'wikifur-en',
         'wikifur-es',
         'mlp-fandom',
+        'wikipedia-en',
+        'wikipedia-es',
       ]);
       expect(wikiSites[2].supportsExtracts, isFalse);
       expect(wikiSites[0].supportsExtracts, isTrue);
       expect(wikiSites[1].supportsExtracts, isTrue);
+      expect(wikiSites[3].supportsExtracts, isTrue);
+      expect(wikiSites[4].supportsExtracts, isTrue);
     });
 
     test('articleLink builds the article URL from a title', () {

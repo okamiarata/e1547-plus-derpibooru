@@ -65,6 +65,113 @@ class FeedClient {
       _ => 'Could not load the feed at $url.',
     };
   }
+
+  /// The feed URL for a pasted YouTube URL, resolving `@handle`,
+  /// `/user/` and `/c/` channel pages by reading the page itself
+  /// (see [resolveYouTubeChannelFeed]). Shapes that need no
+  /// network go through [youTubeFeedUrlFrom] and never touch the
+  /// network; anything that does not convert returns null and
+  /// the caller uses the pasted URL as-is.
+  Future<String?> youTubeFeedUrl(String input) async {
+    final String? direct = youTubeFeedUrlFrom(input);
+    if (direct != null) return direct;
+    final Uri? uri = Uri.tryParse(input.trim());
+    if (uri == null) return null;
+    if (uri.host != 'www.youtube.com' &&
+        uri.host != 'youtube.com' &&
+        uri.host != 'm.youtube.com') {
+      return null;
+    }
+    final List<String> segments = uri.pathSegments;
+    final bool isChannelPage =
+        segments.isNotEmpty &&
+        (segments[0].startsWith('@') ||
+            segments[0] == 'user' ||
+            segments[0] == 'c');
+    if (!isChannelPage) return null;
+    return resolveYouTubeChannelFeed(input.trim());
+  }
+
+  /// Resolves a SoundCloud username (or profile URL) to the
+  /// creator's native RSS feed, by reading the profile page
+  /// itself: the feed needs the NUMERIC user ID, not the
+  /// username (`feeds.soundcloud.com/users/soundcloud:users:<id>
+  /// /sounds.rss` — verified live 2026-12-05). Returns null
+  /// when the page cannot be read or carries no user ID; it
+  /// never throws into the add flow. Every item in that feed
+  /// carries a playable mp3 enclosure (the parser reads it as
+  /// the item's media URL), so SoundCloud feeds play in the
+  /// reader — unlike the Spotify OpenRSS feed, which lists
+  /// episodes only.
+  Future<String?> resolveSoundCloudFeed(String input) async {
+    final String username = _soundCloudUsername(input);
+    if (username.isEmpty) return null;
+    final Response<String> response;
+    try {
+      response = await _dio.get<String>('https://soundcloud.com/$username');
+    } on DioException {
+      return null;
+    }
+    final int? status = response.statusCode;
+    if (status != null && (status < 200 || status >= 300)) return null;
+    final String? userId = soundCloudUserIdFromPage(response.data ?? '');
+    if (userId == null) return null;
+    return 'https://feeds.soundcloud.com/users/soundcloud:users:$userId/sounds.rss';
+  }
+
+  /// Resolves a YouTube channel page URL (`/@handle`, `/user/...`,
+  /// `/c/...`) to its channel feed URL by reading the page
+  /// itself: the page carries its own canonical channel link
+  /// (and the feed link). No API key, no third party — the same
+  /// plain GET the app already does for feeds. Returns null
+  /// when the page cannot be read or carries no channel ID;
+  /// it never throws into the add flow.
+  Future<String?> resolveYouTubeChannelFeed(String pageUrl) async {
+    final Response<String> response;
+    try {
+      response = await _dio.get<String>(pageUrl);
+    } on DioException {
+      return null;
+    }
+    final int? status = response.statusCode;
+    if (status != null && (status < 200 || status >= 300)) return null;
+    final String? channelId = youTubeChannelIdFromPage(response.data ?? '');
+    if (channelId == null) return null;
+    return 'https://www.youtube.com/feeds/videos.xml?channel_id=$channelId';
+  }
+}
+
+/// A SoundCloud username from a bare name or a profile URL
+/// (`soundcloud.com/<user>`), or the empty string when the
+/// input carries nothing usable.
+String _soundCloudUsername(String input) {
+  final String trimmed = input.trim();
+  if (trimmed.isEmpty) return '';
+  final Uri? uri = Uri.tryParse(trimmed);
+  if (uri != null && uri.hasScheme && uri.host.isNotEmpty) {
+    if (uri.host != 'soundcloud.com' && uri.host != 'www.soundcloud.com') {
+      return '';
+    }
+    final List<String> segments = uri.pathSegments
+        .where((segment) => segment.isNotEmpty)
+        .toList();
+    if (segments.isEmpty) return '';
+    return segments.first;
+  }
+  return trimmed.split('/').first.trim();
+}
+
+/// The numeric SoundCloud user ID a profile page carries, or
+/// null when the page text has none. Tries, in order: the
+/// `soundcloud:users:<id>` URN the page embeds (the feed URL
+/// itself uses it), then the numeric ID in an api URL
+/// (`api.soundcloud.com/users/<id>`).
+String? soundCloudUserIdFromPage(String html) {
+  final RegExp byUrn = RegExp(r'soundcloud:users:(\d+)');
+  final String? fromUrn = byUrn.firstMatch(html)?.group(1);
+  if (fromUrn != null) return fromUrn;
+  final RegExp byApi = RegExp(r'api\.soundcloud\.com/users/(\d+)');
+  return byApi.firstMatch(html)?.group(1);
 }
 
 /// Turns a YouTube page URL the user pasted into the channel or
@@ -77,10 +184,10 @@ class FeedClient {
 ///   `list=PL...` → `feeds/videos.xml?playlist_id=PL...`
 /// - A plain `feeds/videos.xml?...` URL passes through unchanged.
 ///
-/// A `@handle` channel URL cannot be converted: YouTube's feed
-/// endpoint takes a channel ID, not a handle, and resolving a
-/// handle needs the Data API (a key) — the add-feed form tells
-/// the user to find the channel ID instead (see FEEDS.md).
+/// A `@handle` (or `/user/`, `/c/`) channel page needs a network
+/// read to resolve and is not converted here — see
+/// [FeedClient.youTubeFeedUrl], which reads the channel page
+/// itself (no API key) and converts those too.
 String? youTubeFeedUrlFrom(String input) {
   final Uri? uri = Uri.tryParse(input.trim());
   if (uri == null) return null;
@@ -107,4 +214,26 @@ String? youTubeFeedUrlFrom(String input) {
     return 'https://www.youtube.com/feeds/videos.xml?playlist_id=$playlistId';
   }
   return null;
+}
+
+/// The channel ID a YouTube channel page carries for itself, or
+/// null when the page text has none. Tries, in order: the feed
+/// link the page embeds, then the canonical channel link —
+/// both name the page's own channel. The bare `"channelId"`
+/// field is deliberately NOT read: a channel page is full of
+/// other channels (sidebar, recommendations) and the first
+/// match is usually one of those, not the page owner.
+/// Verified live 2026-12-05 on `youtube.com/@okamiarata`
+/// (canonical `youtube.com/channel/UCxrglwg9yaI4EZxbpgJbFDg`,
+/// feed `feeds/videos.xml?channel_id=UCxrglwg9yaI4EZxbpgJbFDg`).
+String? youTubeChannelIdFromPage(String html) {
+  final RegExp feedLink = RegExp(
+    r'feeds/videos\.xml\?channel_id=(UC[a-zA-Z0-9_-]{22})',
+  );
+  final String? fromFeed = feedLink.firstMatch(html)?.group(1);
+  if (fromFeed != null) return fromFeed;
+  final RegExp canonical = RegExp(
+    r'youtube\.com/channel/(UC[a-zA-Z0-9_-]{22})',
+  );
+  return canonical.firstMatch(html)?.group(1);
 }

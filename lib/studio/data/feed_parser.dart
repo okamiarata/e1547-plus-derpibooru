@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:e1547/studio/data/chrome_images.dart';
 import 'package:e1547/studio/data/feed.dart';
 import 'package:xml/xml.dart';
 
@@ -90,11 +91,13 @@ FeedParseResult parseFeed(String body, {required String feedUrl}) {
 /// wrapped in a paragraph by [_asHtmlContent], so the reader
 /// always gets HTML. Media comes along as well: the audio/video
 /// attachment URL ([_mediaUrl]) and the featured image
-/// ([_imageUrl] — `media:thumbnail`, an image enclosure, or the
-/// first `<img>` in the body). Tags come along too
-/// ([_tags]/[_jsonTags] — RSS `<category>`, Atom `<category
-/// term>`, JSON `tags`); the card shows them next to the manual
-/// tags from the item's `FeedMark`.
+/// ([_imageUrlCandidates] — `media:thumbnail`, an image
+/// enclosure, or the `<img>`s in the body, with site chrome
+/// filtered out and a feed-wide repeat check, see
+/// [isChromeImageUrl] and [_dropRepeatedCovers]). Tags come
+/// along too ([_tags]/[_jsonTags] — RSS `<category>`, Atom
+/// `<category term>`, JSON `tags`); the card shows them next to
+/// the manual tags from the item's `FeedMark`.
 FeedParseResult parseFeedXml(String xml, {required String feedUrl}) {
   final XmlDocument document;
   try {
@@ -123,30 +126,30 @@ FeedParseResult parseFeedXml(String xml, {required String feedUrl}) {
 FeedParseResult _parseRss(XmlElement root, {required String feedUrl}) {
   final XmlElement? channel = _child(root, 'channel');
   final String? title = _text(_child(channel, 'title'));
-  final List<FeedItem> items = <FeedItem>[];
+  final List<({FeedItem item, List<String> imageCandidates})> parsed = [];
   for (final XmlElement item in _children(channel, 'item')) {
-    final FeedItem? parsed = _parseRssItem(
-      item,
-      feedTitle: title,
-      feedUrl: feedUrl,
-    );
-    if (parsed != null) items.add(parsed);
+    final ({FeedItem item, List<String> imageCandidates})? entry =
+        _parseRssItem(item, feedTitle: title, feedUrl: feedUrl);
+    if (entry != null) parsed.add(entry);
   }
-  return FeedParseResult(title: title, items: _sorted(items));
+  return FeedParseResult(
+    title: title,
+    items: _sorted(_dropRepeatedCovers(parsed)),
+  );
 }
 
 FeedParseResult _parseAtom(XmlElement root, {required String feedUrl}) {
   final String? title = _text(_child(root, 'title'));
-  final List<FeedItem> items = <FeedItem>[];
+  final List<({FeedItem item, List<String> imageCandidates})> parsed = [];
   for (final XmlElement entry in _children(root, 'entry')) {
-    final FeedItem? parsed = _parseAtomEntry(
-      entry,
-      feedTitle: title,
-      feedUrl: feedUrl,
-    );
-    if (parsed != null) items.add(parsed);
+    final ({FeedItem item, List<String> imageCandidates})? parsedEntry =
+        _parseAtomEntry(entry, feedTitle: title, feedUrl: feedUrl);
+    if (parsedEntry != null) parsed.add(parsedEntry);
   }
-  return FeedParseResult(title: title, items: _sorted(items));
+  return FeedParseResult(
+    title: title,
+    items: _sorted(_dropRepeatedCovers(parsed)),
+  );
 }
 
 /// RDF (RSS 1.0): the channel holds the title, the items are
@@ -154,16 +157,16 @@ FeedParseResult _parseAtom(XmlElement root, {required String feedUrl}) {
 /// the same way). Items parse like RSS items.
 FeedParseResult _parseRdf(XmlElement root, {required String feedUrl}) {
   final String? title = _text(_child(_child(root, 'channel'), 'title'));
-  final List<FeedItem> items = <FeedItem>[];
+  final List<({FeedItem item, List<String> imageCandidates})> parsed = [];
   for (final XmlElement item in _children(root, 'item')) {
-    final FeedItem? parsed = _parseRssItem(
-      item,
-      feedTitle: title,
-      feedUrl: feedUrl,
-    );
-    if (parsed != null) items.add(parsed);
+    final ({FeedItem item, List<String> imageCandidates})? entry =
+        _parseRssItem(item, feedTitle: title, feedUrl: feedUrl);
+    if (entry != null) parsed.add(entry);
   }
-  return FeedParseResult(title: title, items: _sorted(items));
+  return FeedParseResult(
+    title: title,
+    items: _sorted(_dropRepeatedCovers(parsed)),
+  );
 }
 
 /// Parses a JSON Feed (https://jsonfeed.org/version/1.1 — the
@@ -186,7 +189,7 @@ FeedParseResult parseFeedJson(
       'That URL did not return a JSON Feed (no items list).',
     );
   }
-  final List<FeedItem> items = <FeedItem>[];
+  final List<({FeedItem item, List<String> imageCandidates})> parsed = [];
   for (final Object? rawItem in rawItems) {
     if (rawItem is! Map<String, dynamic>) continue;
     final String? itemTitle = rawItem['title'] as String?;
@@ -211,29 +214,105 @@ FeedParseResult parseFeedJson(
       (rawItem['date_published'] as String?) ??
           (rawItem['date_modified'] as String?),
     );
-    items.add(
-      FeedItem(
+    final List<String> imageCandidates = _jsonImageCandidates(
+      rawItem,
+      contentHtml,
+    );
+    parsed.add((
+      item: FeedItem(
         title: itemTitle.trim(),
         link: link.trim(),
         summary: summary,
         content: _asHtmlContent(contentHtml ?? contentText),
         mediaUrl: _jsonMediaUrl(rawItem),
-        imageUrl: _jsonImageUrl(rawItem, contentHtml),
+        imageUrl: imageCandidates.firstOrNull,
         published: published,
         kind: _jsonKind(rawItem, link),
         tags: _jsonTags(rawItem),
         feedTitle: title ?? feedUrl,
         feedUrl: feedUrl,
       ),
-    );
+      imageCandidates: imageCandidates,
+    ));
   }
-  return FeedParseResult(title: title, items: _sorted(items));
+  return FeedParseResult(
+    title: title,
+    items: _sorted(_dropRepeatedCovers(parsed)),
+  );
 }
+
+/// The chrome filter lives in `chrome_images.dart` now
+/// ([isChromeImageUrl], shared with the wiki reader) — the
+/// pattern rules and the exact known URLs moved there in Part C
+/// so the parser and the reader never drift apart.
+
+/// A `media:thumbnail` that is an author's avatar, not the post
+/// image: Blogger Atom carries the author avatar as
+/// `media:thumbnail` (`blogger.googleusercontent.com` with the
+/// `/s220/` size marker — the real post images are `s600` /
+/// `w640` sizes). The tiny-size rule in
+/// [_imageUrlCandidates] catches the 32x32 attrs; this is the
+/// backstop when a feed carries no size attributes.
+bool _isAvatarThumbnail(String url) {
+  final Uri? uri = Uri.tryParse(url);
+  if (uri == null) return false;
+  if (uri.host != 'blogger.googleusercontent.com') return false;
+  return uri.pathSegments.contains('s220');
+}
+
+/// Drops the repeated-image chrome: an image URL that appears
+/// in the cover candidates of at least 3 items AND in more than
+/// half of the feed's items is the site logo or a footer banner
+/// (the Furry Refuge logo repeats in EVERY item, the PonyLatino
+/// `#LasNoticiasMLP` banner in every news entry), not a post
+/// image. Those items fall back to their next surviving
+/// candidate; an item with no other candidate loses its cover.
+List<FeedItem> _dropRepeatedCovers(
+  List<({FeedItem item, List<String> imageCandidates})> parsed,
+) {
+  final int total = parsed.length;
+  if (total < 3) return parsed.map((entry) => entry.item).toList();
+  final Map<String, int> counts = {};
+  for (final entry in parsed) {
+    for (final String url in entry.imageCandidates.toSet()) {
+      counts[url] = (counts[url] ?? 0) + 1;
+    }
+  }
+  final Set<String> repeated = counts.entries
+      .where((entry) => entry.value >= 3 && entry.value * 2 > total)
+      .map((entry) => entry.key)
+      .toSet();
+  if (repeated.isEmpty) return parsed.map((entry) => entry.item).toList();
+  return parsed.map((entry) {
+    final String? surviving = entry.imageCandidates
+        .where((url) => !repeated.contains(url))
+        .firstOrNull;
+    if (surviving == entry.item.imageUrl) return entry.item;
+    return _withImageUrl(entry.item, surviving);
+  }).toList();
+}
+
+/// A copy of [item] with a different featured image (the repeat
+/// filter rebuilds the item instead of mutating it — `FeedItem`
+/// is immutable).
+FeedItem _withImageUrl(FeedItem item, String? imageUrl) => FeedItem(
+  title: item.title,
+  link: item.link,
+  summary: item.summary,
+  content: item.content,
+  mediaUrl: item.mediaUrl,
+  imageUrl: imageUrl,
+  published: item.published,
+  kind: item.kind,
+  tags: item.tags,
+  feedTitle: item.feedTitle,
+  feedUrl: item.feedUrl,
+);
 
 /// Audio/video attachment URL of a JSON Feed item, if any.
 /// Other attachment types (an image, a PDF) are not media the
 /// reader could play, so they are ignored here (images are
-/// [_jsonImageUrl]'s job).
+/// [_jsonImageCandidates]'s job).
 String? _jsonMediaUrl(Map<String, dynamic> item) {
   final Object? attachments = item['attachments'];
   if (attachments is List) {
@@ -253,13 +332,22 @@ String? _jsonMediaUrl(Map<String, dynamic> item) {
   return null;
 }
 
-/// Featured image URL of a JSON Feed item: the item's own
-/// `image` / `banner_image`, then an image attachment, then
-/// the first `<img>` in the HTML body.
-String? _jsonImageUrl(Map<String, dynamic> item, String? contentHtml) {
+/// Featured image candidates of a JSON Feed item, in
+/// preference order: the item's own `image` / `banner_image`,
+/// then an image attachment, then every `<img>` in the HTML
+/// body. Chrome URLs ([isChromeImageUrl]) never become
+/// candidates; the caller picks the first and the repeat filter
+/// ([_dropRepeatedCovers]) falls back from there.
+List<String> _jsonImageCandidates(
+  Map<String, dynamic> item,
+  String? contentHtml,
+) {
+  final List<String> candidates = [];
   for (final String key in ['image', 'banner_image']) {
     final String? url = item[key] as String?;
-    if (url != null && url.isNotEmpty) return url;
+    if (url != null && url.isNotEmpty && !isChromeImageUrl(url)) {
+      candidates.add(url);
+    }
   }
   final Object? attachments = item['attachments'];
   if (attachments is List) {
@@ -270,13 +358,17 @@ String? _jsonImageUrl(Map<String, dynamic> item, String? contentHtml) {
         if (url != null &&
             url.isNotEmpty &&
             mimeType != null &&
-            mimeType.startsWith('image/')) {
-          return url;
+            mimeType.startsWith('image/') &&
+            !isChromeImageUrl(url)) {
+          candidates.add(url);
         }
       }
     }
   }
-  return _firstImageUrl(contentHtml);
+  for (final String url in _allImageUrls(contentHtml)) {
+    if (!isChromeImageUrl(url)) candidates.add(url);
+  }
+  return candidates;
 }
 
 FeedItemKind _jsonKind(Map<String, dynamic> item, String link) {
@@ -353,7 +445,7 @@ List<FeedItem> _sorted(List<FeedItem> items) {
   return sorted;
 }
 
-FeedItem? _parseRssItem(
+({FeedItem item, List<String> imageCandidates})? _parseRssItem(
   XmlElement item, {
   required String? feedTitle,
   required String feedUrl,
@@ -370,22 +462,29 @@ FeedItem? _parseRssItem(
   final DateTime? published = _parseDate(
     _text(_child(item, 'pubDate')) ?? _text(_child(item, 'date')),
   );
-  return FeedItem(
-    title: title.trim(),
-    link: link.trim(),
-    summary: summary,
-    content: _asHtmlContent(encoded ?? description),
-    mediaUrl: _mediaUrl(item),
-    imageUrl: _imageUrl(item, encoded ?? description),
-    published: published,
-    kind: _detectKind(item, link),
-    tags: _tags(item),
-    feedTitle: feedTitle ?? feedUrl,
-    feedUrl: feedUrl,
+  final List<String> imageCandidates = _imageUrlCandidates(
+    item,
+    encoded ?? description,
+  );
+  return (
+    item: FeedItem(
+      title: title.trim(),
+      link: link.trim(),
+      summary: summary,
+      content: _asHtmlContent(encoded ?? description),
+      mediaUrl: _mediaUrl(item),
+      imageUrl: imageCandidates.firstOrNull,
+      published: published,
+      kind: _detectKind(item, link),
+      tags: _tags(item),
+      feedTitle: feedTitle ?? feedUrl,
+      feedUrl: feedUrl,
+    ),
+    imageCandidates: imageCandidates,
   );
 }
 
-FeedItem? _parseAtomEntry(
+({FeedItem item, List<String> imageCandidates})? _parseAtomEntry(
   XmlElement entry, {
   required String? feedTitle,
   required String feedUrl,
@@ -405,18 +504,22 @@ FeedItem? _parseAtomEntry(
   final DateTime? published = _parseDate(
     _text(_child(entry, 'published')) ?? _text(_child(entry, 'updated')),
   );
-  return FeedItem(
-    title: title.trim(),
-    link: link.trim(),
-    summary: summary,
-    content: _asHtmlContent(contentRaw),
-    mediaUrl: _mediaUrl(entry),
-    imageUrl: _imageUrl(entry, contentRaw),
-    published: published,
-    kind: _detectKind(entry, link),
-    tags: _tags(entry),
-    feedTitle: feedTitle ?? feedUrl,
-    feedUrl: feedUrl,
+  final List<String> imageCandidates = _imageUrlCandidates(entry, contentRaw);
+  return (
+    item: FeedItem(
+      title: title.trim(),
+      link: link.trim(),
+      summary: summary,
+      content: _asHtmlContent(contentRaw),
+      mediaUrl: _mediaUrl(entry),
+      imageUrl: imageCandidates.firstOrNull,
+      published: published,
+      kind: _detectKind(entry, link),
+      tags: _tags(entry),
+      feedTitle: feedTitle ?? feedUrl,
+      feedUrl: feedUrl,
+    ),
+    imageCandidates: imageCandidates,
   );
 }
 
@@ -631,13 +734,33 @@ String? _mediaUrl(XmlElement element) {
   return null;
 }
 
-/// Featured image URL of an RSS/Atom item: `media:thumbnail`
-/// first, then an image enclosure / `media:content`, then the
-/// first `<img>` in the item's HTML body.
-String? _imageUrl(XmlElement element, String? contentHtml) {
+/// Featured image candidates of an RSS/Atom item, in
+/// preference order: `media:thumbnail`, then an image enclosure
+/// / `media:content`, then every `<img>` in the item's HTML
+/// body. The caller takes the first and the repeat filter
+/// ([_dropRepeatedCovers]) falls back from there, so the list
+/// is ordered, never a single URL.
+///
+/// A thumbnail is NEVER a cover when it is a tiny avatar: one
+/// whose `width`/`height` attributes are present and either
+/// side is 48 px or less (the Blogger author avatar is 32x32),
+/// or a Blogger avatar URL ([_isAvatarThumbnail]). A real
+/// video thumbnail — YouTube's `media:thumbnail` is 480x360 —
+/// passes both rules and stays the cover. Chrome URLs
+/// ([isChromeImageUrl]) never become candidates at any step.
+List<String> _imageUrlCandidates(XmlElement element, String? contentHtml) {
+  final List<String> candidates = [];
   for (final XmlElement thumbnail in _descendants(element, 'thumbnail')) {
     final String? url = thumbnail.getAttribute('url');
-    if (url != null && url.isNotEmpty) return url;
+    if (url == null || url.isEmpty) continue;
+    if (isChromeImageUrl(url)) continue;
+    final int? width = int.tryParse(thumbnail.getAttribute('width') ?? '');
+    final int? height = int.tryParse(thumbnail.getAttribute('height') ?? '');
+    if ((width != null && width <= 48) || (height != null && height <= 48)) {
+      continue;
+    }
+    if (_isAvatarThumbnail(url)) continue;
+    candidates.add(url);
   }
   for (final XmlElement enclosure in _children(element, 'enclosure')) {
     final String? type = enclosure.getAttribute('type');
@@ -645,8 +768,9 @@ String? _imageUrl(XmlElement element, String? contentHtml) {
     if (url != null &&
         url.isNotEmpty &&
         type != null &&
-        type.startsWith('image/')) {
-      return url;
+        type.startsWith('image/') &&
+        !isChromeImageUrl(url)) {
+      candidates.add(url);
     }
   }
   for (final XmlElement media in _descendants(element, 'content')) {
@@ -655,8 +779,9 @@ String? _imageUrl(XmlElement element, String? contentHtml) {
     final String? url = media.getAttribute('url');
     if (url != null &&
         url.isNotEmpty &&
-        (medium == 'image' || (type != null && type.startsWith('image/')))) {
-      return url;
+        (medium == 'image' || (type != null && type.startsWith('image/'))) &&
+        !isChromeImageUrl(url)) {
+      candidates.add(url);
     }
   }
   for (final XmlElement link in _children(element, 'link')) {
@@ -666,21 +791,24 @@ String? _imageUrl(XmlElement element, String? contentHtml) {
     if (href != null &&
         href.isNotEmpty &&
         type != null &&
-        type.startsWith('image/')) {
-      return href;
+        type.startsWith('image/') &&
+        !isChromeImageUrl(href)) {
+      candidates.add(href);
     }
   }
-  return _firstImageUrl(contentHtml);
+  for (final String url in _allImageUrls(contentHtml)) {
+    if (!isChromeImageUrl(url)) candidates.add(url);
+  }
+  return candidates;
 }
 
-/// First `<img src>` in an HTML string, if any.
-String? _firstImageUrl(String? html) {
-  if (html == null) return null;
-  final RegExpMatch? match = RegExp(
+/// Every `<img src>` in an HTML string, in document order.
+List<String> _allImageUrls(String? html) {
+  if (html == null) return const [];
+  return RegExp(
     '<img[^>]+src=["\']([^"\']+)["\']',
     caseSensitive: false,
-  ).firstMatch(html);
-  return match?.group(1);
+  ).allMatches(html).map((match) => match.group(1)!).toList();
 }
 
 String _decodeEntities(String text) {

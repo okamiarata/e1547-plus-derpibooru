@@ -510,6 +510,16 @@ String _extensionOf(String url) {
 /// The user a page was served to, as named by the mobile navigation
 /// every logged-in FurAffinity page carries. `null` when the page
 /// was served logged out.
+///
+/// Three selectors, in order — one markup change must not
+/// false-report "session expired" (audit §2.2):
+/// 1. the mobile navigation's user heading (the original);
+/// 2. the logged-in user's avatar (`img.loggedin_user_avatar`,
+///    the selector FAAPI and FAFeed both use for login state):
+///    its enclosing link is `/user/<name>/` and its alt text is
+///    the display name;
+/// 3. the same mobile-nav heading with less nesting, for a
+///    restructure of the accordion wrappers around it.
 ({String username, String displayUsername})? furAffinityLoggedInUser(
   Document doc,
 ) {
@@ -518,11 +528,44 @@ String _extensionOf(String url) {
     'article.nav-ac-content div.mobile-nav-content-container '
     'div.aligncenter h2 a',
   );
+  final ({String username, String displayUsername})? fromNav = _faUserLink(
+    link,
+  );
+  if (fromNav != null) return fromNav;
+  final Element? avatar = doc.querySelector('img.loggedin_user_avatar');
+  if (avatar != null) {
+    Element? node = avatar.parent;
+    while (node != null && node.localName != 'a') {
+      node = node.parent;
+    }
+    final ({String username, String displayUsername})? fromAvatar = _faUserLink(
+      node,
+      displayName: avatar.attributes['alt'],
+    );
+    if (fromAvatar != null) return fromAvatar;
+  }
+  final Element? looseLink = doc.querySelector(
+    'div.mobile-navigation div.aligncenter h2 a',
+  );
+  return _faUserLink(looseLink);
+}
+
+/// Parses a `/user/<name>/` link into the (username, display name)
+/// pair, or null when [link] is null or not a user link.
+/// [displayName] overrides the link text (the avatar's alt text).
+({String username, String displayUsername})? _faUserLink(
+  Element? link, {
+  String? displayName,
+}) {
   if (link == null) return null;
   final String href = link.attributes['href'] ?? '';
-  final String? username = RegExp(r'/user/(.+)/').firstMatch(href)?.group(1);
+  final String? username = RegExp(
+    r'/user/([^/]+)/?',
+  ).firstMatch(href)?.group(1);
   if (username == null || username.isEmpty) return null;
-  return (username: username, displayUsername: link.text.trim());
+  final String display = (displayName ?? link.text).trim();
+  if (display.isEmpty) return null;
+  return (username: username, displayUsername: display);
 }
 
 /// A parsed FurAffinity user page (`/user/:name/`).

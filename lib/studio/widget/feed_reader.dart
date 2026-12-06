@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:desktop_webview_window/desktop_webview_window.dart';
@@ -7,6 +8,18 @@ import 'package:e1547/studio/studio.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+
+/// The studio repository for the offline fallback, when the
+/// widget tree provides one ([AppStorage]). Null in a bare
+/// context — the reader still renders, just without the saved
+/// copy (same pattern as the feed card).
+StudioRepository? _maybeStudioRepository(BuildContext context) {
+  try {
+    return StudioRepository(database: context.read<AppStorage>().sqlite);
+  } on Object catch (_) {
+    return null;
+  }
+}
 
 /// Embed URL for a YouTube video link, or null when the link is
 /// not a YouTube video page. The reader plays video items
@@ -256,8 +269,57 @@ class _FeedReaderPageState extends State<FeedReaderPage> {
         baseUrl: widget.item.link,
       );
     } else {
-      _controller!.loadRequest(Uri.parse(widget.item.link));
+      // No live body: a downloaded copy renders offline instead
+      // of loading the article URL (which needs the network) —
+      // the reader only falls through to the URL when nothing
+      // was downloaded (see [_loadSavedContent]).
+      unawaited(_loadSavedOrLive(theme));
     }
+  }
+
+  /// Loads the downloaded body when the item was downloaded,
+  /// else the article URL itself (the old behavior — a feed
+  /// item with no body and no download still reads live).
+  Future<void> _loadSavedOrLive(ThemeData theme) async {
+    final String? saved = await _loadSavedContent();
+    if (!mounted || _controller == null) return;
+    if (saved != null && saved.trim().isNotEmpty) {
+      _controller!.loadHtmlString(
+        buildFeedReaderHtml(
+          item: FeedItem(
+            title: widget.item.title,
+            link: widget.item.link,
+            summary: widget.item.summary,
+            content: saved,
+            mediaUrl: widget.item.mediaUrl,
+            imageUrl: widget.item.imageUrl,
+            published: widget.item.published,
+            kind: widget.item.kind,
+            tags: widget.item.tags,
+            feedTitle: widget.item.feedTitle,
+            feedUrl: widget.item.feedUrl,
+          ),
+          background: theme.scaffoldBackgroundColor,
+          foreground: theme.colorScheme.onSurface,
+          muted: theme.colorScheme.onSurfaceVariant,
+          link: theme.colorScheme.primary,
+        ),
+        baseUrl: widget.item.link,
+      );
+      return;
+    }
+    _controller!.loadRequest(Uri.parse(widget.item.link));
+  }
+
+  /// The downloaded body of this item, when it was downloaded
+  /// (the "+" menu's Download stores the feed item's HTML body
+  /// in the mark's content). Null when nothing was downloaded.
+  Future<String?> _loadSavedContent() async {
+    final StudioRepository? repository = _maybeStudioRepository(context);
+    if (repository == null) return null;
+    final FeedMark? mark = await repository.getFeedMark(widget.item.link);
+    if (mark == null || !mark.saved) return null;
+    return mark.content;
   }
 
   void _reload() {

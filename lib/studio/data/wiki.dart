@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:e1547/settings/settings.dart';
+import 'package:e1547/studio/data/journal_block.dart';
+import 'package:e1547/studio/data/wiki_article.dart';
 
 /// A wiki searchable from the Feeds mode. Every entry is a
 /// MediaWiki wiki with a public `api.php` — the search is one
@@ -39,6 +41,56 @@ class WikiSite {
       '$articleUrl${Uri.encodeComponent(title.replaceAll(' ', '_'))}';
 }
 
+/// A user-added wiki (Part C): a MediaWiki wiki like the
+/// built-ins, stored in the `custom_wikis` table (schema v24)
+/// instead of the [wikiSites] constant. [id] is the table row id;
+/// the search treats a custom wiki as a [WikiSite] with id
+/// `'custom:<id>'` (see [CustomWiki.asSite]).
+class CustomWiki {
+  const CustomWiki({
+    required this.id,
+    required this.name,
+    required this.apiUrl,
+    required this.articleUrl,
+    this.supportsExtracts = true,
+    required this.createdAt,
+  });
+
+  factory CustomWiki.fromRow(Map<String, Object?> row) => CustomWiki(
+    id: row['id'] as int? ?? 0,
+    name: row['name'] as String? ?? '',
+    apiUrl: row['api_url'] as String? ?? '',
+    articleUrl: row['article_url'] as String? ?? '',
+    supportsExtracts: (row['supports_extracts'] as int? ?? 1) != 0,
+    createdAt:
+        DateTime.tryParse(row['created_at'] as String? ?? '') ??
+        DateTime.fromMillisecondsSinceEpoch(0),
+  );
+
+  final int id;
+
+  final String name;
+
+  /// The wiki's `api.php` endpoint.
+  final String apiUrl;
+
+  /// The base article URL a title is appended to.
+  final String articleUrl;
+
+  final bool supportsExtracts;
+
+  final DateTime createdAt;
+
+  /// This custom wiki as a searchable site.
+  WikiSite get asSite => WikiSite(
+    id: 'custom:$id',
+    name: name,
+    apiUrl: apiUrl,
+    articleUrl: articleUrl,
+    supportsExtracts: supportsExtracts,
+  );
+}
+
 /// The wikis the Feeds search knows. No FurryRefuge and no
 /// FurryDatos: FurryRefuge is a Minecraft server / retro-ROM
 /// community, not a wiki (no MediaWiki API), and no wiki called
@@ -62,6 +114,18 @@ const List<WikiSite> wikiSites = [
     apiUrl: 'https://mlp.fandom.com/api.php',
     articleUrl: 'https://mlp.fandom.com/wiki/',
     supportsExtracts: false,
+  ),
+  WikiSite(
+    id: 'wikipedia-en',
+    name: 'Wikipedia (English)',
+    apiUrl: 'https://en.wikipedia.org/w/api.php',
+    articleUrl: 'https://en.wikipedia.org/wiki/',
+  ),
+  WikiSite(
+    id: 'wikipedia-es',
+    name: 'Wikipedia (Español)',
+    apiUrl: 'https://es.wikipedia.org/w/api.php',
+    articleUrl: 'https://es.wikipedia.org/wiki/',
   ),
 ];
 
@@ -182,6 +246,61 @@ class WikiClient {
       );
     }
     return parseWikiSearchJson(data, wiki);
+  }
+
+  /// Fetches one article as blocks for the in-app reader (no
+  /// browser, no WebView):
+  ///
+  /// `GET {apiUrl}?action=parse&page={title}&prop=text
+  /// &format=json`
+  ///
+  /// The returned HTML converts to journal blocks (see
+  /// [wikiArticleBlocksFromHtml] — paragraphs, headings, lists,
+  /// images, tables); the article URL is the site's article
+  /// link for the title. Throws [WikiSearchException] when the
+  /// page is missing or the wiki answers with an error.
+  Future<WikiArticle> fetchArticle(WikiSite wiki, String title) async {
+    final String trimmed = title.trim();
+    if (trimmed.isEmpty) {
+      throw const WikiSearchException('No article title to open.');
+    }
+    final Response<Map<String, dynamic>> response;
+    try {
+      response = await _dio.get<Map<String, dynamic>>(
+        wiki.apiUrl,
+        queryParameters: {
+          'action': 'parse',
+          'page': trimmed,
+          'prop': 'text',
+          'format': 'json',
+        },
+      );
+    } on DioException catch (error) {
+      throw WikiSearchException(_readableError(wiki, error));
+    }
+    final Map<String, dynamic>? data = response.data;
+    if (data == null) {
+      throw WikiSearchException('${wiki.name} answered with no article.');
+    }
+    if (data['error'] is Map<String, dynamic>) {
+      final Map<String, dynamic> error = data['error'] as Map<String, dynamic>;
+      throw WikiSearchException(
+        '${wiki.name} has no article "$trimmed"'
+        '${error['info'] != null ? ': ${error['info']}' : '.'}',
+      );
+    }
+    final List<JournalBlock> blocks = wikiArticleBlocksFromParseJson(data);
+    final Object? parse = data['parse'];
+    final String parsedTitle =
+        parse is Map<String, dynamic> && parse['title'] is String
+        ? parse['title'] as String
+        : trimmed;
+    return WikiArticle(
+      title: parsedTitle,
+      wikiName: wiki.name,
+      articleUrl: wiki.articleLink(parsedTitle),
+      blocks: blocks,
+    );
   }
 
   String _readableError(WikiSite wiki, DioException error) {

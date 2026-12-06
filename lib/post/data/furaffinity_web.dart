@@ -83,6 +83,77 @@ abstract final class FurAffinityWebExecutor {
     _checkResult(result, favUrl);
   }
 
+  /// GETs [url] from inside the hidden WebView (mobile) or hidden
+  /// window (desktop) and returns the response HTML.
+  ///
+  /// The fallback for a FurAffinity read Dio cannot make: the
+  /// hidden browser's cookies and Cloudflare clearance are live,
+  /// so a read refused for a stale clearance may still work there
+  /// (the FurClient transport idea: HTTP first, WebView as
+  /// fallback). Reads only — the fav toggle keeps its own path,
+  /// and uploads never go through the WebView.
+  ///
+  /// The result is the page HTML regardless of status: an expired
+  /// session lands on the login page, which the caller parses like
+  /// any other page (and reports as "not signed in"). Only a
+  /// failed fetch throws.
+  static Future<String> readDocument({
+    required String host,
+    required String url,
+  }) async {
+    final String escaped = url.replaceAll("'", r"\'");
+    final String result;
+    if (philomenaDesktopWebView) {
+      final String script =
+          '''
+        (async () => {
+          const post = (value) => window.desktopWebview.postMessage('${PhilomenaDesktopWebExecutor.channelName}', value);
+          try {
+            const res = await fetch('$escaped', {redirect: 'follow'});
+            post('html:' + await res.text());
+          } catch (e) {
+            post('error:' + e);
+          }
+        })();
+      ''';
+      result = await PhilomenaDesktopWebExecutor.run(
+        host: host,
+        script: script,
+        readyScript: desktopReadyScript,
+      );
+    } else {
+      final String script =
+          '''
+        (async () => {
+          const post = (value) => ${PhilomenaWebExecutor.channelName}.postMessage(value);
+          try {
+            const res = await fetch('$escaped', {redirect: 'follow'});
+            post('html:' + await res.text());
+          } catch (e) {
+            post('error:' + e);
+          }
+        })();
+      ''';
+      result = await PhilomenaWebExecutor.run(script);
+    }
+    _logger.debug('Website document read answered', {
+      'url': url,
+      'length': result.length,
+    });
+    return _checkDocumentResult(result, url);
+  }
+
+  static String _checkDocumentResult(String result, String url) {
+    if (result.startsWith('html:')) return result.substring('html:'.length);
+    if (result.startsWith('error:')) {
+      throw UnsupportedError(
+        'FurAffinity did not answer the website read for $url '
+        '(${result.substring('error:'.length)}).',
+      );
+    }
+    throw UnsupportedError('Website document read failed ($result).');
+  }
+
   static void _checkResult(String result, String favUrl) {
     if (result.startsWith('status:')) {
       final int status = int.tryParse(result.substring('status:'.length)) ?? 0;

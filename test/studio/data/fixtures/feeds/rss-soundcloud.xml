@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
+  <channel>
+    <title>DAYS like NIGHTS Radio</title>
+    <link>https://soundcloud.com/eelkekleijn</link>
+    <description>Eelke Kleijn's weekly radio show</description>
+    <image>
+      <url>https://i1.sndcdn.com/avatars-000000000000-abc123-t500x500.jpg</url>
+      <title>DAYS like NIGHTS Radio</title>
+      <link>https://soundcloud.com/eelkekleijn</link>
+    </image>
+    <item>
+      <title>DAYS like NIGHTS 472 - Guestmix by Rem Siman</title>
+      <link>https://soundcloud.com/eelkekleijn/days-like-nights-472-guestmix-by-rem-siman</link>
+      <description>Guestmix by Rem Siman.</description>
+      <enclosure url="https://feeds.soundcloud.com/stream/1234567890-1525250-days-like-nights-472.mp3" length="123456789" type="audio/mpeg"/>
+      <pubDate>Mon, 30 Nov 2026 12:00:00 +0000</pubDate>
+    </item>
+    <item>
+      <title>DAYS like NIGHTS 471</title>
+      <link>https://soundcloud.com/eelkekleijn/days-like-nights-471</link>
+      <description>Weekly show.</description>
+      <enclosure url="https://feeds.soundcloud.com/stream/1234567889-1525250-days-like-nights-471.mp3" length="123456788" type="audio/mpeg"/>
+      <pubDate>Mon, 23 Nov 2026 12:00:00 +0000</pubDate>
+    </item>
+  </channel>
+</rss>

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/app/app.dart';
+import 'package:e1547/identity/identity.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:flutter/material.dart';
@@ -140,6 +141,7 @@ class FeedsPage extends StatefulWidget {
     super.key,
     this.manage = true,
     this.client,
+    this.furAffinityFeedSource,
     this.initialCategory,
     this.readerContentBuilder,
   });
@@ -149,6 +151,12 @@ class FeedsPage extends StatefulWidget {
   /// Test seam: a client answering with fixtures instead of the
   /// network. Production passes nothing and gets a real client.
   final FeedClient? client;
+
+  /// Test seam: the FurAffinity feed source answering instead of
+  /// the live one (which needs a signed-in FurAffinity identity).
+  /// Production passes nothing and the page resolves it from the
+  /// stored identities.
+  final FurAffinityFeedSource? furAffinityFeedSource;
 
   final FeedCategory? initialCategory;
 
@@ -189,9 +197,32 @@ class _FeedsPageState extends State<FeedsPage> {
     database: context.read<AppStorage>().sqlite,
   );
 
+  /// The FurAffinity feed source built for the signed-in
+  /// FurAffinity identity (see [_cachedFaFeedSource]): cached
+  /// across refreshes so the throwaway client built for a
+  /// non-active identity is not rebuilt — and its Dio not leaked
+  /// — on every load. Rebuilt when the identity changes, closed
+  /// in [dispose]. Null while no FurAffinity account is signed in.
+  FurAffinityFeedSource? _faFeedSource;
+
+  /// The identity [_faFeedSource] was built for.
+  int? _faFeedSourceIdentityId;
+
   late Future<_FeedsData> _dataFuture = _load();
 
   FeedCategory? _filter;
+
+  /// True when the stream shows the downloaded items (the
+  /// Saved chip) instead of the live feeds: the saved marks as
+  /// cards, newest download first (see [_savedStream]). The
+  /// category filter is cleared while Saved is on — a saved
+  /// mark carries no feed category.
+  bool _savedOnly = false;
+
+  /// The saved marks the Saved view shows, loaded when the
+  /// chip is picked and reloaded on every mark write (see
+  /// [_refreshSavedMarks]).
+  Future<List<FeedMark>>? _savedMarksFuture;
 
   /// The source selector's current choice (All by default).
   /// Composes with [_filter]: both apply to the merged stream
@@ -224,6 +255,12 @@ class _FeedsPageState extends State<FeedsPage> {
         .allStories();
     final List<_FeedLoad> loads = await Future.wait(
       feeds.map((feed) async {
+        // The FurAffinity feed is not a URL: it loads in-app from
+        // the watched-submissions home feed (see
+        // [FurAffinityFeedSource]) — never through FeedClient.
+        if (feed.url == furAffinityFeedUrl) {
+          return _loadFurAffinityFeed(feed);
+        }
         try {
           final FeedParseResult result = await _client.fetchFeed(feed.url);
           // Keep the stored title in sync with the feed's own
@@ -250,6 +287,60 @@ class _FeedsPageState extends State<FeedsPage> {
     );
   }
 
+  /// One FurAffinity feed load: new items since the last refresh,
+  /// through the feed source — or the feed's error card when
+  /// FurAffinity is not signed in (never a silent empty feed:
+  /// a signed-out source throws, and the throw is the message).
+  Future<_FeedLoad> _loadFurAffinityFeed(FeedSubscription feed) async {
+    try {
+      final FurAffinityFeedSource? source =
+          widget.furAffinityFeedSource ?? await _cachedFaFeedSource();
+      if (source == null) {
+        return _FeedLoad(
+          feed: feed,
+          error:
+              'Sign in to FurAffinity first — switch to your FurAffinity '
+              'account and sign in on the website.',
+        );
+      }
+      final List<FeedItem> items = await source.refresh();
+      return _FeedLoad(feed: feed, items: items);
+    } on Object catch (error) {
+      // A signed-out source throws UnsupportedError ("not signed
+      // in" / "needs a website session") — that message is the
+      // error card, never a silent empty feed.
+      if (error is UnsupportedError) {
+        return _FeedLoad(
+          feed: feed,
+          error: error.message?.toString() ?? 'FurAffinity is not signed in.',
+        );
+      }
+      return _FeedLoad(feed: feed, error: 'Could not load FurAffinity: $error');
+    }
+  }
+
+  /// The FurAffinity feed source for the signed-in FurAffinity
+  /// identity, cached by identity id (see [_faFeedSource]): the
+  /// throwaway client built for a non-active identity is reused
+  /// across loads instead of rebuilt. Null when no FurAffinity
+  /// account is signed in — the caller shows the sign-in error
+  /// instead of subscribing or loading silently.
+  Future<FurAffinityFeedSource?> _cachedFaFeedSource() async {
+    final Identity? identity = await furAffinityFeedIdentity(context);
+    if (identity == null || !mounted) return null;
+    if (_faFeedSource != null && _faFeedSourceIdentityId == identity.id) {
+      return _faFeedSource;
+    }
+    _faFeedSource?.dispose();
+    _faFeedSourceIdentityId = identity.id;
+    final FurAffinityFeedSource source = await furAffinityFeedSourceForIdentity(
+      context,
+      identity,
+    );
+    _faFeedSource = source;
+    return source;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -265,6 +356,9 @@ class _FeedsPageState extends State<FeedsPage> {
     // stories of the stream — same local-only reload as
     // journals, no feed refetch.
     CharacterRepository.version.addListener(_refreshStories);
+    // A mark write (like, download, edit) reloads only the
+    // Saved view, when it is showing — never the feeds.
+    StudioRepository.version.addListener(_refreshSavedMarks);
   }
 
   @override
@@ -287,6 +381,8 @@ class _FeedsPageState extends State<FeedsPage> {
     FeedRepository.version.removeListener(_refresh);
     StudioRepository.notesVersion.removeListener(_refreshJournals);
     CharacterRepository.version.removeListener(_refreshStories);
+    StudioRepository.version.removeListener(_refreshSavedMarks);
+    _faFeedSource?.dispose();
     super.dispose();
   }
 
@@ -314,6 +410,17 @@ class _FeedsPageState extends State<FeedsPage> {
     if (!mounted) return;
     setState(() {
       _journalsOverride = journals;
+    });
+  }
+
+  /// Reloads ONLY the saved marks (local query, no network):
+  /// a download or un-download while the Saved view is open
+  /// resurfaces at once — same local-only reload as journals,
+  /// no feed refetch.
+  void _refreshSavedMarks() {
+    if (!_savedOnly || !mounted) return;
+    setState(() {
+      _savedMarksFuture = _studioRepository.listSavedFeedMarks();
     });
   }
 
@@ -432,7 +539,7 @@ class _FeedsPageState extends State<FeedsPage> {
                 ).padding.add(defaultActionListPadding),
                 children: [
                   // Shortcuts to the saved sections (the same
-                  // pages the drawer entries open): two small
+                  // pages the drawer entries open): three small
                   // buttons above the stream, no clutter.
                   Row(
                     children: [
@@ -455,49 +562,66 @@ class _FeedsPageState extends State<FeedsPage> {
                         icon: const Icon(Icons.history, size: 18),
                         label: const Text('History'),
                       ),
+                      const SizedBox(width: 8),
+                      OutlinedButton.icon(
+                        onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (context) => const FeedSavedPage(),
+                          ),
+                        ),
+                        icon: const Icon(Icons.download, size: 18),
+                        label: const Text('Saved'),
+                      ),
                     ],
                   ),
                   const SizedBox(height: 8),
-                  if (present.length > 1) _filterChips(present),
-                  for (final _FeedLoad load in failed) _errorCard(load),
-                  if (merged.isEmpty && failed.isEmpty)
-                    const Card(
-                      child: ListTile(
-                        leading: Icon(Icons.inbox),
-                        title: Text('No items yet'),
-                        subtitle: Text(
-                          'These feeds published nothing the app could read.',
+                  // The Saved chip is always present (it is a
+                  // view, not a category): the chips row shows
+                  // even with a single category.
+                  _filterChips(present),
+                  if (_savedOnly)
+                    _savedStream()
+                  else ...[
+                    for (final _FeedLoad load in failed) _errorCard(load),
+                    if (merged.isEmpty && failed.isEmpty)
+                      const Card(
+                        child: ListTile(
+                          leading: Icon(Icons.inbox),
+                          title: Text('No items yet'),
+                          subtitle: Text(
+                            'These feeds published nothing the app could read.',
+                          ),
                         ),
-                      ),
-                    )
-                  else
-                    for (final _StreamRow row in merged)
-                      if (row.journal != null)
-                        // A journal row renders with its journal
-                        // card — the same card the Journal page
-                        // and the Favorites page use, with its
-                        // own like heart and "+" quick-save.
-                        // Tapping it opens the journal detail
-                        // (the card's default tap).
-                        JournalEntryCard(
-                          key: ValueKey('journal:${row.journal!.id}'),
-                          note: row.journal!,
-                        )
-                      else if (row.story != null)
-                        // A story row renders with its story
-                        // card — the same card the Stories list
-                        // uses. Tapping it opens the story
-                        // detail (the card's default tap).
-                        StoryCard(
-                          key: ValueKey('story:${row.story!.id}'),
-                          story: row.story!,
-                        )
-                      else
-                        FeedItemCard(
-                          key: ValueKey(row.item!.link),
-                          item: row.item!,
-                          readerContentBuilder: widget.readerContentBuilder,
-                        ),
+                      )
+                    else
+                      for (final _StreamRow row in merged)
+                        if (row.journal != null)
+                          // A journal row renders with its journal
+                          // card — the same card the Journal page
+                          // and the Favorites page use, with its
+                          // own like heart and "+" quick-save.
+                          // Tapping it opens the journal detail
+                          // (the card's default tap).
+                          JournalEntryCard(
+                            key: ValueKey('journal:${row.journal!.id}'),
+                            note: row.journal!,
+                          )
+                        else if (row.story != null)
+                          // A story row renders with its story
+                          // card — the same card the Stories list
+                          // uses. Tapping it opens the story
+                          // detail (the card's default tap).
+                          StoryCard(
+                            key: ValueKey('story:${row.story!.id}'),
+                            story: row.story!,
+                          )
+                        else
+                          FeedItemCard(
+                            key: ValueKey(row.item!.link),
+                            item: row.item!,
+                            readerContentBuilder: widget.readerContentBuilder,
+                          ),
+                  ],
                 ],
               );
             },
@@ -577,12 +701,16 @@ class _FeedsPageState extends State<FeedsPage> {
   /// resurfaces); the kinds merge into one chronological
   /// stream, newest first. Undated feed items keep feed order,
   /// after the dated ones — the same rule the parser sorts each
-  /// feed by. A journal or story always carries an updated date
-  /// (rows written before schema v22 read the epoch), so they
-  /// always take part in the dated ordering. A story edit, a
-  /// chapter edit and a cast change all bump the story's
-  /// updated date (see `touchStory`), so a new chapter
-  /// resurfaces its story.
+  /// feed by. EXCEPTION: FurAffinity items never carry a date
+  /// (list figures have none), so undated FurAffinity items
+  /// order by submission id desc, newest first (see the sort
+  /// below) — otherwise a fresh submission would sit under an
+  /// older one whenever the source returned it later. A journal
+  /// or story always carries an updated date (rows written before
+  /// schema v22 read the epoch), so they always take part in the
+  /// dated ordering. A story edit, a chapter edit and a cast
+  /// change all bump the story's updated date (see `touchStory`),
+  /// so a new chapter resurfaces its story.
   List<_StreamRow> _mergedItems(
     List<_FeedLoad> loads,
     List<StudioNote> journals,
@@ -602,7 +730,22 @@ class _FeedsPageState extends State<FeedsPage> {
           a.item?.published ?? a.journal?.updatedAt ?? a.story?.updatedAt;
       final DateTime? db =
           b.item?.published ?? b.journal?.updatedAt ?? b.story?.updatedAt;
-      if (da == null && db == null) return 0;
+      if (da == null && db == null) {
+        // Undated items keep feed order — except FurAffinity
+        // items, which NEVER carry a date (list figures have
+        // none): order those by submission id desc, newest
+        // first, so a fresh submission does not sit under an
+        // older one just because the source returned it later
+        // (see [furAffinitySubmissionIdFromLink]).
+        final int? ida = a.item == null
+            ? null
+            : furAffinitySubmissionIdFromLink(a.item!.link);
+        final int? idb = b.item == null
+            ? null
+            : furAffinitySubmissionIdFromLink(b.item!.link);
+        if (ida != null && idb != null) return idb.compareTo(ida);
+        return 0;
+      }
       if (da == null) return 1;
       if (db == null) return -1;
       return db.compareTo(da);
@@ -749,18 +892,77 @@ class _FeedsPageState extends State<FeedsPage> {
         children: [
           ChoiceChip(
             label: const Text('All'),
-            selected: _filter == null,
-            onSelected: (_) => setState(() => _filter = null),
+            selected: _filter == null && !_savedOnly,
+            onSelected: (_) => setState(() {
+              _filter = null;
+              _savedOnly = false;
+            }),
           ),
           for (final FeedCategory category in FeedCategory.values)
             if (present.contains(category))
               ChoiceChip(
                 label: Text(category.label),
-                selected: _filter == category,
-                onSelected: (_) => setState(() => _filter = category),
+                selected: _filter == category && !_savedOnly,
+                onSelected: (_) => setState(() {
+                  _filter = category;
+                  _savedOnly = false;
+                }),
               ),
+          // Saved is a view, not a category: always present,
+          // and picking it clears the category filter (a saved
+          // mark carries no feed category).
+          ChoiceChip(
+            label: const Text('Saved'),
+            selected: _savedOnly,
+            onSelected: (_) {
+              if (!_savedOnly) {
+                setState(() {
+                  _savedOnly = true;
+                  _filter = null;
+                  _savedMarksFuture = _studioRepository.listSavedFeedMarks();
+                });
+              }
+            },
+          ),
         ],
       ),
+    );
+  }
+
+  /// The Saved view: the downloaded items as cards built from
+  /// their snapshots, newest download first — the same cards
+  /// the Saved page shows ([FeedMarkCard]), so a saved wiki
+  /// article opens in the wiki reader from its stored blocks
+  /// and a saved feed item in the feed reader from its stored
+  /// body.
+  Widget _savedStream() {
+    final Future<List<FeedMark>> future =
+        _savedMarksFuture ?? _studioRepository.listSavedFeedMarks();
+    return FutureBuilder<List<FeedMark>>(
+      future: future,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Center(child: HexagonalLoadingIndicator());
+        }
+        final List<FeedMark> marks = snapshot.data ?? const [];
+        if (marks.isEmpty) {
+          return const Card(
+            child: ListTile(
+              leading: Icon(Icons.download),
+              title: Text('Nothing downloaded yet'),
+              subtitle: Text(
+                'Use Download in the "+" menu on a feed card or '
+                'a wiki article to read it offline.',
+              ),
+            ),
+          );
+        }
+        return Column(
+          children: [
+            for (final FeedMark mark in marks) FeedMarkCard(mark: mark),
+          ],
+        );
+      },
     );
   }
 
@@ -1045,7 +1247,16 @@ class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
 /// - The heart marks the item as favorite (tap again unmarks).
 /// - The "+" sits above the heart (mirroring the gallery post
 ///   detail quick-save) and opens the menu: Watch Later,
-///   Mark as read, Edit (custom tags + notes), Open in browser.
+///   Mark as read, Edit (custom tags + notes), Download, Open
+///   in browser.
+///
+/// [contentSnapshot] is the offline content Download stores
+/// (the feed item's HTML body by default — [FeedItem.content];
+/// the wiki reader passes the article's blocks JSON instead, so
+/// a downloaded wiki article renders offline from its blocks).
+/// A download with no content still sets the saved flag, so the
+/// item shows in Saved — the reader then falls back to the live
+/// fetch.
 ///
 /// The buttons hide when the tree provides no [AppStorage]
 /// (see [_maybeStudioRepository]) — the card and the reader
@@ -1055,6 +1266,7 @@ class FeedItemActions extends StatefulWidget {
     super.key,
     required this.item,
     this.direction = Axis.vertical,
+    this.contentSnapshot,
   });
 
   final FeedItem item;
@@ -1062,6 +1274,9 @@ class FeedItemActions extends StatefulWidget {
   /// Vertical on the card (the "+" above the heart), horizontal
   /// in the reader's app bar.
   final Axis direction;
+
+  /// The content Download stores for offline reading, when any.
+  final String? Function()? contentSnapshot;
 
   @override
   State<FeedItemActions> createState() => _FeedItemActionsState();
@@ -1079,6 +1294,8 @@ class _FeedItemActionsState extends State<FeedItemActions>
     bool? favorite,
     bool? watchLater,
     bool? read,
+    bool? saved,
+    String? content,
   }) async {
     final FeedItem item = widget.item;
     await studio?.setFeedMarkFields(
@@ -1086,11 +1303,19 @@ class _FeedItemActionsState extends State<FeedItemActions>
       favorite: favorite,
       watchLater: watchLater,
       read: read,
+      saved: saved,
+      content: content,
       title: item.title,
       feedTitle: item.feedTitle,
       imageUrl: item.imageUrl,
     );
   }
+
+  /// The offline content Download stores for this item: the
+  /// `contentSnapshot` override when given (the wiki reader's
+  /// blocks JSON), else the feed item's own HTML body.
+  String? get _downloadContent =>
+      widget.contentSnapshot?.call() ?? widget.item.content;
 
   @override
   Widget build(BuildContext context) {
@@ -1098,6 +1323,7 @@ class _FeedItemActionsState extends State<FeedItemActions>
     final bool favorite = mark?.favorite ?? false;
     final bool watchLater = mark?.watchLater ?? false;
     final bool read = mark?.read ?? false;
+    final bool saved = mark?.saved ?? false;
     return Flex(
       direction: widget.direction,
       mainAxisSize: MainAxisSize.min,
@@ -1119,6 +1345,11 @@ class _FeedItemActionsState extends State<FeedItemActions>
                     mark: mark,
                   );
                 }
+              case 'download':
+                await _setFields(
+                  saved: !saved,
+                  content: saved ? null : _downloadContent,
+                );
               case 'browser':
                 await launch(widget.item.link);
             }
@@ -1161,6 +1392,16 @@ class _FeedItemActionsState extends State<FeedItemActions>
                   Icon(Icons.edit_outlined),
                   SizedBox(width: 16),
                   Flexible(child: Text('Edit tags and notes')),
+                ],
+              ),
+            ),
+            PopupMenuItem<String>(
+              value: 'download',
+              child: Row(
+                children: [
+                  Icon(saved ? Icons.check : Icons.download_outlined),
+                  const SizedBox(width: 16),
+                  Flexible(child: Text(saved ? 'Remove download' : 'Download')),
                 ],
               ),
             ),
@@ -1303,10 +1544,26 @@ class _FeedItemEditDialogState extends State<_FeedItemEditDialog> {
 /// take the feed's own title; a bad URL or a feed that cannot be
 /// read is rejected with its error instead of being saved.
 class FeedsManagePage extends StatefulWidget {
-  const FeedsManagePage({super.key, this.client});
+  const FeedsManagePage({
+    super.key,
+    this.client,
+    this.furAffinitySignedIn,
+    this.onFurAffinitySignIn,
+  });
 
   /// Test seam, like [FeedsPage.client].
   final FeedClient? client;
+
+  /// Test seam: whether the FurAffinity card counts as signed in
+  /// (see [_AddFeedDialog.furAffinitySignedIn]). Production
+  /// passes nothing and the dialog checks the stored identities.
+  final bool? furAffinitySignedIn;
+
+  /// Test seam: the sign-in flow the FurAffinity card opens when
+  /// signed out (see [_AddFeedDialog.onFurAffinitySignIn]).
+  /// Production passes nothing and the dialog opens the account
+  /// switcher / Resolve page.
+  final Future<void> Function(BuildContext context)? onFurAffinitySignIn;
 
   @override
   State<FeedsManagePage> createState() => _FeedsManagePageState();
@@ -1335,7 +1592,14 @@ class _FeedsManagePageState extends State<FeedsManagePage> {
 
   void _refresh() {
     if (!mounted) return;
-    setState(() => _feedsFuture = _repository.all());
+    // Block body: the arrow form `() => _feedsFuture =
+    // _repository.all()` returns the Future, and setState
+    // asserts its callback does not return one (thrown when a
+    // feed insert from the add dialog notifies the repository
+    // version listener while this page sits behind it).
+    setState(() {
+      _feedsFuture = _repository.all();
+    });
   }
 
   @override
@@ -1448,8 +1712,12 @@ class _FeedsManagePageState extends State<FeedsManagePage> {
   Future<void> _showAddDialog() async {
     final bool? added = await showDialog<bool>(
       context: context,
-      builder: (context) =>
-          _AddFeedDialog(repository: _repository, client: _client),
+      builder: (context) => _AddFeedDialog(
+        repository: _repository,
+        client: _client,
+        furAffinitySignedIn: widget.furAffinitySignedIn,
+        onFurAffinitySignIn: widget.onFurAffinitySignIn,
+      ),
     );
     if (added == true && mounted) {
       ScaffoldMessenger.of(
@@ -1465,11 +1733,27 @@ class _FeedsManagePageState extends State<FeedsManagePage> {
 /// animates out — and this TextField has autofocus, which
 /// makes the focus issue likelier).
 class _AddFeedDialog extends StatefulWidget {
-  const _AddFeedDialog({required this.repository, required this.client});
+  const _AddFeedDialog({
+    required this.repository,
+    required this.client,
+    this.furAffinitySignedIn,
+    this.onFurAffinitySignIn,
+  });
 
   final FeedRepository repository;
 
   final FeedClient client;
+
+  /// Test seam: whether the FurAffinity card counts as signed in.
+  /// Null (production) means the dialog checks the stored
+  /// identities live ([furAffinityFeedSignedIn]).
+  final bool? furAffinitySignedIn;
+
+  /// Test seam: the sign-in flow the FurAffinity card opens when
+  /// signed out. Null (production) means [openFurAffinitySignIn]
+  /// — the account switcher, or the Resolve page when FurAffinity
+  /// is the active identity.
+  final Future<void> Function(BuildContext context)? onFurAffinitySignIn;
 
   @override
   State<_AddFeedDialog> createState() => _AddFeedDialogState();
@@ -1478,15 +1762,38 @@ class _AddFeedDialog extends StatefulWidget {
 class _AddFeedDialogState extends State<_AddFeedDialog> {
   final TextEditingController _urlController = TextEditingController();
 
+  final TextEditingController _resolverController = TextEditingController();
+
   FeedCategory _category = FeedCategory.general;
+
+  /// The resolver card the user tapped, whose input row is open
+  /// below the cards (null when none is open).
+  FeedResolverRecommendation? _selectedResolver;
+
+  /// Whether the FurAffinity card counts as signed in: null
+  /// while the live check is still running (the card shows the
+  /// sign-in note until it answers).
+  bool? _faSignedIn;
 
   String? _error;
 
   bool _busy = false;
 
   @override
+  void initState() {
+    super.initState();
+    _faSignedIn = widget.furAffinitySignedIn;
+    if (_faSignedIn == null) {
+      furAffinityFeedSignedIn(context).then((signedIn) {
+        if (mounted) setState(() => _faSignedIn = signedIn);
+      });
+    }
+  }
+
+  @override
   void dispose() {
     _urlController.dispose();
+    _resolverController.dispose();
     super.dispose();
   }
 
@@ -1500,8 +1807,17 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
       url = 'https://$url';
     }
     // A YouTube channel or playlist page URL becomes its
-    // feed URL; anything else is used as-is.
-    url = youTubeFeedUrlFrom(url) ?? url;
+    // feed URL — @handle pages resolve by reading the page;
+    // anything else is used as-is.
+    url = await widget.client.youTubeFeedUrl(url) ?? url;
+    await _subscribe(url, _category);
+  }
+
+  /// Fetches the feed to confirm it parses, then subscribes
+  /// with [category] — shared by the manual form, the fixed
+  /// recommendations and the resolvers. A URL that is already
+  /// subscribed shows the error instead of fetching.
+  Future<void> _subscribe(String url, FeedCategory category) async {
     setState(() {
       _error = null;
       _busy = true;
@@ -1520,7 +1836,7 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
         FeedSubscription(
           url: url,
           title: title != null && title.isNotEmpty ? title : null,
-          category: _category,
+          category: category,
         ),
       );
       if (mounted) {
@@ -1534,13 +1850,193 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
     }
   }
 
+  /// A fixed recommendation card: subscribe at once with its
+  /// preset category (the feed is fetched first, like the
+  /// manual form, so a dead recommendation shows its error).
+  Future<void> _addRecommended(FeedRecommendation recommendation) async {
+    await _subscribe(recommendation.url, recommendation.category);
+  }
+
+  /// The FurAffinity card: it is not a URL feed, so it never goes
+  /// through [_subscribe] (there is nothing to fetch). Signed in,
+  /// it subscribes the virtual feed at once; signed out, it opens
+  /// the sign-in flow instead — never a silent subscribe, never a
+  /// silent failure — and re-checks when the flow returns, so a
+  /// successful sign-in leaves the dialog open with the card
+  /// ready to subscribe.
+  Future<void> _addFurAffinity() async {
+    if (_faSignedIn == true) {
+      await _subscribeVirtual(
+        furAffinityFeedUrl,
+        furAffinityFeedRecommendation.category,
+      );
+      return;
+    }
+    if (widget.onFurAffinitySignIn != null) {
+      await widget.onFurAffinitySignIn!(context);
+    } else {
+      await openFurAffinitySignIn(context);
+    }
+    if (!mounted) return;
+    final bool signedIn =
+        widget.furAffinitySignedIn ?? await furAffinityFeedSignedIn(context);
+    setState(() => _faSignedIn = signedIn);
+  }
+
+  /// Subscribes a virtual feed (no URL to fetch first): the
+  /// "already subscribed" check and the insert, shared by the
+  /// FurAffinity card. A fetch-based subscribe uses [_subscribe].
+  Future<void> _subscribeVirtual(String url, FeedCategory category) async {
+    setState(() {
+      _error = null;
+      _busy = true;
+    });
+    if (await widget.repository.hasUrl(url)) {
+      setState(() {
+        _busy = false;
+        _error = 'That feed is already subscribed.';
+      });
+      return;
+    }
+    await widget.repository.insert(
+      FeedSubscription(
+        url: url,
+        title: furAffinityFeedTitle,
+        category: category,
+      ),
+    );
+    if (mounted) {
+      Navigator.of(context).pop(true);
+    }
+  }
+
+  /// The open resolver's input: resolve it to a feed URL, then
+  /// subscribe with the resolver's preset category. An input
+  /// that resolves to nothing shows an error instead.
+  Future<void> _addResolved() async {
+    final FeedResolverRecommendation? resolver = _selectedResolver;
+    if (resolver == null) return;
+    final String input = _resolverController.text.trim();
+    if (input.isEmpty) {
+      setState(() => _error = 'Enter ${resolver.inputLabel.toLowerCase()}.');
+      return;
+    }
+    setState(() {
+      _error = null;
+      _busy = true;
+    });
+    final String? url = await resolver.resolve(widget.client, input);
+    if (url == null) {
+      setState(() {
+        _busy = false;
+        _error =
+            'Could not resolve that ${resolver.inputLabel.toLowerCase()} '
+            'to a feed.';
+      });
+      return;
+    }
+    await _subscribe(url, resolver.category);
+  }
+
   @override
   Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
     return AlertDialog(
       title: const Text('Add a feed'),
+      // Scrollable, not shrink-wrapped: 17 recommendation
+      // cards plus the manual form do not fit a phone screen,
+      // and a GridView inside an AlertDialog throws
+      // RenderShrinkWrappingViewport. A plain Column of cards
+      // scrolls inside the dialog instead.
+      scrollable: true,
       content: Column(
         mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          Text('Recommended', style: theme.textTheme.titleSmall),
+          const SizedBox(height: 8),
+          // The FurAffinity feed first: a virtual feed, not a URL
+          // one — its note says "Sign in to FurAffinity first"
+          // until the account is signed in, and tapping it then
+          // opens the sign-in flow instead of subscribing.
+          _RecommendationCard(
+            icon: Icons.pets,
+            title: furAffinityFeedRecommendation.name,
+            description: furAffinityFeedRecommendation.description,
+            note: _faSignedIn == true
+                ? furAffinityFeedRecommendation.note
+                : 'Sign in to FurAffinity first',
+            selected: false,
+            onTap: _busy ? null : _addFurAffinity,
+          ),
+          for (final FeedRecommendation recommendation in recommendedFeeds)
+            _RecommendationCard(
+              icon: _feedCategoryIcon(recommendation.category),
+              title: recommendation.name,
+              description: recommendation.description,
+              note: recommendation.note,
+              selected: false,
+              onTap: _busy ? null : () => _addRecommended(recommendation),
+            ),
+          const SizedBox(height: 16),
+          Text('More sources', style: theme.textTheme.titleSmall),
+          const SizedBox(height: 4),
+          const Text('Tap one, enter a name, and the app finds its feed.'),
+          const SizedBox(height: 8),
+          for (final FeedResolverRecommendation resolver
+              in feedResolverRecommendations)
+            _RecommendationCard(
+              icon: _resolverIcon(resolver.kind),
+              title: resolver.name,
+              description: resolver.description,
+              note: resolver.note,
+              selected: _selectedResolver == resolver,
+              onTap: _busy
+                  ? null
+                  : () => setState(() {
+                      _selectedResolver = resolver;
+                      _resolverController.clear();
+                      _error = null;
+                    }),
+            ),
+          if (_selectedResolver != null) ...[
+            const SizedBox(height: 4),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _resolverController,
+                    decoration: InputDecoration(
+                      labelText: _selectedResolver!.inputLabel,
+                      hintText: _selectedResolver!.inputHint,
+                      border: const OutlineInputBorder(),
+                    ),
+                    autofocus: true,
+                    onSubmitted: (_) => _addResolved(),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: FilledButton(
+                    onPressed: _busy ? null : _addResolved,
+                    child: const Text('Subscribe'),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Subscribes as ${_selectedResolver!.category.label}.',
+              style: theme.textTheme.bodySmall,
+            ),
+          ],
+          const SizedBox(height: 16),
+          const Divider(),
+          const SizedBox(height: 8),
+          Text('Or add a feed by URL', style: theme.textTheme.titleSmall),
+          const SizedBox(height: 8),
           TextField(
             controller: _urlController,
             decoration: const InputDecoration(
@@ -1549,7 +2045,6 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
               border: OutlineInputBorder(),
             ),
             keyboardType: TextInputType.url,
-            autofocus: true,
           ),
           const SizedBox(height: 12),
           DropdownButtonFormField<FeedCategory>(
@@ -1590,6 +2085,81 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
         ),
         FilledButton(onPressed: _busy ? null : _add, child: const Text('Add')),
       ],
+    );
+  }
+}
+
+/// The icon for a fixed recommendation, by its preset
+/// category — the same shape as the Gallery source presets
+/// (one icon per entry, no per-source artwork).
+IconData _feedCategoryIcon(FeedCategory category) => switch (category) {
+  FeedCategory.news => Icons.newspaper,
+  FeedCategory.music => Icons.music_note,
+  FeedCategory.videos => Icons.play_circle_outline,
+  FeedCategory.projects => Icons.build_outlined,
+  FeedCategory.games => Icons.sports_esports,
+  FeedCategory.community => Icons.group_outlined,
+  FeedCategory.general => Icons.rss_feed,
+};
+
+/// The icon for a resolver card, by what it resolves.
+IconData _resolverIcon(FeedResolverKind kind) => switch (kind) {
+  FeedResolverKind.youTube => Icons.ondemand_video,
+  FeedResolverKind.instagram => Icons.camera_alt_outlined,
+  FeedResolverKind.tumblr => Icons.text_fields,
+  FeedResolverKind.patreon => Icons.favorite_outline,
+  FeedResolverKind.internetArchive => Icons.archive_outlined,
+  FeedResolverKind.spotify => Icons.podcasts_outlined,
+  FeedResolverKind.soundCloud => Icons.audiotrack,
+};
+
+/// One recommendation card in the add-feed dialog: icon, name,
+/// short description and, when present, a note line (recency
+/// or format caveat). A selected resolver card shows a check
+/// so the open input row below reads as belonging to it.
+class _RecommendationCard extends StatelessWidget {
+  const _RecommendationCard({
+    required this.icon,
+    required this.title,
+    required this.description,
+    required this.note,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final IconData icon;
+
+  final String title;
+
+  final String description;
+
+  final String? note;
+
+  final bool selected;
+
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final String? note = this.note;
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      color: selected ? theme.colorScheme.primaryContainer : null,
+      child: ListTile(
+        leading: Icon(icon),
+        title: Text(title),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(description),
+            if (note != null) Text(note, style: theme.textTheme.bodySmall),
+          ],
+        ),
+        trailing: selected ? const Icon(Icons.check) : const Icon(Icons.add),
+        onTap: onTap,
+      ),
     );
   }
 }

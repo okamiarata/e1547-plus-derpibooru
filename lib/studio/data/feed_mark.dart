@@ -11,12 +11,21 @@ import 'dart:convert';
 /// [imageUrl] are the snapshot the Favorites / Watch Later /
 /// History pages render from after the feed refreshes (the live
 /// feed may no longer carry the item).
+///
+/// Part C adds the offline download: [saved] marks a downloaded
+/// item and [content] carries its snapshot — the feed item's HTML
+/// body, or a wiki article's blocks JSON.
+/// A downloaded item keeps its row even with no flag, tag or
+/// note, so [saved] does NOT count toward [isEmpty]; the reader
+/// renders the stored content when the live fetch fails.
 class FeedMark {
   FeedMark({
     required this.key,
     this.favorite = false,
     this.watchLater = false,
     this.read = false,
+    this.saved = false,
+    this.content,
     this.customTags = const [],
     this.notes = '',
     this.title,
@@ -52,6 +61,8 @@ class FeedMark {
       favorite: (row['favorite'] as int? ?? 0) != 0,
       watchLater: (row['watch_later'] as int? ?? 0) != 0,
       read: (row['read'] as int? ?? 0) != 0,
+      saved: (row['saved'] as int? ?? 0) != 0,
+      content: row['content'] as String?,
       customTags: tags,
       notes: row['notes'] as String? ?? '',
       title: row['title'] as String?,
@@ -79,6 +90,17 @@ class FeedMark {
   /// True when the item was marked as read (Feeds History).
   final bool read;
 
+  /// True when the item was downloaded for offline reading
+  /// (the "+" menu's Download): the row survives even with no
+  /// other flag, tag or note (see [isEmpty]), and [content]
+  /// carries the snapshot the reader renders offline.
+  final bool saved;
+
+  /// The downloaded snapshot: a feed item's HTML body, or a
+  /// wiki article's blocks JSON. Null when nothing was
+  /// downloaded (or when the download stored no content).
+  final String? content;
+
   /// The manual tags from the Edit dialog — the Feeds search
   /// matches these, alongside the title and notes.
   final List<String> customTags;
@@ -101,9 +123,16 @@ class FeedMark {
 
   /// True when the mark carries nothing anymore (no flag, no
   /// tags, no notes) — the repository deletes such rows instead
-  /// of keeping an empty mark.
+  /// of keeping an empty mark. A download does NOT count: a
+  /// downloaded item keeps its row (and its [content]) even
+  /// with no flag, tag or note.
   bool get isEmpty =>
-      !favorite && !watchLater && !read && customTags.isEmpty && notes.isEmpty;
+      !favorite &&
+      !watchLater &&
+      !read &&
+      !saved &&
+      customTags.isEmpty &&
+      notes.isEmpty;
 
   /// The journal id this mark belongs to, when [key] is a
   /// journal key (`'journal:<id>'`); null for feed items.
@@ -117,6 +146,8 @@ class FeedMark {
     'favorite': favorite ? 1 : 0,
     'watch_later': watchLater ? 1 : 0,
     'read': read ? 1 : 0,
+    'saved': saved ? 1 : 0,
+    'content': content,
     'custom_tags': jsonEncode(customTags),
     'notes': notes,
     'title': title,
@@ -130,6 +161,12 @@ class FeedMark {
     bool? favorite,
     bool? watchLater,
     bool? read,
+    bool? saved,
+    String? content,
+    // True clears [content] (an un-download drops the stored
+    // snapshot): `copyWith(content: null)` alone cannot, since
+    // null means "keep the old value" for every other field.
+    bool clearContent = false,
     List<String>? customTags,
     String? notes,
     String? title,
@@ -141,6 +178,8 @@ class FeedMark {
     favorite: favorite ?? this.favorite,
     watchLater: watchLater ?? this.watchLater,
     read: read ?? this.read,
+    saved: saved ?? this.saved,
+    content: clearContent ? null : (content ?? this.content),
     customTags: customTags ?? this.customTags,
     notes: notes ?? this.notes,
     title: title ?? this.title,

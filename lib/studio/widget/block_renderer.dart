@@ -434,6 +434,24 @@ class _BlockDisplay extends StatelessWidget {
         padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
         child: Text(block.text, style: Theme.of(context).textTheme.bodyLarge),
       ),
+      JournalBlockType.heading => Padding(
+        padding: const EdgeInsets.only(top: 12, bottom: 4, left: 4, right: 4),
+        child: Text(
+          block.text,
+          style: TextStyle(
+            fontSize: switch (block.headingLevel) {
+              1 => 24,
+              2 => 20,
+              3 => 18,
+              4 => 16,
+              5 => 15,
+              _ => 14,
+            },
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+      ),
+      JournalBlockType.table => _TableBlock(block: block),
       JournalBlockType.image => const SizedBox.shrink(),
       JournalBlockType.grid => _BlockImageGrid(
         blocks: block.gridImages,
@@ -458,6 +476,56 @@ class _BlockDisplay extends StatelessWidget {
         linkResolver: linkResolver,
       ),
     };
+  }
+}
+
+/// A table block: horizontally scrollable (a wiki table is
+/// wider than the phone), the first row styled as a header
+/// when [JournalBlock.tableHasHeader] is true, the rest plain
+/// cells. Empty tables render nothing.
+class _TableBlock extends StatelessWidget {
+  const _TableBlock({required this.block});
+
+  final JournalBlock block;
+
+  @override
+  Widget build(BuildContext context) {
+    final List<List<String>> rows = block.tableRows;
+    if (rows.isEmpty) return const SizedBox.shrink();
+    final ColorScheme colors = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Table(
+          border: TableBorder.all(color: colors.outlineVariant),
+          defaultColumnWidth: const IntrinsicColumnWidth(),
+          children: [
+            for (int i = 0; i < rows.length; i++)
+              TableRow(
+                decoration: i == 0 && block.tableHasHeader
+                    ? BoxDecoration(color: colors.surfaceContainerHighest)
+                    : null,
+                children: [
+                  for (final String cell in rows[i])
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
+                      child: Text(
+                        cell,
+                        style: i == 0 && block.tableHasHeader
+                            ? const TextStyle(fontWeight: FontWeight.bold)
+                            : null,
+                      ),
+                    ),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
   }
 }
 

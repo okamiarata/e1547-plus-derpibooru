@@ -1,0 +1,221 @@
+import 'package:e1547/studio/studio.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+/// Feed recommendations data tests (Part A): the fixed list
+/// carries every verified feed with its preset category, the
+/// excluded sources stay out, and the resolver URL builders
+/// turn a name or a page URL into the right feed URL.
+void main() {
+  group('recommendedFeeds — the fixed list', () {
+    test('every verified feed is present with its URL and category', () {
+      final Map<String, (String, FeedCategory)> expected = {
+        'Furry Refuge': (
+          'https://kill-the-newsletter.com/feeds/3j2ds69kgk1j5q55omb4.xml',
+          FeedCategory.news,
+        ),
+        'Equestria Daily': (
+          'https://www.equestriadaily.com/feeds/posts/default',
+          FeedCategory.news,
+        ),
+        'PonyLatino': (
+          'https://www.ponylatino.com/feeds/posts/default',
+          FeedCategory.news,
+        ),
+        'Furry Times': ('https://furrytimes.net/feed/', FeedCategory.news),
+        'InFurNation': ('https://www.infurnation.com/feed/', FeedCategory.news),
+        'Flayrah': ('https://www.flayrah.com/rss.xml', FeedCategory.news),
+        'Canterlot Comics': (
+          'https://www.canterlotcomics.com/news/rss',
+          FeedCategory.news,
+        ),
+        'Equestria Gaming': (
+          'https://www.equestriagaming.net/feeds/posts/default',
+          FeedCategory.games,
+        ),
+        'Furry Writers\u2019 Guild': (
+          'https://furrywritersguild.com/feed/',
+          FeedCategory.community,
+        ),
+        'Horse Music Herald': (
+          'https://horsemusicherald.com/feed/',
+          FeedCategory.music,
+        ),
+      };
+      expect(recommendedFeeds.length, expected.length);
+      for (final FeedRecommendation recommendation in recommendedFeeds) {
+        final (String, FeedCategory)? wanted = expected[recommendation.name];
+        expect(wanted, isNotNull, reason: recommendation.name);
+        expect(recommendation.url, wanted!.$1);
+        expect(recommendation.category, wanted.$2);
+      }
+    });
+
+    test('no excluded source is present', () {
+      final List<String> urls = recommendedFeeds
+          .map((recommendation) => recommendation.url)
+          .toList();
+      // xxxfurryyiff (dead since May 2019 + NSFW), FurryFurry.cn
+      // and FurryGuides (no RSS at all), Bandcamp and Reddit
+      // via OpenRSS (empty / frozen — see the blacklist file).
+      for (final String banned in [
+        'xxxfurryyiff',
+        'furryfurry.cn',
+        'furryguides',
+        'bandcamp',
+        'reddit',
+        'openrss',
+      ]) {
+        expect(
+          urls.any((url) => url.contains(banned)),
+          isFalse,
+          reason: banned,
+        );
+      }
+    });
+
+    test('Horse Music Herald carries its May-2026 hiatus note', () {
+      final FeedRecommendation herald = recommendedFeeds.singleWhere(
+        (recommendation) => recommendation.name == 'Horse Music Herald',
+      );
+      expect(herald.note, contains('May 2026'));
+      expect(herald.note, contains('hiatus'));
+      expect(herald.note, contains('YouTube'));
+    });
+
+    test('Canterlot Comics says its items are text-only', () {
+      final FeedRecommendation canterlot = recommendedFeeds.singleWhere(
+        (recommendation) => recommendation.name == 'Canterlot Comics',
+      );
+      expect(canterlot.note, contains('Text-only'));
+    });
+
+    test('Equestria Gaming carries its last-post date', () {
+      final FeedRecommendation gaming = recommendedFeeds.singleWhere(
+        (recommendation) => recommendation.name == 'Equestria Gaming',
+      );
+      expect(gaming.note, contains('12 Nov 2026'));
+    });
+  });
+
+  group('feedResolverRecommendations — the resolver cards', () {
+    test('all seven resolvers are present', () {
+      expect(feedResolverRecommendations.map((resolver) => resolver.kind), [
+        FeedResolverKind.youTube,
+        FeedResolverKind.instagram,
+        FeedResolverKind.tumblr,
+        FeedResolverKind.patreon,
+        FeedResolverKind.internetArchive,
+        FeedResolverKind.spotify,
+        FeedResolverKind.soundCloud,
+      ]);
+    });
+
+    test('the Spotify card says there is no in-app playback', () {
+      final FeedResolverRecommendation spotify = feedResolverRecommendations
+          .singleWhere((resolver) => resolver.kind == FeedResolverKind.spotify);
+      expect(spotify.note, contains('no in-app playback'));
+      expect(spotify.note, contains('Podcasts only'));
+      expect(spotify.category, FeedCategory.music);
+    });
+
+    test('the Patreon card says public posts only', () {
+      final FeedResolverRecommendation patreon = feedResolverRecommendations
+          .singleWhere((resolver) => resolver.kind == FeedResolverKind.patreon);
+      expect(patreon.note, contains('Public posts only'));
+    });
+
+    test('the SoundCloud card promises playable audio', () {
+      final FeedResolverRecommendation soundCloud = feedResolverRecommendations
+          .singleWhere(
+            (resolver) => resolver.kind == FeedResolverKind.soundCloud,
+          );
+      expect(soundCloud.description, contains('playable audio'));
+      expect(soundCloud.category, FeedCategory.music);
+    });
+
+    test('the YouTube card subscribes as Videos', () {
+      final FeedResolverRecommendation youTube = feedResolverRecommendations
+          .singleWhere((resolver) => resolver.kind == FeedResolverKind.youTube);
+      expect(youTube.category, FeedCategory.videos);
+    });
+  });
+
+  group('resolver URL builders', () {
+    test('instagramFeedUrl takes a name, @name or profile URL', () {
+      expect(
+        instagramFeedUrl('nasa'),
+        'https://openrss.org/feed/www.instagram.com/nasa',
+      );
+      expect(
+        instagramFeedUrl('@nasa'),
+        'https://openrss.org/feed/www.instagram.com/nasa',
+      );
+      expect(
+        instagramFeedUrl('https://www.instagram.com/nasa/'),
+        'https://openrss.org/feed/www.instagram.com/nasa',
+      );
+      expect(instagramFeedUrl('  '), isNull);
+    });
+
+    test('tumblrFeedUrl prefers the native /rss', () {
+      expect(tumblrFeedUrl('staff'), 'https://staff.tumblr.com/rss');
+      expect(
+        tumblrFeedUrl('https://staff.tumblr.com/'),
+        'https://staff.tumblr.com/rss',
+      );
+      expect(
+        tumblrFeedUrl('https://staff.tumblr.com/rss'),
+        'https://staff.tumblr.com/rss',
+      );
+      expect(tumblrFeedUrl('https://example.com/staff'), isNull);
+      expect(tumblrFeedUrl(''), isNull);
+    });
+
+    test('patreonFeedUrl prepends openrss.org to the creator page', () {
+      expect(
+        patreonFeedUrl('radiowarnerd'),
+        'https://openrss.org/www.patreon.com/radiowarnerd',
+      );
+      expect(
+        patreonFeedUrl('https://www.patreon.com/radiowarnerd'),
+        'https://openrss.org/www.patreon.com/radiowarnerd',
+      );
+      expect(
+        patreonFeedUrl('https://www.patreon.com/cw/radiowarnerd/posts'),
+        'https://openrss.org/www.patreon.com/cw/radiowarnerd/posts',
+      );
+      expect(patreonFeedUrl('https://example.com/x'), isNull);
+      expect(patreonFeedUrl(''), isNull);
+    });
+
+    test('internetArchiveFeedUrl takes a @member or profile URL', () {
+      expect(
+        internetArchiveFeedUrl('@chrisfreeland27'),
+        'https://openrss.org/archive.org/details/@chrisfreeland27',
+      );
+      expect(
+        internetArchiveFeedUrl('chrisfreeland27'),
+        'https://openrss.org/archive.org/details/@chrisfreeland27',
+      );
+      expect(
+        internetArchiveFeedUrl('https://archive.org/details/@chrisfreeland27'),
+        'https://openrss.org/archive.org/details/@chrisfreeland27',
+      );
+      expect(internetArchiveFeedUrl('https://example.com/x'), isNull);
+    });
+
+    test('spotifyFeedUrl takes a show URL or a bare show ID', () {
+      expect(
+        spotifyFeedUrl('https://open.spotify.com/show/4rOoJ6Egrf8K2IrywzwOMk'),
+        'https://openrss.org/feed/open.spotify.com/show/4rOoJ6Egrf8K2IrywzwOMk',
+      );
+      expect(
+        spotifyFeedUrl('4rOoJ6Egrf8K2IrywzwOMk'),
+        'https://openrss.org/feed/open.spotify.com/show/4rOoJ6Egrf8K2IrywzwOMk',
+      );
+      // Only shows: an artist or album URL is not a feed.
+      expect(spotifyFeedUrl('https://open.spotify.com/artist/abc'), isNull);
+      expect(spotifyFeedUrl(''), isNull);
+    });
+  });
+}

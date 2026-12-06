@@ -340,7 +340,10 @@ void main() {
       expect(youTubeFeedUrlFrom(url), url);
     });
 
-    test('a @handle URL cannot be converted (no API key)', () {
+    test('a @handle URL is not converted by the sync helper', () {
+      // Handles resolve through FeedClient.youTubeFeedUrl, which
+      // reads the channel page (no API key) — the sync helper
+      // only converts shapes that need no network.
       expect(
         youTubeFeedUrlFrom('https://www.youtube.com/@GoogleDevelopers'),
         isNull,

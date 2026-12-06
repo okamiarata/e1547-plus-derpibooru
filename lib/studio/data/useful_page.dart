@@ -88,9 +88,13 @@ class UsefulPage {
 
 /// The favicon URL for a saved page: the site's own
 /// `/favicon.ico`, from the URL's origin. Null when the URL has
-/// no host to ask (the card falls back to the link icon).
+/// no host to ask (the card falls back to the link icon) — and
+/// null for non-web schemes: `Uri.origin` only works for http
+/// and https, so a virtual URL like the FurAffinity feed's
+/// `furaffinity://feed` must not reach it (it threw).
 String? usefulPageFaviconUrl(String url) {
   final Uri? uri = Uri.tryParse(url);
   if (uri == null || !uri.hasAuthority || uri.host.isEmpty) return null;
+  if (uri.scheme != 'http' && uri.scheme != 'https') return null;
   return '${uri.origin}/favicon.ico';
 }

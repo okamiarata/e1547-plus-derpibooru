@@ -225,6 +225,32 @@ void main() {
       return identities;
     }
 
+    test('dropCloudflareCookies persists silently (no rebuild)', () async {
+      final IdentityClient identities = await activatedFaIdentities();
+      int notifications = 0;
+      identities.addListener(() => notifications++);
+
+      await dropCloudflareCookies(identities);
+      // Let the database stream echo the write back: it must
+      // compare equal to the silently-updated identity and notify
+      // nobody — the live Dio stays open under a pending load.
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+
+      expect(notifications, 0);
+      expect(
+        identities.identity.headers?[HttpHeaders.cookieHeader],
+        isNot(contains('cf_clearance')),
+      );
+      expect(
+        identities.identity.headers?[HttpHeaders.cookieHeader],
+        contains('a=old-a'),
+      );
+      expect(
+        identities.identity.headers?[HttpHeaders.cookieHeader],
+        contains('b=old-b'),
+      );
+    });
+
     test('replaceSilently updates storage without notifying', () async {
       final IdentityClient identities = await activatedFaIdentities();
       int notifications = 0;

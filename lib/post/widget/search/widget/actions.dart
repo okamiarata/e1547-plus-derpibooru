@@ -5,6 +5,7 @@ import 'package:e1547/post/post.dart';
 import 'package:e1547/query/query.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/widget/tag_actions.dart';
+import 'package:e1547/studio/widget/wiki_reader.dart';
 import 'package:e1547/tag/tag.dart';
 import 'package:flutter/material.dart';
 
@@ -116,6 +117,17 @@ class TagListActions extends StatelessWidget {
                                 : const Text('Bookmark'),
                             onTap: () =>
                                 applyFollowMutation(FollowType.bookmark),
+                          ),
+                          // Part C: the tag's wiki page, in the
+                          // in-app reader — resolved by tag name
+                          // against the current source's wiki
+                          // (see [openTagWikiPage]); a tag with
+                          // no wiki page shows a message, never
+                          // a browser and never a crash.
+                          ActionButton(
+                            icon: const Icon(Icons.menu_book),
+                            label: const Text('Watch in wiki'),
+                            onTap: () => openTagWikiPage(context, tag: tag),
                           ),
                         ],
                       ),

@@ -1,0 +1,252 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:dio/dio.dart';
+import 'package:e1547/app/app.dart';
+import 'package:e1547/query/query.dart';
+import 'package:e1547/studio/studio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:notified_preferences/notified_preferences.dart';
+import 'package:provider/provider.dart';
+
+import '../../_support/environment.dart';
+import '../../_support/harness.dart';
+
+/// Widget tests for the Recommended section in the add-feed
+/// dialog (Part A): fixed cards subscribe at once with their
+/// preset category, resolver cards open their input first.
+/// Same harness as `feeds_widget_test.dart`.
+void main() {
+  String loadXml(String name) =>
+      File('test/studio/data/fixtures/feeds/$name').readAsStringSync();
+
+  late TestEnvironment env;
+  late AppStorage storage;
+  late FeedRepository repository;
+
+  setUpAll(() async {
+    await initializeTestApp();
+    env = await TestEnvironment.start();
+    storage = AppStorage(
+      preferences: await SharedPreferences.getInstance(),
+      temporaryFiles: '.',
+      queryCache: CachedQuery.asNewInstance(),
+      sqlite: env.sqlite,
+    );
+    repository = FeedRepository(database: env.sqlite);
+  });
+
+  tearDownAll(() => env.dispose());
+
+  Widget wrap(Widget page) =>
+      env.app(page, providers: [Provider<AppStorage>.value(value: storage)]);
+
+  /// A Dio answering each feed URL with its own body.
+  FeedClient clientByUrl(Map<String, String> bodies) {
+    final Dio dio = Dio();
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) => handler.resolve(
+          Response<String>(
+            requestOptions: options,
+            data: bodies[options.uri.toString()] ?? '',
+            statusCode: 200,
+          ),
+        ),
+      ),
+    );
+    return FeedClient(dio: dio);
+  }
+
+  Future<void> pumpUntil(
+    WidgetTester tester,
+    FutureOr<bool> Function() isSettled,
+  ) async {
+    await tester.runAsync(() async {
+      for (int i = 0; i < 60; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        if (await isSettled()) break;
+      }
+    });
+    await tester.pump();
+  }
+
+  Future<void> resetFeeds() async {
+    for (final FeedSubscription feed in await repository.all()) {
+      await repository.delete(feed.id!);
+    }
+  }
+
+  Future<void> openAddDialog(WidgetTester tester) async {
+    await tester.tap(find.byTooltip('Add a feed'));
+    await tester.pumpAndSettle();
+    expect(find.text('Recommended'), findsOneWidget);
+  }
+
+  testWidgets('the add dialog shows the Recommended section', (tester) async {
+    await resetFeeds();
+    await tester.pumpWidget(wrap(const FeedsManagePage()));
+    await tester.pumpAndSettle();
+
+    await openAddDialog(tester);
+
+    // Fixed cards and resolver cards, above the manual form.
+    expect(find.text('Flayrah'), findsOneWidget);
+    expect(find.text('Horse Music Herald'), findsOneWidget);
+    expect(find.text('More sources'), findsOneWidget);
+    expect(find.text('YouTube channel'), findsOneWidget);
+    expect(find.text('SoundCloud user'), findsOneWidget);
+    // The manual URL field and category dropdown still work.
+    expect(find.text('Or add a feed by URL'), findsOneWidget);
+    expect(find.text('Feed URL'), findsOneWidget);
+    expect(find.text('Category'), findsOneWidget);
+    // Recency notes show on the cards.
+    expect(find.textContaining('Last post May 2026'), findsOneWidget);
+  });
+
+  testWidgets('tapping a fixed card subscribes with its preset category', (
+    tester,
+  ) async {
+    await resetFeeds();
+    final FeedClient client = clientByUrl({
+      'https://www.flayrah.com/rss.xml': loadXml('rss-flayrah.xml'),
+    });
+    await tester.pumpWidget(wrap(FeedsManagePage(client: client)));
+    await tester.pumpAndSettle();
+
+    await openAddDialog(tester);
+
+    await tester.ensureVisible(find.text('Flayrah'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Flayrah'));
+    await pumpUntil(
+      tester,
+      () async => (await repository.all()).any(
+        (feed) => feed.url == 'https://www.flayrah.com/rss.xml',
+      ),
+    );
+
+    final List<FeedSubscription> feeds = await repository.all();
+    expect(feeds, hasLength(1));
+    expect(feeds.single.url, 'https://www.flayrah.com/rss.xml');
+    expect(feeds.single.category, FeedCategory.news);
+    expect(feeds.single.title, 'flayrah - furry food for thought');
+    // The dialog closed and the manage page confirms the add.
+    await tester.pumpAndSettle();
+    expect(find.text('Recommended'), findsNothing);
+    expect(find.text('Feed added'), findsOneWidget);
+  });
+
+  testWidgets('tapping an already-subscribed card shows the error', (
+    tester,
+  ) async {
+    await resetFeeds();
+    await repository.insert(
+      FeedSubscription(
+        url: 'https://www.flayrah.com/rss.xml',
+        category: FeedCategory.news,
+      ),
+    );
+    final FeedClient client = clientByUrl({
+      'https://www.flayrah.com/rss.xml': loadXml('rss-flayrah.xml'),
+    });
+    await tester.pumpWidget(wrap(FeedsManagePage(client: client)));
+    await tester.pumpAndSettle();
+
+    await openAddDialog(tester);
+
+    await tester.ensureVisible(find.text('Flayrah'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Flayrah'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('That feed is already subscribed.'), findsOneWidget);
+    expect((await repository.all()), hasLength(1));
+  });
+
+  testWidgets('a resolver card opens its input, then subscribes', (
+    tester,
+  ) async {
+    await resetFeeds();
+    const String channelPage =
+        '<html><head><link rel="canonical" href="https://www.youtube.com/channel/UC_x5XG1OV2P6uZZ5FSM9Ttw"></head><body></body></html>';
+    final FeedClient client = clientByUrl({
+      'https://www.youtube.com/@GoogleDevelopers': channelPage,
+      'https://www.youtube.com/feeds/videos.xml?channel_id=UC_x5XG1OV2P6uZZ5FSM9Ttw':
+          loadXml('atom-youtube.xml'),
+    });
+    await tester.pumpWidget(wrap(FeedsManagePage(client: client)));
+    await tester.pumpAndSettle();
+
+    await openAddDialog(tester);
+
+    // No input yet: the resolver row only opens on tap.
+    expect(find.text('Channel URL, @handle or playlist'), findsNothing);
+
+    await tester.ensureVisible(find.text('YouTube channel'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('YouTube channel'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Channel URL, @handle or playlist'), findsOneWidget);
+    expect(find.text('Subscribe'), findsOneWidget);
+    expect(find.text('Subscribes as Videos.'), findsOneWidget);
+
+    final Finder input = find.byWidgetPredicate(
+      (widget) =>
+          widget is TextField &&
+          widget.decoration?.labelText == 'Channel URL, @handle or playlist',
+    );
+    await tester.enterText(input, 'https://www.youtube.com/@GoogleDevelopers');
+    await tester.tap(find.text('Subscribe'));
+    await pumpUntil(
+      tester,
+      () async => (await repository.all()).any(
+        (feed) => feed.url.contains('feeds/videos.xml'),
+      ),
+    );
+
+    final List<FeedSubscription> feeds = await repository.all();
+    expect(feeds, hasLength(1));
+    expect(
+      feeds.single.url,
+      'https://www.youtube.com/feeds/videos.xml?channel_id=UC_x5XG1OV2P6uZZ5FSM9Ttw',
+    );
+    expect(feeds.single.category, FeedCategory.videos);
+    await tester.pumpAndSettle();
+    expect(find.text('Recommended'), findsNothing);
+  });
+
+  testWidgets('a resolver that cannot resolve shows an error', (tester) async {
+    await resetFeeds();
+    final FeedClient client = clientByUrl({});
+    await tester.pumpWidget(wrap(FeedsManagePage(client: client)));
+    await tester.pumpAndSettle();
+
+    await openAddDialog(tester);
+
+    await tester.ensureVisible(find.text('SoundCloud user'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('SoundCloud user'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('SoundCloud username'), findsOneWidget);
+
+    final Finder input = find.byWidgetPredicate(
+      (widget) =>
+          widget is TextField &&
+          widget.decoration?.labelText == 'SoundCloud username',
+    );
+    await tester.enterText(input, 'nobody-here');
+    await tester.tap(find.text('Subscribe'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining('Could not resolve that soundcloud username'),
+      findsOneWidget,
+    );
+    expect((await repository.all()), isEmpty);
+  });
+}
