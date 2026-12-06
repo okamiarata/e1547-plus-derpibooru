@@ -26,6 +26,9 @@ class WikiClient {
     if (isAnthroArtHost(dio.options.baseUrl)) {
       throw UnsupportedError('anthro.art has no wiki in the app.');
     }
+    if (isTailspaceHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Tailspace has no wiki in the app.');
+    }
     if (isFursuitDbHost(dio.options.baseUrl)) {
       throw UnsupportedError('db.fursuit.me has no wiki in the app.');
     }

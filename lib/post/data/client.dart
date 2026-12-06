@@ -125,6 +125,10 @@ class PostClient {
   /// `fursuitdb.dart`).
   bool get _isFursuitDb => isFursuitDbHost(identity.host);
 
+  /// Tailspace compatibility only activates for a manually
+  /// added Custom Host; it is not a preset. Guest HTML reads.
+  bool get _isTailspace => isTailspaceHost(identity.host);
+
   /// db.fursuit.me posts by id (suits and child photos),
   /// cached when a list or detail page is fetched: the detail
   /// fetch merges onto the list card (its main photo and
@@ -147,6 +151,9 @@ class PostClient {
   /// are deduped by id across the pages of one query. Cleared
   /// when the query restarts (page 1).
   final Map<String, Set<int>> _anthroArtSeenIds = {};
+
+  final Map<int, Post> _tailspacePosts = {};
+  final Map<String, Set<int>> _tailspaceSeenIds = {};
 
   final Map<String, Map<int, String?>> _redditCursors = {};
   final Map<String, Set<int>> _redditSeenIds = {};
@@ -322,6 +329,15 @@ class PostClient {
       throw UnsupportedError(
         '$action is not supported on db.fursuit.me: the source '
         'is guest-only and read-only.',
+      );
+    }
+  }
+
+  void _throwIfTailspace(String action) {
+    if (_isTailspace) {
+      throw UnsupportedError(
+        '$action is not supported on Tailspace: this Custom '
+        'Host source is guest-only and read-only.',
       );
     }
   }
@@ -841,6 +857,9 @@ class PostClient {
     if (_isFursuitDb) {
       return _getFursuitDb(id, cancelToken: cancelToken);
     }
+    if (_isTailspace) {
+      return _getTailspace(id, cancelToken: cancelToken);
+    }
     if (_isReddit) {
       return _getReddit(id, cancelToken: cancelToken);
     }
@@ -964,7 +983,8 @@ class PostClient {
         _isPixiv ||
         _isReddit ||
         _isAnthroArt ||
-        _isFursuitDb) {
+        _isFursuitDb ||
+        _isTailspace) {
       // Text-only tweets/posts have no file (the tile shows the
       // unavailable icon and the detail page shows the text), so
       // the file-null filter would drop them: only Flash posts
@@ -1013,6 +1033,14 @@ class PostClient {
     }
     if (_isFursuitDb) {
       return _searchFursuitDb(
+        page: page,
+        limit: limit,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isTailspace) {
+      return _searchTailspace(
         page: page,
         limit: limit,
         query: query,
@@ -1279,7 +1307,11 @@ class PostClient {
     if (_isBluesky) {
       return _blueskyByIds(ids, cancelToken: cancelToken);
     }
-    if (_isDeviantArt || _isYerf || _isAnthroArt || _isFursuitDb) {
+    if (_isDeviantArt ||
+        _isYerf ||
+        _isAnthroArt ||
+        _isFursuitDb ||
+        _isTailspace) {
       // Neither source has a bulk lookup: one detail fetch per
       // id, skipping unavailable ones instead of failing the whole
       // batch. `hidden` has no equivalent and is ignored.
@@ -1363,6 +1395,7 @@ class PostClient {
     _throwIfReddit('Artist recommendations');
     _throwIfAnthroArt('Artist recommendations');
     _throwIfFursuitDb('Artist recommendations');
+    _throwIfTailspace('Artist recommendations');
     return dio
         .get(
           '/posts/$id/similar/artist.json',
@@ -1527,6 +1560,32 @@ class PostClient {
       merged.sort((a, b) => b.id.compareTo(a.id));
       return merged;
     }
+    if (_isTailspace) {
+      // Subscribed tags are text searches (tag name-to-id lookup
+      // would need the disallowed /api/), sequential and merged
+      // newest first. The 40-tag cap mirrors anthro.art's.
+      final List<String> subscribed = tags
+          .map((tag) => tag.trim())
+          .where((tag) => tag.isNotEmpty && !tag.contains(':'))
+          .take(40)
+          .toList();
+      if (subscribed.isEmpty) return [];
+      final Set<int> seen = {};
+      final List<Post> merged = [];
+      for (final String tag in subscribed) {
+        final List<Post> posts = await this.page(
+          page: page,
+          query: {'tags': tag},
+          limit: limit,
+          cancelToken: cancelToken,
+        );
+        for (final Post post in posts) {
+          if (seen.add(post.id)) merged.add(post);
+        }
+      }
+      merged.sort((a, b) => b.id.compareTo(a.id));
+      return merged;
+    }
     tags = tags.where((e) => !e.contains(' ') && !e.contains(':')).toList();
     if (tags.isEmpty) return [];
     int max = 40;
@@ -1560,6 +1619,7 @@ class PostClient {
     _throwIfReddit('Editing posts');
     _throwIfAnthroArt('Editing posts');
     _throwIfFursuitDb('Editing posts');
+    _throwIfTailspace('Editing posts');
     return dio.put('/posts/$id.json', data: FormData.fromMap(data));
   }
 
@@ -1579,6 +1639,7 @@ class PostClient {
     _throwIfReddit('Voting');
     _throwIfAnthroArt('Voting');
     _throwIfFursuitDb('Voting');
+    _throwIfTailspace('Voting');
     if (_isPhilomena) {
       // Philomena votes live on the website, not in the JSON API
       // (there is no vote route under /api/v1/json — verified live:
@@ -1621,6 +1682,7 @@ class PostClient {
     _throwIfReddit('Server-side favorites');
     _throwIfAnthroArt('Server-side favorites');
     _throwIfFursuitDb('Server-side favorites');
+    _throwIfTailspace('Server-side favorites');
     if (_isPixiv) {
       final int? selfId = _pixivSelfId();
       if (selfId == null || !hasPixivSession(identity.headers)) {
@@ -1704,6 +1766,7 @@ class PostClient {
     _throwIfReddit('Adding server-side favorites');
     _throwIfAnthroArt('Adding server-side favorites');
     _throwIfFursuitDb('Adding server-side favorites');
+    _throwIfTailspace('Adding server-side favorites');
     if (_isPhilomena) {
       // `POST /images/:id/fave` on the website — the JSON API has no
       // fave route (verified live: POST /api/v1/json/images/:id/fave
@@ -1730,6 +1793,7 @@ class PostClient {
     _throwIfReddit('Removing server-side favorites');
     _throwIfAnthroArt('Removing server-side favorites');
     _throwIfFursuitDb('Removing server-side favorites');
+    _throwIfTailspace('Removing server-side favorites');
     if (_isPhilomena) {
       _throwIfPhilomenaAnonymous('Removing server-side favorites');
       _throwIfPhilomenaNoWebSession('Removing server-side favorites');
@@ -2752,6 +2816,134 @@ class PostClient {
       }
     }
     return parsed.posts.where((post) => seen.add(post.id)).toList();
+  }
+
+  // ----------------------------------------------------------------
+  // Tailspace (Custom Host only; not a preset)
+  // ----------------------------------------------------------------
+
+  Future<List<Post>> _fetchTailspaceComic(
+    String url, {
+    Post? listPost,
+    CancelToken? cancelToken,
+  }) async {
+    final String html = await tailspaceHtmlGet(
+      dio,
+      url,
+      cancelToken: cancelToken,
+    );
+    final List<Post> posts = tailspaceComicPostsFromDetailHtml(
+      html,
+      listPost: listPost,
+    );
+    for (final Post post in posts) {
+      _tailspacePosts[post.id] = post;
+    }
+    return posts;
+  }
+
+  Future<Post> _getTailspace(int id, {CancelToken? cancelToken}) async {
+    final ({int comicId, int pageIndex})? child = tailspaceDecodeChildPostId(
+      id,
+    );
+    final int comicId = child?.comicId ?? id;
+    final Post? cached = _tailspacePosts[id];
+    if (cached != null && !isTailspacePartialPost(cached)) return cached;
+    final Post? cachedParent = _tailspacePosts[comicId];
+    final String? url =
+        cachedParent?.sources.firstOrNull ??
+        cached?.sources.firstOrNull ??
+        tailspaceComicUrlForId(comicId) ??
+        tailspaceComicUrlForId(id);
+    if (url == null) {
+      throw const TailspaceException(
+        'That Tailspace comic is not loaded yet. Open it from '
+        'a gallery, a search or its link first — comic URLs '
+        'carry the title, not the numeric id.',
+      );
+    }
+    final List<Post> posts = await _fetchTailspaceComic(
+      url,
+      listPost: cachedParent != null && !isTailspaceProvisionalComicId(comicId)
+          ? cachedParent
+          : null,
+      cancelToken: cancelToken,
+    );
+    for (final Post post in posts) {
+      if (post.id == id) return post;
+    }
+    // A provisional link id resolves to the numeric parent.
+    if (child == null) return posts.first;
+    throw const TailspaceException(
+      'That Tailspace page is unavailable (the comic has '
+      'fewer pages now).',
+    );
+  }
+
+  Future<List<Post>> _searchTailspace({
+    int? page,
+    int? limit,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final TailspaceSearchQuery translated = tailspaceSearchQuery(
+      query?['tags'] ?? '',
+    );
+    final int pageNumber = page ?? 1;
+    if (translated.kind == TailspaceQueryKind.comic) {
+      if (pageNumber > 1) return [];
+      return [
+        await _getTailspace(translated.comicId!, cancelToken: cancelToken),
+      ];
+    }
+    if (translated.kind == TailspaceQueryKind.children) {
+      final Post parent = await _getTailspace(
+        translated.comicId!,
+        cancelToken: cancelToken,
+      );
+      final List<Post> children = [
+        for (final int childId in parent.relationships.children)
+          if (_tailspacePosts[childId] != null) _tailspacePosts[childId]!,
+      ];
+      final int perPage = limit ?? 32;
+      final int start = (pageNumber - 1) * perPage;
+      if (start >= children.length) return [];
+      return children.sublist(start).take(perPage).toList();
+    }
+
+    final bool artistPage = translated.kind == TailspaceQueryKind.artist;
+    if (artistPage && pageNumber > 1) return [];
+    final String key =
+        '${translated.kind}|${translated.text}|${translated.artist}|'
+        '${translated.tagId}|${translated.rating}|${translated.sort}';
+    final Set<int> seen = _tailspaceSeenIds.putIfAbsent(key, () => {});
+    if (pageNumber <= 1) seen.clear();
+    final String html = await tailspaceHtmlGet(
+      dio,
+      artistPage
+          ? tailspaceArtistUrl(translated.artist!)
+          : '$tailspaceBaseUrl/browse',
+      queryParameters: artistPage
+          ? null
+          : tailspaceBrowseQueryParameters(query: translated, page: pageNumber),
+      cancelToken: cancelToken,
+    );
+    final ({List<Post> posts, bool hasNextPage}) parsed =
+        tailspaceListPageFromHtml(html);
+    for (final Post post in parsed.posts) {
+      final Post? cached = _tailspacePosts[post.id];
+      if (cached == null || isTailspacePartialPost(cached)) {
+        _tailspacePosts[post.id] = post;
+      }
+    }
+    return parsed.posts
+        .where(
+          (post) =>
+              translated.rating == null ||
+              post.rating.name == translated.rating,
+        )
+        .where((post) => seen.add(post.id))
+        .toList();
   }
 
   // ----------------------------------------------------------------

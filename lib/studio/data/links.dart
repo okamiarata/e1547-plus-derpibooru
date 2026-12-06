@@ -5,6 +5,7 @@ import 'package:e1547/shared/data/danbooru.dart';
 import 'package:e1547/shared/data/fursuitdb.dart';
 import 'package:e1547/shared/data/pixiv.dart';
 import 'package:e1547/shared/data/reddit.dart';
+import 'package:e1547/shared/data/tailspace.dart';
 import 'package:e1547/shared/data/twitter.dart';
 
 /// Hosts whose posts live under `/images/<id>`.
@@ -47,7 +48,8 @@ String uploaderSearchTag(String host, String username) =>
         isPixivHost(host) ||
         isRedditHost(host) ||
         isAnthroArtHost(host) ||
-        isFursuitDbHost(host)
+        isFursuitDbHost(host) ||
+        isTailspaceHost(host)
     ? 'user:$username'
     : 'uploader:$username';
 
@@ -97,6 +99,14 @@ String uploaderSearchTag(String host, String username) =>
       host: 'db.fursuit.me',
       postId: fursuitDb.suitId,
       url: fursuitDb.url,
+    );
+  }
+  final TailspaceLink? tailspace = parseTailspaceLink(url);
+  if (tailspace != null && tailspace.kind == 'comic') {
+    return (
+      host: 'tailspace.com',
+      postId: registerTailspaceComicLink(url),
+      url: tailspace.url,
     );
   }
   final Uri? uri = Uri.tryParse(url.trim());
@@ -228,6 +238,14 @@ String manualPublishedUrl({required String host, required int postId}) {
     final int suitId = fursuitDbDecodeChildPostId(postId)?.suitId ?? postId;
     return fursuitDbSuitUrl(suitId);
   }
+  if (bare == 'tailspace.com') {
+    // Comic URLs carry the title, not the id: only a URL seen
+    // this run can be rebuilt.
+    final int comicId = tailspaceDecodeChildPostId(postId)?.comicId ?? postId;
+    return tailspaceComicUrlForId(comicId) ??
+        tailspaceComicUrlForId(postId) ??
+        'https://tailspace.com/browse';
+  }
   if (bare == 'bsky.app') {
     // A Bluesky id carries no handle/rkey; only a ref seen this
     // run can rebuild the canonical URL.
@@ -259,6 +277,13 @@ String postPageUrl({required Post post, required String host}) {
     for (final String source in post.sources) {
       final BlueskyLink? link = parseBlueskyLink(source);
       if (link != null && link.kind == 'post') return source;
+    }
+    return manualPublishedUrl(host: host, postId: post.id);
+  }
+  if (isTailspaceHost(host)) {
+    for (final String source in post.sources) {
+      final TailspaceLink? link = parseTailspaceLink(source);
+      if (link != null && link.kind == 'comic') return source;
     }
     return manualPublishedUrl(host: host, postId: post.id);
   }

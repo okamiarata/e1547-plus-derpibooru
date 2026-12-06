@@ -61,6 +61,10 @@ class SourcePreset {
   /// fursuit database browse/search/detail HTML — no account,
   /// no sign-in, no API key; everything is safe).
   bool get isFursuitDb => isFursuitDbHost(host);
+
+  /// Tailspace compatibility for a manually added Custom Host.
+  /// Deliberately has no preset entry below.
+  bool get isTailspace => isTailspaceHost(host);
 }
 
 /// The sites the app supports, in picker order.

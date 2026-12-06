@@ -106,6 +106,14 @@ CharacterPublicationLink? parseCharacterPublicationLink(String link) {
       fursuitDb.suitId != null) {
     return (host: 'db.fursuit.me', kind: 'fursuitdb', id: fursuitDb.suitId!);
   }
+  final TailspaceLink? tailspace = parseTailspaceLink(link);
+  if (tailspace != null && tailspace.kind == 'comic') {
+    return (
+      host: 'tailspace.com',
+      kind: 'tailspace',
+      id: registerTailspaceComicLink(link),
+    );
+  }
   final List<String> segments = uri.pathSegments
       .where((segment) => segment.isNotEmpty)
       .toList();
@@ -149,8 +157,8 @@ Future<CharacterTagSyncResult> syncCharacterTagsFromLink(
   if (parsed == null) {
     throw const CharacterTagSyncException(
       'That link is not a Derpibooru, e621, blep.art, FurAffinity, '
-      'Twitter, Bluesky, Pixiv, Reddit, anthro.art or '
-      'db.fursuit.me post.',
+      'Twitter, Bluesky, Pixiv, Reddit, anthro.art, '
+      'db.fursuit.me or Tailspace post.',
     );
   }
   final Dio dio = Dio(
@@ -307,6 +315,30 @@ Future<CharacterTagSyncResult> syncCharacterTagsFromLink(
           source: parsed.host,
           link: link,
         );
+      case 'tailspace':
+        final Post? post = await fetchTailspacePostByLink(dio, link);
+        if (post == null) {
+          throw const CharacterTagSyncException(
+            'That Tailspace comic is unavailable.',
+          );
+        }
+        final List<String> tags = [];
+        final Set<String> seen = {};
+        for (final List<String> category in post.tags.values) {
+          for (final String tag in category) {
+            if (seen.add(tag)) tags.add(tag);
+          }
+        }
+        if (tags.isEmpty) {
+          throw const CharacterTagSyncException(
+            'No tags found on that Tailspace comic.',
+          );
+        }
+        return CharacterTagSyncResult(
+          tags: tags,
+          source: parsed.host,
+          link: link,
+        );
       case 'reddit':
         final Post? post = await fetchRedditPostByLink(dio, link);
         if (post == null) {
@@ -337,6 +369,8 @@ Future<CharacterTagSyncResult> syncCharacterTagsFromLink(
   } on AnthroArtException catch (e) {
     throw CharacterTagSyncException(e.message);
   } on FursuitDbException catch (e) {
+    throw CharacterTagSyncException(e.message);
+  } on TailspaceException catch (e) {
     throw CharacterTagSyncException(e.message);
   }
   throw const CharacterTagSyncException('Unsupported publication link.');

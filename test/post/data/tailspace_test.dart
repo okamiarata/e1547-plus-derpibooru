@@ -1,0 +1,581 @@
+import 'dart:io';
+
+import 'package:dio/dio.dart';
+import 'package:e1547/account/account.dart';
+import 'package:e1547/app/data/link.dart' as app_link;
+import 'package:e1547/comment/comment.dart';
+import 'package:e1547/flag/flag.dart';
+import 'package:e1547/identity/identity.dart';
+import 'package:e1547/pool/pool.dart';
+import 'package:e1547/post/post.dart';
+import 'package:e1547/reply/reply.dart';
+import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/data/links.dart';
+import 'package:e1547/studio/data/post_link.dart';
+import 'package:e1547/studio/data/tag_sync.dart';
+import 'package:e1547/tag/tag.dart';
+import 'package:e1547/ticket/ticket.dart';
+import 'package:e1547/topic/topic.dart';
+import 'package:e1547/traits/traits.dart';
+import 'package:e1547/upload/upload.dart';
+import 'package:e1547/user/user.dart';
+import 'package:e1547/wiki/wiki.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../../_support/harness.dart';
+
+/// Tailspace Custom Host compatibility tests.
+///
+/// Fixtures in `test/post/data/fixtures/tailspace/` follow the
+/// verified live shapes (browse cards, JSON-LD comic detail,
+/// RSS item) captured during research. Tailspace deliberately
+/// has no preset: it only works as a manually added Custom
+/// Host, so the no-preset assertion is part of the contract.
+void main() {
+  setUpAll(initializeTestApp);
+
+  String load(String name) =>
+      File('test/post/data/fixtures/tailspace/$name').readAsStringSync();
+
+  group('list parsing', () {
+    test('cards map rating/artist/stats, ads skipped, deduped', () {
+      final result = tailspaceListPageFromHtml(load('browse.html'));
+      expect(result.posts.map((post) => post.id), [101, 102]);
+      expect(result.hasNextPage, isTrue);
+
+      final Post safeIsh = result.posts.first;
+      expect(safeIsh.rating, Rating.q);
+      expect(safeIsh.uploaderName, 'AliceArtist');
+      expect(safeIsh.score, 345);
+      expect(safeIsh.commentCount, 6);
+      expect(safeIsh.tags['general'], ['female']);
+      expect(safeIsh.tags['artist'], ['aliceartist']);
+      expect(safeIsh.file, contains('/comics/101/thumbnail-3x.jpg'));
+      expect(safeIsh.sources.first, 'https://tailspace.com/c/Safe%20Tale');
+      expect(isTailspacePartialPost(safeIsh), isTrue);
+      expect(safeIsh.relationships.hasChildren, isTrue);
+      expect(safeIsh.relationships.children, isEmpty);
+
+      final Post explicit = result.posts.last;
+      expect(explicit.rating, Rating.e);
+      expect(explicit.uploaderName, 'BobArtist');
+      expect(explicit.score, 9);
+    });
+
+    test('no next page when the range reaches the total', () {
+      final result = tailspaceListPageFromHtml(
+        load('browse.html').replaceAll('of 120', 'of 60'),
+      );
+      expect(result.hasNextPage, isFalse);
+    });
+  });
+
+  group('detail parsing', () {
+    test('parent cover plus ordered child pages', () {
+      final List<Post> posts = tailspaceComicPostsFromDetailHtml(
+        load('detail.html'),
+      );
+      expect(posts, hasLength(3));
+      final Post parent = posts.first;
+      expect(parent.id, 7739);
+      expect(parent.rating, Rating.e);
+      expect(parent.uploaderName, 'AndromedaNSFW');
+      expect(parent.score, 123);
+      expect(parent.commentCount, 4);
+      expect(parent.createdAt, DateTime.parse('2026-10-24'));
+      expect(parent.tags['general'], containsAll(['male', 'anthro', 'cat']));
+      expect(parent.file, contains('/comics/7739/thumbnail-3x.jpg'));
+      expect(parent.preview, contains('/comics/7739/thumbnail-2x.webp'));
+      expect(isTailspacePartialPost(parent), isFalse);
+
+      final List<int> childIds = parent.relationships.children;
+      expect(childIds, [
+        tailspaceChildPostId(7739, 0),
+        tailspaceChildPostId(7739, 1),
+      ]);
+      final Post firstPage = posts[1];
+      expect(
+        firstPage.file,
+        'https://pics.tailspace.com/comics/7739/aaa111.jpg',
+      );
+      expect(
+        firstPage.preview,
+        'https://pics.tailspace.com/comics/7739/aaa111-mini.jpg',
+      );
+      expect(firstPage.relationships.parentId, 7739);
+      expect(posts[2].file, endsWith('/bbb222.jpg'));
+      expect(tailspaceDecodeChildPostId(childIds.first)?.comicId, 7739);
+      expect(tailspaceDecodeChildPostId(childIds.first)?.pageIndex, 0);
+    });
+
+    test('Safe-ish detail is questionable, never safe', () {
+      final List<Post> posts = tailspaceComicPostsFromDetailHtml(
+        load('detail.html').replaceAll('Rating Explicit', 'Rating Safe-ish'),
+      );
+      expect(posts.first.rating, Rating.q);
+      expect(posts.every((post) => post.rating != Rating.s), isTrue);
+    });
+
+    test('unavailable detail throws readably', () {
+      expect(
+        () => tailspaceComicPostsFromDetailHtml('<html><body>gone</body>'),
+        throwsA(isA<TailspaceException>()),
+      );
+    });
+
+    test('RSS items are explicit partial parents', () {
+      final List<Post> posts = tailspaceRssPosts(load('rss.xml'));
+      expect(posts, hasLength(1));
+      final Post post = posts.single;
+      expect(post.id, 7739);
+      expect(post.rating, Rating.e);
+      expect(post.uploaderName, 'AndromedaNSFW');
+      expect(post.description, contains('Till Tampering'));
+      expect(post.tags['general'], contains('size_difference'));
+      expect(isTailspacePartialPost(post), isFalse);
+    });
+
+    test('artist page confirms the username and avatar', () {
+      final User? user = tailspaceUserFromArtistHtml(
+        load('artist.html'),
+        username: 'AliceArtist',
+      );
+      expect(user?.name, 'AliceArtist');
+      expect(user?.avatarUrl, contains('profile-photos/alice.jpg'));
+      expect(
+        tailspaceUserFromArtistHtml(load('artist.html'), username: 'Nobody'),
+        isNull,
+      );
+    });
+  });
+
+  group('search translation', () {
+    test('browse, text, artist, id, parent, tag and rating', () {
+      expect(tailspaceSearchQuery('').kind, TailspaceQueryKind.browse);
+      final TailspaceSearchQuery text = tailspaceSearchQuery('cute_cat');
+      expect(text.kind, TailspaceQueryKind.browse);
+      expect(text.text, 'cute cat');
+
+      final TailspaceSearchQuery artist = tailspaceSearchQuery(
+        'user:AliceArtist',
+      );
+      expect(artist.kind, TailspaceQueryKind.artist);
+      expect(artist.artist, 'AliceArtist');
+      expect(tailspaceSearchQuery('id:7739').comicId, 7739);
+      expect(
+        tailspaceSearchQuery('parent:7739').kind,
+        TailspaceQueryKind.children,
+      );
+      expect(tailspaceSearchQuery('tag:42').tagId, 42);
+      expect(tailspaceSearchQuery('tag:anthro').text, 'anthro');
+      expect(tailspaceSearchQuery('rating:q').rating, 'q');
+      expect(tailspaceSearchQuery('rating:e').rating, 'e');
+      expect(
+        tailspaceBrowseQueryParameters(
+          query: tailspaceSearchQuery('rating:q order:trending'),
+          page: 2,
+        ),
+        containsPair('sfwOnly', 'true'),
+      );
+      expect(
+        tailspaceBrowseQueryParameters(
+          query: tailspaceSearchQuery('order:trending'),
+          page: 1,
+        ),
+        containsPair('sort', 'trending'),
+      );
+    });
+
+    test('rating:s and fav: are readable errors', () {
+      expect(
+        () => tailspaceSearchQuery('rating:s'),
+        throwsA(
+          isA<TailspaceException>().having(
+            (error) => error.message,
+            'message',
+            contains('no Safe tier'),
+          ),
+        ),
+      );
+      expect(
+        () => tailspaceSearchQuery('fav:alice'),
+        throwsA(isA<TailspaceException>()),
+      );
+    });
+
+    test('host, links, no preset and guest status', () {
+      expect(isTailspaceHost('https://tailspace.com'), isTrue);
+      expect(isTailspaceHost('tailspace.com'), isTrue);
+      expect(isTailspaceHost('https://www.tailspace.com'), isTrue);
+      expect(isTailspaceHost('https://example.com'), isFalse);
+
+      // The contract: compatibility only, never a preset.
+      expect(
+        sourcePresets.any(
+          (preset) =>
+              isTailspaceHost(preset.host) ||
+              preset.name.toLowerCase().contains('tailspace'),
+        ),
+        isFalse,
+      );
+
+      const Identity identity = Identity(
+        id: 1,
+        host: 'https://tailspace.com',
+        username: null,
+        headers: null,
+      );
+      expect(identityStatus(identity), IdentityStatus.ok);
+
+      final TailspaceLink? comic = parseTailspaceLink(
+        'https://tailspace.com/c/Till%20Tampering',
+      );
+      expect(comic?.kind, 'comic');
+      expect(comic?.title, 'Till Tampering');
+      final TailspaceLink? artist = parseTailspaceLink(
+        'https://tailspace.com/artist/AliceArtist',
+      );
+      expect(artist?.kind, 'artist');
+      expect(artist?.username, 'AliceArtist');
+      // Creator posts are v2: their links do not resolve.
+      expect(
+        parseTailspaceLink('https://tailspace.com/artist/AliceArtist/post/9'),
+        isNull,
+      );
+
+      final app_link.Link? appLink = const app_link.TailspaceLinkParser().parse(
+        'https://tailspace.com/c/Till%20Tampering',
+      );
+      expect(appLink?.type, app_link.LinkType.post);
+      expect(appLink?.host, 'https://tailspace.com');
+
+      expect(uploaderSearchTag('https://tailspace.com', 'Alice'), 'user:Alice');
+      final parsed = parsePublishedPostUrl(
+        'https://tailspace.com/c/Till%20Tampering',
+      );
+      expect(parsed?.host, 'tailspace.com');
+    });
+  });
+
+  group('client', () {
+    const Identity identity = Identity(
+      id: 1,
+      host: 'https://tailspace.com',
+      username: null,
+      headers: null,
+    );
+
+    PostClient postClient(_FakeAdapter adapter) => PostClient(
+      dio: _dio(adapter),
+      pools: PoolClient(dio: _dio(adapter), identity: identity),
+      traits: ValueNotifier<Traits>(
+        const Traits(
+          id: 1,
+          userId: null,
+          denylist: [],
+          homeTags: '',
+          avatar: null,
+          perPage: null,
+        ),
+      ),
+      identity: identity,
+    );
+
+    test('home browse paginates deduped, rating:e filters', () async {
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) => options.uri.path == '/browse',
+          (options) => _html(
+            options.uri.queryParameters['page'] == '2'
+                ? load('browse.html').replaceAll('101', '103')
+                : load('browse.html'),
+          ),
+        ),
+      ]);
+      final PostClient client = postClient(adapter);
+      expect((await client.page()).map((post) => post.id), [101, 102]);
+      expect((await client.page(page: 2)).map((post) => post.id), [103]);
+      expect(
+        adapter.requests.every(
+          (options) => !options.uri.path.startsWith('/api/'),
+        ),
+        isTrue,
+      );
+
+      final PostClient explicitClient = postClient(adapter);
+      final List<Post> explicit = await explicitClient.page(
+        query: {'tags': 'rating:e'},
+      );
+      expect(explicit.map((post) => post.id), [102]);
+    });
+
+    test('detail, child get, parent children and byIds', () async {
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) => options.uri.path == '/browse',
+          (_) => _html(load('browse.html')),
+        ),
+        (
+          (options) => options.uri.path.startsWith('/c/'),
+          (_) => _html(load('detail.html')),
+        ),
+      ]);
+      final PostClient client = postClient(adapter);
+      await client.page();
+      final Post parent = await client.get(id: 7739);
+      expect(parent.relationships.children, hasLength(2));
+      final int childId = parent.relationships.children.first;
+      final Post child = await client.get(id: childId);
+      expect(child.id, childId);
+      expect(child.relationships.parentId, 7739);
+      final List<Post> children = await client.page(
+        query: {'tags': 'parent:7739 order:id'},
+      );
+      expect(children.map((post) => post.id), parent.relationships.children);
+      final List<Post> found = await client.byIds(ids: [7739]);
+      expect(found.map((post) => post.id), [7739]);
+    });
+
+    test('artist page, HTTP errors and /api/ refusal', () async {
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) => options.uri.path == '/artist/AliceArtist',
+          (_) => _html('${load('artist.html')}${load('browse.html')}'),
+        ),
+      ]);
+      final PostClient client = postClient(adapter);
+      final List<Post> posts = await client.page(
+        query: {'tags': 'user:AliceArtist'},
+      );
+      expect(posts.map((post) => post.id), [101, 102]);
+      expect(
+        await client.page(query: {'tags': 'user:AliceArtist'}, page: 2),
+        isEmpty,
+      );
+
+      for (final (int status, String needle) in [
+        (404, 'could not find'),
+        (403, 'blocked'),
+        (429, 'rate-limited'),
+        (503, 'HTTP 503'),
+      ]) {
+        final _FakeAdapter errorAdapter = _FakeAdapter([
+          ((_) => true, (_) => _html('error', status: status)),
+        ]);
+        await expectLater(
+          () async => postClient(errorAdapter).page(),
+          throwsA(
+            isA<TailspaceException>().having(
+              (error) => error.message,
+              'message',
+              contains(needle),
+            ),
+          ),
+          reason: 'HTTP $status',
+        );
+      }
+
+      await expectLater(
+        () async => tailspaceHtmlGet(_dio(adapter), '/api/search-post-tags'),
+        throwsA(isA<TailspaceException>()),
+      );
+    });
+
+    test('guest writes guard before network', () async {
+      final _FakeAdapter adapter = _FakeAdapter([]);
+      final PostClient client = postClient(adapter);
+      expect(() => client.addFavorite(1), throwsUnsupportedError);
+      expect(() => client.removeFavorite(1), throwsUnsupportedError);
+      await expectLater(() async => client.favorites(), throwsUnsupportedError);
+      expect(
+        () => client.vote(id: 1, upvote: true, replace: true),
+        throwsUnsupportedError,
+      );
+      expect(
+        () => client.update(id: 1, data: const {}),
+        throwsUnsupportedError,
+      );
+      await expectLater(
+        () async => client.artistRecommendations(id: 1),
+        throwsUnsupportedError,
+      );
+      expect(adapter.requests, isEmpty);
+    });
+
+    test('fetch by link, user profile and availability', () async {
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) => options.uri.path.startsWith('/c/'),
+          (_) => _html(load('detail.html')),
+        ),
+        (
+          (options) => options.uri.path == '/artist/AliceArtist',
+          (_) => _html(load('artist.html')),
+        ),
+        (
+          (options) => options.uri.path == '/browse',
+          (_) => _html(load('browse.html')),
+        ),
+      ]);
+      final Dio dio = _dio(adapter);
+      final Post? post = await fetchTailspacePostByLink(
+        dio,
+        'https://tailspace.com/c/Till%20Tampering',
+      );
+      expect(post?.id, 7739);
+      expect(post?.relationships.children, hasLength(2));
+
+      final UserClient users = UserClient(dio: dio, identity: identity);
+      final User user = await users.getByName(name: 'AliceArtist');
+      expect(user.name, 'AliceArtist');
+      await expectLater(() async => users.get(id: 1), throwsUnsupportedError);
+      await expectLater(() async => users.page(), throwsUnsupportedError);
+
+      final PostClient posts = postClient(adapter);
+      final AccountClient accounts = AccountClient(
+        dio: dio,
+        identity: identity,
+        traits: posts.traits,
+        postsService: posts,
+      );
+      await accounts.available();
+      expect(await accounts.get(), isNull);
+    });
+
+    test('publication link resolves and tags sync', () async {
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) => options.uri.path.startsWith('/c/'),
+          (_) => _html(load('detail.html')),
+        ),
+      ]);
+      final PublicationLinkResolution resolution = await resolvePublicationLink(
+        'https://tailspace.com/c/Till%20Tampering',
+        dio: _dio(adapter),
+      );
+      expect(resolution, isA<PublicationLinkResolved>());
+      final PublicationLinkResolved resolved =
+          resolution as PublicationLinkResolved;
+      expect(resolved.host, 'tailspace.com');
+      expect(resolved.kind, 'tailspace');
+
+      final parsedSync = parseCharacterPublicationLink(
+        'https://tailspace.com/c/Till%20Tampering',
+      );
+      expect(parsedSync?.host, 'tailspace.com');
+      expect(parsedSync?.kind, 'tailspace');
+    });
+  });
+
+  group('guards', () {
+    const Identity identity = Identity(
+      id: 1,
+      host: 'https://tailspace.com',
+      username: null,
+      headers: null,
+    );
+
+    test('comments/pools/forum/wiki/tags/flags/tickets/upload', () async {
+      final _FakeAdapter adapter = _FakeAdapter([]);
+      final Dio dio = _dio(adapter);
+      await expectLater(
+        () async => CommentClient(dio: dio, identity: identity).page(),
+        throwsUnsupportedError,
+      );
+      await expectLater(
+        () async => PoolClient(dio: dio, identity: identity).page(),
+        throwsUnsupportedError,
+      );
+      await expectLater(
+        () async => PoolClient(dio: dio, identity: identity).get(id: 1),
+        throwsUnsupportedError,
+      );
+      await expectLater(
+        () async => TopicClient(dio: dio, identity: identity).page(),
+        throwsUnsupportedError,
+      );
+      await expectLater(
+        () async => ReplyClient(dio: dio).page(),
+        throwsUnsupportedError,
+      );
+      await expectLater(
+        () async => WikiClient(dio: dio).get(id: 1),
+        throwsUnsupportedError,
+      );
+      await expectLater(
+        () async => TagClient(dio: dio).page(),
+        throwsUnsupportedError,
+      );
+      await expectLater(
+        () async => TagClient(dio: dio).preview(tags: 'anthro'),
+        throwsUnsupportedError,
+      );
+      await expectLater(
+        () async => TagClient(dio: dio).aliases(),
+        throwsUnsupportedError,
+      );
+      expect(await TagClient(dio: dio).autocomplete(search: 'an'), isEmpty);
+      await expectLater(
+        () async => FlagClient(dio: dio).page(),
+        throwsUnsupportedError,
+      );
+      await expectLater(
+        () async => FlagClient(dio: dio).create(1, 'other'),
+        throwsUnsupportedError,
+      );
+      await expectLater(
+        () async => TicketClient(
+          dio: dio,
+        ).create(type: TicketType.user, item: 1, reason: 'test'),
+        throwsUnsupportedError,
+      );
+      await expectLater(
+        () async => UploadClient(dio: dio, identity: identity).uploadPhilomena(
+          file: MultipartFile.fromString('x', filename: 'x.png'),
+          tags: const ['safe'],
+        ),
+        throwsUnsupportedError,
+      );
+      expect(adapter.requests, isEmpty);
+    });
+  });
+}
+
+Dio _dio(_FakeAdapter adapter) =>
+    Dio(BaseOptions(baseUrl: 'https://tailspace.com'))
+      ..httpClientAdapter = adapter;
+
+ResponseBody _html(String body, {int status = 200}) => ResponseBody.fromString(
+  body,
+  status,
+  headers: {
+    Headers.contentTypeHeader: ['text/html'],
+  },
+);
+
+class _FakeAdapter implements HttpClientAdapter {
+  _FakeAdapter(this.handlers);
+
+  final List<
+    (bool Function(RequestOptions), ResponseBody Function(RequestOptions))
+  >
+  handlers;
+  final List<RequestOptions> requests = [];
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<List<int>>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    requests.add(options);
+    for (final (bool Function(RequestOptions) test, handler) in handlers) {
+      if (test(options)) return handler(options);
+    }
+    return _html('not found', status: 404);
+  }
+
+  @override
+  void close({bool force = false}) {}
+}

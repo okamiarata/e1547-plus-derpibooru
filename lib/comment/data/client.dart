@@ -39,6 +39,8 @@ class CommentClient {
 
   bool get _isFursuitDb => isFursuitDbHost(identity.host);
 
+  bool get _isTailspace => isTailspaceHost(identity.host);
+
   /// Throws when this host has no comments at all.
   void _throwIfNoComments() {
     if (_isTwitter) {
@@ -72,6 +74,11 @@ class CommentClient {
     }
     if (_isFursuitDb) {
       throw UnsupportedError('Comments are not available on db.fursuit.me.');
+    }
+    if (_isTailspace) {
+      throw UnsupportedError(
+        'Comments are not available in the app for Tailspace.',
+      );
     }
   }
 

@@ -18,5 +18,6 @@ export 'pixiv.dart';
 export 'post.dart';
 export 'query.dart';
 export 'reddit.dart';
+export 'tailspace.dart';
 export 'twitter.dart';
 export 'yerf.dart';

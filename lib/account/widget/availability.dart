@@ -127,6 +127,8 @@ class _AvailabilityCheckState extends State<AvailabilityCheck> {
       scope.warn('anthro.art did not answer the availability check');
     } on FursuitDbException catch (_) {
       scope.warn('db.fursuit.me did not answer the availability check');
+    } on TailspaceException catch (_) {
+      scope.warn('Tailspace did not answer the availability check');
     } on TwitterFxUnavailableException catch (_) {
       // FxTwitter is down/empty, but Nitter search was still
       // probed separately. No blocking page — the yellow dot and

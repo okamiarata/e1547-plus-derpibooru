@@ -162,6 +162,12 @@ String _bareHost(String host) {
     if (parsed != null && parsed.kind == 'user') {
       artist = parsed.username;
     }
+  } else if (host == 'tailspace.com') {
+    tagsFor = (name) => 'user:$name';
+    final TailspaceLink? parsed = parseTailspaceLink(url);
+    if (parsed != null && parsed.kind == 'artist') {
+      artist = parsed.username;
+    }
   } else if (host == 'pixiv.net') {
     tagsFor = (name) => 'user:$name';
     final List<String> pixivSegments =

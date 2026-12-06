@@ -25,6 +25,9 @@ class TicketClient {
     if (isAnthroArtHost(dio.options.baseUrl)) {
       throw UnsupportedError('Reports are not available on anthro.art.');
     }
+    if (isTailspaceHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Reports are not available on Tailspace.');
+    }
     if (isFursuitDbHost(dio.options.baseUrl)) {
       throw UnsupportedError('Reports are not available on db.fursuit.me.');
     }

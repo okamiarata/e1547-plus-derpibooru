@@ -72,6 +72,12 @@ class TagClient {
         'tag word instead.',
       );
     }
+    if (isTailspaceHost(dio.options.baseUrl)) {
+      throw UnsupportedError(
+        'Tag lists are not available on Tailspace: search by '
+        'words or artist instead.',
+      );
+    }
     if (isFursuitDbHost(dio.options.baseUrl)) {
       throw UnsupportedError(
         'Tag lists are not available on db.fursuit.me: search '
@@ -123,6 +129,9 @@ class TagClient {
         'Tag previews are not available on db.fursuit.me.',
       );
     }
+    if (isTailspaceHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Tag previews are not available on Tailspace.');
+    }
     return dio
         .post(
           '/tags/preview.json',
@@ -166,7 +175,8 @@ class TagClient {
     if (isPixivHost(dio.options.baseUrl) ||
         isRedditHost(dio.options.baseUrl) ||
         isAnthroArtHost(dio.options.baseUrl) ||
-        isFursuitDbHost(dio.options.baseUrl)) {
+        isFursuitDbHost(dio.options.baseUrl) ||
+        isTailspaceHost(dio.options.baseUrl)) {
       return [];
     }
     if (isDeviantArtHost(dio.options.baseUrl) ||
@@ -260,6 +270,9 @@ class TagClient {
     }
     if (isFursuitDbHost(dio.options.baseUrl)) {
       throw UnsupportedError('Tag aliases are not available on db.fursuit.me.');
+    }
+    if (isTailspaceHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Tag aliases are not available on Tailspace.');
     }
     return dio
         .get(

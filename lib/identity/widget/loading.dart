@@ -72,7 +72,9 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
     String? apikey = widget.apikey;
     Map<String, String> headers = Map.of(identity?.headers ?? {});
     try {
-      if (isAnthroArtHost(host) || isFursuitDbHost(host)) {
+      if (isAnthroArtHost(host) ||
+          isFursuitDbHost(host) ||
+          isTailspaceHost(host)) {
         // Guest-only sources: no username, no API key, and no
         // stale auth header carried over from another source.
         username = null;

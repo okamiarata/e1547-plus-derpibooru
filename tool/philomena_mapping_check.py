@@ -4306,6 +4306,37 @@ def main() -> int:
           and "db.fursuit.me — implemented (guest)" in
           (root / "NEW_SOURCES.md").read_text())
 
+    # --- Tailspace: Custom Host compatibility only. It must
+    # stay out of presets/recommendations; guest HTML/JSON-LD,
+    # parent comic + child pages, never /api/, never safe.
+    tailspace_shared_src = (
+        root / "lib/shared/data/tailspace.dart").read_text()
+    tailspace_post_src = (
+        root / "lib/post/data/tailspace.dart").read_text()
+    tailspace_doc = (root / "TAILSPACE.md").read_text()
+    check("tailspace: Custom Host-only guest adapter (no preset, "
+          "parent+children, Safe-ish q / Explicit e, no /api/)",
+          "isTailspaceHost" in tailspace_shared_src
+          and "tailspaceSearchQuery" in tailspace_shared_src
+          and "parseTailspaceLink" in tailspace_shared_src
+          and "tailspaceChildPostId" in tailspace_shared_src
+          and "TailspaceException" in tailspace_shared_src
+          and "tailspaceListPageFromHtml" in tailspace_post_src
+          and "tailspaceComicPostsFromDetailHtml" in tailspace_post_src
+          and "isTailspacePartialPost" in tailspace_post_src
+          and "fetchTailspacePostByLink" in tailspace_post_src
+          and "tailspaceRssPosts" in tailspace_post_src
+          and "'tailspace.com'" not in presets_src
+          and "'Tailspace'" not in presets_src
+          and "isTailspaceHost" in
+          (root / "lib/identity/data/status.dart").read_text()
+          and "Custom Host compatibility only" in tailspace_doc
+          and "not a preset" in tailspace_doc
+          and "parent + child pages" in tailspace_doc
+          and "never `Rating.s`" in tailspace_doc
+          and "Tailspace — Custom Host compatibility only" in
+          (root / "NEW_SOURCES.md").read_text())
+
     # --- round 24 (status): Twitter availability also proves the
     # Nitter instance, and FurAffinity availability proves the
     # session instead of trusting stored cookies. ---

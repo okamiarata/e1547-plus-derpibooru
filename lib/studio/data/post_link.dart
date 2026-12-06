@@ -182,6 +182,18 @@ Future<PublicationLinkResolution> resolvePublicationLink(
           host: parsed.host,
           kind: 'fursuitdb',
         );
+      case 'tailspace':
+        final Post? post = await fetchTailspacePostByLink(client, link);
+        if (post == null) {
+          return const PublicationLinkFailed(
+            'That Tailspace comic is unavailable.',
+          );
+        }
+        return PublicationLinkResolved(
+          post: post,
+          host: parsed.host,
+          kind: 'tailspace',
+        );
       case 'reddit':
         final Post? post = await fetchRedditPostByLink(client, link);
         if (post == null) {
@@ -206,6 +218,8 @@ Future<PublicationLinkResolution> resolvePublicationLink(
   } on AnthroArtException catch (e) {
     return PublicationLinkFailed(e.message);
   } on FursuitDbException catch (e) {
+    return PublicationLinkFailed(e.message);
+  } on TailspaceException catch (e) {
     return PublicationLinkFailed(e.message);
   } on Object catch (e) {
     return PublicationLinkFailed('Could not read that post: $e');

@@ -81,7 +81,9 @@ class _PostDetailGalleryState extends State<PostDetailGallery>
               if ((isFurAffinityHost(context.read<Client>().identity.host) &&
                       isFurAffinityPartialPost(post)) ||
                   (isFursuitDbHost(context.read<Client>().identity.host) &&
-                      isFursuitDbPartialPost(post))) {
+                      isFursuitDbPartialPost(post)) ||
+                  (isTailspaceHost(context.read<Client>().identity.host) &&
+                      isTailspacePartialPost(post))) {
                 return PostLoadingPage(id);
               }
               return PostDetail(post: post);
@@ -123,7 +125,11 @@ class _PostDetailGalleryState extends State<PostDetailGallery>
                         (isFursuitDbHost(
                               context.read<Client>().identity.host,
                             ) &&
-                            isFursuitDbPartialPost(item))
+                            isFursuitDbPartialPost(item)) ||
+                        (isTailspaceHost(
+                              context.read<Client>().identity.host,
+                            ) &&
+                            isTailspacePartialPost(item))
                     ? PostLoadingPage(item.id)
                     : SubScrollController(
                         builder: (context, scrollController) =>

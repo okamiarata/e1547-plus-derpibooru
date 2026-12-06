@@ -110,7 +110,8 @@ class _AccountFormState extends State<AccountForm> {
             isDeviantArtHost(hostController.text) ||
             isYerfHost(hostController.text) ||
             isAnthroArtHost(hostController.text) ||
-            isFursuitDbHost(hostController.text)) &&
+            isFursuitDbHost(hostController.text) ||
+            isTailspaceHost(hostController.text)) &&
         withAuth != false) {
       setState(() => withAuth = false);
     }
@@ -261,6 +262,9 @@ class _AccountFormState extends State<AccountForm> {
                 if (isFursuitDbHost(hostController.text)) {
                   return const _FursuitDbAddInfoCard();
                 }
+                if (isTailspaceHost(hostController.text)) {
+                  return const _TailspaceAddInfoCard();
+                }
                 return const SizedBox.shrink();
               },
             ),
@@ -361,7 +365,8 @@ class _AccountFormState extends State<AccountForm> {
                   !isDeviantArtHost(hostController.text) &&
                   !isYerfHost(hostController.text) &&
                   !isAnthroArtHost(hostController.text) &&
-                  !isFursuitDbHost(hostController.text),
+                  !isFursuitDbHost(hostController.text) &&
+                  !isTailspaceHost(hostController.text),
               onChanged: (value) => setState(() {
                 withAuth = value;
                 error = null;
@@ -918,6 +923,25 @@ class _FursuitDbAddInfoCard extends StatelessWidget {
           'open as parent + child photos), with no account, '
           'API key, favorites or votes.',
           style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ),
+    );
+  }
+}
+
+class _TailspaceAddInfoCard extends StatelessWidget {
+  const _TailspaceAddInfoCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Card(
+      child: Padding(
+        padding: EdgeInsets.all(12),
+        child: Text(
+          'Custom Host only: Tailspace is not a preset or a '
+          'recommended source. Adding it is your decision and '
+          'responsibility. It is guest-only and read-only in '
+          'the app: browse comics, with pages as child posts.',
         ),
       ),
     );

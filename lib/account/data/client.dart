@@ -583,6 +583,22 @@ class AccountClient with Disposable {
       }
       return;
     }
+    if (isTailspaceHost(identity.host)) {
+      // Custom Host only: the browse list proves the site
+      // answers and still serves comic cards.
+      final String html = await tailspaceHtmlGet(
+        dio,
+        '$tailspaceBaseUrl/browse',
+        queryParameters: tailspaceBrowseQueryParameters(
+          query: tailspaceSearchQuery(''),
+          page: 1,
+        ),
+      );
+      if (tailspaceListPageFromHtml(html).posts.isEmpty) {
+        throw const TailspaceException('Tailspace answered with no comics.');
+      }
+      return;
+    }
     await dio.head('/posts.json', queryParameters: {'limit': 1});
   }
 
@@ -699,6 +715,7 @@ class AccountClient with Disposable {
     if (isRedditHost(identity.host)) return;
     if (isAnthroArtHost(identity.host)) return;
     if (isFursuitDbHost(identity.host)) return;
+    if (isTailspaceHost(identity.host)) return;
     try {
       if (!listEquals(previous.denylist, traits.denylist)) {
         Map<String, dynamic> body = {
@@ -726,7 +743,8 @@ class AccountClient with Disposable {
     if (identity.username == null ||
         isRedditHost(identity.host) ||
         isAnthroArtHost(identity.host) ||
-        isFursuitDbHost(identity.host)) {
+        isFursuitDbHost(identity.host) ||
+        isTailspaceHost(identity.host)) {
       return null;
     }
     if (isPixivHost(identity.host)) {

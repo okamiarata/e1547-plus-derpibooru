@@ -346,6 +346,12 @@ String tagPostUrl(String host, int id) {
   if (isFursuitDbHost(host)) {
     return fursuitDbSuitUrl(fursuitDbDecodeChildPostId(id)?.suitId ?? id);
   }
+  if (isTailspaceHost(host)) {
+    final int comicId = tailspaceDecodeChildPostId(id)?.comicId ?? id;
+    return tailspaceComicUrlForId(comicId) ??
+        tailspaceComicUrlForId(id) ??
+        'https://tailspace.com/browse';
+  }
   return 'https://${_tagPostHost(host)}/posts/$id';
 }
 

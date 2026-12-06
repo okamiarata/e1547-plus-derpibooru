@@ -223,6 +223,7 @@ class E621LinkParser extends BranchLinkParser {
     const RedditLinkParser(),
     const AnthroArtLinkParser(),
     const FursuitDbLinkParser(),
+    const TailspaceLinkParser(),
   ];
 }
 
@@ -376,6 +377,32 @@ class FursuitDbLinkParser extends LinkParser {
         type: LinkType.user,
         id: parsed.username,
         host: 'https://db.fursuit.me',
+      ),
+      _ => null,
+    };
+  }
+}
+
+/// Tailspace links (`/c/<title>`, `/artist/<name>`). Custom Host
+/// compatibility only; comic URLs carry no numeric id, so the
+/// provisional registered id resolves through the post client.
+class TailspaceLinkParser extends LinkParser {
+  const TailspaceLinkParser();
+
+  @override
+  Link? parse(String link) {
+    final TailspaceLink? parsed = parseTailspaceLink(link);
+    if (parsed == null) return null;
+    return switch (parsed.kind) {
+      'comic' => Link(
+        type: LinkType.post,
+        id: registerTailspaceComicLink(link),
+        host: 'https://tailspace.com',
+      ),
+      'artist' when parsed.username != null => Link(
+        type: LinkType.user,
+        id: parsed.username,
+        host: 'https://tailspace.com',
       ),
       _ => null,
     };

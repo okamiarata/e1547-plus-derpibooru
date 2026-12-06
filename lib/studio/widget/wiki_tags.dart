@@ -154,7 +154,8 @@ class _WikiTagsPageState extends State<WikiTagsPage> {
                           isPixivHost(host) ||
                           isRedditHost(host) ||
                           isAnthroArtHost(host) ||
-                          isFursuitDbHost(host)
+                          isFursuitDbHost(host) ||
+                          isTailspaceHost(host)
                       ? 'Search WikiFur / Wikipedia by tag'
                       : 'Search the $host wiki by tag',
                   border: const OutlineInputBorder(),
@@ -189,11 +190,14 @@ class _WikiTagsPageState extends State<WikiTagsPage> {
                               isPixivHost(host) ||
                               isRedditHost(host) ||
                               isAnthroArtHost(host) ||
-                              isFursuitDbHost(host)
+                              isFursuitDbHost(host) ||
+                              isTailspaceHost(host)
                           ? '${isRedditHost(host)
                                     ? 'Reddit'
                                     : isAnthroArtHost(host)
                                     ? 'anthro.art'
+                                    : isTailspaceHost(host)
+                                    ? 'Tailspace'
                                     : isFursuitDbHost(host)
                                     ? 'db.fursuit.me'
                                     : isPixivHost(host)

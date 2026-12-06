@@ -27,6 +27,9 @@ class TopicClient {
     if (isAnthroArtHost(identity.host)) {
       throw UnsupportedError('Forums are not available on anthro.art.');
     }
+    if (isTailspaceHost(identity.host)) {
+      throw UnsupportedError('Forums are not available on Tailspace.');
+    }
     if (isFursuitDbHost(identity.host)) {
       throw UnsupportedError('Forums are not available on db.fursuit.me.');
     }

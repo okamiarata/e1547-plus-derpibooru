@@ -69,6 +69,8 @@ class UserClient {
 
   bool get _isFursuitDb => isFursuitDbHost(identity.host);
 
+  bool get _isTailspace => isTailspaceHost(identity.host);
+
   // Technically missing users()
   Future<User> get({required int id, CancelToken? cancelToken}) async {
     if (_isAnthroArt) {
@@ -81,6 +83,12 @@ class UserClient {
       throw UnsupportedError(
         'db.fursuit.me users cannot be looked up by numeric '
         'id. Use the owner nick instead.',
+      );
+    }
+    if (_isTailspace) {
+      throw UnsupportedError(
+        'Tailspace artists cannot be looked up by numeric id. '
+        'Use the artist name instead.',
       );
     }
     if (_isReddit) {
@@ -197,6 +205,22 @@ class UserClient {
       if (user == null) {
         throw UnsupportedError(
           'Could not load user $name on db.fursuit.me: the '
+          'account does not exist.',
+        );
+      }
+      return user;
+    }
+    if (_isTailspace) {
+      final String username = name.trim().replaceFirst('@', '');
+      final String html = await tailspaceHtmlGet(
+        dio,
+        tailspaceArtistUrl(username),
+        cancelToken: cancelToken,
+      );
+      final User? user = tailspaceUserFromArtistHtml(html, username: username);
+      if (user == null) {
+        throw UnsupportedError(
+          'Could not load artist $name on Tailspace: the '
           'account does not exist.',
         );
       }
@@ -587,6 +611,12 @@ class UserClient {
       throw UnsupportedError(
         'User lists are not available on db.fursuit.me: '
         'search suits by owner: instead.',
+      );
+    }
+    if (_isTailspace) {
+      throw UnsupportedError(
+        'User lists are not available on Tailspace: search '
+        'comics by artist instead.',
       );
     }
     if (_isPhilomena) {

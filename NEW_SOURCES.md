@@ -211,6 +211,18 @@ verification is still needed for original-photo sizes on
 mobile data and any Cloudflare behaviour on the phone
 network.
 
+## Tailspace — Custom Host compatibility only (not a preset)
+
+Tailspace is **not** a preset and **not** a recommended
+Gallery or Feeds source (see `TAILSPACE.md`). Compatibility
+exists only for a user who manually adds `tailspace.com`
+as a Custom Host, at their own decision and
+responsibility: guest HTML/JSON-LD reads, comics as a
+parent Post plus child page Posts, Safe-ish as
+`Rating.q` and Explicit as `Rating.e` (never safe), and
+no `/api/` calls. Phone verification is still needed for
+guest browse/detail on the phone network.
+
 ## What is left pending
 
 - **DeviantArt OAuth** (blocked): Okami has not decided whose
@@ -230,6 +242,9 @@ network.
 - **db.fursuit.me**: implemented guest-only; phone verification
   is still needed for multi-photo detail, search filters and
   original-photo loading.
+- **Tailspace**: Custom Host compatibility only, no preset;
+  phone verification is still needed for guest browse/detail
+  on the phone network.
 - **Mapping checks**: the philomena mapping script checks for
   these sources are *not* in this round — see the report for the
   list to add (the parent agent owns `tool/philomena_mapping_check.py`

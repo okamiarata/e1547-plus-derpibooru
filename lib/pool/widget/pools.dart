@@ -116,7 +116,9 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
         ),
       );
     }
-    if (isAnthroArtHost(client.host) || isFursuitDbHost(client.host)) {
+    if (isAnthroArtHost(client.host) ||
+        isFursuitDbHost(client.host) ||
+        isTailspaceHost(client.host)) {
       return AdaptiveScaffold(
         appBar: const DefaultAppBar(
           title: Text('Pools'),
@@ -128,7 +130,10 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
             child: Padding(
               padding: const EdgeInsets.all(24),
               child: Text(
-                isFursuitDbHost(client.host)
+                isTailspaceHost(client.host)
+                    ? 'Tailspace has no pools in the app. Comic '
+                          'pages are child posts in the gallery.'
+                    : isFursuitDbHost(client.host)
                     ? 'db.fursuit.me has no pools in the app. '
                           'Extra suit photos are child posts in '
                           'the gallery.'

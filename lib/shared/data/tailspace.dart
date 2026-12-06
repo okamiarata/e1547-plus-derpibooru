@@ -1,0 +1,274 @@
+/// Tailspace Custom Host compatibility.
+///
+/// Tailspace is deliberately **not** a source preset and is not
+/// recommended anywhere in the app. This adapter only activates
+/// when a user manually adds `tailspace.com` as a Custom Host;
+/// whether to do so is that user's decision and responsibility.
+/// Reads are guest-only HTML/JSON-LD pages, sequential and
+/// read-only. The site's `/api/` paths are never used (its
+/// robots.txt disallows them), and there is no sign-in, voting,
+/// saving, commenting or uploading in the app.
+///
+/// Comics are parent posts with one child post per page. The
+/// parent id is the site's numeric comic id (from the cover
+/// thumbnail URL); page children use synthetic ids. Comic URLs
+/// carry only the title, so a small in-memory registry maps ids
+/// seen this run back to their canonical URL for detail fetches.
+const String tailspaceBaseUrl = 'https://tailspace.com';
+
+const String tailspaceUnavailableHelp =
+    'Tailspace did not answer. Check your connection and try again.';
+
+class TailspaceException implements Exception {
+  const TailspaceException(this.message, {this.statusCode});
+
+  final String message;
+  final int? statusCode;
+
+  @override
+  String toString() => message;
+}
+
+bool isTailspaceHost(String host) {
+  String name = host.trim().toLowerCase();
+  final Uri? uri = Uri.tryParse(name);
+  if (uri != null && uri.host.isNotEmpty) {
+    name = uri.host;
+  } else {
+    name = name.split('/').first;
+  }
+  if (name.startsWith('www.')) name = name.substring(4);
+  return name == 'tailspace.com';
+}
+
+String tailspaceComicUrl(String title) =>
+    '$tailspaceBaseUrl/c/${Uri.encodeComponent(title)}';
+
+String tailspaceArtistUrl(String name) =>
+    '$tailspaceBaseUrl/artist/${Uri.encodeComponent(name)}';
+
+/// Offset for synthetic page-child ids. Comic ids were under
+/// 8k in 2026; the multiplier leaves room for 999 pages.
+const int tailspaceChildIdOffset = 100000000;
+
+int tailspaceChildPostId(int comicId, int pageIndex) =>
+    tailspaceChildIdOffset + comicId * 1000 + pageIndex + 1;
+
+({int comicId, int pageIndex})? tailspaceDecodeChildPostId(int postId) {
+  if (postId <= tailspaceChildIdOffset) return null;
+  final int rest = postId - tailspaceChildIdOffset;
+  final int suffix = rest % 1000;
+  if (suffix <= 0) return null;
+  final int comicId = rest ~/ 1000;
+  if (comicId <= 0) return null;
+  return (comicId: comicId, pageIndex: suffix - 1);
+}
+
+final Map<int, String> _tailspaceComicUrls = {};
+
+/// Remembers the canonical URL of a comic id seen this run.
+void registerTailspaceComicUrl(int comicId, String url) {
+  if (comicId > 0 && url.isNotEmpty) _tailspaceComicUrls[comicId] = url;
+}
+
+String? tailspaceComicUrlForId(int comicId) => _tailspaceComicUrls[comicId];
+
+int _tailspaceTitleHash(String title) {
+  int hash = 0x811c9dc5;
+  for (final int unit in title.toLowerCase().codeUnits) {
+    hash ^= unit;
+    hash = (hash * 0x01000193) & 0x7fffffff;
+  }
+  // Keep provisional link ids away from numeric comic ids and
+  // from the child-id range.
+  return 50000000 + (hash % 40000000);
+}
+
+/// Registers a comic link whose numeric id is not in the URL and
+/// returns a provisional id the post client can resolve this run.
+int registerTailspaceComicLink(String url) {
+  final TailspaceLink? parsed = parseTailspaceLink(url);
+  if (parsed == null || parsed.kind != 'comic' || parsed.title == null) {
+    return 0;
+  }
+  final int id = _tailspaceTitleHash(parsed.title!);
+  _tailspaceComicUrls[id] = parsed.url;
+  return id;
+}
+
+bool isTailspaceProvisionalComicId(int id) =>
+    id >= 50000000 && id < tailspaceChildIdOffset;
+
+class TailspaceLink {
+  const TailspaceLink({required this.kind, this.title, this.username});
+
+  /// `comic` or `artist`.
+  final String kind;
+  final String? title;
+  final String? username;
+
+  String get url => kind == 'artist'
+      ? tailspaceArtistUrl(username!)
+      : tailspaceComicUrl(title!);
+}
+
+TailspaceLink? parseTailspaceLink(String link) {
+  final Uri? uri = Uri.tryParse(link.trim());
+  if (uri == null || uri.host.isEmpty) return null;
+  if (uri.scheme != 'http' && uri.scheme != 'https') return null;
+  if (!isTailspaceHost(uri.host)) return null;
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  if (segments.length == 2 && segments[0] == 'c') {
+    return TailspaceLink(kind: 'comic', title: segments[1]);
+  }
+  if (segments.length == 2 && segments[0] == 'artist') {
+    return TailspaceLink(kind: 'artist', username: segments[1]);
+  }
+  return null;
+}
+
+String tailspaceNormalizeTag(String value) => value
+    .trim()
+    .toLowerCase()
+    .replaceAll(RegExp(r'[^a-z0-9]+'), '_')
+    .replaceAll(RegExp(r'^_+|_+$'), '');
+
+enum TailspaceQueryKind { browse, artist, comic, children }
+
+class TailspaceSearchQuery {
+  const TailspaceSearchQuery({
+    required this.kind,
+    this.text = '',
+    this.artist,
+    this.comicId,
+    this.tagId,
+    this.rating,
+    this.sort,
+  });
+
+  final TailspaceQueryKind kind;
+  final String text;
+  final String? artist;
+  final int? comicId;
+  final int? tagId;
+
+  /// `q` (Safe-ish only) or `e` (Explicit only, filtered
+  /// client-side); never `s` — the source has no Safe tier.
+  final String? rating;
+  final String? sort;
+}
+
+/// Translates the Gallery tag box to Tailspace guest reads.
+///
+/// Empty is browse (Updated); plain words are site text search;
+/// `user:`/`artist:`/`uploader:` open the artist page; numeric
+/// `tag:<id>` uses the site tag filter and other `tag:` values
+/// fall back to text search (name-to-id lookup would need the
+/// disallowed `/api/`); `parent:<id>` lists comic pages;
+/// `rating:q` is Safe-ish only and `rating:e` Explicit only.
+TailspaceSearchQuery tailspaceSearchQuery(String tags) {
+  final List<String> words = [];
+  String? artist;
+  int? comicId;
+  int? parentId;
+  int? tagId;
+  String? rating;
+  String? sort;
+
+  String value(String token) =>
+      token.substring(token.indexOf(':') + 1).replaceAll('_', ' ').trim();
+
+  for (final String raw in tags.trim().split(RegExp(r'\s+'))) {
+    if (raw.isEmpty) continue;
+    String token = raw.trim();
+    if (token.startsWith('~')) token = token.substring(1);
+    if (token.isEmpty) continue;
+    final String lower = token.toLowerCase();
+    if (lower.startsWith('user:') ||
+        lower.startsWith('artist:') ||
+        lower.startsWith('uploader:')) {
+      final String name = value(token).replaceFirst('@', '');
+      if (name.isNotEmpty) artist = name;
+    } else if (lower.startsWith('parent:')) {
+      parentId = int.tryParse(token.substring('parent:'.length));
+    } else if (lower.startsWith('id:')) {
+      comicId = int.tryParse(token.substring(3));
+    } else if (lower.startsWith('tag:')) {
+      final String name = value(token);
+      final int? numeric = int.tryParse(name);
+      if (numeric != null && numeric > 0) {
+        tagId = numeric;
+      } else if (name.isNotEmpty) {
+        words.add(name);
+      }
+    } else if (lower.startsWith('rating:')) {
+      final String name = lower.substring('rating:'.length);
+      if (name == 's' || name == 'safe') {
+        throw const TailspaceException(
+          'Tailspace has no Safe tier: comics are Safe-ish '
+          '(rating:q) or Explicit (rating:e).',
+        );
+      }
+      if (name == 'q' || name == 'questionable') rating = 'q';
+      if (name == 'e' || name == 'explicit') rating = 'e';
+    } else if (lower.startsWith('fav:')) {
+      throw const TailspaceException(
+        'Tailspace favorites need an account; this Custom Host '
+        'source is guest-only and read-only.',
+      );
+    } else if (lower.startsWith('order:')) {
+      final String name = lower.substring('order:'.length);
+      sort = switch (name) {
+        'score' || 'popularity' || 'score_desc' => 'score-(popularity)',
+        'quality' => 'average-score (quality)',
+        'trending' => 'trending',
+        'pages' || 'most_pages' => 'most-pages',
+        'fewest_pages' => 'fewest-pages',
+        'random' => 'random',
+        _ => null,
+      };
+    } else if (!lower.contains(':')) {
+      words.add(token.replaceAll('_', ' '));
+    }
+  }
+
+  if (parentId != null && parentId > 0) {
+    return TailspaceSearchQuery(
+      kind: TailspaceQueryKind.children,
+      comicId: parentId,
+    );
+  }
+  if (comicId != null && comicId > 0) {
+    return TailspaceSearchQuery(
+      kind: TailspaceQueryKind.comic,
+      comicId: comicId,
+    );
+  }
+  if (artist != null) {
+    return TailspaceSearchQuery(
+      kind: TailspaceQueryKind.artist,
+      artist: artist,
+      rating: rating,
+    );
+  }
+  return TailspaceSearchQuery(
+    kind: TailspaceQueryKind.browse,
+    text: words.join(' '),
+    tagId: tagId,
+    rating: rating,
+    sort: sort,
+  );
+}
+
+Map<String, dynamic> tailspaceBrowseQueryParameters({
+  required TailspaceSearchQuery query,
+  required int page,
+}) => {
+  'page': page,
+  if (query.text.isNotEmpty) 'search': query.text,
+  if (query.tagId != null) 'tag': query.tagId,
+  if (query.rating == 'q') 'sfwOnly': 'true',
+  if (query.sort != null) 'sort': query.sort,
+};

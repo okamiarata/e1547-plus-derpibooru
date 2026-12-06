@@ -1,0 +1,689 @@
+/// Tailspace comic parsing for the Custom Host adapter.
+///
+/// Browse/artist pages carry comic cards; a comic page carries
+/// JSON-LD metadata plus one `-mini` image per page. A comic is
+/// a parent Post (cover) with one child Post per page, so the
+/// existing Children strip and `parent:<id>` gallery are the
+/// reader. List parents are partials (epoch date, children not
+/// yet known) and the detail fetch enriches them.
+///
+/// Rating is never Safe: Safe-ish maps to [Rating.q], Explicit
+/// and rating-less RSS items map to [Rating.e].
+library;
+
+import 'dart:convert';
+
+import 'package:dio/dio.dart';
+import 'package:e1547/logs/logs.dart';
+import 'package:e1547/post/post.dart';
+import 'package:e1547/shared/shared.dart';
+import 'package:e1547/user/user.dart';
+import 'package:html/dom.dart';
+import 'package:html/parser.dart' show parse;
+import 'package:xml/xml.dart';
+
+final _logger = Logger('Tailspace');
+
+bool isTailspacePartialPost(Post post) =>
+    post.createdAt.millisecondsSinceEpoch == 0 &&
+    tailspaceDecodeChildPostId(post.id) == null;
+
+String _clean(String? text) =>
+    (text ?? '').replaceAll(RegExp(r'\s+'), ' ').trim();
+
+int? _intFrom(String? text) {
+  final String digits = (text ?? '').replaceAll(RegExp(r'[^0-9]'), '');
+  return digits.isEmpty ? null : int.tryParse(digits);
+}
+
+String _extensionOf(String? url) {
+  final String path = Uri.tryParse(url ?? '')?.path.toLowerCase() ?? '';
+  final int dot = path.lastIndexOf('.');
+  if (dot < 0) return 'jpg';
+  final String ext = path.substring(dot + 1);
+  return RegExp(r'^[a-z0-9]{2,5}$').hasMatch(ext) ? ext : 'jpg';
+}
+
+Map<String, List<String>> _tags({
+  required List<String> general,
+  String? artist,
+}) {
+  List<String> normalized(List<String> values) {
+    final List<String> tags = [];
+    final Set<String> seen = {};
+    for (final String value in values) {
+      final String tag = tailspaceNormalizeTag(value);
+      if (tag.isNotEmpty && seen.add(tag)) tags.add(tag);
+    }
+    return tags;
+  }
+
+  return {
+    'general': normalized(general),
+    if (artist != null && artist.isNotEmpty) 'artist': normalized([artist]),
+  };
+}
+
+Post _post({
+  required int id,
+  required String? file,
+  required String? sample,
+  required String? preview,
+  required Map<String, List<String>> tags,
+  required String? uploaderName,
+  required DateTime createdAt,
+  DateTime? updatedAt,
+  int score = 0,
+  int commentCount = 0,
+  required Rating rating,
+  required String description,
+  required List<String> sources,
+  required Relationships relationships,
+}) => Post(
+  id: id,
+  file: file,
+  sample: sample,
+  preview: preview,
+  width: 400,
+  height: 400,
+  ext: _extensionOf(file),
+  size: 0,
+  variants: null,
+  tags: tags,
+  uploaderId: 0,
+  uploaderName: uploaderName,
+  createdAt: createdAt,
+  updatedAt: updatedAt,
+  score: score,
+  vote: null,
+  isDeleted: false,
+  rating: rating,
+  favCount: 0,
+  isFavorited: false,
+  commentCount: commentCount,
+  description: description,
+  sources: sources,
+  pools: const [],
+  relationships: relationships,
+);
+
+Element? _cardRoot(Element anchor) {
+  Element? current = anchor.parent;
+  Element? best;
+  for (int depth = 0; depth < 8 && current != null; depth++) {
+    final bool hasCover = current
+        .querySelectorAll('img[src]')
+        .any(
+          (img) => (img.attributes['src'] ?? '').contains(
+            'pics.tailspace.com/comics/',
+          ),
+        );
+    if (hasCover) {
+      // The card root also carries the artist/stats text; keep
+      // climbing a little, but never into a whole list section
+      // with several comic links.
+      final int comicLinks = current
+          .querySelectorAll('a[href]')
+          .where((a) => (a.attributes['href'] ?? '').startsWith('/c/'))
+          .map((a) => a.attributes['href'])
+          .toSet()
+          .length;
+      if (comicLinks > 1) break;
+      best = current;
+    }
+    current = current.parent;
+  }
+  return best;
+}
+
+/// A parsed browse/search/artist page. Ad cards (which do not
+/// link to `/c/…`) and malformed cards are skipped.
+({List<Post> posts, bool hasNextPage}) tailspaceListPageFromHtml(
+  String html, {
+  String baseUrl = tailspaceBaseUrl,
+}) {
+  final Document doc = parse(html);
+  final List<Post> posts = [];
+  final Set<int> seen = {};
+  final Set<String> seenHrefs = {};
+  for (final Element anchor in doc.querySelectorAll('a[href]')) {
+    final String href = (anchor.attributes['href'] ?? '').trim();
+    if (!href.startsWith('/c/') || !seenHrefs.add(href)) continue;
+    final Element? root = _cardRoot(anchor);
+    if (root == null) continue;
+    final Post? post = tailspacePostFromCard(root, anchor, baseUrl: baseUrl);
+    if (post != null && seen.add(post.id)) posts.add(post);
+  }
+
+  bool hasNextPage = doc
+      .querySelectorAll('[aria-label]')
+      .any(
+        (e) =>
+            (e.attributes['aria-label'] ?? '').trim().toLowerCase() ==
+            'next page',
+      );
+  final RegExpMatch? showing = RegExp(
+    r'Showing\s+([\d,]+)\s*[–-]\s*([\d,]+)\s+of\s+([\d,]+)',
+  ).firstMatch(_clean(doc.body?.text));
+  if (showing != null) {
+    final int end = _intFrom(showing.group(2)) ?? 0;
+    final int total = _intFrom(showing.group(3)) ?? 0;
+    hasNextPage = end < total;
+  }
+  return (posts: posts, hasNextPage: hasNextPage);
+}
+
+Post? tailspacePostFromCard(
+  Element root,
+  Element anchor, {
+  String baseUrl = tailspaceBaseUrl,
+}) {
+  try {
+    final String href = (anchor.attributes['href'] ?? '').trim();
+    final TailspaceLink? link = parseTailspaceLink('$baseUrl$href');
+    if (link == null || link.kind != 'comic' || link.title == null) {
+      return null;
+    }
+    String? cover;
+    int? comicId;
+    for (final Element img in root.querySelectorAll('img[src]')) {
+      final String src = (img.attributes['src'] ?? '').trim();
+      final RegExpMatch? match = RegExp(
+        r'pics\.tailspace\.com/comics/(\d+)/thumbnail-',
+      ).firstMatch(src);
+      if (match != null) {
+        cover = src;
+        comicId = int.tryParse(match.group(1)!);
+        break;
+      }
+    }
+    if (cover == null || comicId == null || comicId <= 0) return null;
+
+    String title = _clean(anchor.text);
+    if (title.isEmpty) title = _clean(anchor.attributes['aria-label']);
+    if (title.isEmpty) title = link.title!;
+
+    String? artist;
+    for (final Element a in root.querySelectorAll('a[href]')) {
+      final String artistHref = (a.attributes['href'] ?? '').trim();
+      final Uri? uri = Uri.tryParse(artistHref);
+      final List<String> segments =
+          uri?.pathSegments.where((s) => s.isNotEmpty).toList() ?? const [];
+      if (segments.length >= 2 && segments[0] == 'artist') {
+        artist = segments[1];
+        break;
+      }
+    }
+
+    final String text = _clean(root.text);
+    final bool safeIsh = text.contains('Safe-ish');
+    const List<String> categories = ['Male', 'Female', 'Intersex', 'Mix'];
+    final String? category =
+        categories
+            .where(
+              (value) => root
+                  .querySelectorAll('span')
+                  .any((span) => _clean(span.text) == value),
+            )
+            .firstOrNull ??
+        categories.where(text.contains).firstOrNull;
+    final RegExpMatch? stats = RegExp(
+      r'([\d,]+)\s+pages?,\s*([\d,]+)\s+stars in total.*?([\d,]+)\s+comments?',
+    ).firstMatch(text);
+    final int pages = _intFrom(stats?.group(1)) ?? 0;
+    final int stars = _intFrom(stats?.group(2)) ?? 0;
+    final int comments = _intFrom(stats?.group(3)) ?? 0;
+
+    final String file = cover
+        .replaceFirst('thumbnail-2x.webp', 'thumbnail-3x.jpg')
+        .replaceFirst('thumbnail-2x.jpg', 'thumbnail-3x.jpg');
+    registerTailspaceComicUrl(comicId, link.url);
+    return _post(
+      id: comicId,
+      file: file,
+      sample: cover,
+      preview: cover,
+      tags: _tags(general: [if (category != null) category], artist: artist),
+      uploaderName: artist,
+      createdAt: DateTime.fromMillisecondsSinceEpoch(0),
+      score: stars,
+      commentCount: comments,
+      rating: safeIsh ? Rating.q : Rating.e,
+      description: [title, if (pages > 0) '$pages pages'].join('\n\n'),
+      sources: [link.url, if (artist != null) tailspaceArtistUrl(artist)],
+      relationships: Relationships(
+        parentId: null,
+        hasChildren: pages > 0,
+        hasActiveChildren: pages > 0 ? true : null,
+        children: const [],
+      ),
+    );
+  } on Object catch (e) {
+    _logger.debug('Skipping unparseable Tailspace card', {'error': e});
+    return null;
+  }
+}
+
+Map<String, dynamic>? _comicJsonLd(Document doc) {
+  for (final Element script in doc.querySelectorAll(
+    'script[type="application/ld+json"]',
+  )) {
+    try {
+      final Object? decoded = jsonDecode(script.text);
+      final List<Object?> candidates = decoded is List
+          ? decoded
+          : decoded is Map && decoded['@graph'] is List
+          ? (decoded['@graph'] as List).cast<Object?>()
+          : [decoded];
+      for (final Object? candidate in candidates) {
+        if (candidate is Map) {
+          final Map<String, dynamic> map = candidate.cast<String, dynamic>();
+          if ('${map['@type']}'.contains('Comic') ||
+              map.containsKey('keywords')) {
+            return map;
+          }
+        }
+      }
+    } on Object catch (e) {
+      _logger.debug('Unparseable Tailspace JSON-LD', {'error': e});
+    }
+  }
+  return null;
+}
+
+DateTime? _parseDate(Object? value) =>
+    value == null ? null : DateTime.tryParse('$value');
+
+/// Every Post of a comic detail page: parent first, then one
+/// child per page in page order.
+List<Post> tailspaceComicPostsFromDetailHtml(
+  String html, {
+  Post? listPost,
+  String baseUrl = tailspaceBaseUrl,
+}) {
+  final Document doc = parse(html);
+  final Map<String, dynamic>? json = _comicJsonLd(doc);
+  final String text = _clean(doc.body?.text);
+  final String? canonical =
+      doc.querySelector('link[rel="canonical"]')?.attributes['href'] ??
+      json?['url'] as String? ??
+      listPost?.sources.firstOrNull;
+  final String image = '${json?['image'] ?? listPost?.file ?? ''}';
+  final int? comicId =
+      int.tryParse(
+        RegExp(r'/comics/(\d+)/').firstMatch(image)?.group(1) ?? '',
+      ) ??
+      listPost?.id;
+  if (json == null || comicId == null || comicId <= 0 || canonical == null) {
+    throw const TailspaceException(
+      'That Tailspace comic is unavailable (deleted, or the '
+      'page could not be read).',
+    );
+  }
+
+  final String title = _clean('${json['name'] ?? ''}').isNotEmpty
+      ? _clean('${json['name']}')
+      : parseTailspaceLink(canonical)?.title ?? 'Tailspace comic';
+  final Object? author = json['author'];
+  final String? artist = author is Map
+      ? _clean('${author['name'] ?? ''}')
+      : listPost?.uploaderName;
+  final String? artistName = artist == null || artist.isEmpty ? null : artist;
+  final bool safeIsh =
+      RegExp(r'Rating:?\s*Safe-ish').hasMatch(text) ||
+      (listPost?.rating == Rating.q &&
+          !RegExp(r'Rating:?\s*Explicit').hasMatch(text));
+  final String? category = RegExp(
+    r'Category:?\s*(Male|Female|Intersex|Mix)',
+  ).firstMatch(text)?.group(1);
+  final int stars =
+      _intFrom(
+        RegExp(r'\(?([\d,]+)\s+stars in total\)?').firstMatch(text)?.group(1),
+      ) ??
+      listPost?.score ??
+      0;
+  final int comments =
+      _intFrom(RegExp(r'([\d,]+)\s+comments?').firstMatch(text)?.group(1)) ??
+      listPost?.commentCount ??
+      0;
+  final List<String> keywords = '${json['keywords'] ?? ''}'
+      .split(',')
+      .map(_clean)
+      .where((value) => value.isNotEmpty)
+      .toList();
+  final Map<String, List<String>> tags = _tags(
+    general: [if (category != null) category, ...keywords],
+    artist: artistName,
+  );
+  final DateTime createdAt =
+      _parseDate(json['datePublished']) ??
+      DateTime.fromMillisecondsSinceEpoch(1);
+  final DateTime? updatedAt = _parseDate(json['dateModified']);
+  final String description = [
+    title,
+    _clean('${json['description'] ?? ''}'),
+    if (category != null) 'Category: $category',
+    'Rating: ${safeIsh ? 'Safe-ish' : 'Explicit'}',
+  ].where((part) => part.isNotEmpty).join('\n\n');
+  final List<String> sources = [
+    canonical,
+    if (artistName != null) tailspaceArtistUrl(artistName),
+  ];
+  registerTailspaceComicUrl(comicId, canonical);
+
+  final List<String> pageHashes = [];
+  final Set<String> seenHashes = {};
+  final RegExp pagePattern = RegExp(
+    'pics\\.tailspace\\.com/comics/$comicId/([A-Za-z0-9_-]+)-mini\\.(?:jpg|webp)',
+  );
+  for (final RegExpMatch match in pagePattern.allMatches(html)) {
+    final String hash = match.group(1)!;
+    if (seenHashes.add(hash)) pageHashes.add(hash);
+  }
+
+  final String cover = image.isNotEmpty
+      ? image
+      : 'https://pics.tailspace.com/comics/$comicId/thumbnail-3x.jpg';
+  final String preview = cover
+      .replaceFirst('thumbnail-3x.jpg', 'thumbnail-2x.webp')
+      .replaceFirst('thumbnail-3x.webp', 'thumbnail-2x.webp');
+  final List<int> childIds = [
+    for (int i = 0; i < pageHashes.length; i++)
+      tailspaceChildPostId(comicId, i),
+  ];
+
+  final Post parent = _post(
+    id: comicId,
+    file: cover,
+    sample: preview,
+    preview: preview,
+    tags: tags,
+    uploaderName: artistName,
+    createdAt: createdAt,
+    updatedAt: updatedAt,
+    score: stars,
+    commentCount: comments,
+    rating: safeIsh ? Rating.q : Rating.e,
+    description: description,
+    sources: sources,
+    relationships: Relationships(
+      parentId: null,
+      hasChildren: childIds.isNotEmpty,
+      hasActiveChildren: childIds.isNotEmpty ? true : null,
+      children: childIds,
+    ),
+  );
+
+  return [
+    parent,
+    for (int i = 0; i < pageHashes.length; i++)
+      _post(
+        id: childIds[i],
+        file: 'https://pics.tailspace.com/comics/$comicId/${pageHashes[i]}.jpg',
+        sample:
+            'https://pics.tailspace.com/comics/$comicId/${pageHashes[i]}-mini.jpg',
+        preview:
+            'https://pics.tailspace.com/comics/$comicId/${pageHashes[i]}-mini.jpg',
+        tags: tags,
+        uploaderName: artistName,
+        createdAt: createdAt,
+        updatedAt: updatedAt,
+        score: stars,
+        commentCount: comments,
+        rating: safeIsh ? Rating.q : Rating.e,
+        description: '$description\n\nPage ${i + 1} of ${pageHashes.length}.',
+        sources: sources,
+        relationships: Relationships(
+          parentId: comicId,
+          hasChildren: false,
+          hasActiveChildren: null,
+          children: const [],
+        ),
+      ),
+  ];
+}
+
+Post tailspacePostFromDetailHtml(
+  String html, {
+  Post? listPost,
+  int? pageIndex,
+  String baseUrl = tailspaceBaseUrl,
+}) {
+  final List<Post> posts = tailspaceComicPostsFromDetailHtml(
+    html,
+    listPost: listPost,
+    baseUrl: baseUrl,
+  );
+  if (pageIndex == null) return posts.first;
+  final int childId = tailspaceChildPostId(posts.first.id, pageIndex);
+  for (final Post post in posts) {
+    if (post.id == childId) return post;
+  }
+  throw const TailspaceException(
+    'That Tailspace page is unavailable (the comic has fewer '
+    'pages now).',
+  );
+}
+
+DateTime? _parseRssDate(String text) {
+  final RegExpMatch? match = RegExp(
+    r'(\d{1,2})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{4})',
+  ).firstMatch(text);
+  if (match == null) return null;
+  const Map<String, int> months = {
+    'Jan': 1,
+    'Feb': 2,
+    'Mar': 3,
+    'Apr': 4,
+    'May': 5,
+    'Jun': 6,
+    'Jul': 7,
+    'Aug': 8,
+    'Sep': 9,
+    'Oct': 10,
+    'Nov': 11,
+    'Dec': 12,
+  };
+  return DateTime.utc(
+    int.parse(match.group(3)!),
+    months[match.group(2)!]!,
+    int.parse(match.group(1)!),
+  );
+}
+
+/// RSS items as partial parent posts. RSS carries no rating, so
+/// every item is [Rating.e]. This is only for a feed the user
+/// adds manually; Tailspace is not a recommended feed.
+List<Post> tailspaceRssPosts(String xml) {
+  final XmlDocument doc;
+  try {
+    doc = XmlDocument.parse(xml);
+  } on Object catch (e) {
+    _logger.debug('Unparseable Tailspace RSS', {'error': e});
+    return const [];
+  }
+  String childText(XmlElement item, String name) =>
+      _clean(item.findElements(name).firstOrNull?.innerText);
+  final List<Post> posts = [];
+  for (final XmlElement item in doc.findAllElements('item')) {
+    try {
+      final String guid = childText(item, 'guid');
+      final int? comicId = int.tryParse(
+        RegExp(r'tailspace-comic-(\d+)-').firstMatch(guid)?.group(1) ?? '',
+      );
+      final String link = childText(item, 'link');
+      if (comicId == null || link.isEmpty) continue;
+      final String title = childText(
+        item,
+        'title',
+      ).replaceFirst(RegExp(r': updated, now \d+ pages$'), '');
+      final String artist = _clean(
+        item.findElements('dc:creator').firstOrNull?.innerText ??
+            childText(item, 'creator'),
+      );
+      final List<String> categories = item
+          .findElements('category')
+          .map((e) => _clean(e.innerText))
+          .where((value) => value.isNotEmpty)
+          .toList();
+      final String descriptionHtml = childText(item, 'description');
+      final String? cover = RegExp(
+        r'https://pics\.tailspace\.com/comics/\d+/thumbnail-[^"\s]+',
+      ).firstMatch(descriptionHtml)?.group(0);
+      registerTailspaceComicUrl(comicId, link);
+      posts.add(
+        _post(
+          id: comicId,
+          file: cover?.replaceFirst('thumbnail-2x.jpg', 'thumbnail-3x.jpg'),
+          sample: cover,
+          preview: cover,
+          tags: _tags(
+            general: categories,
+            artist: artist.isEmpty ? null : artist,
+          ),
+          uploaderName: artist.isEmpty ? null : artist,
+          createdAt:
+              _parseRssDate(childText(item, 'pubDate')) ??
+              DateTime.fromMillisecondsSinceEpoch(0),
+          rating: Rating.e,
+          description: title,
+          sources: [link, if (artist.isNotEmpty) tailspaceArtistUrl(artist)],
+          relationships: const Relationships(
+            parentId: null,
+            hasChildren: true,
+            hasActiveChildren: true,
+            children: [],
+          ),
+        ),
+      );
+    } on Object catch (e) {
+      _logger.debug('Skipping unparseable Tailspace RSS item', {'error': e});
+    }
+  }
+  return posts;
+}
+
+User? tailspaceUserFromArtistHtml(String html, {required String username}) {
+  final Document doc = parse(html);
+  final String text = _clean(doc.body?.text);
+  final bool named =
+      text.toLowerCase().contains(username.toLowerCase()) ||
+      doc.querySelectorAll('a[href]').any((a) {
+        final TailspaceLink? parsed = parseTailspaceLink(
+          '$tailspaceBaseUrl${a.attributes['href'] ?? ''}',
+        );
+        return parsed?.kind == 'artist' &&
+            parsed?.username?.toLowerCase() == username.toLowerCase();
+      });
+  if (!named) return null;
+  String? avatarUrl;
+  for (final Element img in doc.querySelectorAll('img[src]')) {
+    final String src = img.attributes['src'] ?? '';
+    if (src.contains('pics.tailspace.com/profile-photos/')) {
+      avatarUrl = src;
+      break;
+    }
+  }
+  return User(
+    id: 0,
+    name: username,
+    avatarId: null,
+    avatarUrl: avatarUrl,
+    about: const UserAbout(bio: null, comission: null),
+    stats: const UserStats(
+      createdAt: null,
+      levelString: null,
+      favoriteCount: null,
+      postUpdateCount: null,
+      postUploadCount: null,
+      forumPostCount: null,
+      commentCount: null,
+      poolUpdateCount: null,
+      artistUpdateCount: null,
+      wikiUpdateCount: null,
+      noteUpdateCount: null,
+      uploadKarma: null,
+      uploadSlots: null,
+      positiveFeedbackCount: null,
+      neutralFeedbackCount: null,
+      negativeFeedbackCount: null,
+    ),
+  );
+}
+
+/// One guest HTML GET. Sequential reads only; never `/api/`.
+Future<String> tailspaceHtmlGet(
+  Dio dio,
+  String url, {
+  Map<String, dynamic>? queryParameters,
+  CancelToken? cancelToken,
+}) async {
+  if (Uri.tryParse(url)?.path.startsWith('/api/') ?? false) {
+    throw const TailspaceException(
+      'Tailspace API paths are not used by this adapter.',
+    );
+  }
+  final Response response;
+  try {
+    response = await dio.get(
+      url,
+      queryParameters: queryParameters,
+      cancelToken: cancelToken,
+      options: Options(
+        responseType: ResponseType.plain,
+        validateStatus: (status) => status != null && status < 500,
+      ),
+    );
+  } on DioException catch (e) {
+    final int? status = e.response?.statusCode;
+    if (status != null) throw _tailspaceStatusError(status);
+    throw TailspaceException(
+      'Could not reach Tailspace: ${e.message ?? e.type.name}. '
+      '$tailspaceUnavailableHelp',
+    );
+  }
+  final int status = response.statusCode ?? 200;
+  if (status >= 400) throw _tailspaceStatusError(status);
+  final Object? data = response.data;
+  if (data is String) return data;
+  throw const TailspaceException(
+    'Tailspace answered with a page the app could not read. '
+    'Try again later.',
+  );
+}
+
+TailspaceException _tailspaceStatusError(int status) => switch (status) {
+  404 => const TailspaceException(
+    'Tailspace could not find that comic or artist (404).',
+    statusCode: 404,
+  ),
+  403 => const TailspaceException(
+    'Tailspace blocked this guest request (HTTP 403). Try '
+    'again later or on another connection.',
+    statusCode: 403,
+  ),
+  429 => const TailspaceException(
+    'Tailspace rate-limited the guest request (HTTP 429). '
+    'Wait a bit and try again.',
+    statusCode: 429,
+  ),
+  _ => TailspaceException(
+    'Tailspace answered with HTTP $status. $tailspaceUnavailableHelp',
+    statusCode: status,
+  ),
+};
+
+Future<Post?> fetchTailspacePostByLink(
+  Dio dio,
+  String link, {
+  CancelToken? cancelToken,
+}) async {
+  final TailspaceLink? parsed = parseTailspaceLink(link);
+  if (parsed == null || parsed.kind != 'comic') return null;
+  final String html = await tailspaceHtmlGet(
+    dio,
+    parsed.url,
+    cancelToken: cancelToken,
+  );
+  return tailspacePostFromDetailHtml(html);
+}

@@ -21,7 +21,8 @@ class CommentDisplay extends StatelessWidget {
     // does not use: no comments button, no section below.
     // db.fursuit.me has no comments at all.
     if (isAnthroArtHost(client.identity.host) ||
-        isFursuitDbHost(client.identity.host)) {
+        isFursuitDbHost(client.identity.host) ||
+        isTailspaceHost(client.identity.host)) {
       return const SizedBox();
     }
     if (isBlueskyHost(client.identity.host)) {
@@ -95,7 +96,8 @@ class SliverPostCommentSection extends StatelessWidget {
         isPixivHost(client.identity.host) ||
         isRedditHost(client.identity.host) ||
         isAnthroArtHost(client.identity.host) ||
-        isFursuitDbHost(client.identity.host)) {
+        isFursuitDbHost(client.identity.host) ||
+        isTailspaceHost(client.identity.host)) {
       return const SliverToBoxAdapter(child: SizedBox.shrink());
     }
     return FilterControllerProvider(
