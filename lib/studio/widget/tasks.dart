@@ -718,6 +718,7 @@ class _StudioTaskEditorPageState extends State<StudioTaskEditorPage> {
                 final List<StudioWork> works = snapshot.data ?? [];
                 return DropdownButtonFormField<int?>(
                   initialValue: _workId,
+                  isExpanded: true,
                   decoration: const InputDecoration(
                     labelText: 'Linked work',
                     border: OutlineInputBorder(),

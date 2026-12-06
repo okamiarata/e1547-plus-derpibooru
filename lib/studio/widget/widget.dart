@@ -13,6 +13,7 @@ export 'contact_networks.dart';
 export 'cover_image.dart';
 export 'creator_home.dart';
 export 'creator_search.dart';
+export 'creator_timeline.dart';
 export 'detail.dart';
 export 'editor.dart';
 export 'feed_reader.dart';

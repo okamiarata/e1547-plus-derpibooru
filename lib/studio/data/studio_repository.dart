@@ -1629,15 +1629,26 @@ class StudioRepository {
     final QueryRow row = await database
         .customSelect('SELECT last_insert_rowid() AS id')
         .getSingle();
+    await _log(action: 'created', section: 'custom-type', target: trimmed);
     _bump();
     return row.read<int>('id');
   }
 
   Future<void> deleteCustomType(String name) async {
+    final List<String> existing = await allCustomTypes();
     await database.customStatement(
       'DELETE FROM studio_custom_types_table WHERE name = ? COLLATE NOCASE',
       [name],
     );
+    if (existing.any(
+      (type) => type.toLowerCase() == name.trim().toLowerCase(),
+    )) {
+      await _log(
+        action: 'deleted',
+        section: 'custom-type',
+        target: name.trim(),
+      );
+    }
     _bump();
   }
 
@@ -1897,6 +1908,11 @@ class StudioRepository {
     final QueryRow row = await database
         .customSelect('SELECT last_insert_rowid() AS id')
         .getSingle();
+    await _log(
+      action: 'created',
+      section: 'material-category',
+      target: trimmed,
+    );
     _bump();
     return row.read<int>('id');
   }
@@ -1916,15 +1932,31 @@ class StudioRepository {
       'UPDATE studio_materials_table SET category = ? WHERE category = ?',
       [trimmed, oldName],
     );
+    await _log(
+      action: 'updated',
+      section: 'material-category',
+      target: trimmed,
+      detail: 'Renamed from $oldName',
+    );
     _bump();
   }
 
   Future<void> deleteMaterialCategory(String name) async {
+    final List<String> existing = await allMaterialCategories();
     await database.customStatement(
       'DELETE FROM studio_material_categories_table '
       'WHERE name = ? COLLATE NOCASE',
       [name],
     );
+    if (existing.any(
+      (category) => category.toLowerCase() == name.trim().toLowerCase(),
+    )) {
+      await _log(
+        action: 'deleted',
+        section: 'material-category',
+        target: name.trim(),
+      );
+    }
     _bump();
   }
 
@@ -2223,6 +2255,16 @@ class StudioRepository {
   /// A no-op when it is already linked (the join is unique on
   /// the pair).
   Future<void> linkDepictedCharacter(int manualId, int characterId) async {
+    final List<QueryRow> existing = await database
+        .customSelect(
+          'SELECT manual_id FROM manual_work_characters '
+          'WHERE manual_id = ? AND character_id = ?',
+          variables: [
+            Variable.withInt(manualId),
+            Variable.withInt(characterId),
+          ],
+        )
+        .get();
     final QueryRow row = await database
         .customSelect(
           'SELECT COALESCE(MAX(position), -1) + 1 AS next '
@@ -2235,15 +2277,49 @@ class StudioRepository {
       '(manual_id, character_id, position) VALUES (?, ?, ?)',
       [manualId, characterId, row.read<int>('next')],
     );
+    if (existing.isEmpty) {
+      final DepictedCharacter? character = await getDepictedCharacter(
+        characterId,
+      );
+      final ManualPublishedWork? manual = await getManualPublished(manualId);
+      await _log(
+        action: 'updated',
+        section: 'depicted-character',
+        target: character?.name ?? 'Depicted character',
+        detail: manual == null ? 'Linked' : 'Linked to ${manual.title}',
+      );
+    }
     _bump();
   }
 
   Future<void> unlinkDepictedCharacter(int manualId, int characterId) async {
+    final List<QueryRow> existing = await database
+        .customSelect(
+          'SELECT manual_id FROM manual_work_characters '
+          'WHERE manual_id = ? AND character_id = ?',
+          variables: [
+            Variable.withInt(manualId),
+            Variable.withInt(characterId),
+          ],
+        )
+        .get();
     await database.customStatement(
       'DELETE FROM manual_work_characters '
       'WHERE manual_id = ? AND character_id = ?',
       [manualId, characterId],
     );
+    if (existing.isNotEmpty) {
+      final DepictedCharacter? character = await getDepictedCharacter(
+        characterId,
+      );
+      final ManualPublishedWork? manual = await getManualPublished(manualId);
+      await _log(
+        action: 'updated',
+        section: 'depicted-character',
+        target: character?.name ?? 'Depicted character',
+        detail: manual == null ? 'Unlinked' : 'Unlinked from ${manual.title}',
+      );
+    }
     _bump();
   }
 
@@ -2262,6 +2338,15 @@ class StudioRepository {
         'INSERT OR IGNORE INTO manual_work_characters '
         '(manual_id, character_id, position) VALUES (?, ?, ?)',
         [manualId, characterIds[i], i],
+      );
+    }
+    final ManualPublishedWork? manual = await getManualPublished(manualId);
+    if (manual != null) {
+      await _log(
+        action: 'updated',
+        section: 'manual',
+        target: manual.title,
+        detail: 'Depicted characters',
       );
     }
     _bump();

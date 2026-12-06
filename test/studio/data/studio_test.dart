@@ -326,6 +326,44 @@ void main() {
       expect(await repository.allActivity(), isEmpty);
     });
 
+    test(
+      'activity: contacts, custom types and categories are logged',
+      () async {
+        final ContactRepository contacts = ContactRepository(database: sqlite);
+        final int contactId = await contacts.insert(Contact(name: 'Logged'));
+        await contacts.update(
+          (await contacts.get(contactId))!.copyWith(name: 'Logged v2'),
+        );
+        await contacts.delete(contactId);
+
+        await repository.insertCustomType('Animated YCH');
+        await repository.insertCustomType('animated ych');
+        await repository.deleteCustomType('Animated YCH');
+
+        await repository.insertMaterialCategory('Paper');
+        await repository.insertMaterialCategory('paper');
+        await repository.renameMaterialCategory('Paper', 'Papers');
+        await repository.deleteMaterialCategory('Papers');
+
+        final List<StudioActivity> activity = await repository.allActivity();
+        expect(
+          activity.map((entry) => (entry.section, entry.action, entry.target)),
+          containsAll([
+            ('contact', 'created', 'Logged'),
+            ('contact', 'updated', 'Logged v2'),
+            ('contact', 'deleted', 'Logged v2'),
+            ('custom-type', 'created', 'Animated YCH'),
+            ('custom-type', 'deleted', 'Animated YCH'),
+            ('material-category', 'created', 'Paper'),
+            ('material-category', 'updated', 'Papers'),
+            ('material-category', 'deleted', 'Papers'),
+          ]),
+        );
+        // Duplicate inserts are no-ops and log nothing.
+        expect(activity.where((entry) => entry.action == 'created').length, 3);
+      },
+    );
+
     test('version bumps on every write', () async {
       final int before = StudioRepository.version.value;
       final int id = await repository.insertWork(StudioWork(title: 'V'));

@@ -29,11 +29,13 @@ class _StudioHistoryPageState extends State<StudioHistoryPage> {
   void initState() {
     super.initState();
     StudioRepository.version.addListener(_refresh);
+    ContactRepository.version.addListener(_refresh);
   }
 
   @override
   void dispose() {
     StudioRepository.version.removeListener(_refresh);
+    ContactRepository.version.removeListener(_refresh);
     super.dispose();
   }
 
@@ -132,7 +134,11 @@ class _StudioHistoryPageState extends State<StudioHistoryPage> {
                   context,
                 ).padding.add(defaultActionListPadding),
                 itemCount: activity.length,
-                itemBuilder: (context, index) => _activityTile(activity[index]),
+                itemBuilder: (context, index) => StudioActivityTile(
+                  entry: activity[index],
+                  onTap: () =>
+                      openStudioActivitySection(context, activity[index]),
+                ),
               );
             },
           ),
@@ -140,22 +146,85 @@ class _StudioHistoryPageState extends State<StudioHistoryPage> {
       ),
     );
   }
+}
 
-  Widget _activityTile(StudioActivity entry) {
-    final (IconData icon, String verb) = switch (entry.section) {
-      'request' => (Icons.markunread_mailbox, _verb(entry.action)),
-      'project' => (Icons.folder, _verb(entry.action)),
-      'reference' => (Icons.collections_bookmark, _verb(entry.action)),
-      'note' => (Icons.note, _verb(entry.action)),
-      'task' => (Icons.task_alt, _verb(entry.action)),
-      'material' => (Icons.inventory_2, _verb(entry.action)),
-      'template' => (Icons.request_page, _verb(entry.action)),
-      'published' => (Icons.publish, _verb(entry.action)),
-      _ => (Icons.history, _verb(entry.action)),
-    };
+String studioActivityVerb(String action) => switch (action) {
+  'created' => 'Created',
+  'updated' => 'Updated',
+  'deleted' => 'Deleted',
+  'status' => 'Status',
+  'marked' => 'Marked',
+  'unmarked' => 'Unmarked',
+  'synced' => 'Synced',
+  _ => action,
+};
+
+IconData studioActivityIcon(String section) => switch (section) {
+  'request' => Icons.markunread_mailbox,
+  'project' => Icons.folder,
+  'reference' => Icons.collections_bookmark,
+  'note' => Icons.note,
+  'task' => Icons.task_alt,
+  'material' || 'material-category' => Icons.inventory_2,
+  'template' || 'custom-type' => Icons.request_page,
+  'published' || 'manual' || 'work-link' => Icons.publish,
+  'draft' => Icons.cloud_upload,
+  'quote' => Icons.calculate,
+  'depicted-character' || 'character' => Icons.pets,
+  'artist-request' => Icons.outgoing_mail,
+  'contact' => Icons.contacts,
+  'lore' => Icons.auto_stories,
+  _ => Icons.history,
+};
+
+/// The drawer route for the section an activity entry belongs
+/// to. The log stores the target's title, not its id, so a tap
+/// opens the section rather than the exact item.
+String? studioActivityRoute(StudioActivity entry) => switch (entry.section) {
+  'request' => '/requests',
+  'project' => '/projects',
+  'reference' => '/references',
+  'note' => '/journal',
+  'task' => '/tasks',
+  'material' || 'material-category' => '/materials',
+  'template' || 'custom-type' => '/custom-templates',
+  'quote' => '/calculator',
+  'draft' => '/upload',
+  'work-link' => '/requests',
+  'artist-request' || 'contact' => '/contact-list',
+  'lore' => '/lore',
+  'published' || 'manual' || 'depicted-character' => switch (entry.detail) {
+    'Commission' => '/commissions',
+    'Artwork' => '/artworks',
+    'Art Trade' => '/art-trades',
+    'Fan Art' => '/fan-arts',
+    'YCH' => '/ych',
+    _ => '/artworks',
+  },
+  _ => null,
+};
+
+void openStudioActivitySection(BuildContext context, StudioActivity entry) {
+  final String? route = studioActivityRoute(entry);
+  if (route != null) Navigator.of(context).pushNamed(route);
+}
+
+/// One activity-log row, shared by History, the creator Home's
+/// recent activity and the creator Timeline so the same change
+/// reads the same everywhere: section icon, «Created»/«Updated»
+/// verb, target, detail and modification date.
+class StudioActivityTile extends StatelessWidget {
+  const StudioActivityTile({super.key, required this.entry, this.onTap});
+
+  final StudioActivity entry;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final String verb = studioActivityVerb(entry.action);
     return Card(
       child: ListTile(
-        leading: Icon(icon),
+        leading: Icon(studioActivityIcon(entry.section)),
         title: Text('$verb ${entry.target}'),
         subtitle: Text(
           [
@@ -163,17 +232,8 @@ class _StudioHistoryPageState extends State<StudioHistoryPage> {
             DateFormatting.named(entry.createdAt),
           ].join(' • '),
         ),
+        onTap: onTap,
       ),
     );
   }
-
-  String _verb(String action) => switch (action) {
-    'created' => 'Created',
-    'updated' => 'Updated',
-    'deleted' => 'Deleted',
-    'status' => 'Status',
-    'marked' => 'Marked',
-    'unmarked' => 'Unmarked',
-    _ => action,
-  };
 }

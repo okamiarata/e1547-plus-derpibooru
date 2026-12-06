@@ -41,10 +41,12 @@ bool _visibleInCharacters(BuildContext context) =>
 bool _visibleInFeeds(BuildContext context) =>
     _drawerMode(context) == DrawerMode.feeds;
 
-/// The Timeline keeps its followed posts in viewer and creator
-/// mode; in feeds mode its place is taken by New Submissions
-/// (dedicated build 3, Part 3), so it is hidden there — and in
-/// characters mode, which has no follows at all.
+/// The Timeline is per-mode: viewer keeps its followed posts,
+/// creator shows the studio activity history with due task
+/// reminders (dedicated build 4), and in feeds mode its place
+/// is taken by New Submissions (dedicated build 3, Part 3), so
+/// it is hidden there — and in characters mode, which has no
+/// follows at all.
 bool _visibleInViewerOrCreator(BuildContext context) {
   final DrawerMode mode = _drawerMode(context);
   return mode == DrawerMode.viewer || mode == DrawerMode.creator;
@@ -143,7 +145,9 @@ final List<RouterDrawerDestination> rootDestintations = [
     path: '/timeline',
     name: 'Timeline',
     icon: const Icon(Icons.feed),
-    builder: (context) => const FollowsTimelinePage(),
+    builder: (context) => _drawerMode(context) == DrawerMode.creator
+        ? const CreatorTimelinePage()
+        : const FollowsTimelinePage(),
     unique: true,
     group: _drawerFollowsGroup,
     visible: _visibleInViewerOrCreator,

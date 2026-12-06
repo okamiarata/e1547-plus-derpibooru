@@ -119,11 +119,13 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
   void initState() {
     super.initState();
     StudioRepository.version.addListener(_refresh);
+    ContactRepository.version.addListener(_refresh);
   }
 
   @override
   void dispose() {
     StudioRepository.version.removeListener(_refresh);
+    ContactRepository.version.removeListener(_refresh);
     super.dispose();
   }
 
@@ -484,7 +486,11 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
                         )
                       else
                         for (final StudioActivity entry in recent)
-                          _activityTile(entry),
+                          StudioActivityTile(
+                            entry: entry,
+                            onTap: () =>
+                                openStudioActivitySection(context, entry),
+                          ),
                     ],
                   );
                 },
@@ -701,46 +707,6 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
         .take(6)
         .toList();
   }
-
-  // Mirrors the section → icon mapping of StudioHistoryPage's
-  // `_activityTile` (same log, shorter list); keep both in sync
-  // when a section is added.
-  Widget _activityTile(StudioActivity entry) {
-    final (IconData icon, String verb) = switch (entry.section) {
-      'request' => (Icons.markunread_mailbox, _verb(entry.action)),
-      'project' => (Icons.folder, _verb(entry.action)),
-      'reference' => (Icons.collections_bookmark, _verb(entry.action)),
-      'note' => (Icons.note, _verb(entry.action)),
-      'task' => (Icons.task_alt, _verb(entry.action)),
-      'material' => (Icons.inventory_2, _verb(entry.action)),
-      'template' => (Icons.request_page, _verb(entry.action)),
-      'published' => (Icons.publish, _verb(entry.action)),
-      'character' => (Icons.pets, _verb(entry.action)),
-      _ => (Icons.history, _verb(entry.action)),
-    };
-    return Card(
-      child: ListTile(
-        leading: Icon(icon),
-        title: Text('$verb ${entry.target}'),
-        subtitle: Text(
-          [
-            if (entry.detail != null) entry.detail!,
-            DateFormatting.named(entry.createdAt),
-          ].join(' • '),
-        ),
-      ),
-    );
-  }
-
-  String _verb(String action) => switch (action) {
-    'created' => 'Created',
-    'updated' => 'Updated',
-    'deleted' => 'Deleted',
-    'status' => 'Status',
-    'marked' => 'Marked',
-    'unmarked' => 'Unmarked',
-    _ => action,
-  };
 }
 
 class _SummaryCard extends StatelessWidget {

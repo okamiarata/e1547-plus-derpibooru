@@ -381,6 +381,27 @@ void main() {
     expect(find.text('New Submissions'), findsNothing);
   });
 
+  testWidgets('the Timeline entry opens the creator timeline in creator mode', (
+    tester,
+  ) async {
+    env.settings.drawerMode.value = DrawerMode.creator;
+    await tester.pumpWidget(wrap());
+    await tester.pumpAndSettle();
+    await openDrawer(tester);
+
+    await tester.scrollUntilVisible(find.text('Timeline'), 200);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Timeline'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(CreatorTimelinePage), findsOneWidget);
+    expect(find.byType(FollowsTimelinePage), findsNothing);
+    final Route? route = ModalRoute.of(
+      tester.element(find.byType(CreatorTimelinePage)),
+    );
+    expect(route?.settings.name, '/timeline');
+  });
+
   testWidgets('the New Submissions entry opens the page', (tester) async {
     env.settings.drawerMode.value = DrawerMode.feeds;
     await tester.pumpWidget(wrap());

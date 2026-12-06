@@ -28,6 +28,19 @@ class ContactRepository {
 
   static final ValueNotifier<int> version = ValueNotifier<int>(0);
 
+  Future<void> _log({
+    required String action,
+    required String target,
+    String? detail,
+  }) async {
+    await database.customStatement(
+      'INSERT INTO studio_history_table '
+      '(action, section, target, detail, created_at) '
+      'VALUES (?, ?, ?, ?, ?)',
+      [action, 'contact', target, detail, DateTime.now().toIso8601String()],
+    );
+  }
+
   Future<List<Contact>> all() async {
     final List<QueryRow> rows = await database
         .customSelect('SELECT * FROM contacts ORDER BY created_at ASC, id ASC')
@@ -87,6 +100,10 @@ class ContactRepository {
       'UPDATE contacts SET is_self = 1 WHERE id = ?',
       [contactId],
     );
+    final Contact? contact = await get(contactId);
+    if (contact != null) {
+      await _log(action: 'updated', target: contact.name, detail: 'My Contact');
+    }
     version.value++;
   }
 
@@ -131,6 +148,7 @@ class ContactRepository {
     final QueryRow row = await database
         .customSelect('SELECT last_insert_rowid() AS id')
         .getSingle();
+    await _log(action: 'created', target: stored.name);
     version.value++;
     return row.read<int>('id');
   }
@@ -186,6 +204,7 @@ class ContactRepository {
         id,
       ],
     );
+    await _log(action: 'updated', target: contact.name);
     version.value++;
   }
 
@@ -196,6 +215,9 @@ class ContactRepository {
       await deleteLocalImageFile(oldImage.path);
     }
     await database.customStatement('DELETE FROM contacts WHERE id = ?', [id]);
+    if (old != null) {
+      await _log(action: 'deleted', target: old.name);
+    }
     version.value++;
   }
 
