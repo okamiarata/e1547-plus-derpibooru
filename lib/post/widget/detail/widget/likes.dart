@@ -15,60 +15,76 @@ class LikeDisplay extends StatelessWidget {
   Widget build(BuildContext context) {
     final client = context.watch<Client>();
     final messenger = ScaffoldMessenger.of(context);
+    // FurAffinity, Twitter, DeviantArt, Yerf and Bluesky have no
+    // up/down votes (Bluesky's heart is the like): show the score
+    // without vote buttons.
+    final String host = client.identity.host;
+    final bool canVote =
+        !isFurAffinityHost(host) &&
+        !isTwitterHost(host) &&
+        !isDeviantArtHost(host) &&
+        !isYerfHost(host) &&
+        !isBlueskyHost(host);
 
     return Column(
       children: [
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            MutationBuilder(
-              mutation: client.posts.useVote(id: post.id),
-              builder: (context, state, mutate) {
-                final bool enabled = client.hasLogin && !state.isLoading;
-                return VoteDisplay(
-                  vote: post.vote,
-                  score: post.score,
-                  onUpvote: enabled
-                      ? (isLiked) async {
-                          if ((await mutate((
-                            upvote: true,
-                            replace: !isLiked,
-                          ))).isError) {
-                            messenger.showSnackBar(
-                              SnackBar(
-                                duration: const Duration(seconds: 1),
-                                content: Text(
-                                  'Failed to upvote Post #${post.id}',
+            if (!canVote)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Text('${post.score}'),
+              )
+            else
+              MutationBuilder(
+                mutation: client.posts.useVote(id: post.id),
+                builder: (context, state, mutate) {
+                  final bool enabled = client.hasLogin && !state.isLoading;
+                  return VoteDisplay(
+                    vote: post.vote,
+                    score: post.score,
+                    onUpvote: enabled
+                        ? (isLiked) async {
+                            if ((await mutate((
+                              upvote: true,
+                              replace: !isLiked,
+                            ))).isError) {
+                              messenger.showSnackBar(
+                                SnackBar(
+                                  duration: const Duration(seconds: 1),
+                                  content: Text(
+                                    'Failed to upvote Post #${post.id}',
+                                  ),
                                 ),
-                              ),
-                            );
-                            return isLiked;
+                              );
+                              return isLiked;
+                            }
+                            return !isLiked;
                           }
-                          return !isLiked;
-                        }
-                      : null,
-                  onDownvote: enabled
-                      ? (isLiked) async {
-                          if ((await mutate((
-                            upvote: false,
-                            replace: !isLiked,
-                          ))).isError) {
-                            messenger.showSnackBar(
-                              SnackBar(
-                                duration: const Duration(seconds: 1),
-                                content: Text(
-                                  'Failed to downvote Post #${post.id}',
+                        : null,
+                    onDownvote: enabled
+                        ? (isLiked) async {
+                            if ((await mutate((
+                              upvote: false,
+                              replace: !isLiked,
+                            ))).isError) {
+                              messenger.showSnackBar(
+                                SnackBar(
+                                  duration: const Duration(seconds: 1),
+                                  content: Text(
+                                    'Failed to downvote Post #${post.id}',
+                                  ),
                                 ),
-                              ),
-                            );
-                            return isLiked;
+                              );
+                              return isLiked;
+                            }
+                            return !isLiked;
                           }
-                          return !isLiked;
-                        }
-                      : null,
-                );
-              },
-            ),
+                        : null,
+                  );
+                },
+              ),
             Row(
               children: [
                 Text(post.favCount.toString()),
@@ -121,6 +137,18 @@ class FavoriteButton extends StatelessWidget {
               color: isLiked ? Colors.pinkAccent : IconTheme.of(context).color,
             ),
             onTap: (isLiked) async {
+              if (isBlueskyHost(client.identity.host) &&
+                  blueskySessionFromHeaders(client.identity.headers) == null) {
+                messenger.showSnackBar(
+                  const SnackBar(
+                    duration: Duration(seconds: 3),
+                    content: Text(
+                      'Sign in to Bluesky (Edit account) to like posts.',
+                    ),
+                  ),
+                );
+                return isLiked;
+              }
               if ((await mutate(post.id)).isError) {
                 messenger.showSnackBar(
                   SnackBar(
@@ -134,7 +162,9 @@ class FavoriteButton extends StatelessWidget {
                 );
                 return isLiked;
               }
-              if (!isLiked && settings.upvoteFavs.value) {
+              if (!isLiked &&
+                  settings.upvoteFavs.value &&
+                  !isBlueskyHost(client.identity.host)) {
                 // upvote is best-effort once the favorite succeeded
                 await client.posts.useVote(id: post.id).mutate((
                   upvote: true,

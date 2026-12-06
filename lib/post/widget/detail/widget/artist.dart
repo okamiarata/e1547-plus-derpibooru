@@ -11,9 +11,15 @@ class ArtistDisplay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // FurAffinity user ids are UUIDs, not integers: the author is
-    // looked up by name, and the name is shown instead of an id.
-    final bool furAffinity = isFurAffinityHost(context.read<Client>().host);
+    // FurAffinity, Twitter, DeviantArt and Bluesky authors are
+    // looked up by handle, and the handle is shown instead of a
+    // numeric id (Bluesky's is a DID hash).
+    final String host = context.read<Client>().host;
+    final bool byHandle =
+        isFurAffinityHost(host) ||
+        isTwitterHost(host) ||
+        isDeviantArtHost(host) ||
+        isBlueskyHost(host);
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -46,7 +52,7 @@ class ArtistDisplay extends StatelessWidget {
                   borderRadius: BorderRadius.circular(4),
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute(
-                      builder: (context) => furAffinity
+                      builder: (context) => byHandle
                           ? UserLoadingPage.name(post.uploaderName ?? '')
                           : UserLoadingPage(post.uploaderId),
                     ),
@@ -59,7 +65,7 @@ class ArtistDisplay extends StatelessWidget {
                         const Icon(Icons.person, size: 14),
                         const SizedBox(width: 4),
                         Text(
-                          furAffinity
+                          byHandle
                               ? post.uploaderName ?? ''
                               : post.uploaderId.toString(),
                         ),
@@ -86,10 +92,16 @@ class ArtistName extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // FurAffinity has no artist tags: the submission author is the
-    // artist, shown as plain text — not a tag gesture, since tapping
-    // it would search for the name as a keyword.
-    if (isFurAffinityHost(context.read<Client>().host)) {
+    // FurAffinity, Twitter, DeviantArt, Yerf and Bluesky have no
+    // artist tags: the author is the artist, shown as plain text
+    // — not a tag gesture, since tapping it would search for the
+    // name as a keyword.
+    final String host = context.read<Client>().host;
+    if (isFurAffinityHost(host) ||
+        isTwitterHost(host) ||
+        isDeviantArtHost(host) ||
+        isYerfHost(host) ||
+        isBlueskyHost(host)) {
       return Padding(
         padding: const EdgeInsets.all(4),
         child: Row(

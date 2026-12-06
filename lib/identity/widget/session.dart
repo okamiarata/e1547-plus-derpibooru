@@ -514,3 +514,130 @@ class PhilomenaWebSessionWarning extends StatelessWidget {
     );
   }
 }
+
+/// Bluesky session status on the Edit account page: guest,
+/// connected as a handle, or expired waiting for re-login.
+/// Disconnect is the form's Guest + Save (the logout pattern);
+/// this section only reports state so the form never goes stale.
+class BlueskySessionSection extends StatelessWidget {
+  const BlueskySessionSection({super.key, required this.identity});
+
+  final Identity identity;
+
+  @override
+  Widget build(BuildContext context) {
+    final Identity active = context.watch<IdentityClient>().identity;
+    final Identity shown = active.id == identity.id ? active : identity;
+    final BlueskySession? session = blueskySessionFromHeaders(shown.headers);
+    final bool guest = shown.username == null;
+    final String status = guest
+        ? 'Guest — public reads only. Sign in above to search and like.'
+        : session != null
+        ? 'Signed in as @${session.handle}'
+        : 'Session expired — sign in again above with an app '
+              'password. Guest browsing still works.';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 24),
+        Text('Bluesky session', style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Icon(
+              session != null || guest
+                  ? Icons.check_circle
+                  : Icons.warning_amber,
+              size: 18,
+              color: session != null || guest
+                  ? Theme.of(context).colorScheme.primary
+                  : Theme.of(context).colorScheme.error,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                status,
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Text(
+          'To disconnect, switch the form above to Guest and save. '
+          'Post ratings come from content labels and are approximate.',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ],
+    );
+  }
+}
+
+/// Amber warning under the drawer profile when the active Bluesky
+/// identity failed its availability check: an expired session
+/// (search/likes dead, guest reads fine) or the API not
+/// answering. Tapping opens Edit account for re-login.
+class BlueskySessionWarning extends StatelessWidget {
+  const BlueskySessionWarning({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    Client? client;
+    try {
+      client = context.watch<Client?>();
+    } on Object catch (_) {
+      client = null;
+    }
+    if (client == null || !isBlueskyHost(client.identity.host)) {
+      return const SizedBox.shrink();
+    }
+    final Client activeClient = client;
+    return ValueListenableBuilder<bool?>(
+      valueListenable: activeClient.accounts.blueskyAvailable,
+      builder: (context, available, child) {
+        if (available != false) return const SizedBox.shrink();
+        return ValueListenableBuilder<bool>(
+          valueListenable: activeClient.accounts.blueskySessionExpired,
+          builder: (context, expired, child) {
+            final String message = expired
+                ? 'Bluesky session expired — search and likes need '
+                      'sign-in again. Guest browsing still works. '
+                      'Tap to sign in.'
+                : 'Bluesky did not answer — reads may not load. '
+                      'Tap to check the account.';
+            return InkWell(
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (context) =>
+                      IdentityPage(identity: activeClient.identity),
+                ),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 12,
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.warning_amber,
+                      size: 20,
+                      color: Colors.amber[700],
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        message,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+}

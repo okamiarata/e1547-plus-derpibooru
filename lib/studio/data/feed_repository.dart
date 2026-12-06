@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:drift/drift.dart';
 import 'package:e1547/app/app.dart';
@@ -8,6 +10,7 @@ import 'package:e1547/pool/pool.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/data/feed.dart';
+import 'package:e1547/studio/data/links.dart';
 import 'package:e1547/studio/data/useful_page.dart';
 import 'package:e1547/traits/traits.dart';
 import 'package:flutter/foundation.dart';
@@ -323,6 +326,12 @@ String tagPostUrl(String host, int id) {
   if (isTwitterHost(host)) {
     return 'https://x.com/i/status/$id';
   }
+  if (isBlueskyHost(host)) {
+    // The numeric id is a hash and carries no handle/rkey; the
+    // canonical URL comes from the post itself (see
+    // [tagPostToFeedItem]).
+    return blueskyPostRefForId(id)?.webUrl ?? 'https://bsky.app/';
+  }
   return 'https://${_tagPostHost(host)}/posts/$id';
 }
 
@@ -344,7 +353,7 @@ FeedItem tagPostToFeedItem(Post post, Identity identity) {
   final String? author = post.uploaderName;
   return FeedItem(
     title: title.isEmpty ? 'Post ${post.id}' : title,
-    link: tagPostUrl(identity.host, post.id),
+    link: postPageUrl(post: post, host: identity.host),
     summary: author == null || author.isEmpty ? null : 'by $author',
     imageUrl: post.sample ?? post.preview ?? post.file,
     published: post.createdAt,
@@ -520,7 +529,22 @@ class NewSubmissionsSource {
     }
     final PostClient? cached = _postClients[identity.id];
     if (cached != null) return cached;
-    final Dio dio = createDefaultDio(identity, queryCache: storage.queryCache);
+    final Dio dio = createDefaultDio(
+      identity,
+      queryCache: storage.queryCache,
+      onHeadersChanged: (headers) {
+        // Persist rotated session cookies / refreshed Bluesky
+        // tokens for this throwaway identity, never the active
+        // one (the active identity reuses the active client).
+        unawaited(
+          identities.getOrNull(identity.id).then((current) async {
+            if (current != null) {
+              await identities.replace(current.copyWith(headers: headers));
+            }
+          }),
+        );
+      },
+    );
     final PostClient posts = PostClient(
       dio: dio,
       pools: PoolClient(dio: dio, identity: identity),
@@ -535,6 +559,18 @@ class NewSubmissionsSource {
         ),
       ),
       identity: identity,
+      blueskySession: BlueskySessionStore(
+        headers: identity.headers,
+        onHeadersChanged: (headers) {
+          unawaited(
+            identities.getOrNull(identity.id).then((current) async {
+              if (current != null) {
+                await identities.replace(current.copyWith(headers: headers));
+              }
+            }),
+          );
+        },
+      ),
     );
     _postClients[identity.id] = posts;
     _ownedDios.add(dio);

@@ -93,6 +93,8 @@ String _bareHost(String host) {
 ///   `uploader:<name>` search (the FA adapter translates
 ///   `uploader:` to `@username`, same as the published-works
 ///   uploader search).
+/// - Bluesky (`bsky.app`): `/profile/<handle>` → the
+///   `user:<handle>` author feed (the handle keeps its dots).
 ///
 /// Post links (`…/images/<id>`, `…/posts/<id>`, `…/view/<id>`)
 /// are NOT artist pages and return null — the caller opens those
@@ -127,6 +129,11 @@ String _bareHost(String host) {
   } else if (host == 'furaffinity.net') {
     tagsFor = (name) => 'uploader:$name';
     if (segments.length >= 2 && segments[0] == 'user') {
+      artist = Uri.decodeComponent(segments[1]);
+    }
+  } else if (host == 'bsky.app') {
+    tagsFor = (name) => 'user:$name';
+    if (segments.length >= 2 && segments[0] == 'profile') {
       artist = Uri.decodeComponent(segments[1]);
     }
   } else {

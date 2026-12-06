@@ -97,7 +97,9 @@ class AccountClient with Disposable {
     required this.postsService,
     this.twitterRetryDelay,
     this.twitterNitterInstances,
-  });
+    BlueskySessionStore? blueskySession,
+  }) : blueskySession =
+           blueskySession ?? BlueskySessionStore(headers: identity.headers);
 
   final Dio dio;
   final Identity identity;
@@ -107,6 +109,25 @@ class AccountClient with Disposable {
   /// Test hooks for Twitter failover/retry pacing and instances.
   final TwitterRetryDelay? twitterRetryDelay;
   final List<String>? twitterNitterInstances;
+
+  /// The Bluesky session shared with the post/user clients.
+  final BlueskySessionStore blueskySession;
+
+  late final BlueskyApiClient _bluesky = BlueskyApiClient(
+    dio: dio,
+    store: blueskySession,
+  );
+
+  /// Whether Bluesky answered the last availability check:
+  /// guest = the public API answered; signed in = the session
+  /// validated (refreshing if needed). `false` drops the dot to
+  /// amber and shows the drawer warning; guest reads may still
+  /// work, so it never blocks with a Resolve page.
+  final ValueNotifier<bool?> blueskyAvailable = ValueNotifier<bool?>(null);
+
+  /// Whether the last check found the stored session dead (as
+  /// opposed to the API simply not answering).
+  final ValueNotifier<bool> blueskySessionExpired = ValueNotifier<bool>(false);
 
   /// Whether the configured Nitter instance answered the last
   /// availability check: `true` when it answered, `false` when it
@@ -141,10 +162,46 @@ class AccountClient with Disposable {
     nitterAvailable.dispose();
     fxTwitterAvailable.dispose();
     furAffinityAvailable.dispose();
+    blueskyAvailable.dispose();
+    blueskySessionExpired.dispose();
     super.dispose();
   }
 
   Future<void> available() async {
+    if (isBlueskyHost(identity.host)) {
+      try {
+        if (identity.username != null && blueskySession.hasSession) {
+          // Prove the session itself: getSession refreshes an
+          // expired access token on the way (see BlueskyApiClient).
+          await _bluesky.get(
+            'com.atproto.server.getSession',
+            authenticated: true,
+          );
+        } else if (identity.username != null) {
+          // A username without tokens is a dead session waiting
+          // for re-login. Guest reads still work, so this is a
+          // warning, not a blocking page.
+          blueskyAvailable.value = false;
+          blueskySessionExpired.value = true;
+          throw const BlueskySessionExpiredException();
+        } else {
+          await _bluesky.get(
+            'app.bsky.actor.searchActors',
+            queryParameters: {'q': 'bsky', 'limit': 1},
+          );
+        }
+        blueskyAvailable.value = true;
+        blueskySessionExpired.value = false;
+        return;
+      } on BlueskySessionExpiredException {
+        blueskyAvailable.value = false;
+        blueskySessionExpired.value = true;
+        rethrow;
+      } on BlueskyException {
+        blueskyAvailable.value = false;
+        rethrow;
+      }
+    }
     if (isPhilomenaHost(identity.host)) {
       // Philomena has no `/posts.json`; a minimal image search proves the
       // host answers with the Philomena API. With an API key, prove the
@@ -396,6 +453,8 @@ class AccountClient with Disposable {
     // nothing to push.
     if (isDeviantArtHost(identity.host)) return;
     if (isYerfHost(identity.host)) return;
+    // Bluesky denylist stays local; nothing to push.
+    if (isBlueskyHost(identity.host)) return;
     try {
       if (!listEquals(previous.denylist, traits.denylist)) {
         Map<String, dynamic> body = {
@@ -421,6 +480,26 @@ class AccountClient with Disposable {
 
   Future<Account?> get({CancelToken? cancelToken}) async {
     if (identity.username == null) return null;
+    if (isBlueskyHost(identity.host)) {
+      final Map<String, dynamic> json = await _bluesky.get(
+        'app.bsky.actor.getProfile',
+        queryParameters: {'actor': identity.username},
+        publicFallback: true,
+        cancelToken: cancelToken,
+      );
+      final User? user = blueskyUserFromProfile(json);
+      if (user == null) return null;
+      if (user.avatarUrl != null) {
+        traits.value = traits.value.copyWith(avatar: user.avatarUrl);
+      }
+      return Account(
+        id: user.id,
+        name: user.name,
+        avatarId: null,
+        blacklistedTags: null,
+        perPage: null,
+      );
+    }
     if (isPhilomenaHost(identity.host)) {
       // Philomena profiles are looked up by numeric user id, not by
       // username, so the name is resolved through the image search

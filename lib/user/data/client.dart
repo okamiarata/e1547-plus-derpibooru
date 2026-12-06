@@ -10,13 +10,26 @@ class UserClient {
     required this.dio,
     required this.identity,
     this.twitterRetryDelay,
-  });
+    BlueskySessionStore? blueskySession,
+  }) : blueskySession =
+           blueskySession ?? BlueskySessionStore(headers: identity.headers);
 
   final Dio dio;
   final Identity identity;
 
   /// Test hook for FxTwitter retry pacing.
   final TwitterRetryDelay? twitterRetryDelay;
+
+  /// The Bluesky session shared with the post/account clients.
+  final BlueskySessionStore blueskySession;
+
+  late final BlueskyApiClient _bluesky = BlueskyApiClient(
+    dio: dio,
+    store: blueskySession,
+  );
+
+  /// Actor-search cursors by query+limit, walked like post pages.
+  final Map<String, Map<int, String?>> _blueskyActorCursors = {};
 
   /// Whether this client talks to a Philomena host (Derpibooru,
   /// Furbooru, Ponybooru, Tantabus) instead of an e621/Danbooru host.
@@ -44,8 +57,18 @@ class UserClient {
   /// gallery pages (`/<slug>`); there is no numeric user id.
   bool get _isYerf => isYerfHost(identity.host);
 
+  /// Whether this client talks to Bluesky: profiles by handle/DID
+  /// and actor search through the AT Protocol AppView.
+  bool get _isBluesky => isBlueskyHost(identity.host);
+
   // Technically missing users()
   Future<User> get({required int id, CancelToken? cancelToken}) {
+    if (_isBluesky) {
+      throw UnsupportedError(
+        'Bluesky users cannot be looked up by numeric id. '
+        'Use the handle instead.',
+      );
+    }
     if (_isDeviantArt) {
       // DeviantArt user ids are not exposed by the RSS backend:
       // there is no integer id to look up. Use [getByName]
@@ -99,6 +122,23 @@ class UserClient {
     required String name,
     CancelToken? cancelToken,
   }) async {
+    if (_isBluesky) {
+      final String actor = normalizeBlueskyIdentifier(name);
+      final Map<String, dynamic> json = await _bluesky.get(
+        'app.bsky.actor.getProfile',
+        queryParameters: {'actor': actor},
+        publicFallback: true,
+        cancelToken: cancelToken,
+      );
+      final User? user = blueskyUserFromProfile(json);
+      if (user == null) {
+        throw UnsupportedError(
+          'Could not load user $name on Bluesky: the account '
+          'does not exist.',
+        );
+      }
+      return user;
+    }
     if (_isDeviantArt) {
       // The RSS gallery's first item carries the author name and
       // avatar; the gallery is empty (or the backend is down) when
@@ -318,7 +358,51 @@ class UserClient {
     int? limit,
     QueryMap? query,
     CancelToken? cancelToken,
-  }) {
+  }) async {
+    if (_isBluesky) {
+      final String q = (query?['search[name_matches]'] ?? query?['q'] ?? '')
+          .replaceAll('*', '')
+          .trim();
+      if (q.isEmpty) return [];
+      final int pageNumber = page ?? 1;
+      final int pageLimit = (limit ?? 25).clamp(1, 100);
+      final String key = '$q|$pageLimit';
+      final Map<int, String?> pages = _blueskyActorCursors.putIfAbsent(
+        key,
+        () => {1: null},
+      );
+      int start = 1;
+      for (final int p in pages.keys) {
+        if (p <= pageNumber && p > start) start = p;
+      }
+      List<PartialUser> result = const [];
+      for (int p = start; p <= pageNumber; p++) {
+        if (!pages.containsKey(p)) return [];
+        final Map<String, dynamic> json = await _bluesky.get(
+          'app.bsky.actor.searchActors',
+          queryParameters: {
+            'q': q,
+            'limit': pageLimit,
+            if (pages[p] != null) 'cursor': pages[p],
+          },
+          publicFallback: true,
+          cancelToken: cancelToken,
+        );
+        final Object? cursor = json['cursor'];
+        if (cursor is String && cursor.isNotEmpty) {
+          pages[p + 1] = cursor;
+        }
+        if (p == pageNumber) {
+          final Object? actors = json['actors'];
+          result = [
+            if (actors is List)
+              for (final Object? actor in actors)
+                if (blueskyPartialUserFromActor(actor) case final user?) user,
+          ];
+        }
+      }
+      return result;
+    }
     if (_isPhilomena) {
       // The JSON API has no user list or user search endpoint
       // (only `GET /profiles/:id`), so user lists cannot be loaded.

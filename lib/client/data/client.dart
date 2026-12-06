@@ -46,19 +46,34 @@ class Client with Disposable {
   /// already carries the rotated header in memory.
   final void Function(Map<String, String> headers)? onHeadersChanged;
 
+  /// The Bluesky session shared by the post/user/account clients
+  /// of this identity, so a token refresh anywhere is the refresh
+  /// everywhere. Refreshed tokens persist silently through
+  /// [onHeadersChanged], like Philomena cookie rotation.
+  late final BlueskySessionStore blueskySession = BlueskySessionStore(
+    headers: identity.headers,
+    onHeadersChanged: onHeadersChanged,
+  );
+
   late final AccountClient accounts = AccountClient(
     dio: dio,
     identity: identity,
     traits: traits,
     postsService: posts,
+    blueskySession: blueskySession,
   );
-  late final UserClient users = UserClient(dio: dio, identity: identity);
+  late final UserClient users = UserClient(
+    dio: dio,
+    identity: identity,
+    blueskySession: blueskySession,
+  );
 
   late final PostClient posts = PostClient(
     dio: dio,
     pools: pools,
     traits: traits,
     identity: identity,
+    blueskySession: blueskySession,
   );
 
   late final TagClient tags = TagClient(dio: dio);

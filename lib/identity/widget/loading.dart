@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:dio/dio.dart';
 import 'package:drift/isolate.dart';
 import 'package:drift/native.dart';
 import 'package:e1547/identity/identity.dart';
@@ -17,6 +18,7 @@ class LoginLoadingDialog extends StatefulWidget {
     this.activate = false,
     this.onError,
     this.onDone,
+    this.blueskyApiFactory,
   });
 
   final Identity? identity;
@@ -33,11 +35,28 @@ class LoginLoadingDialog extends StatefulWidget {
   final ValueSetter<String?>? onError;
   final VoidCallback? onDone;
 
+  /// Test seam for the Bluesky session calls. Production builds a
+  /// plain Dio client; the app password only ever travels in the
+  /// `createSession` body and is never stored.
+  final BlueskyApiClient Function()? blueskyApiFactory;
+
   @override
   State<LoginLoadingDialog> createState() => _LoginLoadingDialogState();
 }
 
 class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
+  BlueskyApiClient _blueskyApi() =>
+      widget.blueskyApiFactory?.call() ??
+      BlueskyApiClient(
+        dio: Dio(
+          BaseOptions(
+            connectTimeout: const Duration(seconds: 30),
+            sendTimeout: const Duration(seconds: 30),
+            receiveTimeout: const Duration(seconds: 30),
+          ),
+        ),
+      );
+
   @override
   void initState() {
     super.initState();
@@ -51,45 +70,55 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
     String host = widget.host;
     String? username = widget.username;
     String? apikey = widget.apikey;
-    Map<String, String>? headers = Map.of(identity?.headers ?? {});
-    if (username != null && apikey != null) {
-      if (isPhilomenaHost(host)) {
-        // Philomena has no password login for its API: the "API key"
-        // field is Derpibooru's authentication token, stored under its
-        // own header name (never sent as an HTTP header — the clients
-        // send it as the `key` query parameter instead).
-        if (apikey == OmittedPasswordTextInputFormatter.passwordOmitted) {
-          apikey = headers[philomenaApiKeyHeader];
-          if (apikey == null) {
-            throw StateError(
-              'Login failed: API key was omitted but could not be recovered',
-            );
-          }
-        }
-        headers[philomenaApiKeyHeader] = apikey;
-        headers.remove(HttpHeaders.authorizationHeader);
-      } else {
-        if (apikey == OmittedPasswordTextInputFormatter.passwordOmitted) {
-          apikey = parseBasicAuth(headers[HttpHeaders.authorizationHeader])?.$2;
-          if (apikey == null) {
-            throw StateError(
-              'Login failed: API key was omitted but could not be recovered',
-            );
-          }
-        }
-        headers[HttpHeaders.authorizationHeader] = encodeBasicAuth(
-          username,
-          apikey,
-        );
-      }
-    } else {
-      headers.remove(HttpHeaders.authorizationHeader);
-      headers.remove(philomenaApiKeyHeader);
-    }
-    if (widget.extraHeaders != null) {
-      headers.addAll(widget.extraHeaders!);
-    }
+    Map<String, String> headers = Map.of(identity?.headers ?? {});
     try {
+      if (isBlueskyHost(host)) {
+        username = await _blueskyLogin(
+          identity: identity,
+          username: username,
+          appPassword: apikey,
+          headers: headers,
+        );
+        headers = _blueskyHeaders;
+      } else if (username != null && apikey != null) {
+        if (isPhilomenaHost(host)) {
+          // Philomena has no password login for its API: the "API key"
+          // field is Derpibooru's authentication token, stored under its
+          // own header name (never sent as an HTTP header — the clients
+          // send it as the `key` query parameter instead).
+          if (apikey == OmittedPasswordTextInputFormatter.passwordOmitted) {
+            apikey = headers[philomenaApiKeyHeader];
+            if (apikey == null) {
+              throw StateError(
+                'Login failed: API key was omitted but could not be recovered',
+              );
+            }
+          }
+          headers[philomenaApiKeyHeader] = apikey;
+          headers.remove(HttpHeaders.authorizationHeader);
+        } else {
+          if (apikey == OmittedPasswordTextInputFormatter.passwordOmitted) {
+            apikey = parseBasicAuth(
+              headers[HttpHeaders.authorizationHeader],
+            )?.$2;
+            if (apikey == null) {
+              throw StateError(
+                'Login failed: API key was omitted but could not be recovered',
+              );
+            }
+          }
+          headers[HttpHeaders.authorizationHeader] = encodeBasicAuth(
+            username,
+            apikey,
+          );
+        }
+      } else {
+        headers.remove(HttpHeaders.authorizationHeader);
+        headers.remove(philomenaApiKeyHeader);
+      }
+      if (widget.extraHeaders != null) {
+        headers.addAll(widget.extraHeaders!);
+      }
       if (identity != null) {
         await client.replace(
           identity.copyWith(host: host, username: username, headers: headers),
@@ -125,9 +154,77 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
       await navigator.maybePop();
       widget.onError?.call(reason);
       return;
+    } on BlueskyException catch (e) {
+      await navigator.maybePop();
+      widget.onError?.call(e.message);
+      return;
+    } on Object catch (e) {
+      await navigator.maybePop();
+      widget.onError?.call(e.toString());
+      return;
     }
     await navigator.maybePop();
     widget.onDone?.call();
+  }
+
+  Map<String, String> _blueskyHeaders = {};
+
+  /// Bluesky sign-in/logout. Returns the username to store (the
+  /// canonical handle from `createSession`, or `null` for guest)
+  /// and leaves the headers to store in [_blueskyHeaders]. The
+  /// app password is used only for `createSession` and never
+  /// stored; a failed sign-in creates/replaces nothing.
+  Future<String?> _blueskyLogin({
+    required Identity? identity,
+    required String? username,
+    required String? appPassword,
+    required Map<String, String> headers,
+  }) async {
+    final BlueskySession? existing = blueskySessionFromHeaders(headers);
+    if (username == null) {
+      // Guest = logout: best-effort server delete, then clear
+      // locally even if the server call fails.
+      if (existing != null) {
+        await _blueskyApi().deleteSession(session: existing);
+      }
+      _blueskyHeaders = clearBlueskySessionHeaders(headers)
+        ..remove(HttpHeaders.authorizationHeader)
+        ..remove(philomenaApiKeyHeader);
+      return null;
+    }
+    final String identifier = normalizeBlueskyIdentifier(username);
+    final bool omitted =
+        appPassword == null ||
+        appPassword == OmittedPasswordTextInputFormatter.passwordOmitted;
+    if (omitted) {
+      // Keeping the stored session is only honest when it belongs
+      // to the identifier still in the form.
+      if (existing != null &&
+          (identifier == normalizeBlueskyIdentifier(existing.handle) ||
+              identifier == existing.did.toLowerCase())) {
+        _blueskyHeaders = Map.of(headers)
+          ..remove(HttpHeaders.authorizationHeader)
+          ..remove(philomenaApiKeyHeader);
+        return existing.handle;
+      }
+      throw const BlueskyException(
+        'Enter your app password to sign in to Bluesky. '
+        'The stored session does not match this identifier, or '
+        'there is no session yet.',
+      );
+    }
+    final BlueskySession session = await _blueskyApi().createSession(
+      identifier: identifier,
+      appPassword: appPassword,
+    );
+    if (existing != null && existing.did != session.did) {
+      await _blueskyApi().deleteSession(session: existing);
+    }
+    _blueskyHeaders = clearBlueskySessionHeaders(headers)
+      ..remove(HttpHeaders.authorizationHeader)
+      ..remove(philomenaApiKeyHeader)
+      ..addAll(session.toHeaders());
+    return session.handle;
   }
 
   @override

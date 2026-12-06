@@ -1,4 +1,5 @@
 export 'actions.dart';
+export 'bluesky.dart';
 export 'client.dart';
 export 'deviantart.dart';
 export 'editing.dart';

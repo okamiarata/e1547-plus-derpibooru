@@ -51,6 +51,29 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
   @override
   Widget build(BuildContext context) {
     final client = context.watch<Client>();
+    if (isBlueskyHost(client.host)) {
+      // Bluesky has no pools: say so instead of running a pool
+      // query against bsky.app.
+      return AdaptiveScaffold(
+        appBar: const DefaultAppBar(
+          title: Text('Pools'),
+          actions: [ContextDrawerButton()],
+        ),
+        drawer: const RouterDrawer(),
+        body: LimitedWidthLayout(
+          child: const Center(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: Text(
+                'Bluesky has no pools. Custom feeds can be opened '
+                'with a feed: search.',
+                textAlign: TextAlign.center,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     if (isTwitterHost(client.host)) {
       // Twitter has no pools: the Pools page lists Twitter lists
       // instead (see TWITTER.md and TwitterListsPage) — no pool

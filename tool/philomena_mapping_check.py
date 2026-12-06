@@ -4176,6 +4176,28 @@ def main() -> int:
           and not (root / "lib/shared/data/anthroart.dart").exists()
           and "anthro.art" not in presets_src)
 
+    # --- Bluesky: guest + app-password sign-in over the official
+    # AT Protocol API (see BLUESKY.md). No credential-dependent
+    # live checks here. ---
+    bluesky_shared_src = (
+        root / "lib/shared/data/bluesky.dart").read_text()
+    bluesky_post_src = (
+        root / "lib/post/data/bluesky.dart").read_text()
+    check("bluesky: AT Protocol adapter (guest public API, "
+          "app-password session with refresh, labels rating)",
+          "isBlueskyHost" in bluesky_shared_src
+          and "blueskyPublicApiBase" in bluesky_shared_src
+          and "blueskyServiceApiBase" in bluesky_shared_src
+          and "createSession" in bluesky_shared_src
+          and "refreshSession" in bluesky_shared_src
+          and "BlueskyGuestSearchException" in bluesky_shared_src
+          and "blueskyRatingFromLabels" in bluesky_shared_src
+          and "parseBlueskyLink" in bluesky_shared_src
+          and "blueskyPostFromView" in bluesky_post_src
+          and "fetchBlueskyPostByLink" in bluesky_post_src
+          and "'Bluesky'" in presets_src
+          and "app password" in (root / "BLUESKY.md").read_text())
+
     # --- round 24 (status): Twitter availability also proves the
     # Nitter instance, and FurAffinity availability proves the
     # session instead of trusting stored cookies. ---

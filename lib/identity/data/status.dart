@@ -50,6 +50,7 @@ IdentityStatus identityStatusWithAvailability(
   bool? nitterAvailable,
   bool? fxTwitterAvailable,
   bool? furAffinityAvailable,
+  bool? blueskyAvailable,
 }) {
   final IdentityStatus status = identityStatus(identity);
   if (status == IdentityStatus.ok &&
@@ -60,6 +61,11 @@ IdentityStatus identityStatusWithAvailability(
   if (status == IdentityStatus.ok &&
       isFurAffinityHost(identity.host) &&
       furAffinityAvailable == false) {
+    return IdentityStatus.warning;
+  }
+  if (status == IdentityStatus.ok &&
+      isBlueskyHost(identity.host) &&
+      blueskyAvailable == false) {
     return IdentityStatus.warning;
   }
   return status;
@@ -76,6 +82,17 @@ IdentityStatus identityStatus(Identity identity) {
     // DeviantArt (RSS) and yerf are guest-only too: there is no
     // sign-in, so a guest identity is fully set up.
     return IdentityStatus.ok;
+  }
+  if (isBlueskyHost(identity.host)) {
+    // Bluesky has both modes: guest is a complete setup (public
+    // reads), and a signed-in identity is complete while its
+    // session tokens are stored. A username without tokens is an
+    // expired session waiting for re-login — a warning, never an
+    // error, because guest browsing still works.
+    if (identity.username == null) return IdentityStatus.ok;
+    return hasBlueskySession(identity.headers)
+        ? IdentityStatus.ok
+        : IdentityStatus.warning;
   }
   if (identity.username == null) return IdentityStatus.warning;
   if (isPhilomenaHost(identity.host)) {

@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:e1547/shared/shared.dart';
 import 'package:e1547/ticket/ticket.dart';
 
 class TicketClient {
@@ -12,6 +13,9 @@ class TicketClient {
     required String reason,
     PostReportType? postReportType,
   }) {
+    if (isBlueskyHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Reports are not available on Bluesky.');
+    }
     return dio.post(
       '/tickets',
       queryParameters: {

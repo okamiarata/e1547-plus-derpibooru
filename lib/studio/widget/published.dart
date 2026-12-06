@@ -72,11 +72,13 @@ String publishedWorksSearchTags({
 }) => '${uploaderSearchTag(host, username)} order:id_desc';
 
 /// Whether [host] is a source the published-works pages can list
-/// uploads from: Philomena, the Danbooru family, FurAffinity.
+/// uploads from: Philomena, the Danbooru family, FurAffinity,
+/// Bluesky (the signed-in or guest author feed).
 bool isPublishedWorksHost(String host) =>
     isPhilomenaHost(host) ||
     isDanbooruUploadHost(host) ||
-    isFurAffinityHost(host);
+    isFurAffinityHost(host) ||
+    isBlueskyHost(host);
 
 /// The badge icon for a mark: an outlined bookmark when unmarked,
 /// a handshake for a commission, a palette for an artwork, a swap

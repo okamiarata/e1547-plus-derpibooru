@@ -14,27 +14,39 @@ class TopicClient {
   Map<String, String> get _philomenaAuth =>
       philomenaAuthQuery(identity.headers);
 
-  Future<Topic> get({required int id, CancelToken? cancelToken}) => dio
-      .get('/forum_topics/$id.json', cancelToken: cancelToken)
-      .then((response) => E621Topic.fromJson(response.data));
+  void _throwIfBluesky() {
+    if (isBlueskyHost(identity.host)) {
+      throw UnsupportedError('Forums are not available on Bluesky.');
+    }
+  }
+
+  Future<Topic> get({required int id, CancelToken? cancelToken}) {
+    _throwIfBluesky();
+    return dio
+        .get('/forum_topics/$id.json', cancelToken: cancelToken)
+        .then((response) => E621Topic.fromJson(response.data));
+  }
 
   Future<List<Topic>> page({
     int? page,
     int? limit,
     QueryMap? query,
     CancelToken? cancelToken,
-  }) => dio
-      .get(
-        '/forum_topics.json',
-        queryParameters: {'page': page, 'limit': limit, ...?query}.toQuery(),
-        cancelToken: cancelToken,
-      )
-      .then(unwrapRailsArray)
-      .then(
-        (response) => (response.data as List)
-            .map<Topic>((e) => E621Topic.fromJson(e))
-            .toList(),
-      );
+  }) {
+    _throwIfBluesky();
+    return dio
+        .get(
+          '/forum_topics.json',
+          queryParameters: {'page': page, 'limit': limit, ...?query}.toQuery(),
+          cancelToken: cancelToken,
+        )
+        .then(unwrapRailsArray)
+        .then(
+          (response) => (response.data as List)
+              .map<Topic>((e) => E621Topic.fromJson(e))
+              .toList(),
+        );
+  }
 
   /// Philomena forums, from `GET /api/v1/json/forums`. There is no
   /// global topic list on Philomena: topics live under a forum, so

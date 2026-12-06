@@ -29,6 +29,8 @@ class CommentClient {
   /// comments, so every call here throws.
   bool get _isYerf => isYerfHost(identity.host);
 
+  bool get _isBluesky => isBlueskyHost(identity.host);
+
   /// Throws when this host has no comments at all.
   void _throwIfNoComments() {
     if (_isTwitter) {
@@ -39,6 +41,11 @@ class CommentClient {
     }
     if (_isYerf) {
       throw UnsupportedError('Comments are not available on Yerf.');
+    }
+    if (_isBluesky) {
+      // Bluesky replies are a thread, not a comments section:
+      // the detail page shows the THREAD button instead.
+      throw UnsupportedError('Comments are not available on Bluesky.');
     }
   }
 

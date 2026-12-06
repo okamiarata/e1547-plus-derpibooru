@@ -73,6 +73,19 @@ CharacterPublicationLink? parseCharacterPublicationLink(String link) {
   if (twitter != null && twitter.kind == 'status' && twitter.statusId != null) {
     return (host: 'x.com', kind: 'twitter', id: twitter.statusId!);
   }
+  final BlueskyLink? bluesky = parseBlueskyLink(link);
+  if (bluesky != null &&
+      bluesky.kind == 'post' &&
+      bluesky.handle != null &&
+      bluesky.rkey != null) {
+    return (
+      host: 'bsky.app',
+      kind: 'bluesky',
+      id: registerBlueskyPostRef(
+        BlueskyPostRef(handle: bluesky.handle, rkey: bluesky.rkey),
+      ),
+    );
+  }
   final List<String> segments = uri.pathSegments
       .where((segment) => segment.isNotEmpty)
       .toList();
@@ -115,8 +128,8 @@ Future<CharacterTagSyncResult> syncCharacterTagsFromLink(
   final CharacterPublicationLink? parsed = parseCharacterPublicationLink(link);
   if (parsed == null) {
     throw const CharacterTagSyncException(
-      'That link is not a Derpibooru, e621, blep.art, FurAffinity '
-      'or Twitter post.',
+      'That link is not a Derpibooru, e621, blep.art, FurAffinity, '
+      'Twitter or Bluesky post.',
     );
   }
   final Dio dio = Dio(
@@ -196,9 +209,30 @@ Future<CharacterTagSyncResult> syncCharacterTagsFromLink(
           source: parsed.host,
           link: link,
         );
+      case 'bluesky':
+        final BlueskyPostView? view = await fetchBlueskyPostByLink(dio, link);
+        if (view == null) {
+          throw const CharacterTagSyncException(
+            'That Bluesky post is unavailable (deleted or blocked).',
+          );
+        }
+        final List<String> tags = view.post.tags['general'] ?? const [];
+        if (tags.isEmpty) {
+          throw const CharacterTagSyncException(
+            'No hashtags found on that Bluesky post — the post has '
+            'no tags to sync.',
+          );
+        }
+        return CharacterTagSyncResult(
+          tags: tags,
+          source: parsed.host,
+          link: link,
+        );
     }
   } on DioException catch (e) {
     throw CharacterTagSyncException(_dioErrorMessage(e));
+  } on BlueskyException catch (e) {
+    throw CharacterTagSyncException(e.message);
   }
   throw const CharacterTagSyncException('Unsupported publication link.');
 }

@@ -12,25 +12,36 @@ class FlagClient {
     int? limit,
     QueryMap? query,
     CancelToken? cancelToken,
-  }) => dio
-      .get(
-        '/post_flags.json',
-        queryParameters: {'page': page, 'limit': limit, ...?query},
-        cancelToken: cancelToken,
-      )
-      .then(unwrapRailsArray)
-      .then(
-        (response) => (response.data as List)
-            .map<PostFlag>(E621PostFlag.fromJson)
-            .toList(),
-      );
+  }) {
+    if (isBlueskyHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Flags are not available on Bluesky.');
+    }
+    return dio
+        .get(
+          '/post_flags.json',
+          queryParameters: {'page': page, 'limit': limit, ...?query},
+          cancelToken: cancelToken,
+        )
+        .then(unwrapRailsArray)
+        .then(
+          (response) => (response.data as List)
+              .map<PostFlag>(E621PostFlag.fromJson)
+              .toList(),
+        );
+  }
 
-  Future<void> create(int postId, String flag, {int? parent}) => dio.post(
-    '/post_flags.json',
-    queryParameters: {
-      'post_flag[post_id]': postId,
-      'post_flag[reason_name]': flag,
-      if (flag == 'inferior' && parent != null) 'post_flag[parent_id]': parent,
-    },
-  );
+  Future<void> create(int postId, String flag, {int? parent}) {
+    if (isBlueskyHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Flags are not available on Bluesky.');
+    }
+    return dio.post(
+      '/post_flags.json',
+      queryParameters: {
+        'post_flag[post_id]': postId,
+        'post_flag[reason_name]': flag,
+        if (flag == 'inferior' && parent != null)
+          'post_flag[parent_id]': parent,
+      },
+    );
+  }
 }

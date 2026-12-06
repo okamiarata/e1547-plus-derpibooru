@@ -31,6 +31,17 @@ class PostList extends StatelessWidget {
           // stale, and only a fresh browser sign-in mints a new
           // one. Offer it here, in place, instead of the bare
           // "Failed to load posts" below.
+          if (state.error is BlueskyGuestSearchException ||
+              state.error is BlueskySessionExpiredException)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                child: _BlueskySignInBanner(
+                  expired: state.error is BlueskySessionExpiredException,
+                  onSignedIn: () => query.invalidate(),
+                ),
+              ),
+            ),
           if (state.error is FurAffinityChallengeException)
             SliverToBoxAdapter(
               child: Padding(
@@ -48,6 +59,62 @@ class PostList extends StatelessWidget {
       ),
     ),
   );
+}
+
+/// Banner shown above the post list when a Bluesky load needs a
+/// session: guest search is not available on the public API, and
+/// an expired session needs a fresh app-password sign-in.
+class _BlueskySignInBanner extends StatelessWidget {
+  const _BlueskySignInBanner({required this.expired, required this.onSignedIn});
+
+  final bool expired;
+  final Future<void> Function() onSignedIn;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              expired
+                  ? 'Your Bluesky session expired'
+                  : 'Bluesky search needs sign-in',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              expired
+                  ? 'Sign in again with an app password to restore '
+                        'search, your timeline and likes. Guest reading '
+                        'still works.'
+                  : 'As guest you can browse profiles, author feeds '
+                        'and the What\'s Hot feed, but hashtag and text '
+                        'search need a Bluesky sign-in with an app '
+                        'password.',
+            ),
+            const SizedBox(height: 12),
+            FilledButton(
+              onPressed: () async {
+                final Identity identity = context
+                    .read<IdentityClient>()
+                    .identity;
+                await Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (context) => IdentityPage(identity: identity),
+                  ),
+                );
+                if (context.mounted) await onSignedIn();
+              },
+              child: const Text('Sign in'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 /// Banner shown above the post list when a FurAffinity load failed

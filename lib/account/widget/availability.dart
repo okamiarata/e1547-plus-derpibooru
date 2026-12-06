@@ -101,6 +101,14 @@ class _AvailabilityCheckState extends State<AvailabilityCheck> {
       // No blocking page — the yellow dot and drawer warning carry
       // this (see `AccountClient.nitterAvailable`).
       scope.warn('Nitter search unavailable', {'instance': e.instance});
+    } on BlueskySessionExpiredException catch (_) {
+      // The session is dead but guest browsing still works: no
+      // blocking Resolve page (there is no website session to
+      // capture — re-login is an app password in Edit account).
+      // The amber dot and drawer warning carry this.
+      scope.warn('Bluesky session expired, guest mode still works');
+    } on BlueskyException catch (_) {
+      scope.warn('Bluesky API did not answer the availability check');
     } on TwitterFxUnavailableException catch (_) {
       // FxTwitter is down/empty, but Nitter search was still
       // probed separately. No blocking page — the yellow dot and

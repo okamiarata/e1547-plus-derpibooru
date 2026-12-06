@@ -13,24 +13,36 @@ class WikiClient {
   Future<Wiki> getByTitle({required String title, CancelToken? cancelToken}) =>
       _get(title, cancelToken: cancelToken);
 
-  Future<Wiki> _get(String lookup, {CancelToken? cancelToken}) => dio
-      .get('/wiki_pages/$lookup.json', cancelToken: cancelToken)
-      .then((response) => E621Wiki.fromJson(response.data));
+  void _throwIfBluesky() {
+    if (isBlueskyHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Bluesky has no wiki.');
+    }
+  }
+
+  Future<Wiki> _get(String lookup, {CancelToken? cancelToken}) {
+    _throwIfBluesky();
+    return dio
+        .get('/wiki_pages/$lookup.json', cancelToken: cancelToken)
+        .then((response) => E621Wiki.fromJson(response.data));
+  }
 
   Future<List<Wiki>> page({
     int? page,
     int? limit,
     QueryMap? query,
     CancelToken? cancelToken,
-  }) => dio
-      .get(
-        '/wiki_pages.json',
-        queryParameters: {'page': page, 'limit': limit, ...?query},
-        cancelToken: cancelToken,
-      )
-      .then(unwrapRailsArray)
-      .then(
-        (response) =>
-            (response.data as List).map<Wiki>(E621Wiki.fromJson).toList(),
-      );
+  }) {
+    _throwIfBluesky();
+    return dio
+        .get(
+          '/wiki_pages.json',
+          queryParameters: {'page': page, 'limit': limit, ...?query},
+          cancelToken: cancelToken,
+        )
+        .then(unwrapRailsArray)
+        .then(
+          (response) =>
+              (response.data as List).map<Wiki>(E621Wiki.fromJson).toList(),
+        );
+  }
 }

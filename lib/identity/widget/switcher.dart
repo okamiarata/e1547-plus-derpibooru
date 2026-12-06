@@ -107,6 +107,19 @@ class IdentityStatusBadgeForIdentity extends StatelessWidget {
         child: child,
       );
     }
+    if (isBlueskyHost(identity.host)) {
+      return ValueListenableBuilder<bool?>(
+        valueListenable: client.accounts.blueskyAvailable,
+        builder: (context, blueskyAvailable, child) => IdentityStatusBadge(
+          status: identityStatusWithAvailability(
+            identity,
+            blueskyAvailable: blueskyAvailable,
+          ),
+          child: child!,
+        ),
+        child: child,
+      );
+    }
     return IdentityStatusBadge(status: identityStatus(identity), child: child);
   }
 }

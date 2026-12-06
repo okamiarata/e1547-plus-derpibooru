@@ -40,10 +40,22 @@ Dio createDefaultDio(
   // agent is stored the same way: it is used as the request user
   // agent below, never sent as a header of its own. The Twitter
   // Nitter instance is stored the same way again: it is per-identity
-  // config the search code reads back, never a header.
+  // config the search code reads back, never a header. The
+  // Bluesky session (DID, handle, access/refresh JWTs) is stored
+  // the same way again: only explicit Bluesky API calls send the
+  // access token, as a Bearer header they set themselves.
   headers.remove(philomenaApiKeyHeader);
   headers.remove(philomenaBrowserUserAgentHeader);
   headers.remove(twitterNitterInstanceHeader);
+  for (final String key in blueskySessionHeaders) {
+    headers.remove(key);
+  }
+  if (isBlueskyHost(identity.host)) {
+    // A Bluesky identity never carries a Basic Authorization
+    // header (sign-in is the app-password session above); drop a
+    // stale one so it cannot leak to the API or image hosts.
+    headers.remove(HttpHeaders.authorizationHeader);
+  }
   final dio = Dio(
     BaseOptions(
       baseUrl: normalizeHostUrl(identity.host),

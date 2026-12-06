@@ -110,6 +110,12 @@ class IdentityPage extends StatelessWidget {
                       identity: editedIdentity,
                     ),
                   ),
+                if (editedIdentity != null &&
+                    isBlueskyHost(editedIdentity.host))
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: BlueskySessionSection(identity: editedIdentity),
+                  ),
               ],
             ),
           ),

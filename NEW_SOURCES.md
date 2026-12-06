@@ -1,5 +1,8 @@
 # New sources: DeviantArt (RSS), yerf, anthro.art
 
+Bluesky (guest + app-password sign-in, official AT Protocol
+API) is documented separately in `BLUESKY.md`.
+
 New read-only guest sources added in round 24 (2026-12-03), workstream J.
 The research that drove this is
 `~/workspace/goals/e1547-derpibooru-philomena-adapter/hidden_files/round24-new-sources-research.md`;

@@ -149,7 +149,9 @@ class _WikiTagsPageState extends State<WikiTagsPage> {
                 controller: _searchController,
                 decoration: InputDecoration(
                   prefixIcon: const Icon(Icons.search),
-                  hintText: 'Search the $host wiki by tag',
+                  hintText: isBlueskyHost(host)
+                      ? 'Search WikiFur / Wikipedia by tag'
+                      : 'Search the $host wiki by tag',
                   border: const OutlineInputBorder(),
                 ),
                 textInputAction: TextInputAction.search,
@@ -177,9 +179,11 @@ class _WikiTagsPageState extends State<WikiTagsPage> {
                     _SearchHint(
                       icon: Icons.menu_book,
                       title: 'Search the wiki by tag',
-                      body:
-                          'Type a tag to read its about — from the '
-                          '$host wiki, not the general wikis.',
+                      body: isBlueskyHost(host)
+                          ? 'Bluesky has no wiki: type a tag to read '
+                                'its about from WikiFur or Wikipedia.'
+                          : 'Type a tag to read its about — from the '
+                                '$host wiki, not the general wikis.',
                     )
                   else if (_error != null)
                     IconMessage(

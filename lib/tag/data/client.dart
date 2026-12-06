@@ -47,6 +47,13 @@ class TagClient {
         'tag system.',
       );
     }
+    if (isBlueskyHost(dio.options.baseUrl)) {
+      // Bluesky has hashtags, not a tag system: no tag list.
+      throw UnsupportedError(
+        'Tag lists are not available on Bluesky: Bluesky has '
+        'hashtags, not tags.',
+      );
+    }
     return dio
         .get(
           '/tags.json',
@@ -74,6 +81,9 @@ class TagClient {
     }
     if (isYerfHost(dio.options.baseUrl)) {
       throw UnsupportedError('Tag previews are not available on Yerf.');
+    }
+    if (isBlueskyHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Tag previews are not available on Bluesky.');
     }
     return dio
         .post(
@@ -109,6 +119,10 @@ class TagClient {
     if (isTwitterHost(dio.options.baseUrl)) {
       // Twitter has no tag autocomplete either: search is free
       // text (`/2/typeahead` is out of v1).
+      return [];
+    }
+    if (isBlueskyHost(dio.options.baseUrl)) {
+      // No hashtag autocomplete endpoint: search is free text.
       return [];
     }
     if (isDeviantArtHost(dio.options.baseUrl) ||
@@ -187,6 +201,9 @@ class TagClient {
     }
     if (isYerfHost(dio.options.baseUrl)) {
       throw UnsupportedError('Tag aliases are not available on Yerf.');
+    }
+    if (isBlueskyHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Tag aliases are not available on Bluesky.');
     }
     return dio
         .get(

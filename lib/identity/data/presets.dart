@@ -38,6 +38,10 @@ class SourcePreset {
   /// guest-only: static HTML artist galleries — no account at
   /// all, no sign-in).
   bool get isYerf => isYerfHost(host);
+
+  /// Whether the site is Bluesky (AT Protocol: guest public
+  /// reads, optional app-password sign-in for search and likes).
+  bool get isBluesky => isBlueskyHost(host);
 }
 
 /// The sites the app supports, in picker order.
@@ -72,6 +76,11 @@ const List<SourcePreset> sourcePresets = [
   // account at all — so isYerf is true for it and there is no
   // sign-in.
   SourcePreset(name: 'Yerf Archive', host: 'https://yerf.metafur.org'),
+  // Bluesky speaks the AT Protocol: guest reads go through the
+  // public AppView, and the optional sign-in is an app password
+  // (never the main password) that unlocks hashtag/text search,
+  // the timeline and likes. See BLUESKY.md.
+  SourcePreset(name: 'Bluesky', host: 'https://bsky.app'),
 ];
 
 /// The preset for [host] (a full URL or a bare hostname), or `null`

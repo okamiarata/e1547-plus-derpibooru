@@ -114,9 +114,16 @@ class _HostFormFieldState extends State<HostFormField> {
 }
 
 class UsernameFormField extends StatelessWidget {
-  const UsernameFormField({super.key, required this.controller});
+  const UsernameFormField({
+    super.key,
+    required this.controller,
+    this.labelText = 'Username',
+    this.helperText,
+  });
 
   final TextEditingController controller;
+  final String labelText;
+  final String? helperText;
 
   @override
   Widget build(BuildContext context) {
@@ -125,17 +132,19 @@ class UsernameFormField extends StatelessWidget {
       child: TextFormField(
         controller: controller,
         autocorrect: false,
-        decoration: const InputDecoration(
-          labelText: 'Username',
-          border: OutlineInputBorder(),
-          prefixIcon: Icon(Icons.person_outline),
+        decoration: InputDecoration(
+          labelText: labelText,
+          helperText: helperText,
+          helperMaxLines: 3,
+          border: const OutlineInputBorder(),
+          prefixIcon: const Icon(Icons.person_outline),
         ),
         inputFormatters: [FilteringTextInputFormatter.deny(' ')],
         autofillHints: const [AutofillHints.username],
         textInputAction: TextInputAction.next,
         validator: (value) {
           if (value!.trim().isEmpty) {
-            return 'You must provide a username.';
+            return 'You must provide a ${labelText.toLowerCase()}.';
           }
           return null;
         },
@@ -150,6 +159,7 @@ class ApikeyFormField extends StatefulWidget {
     required this.controller,
     this.canOmit = false,
     this.philomena = false,
+    this.bluesky = false,
   });
 
   final TextEditingController controller;
@@ -159,6 +169,11 @@ class ApikeyFormField extends StatefulWidget {
   /// Ponybooru). Their API keys have a different shape than e621's
   /// (see the validator below), so they need their own check.
   final bool philomena;
+
+  /// Whether the host is Bluesky: the field is an app password
+  /// (grouped lowercase/digits, e.g. `xxxx-xxxx-xxxx-xxxx`), not
+  /// an API key — only non-empty is checked, never a strict shape.
+  final bool bluesky;
 
   @override
   State<ApikeyFormField> createState() => _ApikeyFormFieldState();
@@ -179,7 +194,12 @@ class _ApikeyFormFieldState extends State<ApikeyFormField> {
         autocorrect: false,
         controller: widget.controller,
         decoration: InputDecoration(
-          labelText: 'API key',
+          labelText: widget.bluesky ? 'App password' : 'API key',
+          helperText: widget.bluesky
+              ? 'Create one in Bluesky Settings → App passwords. '
+                    'Never use your main password here.'
+              : null,
+          helperMaxLines: 3,
           border: const OutlineInputBorder(),
           prefixIcon: const Icon(Icons.key),
           suffixIcon: Padding(
@@ -208,12 +228,25 @@ class _ApikeyFormFieldState extends State<ApikeyFormField> {
         textInputAction: TextInputAction.done,
         validator: (value) {
           if (value!.isEmpty) {
+            if (widget.bluesky) {
+              return 'You must provide an app password.';
+            }
             return 'You must provide an API key.\n'
                 'e.g. $apiKeyExample';
           }
 
           if (widget.canOmit &&
               value == OmittedPasswordTextInputFormatter.passwordOmitted) {
+            return null;
+          }
+
+          if (widget.bluesky) {
+            // App passwords are grouped lowercase/digits with
+            // dashes; do not over-validate a credential the server
+            // is the authority on.
+            if (value.trim().length < 4) {
+              return 'That app password looks too short.';
+            }
             return null;
           }
 

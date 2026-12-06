@@ -33,7 +33,8 @@ class _AccountFormState extends State<AccountForm> {
   late final TextEditingController apikeyController = TextEditingController(
     text:
         widget.identity?.headers?[HttpHeaders.authorizationHeader] != null ||
-            widget.identity?.headers?[philomenaApiKeyHeader] != null
+            widget.identity?.headers?[philomenaApiKeyHeader] != null ||
+            hasBlueskySession(widget.identity?.headers)
         ? OmittedPasswordTextInputFormatter.passwordOmitted
         : null,
   );
@@ -221,6 +222,9 @@ class _AccountFormState extends State<AccountForm> {
                 if (isTwitterHost(hostController.text)) {
                   return const _TwitterAddInfoCard();
                 }
+                if (isBlueskyHost(hostController.text)) {
+                  return const _BlueskyAddInfoCard();
+                }
                 return const SizedBox.shrink();
               },
             ),
@@ -309,7 +313,19 @@ class _AccountFormState extends State<AccountForm> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       const SizedBox(height: 12),
-                      UsernameFormField(controller: usernameController),
+                      ListenableBuilder(
+                        listenable: hostController,
+                        builder: (context, _) => UsernameFormField(
+                          controller: usernameController,
+                          labelText: isBlueskyHost(hostController.text)
+                              ? 'Identifier'
+                              : 'Username',
+                          helperText: isBlueskyHost(hostController.text)
+                              ? 'Your handle (name.bsky.social), email '
+                                    'or DID.'
+                              : null,
+                        ),
+                      ),
                       ListenableBuilder(
                         listenable: hostController,
                         builder: (context, _) {
@@ -323,6 +339,7 @@ class _AccountFormState extends State<AccountForm> {
                             controller: apikeyController,
                             canOmit: isEditing,
                             philomena: isPhilomenaHost(hostController.text),
+                            bluesky: isBlueskyHost(hostController.text),
                           );
                         },
                       ),
@@ -581,6 +598,54 @@ class _TwitterAddInfoCard extends StatelessWidget {
                     'the Nitter instance below, and profiles, tweets '
                     'and trends through the FxTwitter proxy. There is '
                     'no sign-in, no likes and no posting.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Tells the user what Bluesky guest vs sign-in means before
+/// submitting: guest reads profiles/feeds/threads, sign-in (app
+/// password, never the main password) unlocks hashtag/text
+/// search, the timeline and likes. Ratings come from content
+/// labels and are approximate.
+class _BlueskyAddInfoCard extends StatelessWidget {
+  const _BlueskyAddInfoCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Icon(Icons.info_outline, size: 20),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Guest or sign in — your choice',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'As guest you can read profiles, author feeds, '
+                    'public feeds and threads. Signing in with an '
+                    'app password (Bluesky Settings → App '
+                    'passwords, never your main password) unlocks '
+                    'hashtag/text search, your timeline and likes. '
+                    'Post ratings come from content labels and are '
+                    'approximate.',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ],

@@ -1,4 +1,5 @@
 import 'package:e1547/post/data/post.dart';
+import 'package:e1547/shared/data/bluesky.dart';
 import 'package:e1547/shared/data/danbooru.dart';
 import 'package:e1547/shared/data/twitter.dart';
 
@@ -34,7 +35,9 @@ String _bareHost(String host) {
 /// FurAffinity keeps it too (its adapter translates it to
 /// `@username`).
 String uploaderSearchTag(String host, String username) =>
-    isDanbooruUploadHost(host) ? 'user:$username' : 'uploader:$username';
+    isDanbooruUploadHost(host) || isBlueskyHost(host)
+    ? 'user:$username'
+    : 'uploader:$username';
 
 /// A parsed published-post URL: its bare host, post id and
 /// canonical URL, or `null` when [url] is not a post on a
@@ -45,8 +48,25 @@ String uploaderSearchTag(String host, String username) =>
 /// Philomena hosts (`derpibooru.org`, `furbooru.org`,
 /// `ponybooru.org`, `tantabus.ai`) with `/images/<id>`; e621
 /// family (`e621.net`, `e926.net`, `blep.art`) with `/posts/<id>`;
-/// FurAffinity with `/view/<id>`.
+/// FurAffinity with `/view/<id>`; Bluesky with
+/// `/profile/<handle>/post/<rkey>` (the post id is the provisional
+/// handle+rkey hash, and the ref is registered so the detail
+/// fetch can resolve it).
 ({String host, int? postId, String url})? parsePublishedPostUrl(String url) {
+  final BlueskyLink? bluesky = parseBlueskyLink(url);
+  if (bluesky != null &&
+      bluesky.kind == 'post' &&
+      bluesky.handle != null &&
+      bluesky.rkey != null) {
+    final int postId = registerBlueskyPostRef(
+      BlueskyPostRef(handle: bluesky.handle, rkey: bluesky.rkey),
+    );
+    return (
+      host: 'bsky.app',
+      postId: postId,
+      url: blueskyPostUrl(bluesky.handle!, bluesky.rkey!),
+    );
+  }
   final Uri? uri = Uri.tryParse(url.trim());
   if (uri == null || uri.host.isEmpty) return null;
   if (uri.scheme != 'http' && uri.scheme != 'https') return null;
@@ -160,6 +180,11 @@ String manualPublishedUrl({required String host, required int postId}) {
   if (bare == 'furaffinity.net') {
     return 'https://$bare/view/$postId';
   }
+  if (bare == 'bsky.app') {
+    // A Bluesky id carries no handle/rkey; only a ref seen this
+    // run can rebuild the canonical URL.
+    return blueskyPostRefForId(postId)?.webUrl ?? 'https://bsky.app/';
+  }
   return 'https://$bare/';
 }
 
@@ -175,6 +200,13 @@ String manualPublishedUrl({required String host, required int postId}) {
 /// [Post.sources] (`https://x.com/i/status/<id>` when the sources
 /// hold no status link for this post).
 String postPageUrl({required Post post, required String host}) {
+  if (isBlueskyHost(host)) {
+    for (final String source in post.sources) {
+      final BlueskyLink? link = parseBlueskyLink(source);
+      if (link != null && link.kind == 'post') return source;
+    }
+    return manualPublishedUrl(host: host, postId: post.id);
+  }
   if (isTwitterHost(host)) {
     for (final String source in post.sources) {
       final TwitterLink? link = parseTwitterLink(source);

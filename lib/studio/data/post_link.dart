@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:e1547/post/post.dart';
+import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/data/links.dart';
 import 'package:e1547/studio/data/tag_sync.dart';
 
@@ -131,9 +132,26 @@ Future<PublicationLinkResolution> resolvePublicationLink(
           host: parsed.host,
           kind: 'twitter',
         );
+      case 'bluesky':
+        final BlueskyPostView? view = await fetchBlueskyPostByLink(
+          client,
+          link,
+        );
+        if (view == null) {
+          return const PublicationLinkFailed(
+            'That Bluesky post is unavailable (deleted or blocked).',
+          );
+        }
+        return PublicationLinkResolved(
+          post: view.post,
+          host: parsed.host,
+          kind: 'bluesky',
+        );
     }
   } on DioException catch (e) {
     return PublicationLinkFailed(_dioErrorMessage(e));
+  } on BlueskyException catch (e) {
+    return PublicationLinkFailed(e.message);
   } on Object catch (e) {
     return PublicationLinkFailed('Could not read that post: $e');
   }
@@ -239,7 +257,7 @@ Future<String> templateImageUrlForPaste(
     PublicationLinkUnsupported() => throw const TemplateImageUrlException(
       'That is not an image link or a post link. Paste a direct '
       'image URL, or the link of a post on Derpibooru, e621, '
-      'FurAffinity or Twitter.',
+      'FurAffinity, Twitter or Bluesky.',
     ),
   };
 }

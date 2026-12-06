@@ -4,6 +4,7 @@ import 'package:e1547/comment/comment.dart';
 import 'package:e1547/flag/flag.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/data/links.dart';
 import 'package:e1547/ticket/ticket.dart';
 import 'package:flutter/material.dart';
 
@@ -13,8 +14,10 @@ List<PopupMenuItem<VoidCallback>> postMenuPostActions(
 ) {
   return [
     PopupMenuTile(
-      value: () async =>
-          Share.text(context, context.read<Client>().withHost(post.link)),
+      value: () async => Share.text(
+        context,
+        postPageUrl(post: post, host: context.read<Client>().identity.host),
+      ),
       title: 'Share',
       icon: Icons.share,
     ),
@@ -25,7 +28,9 @@ List<PopupMenuItem<VoidCallback>> postMenuPostActions(
         icon: Icons.file_download,
       ),
     PopupMenuTile(
-      value: () async => launch(context.read<Client>().withHost(post.link)),
+      value: () async => launch(
+        postPageUrl(post: post, host: context.read<Client>().identity.host),
+      ),
       title: 'Browse',
       icon: Icons.open_in_browser,
     ),
@@ -37,6 +42,15 @@ List<PopupMenuItem<VoidCallback>> postMenuUserActions(
   Post post,
 ) {
   final cacheSize = context.read<ImageCacheSize?>()?.size;
+  final String host = context.read<Client>().identity.host;
+  // Bluesky, Twitter, DeviantArt and Yerf have no post editing,
+  // comments section, reports or flags in the app.
+  if (isBlueskyHost(host) ||
+      isTwitterHost(host) ||
+      isDeviantArtHost(host) ||
+      isYerfHost(host)) {
+    return [];
+  }
   return [
     PopupMenuTile(
       title: 'Edit',

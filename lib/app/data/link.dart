@@ -218,6 +218,7 @@ class E621LinkParser extends BranchLinkParser {
     // [parseTwitterLink]), and [Link.host] marks the link so
     // navigation only resolves it on a Twitter identity.
     const TwitterLinkParser(),
+    const BlueskyLinkParser(),
   ];
 }
 
@@ -241,6 +242,35 @@ class TwitterLinkParser extends LinkParser {
         type: LinkType.user,
         id: parsed.handle,
         host: 'https://x.com',
+      ),
+      _ => null,
+    };
+  }
+}
+
+/// Bluesky links (`bsky.app/profile/<handle>/post/<rkey>` and
+/// `/profile/<handle>`): a post resolves to the post (registering
+/// its ref so the detail fetch can resolve handle -> DID), a
+/// profile to the user. Host-aware like Twitter.
+class BlueskyLinkParser extends LinkParser {
+  const BlueskyLinkParser();
+
+  @override
+  Link? parse(String link) {
+    final BlueskyLink? parsed = parseBlueskyLink(link);
+    if (parsed == null) return null;
+    return switch (parsed.kind) {
+      'post' when parsed.handle != null && parsed.rkey != null => Link(
+        type: LinkType.post,
+        id: registerBlueskyPostRef(
+          BlueskyPostRef(handle: parsed.handle, rkey: parsed.rkey),
+        ),
+        host: 'https://bsky.app',
+      ),
+      'profile' when parsed.handle != null => Link(
+        type: LinkType.user,
+        id: parsed.handle,
+        host: 'https://bsky.app',
       ),
       _ => null,
     };

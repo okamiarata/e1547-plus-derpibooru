@@ -19,7 +19,9 @@ class PostClient {
     required this.identity,
     this.twitterRetryDelay,
     this.twitterNitterInstances,
-  });
+    BlueskySessionStore? blueskySession,
+  }) : blueskySession =
+           blueskySession ?? BlueskySessionStore(headers: identity.headers);
 
   final Dio dio;
   final PoolClient pools;
@@ -30,6 +32,28 @@ class PostClient {
   /// order. Production leaves both null.
   final TwitterRetryDelay? twitterRetryDelay;
   final List<String>? twitterNitterInstances;
+
+  /// The Bluesky session for this identity, shared with the
+  /// user/account clients when built through the app client.
+  final BlueskySessionStore blueskySession;
+
+  late final BlueskyApiClient _bluesky = BlueskyApiClient(
+    dio: dio,
+    store: blueskySession,
+  );
+
+  /// Viewer like-record URIs by post id, from the last fetch of
+  /// each post. Unlike the global post-ref registry these are
+  /// per-identity: another account's like is not this one's.
+  final Map<int, String> _blueskyLikeUris = {};
+
+  /// Next-page cursors for Bluesky cursor walks: query cache key
+  /// -> page number -> cursor. Page 1 has no cursor.
+  final Map<String, Map<int, String?>> _blueskyCursors = {};
+
+  /// Post ids already returned per Bluesky walk, deduped across
+  /// pages like the Twitter/FA walks. Cleared on page 1.
+  final Map<String, Set<int>> _blueskySeenIds = {};
 
   /// Whether this client talks to a Philomena host (Derpibooru, Furbooru,
   /// Ponybooru, Tantabus) instead of an e621/Danbooru host.
@@ -57,6 +81,10 @@ class PostClient {
   /// HTML: artist galleries and the front page, parsed back into
   /// posts (see `yerf.dart`).
   bool get _isYerf => isYerfHost(identity.host);
+
+  /// Whether this client talks to Bluesky (AT Protocol: guest
+  /// public reads, app-password sign-in for search/likes).
+  bool get _isBluesky => isBlueskyHost(identity.host);
 
   /// The Nitter instance this identity searches Twitter through.
   String get _twitterNitterInstance => twitterNitterInstance(identity.headers);
@@ -191,6 +219,12 @@ class PostClient {
         '$action is not supported on Yerf: the archive is '
         'read-only and has no account.',
       );
+    }
+  }
+
+  void _throwIfBluesky(String action) {
+    if (_isBluesky) {
+      throw UnsupportedError('$action is not supported on Bluesky.');
     }
   }
 
@@ -646,6 +680,9 @@ class PostClient {
   }
 
   Future<Post> get({required int id, CancelToken? cancelToken}) async {
+    if (_isBluesky) {
+      return _getBluesky(id, cancelToken: cancelToken);
+    }
     if (_isDeviantArt) {
       // The detail page, via oEmbed: the canonical URL comes from
       // the cached list post (the id alone cannot be turned back
@@ -753,8 +790,8 @@ class PostClient {
     QueryMap? query,
     CancelToken? cancelToken,
   }) {
-    if (_isTwitter || _isDeviantArt || _isYerf) {
-      // Text-only tweets have no file (the tile shows the
+    if (_isTwitter || _isDeviantArt || _isYerf || _isBluesky) {
+      // Text-only tweets/posts have no file (the tile shows the
       // unavailable icon and the detail page shows the text), so
       // the file-null filter would drop them: only Flash posts
       // are filtered out here. The same holds for DeviantArt
@@ -792,6 +829,14 @@ class PostClient {
     QueryMap? query,
     CancelToken? cancelToken,
   }) {
+    if (_isBluesky) {
+      return _searchBluesky(
+        page: page,
+        limit: limit,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
     if (_isDeviantArt) {
       return _searchDeviantArt(
         page: page,
@@ -1003,6 +1048,9 @@ class PostClient {
     CancelToken? cancelToken,
   }) async {
     if (ids.isEmpty) return [];
+    if (_isBluesky) {
+      return _blueskyByIds(ids, cancelToken: cancelToken);
+    }
     if (_isDeviantArt || _isYerf) {
       // Neither source has a bulk lookup: one detail fetch per
       // id, skipping unavailable ones instead of failing the whole
@@ -1082,6 +1130,7 @@ class PostClient {
     _throwIfTwitter('Artist recommendations');
     _throwIfDeviantArt('Artist recommendations');
     _throwIfYerf('Artist recommendations');
+    _throwIfBluesky('Artist recommendations');
     return dio
         .get(
           '/posts/$id/similar/artist.json',
@@ -1112,6 +1161,24 @@ class PostClient {
     CancelToken? cancelToken,
   }) async {
     page ??= 1;
+    if (_isBluesky) {
+      // Subscribed tags are hashtags on Bluesky: one OR search
+      // over them (sign-in only; a guest gets the clear
+      // guest-search error and New Submissions shows it per
+      // source without hiding the others).
+      final List<String> hashtags = tags
+          .map((tag) => tag.trim().replaceAll(RegExp(r'[^A-Za-z0-9_]'), ''))
+          .where((tag) => tag.isNotEmpty)
+          .map((tag) => '~#$tag')
+          .toList();
+      if (hashtags.isEmpty) return [];
+      return this.page(
+        page: page,
+        query: {'tags': hashtags.join(' ')},
+        limit: limit,
+        cancelToken: cancelToken,
+      );
+    }
     tags = tags.where((e) => !e.contains(' ') && !e.contains(':')).toList();
     if (tags.isEmpty) return [];
     int max = 40;
@@ -1140,6 +1207,7 @@ class PostClient {
     _throwIfTwitter('Editing posts');
     _throwIfDeviantArt('Editing posts');
     _throwIfYerf('Editing posts');
+    _throwIfBluesky('Editing posts');
     return dio.put('/posts/$id.json', data: FormData.fromMap(data));
   }
 
@@ -1153,6 +1221,8 @@ class PostClient {
     _throwIfTwitter('Voting');
     _throwIfDeviantArt('Voting');
     _throwIfYerf('Voting');
+    // Bluesky has likes (the heart), not up/down votes.
+    _throwIfBluesky('Voting');
     if (_isPhilomena) {
       // Philomena votes live on the website, not in the JSON API
       // (there is no vote route under /api/v1/json — verified live:
@@ -1192,6 +1262,22 @@ class PostClient {
     _throwIfTwitter('Server-side favorites');
     _throwIfDeviantArt('Server-side favorites');
     _throwIfYerf('Server-side favorites');
+    if (_isBluesky) {
+      // Favorites are the signed-in actor's likes.
+      final String? username = identity.username;
+      if (username == null) {
+        throw const BlueskySessionExpiredException(
+          'Bluesky favorites need sign-in. Sign in with an app '
+          'password to see your likes; guest browsing still works.',
+        );
+      }
+      return _searchBluesky(
+        page: page,
+        limit: limit,
+        query: {'tags': 'fav:$username'},
+        cancelToken: cancelToken,
+      ).then(_filterTwitter);
+    }
     if (_isPhilomena) {
       // Philomena's server-side favorites are the `my:faves` search,
       // which only works with an API key (anonymous it is a 400).
@@ -1237,6 +1323,7 @@ class PostClient {
   }
 
   Future<void> addFavorite(int postId) {
+    if (_isBluesky) return _blueskySetLike(postId, like: true);
     _throwIfTwitter('Adding server-side favorites');
     _throwIfDeviantArt('Adding server-side favorites');
     _throwIfYerf('Adding server-side favorites');
@@ -1258,6 +1345,7 @@ class PostClient {
   }
 
   Future<void> removeFavorite(int postId) {
+    if (_isBluesky) return _blueskySetLike(postId, like: false);
     _throwIfTwitter('Removing server-side favorites');
     _throwIfDeviantArt('Removing server-side favorites');
     _throwIfYerf('Removing server-side favorites');
@@ -1674,5 +1762,427 @@ class PostClient {
         '$yerfUnavailableHelp',
       );
     }
+  }
+
+  // ----------------------------------------------------------------
+  // Bluesky / AT Protocol
+  // ----------------------------------------------------------------
+
+  void _rememberBlueskyViews(List<BlueskyPostView> views) {
+    for (final BlueskyPostView view in views) {
+      if (view.likeUri != null) {
+        _blueskyLikeUris[view.post.id] = view.likeUri!;
+      } else {
+        _blueskyLikeUris.remove(view.post.id);
+      }
+    }
+  }
+
+  /// Resolves a post ref to its AT URI, resolving a pasted link's
+  /// handle to a DID through the public profile endpoint.
+  Future<({String uri, String? cid})> _blueskyUriForRef(
+    BlueskyPostRef ref, {
+    CancelToken? cancelToken,
+  }) async {
+    if (ref.uri != null) return (uri: ref.uri!, cid: ref.cid);
+    final String handle = ref.handle!;
+    final String rkey = ref.rkey!;
+    final String did;
+    if (handle.startsWith('did:')) {
+      did = handle;
+    } else {
+      final Map<String, dynamic> profile = await _bluesky.get(
+        'app.bsky.actor.getProfile',
+        queryParameters: {'actor': handle},
+        publicFallback: true,
+        cancelToken: cancelToken,
+      );
+      final Object? resolved = profile['did'];
+      if (resolved is! String || resolved.isEmpty) {
+        throw UnsupportedError(
+          'Could not resolve @$handle on Bluesky. '
+          'Check the link and try again.',
+        );
+      }
+      did = resolved;
+    }
+    final String uri = 'at://$did/app.bsky.feed.post/$rkey';
+    registerBlueskyPostRef(
+      BlueskyPostRef(uri: uri, cid: ref.cid, handle: handle, rkey: rkey),
+    );
+    return (uri: uri, cid: ref.cid);
+  }
+
+  Future<BlueskyPostView> _fetchBlueskyView(
+    int id, {
+    CancelToken? cancelToken,
+  }) async {
+    final BlueskyPostRef? ref = blueskyPostRefForId(id);
+    if (ref == null) {
+      throw UnsupportedError(
+        'That Bluesky post is not loaded yet. Open it from a feed, '
+        'a search or a bsky.app link first — Bluesky posts have no '
+        'numeric id to look up.',
+      );
+    }
+    final ({String uri, String? cid}) resolved = await _blueskyUriForRef(
+      ref,
+      cancelToken: cancelToken,
+    );
+    final Map<String, dynamic> json = await _bluesky.get(
+      'app.bsky.feed.getPosts',
+      queryParameters: {
+        'uris': [resolved.uri],
+      },
+      publicFallback: true,
+      cancelToken: cancelToken,
+    );
+    final List<BlueskyPostView> views = blueskyPostsFromSearch(json);
+    if (views.isEmpty) {
+      throw UnsupportedError(
+        'That Bluesky post is unavailable (deleted or blocked).',
+      );
+    }
+    _rememberBlueskyViews(views);
+    return views.first;
+  }
+
+  Future<Post> _getBluesky(int id, {CancelToken? cancelToken}) async {
+    final BlueskyPostView view = await _fetchBlueskyView(
+      id,
+      cancelToken: cancelToken,
+    );
+    return view.post;
+  }
+
+  Future<List<Post>> _blueskyByIds(
+    List<int> ids, {
+    CancelToken? cancelToken,
+  }) async {
+    // Batch the refs already known by AT URI through getPosts
+    // (25 per request, the endpoint's cap); handle+rkey refs
+    // resolve one by one. Order is preserved, unavailable posts
+    // are skipped like the other bulk lookups.
+    final Map<int, Post> found = {};
+    final List<({int id, String uri})> batch = [];
+    for (final int id in ids) {
+      final BlueskyPostRef? ref = blueskyPostRefForId(id);
+      if (ref == null) continue;
+      if (ref.uri != null) {
+        batch.add((id: id, uri: ref.uri!));
+      } else {
+        try {
+          final BlueskyPostView view = await _fetchBlueskyView(
+            id,
+            cancelToken: cancelToken,
+          );
+          found[id] = view.post;
+        } on Object {
+          continue;
+        }
+      }
+    }
+    for (int start = 0; start < batch.length; start += 25) {
+      final List<({int id, String uri})> chunk = batch
+          .skip(start)
+          .take(25)
+          .toList();
+      try {
+        final Map<String, dynamic> json = await _bluesky.get(
+          'app.bsky.feed.getPosts',
+          queryParameters: {'uris': chunk.map((e) => e.uri).toList()},
+          publicFallback: true,
+          cancelToken: cancelToken,
+        );
+        final List<BlueskyPostView> views = blueskyPostsFromSearch(json);
+        _rememberBlueskyViews(views);
+        final Map<String, Post> byUri = {
+          for (final BlueskyPostView view in views) view.uri: view.post,
+        };
+        for (final ({int id, String uri}) entry in chunk) {
+          final Post? post = byUri[entry.uri];
+          if (post != null) found[entry.id] = post;
+        }
+      } on Object {
+        continue;
+      }
+    }
+    return ids.map((id) => found[id]).nonNulls.toList();
+  }
+
+  /// Bluesky search/feed walk. Cursor pagination is keyed by the
+  /// translated query and walked forward like Twitter/FA; ids are
+  /// deduped across pages (reposts repeat the original post).
+  Future<List<Post>> _searchBluesky({
+    int? page,
+    int? limit,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final String tags = query?['tags'] ?? '';
+    final BlueskySearchQuery translated = blueskySearchQuery(tags);
+    if (translated.kind == BlueskyQueryKind.postId) {
+      try {
+        return [
+          await _getBluesky(translated.postId!, cancelToken: cancelToken),
+        ];
+        // ignore: avoid_catching_errors
+      } on UnsupportedError {
+        return [];
+      }
+    }
+    final int pageNumber = page ?? 1;
+    final int pageLimit = min(max(limit ?? 50, 1), 100);
+    final String key = '${translated.cacheKey}|$pageLimit';
+    final Map<int, String?> pages = _blueskyCursors.putIfAbsent(
+      key,
+      () => {1: null},
+    );
+    int start = 1;
+    for (final int p in pages.keys) {
+      if (p <= pageNumber && p > start) start = p;
+    }
+    final Set<int> seen = _blueskySeenIds.putIfAbsent(key, () => {});
+    if (start == 1) seen.clear();
+    List<Post> result = const [];
+    for (int p = start; p <= pageNumber; p++) {
+      if (!pages.containsKey(p)) return [];
+      final ({List<BlueskyPostView> views, String? cursor}) fetched =
+          await _fetchBlueskyPage(
+            translated,
+            limit: pageLimit,
+            cursor: pages[p],
+            cancelToken: cancelToken,
+          );
+      if (fetched.cursor != null && fetched.cursor!.isNotEmpty) {
+        pages[p + 1] = fetched.cursor;
+      }
+      _rememberBlueskyViews(fetched.views);
+      final List<Post> deduped = fetched.views
+          .map((view) => view.post)
+          .where((post) => seen.add(post.id))
+          .toList();
+      if (p == pageNumber) result = deduped;
+    }
+    return result;
+  }
+
+  Future<({List<BlueskyPostView> views, String? cursor})> _fetchBlueskyPage(
+    BlueskySearchQuery translated, {
+    required int limit,
+    String? cursor,
+    CancelToken? cancelToken,
+  }) async {
+    final Map<String, dynamic> params = {
+      'limit': limit,
+      if (cursor != null) 'cursor': cursor,
+    };
+    switch (translated.kind) {
+      case BlueskyQueryKind.home:
+        if (_bluesky.hasSession) {
+          final Map<String, dynamic> json = await _bluesky.get(
+            'app.bsky.feed.getTimeline',
+            queryParameters: params,
+            authenticated: true,
+            cancelToken: cancelToken,
+          );
+          return (
+            views: blueskyPostsFromFeed(json),
+            cursor: json['cursor'] as String?,
+          );
+        }
+        return _fetchBlueskyFeed(
+          blueskyWhatsHotFeedUri,
+          params,
+          cancelToken: cancelToken,
+        );
+      case BlueskyQueryKind.hot:
+        return _fetchBlueskyFeed(
+          blueskyWhatsHotFeedUri,
+          params,
+          cancelToken: cancelToken,
+        );
+      case BlueskyQueryKind.feed:
+        return _fetchBlueskyFeed(
+          translated.feedUri!,
+          params,
+          cancelToken: cancelToken,
+        );
+      case BlueskyQueryKind.author:
+        final Map<String, dynamic> json = await _bluesky.get(
+          'app.bsky.feed.getAuthorFeed',
+          queryParameters: {
+            ...params,
+            'actor': translated.actor,
+            'filter': 'posts_no_replies',
+          },
+          publicFallback: true,
+          cancelToken: cancelToken,
+        );
+        return (
+          views: blueskyPostsFromFeed(json),
+          cursor: json['cursor'] as String?,
+        );
+      case BlueskyQueryKind.likes:
+        // Actor likes are public for most accounts; signed in the
+        // call carries viewer state. A 403 as guest is the
+        // sign-in wall, reported as such.
+        try {
+          final Map<String, dynamic> json = await _bluesky.get(
+            'app.bsky.feed.getActorLikes',
+            queryParameters: {...params, 'actor': translated.actor},
+            publicFallback: true,
+            cancelToken: cancelToken,
+          );
+          return (
+            views: blueskyPostsFromFeed(json),
+            cursor: json['cursor'] as String?,
+          );
+        } on BlueskyException catch (e) {
+          if (e.statusCode == 403 && !_bluesky.hasSession) {
+            throw const BlueskyGuestSearchException();
+          }
+          rethrow;
+        }
+      case BlueskyQueryKind.search:
+        if (!_bluesky.hasSession) {
+          // Prove the guest wall against the real endpoint (it
+          // answers 403 unauthenticated today); if Bluesky ever
+          // opens it, guests get results instead of the banner.
+          try {
+            final Map<String, dynamic> json = await _bluesky.get(
+              'app.bsky.feed.searchPosts',
+              queryParameters: {
+                ...params,
+                'q': translated.q,
+                'sort': translated.sort,
+              },
+              cancelToken: cancelToken,
+            );
+            return (
+              views: blueskyPostsFromSearch(json),
+              cursor: json['cursor'] as String?,
+            );
+          } on BlueskyException catch (e) {
+            if (e.statusCode == 403 || e.statusCode == 401) {
+              throw const BlueskyGuestSearchException();
+            }
+            rethrow;
+          }
+        }
+        final Map<String, dynamic> json = await _bluesky.get(
+          'app.bsky.feed.searchPosts',
+          queryParameters: {
+            ...params,
+            'q': translated.q,
+            'sort': translated.sort,
+          },
+          authenticated: true,
+          cancelToken: cancelToken,
+        );
+        return (
+          views: blueskyPostsFromSearch(json),
+          cursor: json['cursor'] as String?,
+        );
+      case BlueskyQueryKind.postId:
+        throw StateError('postId is handled before the walk');
+    }
+  }
+
+  Future<({List<BlueskyPostView> views, String? cursor})> _fetchBlueskyFeed(
+    String feedUri,
+    Map<String, dynamic> params, {
+    CancelToken? cancelToken,
+  }) async {
+    final Map<String, dynamic> json = await _bluesky.get(
+      'app.bsky.feed.getFeed',
+      queryParameters: {...params, 'feed': feedUri},
+      publicFallback: true,
+      cancelToken: cancelToken,
+    );
+    return (
+      views: blueskyPostsFromFeed(json),
+      cursor: json['cursor'] as String?,
+    );
+  }
+
+  /// A Bluesky post's thread (parents, the post, replies), for
+  /// the detail page's THREAD button.
+  Future<List<Post>> blueskyThread({
+    required int id,
+    CancelToken? cancelToken,
+  }) async {
+    if (!_isBluesky) {
+      throw UnsupportedError('Threads are only available on Bluesky.');
+    }
+    final BlueskyPostRef? ref = blueskyPostRefForId(id);
+    if (ref == null) {
+      throw UnsupportedError(
+        'That Bluesky post is not loaded yet. Open it from a feed '
+        'or a search first.',
+      );
+    }
+    final ({String uri, String? cid}) resolved = await _blueskyUriForRef(
+      ref,
+      cancelToken: cancelToken,
+    );
+    final Map<String, dynamic> json = await _bluesky.get(
+      'app.bsky.feed.getPostThread',
+      queryParameters: {'uri': resolved.uri, 'depth': 10, 'parentHeight': 10},
+      publicFallback: true,
+      cancelToken: cancelToken,
+    );
+    final List<BlueskyPostView> views = blueskyThreadFromJson(json);
+    _rememberBlueskyViews(views);
+    return views.map((view) => view.post).toList();
+  }
+
+  /// Like/unlike through `com.atproto.repo.createRecord` /
+  /// `deleteRecord` on the `app.bsky.feed.like` collection. The
+  /// heart is the like; there is no separate favorite.
+  Future<void> _blueskySetLike(int postId, {required bool like}) async {
+    if (!_bluesky.hasSession) {
+      throw const BlueskySessionExpiredException(
+        'Bluesky likes need sign-in. Sign in with an app password '
+        'to like posts; guest browsing still works.',
+      );
+    }
+    final String did = blueskySession.session!.did;
+    if (like) {
+      final BlueskyPostView view = await _fetchBlueskyView(postId);
+      if (view.likeUri != null) {
+        _blueskyLikeUris[postId] = view.likeUri!;
+        return;
+      }
+      final Map<String, dynamic> json = await _bluesky.post(
+        'com.atproto.repo.createRecord',
+        data: {
+          'repo': did,
+          'collection': 'app.bsky.feed.like',
+          'record': {
+            r'$type': 'app.bsky.feed.like',
+            'subject': {'uri': view.uri, 'cid': view.cid},
+            'createdAt': DateTime.now().toUtc().toIso8601String(),
+          },
+        },
+      );
+      final Object? uri = json['uri'];
+      if (uri is String && uri.isNotEmpty) {
+        _blueskyLikeUris[postId] = uri;
+      }
+      return;
+    }
+    String? likeUri = _blueskyLikeUris[postId];
+    if (likeUri == null) {
+      final BlueskyPostView view = await _fetchBlueskyView(postId);
+      likeUri = view.likeUri;
+    }
+    if (likeUri == null) return;
+    final String rkey = likeUri.split('/').last;
+    await _bluesky.post(
+      'com.atproto.repo.deleteRecord',
+      data: {'repo': did, 'collection': 'app.bsky.feed.like', 'rkey': rkey},
+    );
+    _blueskyLikeUris.remove(postId);
   }
 }

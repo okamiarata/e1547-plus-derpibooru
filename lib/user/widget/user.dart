@@ -333,6 +333,7 @@ class UserInfo extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final Client client = context.watch<Client>();
     Widget info(
       IconData icon,
       String title,
@@ -429,14 +430,24 @@ class UserInfo extends StatelessWidget {
                         ),
                         info(
                           Icons.shield,
-                          'rank',
-                          stats.levelString?.toLowerCase(),
+                          isBlueskyHost(client.host) ? 'name' : 'rank',
+                          isBlueskyHost(client.host)
+                              ? stats.levelString
+                              : stats.levelString?.toLowerCase(),
                         ),
                         info(Icons.upload, 'posts', stats.postUploadCount),
                         info(Icons.edit, 'edits', stats.postUpdateCount),
                         info(Icons.favorite, 'favorites', stats.favoriteCount),
-                        info(Icons.comment, 'comments', stats.commentCount),
-                        info(Icons.forum, 'forum', stats.forumPostCount),
+                        info(
+                          Icons.comment,
+                          isBlueskyHost(client.host) ? 'following' : 'comments',
+                          stats.commentCount,
+                        ),
+                        info(
+                          Icons.forum,
+                          isBlueskyHost(client.host) ? 'followers' : 'forum',
+                          stats.forumPostCount,
+                        ),
                         if (stats.poolUpdateCount case final count?
                             when count != 0)
                           info(Icons.collections, 'pool edits', count),

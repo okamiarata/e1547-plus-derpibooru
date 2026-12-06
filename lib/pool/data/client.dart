@@ -43,6 +43,8 @@ class PoolClient {
   /// instead of an e621/Danbooru host. Yerf has no pools.
   bool get _isYerf => isYerfHost(identity.host);
 
+  bool get _isBluesky => isBlueskyHost(identity.host);
+
   /// Query parameters authenticating a Philomena request, or empty
   /// when anonymous.
   Map<String, String> get _philomenaAuth =>
@@ -74,6 +76,9 @@ class PoolClient {
       // Yerf has no pools.
       throw UnsupportedError('Pools are not available on Yerf.');
     }
+    if (_isBluesky) {
+      throw UnsupportedError('Pools are not available on Bluesky.');
+    }
     if (_isFurAffinity) {
       // FurAffinity has no pools (its folders are not pools).
       throw UnsupportedError('Pools are not available on FurAffinity.');
@@ -100,6 +105,9 @@ class PoolClient {
     }
     if (_isYerf) {
       throw UnsupportedError('Pools are not available on Yerf.');
+    }
+    if (_isBluesky) {
+      throw UnsupportedError('Pools are not available on Bluesky.');
     }
     if (_isFurAffinity) {
       throw UnsupportedError('Pools are not available on FurAffinity.');
