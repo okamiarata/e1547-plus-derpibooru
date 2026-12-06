@@ -100,6 +100,12 @@ CharacterPublicationLink? parseCharacterPublicationLink(String link) {
       anthroArt.postId != null) {
     return (host: 'anthro.art', kind: 'anthroart', id: anthroArt.postId!);
   }
+  final FursuitDbLink? fursuitDb = parseFursuitDbLink(link);
+  if (fursuitDb != null &&
+      fursuitDb.kind == 'suit' &&
+      fursuitDb.suitId != null) {
+    return (host: 'db.fursuit.me', kind: 'fursuitdb', id: fursuitDb.suitId!);
+  }
   final List<String> segments = uri.pathSegments
       .where((segment) => segment.isNotEmpty)
       .toList();
@@ -143,7 +149,8 @@ Future<CharacterTagSyncResult> syncCharacterTagsFromLink(
   if (parsed == null) {
     throw const CharacterTagSyncException(
       'That link is not a Derpibooru, e621, blep.art, FurAffinity, '
-      'Twitter, Bluesky, Pixiv, Reddit or anthro.art post.',
+      'Twitter, Bluesky, Pixiv, Reddit, anthro.art or '
+      'db.fursuit.me post.',
     );
   }
   final Dio dio = Dio(
@@ -276,6 +283,30 @@ Future<CharacterTagSyncResult> syncCharacterTagsFromLink(
           'anthro.art does not expose per-post tags, so there '
           'are no tags to sync from that post.',
         );
+      case 'fursuitdb':
+        // Tags are built from the suit fields (species,
+        // builders, special types): sync those, flattened.
+        final Post? post = await fetchFursuitDbPostByLink(dio, link);
+        if (post == null) {
+          throw const CharacterTagSyncException('That fursuit is unavailable.');
+        }
+        final List<String> tags = [];
+        final Set<String> seen = {};
+        for (final List<String> category in post.tags.values) {
+          for (final String tag in category) {
+            if (seen.add(tag)) tags.add(tag);
+          }
+        }
+        if (tags.isEmpty) {
+          throw const CharacterTagSyncException(
+            'No species or builder tags found on that fursuit.',
+          );
+        }
+        return CharacterTagSyncResult(
+          tags: tags,
+          source: parsed.host,
+          link: link,
+        );
       case 'reddit':
         final Post? post = await fetchRedditPostByLink(dio, link);
         if (post == null) {
@@ -304,6 +335,8 @@ Future<CharacterTagSyncResult> syncCharacterTagsFromLink(
   } on RedditException catch (e) {
     throw CharacterTagSyncException(e.message);
   } on AnthroArtException catch (e) {
+    throw CharacterTagSyncException(e.message);
+  } on FursuitDbException catch (e) {
     throw CharacterTagSyncException(e.message);
   }
   throw const CharacterTagSyncException('Unsupported publication link.');

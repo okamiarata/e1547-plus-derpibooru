@@ -499,6 +499,25 @@ class AccountClient with Disposable {
       anthroArtListPageFromHtml(html);
       return;
     }
+    if (isFursuitDbHost(identity.host)) {
+      // db.fursuit.me is guest-only: the browse list proves
+      // the site answers and still serves its suit cards.
+      final String html = await fursuitDbHtmlGet(
+        dio,
+        '$fursuitDbBaseUrl/',
+        queryParameters: fursuitDbBrowseQueryParameters(
+          query: fursuitDbSearchQuery(''),
+          page: 1,
+          limit: 32,
+        ),
+      );
+      if (fursuitDbListPageFromHtml(html).posts.isEmpty) {
+        throw const FursuitDbException(
+          'db.fursuit.me answered with no fursuits.',
+        );
+      }
+      return;
+    }
     await dio.head('/posts.json', queryParameters: {'limit': 1});
   }
 
@@ -547,6 +566,7 @@ class AccountClient with Disposable {
     if (isPixivHost(identity.host)) return;
     if (isRedditHost(identity.host)) return;
     if (isAnthroArtHost(identity.host)) return;
+    if (isFursuitDbHost(identity.host)) return;
     try {
       if (!listEquals(previous.denylist, traits.denylist)) {
         Map<String, dynamic> body = {
@@ -573,7 +593,8 @@ class AccountClient with Disposable {
   Future<Account?> get({CancelToken? cancelToken}) async {
     if (identity.username == null ||
         isRedditHost(identity.host) ||
-        isAnthroArtHost(identity.host)) {
+        isAnthroArtHost(identity.host) ||
+        isFursuitDbHost(identity.host)) {
       return null;
     }
     if (isPixivHost(identity.host)) {

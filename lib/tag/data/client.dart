@@ -72,6 +72,12 @@ class TagClient {
         'tag word instead.',
       );
     }
+    if (isFursuitDbHost(dio.options.baseUrl)) {
+      throw UnsupportedError(
+        'Tag lists are not available on db.fursuit.me: search '
+        'by species:, maker: or owner: instead.',
+      );
+    }
     return dio
         .get(
           '/tags.json',
@@ -111,6 +117,11 @@ class TagClient {
     }
     if (isAnthroArtHost(dio.options.baseUrl)) {
       throw UnsupportedError('Tag previews are not available on anthro.art.');
+    }
+    if (isFursuitDbHost(dio.options.baseUrl)) {
+      throw UnsupportedError(
+        'Tag previews are not available on db.fursuit.me.',
+      );
     }
     return dio
         .post(
@@ -154,7 +165,8 @@ class TagClient {
     }
     if (isPixivHost(dio.options.baseUrl) ||
         isRedditHost(dio.options.baseUrl) ||
-        isAnthroArtHost(dio.options.baseUrl)) {
+        isAnthroArtHost(dio.options.baseUrl) ||
+        isFursuitDbHost(dio.options.baseUrl)) {
       return [];
     }
     if (isDeviantArtHost(dio.options.baseUrl) ||
@@ -245,6 +257,9 @@ class TagClient {
     }
     if (isAnthroArtHost(dio.options.baseUrl)) {
       throw UnsupportedError('Tag aliases are not available on anthro.art.');
+    }
+    if (isFursuitDbHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Tag aliases are not available on db.fursuit.me.');
     }
     return dio
         .get(

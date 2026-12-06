@@ -54,7 +54,8 @@ Dio createDefaultDio(
   if (isBlueskyHost(identity.host) ||
       isPixivHost(identity.host) ||
       isRedditHost(identity.host) ||
-      isAnthroArtHost(identity.host)) {
+      isAnthroArtHost(identity.host) ||
+      isFursuitDbHost(identity.host)) {
     // A Bluesky identity never carries a Basic Authorization
     // header (sign-in is the app-password session above); drop a
     // stale one so it cannot leak to the API or image hosts.

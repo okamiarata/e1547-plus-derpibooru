@@ -156,6 +156,12 @@ String _bareHost(String host) {
     if (parsed != null && parsed.kind == 'user') {
       artist = parsed.username;
     }
+  } else if (host == 'db.fursuit.me') {
+    tagsFor = (name) => 'user:$name';
+    final FursuitDbLink? parsed = parseFursuitDbLink(url);
+    if (parsed != null && parsed.kind == 'user') {
+      artist = parsed.username;
+    }
   } else if (host == 'pixiv.net') {
     tagsFor = (name) => 'user:$name';
     final List<String> pixivSegments =

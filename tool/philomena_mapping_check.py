@@ -4269,6 +4269,36 @@ def main() -> int:
           and "anthro.art — implemented (guest)" in
           (root / "NEW_SOURCES.md").read_text())
 
+    # --- db.fursuit.me: guest-only HTML Gallery, multi-photo
+    # parent + children. No account/API key and no
+    # credential-dependent live checks.
+    fursuit_shared_src = (
+        root / "lib/shared/data/fursuitdb.dart").read_text()
+    fursuit_post_src = (
+        root / "lib/post/data/fursuitdb.dart").read_text()
+    fursuit_doc = (root / "FURSUIT_ME.md").read_text()
+    check("db.fursuit.me: guest HTML adapter (browse offset "
+          "pagination, species/maker/owner filters, multi-photo "
+          "parent+children, derived full image, safe rating)",
+          "isFursuitDbHost" in fursuit_shared_src
+          and "fursuitDbSearchQuery" in fursuit_shared_src
+          and "parseFursuitDbLink" in fursuit_shared_src
+          and "fursuitDbFullImageUrl" in fursuit_shared_src
+          and "fursuitDbChildPostId" in fursuit_shared_src
+          and "FursuitDbException" in fursuit_shared_src
+          and "fursuitDbListPageFromHtml" in fursuit_post_src
+          and "fursuitDbSuitPostsFromDetailHtml" in fursuit_post_src
+          and "isFursuitDbPartialPost" in fursuit_post_src
+          and "fetchFursuitDbPostByLink" in fursuit_post_src
+          and "'Fursuit Database'" in presets_src
+          and "isFursuitDbHost" in
+          (root / "lib/identity/data/status.dart").read_text()
+          and "suitlist_start" in fursuit_doc
+          and "parent suit + child photos" in fursuit_doc
+          and "never read" in fursuit_doc
+          and "db.fursuit.me — implemented (guest)" in
+          (root / "NEW_SOURCES.md").read_text())
+
     # --- round 24 (status): Twitter availability also proves the
     # Nitter instance, and FurAffinity availability proves the
     # session instead of trusting stored cookies. ---

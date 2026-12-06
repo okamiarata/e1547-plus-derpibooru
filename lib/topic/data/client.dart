@@ -27,6 +27,9 @@ class TopicClient {
     if (isAnthroArtHost(identity.host)) {
       throw UnsupportedError('Forums are not available on anthro.art.');
     }
+    if (isFursuitDbHost(identity.host)) {
+      throw UnsupportedError('Forums are not available on db.fursuit.me.');
+    }
   }
 
   Future<Topic> get({required int id, CancelToken? cancelToken}) {

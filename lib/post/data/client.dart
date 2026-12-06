@@ -119,6 +119,24 @@ class PostClient {
   /// `anthroart.dart`).
   bool get _isAnthroArt => isAnthroArtHost(identity.host);
 
+  /// Whether this client talks to db.fursuit.me instead of an
+  /// e621/Danbooru host. The Fursuit Database has no API:
+  /// browse/search/detail are HTML pages, read as guest (see
+  /// `fursuitdb.dart`).
+  bool get _isFursuitDb => isFursuitDbHost(identity.host);
+
+  /// db.fursuit.me posts by id (suits and child photos),
+  /// cached when a list or detail page is fetched: the detail
+  /// fetch merges onto the list card (its main photo and
+  /// preview identify the parent).
+  final Map<int, Post> _fursuitDbPosts = {};
+
+  /// Suit ids already returned per db.fursuit.me walk (key ->
+  /// ids): offset pages shift as new suits land, so items are
+  /// deduped by id across the pages of one query. Cleared when
+  /// the query restarts (page 1).
+  final Map<String, Set<int>> _fursuitDbSeenIds = {};
+
   /// anthro.art list posts by id, cached when a list page is
   /// fetched: the detail fetch merges onto the list post (its
   /// thumbnail preview and title survive the rating upgrade).
@@ -295,6 +313,15 @@ class PostClient {
       throw UnsupportedError(
         '$action is not supported on anthro.art: the source is '
         'guest-only and read-only.',
+      );
+    }
+  }
+
+  void _throwIfFursuitDb(String action) {
+    if (_isFursuitDb) {
+      throw UnsupportedError(
+        '$action is not supported on db.fursuit.me: the source '
+        'is guest-only and read-only.',
       );
     }
   }
@@ -811,6 +838,9 @@ class PostClient {
     if (_isAnthroArt) {
       return _getAnthroArt(id, cancelToken: cancelToken);
     }
+    if (_isFursuitDb) {
+      return _getFursuitDb(id, cancelToken: cancelToken);
+    }
     if (_isReddit) {
       return _getReddit(id, cancelToken: cancelToken);
     }
@@ -933,7 +963,8 @@ class PostClient {
         _isBluesky ||
         _isPixiv ||
         _isReddit ||
-        _isAnthroArt) {
+        _isAnthroArt ||
+        _isFursuitDb) {
       // Text-only tweets/posts have no file (the tile shows the
       // unavailable icon and the detail page shows the text), so
       // the file-null filter would drop them: only Flash posts
@@ -974,6 +1005,14 @@ class PostClient {
   }) {
     if (_isAnthroArt) {
       return _searchAnthroArt(
+        page: page,
+        limit: limit,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isFursuitDb) {
+      return _searchFursuitDb(
         page: page,
         limit: limit,
         query: query,
@@ -1240,7 +1279,7 @@ class PostClient {
     if (_isBluesky) {
       return _blueskyByIds(ids, cancelToken: cancelToken);
     }
-    if (_isDeviantArt || _isYerf || _isAnthroArt) {
+    if (_isDeviantArt || _isYerf || _isAnthroArt || _isFursuitDb) {
       // Neither source has a bulk lookup: one detail fetch per
       // id, skipping unavailable ones instead of failing the whole
       // batch. `hidden` has no equivalent and is ignored.
@@ -1323,6 +1362,7 @@ class PostClient {
     _throwIfPixiv('Artist recommendations');
     _throwIfReddit('Artist recommendations');
     _throwIfAnthroArt('Artist recommendations');
+    _throwIfFursuitDb('Artist recommendations');
     return dio
         .get(
           '/posts/$id/similar/artist.json',
@@ -1459,6 +1499,34 @@ class PostClient {
       merged.sort((a, b) => b.id.compareTo(a.id));
       return merged;
     }
+    if (_isFursuitDb) {
+      // Subscribed tags are read as species (the general tags
+      // of a suit are its species and special types; only the
+      // species filter can be searched). One species search
+      // per tag, sequential, merged newest first and deduped
+      // by suit id. The 40-tag cap mirrors anthro.art's.
+      final List<String> subscribed = tags
+          .map((tag) => tag.trim())
+          .where((tag) => tag.isNotEmpty && !tag.contains(':'))
+          .take(40)
+          .toList();
+      if (subscribed.isEmpty) return [];
+      final Set<int> seen = {};
+      final List<Post> merged = [];
+      for (final String tag in subscribed) {
+        final List<Post> posts = await this.page(
+          page: page,
+          query: {'tags': 'species:$tag'},
+          limit: limit,
+          cancelToken: cancelToken,
+        );
+        for (final Post post in posts) {
+          if (seen.add(post.id)) merged.add(post);
+        }
+      }
+      merged.sort((a, b) => b.id.compareTo(a.id));
+      return merged;
+    }
     tags = tags.where((e) => !e.contains(' ') && !e.contains(':')).toList();
     if (tags.isEmpty) return [];
     int max = 40;
@@ -1491,6 +1559,7 @@ class PostClient {
     _throwIfPixiv('Editing posts');
     _throwIfReddit('Editing posts');
     _throwIfAnthroArt('Editing posts');
+    _throwIfFursuitDb('Editing posts');
     return dio.put('/posts/$id.json', data: FormData.fromMap(data));
   }
 
@@ -1509,6 +1578,7 @@ class PostClient {
     _throwIfPixiv('Voting');
     _throwIfReddit('Voting');
     _throwIfAnthroArt('Voting');
+    _throwIfFursuitDb('Voting');
     if (_isPhilomena) {
       // Philomena votes live on the website, not in the JSON API
       // (there is no vote route under /api/v1/json — verified live:
@@ -1550,6 +1620,7 @@ class PostClient {
     _throwIfYerf('Server-side favorites');
     _throwIfReddit('Server-side favorites');
     _throwIfAnthroArt('Server-side favorites');
+    _throwIfFursuitDb('Server-side favorites');
     if (_isPixiv) {
       final int? selfId = _pixivSelfId();
       if (selfId == null || !hasPixivSession(identity.headers)) {
@@ -1632,6 +1703,7 @@ class PostClient {
     _throwIfYerf('Adding server-side favorites');
     _throwIfReddit('Adding server-side favorites');
     _throwIfAnthroArt('Adding server-side favorites');
+    _throwIfFursuitDb('Adding server-side favorites');
     if (_isPhilomena) {
       // `POST /images/:id/fave` on the website — the JSON API has no
       // fave route (verified live: POST /api/v1/json/images/:id/fave
@@ -1657,6 +1729,7 @@ class PostClient {
     _throwIfYerf('Removing server-side favorites');
     _throwIfReddit('Removing server-side favorites');
     _throwIfAnthroArt('Removing server-side favorites');
+    _throwIfFursuitDb('Removing server-side favorites');
     if (_isPhilomena) {
       _throwIfPhilomenaAnonymous('Removing server-side favorites');
       _throwIfPhilomenaNoWebSession('Removing server-side favorites');
@@ -2569,6 +2642,116 @@ class PostClient {
         )
         .where((post) => seen.add(post.id))
         .toList();
+  }
+
+  // ----------------------------------------------------------------
+  // db.fursuit.me
+  // ----------------------------------------------------------------
+
+  /// Every Post of one suit detail (`GET /?c=viewsuit&id=`):
+  /// the parent (main photo) plus one child per extra photo,
+  /// cached by id. The cached list card merges in (its photo
+  /// identifies the main photo).
+  Future<List<Post>> _fetchFursuitDbSuit(
+    int suitId, {
+    CancelToken? cancelToken,
+  }) async {
+    final String html = await fursuitDbHtmlGet(
+      dio,
+      fursuitDbSuitUrl(suitId),
+      cancelToken: cancelToken,
+    );
+    final List<Post> posts = fursuitDbSuitPostsFromDetailHtml(
+      html,
+      id: suitId,
+      listPost: _fursuitDbPosts[suitId],
+    );
+    for (final Post post in posts) {
+      _fursuitDbPosts[post.id] = post;
+    }
+    return posts;
+  }
+
+  /// One db.fursuit.me post: a plain suit id is the parent, a
+  /// synthetic child id resolves the suit detail and returns
+  /// that extra photo.
+  Future<Post> _getFursuitDb(int id, {CancelToken? cancelToken}) async {
+    final ({int suitId, int photoIndex})? child = fursuitDbDecodeChildPostId(
+      id,
+    );
+    final List<Post> posts = await _fetchFursuitDbSuit(
+      child?.suitId ?? id,
+      cancelToken: cancelToken,
+    );
+    for (final Post post in posts) {
+      if (post.id == id) return post;
+    }
+    throw const FursuitDbException(
+      'That fursuit photo is unavailable (the suit has fewer '
+      'photos now).',
+    );
+  }
+
+  /// db.fursuit.me search: empty query is the browse list
+  /// (latest added first), plain words are `fursuit_name`
+  /// contains, `species:`/`maker:`/`builder:`/`owner:`/`user:`
+  /// are the site filters, `id:` is one suit and `parent:` is
+  /// a suit's extra photos. Pagination is offset arithmetic
+  /// (`suitlist_start`), deduped by suit id across the walk
+  /// because new suits shift the windows.
+  Future<List<Post>> _searchFursuitDb({
+    int? page,
+    int? limit,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final FursuitDbSearchQuery translated = fursuitDbSearchQuery(
+      query?['tags'] ?? '',
+    );
+    final int pageNumber = page ?? 1;
+    if (translated.kind == FursuitDbQueryKind.suit) {
+      if (pageNumber > 1) return [];
+      return [
+        await _getFursuitDb(translated.suitId!, cancelToken: cancelToken),
+      ];
+    }
+    if (translated.kind == FursuitDbQueryKind.children) {
+      final List<Post> posts = await _fetchFursuitDbSuit(
+        translated.suitId!,
+        cancelToken: cancelToken,
+      );
+      final List<Post> children = posts.skip(1).toList();
+      final int perPage = limit ?? 32;
+      final int start = (pageNumber - 1) * perPage;
+      if (start >= children.length) return [];
+      return children.sublist(start).take(perPage).toList();
+    }
+    final int perPage = (limit ?? 32).clamp(1, 100);
+    final String key =
+        '${translated.name}|${translated.species}|'
+        '${translated.builders}|${translated.owners}|$perPage';
+    final Set<int> seen = _fursuitDbSeenIds.putIfAbsent(key, () => {});
+    if (pageNumber <= 1) seen.clear();
+    final String html = await fursuitDbHtmlGet(
+      dio,
+      '$fursuitDbBaseUrl/',
+      queryParameters: fursuitDbBrowseQueryParameters(
+        query: translated,
+        page: pageNumber,
+        limit: perPage,
+      ),
+      cancelToken: cancelToken,
+    );
+    final ({List<Post> posts, bool hasNextPage}) parsed =
+        fursuitDbListPageFromHtml(html);
+    for (final Post post in parsed.posts) {
+      // A list card must not overwrite a fetched detail.
+      final Post? cached = _fursuitDbPosts[post.id];
+      if (cached == null || isFursuitDbPartialPost(cached)) {
+        _fursuitDbPosts[post.id] = post;
+      }
+    }
+    return parsed.posts.where((post) => seen.add(post.id)).toList();
   }
 
   // ----------------------------------------------------------------

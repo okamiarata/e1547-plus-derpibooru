@@ -25,6 +25,9 @@ class FlagClient {
     if (isAnthroArtHost(dio.options.baseUrl)) {
       throw UnsupportedError('Flags are not available on anthro.art.');
     }
+    if (isFursuitDbHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Flags are not available on db.fursuit.me.');
+    }
     return dio
         .get(
           '/post_flags.json',
@@ -51,6 +54,9 @@ class FlagClient {
     }
     if (isAnthroArtHost(dio.options.baseUrl)) {
       throw UnsupportedError('Flags are not available on anthro.art.');
+    }
+    if (isFursuitDbHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Flags are not available on db.fursuit.me.');
     }
     return dio.post(
       '/post_flags.json',

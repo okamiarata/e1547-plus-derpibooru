@@ -24,7 +24,8 @@ class ArtistDisplay extends StatelessWidget {
         isDeviantArtHost(host) ||
         isBlueskyHost(host) ||
         isRedditHost(host) ||
-        isAnthroArtHost(host);
+        isAnthroArtHost(host) ||
+        isFursuitDbHost(host);
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [

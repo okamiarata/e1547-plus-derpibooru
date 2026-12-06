@@ -1,4 +1,4 @@
-# New sources: DeviantArt (RSS), yerf, anthro.art
+# New sources: DeviantArt (RSS), yerf, anthro.art, db.fursuit.me
 
 Bluesky (guest + app-password sign-in, official AT Protocol
 API) is documented separately in `BLUESKY.md`. Pixiv (guest
@@ -200,6 +200,17 @@ guests only receive Everyone+Teen content server-side. Phone
 verification is still needed for NSFW rating tiers, multi-image
 works, video and any future login behavior.
 
+## db.fursuit.me — implemented (guest)
+
+db.fursuit.me is **implemented** as a guest-only, read-only
+source (see `FURSUIT_ME.md`): browse/search/detail are plain
+HTML, pagination is offset arithmetic, everything is safe,
+and multi-photo suits are a parent Post plus child-photo
+Posts (`parent:<id>` opens the extra photos). Phone
+verification is still needed for original-photo sizes on
+mobile data and any Cloudflare behaviour on the phone
+network.
+
 ## What is left pending
 
 - **DeviantArt OAuth** (blocked): Okami has not decided whose
@@ -216,6 +227,9 @@ works, video and any future login behavior.
   detail) has only run against the local test server.
 - **anthro.art**: implemented guest-only; phone verification is
   still needed for NSFW tiers, multi-image works and video.
+- **db.fursuit.me**: implemented guest-only; phone verification
+  is still needed for multi-photo detail, search filters and
+  original-photo loading.
 - **Mapping checks**: the philomena mapping script checks for
   these sources are *not* in this round — see the report for the
   list to add (the parent agent owns `tool/philomena_mapping_check.py`

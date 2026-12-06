@@ -106,7 +106,8 @@ class _AccountFormState extends State<AccountForm> {
             isDeviantArtHost(hostController.text) ||
             isYerfHost(hostController.text) ||
             isRedditHost(hostController.text) ||
-            isAnthroArtHost(hostController.text)) &&
+            isAnthroArtHost(hostController.text) ||
+            isFursuitDbHost(hostController.text)) &&
         withAuth != false) {
       setState(() => withAuth = false);
     }
@@ -253,6 +254,9 @@ class _AccountFormState extends State<AccountForm> {
                 if (isAnthroArtHost(hostController.text)) {
                   return const _AnthroArtAddInfoCard();
                 }
+                if (isFursuitDbHost(hostController.text)) {
+                  return const _FursuitDbAddInfoCard();
+                }
                 return const SizedBox.shrink();
               },
             ),
@@ -353,7 +357,8 @@ class _AccountFormState extends State<AccountForm> {
                   !isDeviantArtHost(hostController.text) &&
                   !isYerfHost(hostController.text) &&
                   !isRedditHost(hostController.text) &&
-                  !isAnthroArtHost(hostController.text),
+                  !isAnthroArtHost(hostController.text) &&
+                  !isFursuitDbHost(hostController.text),
               onChanged: (value) => setState(() {
                 withAuth = value;
                 error = null;
@@ -868,6 +873,27 @@ class _AnthroArtAddInfoCard extends StatelessWidget {
           'browse and search Everyone+Teen posts, with no '
           'account, API key, favorites or votes. Adult posts '
           'are hidden from guests by the site itself.',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ),
+    );
+  }
+}
+
+class _FursuitDbAddInfoCard extends StatelessWidget {
+  const _FursuitDbAddInfoCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: const EdgeInsets.only(top: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Text(
+          'db.fursuit.me is guest-only and read-only in the '
+          'app: browse and search fursuits (multi-photo suits '
+          'open as parent + child photos), with no account, '
+          'API key, favorites or votes.',
           style: Theme.of(context).textTheme.bodySmall,
         ),
       ),

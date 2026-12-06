@@ -343,6 +343,9 @@ String tagPostUrl(String host, int id) {
   if (isAnthroArtHost(host)) {
     return anthroArtPostUrl(id);
   }
+  if (isFursuitDbHost(host)) {
+    return fursuitDbSuitUrl(fursuitDbDecodeChildPostId(id)?.suitId ?? id);
+  }
   return 'https://${_tagPostHost(host)}/posts/$id';
 }
 

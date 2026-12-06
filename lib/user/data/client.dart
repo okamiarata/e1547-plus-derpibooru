@@ -67,12 +67,20 @@ class UserClient {
 
   bool get _isAnthroArt => isAnthroArtHost(identity.host);
 
+  bool get _isFursuitDb => isFursuitDbHost(identity.host);
+
   // Technically missing users()
   Future<User> get({required int id, CancelToken? cancelToken}) async {
     if (_isAnthroArt) {
       throw UnsupportedError(
         'anthro.art users cannot be looked up by numeric id. '
         'Use the username instead.',
+      );
+    }
+    if (_isFursuitDb) {
+      throw UnsupportedError(
+        'db.fursuit.me users cannot be looked up by numeric '
+        'id. Use the owner nick instead.',
       );
     }
     if (_isReddit) {
@@ -171,6 +179,25 @@ class UserClient {
         throw UnsupportedError(
           'Could not load user $name on anthro.art: the account '
           'does not exist.',
+        );
+      }
+      return user;
+    }
+    if (_isFursuitDb) {
+      // The user page confirms the nick; its personal fields
+      // (birthdate, country/city, last login, gender) are
+      // never read.
+      final String username = name.trim().replaceFirst('@', '');
+      final String html = await fursuitDbHtmlGet(
+        dio,
+        fursuitDbUserUrl(username),
+        cancelToken: cancelToken,
+      );
+      final User? user = fursuitDbUserFromHtml(html, username: username);
+      if (user == null) {
+        throw UnsupportedError(
+          'Could not load user $name on db.fursuit.me: the '
+          'account does not exist.',
         );
       }
       return user;
@@ -554,6 +581,12 @@ class UserClient {
       throw UnsupportedError(
         'User lists are not available on anthro.art: the site '
         'has no user search endpoint.',
+      );
+    }
+    if (_isFursuitDb) {
+      throw UnsupportedError(
+        'User lists are not available on db.fursuit.me: '
+        'search suits by owner: instead.',
       );
     }
     if (_isPhilomena) {

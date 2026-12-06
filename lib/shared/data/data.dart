@@ -11,6 +11,7 @@ export 'direction.dart';
 export 'download.dart';
 export 'export.dart';
 export 'furaffinity.dart';
+export 'fursuitdb.dart';
 export 'future.dart';
 export 'ghost.dart';
 export 'hosts.dart';

@@ -20,6 +20,9 @@ class ReplyClient {
     if (isAnthroArtHost(dio.options.baseUrl)) {
       throw UnsupportedError('Forums are not available on anthro.art.');
     }
+    if (isFursuitDbHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Forums are not available on db.fursuit.me.');
+    }
   }
 
   Future<Reply> get({required int id, CancelToken? cancelToken}) {

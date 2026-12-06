@@ -23,8 +23,10 @@ class PostLoadingPage extends StatelessWidget {
         final Post? data = state.data;
         final bool partial =
             data != null &&
-            isFurAffinityHost(client.identity.host) &&
-            isFurAffinityPartialPost(data);
+            ((isFurAffinityHost(client.identity.host) &&
+                    isFurAffinityPartialPost(data)) ||
+                (isFursuitDbHost(client.identity.host) &&
+                    isFursuitDbPartialPost(data)));
         final Object? error = state.error;
         return LoadingPage(
           isLoading: state.isLoading || state.isInitial,

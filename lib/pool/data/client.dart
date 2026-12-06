@@ -51,6 +51,8 @@ class PoolClient {
 
   bool get _isAnthroArt => isAnthroArtHost(identity.host);
 
+  bool get _isFursuitDb => isFursuitDbHost(identity.host);
+
   /// Query parameters authenticating a Philomena request, or empty
   /// when anonymous.
   Map<String, String> get _philomenaAuth =>
@@ -94,6 +96,9 @@ class PoolClient {
     if (_isAnthroArt) {
       throw UnsupportedError('Pools are not available on anthro.art.');
     }
+    if (_isFursuitDb) {
+      throw UnsupportedError('Pools are not available on db.fursuit.me.');
+    }
     if (_isFurAffinity) {
       // FurAffinity has no pools (its folders are not pools).
       throw UnsupportedError('Pools are not available on FurAffinity.');
@@ -132,6 +137,9 @@ class PoolClient {
     }
     if (_isAnthroArt) {
       throw UnsupportedError('Pools are not available on anthro.art.');
+    }
+    if (_isFursuitDb) {
+      throw UnsupportedError('Pools are not available on db.fursuit.me.');
     }
     if (_isFurAffinity) {
       throw UnsupportedError('Pools are not available on FurAffinity.');

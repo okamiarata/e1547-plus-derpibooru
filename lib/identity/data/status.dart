@@ -93,8 +93,10 @@ IdentityStatus identityStatus(Identity identity) {
   if (isDeviantArtHost(identity.host) ||
       isYerfHost(identity.host) ||
       isRedditHost(identity.host) ||
-      isAnthroArtHost(identity.host)) {
-    // DeviantArt (RSS), yerf, Reddit and anthro.art are
+      isAnthroArtHost(identity.host) ||
+      isFursuitDbHost(identity.host)) {
+    // DeviantArt (RSS), yerf, Reddit, anthro.art and
+    // db.fursuit.me are
     // guest-only too: there is no sign-in, so a guest identity
     // is fully set up.
     return IdentityStatus.ok;

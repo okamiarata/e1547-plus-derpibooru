@@ -28,7 +28,8 @@ class LikeDisplay extends StatelessWidget {
         !isBlueskyHost(host) &&
         !isPixivHost(host) &&
         !isRedditHost(host) &&
-        !isAnthroArtHost(host);
+        !isAnthroArtHost(host) &&
+        !isFursuitDbHost(host);
 
     return Column(
       children: [
@@ -153,13 +154,17 @@ class FavoriteButton extends StatelessWidget {
                 );
                 return isLiked;
               }
-              if (isAnthroArtHost(client.identity.host)) {
+              if (isAnthroArtHost(client.identity.host) ||
+                  isFursuitDbHost(client.identity.host)) {
                 messenger.showSnackBar(
-                  const SnackBar(
-                    duration: Duration(seconds: 3),
+                  SnackBar(
+                    duration: const Duration(seconds: 3),
                     content: Text(
-                      'anthro.art favorites need an account; this '
-                      'guest source is read-only.',
+                      isFursuitDbHost(client.identity.host)
+                          ? 'db.fursuit.me has no favorites; this '
+                                'guest source is read-only.'
+                          : 'anthro.art favorites need an account; '
+                                'this guest source is read-only.',
                     ),
                   ),
                 );
@@ -202,7 +207,8 @@ class FavoriteButton extends StatelessWidget {
                   !isBlueskyHost(client.identity.host) &&
                   !isPixivHost(client.identity.host) &&
                   !isRedditHost(client.identity.host) &&
-                  !isAnthroArtHost(client.identity.host)) {
+                  !isAnthroArtHost(client.identity.host) &&
+                  !isFursuitDbHost(client.identity.host)) {
                 // upvote is best-effort once the favorite succeeded
                 await client.posts.useVote(id: post.id).mutate((
                   upvote: true,

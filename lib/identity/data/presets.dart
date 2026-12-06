@@ -53,6 +53,11 @@ class SourcePreset {
   /// embedded-JSON list/detail pages — no account, no sign-in,
   /// no API key; guests only receive Everyone+Teen posts).
   bool get isAnthroArt => isAnthroArtHost(host);
+
+  /// Whether the site is db.fursuit.me (read-only, guest-only:
+  /// fursuit database browse/search/detail HTML — no account,
+  /// no sign-in, no API key; everything is safe).
+  bool get isFursuitDb => isFursuitDbHost(host);
 }
 
 /// The sites the app supports, in picker order.
@@ -105,6 +110,10 @@ const List<SourcePreset> sourcePresets = [
   // server-side for guests, and there is no sign-in. See
   // ANTHRO_ART.md.
   SourcePreset(name: 'anthro.art', host: 'https://anthro.art'),
+  // db.fursuit.me is read-only and guest-only: browse/search/
+  // detail are plain HTML, suits are multi-photo parent +
+  // children, and there is no sign-in. See FURSUIT_ME.md.
+  SourcePreset(name: 'Fursuit Database', host: 'https://db.fursuit.me'),
 ];
 
 /// The preset for [host] (a full URL or a bare hostname), or `null`

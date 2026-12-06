@@ -222,6 +222,7 @@ class E621LinkParser extends BranchLinkParser {
     const PixivLinkParser(),
     const RedditLinkParser(),
     const AnthroArtLinkParser(),
+    const FursuitDbLinkParser(),
   ];
 }
 
@@ -349,6 +350,32 @@ class AnthroArtLinkParser extends LinkParser {
         type: LinkType.user,
         id: parsed.username,
         host: 'https://anthro.art',
+      ),
+      _ => null,
+    };
+  }
+}
+
+/// db.fursuit.me links (`?c=viewsuit&id=<n>`,
+/// `?c=viewuser&nick=<nick>`): a suit resolves to the post, a
+/// user to the profile. Host-aware like anthro.art.
+class FursuitDbLinkParser extends LinkParser {
+  const FursuitDbLinkParser();
+
+  @override
+  Link? parse(String link) {
+    final FursuitDbLink? parsed = parseFursuitDbLink(link);
+    if (parsed == null) return null;
+    return switch (parsed.kind) {
+      'suit' when parsed.suitId != null => Link(
+        type: LinkType.post,
+        id: parsed.suitId,
+        host: 'https://db.fursuit.me',
+      ),
+      'user' when parsed.username != null => Link(
+        type: LinkType.user,
+        id: parsed.username,
+        host: 'https://db.fursuit.me',
       ),
       _ => null,
     };

@@ -49,6 +49,7 @@ List<PopupMenuItem<VoidCallback>> postMenuUserActions(
       isPixivHost(host) ||
       isRedditHost(host) ||
       isAnthroArtHost(host) ||
+      isFursuitDbHost(host) ||
       isTwitterHost(host) ||
       isDeviantArtHost(host) ||
       isYerfHost(host)) {

@@ -37,6 +37,8 @@ class CommentClient {
 
   bool get _isAnthroArt => isAnthroArtHost(identity.host);
 
+  bool get _isFursuitDb => isFursuitDbHost(identity.host);
+
   /// Throws when this host has no comments at all.
   void _throwIfNoComments() {
     if (_isTwitter) {
@@ -67,6 +69,9 @@ class CommentClient {
       throw UnsupportedError(
         'Comments are not available in the app for anthro.art.',
       );
+    }
+    if (_isFursuitDb) {
+      throw UnsupportedError('Comments are not available on db.fursuit.me.');
     }
   }
 

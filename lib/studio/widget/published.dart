@@ -81,7 +81,8 @@ bool isPublishedWorksHost(String host) =>
     isBlueskyHost(host) ||
     isPixivHost(host) ||
     isRedditHost(host) ||
-    isAnthroArtHost(host);
+    isAnthroArtHost(host) ||
+    isFursuitDbHost(host);
 
 /// Canonical host key for published marks/manual resolution:
 /// identity hosts may carry `www.` (Pixiv's preset does), while

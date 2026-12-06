@@ -2,6 +2,7 @@ import 'package:e1547/post/data/post.dart';
 import 'package:e1547/shared/data/anthroart.dart';
 import 'package:e1547/shared/data/bluesky.dart';
 import 'package:e1547/shared/data/danbooru.dart';
+import 'package:e1547/shared/data/fursuitdb.dart';
 import 'package:e1547/shared/data/pixiv.dart';
 import 'package:e1547/shared/data/reddit.dart';
 import 'package:e1547/shared/data/twitter.dart';
@@ -45,7 +46,8 @@ String uploaderSearchTag(String host, String username) =>
         isBlueskyHost(host) ||
         isPixivHost(host) ||
         isRedditHost(host) ||
-        isAnthroArtHost(host)
+        isAnthroArtHost(host) ||
+        isFursuitDbHost(host)
     ? 'user:$username'
     : 'uploader:$username';
 
@@ -88,6 +90,14 @@ String uploaderSearchTag(String host, String username) =>
   final AnthroArtLink? anthroArt = parseAnthroArtLink(url);
   if (anthroArt != null && anthroArt.kind == 'post') {
     return (host: 'anthro.art', postId: anthroArt.postId, url: anthroArt.url);
+  }
+  final FursuitDbLink? fursuitDb = parseFursuitDbLink(url);
+  if (fursuitDb != null && fursuitDb.kind == 'suit') {
+    return (
+      host: 'db.fursuit.me',
+      postId: fursuitDb.suitId,
+      url: fursuitDb.url,
+    );
   }
   final Uri? uri = Uri.tryParse(url.trim());
   if (uri == null || uri.host.isEmpty) return null;
@@ -213,6 +223,10 @@ String manualPublishedUrl({required String host, required int postId}) {
   }
   if (bare == 'anthro.art') {
     return anthroArtPostUrl(postId);
+  }
+  if (bare == 'db.fursuit.me') {
+    final int suitId = fursuitDbDecodeChildPostId(postId)?.suitId ?? postId;
+    return fursuitDbSuitUrl(suitId);
   }
   if (bare == 'bsky.app') {
     // A Bluesky id carries no handle/rkey; only a ref seen this

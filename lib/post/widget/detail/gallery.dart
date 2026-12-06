@@ -78,8 +78,10 @@ class _PostDetailGalleryState extends State<PostDetailGallery>
                 case final Post post) {
               // A cached FurAffinity list partial is not a detail:
               // fetch the full submission instead of showing it.
-              if (isFurAffinityHost(context.read<Client>().identity.host) &&
-                  isFurAffinityPartialPost(post)) {
+              if ((isFurAffinityHost(context.read<Client>().identity.host) &&
+                      isFurAffinityPartialPost(post)) ||
+                  (isFursuitDbHost(context.read<Client>().identity.host) &&
+                      isFursuitDbPartialPost(post))) {
                 return PostLoadingPage(id);
               }
               return PostDetail(post: post);
@@ -116,8 +118,12 @@ class _PostDetailGalleryState extends State<PostDetailGallery>
                 onEmpty: const Text('No posts'),
                 onError: const Text('Failed to load posts'),
                 itemBuilder: (context, item, index) =>
-                    isFurAffinityHost(context.read<Client>().identity.host) &&
-                        isFurAffinityPartialPost(item)
+                    (isFurAffinityHost(context.read<Client>().identity.host) &&
+                            isFurAffinityPartialPost(item)) ||
+                        (isFursuitDbHost(
+                              context.read<Client>().identity.host,
+                            ) &&
+                            isFursuitDbPartialPost(item))
                     ? PostLoadingPage(item.id)
                     : SubScrollController(
                         builder: (context, scrollController) =>

@@ -19,7 +19,11 @@ class CommentDisplay extends StatelessWidget {
     if (isTwitterHost(client.identity.host)) return const SizedBox();
     // anthro.art comments need an account this guest source
     // does not use: no comments button, no section below.
-    if (isAnthroArtHost(client.identity.host)) return const SizedBox();
+    // db.fursuit.me has no comments at all.
+    if (isAnthroArtHost(client.identity.host) ||
+        isFursuitDbHost(client.identity.host)) {
+      return const SizedBox();
+    }
     if (isBlueskyHost(client.identity.host)) {
       if (post.commentCount <= 0) return const SizedBox();
       return Column(
@@ -90,7 +94,8 @@ class SliverPostCommentSection extends StatelessWidget {
         isBlueskyHost(client.identity.host) ||
         isPixivHost(client.identity.host) ||
         isRedditHost(client.identity.host) ||
-        isAnthroArtHost(client.identity.host)) {
+        isAnthroArtHost(client.identity.host) ||
+        isFursuitDbHost(client.identity.host)) {
       return const SliverToBoxAdapter(child: SizedBox.shrink());
     }
     return FilterControllerProvider(

@@ -153,7 +153,8 @@ class _WikiTagsPageState extends State<WikiTagsPage> {
                       isBlueskyHost(host) ||
                           isPixivHost(host) ||
                           isRedditHost(host) ||
-                          isAnthroArtHost(host)
+                          isAnthroArtHost(host) ||
+                          isFursuitDbHost(host)
                       ? 'Search WikiFur / Wikipedia by tag'
                       : 'Search the $host wiki by tag',
                   border: const OutlineInputBorder(),
@@ -187,11 +188,14 @@ class _WikiTagsPageState extends State<WikiTagsPage> {
                           isBlueskyHost(host) ||
                               isPixivHost(host) ||
                               isRedditHost(host) ||
-                              isAnthroArtHost(host)
+                              isAnthroArtHost(host) ||
+                              isFursuitDbHost(host)
                           ? '${isRedditHost(host)
                                     ? 'Reddit'
                                     : isAnthroArtHost(host)
                                     ? 'anthro.art'
+                                    : isFursuitDbHost(host)
+                                    ? 'db.fursuit.me'
                                     : isPixivHost(host)
                                     ? 'Pixiv'
                                     : 'Bluesky'} has no wiki in the app: type a tag to read '

@@ -70,6 +70,7 @@ const List<String> suggestedSocialNetworks = [
   'Pixiv',
   'Reddit',
   'anthro.art',
+  'Fursuit Database',
   'Barq',
 ];
 
@@ -165,6 +166,9 @@ class ContactMethodEntry {
     }
     if (networkName.contains('anthro')) {
       return 'https://anthro.art/$encoded';
+    }
+    if (networkName.contains('fursuit')) {
+      return 'https://db.fursuit.me/?c=viewuser&nick=$encoded';
     }
     if (networkName.contains('barq')) {
       return 'https://barq.app/@$encoded';

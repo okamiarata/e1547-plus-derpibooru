@@ -28,6 +28,12 @@ extension PostQuerying on PostClient {
                   !isFurAffinityPartialPost(existing)
               ? existing
               : incoming
+        : isFursuitDbHost(identity.host)
+        ? (existing, incoming) =>
+              isFursuitDbPartialPost(incoming) &&
+                  !isFursuitDbPartialPost(existing)
+              ? existing
+              : incoming
         : null,
   );
 
@@ -47,7 +53,7 @@ extension PostQuerying on PostClient {
     // submissions), which left the cached list partial on screen
     // with no error and no retry. A direct fetch replaces the
     // partial with the full submission or surfaces the failure.
-    queryFn: isFurAffinityHost(identity.host)
+    queryFn: isFurAffinityHost(identity.host) || isFursuitDbHost(identity.host)
         ? () => get(id: id)
         : () => postLoader.require(id),
     config: postCache.getConfig(vendored: vendored),
