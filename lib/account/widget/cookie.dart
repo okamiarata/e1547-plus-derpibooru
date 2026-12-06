@@ -81,6 +81,12 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
   // second page finish cannot save (and pop) twice.
   bool _autoSaved = false;
 
+  // Reddit: whether the capture already detoured to
+  // old.reddit.com to mint `reddit_session` (see
+  // [redditCaptureNeedsOldReddit]). Once only — if old Reddit
+  // still does not mint it, the manual check stays the fallback.
+  bool _redditOldRedirected = false;
+
   // Built lazily on first use in build(): Theme.of() (an inherited
   // widget lookup) is not allowed in initState(), and this keeps the
   // controller creation exactly where the original code had it.
@@ -299,12 +305,28 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
       // a fresh login.
       final String? html = await _readCapturePageHtml();
       if (!mounted || _autoSaved) return;
-      if (html == null ||
-          !redditCaptureShouldAutoSave(
+      if (html == null) return;
+      if (!_redditOldRedirected &&
+          redditCaptureNeedsOldReddit(
             presentCookieNames: present,
             pageHtml: html,
             pageUrl: url,
           )) {
+        // Signed in on the modern site, but only `token_v2` was
+        // minted: old.reddit.com mints the `reddit_session`
+        // cookie the JSON reads need, under the same login.
+        _redditOldRedirected = true;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Finishing sign-in on old Reddit…')),
+        );
+        await controller.loadRequest(Uri.parse('https://old.reddit.com/'));
+        return;
+      }
+      if (!redditCaptureShouldAutoSave(
+        presentCookieNames: present,
+        pageHtml: html,
+        pageUrl: url,
+      )) {
         return;
       }
     } else if (!sessionNames.any(present.contains)) {
@@ -346,6 +368,31 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
         child: const Icon(Icons.check),
         onPressed: () async {
           NavigatorState navigator = Navigator.of(context);
+          // Reddit manual save with only `token_v2` would store a
+          // session the JSON reads cannot use and still claim
+          // success: detour to old Reddit to mint
+          // `reddit_session` first, and stay open for auto-save.
+          if (isRedditHost(context.read<Client>().host) &&
+              !_redditOldRedirected) {
+            final List<Cookie> cookies = await _readCaptureCookies();
+            if (!context.mounted) return;
+            final Set<String> present = cookies
+                .map((cookie) => cookie.name)
+                .toSet();
+            if (!present.contains('reddit_session') &&
+                present.contains('token_v2')) {
+              _redditOldRedirected = true;
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('Finishing sign-in on old Reddit…'),
+                ),
+              );
+              await controller.loadRequest(
+                Uri.parse('https://old.reddit.com/'),
+              );
+              return;
+            }
+          }
           bool saved = false;
           try {
             saved = await setCookies(context);

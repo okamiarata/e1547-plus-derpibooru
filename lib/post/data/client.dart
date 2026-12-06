@@ -3061,6 +3061,12 @@ class PostClient {
           redditPostsFromListing(json);
       if (listing.after != null) pages[p + 1] = listing.after;
       final List<Post> filtered = listing.posts
+          // Gallery is media-only: text/link posts belong to the
+          // Timeline, never the grid (no placeholder image). The
+          // cursor above already advanced, so filtering here
+          // cannot break pagination. Direct id/link access still
+          // returns the text post.
+          .where((post) => post.file != null)
           .where(
             (post) =>
                 translated.rating == null ||

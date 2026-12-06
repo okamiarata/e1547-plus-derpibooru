@@ -170,6 +170,11 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
   /// the page naming the signed-in user, exactly like mobile.
   String? _pageHtml;
 
+  // Reddit: whether the window already detoured to
+  // old.reddit.com to mint `reddit_session` (see
+  // [redditCaptureNeedsOldReddit]).
+  bool _redditOldRedirected = false;
+
   String get _host => linkToDisplay(widget.identity.host);
 
   String get _signInUrl =>
@@ -280,6 +285,16 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
         pageHtml = await _readPageHtml(webview) ?? pageHtml;
       }
       if (!mounted) return;
+      if (isRedditHost(widget.identity.host) &&
+          !_redditOldRedirected &&
+          pageHtml != null &&
+          redditCaptureNeedsOldReddit(
+            presentCookieNames: cookies.keys,
+            pageHtml: pageHtml,
+          )) {
+        _redditOldRedirected = true;
+        await webview.launch('https://old.reddit.com/');
+      }
       final bool wasSignedIn = _signedIn;
       final bool changed =
           agent != _userAgent || !_mapsEqual(cookies, _cookies);

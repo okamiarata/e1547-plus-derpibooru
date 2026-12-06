@@ -426,6 +426,69 @@ void main() {
       );
     });
 
+    test('modern sign-in without reddit_session detours to old Reddit', () {
+      // token_v2 only + a page proving login: the capture must
+      // visit old.reddit.com to mint reddit_session.
+      expect(
+        redditCaptureNeedsOldReddit(
+          presentCookieNames: const ['token_v2'],
+          pageHtml: newSignedIn,
+          pageUrl: 'https://www.reddit.com/',
+        ),
+        isTrue,
+      );
+      expect(
+        redditCaptureNeedsOldReddit(
+          presentCookieNames: const ['token_v2'],
+          pageHtml: '<script>{"isLoggedIn": true}</script>',
+          pageUrl: 'https://www.reddit.com/r/furry/',
+        ),
+        isTrue,
+      );
+      // Already minted, already on old Reddit, login/challenge
+      // pages and guest pages never detour.
+      expect(
+        redditCaptureNeedsOldReddit(
+          presentCookieNames: const ['reddit_session', 'token_v2'],
+          pageHtml: newSignedIn,
+          pageUrl: 'https://www.reddit.com/',
+        ),
+        isFalse,
+      );
+      expect(
+        redditCaptureNeedsOldReddit(
+          presentCookieNames: const ['token_v2'],
+          pageHtml: newSignedIn,
+          pageUrl: 'https://old.reddit.com/',
+        ),
+        isFalse,
+      );
+      expect(
+        redditCaptureNeedsOldReddit(
+          presentCookieNames: const ['token_v2'],
+          pageHtml: loginPage,
+          pageUrl: 'https://www.reddit.com/login/',
+        ),
+        isFalse,
+      );
+      expect(
+        redditCaptureNeedsOldReddit(
+          presentCookieNames: const ['token_v2'],
+          pageHtml: challengePage,
+          pageUrl: 'https://www.reddit.com/',
+        ),
+        isFalse,
+      );
+      expect(
+        redditCaptureNeedsOldReddit(
+          presentCookieNames: const [],
+          pageHtml: newSignedIn,
+          pageUrl: 'https://www.reddit.com/',
+        ),
+        isFalse,
+      );
+    });
+
     test('disconnect clears only the session cookies', () {
       expect(
         clearRedditSessionHeaders(const {
@@ -543,6 +606,25 @@ void main() {
       );
       expect(adapter.requests.last.uri.queryParameters['after'], 't3_aaa');
       expect(adapter.requests.first.headers['User-Agent'], redditUserAgent);
+    });
+
+    test('gallery is media-only, text posts stay out of the grid', () async {
+      final Map<String, dynamic> textPost = submission(id: 'txt')
+        ..remove('preview')
+        ..['url'] = 'https://www.reddit.com/r/furry/comments/txt/moon/'
+        ..['thumbnail'] = 'self'
+        ..['is_self'] = true;
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) => options.uri.path == '/r/furry/hot.json',
+          (_) => _json(
+            listing([textPost, submission(id: 'aaa')], after: 't3_aaa'),
+          ),
+        ),
+      ]);
+      final List<Post> posts = await postClient(adapter).page();
+      expect(posts.single.id, redditPostNumericId('aaa'));
+      expect(posts.single.file, isNotNull);
     });
 
     test(

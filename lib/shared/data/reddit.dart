@@ -299,6 +299,7 @@ String? redditLoggedInUsername(String html) {
   if (RegExp(r'"isLoggedIn"\s*:\s*true').hasMatch(html)) {
     for (final RegExp pattern in [
       RegExp(r'"currentUser"\s*:\s*\{[^}]*"username"\s*:\s*"([^"]+)"'),
+      RegExp(r'"currentUser"\s*:\s*\{[^}]*"name"\s*:\s*"([^"]+)"'),
       RegExp(r'"user"\s*:\s*\{[^}]*"username"\s*:\s*"([^"]+)"'),
       RegExp(r'"username"\s*:\s*"([^"]+)"'),
     ]) {
@@ -331,6 +332,40 @@ bool redditCaptureShouldAutoSave({
     return false;
   }
   return redditLoggedInUsername(pageHtml) != null;
+}
+
+/// Whether a capture page has finished the modern sign-in but
+/// still lacks the cookie old-Reddit JSON reads.
+///
+/// The current website login mints `token_v2`; `reddit_session`
+/// is only minted when old.reddit.com itself loads signed in.
+/// Auto-save requires `reddit_session`, so a capture that only
+/// ever visits www.reddit.com can sign in successfully and still
+/// never save (the dot stays amber and reads stay guest). When
+/// this returns true the capture page navigates once to
+/// old.reddit.com, which mints `reddit_session` under the same
+/// login, and the normal auto-save fires there.
+bool redditCaptureNeedsOldReddit({
+  required Iterable<String> presentCookieNames,
+  required String pageHtml,
+  String? pageUrl,
+}) {
+  final Set<String> present = presentCookieNames.toSet();
+  if (present.contains('reddit_session')) return false;
+  if (!present.contains('token_v2')) return false;
+  final Uri? uri = Uri.tryParse(pageUrl ?? '');
+  if (uri != null && uri.host.toLowerCase() == 'old.reddit.com') {
+    return false;
+  }
+  final String path = uri?.path.toLowerCase() ?? '';
+  if (path.startsWith('/login') || path.startsWith('/register')) {
+    return false;
+  }
+  if (isRedditChallengeHtml(pageHtml) || isRedditLoginHtml(pageHtml)) {
+    return false;
+  }
+  return redditLoggedInUsername(pageHtml) != null ||
+      RegExp(r'"isLoggedIn"\s*:\s*true').hasMatch(pageHtml);
 }
 
 /// Whether a response proves the stored Reddit session is signed
