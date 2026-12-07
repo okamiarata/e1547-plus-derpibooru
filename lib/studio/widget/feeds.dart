@@ -1276,12 +1276,8 @@ class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
           children: [
             if (item.imageUrl != null)
               InkWell(
-                onTap: () => openMediaViewer(
-                  context,
-                  imageUrl: item.imageUrl,
-                  caption: item.title,
-                  title: 'Image',
-                ),
+                // Cover tap opens the feed item, not the image.
+                onTap: _openReader,
                 child: CachedNetworkImage(
                   imageUrl: item.imageUrl!,
                   httpHeaders: mediaHttpHeaders(item.imageUrl!),

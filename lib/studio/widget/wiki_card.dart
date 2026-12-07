@@ -117,14 +117,10 @@ class _WikiArticleCardState extends State<WikiArticleCard> {
           children: [
             if (cover != null)
               InkWell(
-                onTap: widget.coverInteractive
-                    ? () => openMediaViewer(
-                        context,
-                        imageUrl: cover,
-                        caption: widget.title,
-                        title: 'Image',
-                      )
-                    : widget.onTap,
+                // The cover is part of the Card: tapping it opens
+                // the wiki, never the image alone (2026-12-06
+                // phone report).
+                onTap: widget.onTap,
                 child: CachedNetworkImage(
                   imageUrl: cover,
                   httpHeaders: mediaHttpHeaders(cover, referer: widget.url),
