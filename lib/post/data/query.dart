@@ -223,6 +223,14 @@ extension PostQuerying on PostClient {
     );
   }
 
+  InfiniteQuery<List<int>, int> useTimeline() => InfiniteQuery<List<int>, int>(
+    cache: queryCache,
+    key: [...queryKey, 'timeline'],
+    getNextArg: (state) => state.nextPage,
+    config: pagedIdConfig(),
+    queryFn: (page) => timelinePage(page: page).then(postCache.savePage),
+  );
+
   InfiniteQuery<List<int>, int> useByTags({required List<String> tags}) =>
       InfiniteQuery<List<int>, int>(
         cache: queryCache,

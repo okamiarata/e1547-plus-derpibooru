@@ -44,6 +44,35 @@ class FollowsTimelinePage extends StatelessWidget {
         ),
       );
     }
+    // Bluesky/Twitter/Reddit Timelines are the source's own
+    // followed/recent stream (text posts included, no
+    // placeholder image), not followed tags.
+    if (isBlueskyHost(client.identity.host) ||
+        isTwitterHost(client.identity.host) ||
+        isRedditHost(client.identity.host)) {
+      return RouterDrawerEntry<FollowsTimelinePage>(
+        child: FilterControllerProvider(
+          create: (_) => PostFilter(client),
+          keys: (_) => [client],
+          child: AdaptiveScaffold(
+            appBar: const DefaultAppBar(
+              title: Text('Timeline'),
+              actions: [ContextDrawerButton()],
+            ),
+            drawer: const RouterDrawer(),
+            body: LimitedWidthLayout(
+              child: ListenableBuilder(
+                listenable: context.watch<Settings>().tileSize,
+                builder: (context, child) => TileLayout(
+                  tileSize: context.watch<Settings>().tileSize.value,
+                  child: const SourceTimelinePostList(),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     return RouterDrawerEntry<FollowsTimelinePage>(
       child: FilterControllerProvider(
         create: (_) => PostFilter(client),
@@ -126,8 +155,8 @@ class FollowTimelinePostList extends StatelessWidget {
   }
 }
 
-/// Watched submissions grid: the FurAffinity viewer Timeline.
-/// Images stay in a grid like every other post surface.
+/// Watched submissions: the FurAffinity viewer Timeline, in
+/// the same feed-tile pattern as every other source.
 class FurAffinityWatchedTimeline extends StatelessWidget {
   const FurAffinityWatchedTimeline({super.key});
 
@@ -871,6 +900,40 @@ class _AddTagRowState extends State<_AddTagRow> {
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+/// Bluesky/Twitter/Reddit Timeline list: the source stream in
+/// feed tiles, text posts included without placeholder image.
+class SourceTimelinePostList extends StatelessWidget {
+  const SourceTimelinePostList({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final client = context.watch<Client>();
+    final query = client.posts.useTimeline();
+    return PagedQueryBuilder(
+      query: query,
+      getItem: (id) => client.posts.useGet(id: id, vendored: true),
+      builder: (context, state) => QueryFilter(
+        state: state,
+        builder: (context, state) => PullToRefresh(
+          onRefresh: query.invalidate,
+          child: CustomScrollView(
+            primary: true,
+            slivers: [
+              SliverPadding(
+                padding: defaultActionListPadding,
+                sliver: PostTimelineSliver(
+                  state: state.paging,
+                  fetchNextPage: query.getNextPage,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

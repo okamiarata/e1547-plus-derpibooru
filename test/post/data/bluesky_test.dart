@@ -578,6 +578,22 @@ void main() {
       expect(page2.map((p) => p.sources.single), [contains('/post/two')]);
     });
 
+    test('timeline includes text posts, gallery does not', () async {
+      final _FakeAdapter adapter = _FakeAdapter({
+        'app.bsky.feed.getFeed': (_) => _json({
+          'feed': [
+            {'post': postView(rkey: 'textonly')},
+            {'post': postView(rkey: 'one', embed: imageEmbed(1))},
+          ],
+        }),
+      });
+      final PostClient client = clientFor(adapter);
+      final List<Post> timeline = await client.timelinePage();
+      expect(timeline, hasLength(2));
+      expect(timeline.first.file, isNull);
+      expect(timeline.first.ext, 'txt');
+    });
+
     test('cursor pagination dedupes', () async {
       int calls = 0;
       final _FakeAdapter adapter = _FakeAdapter({

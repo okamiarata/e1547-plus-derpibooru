@@ -1419,6 +1419,48 @@ class PostClient {
         });
   }
 
+  /// One Timeline page for this source: followed/recent content
+  /// in the feed-tile pattern, text posts included (they belong
+  /// here, never in Gallery, and show no placeholder image).
+  /// Bluesky: signed-in home timeline, guest What's Hot.
+  /// Twitter: recent furry search (guest, no follows exist).
+  /// Reddit: configured subreddit, newest first.
+  /// Other sources keep the followed-tags Timeline in the UI.
+  Future<List<Post>> timelinePage({
+    int? page,
+    int? limit,
+    CancelToken? cancelToken,
+  }) {
+    if (_isBluesky) {
+      return _searchBluesky(
+        page: page,
+        limit: limit,
+        query: const {'tags': ''},
+        cancelToken: cancelToken,
+        includeText: true,
+      );
+    }
+    if (_isTwitter) {
+      return _searchTwitter(
+        page: page,
+        limit: limit,
+        query: const {'tags': 'furry'},
+        cancelToken: cancelToken,
+        includeText: true,
+      );
+    }
+    if (_isReddit) {
+      return _searchReddit(
+        page: page,
+        limit: limit,
+        query: const {'tags': 'order:new'},
+        cancelToken: cancelToken,
+        includeText: true,
+      );
+    }
+    return this.page(page: page, limit: limit, cancelToken: cancelToken);
+  }
+
   Future<List<Post>> byTags({
     required List<String> tags,
     int? page,
@@ -1819,6 +1861,7 @@ class PostClient {
     int? limit,
     QueryMap? query,
     CancelToken? cancelToken,
+    bool includeText = false,
   }) async {
     final String tags = query?['tags'] ?? '';
     final TwitterSearchQuery translated = twitterSearchQuery(tags);
@@ -1859,7 +1902,7 @@ class PostClient {
           // Gallery is media-only: text-only tweets belong to
           // the Timeline, never the grid. The cursor above
           // already advanced, so pagination cannot break.
-          .where((post) => post.file != null)
+          .where((post) => includeText || post.file != null)
           .where((post) => seen.add(post.id))
           .toList();
       if (p == pageNumber) result = deduped;
@@ -2369,6 +2412,7 @@ class PostClient {
     int? limit,
     QueryMap? query,
     CancelToken? cancelToken,
+    bool includeText = false,
   }) async {
     final String tags = query?['tags'] ?? '';
     final BlueskySearchQuery translated = blueskySearchQuery(tags);
@@ -2416,7 +2460,7 @@ class PostClient {
           // Timeline. The cursor above already advanced, so
           // filtering cannot break pagination; direct id/link
           // access still returns the text post.
-          .where((post) => post.file != null)
+          .where((post) => includeText || post.file != null)
           .where((post) => seen.add(post.id))
           .toList();
       if (p == pageNumber) result = deduped;
@@ -2990,6 +3034,7 @@ class PostClient {
     int? limit,
     QueryMap? query,
     CancelToken? cancelToken,
+    bool includeText = false,
   }) async {
     final RedditSearchQuery translated = redditSearchQuery(
       query?['tags'] ?? '',
@@ -3078,7 +3123,7 @@ class PostClient {
           // cursor above already advanced, so filtering here
           // cannot break pagination. Direct id/link access still
           // returns the text post.
-          .where((post) => post.file != null)
+          .where((post) => includeText || post.file != null)
           .where(
             (post) =>
                 translated.rating == null ||
