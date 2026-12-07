@@ -55,6 +55,8 @@ class PoolClient {
 
   bool get _isTailspace => isTailspaceHost(identity.host);
 
+  bool get _isWildDream => isWildDreamHost(identity.host);
+
   /// Query parameters authenticating a Philomena request, or empty
   /// when anonymous.
   Map<String, String> get _philomenaAuth =>
@@ -104,6 +106,9 @@ class PoolClient {
     if (_isTailspace) {
       throw UnsupportedError('Pools are not available on Tailspace.');
     }
+    if (_isWildDream) {
+      throw UnsupportedError('Pools are not available on WildDream.');
+    }
     if (_isFurAffinity) {
       // FurAffinity has no pools (its folders are not pools).
       throw UnsupportedError('Pools are not available on FurAffinity.');
@@ -148,6 +153,9 @@ class PoolClient {
     }
     if (_isTailspace) {
       throw UnsupportedError('Pools are not available on Tailspace.');
+    }
+    if (_isWildDream) {
+      throw UnsupportedError('Pools are not available on WildDream.');
     }
     if (_isFurAffinity) {
       throw UnsupportedError('Pools are not available on FurAffinity.');

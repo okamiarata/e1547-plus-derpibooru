@@ -352,6 +352,9 @@ String tagPostUrl(String host, int id) {
         tailspaceComicUrlForId(id) ??
         'https://tailspace.com/browse';
   }
+  if (isWildDreamHost(host)) {
+    return wildDreamPostUrl(id);
+  }
   return 'https://${_tagPostHost(host)}/posts/$id';
 }
 

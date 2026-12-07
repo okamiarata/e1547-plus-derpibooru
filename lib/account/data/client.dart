@@ -596,6 +596,20 @@ class AccountClient with Disposable {
       fursuitDbAvailable.value = true;
       return;
     }
+    if (isWildDreamHost(identity.host)) {
+      // WildDream is guest-only: the art index proves the
+      // site answers (www first, mirror fallback inside).
+      final String html = await wildDreamHtmlGet(
+        dio,
+        '/Art/index/index',
+        queryParameters: {'sort': 'newest'},
+        preferredHost: isWildDreamMirrorHost(identity.host)
+            ? wildDreamMirrorBaseUrl
+            : null,
+      );
+      wildDreamListPageFromHtml(html);
+      return;
+    }
     if (isTailspaceHost(identity.host)) {
       // Custom Host only: the browse list proves the site
       // answers and still serves comic cards.
@@ -746,6 +760,7 @@ class AccountClient with Disposable {
     if (isAnthroArtHost(identity.host)) return;
     if (isFursuitDbHost(identity.host)) return;
     if (isTailspaceHost(identity.host)) return;
+    if (isWildDreamHost(identity.host)) return;
     try {
       if (!listEquals(previous.denylist, traits.denylist)) {
         Map<String, dynamic> body = {
@@ -774,7 +789,8 @@ class AccountClient with Disposable {
         isRedditHost(identity.host) ||
         isAnthroArtHost(identity.host) ||
         isFursuitDbHost(identity.host) ||
-        isTailspaceHost(identity.host)) {
+        isTailspaceHost(identity.host) ||
+        isWildDreamHost(identity.host)) {
       return null;
     }
     if (isPixivHost(identity.host)) {

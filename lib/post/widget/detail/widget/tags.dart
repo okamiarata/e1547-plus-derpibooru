@@ -34,12 +34,20 @@ class TagDisplay extends StatelessWidget {
     required List<Follow> follows,
     required List<String> denylist,
   }) {
+    final bool isWildDream = isWildDreamHost(
+      context.read<Client>().identity.host,
+    );
     Widget tagCategory(String category) {
       return Wrap(
         children: [
           ...post.tags[category]!.map(
             (tag) => TagCard(
               tag: tag,
+              // WildDream tags are mostly Chinese: gloss the
+              // top tags in Spanish on the chip, keep the raw
+              // tag as the searchable keyword value.
+              label: isWildDream ? wildDreamTagLabel(tag) : null,
+              searchTag: isWildDream ? tag : null,
               category: category,
               icon: denylist.contains(tag)
                   ? Icons.block

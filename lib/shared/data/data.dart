@@ -28,4 +28,5 @@ export 'sql.dart';
 export 'tailspace.dart';
 export 'text.dart';
 export 'twitter.dart';
+export 'wilddream.dart';
 export 'yerf.dart';

@@ -224,6 +224,7 @@ class E621LinkParser extends BranchLinkParser {
     const AnthroArtLinkParser(),
     const FursuitDbLinkParser(),
     const TailspaceLinkParser(),
+    const WildDreamLinkParser(),
   ];
 }
 
@@ -351,6 +352,33 @@ class AnthroArtLinkParser extends LinkParser {
         type: LinkType.user,
         id: parsed.username,
         host: 'https://anthro.art',
+      ),
+      _ => null,
+    };
+  }
+}
+
+/// WildDream links (`wilddream.net/Art/view/<id>`,
+/// `/user/<name>`, the gallery path; mirror host too): a post
+/// resolves to the post, a user to the profile. Host-aware
+/// like anthro.art.
+class WildDreamLinkParser extends LinkParser {
+  const WildDreamLinkParser();
+
+  @override
+  Link? parse(String link) {
+    final WildDreamLink? parsed = parseWildDreamLink(link);
+    if (parsed == null) return null;
+    return switch (parsed.kind) {
+      'post' when parsed.postId != null => Link(
+        type: LinkType.post,
+        id: parsed.postId,
+        host: 'https://www.wilddream.net',
+      ),
+      'user' when parsed.username != null => Link(
+        type: LinkType.user,
+        id: parsed.username,
+        host: 'https://www.wilddream.net',
       ),
       _ => null,
     };

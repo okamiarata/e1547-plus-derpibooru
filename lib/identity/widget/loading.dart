@@ -74,7 +74,8 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
     try {
       if (isAnthroArtHost(host) ||
           isFursuitDbHost(host) ||
-          isTailspaceHost(host)) {
+          isTailspaceHost(host) ||
+          isWildDreamHost(host)) {
         // Guest-only sources: no username, no API key, and no
         // stale auth header carried over from another source.
         username = null;

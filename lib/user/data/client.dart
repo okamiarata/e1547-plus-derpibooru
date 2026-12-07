@@ -71,6 +71,8 @@ class UserClient {
 
   bool get _isTailspace => isTailspaceHost(identity.host);
 
+  bool get _isWildDream => isWildDreamHost(identity.host);
+
   // Technically missing users()
   Future<User> get({required int id, CancelToken? cancelToken}) async {
     if (_isAnthroArt) {
@@ -89,6 +91,12 @@ class UserClient {
       throw UnsupportedError(
         'Tailspace artists cannot be looked up by numeric id. '
         'Use the artist name instead.',
+      );
+    }
+    if (_isWildDream) {
+      throw UnsupportedError(
+        'WildDream users cannot be looked up by numeric id. '
+        'Use the username instead.',
       );
     }
     if (_isReddit) {
@@ -206,6 +214,28 @@ class UserClient {
         throw UnsupportedError(
           'Could not load user $name on db.fursuit.me: the '
           'account does not exist.',
+        );
+      }
+      return user;
+    }
+    if (_isWildDream) {
+      // The gallery page proves the user and carries their
+      // works; an unknown (or workless) user has no usable
+      // gallery, so the user cannot be confirmed.
+      final String username = name.trim().replaceFirst('@', '');
+      final String html = await wildDreamHtmlGet(
+        dio,
+        wildDreamGalleryPath(username),
+        cancelToken: cancelToken,
+        preferredHost: isWildDreamMirrorHost(identity.host)
+            ? wildDreamMirrorBaseUrl
+            : null,
+      );
+      final User? user = wildDreamUserFromGalleryHtml(html, username: username);
+      if (user == null) {
+        throw UnsupportedError(
+          'Could not load user $name on WildDream: the account '
+          'does not exist or has no works.',
         );
       }
       return user;
@@ -645,6 +675,12 @@ class UserClient {
       throw UnsupportedError(
         'User lists are not available on Tailspace: search '
         'comics by artist instead.',
+      );
+    }
+    if (_isWildDream) {
+      throw UnsupportedError(
+        'User lists are not available on WildDream: search '
+        'works by user: instead.',
       );
     }
     if (_isPhilomena) {

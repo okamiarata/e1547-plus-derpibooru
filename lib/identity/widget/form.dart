@@ -96,7 +96,7 @@ class _AccountFormState extends State<AccountForm> {
   /// is typed or picked. Twitter is the opposite — guest-only, no
   /// sign-in — so the form switches to Guest (and hides Sign in)
   /// as soon as its host is typed or picked. DeviantArt (RSS),
-  /// yerf, anthro.art and db.fursuit.me are guest-only too.
+  /// yerf, anthro.art, db.fursuit.me and WildDream are guest-only too.
   /// Reddit keeps both modes: guest, or sign in for the website
   /// session.
   void _onHostChanged() {
@@ -111,7 +111,8 @@ class _AccountFormState extends State<AccountForm> {
             isYerfHost(hostController.text) ||
             isAnthroArtHost(hostController.text) ||
             isFursuitDbHost(hostController.text) ||
-            isTailspaceHost(hostController.text)) &&
+            isTailspaceHost(hostController.text) ||
+            isWildDreamHost(hostController.text)) &&
         withAuth != false) {
       setState(() => withAuth = false);
     }
@@ -262,6 +263,9 @@ class _AccountFormState extends State<AccountForm> {
                 if (isFursuitDbHost(hostController.text)) {
                   return const _FursuitDbAddInfoCard();
                 }
+                if (isWildDreamHost(hostController.text)) {
+                  return const _WildDreamAddInfoCard();
+                }
                 if (isTailspaceHost(hostController.text)) {
                   return const _TailspaceAddInfoCard();
                 }
@@ -367,7 +371,8 @@ class _AccountFormState extends State<AccountForm> {
                   !isYerfHost(hostController.text) &&
                   !isAnthroArtHost(hostController.text) &&
                   !isFursuitDbHost(hostController.text) &&
-                  !isTailspaceHost(hostController.text),
+                  !isTailspaceHost(hostController.text) &&
+                  !isWildDreamHost(hostController.text),
               onChanged: (value) => setState(() {
                 withAuth = value;
                 error = null;
@@ -882,6 +887,30 @@ class _RedditAddInfoCard extends StatelessWidget {
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _WildDreamAddInfoCard extends StatelessWidget {
+  const _WildDreamAddInfoCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: const EdgeInsets.only(top: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Text(
+          'WildDream Art is guest-only and read-only in the app: '
+          'browse the newest works, search by keyword/tag '
+          '(mostly Chinese tags, glossed in Spanish on post '
+          'chips) and open artist galleries, with no account, '
+          'API key, favorites or votes. Reads try '
+          'www.wilddream.net first and fall back to its static '
+          'mirror when www walls the connection.',
+          style: Theme.of(context).textTheme.bodySmall,
         ),
       ),
     );

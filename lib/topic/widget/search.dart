@@ -22,7 +22,8 @@ class TopicsPage extends StatelessWidget {
         isRedditHost(context.watch<Client>().host) ||
         isAnthroArtHost(context.watch<Client>().host) ||
         isFursuitDbHost(context.watch<Client>().host) ||
-        isTailspaceHost(context.watch<Client>().host)) {
+        isTailspaceHost(context.watch<Client>().host) ||
+        isWildDreamHost(context.watch<Client>().host)) {
       // Bluesky has no forum.
       return RouterDrawerEntry<TopicsPage>(
         child: AdaptiveScaffold(
@@ -39,6 +40,8 @@ class TopicsPage extends StatelessWidget {
                     ? 'Reddit has no forum in the app.'
                     : isAnthroArtHost(context.watch<Client>().host)
                     ? 'anthro.art has no forum in the app.'
+                    : isWildDreamHost(context.watch<Client>().host)
+                    ? 'WildDream has no forum in the app.'
                     : isTailspaceHost(context.watch<Client>().host)
                     ? 'Tailspace has no forum in the app.'
                     : isFursuitDbHost(context.watch<Client>().host)

@@ -100,10 +100,11 @@ IdentityStatus identityStatus(Identity identity) {
       isYerfHost(identity.host) ||
       isAnthroArtHost(identity.host) ||
       isFursuitDbHost(identity.host) ||
-      isTailspaceHost(identity.host)) {
-    // DeviantArt (RSS), yerf, anthro.art and db.fursuit.me are
-    // guest-only too: there is no sign-in, so a guest identity
-    // is fully set up.
+      isTailspaceHost(identity.host) ||
+      isWildDreamHost(identity.host)) {
+    // DeviantArt (RSS), yerf, anthro.art, db.fursuit.me and
+    // WildDream are guest-only too: there is no sign-in, so a
+    // guest identity is fully set up.
     return IdentityStatus.ok;
   }
   if (isRedditHost(identity.host)) {

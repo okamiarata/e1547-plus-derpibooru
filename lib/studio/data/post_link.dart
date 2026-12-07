@@ -194,6 +194,18 @@ Future<PublicationLinkResolution> resolvePublicationLink(
           host: parsed.host,
           kind: 'tailspace',
         );
+      case 'wilddream':
+        final Post? post = await fetchWildDreamPostByLink(client, link);
+        if (post == null) {
+          return const PublicationLinkFailed(
+            'That WildDream post is unavailable.',
+          );
+        }
+        return PublicationLinkResolved(
+          post: post,
+          host: parsed.host,
+          kind: 'wilddream',
+        );
       case 'reddit':
         final Post? post = await fetchRedditPostByLink(client, link);
         if (post == null) {
@@ -220,6 +232,8 @@ Future<PublicationLinkResolution> resolvePublicationLink(
   } on FursuitDbException catch (e) {
     return PublicationLinkFailed(e.message);
   } on TailspaceException catch (e) {
+    return PublicationLinkFailed(e.message);
+  } on WildDreamException catch (e) {
     return PublicationLinkFailed(e.message);
   } on Object catch (e) {
     return PublicationLinkFailed('Could not read that post: $e');
@@ -326,8 +340,8 @@ Future<String> templateImageUrlForPaste(
     PublicationLinkUnsupported() => throw const TemplateImageUrlException(
       'That is not an image link or a post link. Paste a direct '
       'image URL, or the link of a post on Derpibooru, e621, '
-      'FurAffinity, Twitter, Bluesky, Pixiv, Reddit, anthro.art '
-      'or db.fursuit.me.',
+      'FurAffinity, Twitter, Bluesky, Pixiv, Reddit, anthro.art, '
+      'db.fursuit.me or WildDream.',
     ),
   };
 }

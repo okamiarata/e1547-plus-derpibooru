@@ -4,11 +4,27 @@ import 'package:e1547/tag/tag.dart';
 import 'package:flutter/material.dart';
 
 class TagCard extends StatelessWidget {
-  const TagCard({super.key, required this.tag, this.category, this.icon});
+  const TagCard({
+    super.key,
+    required this.tag,
+    this.category,
+    this.icon,
+    this.label,
+    this.searchTag,
+  });
 
   final String tag;
   final String? category;
   final IconData? icon;
+
+  /// Display label override (e.g. a WildDream Chinese tag
+  /// glossed in Spanish). The searchable value stays [tag].
+  final String? label;
+
+  /// Query sent on tap when it must differ from the default
+  /// underscore form (WildDream keyword search is verbatim,
+  /// spaces included).
+  final String? searchTag;
 
   @override
   Widget build(BuildContext context) {
@@ -27,14 +43,15 @@ class TagCard extends StatelessWidget {
           // underscores, which Philomena reads as spaces in tag
           // names. e621 names never hold spaces, so this is a no-op
           // there.
-          builder: (context) =>
-              PostsPage(params: PostParams(tags: tag.replaceAll(' ', '_'))),
+          builder: (context) => PostsPage(
+            params: PostParams(tags: searchTag ?? tag.replaceAll(' ', '_')),
+          ),
         ),
       ),
       onLongPress: () => showTagSearchPrompt(context: context, tag: tag),
       onSecondaryTap: () => showTagSearchPrompt(context: context, tag: tag),
       icon: icon,
-      child: Text(tagToTitle(tag), overflow: TextOverflow.ellipsis),
+      child: Text(label ?? tagToTitle(tag), overflow: TextOverflow.ellipsis),
     );
   }
 }

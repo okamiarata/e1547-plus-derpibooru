@@ -22,7 +22,8 @@ class CommentDisplay extends StatelessWidget {
     // db.fursuit.me has no comments at all.
     if (isAnthroArtHost(client.identity.host) ||
         isFursuitDbHost(client.identity.host) ||
-        isTailspaceHost(client.identity.host)) {
+        isTailspaceHost(client.identity.host) ||
+        isWildDreamHost(client.identity.host)) {
       return const SizedBox();
     }
     if (isBlueskyHost(client.identity.host)) {
@@ -97,7 +98,8 @@ class SliverPostCommentSection extends StatelessWidget {
         isRedditHost(client.identity.host) ||
         isAnthroArtHost(client.identity.host) ||
         isFursuitDbHost(client.identity.host) ||
-        isTailspaceHost(client.identity.host)) {
+        isTailspaceHost(client.identity.host) ||
+        isWildDreamHost(client.identity.host)) {
       return const SliverToBoxAdapter(child: SizedBox.shrink());
     }
     return FilterControllerProvider(

@@ -71,6 +71,7 @@ const List<String> suggestedSocialNetworks = [
   'Reddit',
   'anthro.art',
   'Fursuit Database',
+  'WildDream',
   'Barq',
 ];
 
@@ -166,6 +167,9 @@ class ContactMethodEntry {
     }
     if (networkName.contains('anthro')) {
       return 'https://anthro.art/$encoded';
+    }
+    if (networkName.contains('wilddream')) {
+      return 'https://www.wilddream.net/user/$encoded';
     }
     if (networkName.contains('fursuit')) {
       return 'https://db.fursuit.me/?c=viewuser&nick=$encoded';

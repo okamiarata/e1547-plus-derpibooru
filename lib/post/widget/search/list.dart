@@ -451,6 +451,7 @@ String? _readablePostError(Object? error) => switch (error) {
   RedditException(:final message) => message,
   TailspaceException(:final message) => message,
   AnthroArtException(:final message) => message,
+  WildDreamException(:final message) => message,
   TwitterNitterFailoverException(:final message) => message,
   UnsupportedError(message: final String message) => message,
   _ => null,

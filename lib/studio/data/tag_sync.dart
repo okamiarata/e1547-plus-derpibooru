@@ -106,6 +106,12 @@ CharacterPublicationLink? parseCharacterPublicationLink(String link) {
       fursuitDb.suitId != null) {
     return (host: 'db.fursuit.me', kind: 'fursuitdb', id: fursuitDb.suitId!);
   }
+  final WildDreamLink? wildDream = parseWildDreamLink(link);
+  if (wildDream != null &&
+      wildDream.kind == 'post' &&
+      wildDream.postId != null) {
+    return (host: 'wilddream.net', kind: 'wilddream', id: wildDream.postId!);
+  }
   final TailspaceLink? tailspace = parseTailspaceLink(link);
   if (tailspace != null && tailspace.kind == 'comic') {
     return (
@@ -158,7 +164,7 @@ Future<CharacterTagSyncResult> syncCharacterTagsFromLink(
     throw const CharacterTagSyncException(
       'That link is not a Derpibooru, e621, blep.art, FurAffinity, '
       'Twitter, Bluesky, Pixiv, Reddit, anthro.art, '
-      'db.fursuit.me or Tailspace post.',
+      'db.fursuit.me, Tailspace or WildDream post.',
     );
   }
   final Dio dio = Dio(
@@ -339,6 +345,24 @@ Future<CharacterTagSyncResult> syncCharacterTagsFromLink(
           source: parsed.host,
           link: link,
         );
+      case 'wilddream':
+        final Post? post = await fetchWildDreamPostByLink(dio, link);
+        if (post == null) {
+          throw const CharacterTagSyncException(
+            'That WildDream post is unavailable.',
+          );
+        }
+        final List<String> tags = post.tags['general'] ?? const [];
+        if (tags.isEmpty) {
+          throw const CharacterTagSyncException(
+            'No tags found on that WildDream post.',
+          );
+        }
+        return CharacterTagSyncResult(
+          tags: tags,
+          source: parsed.host,
+          link: link,
+        );
       case 'reddit':
         final Post? post = await fetchRedditPostByLink(dio, link);
         if (post == null) {
@@ -371,6 +395,8 @@ Future<CharacterTagSyncResult> syncCharacterTagsFromLink(
   } on FursuitDbException catch (e) {
     throw CharacterTagSyncException(e.message);
   } on TailspaceException catch (e) {
+    throw CharacterTagSyncException(e.message);
+  } on WildDreamException catch (e) {
     throw CharacterTagSyncException(e.message);
   }
   throw const CharacterTagSyncException('Unsupported publication link.');

@@ -118,7 +118,8 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
     }
     if (isAnthroArtHost(client.host) ||
         isFursuitDbHost(client.host) ||
-        isTailspaceHost(client.host)) {
+        isTailspaceHost(client.host) ||
+        isWildDreamHost(client.host)) {
       return AdaptiveScaffold(
         appBar: const DefaultAppBar(
           title: Text('Pools'),
@@ -137,6 +138,8 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
                     ? 'db.fursuit.me has no pools in the app. '
                           'Extra suit photos are child posts in '
                           'the gallery.'
+                    : isWildDreamHost(client.host)
+                    ? 'WildDream has no pools in the app.'
                     : 'anthro.art has no pools in the app. Comic '
                           'pages are ordinary posts in the gallery.',
                 textAlign: TextAlign.center,

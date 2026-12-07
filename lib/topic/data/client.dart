@@ -30,6 +30,9 @@ class TopicClient {
     if (isTailspaceHost(identity.host)) {
       throw UnsupportedError('Forums are not available on Tailspace.');
     }
+    if (isWildDreamHost(identity.host)) {
+      throw UnsupportedError('Forums are not available on WildDream.');
+    }
     if (isFursuitDbHost(identity.host)) {
       throw UnsupportedError('Forums are not available on db.fursuit.me.');
     }

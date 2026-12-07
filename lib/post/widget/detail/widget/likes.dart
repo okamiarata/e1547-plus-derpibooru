@@ -30,7 +30,8 @@ class LikeDisplay extends StatelessWidget {
         !isRedditHost(host) &&
         !isAnthroArtHost(host) &&
         !isFursuitDbHost(host) &&
-        !isTailspaceHost(host);
+        !isTailspaceHost(host) &&
+        !isWildDreamHost(host);
 
     return Column(
       children: [
@@ -157,7 +158,8 @@ class FavoriteButton extends StatelessWidget {
               }
               if (isAnthroArtHost(client.identity.host) ||
                   isFursuitDbHost(client.identity.host) ||
-                  isTailspaceHost(client.identity.host)) {
+                  isTailspaceHost(client.identity.host) ||
+                  isWildDreamHost(client.identity.host)) {
                 messenger.showSnackBar(
                   SnackBar(
                     duration: const Duration(seconds: 3),
@@ -168,6 +170,9 @@ class FavoriteButton extends StatelessWidget {
                           : isFursuitDbHost(client.identity.host)
                           ? 'db.fursuit.me has no favorites; this '
                                 'guest source is read-only.'
+                          : isWildDreamHost(client.identity.host)
+                          ? 'WildDream favorites need an account; '
+                                'this guest source is read-only.'
                           : 'anthro.art favorites need an account; '
                                 'this guest source is read-only.',
                     ),
@@ -214,7 +219,8 @@ class FavoriteButton extends StatelessWidget {
                   !isRedditHost(client.identity.host) &&
                   !isAnthroArtHost(client.identity.host) &&
                   !isFursuitDbHost(client.identity.host) &&
-                  !isTailspaceHost(client.identity.host)) {
+                  !isTailspaceHost(client.identity.host) &&
+                  !isWildDreamHost(client.identity.host)) {
                 // upvote is best-effort once the favorite succeeded
                 await client.posts.useVote(id: post.id).mutate((
                   upvote: true,

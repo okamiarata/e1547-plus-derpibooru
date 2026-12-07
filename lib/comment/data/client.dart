@@ -41,6 +41,8 @@ class CommentClient {
 
   bool get _isTailspace => isTailspaceHost(identity.host);
 
+  bool get _isWildDream => isWildDreamHost(identity.host);
+
   /// Throws when this host has no comments at all.
   void _throwIfNoComments() {
     if (_isTwitter) {
@@ -74,6 +76,11 @@ class CommentClient {
     }
     if (_isFursuitDb) {
       throw UnsupportedError('Comments are not available on db.fursuit.me.');
+    }
+    if (_isWildDream) {
+      throw UnsupportedError(
+        'Comments are not available in the app for WildDream.',
+      );
     }
     if (_isTailspace) {
       throw UnsupportedError(

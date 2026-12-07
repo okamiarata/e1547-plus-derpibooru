@@ -7,6 +7,7 @@ import 'package:e1547/shared/data/pixiv.dart';
 import 'package:e1547/shared/data/reddit.dart';
 import 'package:e1547/shared/data/tailspace.dart';
 import 'package:e1547/shared/data/twitter.dart';
+import 'package:e1547/shared/data/wilddream.dart';
 
 /// Hosts whose posts live under `/images/<id>`.
 const Set<String> _philomenaHosts = {
@@ -49,7 +50,8 @@ String uploaderSearchTag(String host, String username) =>
         isRedditHost(host) ||
         isAnthroArtHost(host) ||
         isFursuitDbHost(host) ||
-        isTailspaceHost(host)
+        isTailspaceHost(host) ||
+        isWildDreamHost(host)
     ? 'user:$username'
     : 'uploader:$username';
 
@@ -99,6 +101,14 @@ String uploaderSearchTag(String host, String username) =>
       host: 'db.fursuit.me',
       postId: fursuitDb.suitId,
       url: fursuitDb.url,
+    );
+  }
+  final WildDreamLink? wildDream = parseWildDreamLink(url);
+  if (wildDream != null && wildDream.kind == 'post') {
+    return (
+      host: 'wilddream.net',
+      postId: wildDream.postId,
+      url: wildDream.url,
     );
   }
   final TailspaceLink? tailspace = parseTailspaceLink(url);
@@ -234,6 +244,9 @@ String manualPublishedUrl({required String host, required int postId}) {
   if (bare == 'anthro.art') {
     return anthroArtPostUrl(postId);
   }
+  if (bare == 'wilddream.net' || bare == 'static.zjuapa.com') {
+    return wildDreamPostUrl(postId);
+  }
   if (bare == 'db.fursuit.me') {
     final int suitId = fursuitDbDecodeChildPostId(postId)?.suitId ?? postId;
     return fursuitDbSuitUrl(suitId);
@@ -286,6 +299,9 @@ String postPageUrl({required Post post, required String host}) {
       if (link != null && link.kind == 'comic') return source;
     }
     return manualPublishedUrl(host: host, postId: post.id);
+  }
+  if (isWildDreamHost(host)) {
+    return wildDreamPostUrl(post.id);
   }
   if (isTwitterHost(host)) {
     for (final String source in post.sources) {

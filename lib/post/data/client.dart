@@ -129,6 +129,12 @@ class PostClient {
   /// added Custom Host; it is not a preset. Guest HTML reads.
   bool get _isTailspace => isTailspaceHost(identity.host);
 
+  /// Whether this client talks to WildDream Art instead of an
+  /// e621/Danbooru host. WildDream has no API: guest HTML
+  /// index/search/gallery/detail reads, www first with the
+  /// static mirror as fallback (see `wilddream.dart`).
+  bool get _isWildDream => isWildDreamHost(identity.host);
+
   /// db.fursuit.me posts by id (suits and child photos),
   /// cached when a list or detail page is fetched: the detail
   /// fetch merges onto the list card (its main photo and
@@ -154,6 +160,11 @@ class PostClient {
 
   final Map<int, Post> _tailspacePosts = {};
   final Map<String, Set<int>> _tailspaceSeenIds = {};
+
+  /// WildDream list posts by id, cached when a list page is
+  /// fetched: the detail fetch merges onto the list card
+  /// (its thumbnail preview survives).
+  final Map<int, Post> _wildDreamPosts = {};
 
   final Map<String, Map<int, String?>> _redditCursors = {};
   final Map<String, Set<int>> _redditSeenIds = {};
@@ -338,6 +349,15 @@ class PostClient {
       throw UnsupportedError(
         '$action is not supported on Tailspace: this Custom '
         'Host source is guest-only and read-only.',
+      );
+    }
+  }
+
+  void _throwIfWildDream(String action) {
+    if (_isWildDream) {
+      throw UnsupportedError(
+        '$action is not supported on WildDream: the source is '
+        'guest-only and read-only.',
       );
     }
   }
@@ -860,6 +880,9 @@ class PostClient {
     if (_isTailspace) {
       return _getTailspace(id, cancelToken: cancelToken);
     }
+    if (_isWildDream) {
+      return _getWildDream(id, cancelToken: cancelToken);
+    }
     if (_isReddit) {
       return _getReddit(id, cancelToken: cancelToken);
     }
@@ -984,7 +1007,8 @@ class PostClient {
         _isReddit ||
         _isAnthroArt ||
         _isFursuitDb ||
-        _isTailspace) {
+        _isTailspace ||
+        _isWildDream) {
       // Text-only tweets/posts have no file (the tile shows the
       // unavailable icon and the detail page shows the text), so
       // the file-null filter would drop them: only Flash posts
@@ -1041,6 +1065,14 @@ class PostClient {
     }
     if (_isTailspace) {
       return _searchTailspace(
+        page: page,
+        limit: limit,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isWildDream) {
+      return _searchWildDream(
         page: page,
         limit: limit,
         query: query,
@@ -1326,7 +1358,8 @@ class PostClient {
         _isYerf ||
         _isAnthroArt ||
         _isFursuitDb ||
-        _isTailspace) {
+        _isTailspace ||
+        _isWildDream) {
       // Neither source has a bulk lookup: one detail fetch per
       // id, skipping unavailable ones instead of failing the whole
       // batch. `hidden` has no equivalent and is ignored.
@@ -1411,6 +1444,7 @@ class PostClient {
     _throwIfAnthroArt('Artist recommendations');
     _throwIfFursuitDb('Artist recommendations');
     _throwIfTailspace('Artist recommendations');
+    _throwIfWildDream('Artist recommendations');
     return dio
         .get(
           '/posts/$id/similar/artist.json',
@@ -1643,6 +1677,35 @@ class PostClient {
       merged.sort((a, b) => b.id.compareTo(a.id));
       return merged;
     }
+    if (_isWildDream) {
+      // Subscribed tags are keyword searches, one at a time
+      // (multi-tag behaviour on the site is unverified, and
+      // Chinese/multi-word tags must stay verbatim), merged
+      // newest first and deduped by artwork id. Sequential,
+      // like every WildDream read. The 40-tag cap mirrors
+      // anthro.art's.
+      final List<String> subscribed = tags
+          .map((tag) => tag.trim())
+          .where((tag) => tag.isNotEmpty && !tag.contains(':'))
+          .take(40)
+          .toList();
+      if (subscribed.isEmpty) return [];
+      final Set<int> seen = {};
+      final List<Post> merged = [];
+      for (final String tag in subscribed) {
+        final List<Post> posts = await this.page(
+          page: page,
+          query: {'tags': tag},
+          limit: limit,
+          cancelToken: cancelToken,
+        );
+        for (final Post post in posts) {
+          if (seen.add(post.id)) merged.add(post);
+        }
+      }
+      merged.sort((a, b) => b.id.compareTo(a.id));
+      return merged;
+    }
     tags = tags.where((e) => !e.contains(' ') && !e.contains(':')).toList();
     if (tags.isEmpty) return [];
     int max = 40;
@@ -1677,6 +1740,7 @@ class PostClient {
     _throwIfAnthroArt('Editing posts');
     _throwIfFursuitDb('Editing posts');
     _throwIfTailspace('Editing posts');
+    _throwIfWildDream('Editing posts');
     return dio.put('/posts/$id.json', data: FormData.fromMap(data));
   }
 
@@ -1697,6 +1761,7 @@ class PostClient {
     _throwIfAnthroArt('Voting');
     _throwIfFursuitDb('Voting');
     _throwIfTailspace('Voting');
+    _throwIfWildDream('Voting');
     if (_isPhilomena) {
       // Philomena votes live on the website, not in the JSON API
       // (there is no vote route under /api/v1/json — verified live:
@@ -1740,6 +1805,7 @@ class PostClient {
     _throwIfAnthroArt('Server-side favorites');
     _throwIfFursuitDb('Server-side favorites');
     _throwIfTailspace('Server-side favorites');
+    _throwIfWildDream('Server-side favorites');
     if (_isPixiv) {
       final int? selfId = _pixivSelfId();
       if (selfId == null || !hasPixivSession(identity.headers)) {
@@ -1824,6 +1890,7 @@ class PostClient {
     _throwIfAnthroArt('Adding server-side favorites');
     _throwIfFursuitDb('Adding server-side favorites');
     _throwIfTailspace('Adding server-side favorites');
+    _throwIfWildDream('Adding server-side favorites');
     if (_isPhilomena) {
       // `POST /images/:id/fave` on the website — the JSON API has no
       // fave route (verified live: POST /api/v1/json/images/:id/fave
@@ -1851,6 +1918,7 @@ class PostClient {
     _throwIfAnthroArt('Removing server-side favorites');
     _throwIfFursuitDb('Removing server-side favorites');
     _throwIfTailspace('Removing server-side favorites');
+    _throwIfWildDream('Removing server-side favorites');
     if (_isPhilomena) {
       _throwIfPhilomenaAnonymous('Removing server-side favorites');
       _throwIfPhilomenaNoWebSession('Removing server-side favorites');
@@ -3014,6 +3082,87 @@ class PostClient {
               post.rating.name == translated.rating,
         )
         .where((post) => seen.add(post.id))
+        .toList();
+  }
+
+  // ----------------------------------------------------------------
+  // WildDream Art
+  // ----------------------------------------------------------------
+
+  String? get _wildDreamPreferredHost =>
+      isWildDreamMirrorHost(identity.host) ? wildDreamMirrorBaseUrl : null;
+
+  /// One WildDream artwork detail (`GET /Art/view/<id>`),
+  /// merged onto the cached list card when there is one.
+  Future<Post> _getWildDream(int id, {CancelToken? cancelToken}) async {
+    final String html = await wildDreamHtmlGet(
+      dio,
+      '/Art/view/$id',
+      cancelToken: cancelToken,
+      preferredHost: _wildDreamPreferredHost,
+    );
+    final Post post = wildDreamPostFromDetailHtml(
+      html,
+      id: id,
+      listPost: _wildDreamPosts[id],
+    );
+    _wildDreamPosts[id] = post;
+    return post;
+  }
+
+  /// WildDream search: empty query is the art index newest
+  /// first (`sort=newest`, no keyword), plain words are the
+  /// site's verbatim `keyword=` search (a tag click is the
+  /// same search), `user:`/`uploader:`/`artist:` is that
+  /// user's gallery, and `id:` is one detail. Pagination is
+  /// unverified (`?p=2` returned the identical first page
+  /// live), so this is a single honest page: page 2+ is
+  /// empty instead of a duplicate loop.
+  Future<List<Post>> _searchWildDream({
+    int? page,
+    int? limit,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final WildDreamSearchQuery translated = wildDreamSearchQuery(
+      query?['tags'] ?? '',
+    );
+    final int pageNumber = page ?? 1;
+    if (pageNumber > 1) return [];
+    if (translated.kind == WildDreamQueryKind.post) {
+      return [
+        await _getWildDream(translated.postId!, cancelToken: cancelToken),
+      ];
+    }
+    final bool userGallery = translated.kind == WildDreamQueryKind.user;
+    final String html = await wildDreamHtmlGet(
+      dio,
+      userGallery
+          ? wildDreamGalleryPath(translated.username!)
+          : '/Art/index/index',
+      queryParameters: userGallery
+          ? null
+          : {
+              'sort': 'newest',
+              if (translated.keyword.isNotEmpty) 'keyword': translated.keyword,
+            },
+      cancelToken: cancelToken,
+      preferredHost: _wildDreamPreferredHost,
+    );
+    final ({List<Post> posts, bool hasNextPage}) parsed =
+        wildDreamListPageFromHtml(html);
+    for (final Post post in parsed.posts) {
+      final Post? cached = _wildDreamPosts[post.id];
+      if (cached == null || isWildDreamPartialPost(cached)) {
+        _wildDreamPosts[post.id] = post;
+      }
+    }
+    return parsed.posts
+        .where(
+          (post) =>
+              translated.rating == null ||
+              post.rating.name == translated.rating,
+        )
         .toList();
   }
 

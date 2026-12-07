@@ -162,6 +162,12 @@ String _bareHost(String host) {
     if (parsed != null && parsed.kind == 'user') {
       artist = parsed.username;
     }
+  } else if (host == 'wilddream.net' || host == 'static.zjuapa.com') {
+    tagsFor = (name) => 'user:$name';
+    final WildDreamLink? parsed = parseWildDreamLink(url);
+    if (parsed != null && parsed.kind == 'user') {
+      artist = parsed.username;
+    }
   } else if (host == 'tailspace.com') {
     tagsFor = (name) => 'user:$name';
     final TailspaceLink? parsed = parseTailspaceLink(url);

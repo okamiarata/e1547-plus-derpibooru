@@ -20,4 +20,5 @@ export 'query.dart';
 export 'reddit.dart';
 export 'tailspace.dart';
 export 'twitter.dart';
+export 'wilddream.dart';
 export 'yerf.dart';

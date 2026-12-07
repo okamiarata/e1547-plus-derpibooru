@@ -72,6 +72,12 @@ class TagClient {
         'tag word instead.',
       );
     }
+    if (isWildDreamHost(dio.options.baseUrl)) {
+      throw UnsupportedError(
+        'Tag lists are not available on WildDream: search by '
+        'keyword/tag word instead.',
+      );
+    }
     if (isTailspaceHost(dio.options.baseUrl)) {
       throw UnsupportedError(
         'Tag lists are not available on Tailspace: search by '
@@ -123,6 +129,9 @@ class TagClient {
     }
     if (isAnthroArtHost(dio.options.baseUrl)) {
       throw UnsupportedError('Tag previews are not available on anthro.art.');
+    }
+    if (isWildDreamHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Tag previews are not available on WildDream.');
     }
     if (isFursuitDbHost(dio.options.baseUrl)) {
       throw UnsupportedError(
@@ -176,7 +185,8 @@ class TagClient {
         isRedditHost(dio.options.baseUrl) ||
         isAnthroArtHost(dio.options.baseUrl) ||
         isFursuitDbHost(dio.options.baseUrl) ||
-        isTailspaceHost(dio.options.baseUrl)) {
+        isTailspaceHost(dio.options.baseUrl) ||
+        isWildDreamHost(dio.options.baseUrl)) {
       return [];
     }
     if (isDeviantArtHost(dio.options.baseUrl) ||
@@ -270,6 +280,9 @@ class TagClient {
     }
     if (isFursuitDbHost(dio.options.baseUrl)) {
       throw UnsupportedError('Tag aliases are not available on db.fursuit.me.');
+    }
+    if (isWildDreamHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Tag aliases are not available on WildDream.');
     }
     if (isTailspaceHost(dio.options.baseUrl)) {
       throw UnsupportedError('Tag aliases are not available on Tailspace.');

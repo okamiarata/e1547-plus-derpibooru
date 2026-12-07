@@ -65,6 +65,11 @@ class SourcePreset {
   /// Tailspace compatibility for a manually added Custom Host.
   /// Deliberately has no preset entry below.
   bool get isTailspace => isTailspaceHost(host);
+
+  /// Whether the site is WildDream Art (read-only, guest-only:
+  /// HTML art index/search/galleries/details, all-ages; reads
+  /// fall back from www to the static mirror host).
+  bool get isWildDream => isWildDreamHost(host);
 }
 
 /// The sites the app supports, in picker order.
@@ -125,6 +130,13 @@ const List<SourcePreset> sourcePresets = [
   // detail are plain HTML, suits are multi-photo parent +
   // children, and there is no sign-in. See FURSUIT_ME.md.
   SourcePreset(name: 'Fursuit Database', host: 'https://db.fursuit.me'),
+  // WildDream Art is read-only and guest-only: the art index,
+  // keyword/tag search, artist galleries and artwork details
+  // are plain HTML, the site is all-ages, and there is no
+  // sign-in. Reads try www first and fall back to the
+  // static.zjuapa.com mirror (www walls some networks). See
+  // WILDDREAM.md.
+  SourcePreset(name: 'WildDream Art', host: 'https://www.wilddream.net'),
 ];
 
 /// The preset for [host] (a full URL or a bare hostname), or `null`

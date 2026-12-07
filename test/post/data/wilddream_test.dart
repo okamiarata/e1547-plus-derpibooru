@@ -1,0 +1,622 @@
+import 'dart:io';
+
+import 'package:dio/dio.dart';
+import 'package:e1547/account/account.dart';
+import 'package:e1547/app/data/link.dart';
+import 'package:e1547/comment/comment.dart';
+import 'package:e1547/flag/flag.dart';
+import 'package:e1547/identity/identity.dart';
+import 'package:e1547/pool/pool.dart';
+import 'package:e1547/post/post.dart';
+import 'package:e1547/reply/reply.dart';
+import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/data/links.dart';
+import 'package:e1547/studio/data/post_link.dart';
+import 'package:e1547/studio/data/tag_sync.dart';
+import 'package:e1547/tag/tag.dart';
+import 'package:e1547/ticket/ticket.dart';
+import 'package:e1547/topic/topic.dart';
+import 'package:e1547/traits/traits.dart';
+import 'package:e1547/upload/upload.dart';
+import 'package:e1547/user/user.dart';
+import 'package:e1547/wiki/wiki.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../../_support/harness.dart';
+
+/// WildDream Art guest Gallery tests.
+///
+/// Fixtures in `test/post/data/fixtures/wilddream/` are HTML
+/// constructed from the research report's live-extracted
+/// pages (2026-12-06/07): the keyword search list, vilani's
+/// gallery, and the `/Art/view/47320` detail (alt-text tags,
+/// labelled fields).
+void main() {
+  setUpAll(initializeTestApp);
+  setUp(wildDreamResetPreferredHost);
+
+  String loadHtml(String name) =>
+      File('test/post/data/fixtures/wilddream/$name').readAsStringSync();
+
+  group('list parsing', () {
+    test('maps the search page, deduped, preview as file', () {
+      final result = wildDreamListPageFromHtml(loadHtml('search-furry.html'));
+      expect(result.posts.map((post) => post.id), [47320, 47145]);
+      expect(result.hasNextPage, isFalse);
+      final Post post = result.posts.first;
+      expect(
+        post.preview,
+        'https://static.zjuapa.com/Public/uploads/artwork/13397/thumb/47320.webp',
+      );
+      expect(
+        post.file,
+        'https://static.zjuapa.com/Public/uploads/artwork/13397/preview/47320.webp',
+      );
+      expect(post.sample, post.file);
+      expect(post.ext, 'webp');
+      expect(post.rating, Rating.s);
+      expect(post.description, 'Amarillo in the big 26');
+      expect(post.uploaderId, 13397);
+      expect(post.uploaderName, 'MockeryLloyd');
+      expect(post.tags, {'general': <String>[]});
+      expect(post.sources.first, 'https://www.wilddream.net/Art/view/47320');
+      expect(isWildDreamPartialPost(post), isTrue);
+      expect(result.posts[1].uploaderName, '白猫佩德罗');
+      expect(result.posts[1].uploaderId, 29450);
+    });
+
+    test('maps the artist gallery', () {
+      final result = wildDreamListPageFromHtml(loadHtml('gallery-vilani.html'));
+      expect(result.posts.map((post) => post.id), [12049, 16256, 12170]);
+      expect(result.posts.first.uploaderName, 'vilani');
+      expect(result.posts.first.uploaderId, 2831);
+    });
+
+    test('empty result page is honest, wall page throws', () {
+      const String empty =
+          '<html><body><h1>Welcome to WildDream Art!</h1> '
+          '<p>Serving 37866 posts by 29652 users</p></body></html>';
+      expect(wildDreamListPageFromHtml(empty).posts, isEmpty);
+      expect(
+        () => wildDreamListPageFromHtml(
+          '<html><body>Just a moment... Cloudflare captcha</body></html>',
+        ),
+        throwsA(isA<WildDreamException>()),
+      );
+      expect(wildDreamHtmlLooksUsable(empty), isTrue);
+      expect(wildDreamHtmlLooksUsable(''), isFalse);
+    });
+
+    test('alt text splits title, author and raw tags', () {
+      final alt = wildDreamParseAlt(
+        '安哥拉独立日 by 白猫佩德罗, Cat, Furry, Turkish angora, 猫, 白猫',
+      );
+      expect(alt.title, '安哥拉独立日');
+      expect(alt.author, '白猫佩德罗');
+      expect(alt.tags, ['Cat', 'Furry', 'Turkish angora', '猫', '白猫']);
+      expect(wildDreamParseAlt('Gay Flag by vilani').tags, isEmpty);
+    });
+  });
+
+  group('detail parsing', () {
+    test('maps the captured detail page', () {
+      final Post post = wildDreamPostFromDetailHtml(
+        loadHtml('detail-47320.html'),
+        id: 47320,
+      );
+      expect(post.id, 47320);
+      expect(
+        post.file,
+        'https://static.zjuapa.com/Public/uploads/artwork/13397/preview/47320.webp',
+      );
+      expect(
+        post.preview,
+        'https://static.zjuapa.com/Public/uploads/artwork/13397/thumb/47320.webp',
+      );
+      expect(post.rating, Rating.s);
+      expect(post.uploaderName, 'MockeryLloyd');
+      expect(post.uploaderId, 13397);
+      expect(post.favCount, 0);
+      expect(post.score, 0);
+      expect(post.commentCount, 0);
+      // Publish Time 2026-11-23 12:47 treated as UTC+8.
+      expect(post.createdAt, DateTime.utc(2026, 11, 23, 4, 47));
+      expect(post.description, contains('Amarillo in the big 26'));
+      expect(post.description, contains('genuinely realized'));
+      expect(post.tags['general'], contains('furry'));
+      expect(post.tags['general'], contains('yearofthehorse2026'));
+      expect(post.sources.first, 'https://www.wilddream.net/Art/view/47320');
+      expect(isWildDreamPartialPost(post), isFalse);
+    });
+
+    test('non-General rating is q, fav count is score', () {
+      final String html = loadHtml('detail-47320.html')
+          .replaceAll(
+            'Rating：General - Intended for all ages.',
+            'Rating：Mild - slight bloody scenes.',
+          )
+          .replaceAll(
+            '0 user (users) favorited this work',
+            '7 users favorited this work',
+          );
+      final Post post = wildDreamPostFromDetailHtml(html, id: 47320);
+      expect(post.rating, Rating.q);
+      expect(post.favCount, 7);
+      expect(post.score, 7);
+      expect(wildDreamRatingFromLabel('General - all ages'), Rating.s);
+      expect(wildDreamRatingFromLabel(null), Rating.s);
+    });
+
+    test('detail merges onto the cached list card', () {
+      final Post listPost = wildDreamListPageFromHtml(
+        loadHtml('search-furry.html'),
+      ).posts.first;
+      final Post post = wildDreamPostFromDetailHtml(
+        loadHtml('detail-47320.html'),
+        id: 47320,
+        listPost: listPost,
+      );
+      expect(post.preview, listPost.preview);
+      expect(post.tags['general'], isNotEmpty);
+    });
+
+    test('a wall page is a readable error', () {
+      expect(
+        () => wildDreamPostFromDetailHtml(
+          '<html><body>Access denied</body></html>',
+          id: 1,
+        ),
+        throwsA(isA<WildDreamException>()),
+      );
+    });
+  });
+
+  group('shared helpers', () {
+    test('host, links and URLs normalize to canonical www', () {
+      expect(isWildDreamHost('https://www.wilddream.net'), isTrue);
+      expect(isWildDreamHost('https://wilddream.net'), isTrue);
+      expect(isWildDreamHost('wilddream.net'), isTrue);
+      expect(isWildDreamHost('https://static.zjuapa.com'), isTrue);
+      expect(isWildDreamHost('https://zjuapa.com'), isFalse);
+      expect(isWildDreamHost('https://example.com'), isFalse);
+      expect(
+        parseWildDreamLink('https://www.wilddream.net/Art/view/47320')?.postId,
+        47320,
+      );
+      expect(
+        parseWildDreamLink('https://static.zjuapa.com/Art/view/47320')?.url,
+        'https://www.wilddream.net/Art/view/47320',
+      );
+      expect(
+        parseWildDreamLink('https://www.wilddream.net/user/vilani')?.username,
+        'vilani',
+      );
+      expect(
+        parseWildDreamLink(
+          'https://static.zjuapa.com/art/userpage/gallery/'
+          'userpagename/vilani/sort/favcount',
+        )?.username,
+        'vilani',
+      );
+      expect(parseWildDreamLink('https://www.wilddream.net/'), isNull);
+      expect(parseWildDreamLink('https://e621.net/posts/1'), isNull);
+      expect(
+        wildDreamPostUrl(47320),
+        'https://www.wilddream.net/Art/view/47320',
+      );
+      expect(
+        wildDreamGalleryPath('vilani'),
+        '/art/userpage/gallery/userpagename/vilani/sort/dateline',
+      );
+      expect(
+        const WildDreamLinkParser()
+            .parse('https://static.zjuapa.com/Art/view/47320')
+            ?.host,
+        'https://www.wilddream.net',
+      );
+    });
+
+    test('query translation covers home/keyword/user/id/rating/fav', () {
+      expect(wildDreamSearchQuery('').kind, WildDreamQueryKind.list);
+      expect(wildDreamSearchQuery('').keyword, '');
+      expect(wildDreamSearchQuery('furry').keyword, 'furry');
+      // Chinese and multi-word keywords stay verbatim.
+      expect(wildDreamSearchQuery('狼').keyword, '狼');
+      expect(wildDreamSearchQuery('Turkish angora').keyword, 'Turkish angora');
+      expect(wildDreamSearchQuery('user:vilani').username, 'vilani');
+      expect(
+        wildDreamSearchQuery('uploader:vilani').kind,
+        WildDreamQueryKind.user,
+      );
+      expect(wildDreamSearchQuery('artist:@vilani').username, 'vilani');
+      expect(wildDreamSearchQuery('id:47320').postId, 47320);
+      expect(wildDreamSearchQuery('furry rating:s').rating, 's');
+      expect(
+        () => wildDreamSearchQuery('fav:vilani'),
+        throwsA(isA<WildDreamException>()),
+      );
+      expect(
+        () => wildDreamSearchQuery('rating:q'),
+        throwsA(isA<WildDreamException>()),
+      );
+    });
+
+    test('glossary glosses chips, raw tag stays searchable', () {
+      expect(wildDreamTagLabel('狼'), '狼 · lobo');
+      expect(wildDreamTagLabel('龙'), '龙 · dragón');
+      expect(wildDreamTagLabel('furry'), 'furry');
+      expect(wildDreamTagLabel('龙凤双宝'), '龙凤双宝');
+      expect(wildDreamSearchQuery('狼').keyword, '狼');
+    });
+
+    test('published/manual/tag links round-trip WildDream', () {
+      final parsed = parsePublishedPostUrl(
+        'https://static.zjuapa.com/Art/view/47320',
+      )!;
+      expect(parsed.host, 'wilddream.net');
+      expect(parsed.postId, 47320);
+      expect(parsed.url, 'https://www.wilddream.net/Art/view/47320');
+      expect(
+        manualPublishedUrl(host: 'https://www.wilddream.net', postId: 47320),
+        'https://www.wilddream.net/Art/view/47320',
+      );
+      expect(
+        parseCharacterPublicationLink(
+          'https://www.wilddream.net/Art/view/47320',
+        )?.kind,
+        'wilddream',
+      );
+      expect(
+        uploaderSearchTag('https://www.wilddream.net', 'vilani'),
+        'user:vilani',
+      );
+    });
+
+    test('preset and guest status are complete', () {
+      final SourcePreset? preset = sourcePresetForHost(
+        'https://www.wilddream.net',
+      );
+      expect(preset?.name, 'WildDream Art');
+      expect(preset?.isWildDream, isTrue);
+      expect(
+        identityStatus(
+          const Identity(
+            id: 1,
+            host: 'https://www.wilddream.net',
+            username: null,
+            headers: null,
+          ),
+        ),
+        IdentityStatus.ok,
+      );
+    });
+  });
+
+  group('client', () {
+    const Identity identity = Identity(
+      id: 1,
+      host: 'https://www.wilddream.net',
+      username: null,
+      headers: null,
+    );
+
+    PostClient postClient(_FakeAdapter adapter) => PostClient(
+      dio: _dio(adapter),
+      pools: PoolClient(dio: _dio(adapter), identity: identity),
+      traits: ValueNotifier<Traits>(
+        const Traits(
+          id: 1,
+          userId: null,
+          denylist: [],
+          homeTags: '',
+          avatar: null,
+          perPage: null,
+        ),
+      ),
+      identity: identity,
+    );
+
+    test('home is sort=newest no keyword; page 2 is empty', () async {
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) => options.uri.path == '/Art/index/index',
+          (_) => _html(loadHtml('search-furry.html')),
+        ),
+      ]);
+      final PostClient client = postClient(adapter);
+      expect((await client.page()).map((post) => post.id), [47320, 47145]);
+      expect(adapter.requests.first.uri.host, 'www.wilddream.net');
+      expect(adapter.requests.first.uri.queryParameters, {'sort': 'newest'});
+      final int requests = adapter.requests.length;
+      expect(await client.page(page: 2), isEmpty);
+      // Single honest page: no duplicate-loop request.
+      expect(adapter.requests.length, requests);
+    });
+
+    test('keyword verbatim and user gallery hit their endpoints', () async {
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) => options.uri.path == '/Art/index/index',
+          (_) => _html(loadHtml('search-furry.html')),
+        ),
+        (
+          (options) => options.uri.path.contains('/userpagename/vilani/'),
+          (_) => _html(loadHtml('gallery-vilani.html')),
+        ),
+      ]);
+      final PostClient client = postClient(adapter);
+      await client.page(query: {'tags': '狼'});
+      expect(adapter.requests.last.uri.queryParameters['keyword'], '狼');
+      expect(adapter.requests.last.uri.queryParameters['sort'], 'newest');
+      for (final String query in [
+        'user:vilani',
+        'uploader:vilani',
+        'artist:vilani',
+      ]) {
+        final List<Post> posts = await client.page(query: {'tags': query});
+        expect(posts.first.id, 12049, reason: query);
+        expect(
+          adapter.requests.last.uri.path,
+          '/art/userpage/gallery/userpagename/vilani/sort/dateline',
+        );
+      }
+    });
+
+    test('www 403 falls back to mirror; both failing is exact', () async {
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) => options.uri.host == 'www.wilddream.net',
+          (_) => _html('blocked', status: 403),
+        ),
+        (
+          (options) => options.uri.host == 'static.zjuapa.com',
+          (_) => _html(loadHtml('search-furry.html')),
+        ),
+      ]);
+      final PostClient client = postClient(adapter);
+      expect((await client.page()).first.id, 47320);
+      expect(adapter.requests.map((r) => r.uri.host), [
+        'www.wilddream.net',
+        'static.zjuapa.com',
+      ]);
+      // The answering host is remembered: next read starts there.
+      await client.page(query: {'tags': 'furry'});
+      expect(adapter.requests.last.uri.host, 'static.zjuapa.com');
+
+      wildDreamResetPreferredHost();
+      final _FakeAdapter dead = _FakeAdapter([
+        ((_) => true, (_) => _html('blocked', status: 403)),
+      ]);
+      await expectLater(
+        () async => postClient(dead).page(),
+        throwsA(
+          isA<WildDreamException>().having(
+            (error) => error.message,
+            'message',
+            allOf(
+              contains('www.wilddream.net: HTTP 403'),
+              contains('static.zjuapa.com: HTTP 403'),
+            ),
+          ),
+        ),
+      );
+    });
+
+    test('detail merges; byIds skips failures', () async {
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) => options.uri.path == '/Art/index/index',
+          (_) => _html(loadHtml('search-furry.html')),
+        ),
+        (
+          (options) => options.uri.path == '/Art/view/47320',
+          (_) => _html(loadHtml('detail-47320.html')),
+        ),
+        (
+          (options) => options.uri.path == '/Art/view/9999',
+          (_) => _html('gone', status: 404),
+        ),
+      ]);
+      final PostClient client = postClient(adapter);
+      await client.page();
+      final Post post = await client.get(id: 47320);
+      expect(post.tags['general'], contains('furry'));
+      expect(post.preview, contains('/thumb/47320.webp'));
+      final List<Post> found = await client.byIds(ids: [47320, 9999]);
+      expect(found.map((post) => post.id), [47320]);
+    });
+
+    test('guest writes guard before network', () async {
+      final _FakeAdapter adapter = _FakeAdapter([]);
+      final PostClient client = postClient(adapter);
+      expect(() => client.addFavorite(1), throwsUnsupportedError);
+      expect(() => client.removeFavorite(1), throwsUnsupportedError);
+      await expectLater(() async => client.favorites(), throwsUnsupportedError);
+      expect(
+        () => client.vote(id: 1, upvote: true, replace: true),
+        throwsUnsupportedError,
+      );
+      expect(
+        () => client.update(id: 1, data: const {}),
+        throwsUnsupportedError,
+      );
+      await expectLater(
+        () async => client.artistRecommendations(id: 1),
+        throwsUnsupportedError,
+      );
+      expect(adapter.requests, isEmpty);
+    });
+
+    test('fetch by link, user profile and availability', () async {
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) => options.uri.path == '/Art/view/47320',
+          (_) => _html(loadHtml('detail-47320.html')),
+        ),
+        (
+          (options) => options.uri.path.contains('/userpagename/vilani/'),
+          (_) => _html(loadHtml('gallery-vilani.html')),
+        ),
+        (
+          (options) => options.uri.path == '/Art/index/index',
+          (_) => _html(loadHtml('search-furry.html')),
+        ),
+      ]);
+      final Dio dio = _dio(adapter);
+      final Post? post = await fetchWildDreamPostByLink(
+        dio,
+        'https://static.zjuapa.com/Art/view/47320',
+      );
+      expect(post?.uploaderName, 'MockeryLloyd');
+      expect(post?.file, contains('/preview/47320.webp'));
+
+      final UserClient users = UserClient(dio: dio, identity: identity);
+      final User user = await users.getByName(name: 'vilani');
+      expect(user.name, 'vilani');
+      expect(user.id, 2831);
+      await expectLater(() async => users.get(id: 1), throwsUnsupportedError);
+      await expectLater(() async => users.page(), throwsUnsupportedError);
+
+      final PostClient posts = postClient(adapter);
+      final AccountClient accounts = AccountClient(
+        dio: dio,
+        identity: identity,
+        traits: posts.traits,
+        postsService: posts,
+      );
+      await accounts.available();
+      expect(await accounts.get(), isNull);
+    });
+
+    test('publication link resolves with tags', () async {
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) => options.uri.path == '/Art/view/47320',
+          (_) => _html(loadHtml('detail-47320.html')),
+        ),
+      ]);
+      final PublicationLinkResolution resolution = await resolvePublicationLink(
+        'https://www.wilddream.net/Art/view/47320',
+        dio: _dio(adapter),
+      );
+      expect(resolution, isA<PublicationLinkResolved>());
+      final PublicationLinkResolved resolved =
+          resolution as PublicationLinkResolved;
+      expect(resolved.host, 'wilddream.net');
+      expect(resolved.kind, 'wilddream');
+      expect(resolved.post.tags['general'], contains('furry'));
+    });
+  });
+
+  group('guards', () {
+    const Identity identity = Identity(
+      id: 1,
+      host: 'https://www.wilddream.net',
+      username: null,
+      headers: null,
+    );
+
+    test('comments/pools/forum/wiki/tags/flags/tickets/upload', () async {
+      final _FakeAdapter adapter = _FakeAdapter([]);
+      final Dio dio = _dio(adapter);
+      await expectLater(
+        () async => CommentClient(dio: dio, identity: identity).page(),
+        throwsUnsupportedError,
+      );
+      await expectLater(
+        () async => PoolClient(dio: dio, identity: identity).page(),
+        throwsUnsupportedError,
+      );
+      await expectLater(
+        () async => PoolClient(dio: dio, identity: identity).get(id: 1),
+        throwsUnsupportedError,
+      );
+      await expectLater(
+        () async => TopicClient(dio: dio, identity: identity).page(),
+        throwsUnsupportedError,
+      );
+      await expectLater(
+        () async => ReplyClient(dio: dio).page(),
+        throwsUnsupportedError,
+      );
+      await expectLater(
+        () async => WikiClient(dio: dio).get(id: 1),
+        throwsUnsupportedError,
+      );
+      await expectLater(
+        () async => TagClient(dio: dio).page(),
+        throwsUnsupportedError,
+      );
+      await expectLater(
+        () async => TagClient(dio: dio).preview(tags: 'furry'),
+        throwsUnsupportedError,
+      );
+      await expectLater(
+        () async => TagClient(dio: dio).aliases(),
+        throwsUnsupportedError,
+      );
+      expect(await TagClient(dio: dio).autocomplete(search: 'fu'), isEmpty);
+      await expectLater(
+        () async => FlagClient(dio: dio).page(),
+        throwsUnsupportedError,
+      );
+      await expectLater(
+        () async => FlagClient(dio: dio).create(1, 'other'),
+        throwsUnsupportedError,
+      );
+      await expectLater(
+        () async => TicketClient(
+          dio: dio,
+        ).create(type: TicketType.user, item: 1, reason: 'test'),
+        throwsUnsupportedError,
+      );
+      await expectLater(
+        () async => UploadClient(dio: dio, identity: identity).uploadPhilomena(
+          file: MultipartFile.fromString('x', filename: 'x.png'),
+          tags: const ['safe'],
+        ),
+        throwsUnsupportedError,
+      );
+      expect(adapter.requests, isEmpty);
+    });
+  });
+}
+
+Dio _dio(_FakeAdapter adapter) =>
+    Dio(BaseOptions(baseUrl: 'https://www.wilddream.net'))
+      ..httpClientAdapter = adapter;
+
+ResponseBody _html(String body, {int status = 200}) => ResponseBody.fromString(
+  body,
+  status,
+  headers: {
+    Headers.contentTypeHeader: ['text/html'],
+  },
+);
+
+class _FakeAdapter implements HttpClientAdapter {
+  _FakeAdapter(this.handlers);
+
+  final List<
+    (bool Function(RequestOptions), ResponseBody Function(RequestOptions))
+  >
+  handlers;
+  final List<RequestOptions> requests = [];
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<List<int>>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    requests.add(options);
+    for (final (bool Function(RequestOptions) test, handler) in handlers) {
+      if (test(options)) return handler(options);
+    }
+    return _html('not found', status: 404);
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
