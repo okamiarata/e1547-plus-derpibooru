@@ -166,7 +166,7 @@ class AsyncLoadingPage<T> extends StatelessWidget {
       child: (context) => builder(context, snapshot.data as T),
       loadingBuilder: (context, child) => Scaffold(
         appBar: title != null
-            ? AppBar(leading: const CloseButton(), title: title)
+            ? AppBar(leading: const PageCloseButton(), title: title)
             : null,
         body: child(context),
       ),

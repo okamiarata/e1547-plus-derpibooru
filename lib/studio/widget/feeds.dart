@@ -441,10 +441,11 @@ class _FeedsPageState extends State<FeedsPage> {
     // build FeedsPage, so the type lookup in setDrawerSelection
     // cannot tell them apart — select by route path instead
     // (the plain /feeds entry, /feeds/news, ...). Only the
-    // first route on the stack owns the selection.
+    // visible route owns the selection (sections sit above
+    // Home since the back-stack fix).
     final ModalRoute<Object?>? route = ModalRoute.of(context);
     final String? path = route?.settings.name;
-    if (route != null && route.isFirst && path != null) {
+    if (route != null && route.isCurrent && path != null) {
       context.read<RouterDrawerController?>()?.setDrawerSelectionPath(path);
     }
   }

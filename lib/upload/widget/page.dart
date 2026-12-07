@@ -245,7 +245,7 @@ class _UploadPageState extends State<UploadPage> {
     if (Navigator.of(context).canPop()) {
       Navigator.of(context).pop();
     } else {
-      Navigator.of(context).pushNamedAndRemoveUntil('/', (_) => false);
+      resetNavigatorTo(Navigator.of(context), '/');
     }
   }
 

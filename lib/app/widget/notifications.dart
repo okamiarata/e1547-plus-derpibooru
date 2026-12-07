@@ -78,7 +78,7 @@ class NotificationHandlerState extends State<NotificationHandler> {
   void open(NavigatorState navigator, NotificationPayload notification) {
     switch (notification.type) {
       case 'follow':
-        navigator.pushNamedAndRemoveUntil('/subscriptions', (_) => false);
+        resetNavigatorTo(navigator, '/subscriptions');
         if (notification.query != null) {
           final String? tags = notification.query!['tags'];
           final poolId = tags != null

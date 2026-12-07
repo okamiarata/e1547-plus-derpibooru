@@ -77,7 +77,7 @@ class _ReasonReportScreenState extends State<ReasonReportScreen> {
           appBar: DefaultAppBar(
             elevation: 0,
             title: widget.title,
-            leading: const CloseButton(),
+            leading: const PageCloseButton(),
           ),
           floatingActionButtonLocation: Handedness.of(
             context,

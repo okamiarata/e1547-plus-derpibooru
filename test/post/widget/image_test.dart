@@ -1,8 +1,11 @@
+import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/post/post.dart';
+import 'package:file/memory.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -108,6 +111,43 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('a failed thumb evicts and retries instead of staying '
+      'black until the post is opened', (tester) async {
+    final Uint8List png = await pngOf(tester);
+    const String url = 'https://t.furaffinity.net/1@400-1.jpg';
+    final FlakyImageCacheManager images = FlakyImageCacheManager(png);
+
+    await tester.pumpWidget(
+      Provider<BaseCacheManager>.value(
+        value: images,
+        child: MaterialApp(
+          home: RawPostImageWidget(
+            post: samplePost(file: url, preview: url),
+            size: PostImageSize.preview,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    // First load failed: a visible failure, not a black tile.
+    expect(find.byIcon(Icons.warning_amber_outlined), findsOneWidget);
+    expect(images.calls, 1);
+
+    // The scheduled retry evicts and reloads; now it succeeds.
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(images.calls, greaterThan(1));
+    expect(images.evicted, contains(url));
+    expect(find.byIcon(Icons.warning_amber_outlined), findsNothing);
+    expect(find.byType(RawImage), findsWidgets);
+  });
+
   testWidgets('shows no image for a post without files', (tester) async {
     await tester.pumpWidget(
       Provider<BaseCacheManager>.value(
@@ -149,4 +189,43 @@ void main() {
 
     expect(imageCache.liveImageCount, 0);
   });
+}
+
+/// Fails the first load, then serves [bytes]: the grid-burst
+/// 403/429 shape.
+class FlakyImageCacheManager implements BaseCacheManager {
+  FlakyImageCacheManager(this.bytes);
+
+  final Uint8List bytes;
+  int calls = 0;
+  final List<String> evicted = [];
+
+  @override
+  Stream<FileResponse> getFileStream(
+    String url, {
+    String? key,
+    Map<String, String>? headers,
+    bool? withProgress,
+  }) {
+    calls++;
+    if (calls == 1) {
+      return Stream<FileResponse>.error(
+        HttpException('429', uri: Uri.parse(url)),
+      );
+    }
+    final file = MemoryFileSystem().file('flaky-${url.hashCode}.png')
+      ..writeAsBytesSync(bytes);
+    return Stream<FileResponse>.value(
+      FileInfo(file, FileSource.Cache, DateTime(9999), url),
+    );
+  }
+
+  @override
+  Future<void> removeFile(String url, {String? key}) async {
+    evicted.add(url);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('${invocation.memberName} only serves images');
 }

@@ -1,7 +1,8 @@
 /// HTTP headers a media URL needs before its CDN will serve it.
 ///
-/// Fandom's `static.wikia.nocookie.net` and Pixiv's
-/// `i.pximg.net` reject hotlinks without a Referer. The article
+/// Fandom's `static.wikia.nocookie.net`, Pixiv's
+/// `i.pximg.net` and FurAffinity's `t.`/`d.`/`a.` CDN hosts
+/// reject or throttle hotlinks without a Referer. The article
 /// URL is the best referer when the caller knows it; otherwise
 /// the owning site's origin is enough for the CDN check. Other
 /// hosts get no invented headers.
@@ -15,6 +16,16 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
     fallback = 'https://www.fandom.com/';
   } else if (host == 'i.pximg.net' || host.endsWith('.pximg.net')) {
     fallback = 'https://www.pixiv.net/';
+  } else if (host == 't.furaffinity.net' ||
+      host == 'd.furaffinity.net' ||
+      host == 'a.furaffinity.net') {
+    // Grid thumbs (`t.`), full files (`d.`) and avatars (`a.`)
+    // are only ever hotlinked from furaffinity.net pages in a
+    // browser; bare app requests with no Referer are the ones
+    // the CDN answers with 403/429 under a grid burst, which
+    // left black tiles until the post was opened (the detail
+    // preview is a different `@600` URL that had not failed).
+    fallback = 'https://www.furaffinity.net/';
   }
   if (fallback == null) return null;
   final String value = referer != null && referer.trim().isNotEmpty

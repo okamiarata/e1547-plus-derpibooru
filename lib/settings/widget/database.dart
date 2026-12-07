@@ -20,7 +20,7 @@ class DatabaseManagementPage extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: const TransparentAppBar(
-        child: DefaultAppBar(leading: CloseButton()),
+        child: DefaultAppBar(leading: PageCloseButton()),
       ),
       body: LimitedWidthLayout.builder(
         builder: (context) => ListView(

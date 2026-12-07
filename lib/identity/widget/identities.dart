@@ -125,7 +125,7 @@ class IdentitiesPage extends StatelessWidget {
           return Scaffold(
             appBar: const TransparentAppBar(
               child: DefaultAppBar(
-                leading: CloseButton(),
+                leading: PageCloseButton(),
                 showIdentitySwitcher: false,
               ),
             ),

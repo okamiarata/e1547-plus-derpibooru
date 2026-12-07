@@ -27,7 +27,7 @@ class UserLoadingPage extends StatelessWidget {
         isEmpty: state.data == null,
         loadingBuilder: (context, child) => Scaffold(
           appBar: AppBar(
-            leading: const CloseButton(),
+            leading: const PageCloseButton(),
             title: Text(id != null ? 'User #$id' : 'User $name'),
           ),
           body: child(context),

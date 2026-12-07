@@ -82,7 +82,7 @@ class IdentityPage extends StatelessWidget {
     return KeyboardDismisser(
       child: Scaffold(
         appBar: const DefaultAppBar(
-          leading: CloseButton(),
+          leading: PageCloseButton(),
           elevation: 0,
           showIdentitySwitcher: false,
         ),

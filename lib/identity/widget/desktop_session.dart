@@ -419,7 +419,7 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        leading: const CloseButton(),
+        leading: const PageCloseButton(),
         title: Text('Sign in on $_host'),
       ),
       body: Padding(

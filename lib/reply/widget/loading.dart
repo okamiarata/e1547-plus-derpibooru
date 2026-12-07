@@ -23,7 +23,7 @@ class ReplyLoadingPage extends StatelessWidget {
         isEmpty: state.data == null,
         loadingBuilder: (context, child) => Scaffold(
           appBar: AppBar(
-            leading: const CloseButton(),
+            leading: const PageCloseButton(),
             title: Text('Reply #$id'),
           ),
           body: child(context),

@@ -37,6 +37,15 @@ AppBarLeadingConfiguration getLeadingConfiguration({
     ModalRoute? parentRoute = ModalRoute.of(context);
     bool isFirst = parentRoute?.isFirst ?? false;
     bool canPop = parentRoute?.canPop ?? false;
+    // A drawer section reset above Home is still a top-level
+    // section: menu only, no back arrow duplicating Home.
+    // Android back still returns Home through the stack.
+    bool isSection =
+        isFirst ||
+        (context.watch<RouterDrawerController?>()?.destinations.any(
+              (destination) => destination.path == parentRoute?.settings.name,
+            ) ??
+            false);
 
     Widget drawerButton() => IconButton(
       icon: const Icon(Icons.menu),
@@ -46,10 +55,10 @@ AppBarLeadingConfiguration getLeadingConfiguration({
 
     Widget backButton =
         parentRoute is PageRoute<dynamic> && parentRoute.fullscreenDialog
-        ? const CloseButton()
+        ? const PageCloseButton()
         : const BackButton();
 
-    if (hasDrawer && isFirst) {
+    if (hasDrawer && isSection) {
       effectiveLeading = drawerButton();
     } else if (canPop) {
       // The menu button always appears on pages that have a
@@ -76,6 +85,27 @@ AppBarLeadingConfiguration getLeadingConfiguration({
   return AppBarLeadingConfiguration(
     leading: effectiveLeading,
     leadingWidth: leadingWidth,
+  );
+}
+
+/// The close (X) button for a page: pops when there is a page
+/// beneath, and goes Home when this page is the only route
+/// (opened from the drawer as a root section, or from a deep
+/// link), where a plain [CloseButton] is dead and Android back
+/// leaves the app.
+class PageCloseButton extends StatelessWidget {
+  const PageCloseButton({super.key});
+
+  @override
+  Widget build(BuildContext context) => CloseButton(
+    onPressed: () {
+      final NavigatorState navigator = Navigator.of(context);
+      if (navigator.canPop()) {
+        navigator.pop();
+      } else {
+        resetNavigatorTo(navigator, '/');
+      }
+    },
   );
 }
 

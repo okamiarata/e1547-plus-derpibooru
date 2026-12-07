@@ -57,7 +57,9 @@ class HostUnavailablePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: TransparentAppBar(child: AppBar(leading: const CloseButton())),
+      appBar: TransparentAppBar(
+        child: AppBar(leading: const PageCloseButton()),
+      ),
       body: Center(
         child: Padding(
           padding: const EdgeInsets.all(32),

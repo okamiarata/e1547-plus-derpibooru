@@ -406,7 +406,7 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(leading: const CloseButton(), title: widget.title),
+      appBar: AppBar(leading: const PageCloseButton(), title: widget.title),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

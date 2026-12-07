@@ -20,7 +20,7 @@ class AboutPage extends StatelessWidget {
     return Scaffold(
       extendBodyBehindAppBar: true,
       appBar: const TransparentAppBar(
-        child: DefaultAppBar(leading: CloseButton()),
+        child: DefaultAppBar(leading: PageCloseButton()),
       ),
       // Sections keep the menu button: the drawer lives on this page.
       // (The leading stays the close button; the drawer opens by edge swipe.)

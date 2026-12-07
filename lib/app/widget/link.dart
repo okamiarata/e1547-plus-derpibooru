@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:app_links/app_links.dart';
 import 'package:e1547/app/app.dart';
+import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
 
 class AppLinkHandler extends StatefulWidget {
@@ -30,7 +31,7 @@ class _AppLinkHandlerState extends State<AppLinkHandler> {
         url.toString(),
       );
       if (action != null) {
-        widget.navigatorKey.currentState!.popUntil((route) => false);
+        resetNavigatorTo(widget.navigatorKey.currentState!, '/');
         action();
       } else {
         await launch(url.toString());

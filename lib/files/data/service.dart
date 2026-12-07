@@ -1,32 +1,131 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:mime/mime.dart';
 
+/// Downloads through the identity's [Dio], so media requests
+/// carry the same user agent and session as page requests.
+///
+/// Two guards keep a grid burst from turning into black tiles:
+/// at most [maxConcurrentPerHost] downloads per host run at
+/// once (a favorites page fires dozens of thumb requests in
+/// one frame, and CDNs answer that burst with 403/429), and a
+/// transient answer (403/408/429/5xx, or a connection/timeout
+/// error) is retried with backoff before the cache ever sees
+/// the failure. A 404/304 is reported as-is: the cache reads
+/// the status itself, and evicts on 404.
 class DioFileService extends FileService {
-  DioFileService(this.dio, {this.receiveTimeout = const Duration(seconds: 30)});
+  DioFileService(
+    this.dio, {
+    this.receiveTimeout = const Duration(seconds: 30),
+    this.maxConcurrentPerHost = 8,
+    this.maxRetries = 2,
+    this.retryDelay = const Duration(milliseconds: 700),
+  });
 
   final Dio dio;
 
   final Duration receiveTimeout;
+  final int maxConcurrentPerHost;
+  final int maxRetries;
+  final Duration retryDelay;
+
+  /// Slots are shared across service instances: the file cache
+  /// is rebuilt per identity, but the CDN burst limit is not.
+  static final Map<String, _HostSlots> _slots = {};
+
+  static bool _transientStatus(int status) =>
+      status == 403 ||
+      status == 408 ||
+      status == 429 ||
+      (status >= 500 && status < 600);
 
   @override
   Future<FileServiceResponse> get(
     String url, {
     Map<String, String>? headers,
-  }) async => DioFileServiceResponse(
-    await dio.get<ResponseBody>(
-      url,
-      options: Options(
-        responseType: ResponseType.stream,
-        headers: headers,
-        receiveTimeout: receiveTimeout,
-        // The cache reads the status itself, and evicts on 404.
-        validateStatus: (status) => true,
-      ),
-    ),
-  );
+  }) async {
+    final String host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
+    final _HostSlots slots = _slots.putIfAbsent(
+      host,
+      () => _HostSlots(maxConcurrentPerHost),
+    );
+    slots.limit = maxConcurrentPerHost;
+    await slots.acquire();
+    try {
+      for (int attempt = 0; ; attempt++) {
+        try {
+          final Response<ResponseBody> response = await dio.get<ResponseBody>(
+            url,
+            options: Options(
+              responseType: ResponseType.stream,
+              headers: headers,
+              receiveTimeout: receiveTimeout,
+              validateStatus: (status) => true,
+            ),
+          );
+          final int status = response.statusCode ?? 0;
+          if (_transientStatus(status) && attempt < maxRetries) {
+            // Drain so the connection is reusable, then retry.
+            await response.data?.stream.drain<void>().catchError((_) {});
+            await Future<void>.delayed(retryDelay * (attempt + 1));
+            continue;
+          }
+          if (status != 200) {
+            // The cache never reads a non-200 body (304 keeps
+            // the file, 404 evicts it); drain it here so the
+            // connection is reusable.
+            await response.data?.stream.drain<void>().catchError((_) {});
+          }
+          return DioFileServiceResponse(response);
+        } on DioException catch (error) {
+          final bool transient =
+              error.type == DioExceptionType.connectionTimeout ||
+              error.type == DioExceptionType.receiveTimeout ||
+              error.type == DioExceptionType.sendTimeout ||
+              error.type == DioExceptionType.connectionError;
+          if (!transient || attempt >= maxRetries) rethrow;
+          await Future<void>.delayed(retryDelay * (attempt + 1));
+        }
+      }
+    } finally {
+      // The slot caps request starts, which is where a CDN
+      // decides to 429 a burst. Holding it until the body is
+      // read would deadlock a caller that collects responses
+      // before reading them.
+      slots.release();
+    }
+  }
+}
+
+/// A counting semaphore for one host's downloads.
+class _HostSlots {
+  _HostSlots(this.limit);
+
+  int limit;
+  int _running = 0;
+  final List<Completer<void>> _waiting = [];
+
+  Future<void> acquire() {
+    if (_running < limit) {
+      _running++;
+      return Future<void>.value();
+    }
+    final Completer<void> waiter = Completer<void>();
+    _waiting.add(waiter);
+    return waiter.future;
+  }
+
+  void release() {
+    if (_waiting.isNotEmpty) {
+      // Hand the slot straight to the next waiter.
+      _waiting.removeAt(0).complete();
+    } else if (_running > 0) {
+      _running--;
+    }
+  }
 }
 
 class DioFileServiceResponse implements FileServiceResponse {

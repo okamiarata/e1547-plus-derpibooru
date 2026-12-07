@@ -127,7 +127,7 @@ class _PostReportScreenState extends State<PostReportScreen> {
           appBar: DefaultAppBar(
             elevation: 0,
             title: Text('Post #${widget.post.id}'),
-            leading: const CloseButton(),
+            leading: const PageCloseButton(),
           ),
           floatingActionButtonLocation: Handedness.of(
             context,

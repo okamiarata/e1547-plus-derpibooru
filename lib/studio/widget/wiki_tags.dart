@@ -65,7 +65,7 @@ class _WikiTagsPageState extends State<WikiTagsPage> {
     super.didChangeDependencies();
     final ModalRoute<Object?>? route = ModalRoute.of(context);
     final String? path = route?.settings.name;
-    if (route != null && route.isFirst && path != null) {
+    if (route != null && route.isCurrent && path != null) {
       context.read<RouterDrawerController?>()?.setDrawerSelectionPath(path);
     }
   }

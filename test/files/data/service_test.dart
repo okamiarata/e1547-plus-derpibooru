@@ -97,6 +97,84 @@ void main() {
       expect(response.statusCode, 404);
     });
 
+    test('retries a transient 429 instead of failing the tile', () async {
+      int calls = 0;
+      respond = (request) {
+        calls++;
+        if (calls < 3) {
+          request.response
+            ..statusCode = 429
+            ..close();
+        } else {
+          request.response
+            ..statusCode = 200
+            ..headers.contentType = ContentType('image', 'jpeg')
+            ..add([1, 2, 3])
+            ..close();
+        }
+      };
+
+      final response = await DioFileService(
+        dio,
+        retryDelay: const Duration(milliseconds: 1),
+      ).get(url('/thumb.jpg'));
+
+      expect(response.statusCode, 200);
+      expect(calls, 3);
+      expect(await response.content.expand((chunk) => chunk).toList(), [
+        1,
+        2,
+        3,
+      ]);
+    });
+
+    test('does not retry a 404', () async {
+      int calls = 0;
+      respond = (request) {
+        calls++;
+        request.response
+          ..statusCode = 404
+          ..close();
+      };
+
+      final response = await DioFileService(
+        dio,
+        retryDelay: const Duration(milliseconds: 1),
+      ).get(url('/gone.jpg'));
+
+      expect(response.statusCode, 404);
+      expect(calls, 1);
+    });
+
+    test('caps concurrent downloads per host', () async {
+      int running = 0;
+      int peak = 0;
+      respond = (request) async {
+        running++;
+        peak = peak > running ? peak : running;
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        running--;
+        request.response
+          ..statusCode = 200
+          ..headers.contentType = ContentType('image', 'jpeg')
+          ..add([7])
+          ..close();
+      };
+
+      final DioFileService service = DioFileService(
+        dio,
+        maxConcurrentPerHost: 2,
+      );
+      final List<FileServiceResponse> responses = await Future.wait([
+        for (int i = 0; i < 6; i++) service.get(url('/t$i.jpg')),
+      ]);
+      for (final FileServiceResponse response in responses) {
+        await response.content.drain<void>();
+      }
+
+      expect(peak, lessThanOrEqualTo(2));
+    });
+
     test('falls back to no extension when the type is unknown', () async {
       respond = (request) => request.response
         ..statusCode = 200

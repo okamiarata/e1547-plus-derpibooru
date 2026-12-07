@@ -452,7 +452,10 @@ extension LinkOnTapExtension on LinkParser {
     VoidCallback navWrapper(WidgetBuilder builder, [bool root = false]) {
       return () {
         if (root) {
-          Navigator.of(context).popUntil((route) => false);
+          // Reset to Home first, keeping it beneath the pushed
+          // page: popping every route left the target as the
+          // only route, where back leaves the app.
+          resetNavigatorTo(Navigator.of(context), '/');
         }
         Navigator.of(context).push(MaterialPageRoute(builder: builder));
       };

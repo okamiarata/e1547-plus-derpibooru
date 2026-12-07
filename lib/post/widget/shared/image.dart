@@ -150,8 +150,54 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
   ImageStream? _stream;
   late final ImageStreamListener _listener = ImageStreamListener(
     (image, synchronousCall) => image.dispose(),
-    onError: (error, stackTrace) {},
+    // A failed load must not stay held: the listener keeps the
+    // errored completer alive in the image cache, so every
+    // rebuild of this tile replays the same failure and the
+    // tile stays black until a different URL (the detail
+    // preview) replaces it. Evict and retry instead.
+    onError: (error, stackTrace) => _scheduleRetry(),
   );
+
+  int _attempt = 0;
+  String? _retryUrl;
+  Timer? _retryTimer;
+
+  static const int _maxRetries = 3;
+
+  void _scheduleRetry() {
+    final String? url = _url;
+    if (url == null || _attempt >= _maxRetries) return;
+    if (_retryUrl == url && _retryTimer != null) return;
+    _retryUrl = url;
+    _retryTimer?.cancel();
+    _retryTimer = Timer(Duration(milliseconds: 900 * (_attempt + 1)), () {
+      _retryTimer = null;
+      if (!mounted || _url != url) return;
+      // Drop the failed entry from both caches so the retry
+      // really goes back to the network.
+      final BaseCacheManager cacheManager = context.read<BaseCacheManager>();
+      PaintingBinding.instance.imageCache.evict(
+        CachedNetworkImageProvider(
+          url,
+          headers: mediaHttpHeaders(url),
+          cacheManager: cacheManager,
+        ),
+      );
+      unawaited(
+        Future<void>(() async {
+          try {
+            await cacheManager.removeFile(url);
+          } on Object {
+            // A cache that cannot evict still gets the retry.
+          }
+        }),
+      );
+      _stream?.removeListener(_listener);
+      _stream = null;
+      _held = null;
+      setState(() => _attempt++);
+    });
+  }
 
   String? get _url =>
       switch (widget.size) {
@@ -196,11 +242,18 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
   @override
   void didUpdateWidget(RawPostImageWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (_url != _retryUrl) {
+      _attempt = 0;
+      _retryUrl = null;
+      _retryTimer?.cancel();
+      _retryTimer = null;
+    }
     _hold();
   }
 
   @override
   void dispose() {
+    _retryTimer?.cancel();
     _stream?.removeListener(_listener);
     super.dispose();
   }
@@ -232,6 +285,9 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
     }
 
     return CachedNetworkImage(
+      // A new key per attempt: the failed widget state must not
+      // be reused for the retry.
+      key: ValueKey<String>('$url#$_attempt'),
       fit: widget.fit,
       fadeInDuration: fades,
       fadeOutDuration: fades,
@@ -240,7 +296,10 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       cacheManager: context.read<BaseCacheManager>(),
       errorWidget: (context, url, error) {
         load?.report(url, ImageFailed(error));
-        if (!widget.stacked) return const SizedBox.shrink();
+        _scheduleRetry();
+        // Never a silent black tile: show the failure while the
+        // retry above runs, and keep showing it if retries run
+        // out.
         return defaultErrorBuilder(context, url, error);
       },
       progressIndicatorBuilder: widget.showProgress || widget.stacked

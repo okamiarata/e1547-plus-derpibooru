@@ -16,6 +16,20 @@ class RouterDrawerDestination {
 
 typedef RouterDrawerSettingCallback = bool Function(BuildContext context);
 
+/// Resets the stack to [path] with Home (`/`) underneath it.
+///
+/// A section opened as the only route is a trap: its close
+/// button cannot pop and the Android back button leaves the
+/// app instead of returning anywhere (the failed Profile page
+/// did exactly this). Keeping Home beneath every reset target
+/// makes back/close land on Home, like a pushed section.
+void resetNavigatorTo(NavigatorState navigator, String path) {
+  navigator.pushNamedAndRemoveUntil('/', (_) => false);
+  if (path != '/') {
+    navigator.pushNamed(path);
+  }
+}
+
 class NamedRouterDrawerDestination<T extends Widget>
     extends RouterDrawerDestination {
   const NamedRouterDrawerDestination({
@@ -143,9 +157,7 @@ class RouterDrawer extends StatelessWidget {
           title: Text(destination.name),
           leading: destination.icon,
           onTap: destination.unique
-              ? () => Navigator.of(
-                  context,
-                ).pushNamedAndRemoveUntil(destination.path, (_) => false)
+              ? () => resetNavigatorTo(Navigator.of(context), destination.path)
               : () {
                   Scaffold.maybeOf(context)?.closeDrawer();
                   Navigator.of(context).pushNamed(destination.path);
@@ -163,11 +175,29 @@ class RouterDrawer extends StatelessWidget {
   }
 }
 
+/// Whether [route] is a drawer section: the root route, or a
+/// named destination route. Sections reset from the drawer now
+/// sit above Home (see [resetNavigatorTo]), so `isFirst` alone
+/// no longer identifies them and the drawer highlight stayed
+/// on Home.
+bool _isDrawerSection(BuildContext context, ModalRoute<dynamic> route) {
+  // Only the visible section owns the selection: Home beneath a
+  // reset section must not reclaim it on every rebuild.
+  if (!route.isCurrent) return false;
+  if (route.isFirst) return true;
+  final RouterDrawerController? controller = context
+      .watch<RouterDrawerController?>();
+  return controller?.destinations.any(
+        (destination) => destination.path == route.settings.name,
+      ) ??
+      false;
+}
+
 mixin RouterDrawerEntryWidget<T extends StatefulWidget> on State<T> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (ModalRoute.of(context)!.isFirst) {
+    if (_isDrawerSection(context, ModalRoute.of(context)!)) {
       context.watch<RouterDrawerController?>()?.setDrawerSelection<T>();
     }
   }
@@ -187,7 +217,7 @@ class _RouterDrawerEntryState<T extends Widget>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (ModalRoute.of(context)!.isFirst) {
+    if (_isDrawerSection(context, ModalRoute.of(context)!)) {
       context.watch<RouterDrawerController?>()?.setDrawerSelection<T>();
     }
   }

@@ -27,7 +27,7 @@ class WikiLoadingPage extends StatelessWidget {
         isEmpty: state.data == null,
         loadingBuilder: (context, child) => Scaffold(
           appBar: AppBar(
-            leading: const CloseButton(),
+            leading: const PageCloseButton(),
             title: Text(id != null ? 'Wiki #$id' : 'Wiki $title'),
           ),
           body: child(context),

@@ -187,7 +187,7 @@ class _PostEditPageState extends State<PostEditPage> {
         child: Scaffold(
           extendBodyBehindAppBar: true,
           appBar: TransparentAppBar(
-            child: AppBar(leading: const CloseButton()),
+            child: AppBar(leading: const PageCloseButton()),
           ),
           floatingActionButtonLocation: Handedness.of(
             context,
