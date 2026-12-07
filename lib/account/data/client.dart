@@ -664,8 +664,7 @@ class AccountClient with Disposable {
               ),
             HttpHeaders.userAgentHeader:
                 philomenaBrowserUserAgent(identity.headers) ??
-                dio.options.headers[HttpHeaders.userAgentHeader] ??
-                redditUserAgent,
+                redditBrowserUserAgent,
           },
           validateStatus: (status) => status != null && status < 500,
         ),
@@ -702,6 +701,24 @@ class AccountClient with Disposable {
       );
     }
     if (data is! String || redditLoggedInUsername(data) == null) {
+      // The home markup may not name the user even signed in;
+      // /api/me.json is the identity endpoint — a name there
+      // proves the session too.
+      try {
+        final Object? me = await redditJsonGet(
+          dio,
+          '/api/me.json',
+          delay: redditDelay,
+          allowGuestFallback: false,
+        );
+        if (redditResponseProvesSession(path: '/api/me.json', data: me)) {
+          return;
+        }
+      } on RedditChallengeException {
+        rethrow;
+      } on RedditException {
+        // Fall through to the expired verdict below.
+      }
       throw const RedditSessionExpiredException();
     }
   }

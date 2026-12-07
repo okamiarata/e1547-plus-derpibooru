@@ -25,6 +25,15 @@ const String redditDefaultSubreddit = 'furry';
 const String redditSubredditHeader = 'X-Reddit-Subreddit';
 const String redditUserAgent = 'android:net.e1547.fluffyhoof:21.2.1';
 
+/// Browser agent for Reddit JSON reads. The phone browser loads
+/// guest JSON fine while the app agent gets the bot wall
+/// (2026-12-06 phone report: guest and session both blocked),
+/// so reads present a browser agent — the captured WebView one
+/// when a session exists, this otherwise.
+const String redditBrowserUserAgent =
+    'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 '
+    '(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+
 /// Cookie names that carry a Reddit website session.
 /// `reddit_session` is the principal logged-in cookie (the one
 /// old-Reddit JSON reads); `token_v2` is its modern companion
@@ -833,9 +842,12 @@ Future<Object?> _redditJsonGetOnce(
           // Signed-in requests present the browser agent the
           // session was captured under (on the Dio's base
           // headers); guests identify the app.
-          'User-Agent': signedIn
-              ? (_dioHeader(dio, 'User-Agent') ?? redditUserAgent)
-              : redditUserAgent,
+          'User-Agent': () {
+            final String? base = _dioHeader(dio, 'User-Agent');
+            return (base != null && base.startsWith('Mozilla/'))
+                ? base
+                : redditBrowserUserAgent;
+          }(),
           if (cookie != null) 'Cookie': cookie,
         },
         extra: {if (guestFallback) redditGuestFallbackExtra: true},
@@ -939,17 +951,18 @@ RedditException _redditRefusal(
   required bool signedIn,
   int? status,
 }) {
+  final String suffix = status != null ? ' (HTTP $status)' : '';
   if (data is String && isRedditChallengeHtml(data)) {
-    return const RedditChallengeException();
+    return RedditChallengeException('$redditChallengeHelp$suffix');
   }
   if (signedIn &&
       (status == 401 || (data is String && isRedditLoginHtml(data)))) {
-    return const RedditSessionExpiredException();
+    return RedditSessionExpiredException('$redditSessionExpiredHelp$suffix');
   }
   if (signedIn) {
-    return const RedditBlockedException(redditSignedBlockedHelp);
+    return RedditBlockedException('$redditSignedBlockedHelp$suffix');
   }
-  return const RedditBlockedException();
+  return RedditBlockedException('$redditBlockedHelp$suffix');
 }
 
 Duration? _retryAfter(Headers? headers) {

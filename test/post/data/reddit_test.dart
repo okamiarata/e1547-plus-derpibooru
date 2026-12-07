@@ -605,7 +605,7 @@ void main() {
         redditPostNumericId('bbb'),
       );
       expect(adapter.requests.last.uri.queryParameters['after'], 't3_aaa');
-      expect(adapter.requests.first.headers['User-Agent'], redditUserAgent);
+      expect(adapter.requests.first.headers['User-Agent'], redditBrowserUserAgent);
     });
 
     test('gallery is media-only, text posts stay out of the grid', () async {
@@ -752,7 +752,7 @@ void main() {
       expect(adapter.requests, hasLength(2));
       expect(adapter.requests.first.headers['Cookie'], 'reddit_session=stale');
       expect(adapter.requests.last.headers['Cookie'], isNull);
-      expect(adapter.requests.last.headers['User-Agent'], redditUserAgent);
+      expect(adapter.requests.last.headers['User-Agent'], redditBrowserUserAgent);
       expect(adapter.requests.last.extra[redditGuestFallbackExtra], isTrue);
     });
 

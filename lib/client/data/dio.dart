@@ -84,10 +84,8 @@ Dio createDefaultDio(
         // with the adapter's agent. Other hosts keep the app's
         // agent, which identifies the app.
         HttpHeaders.userAgentHeader: isRedditHost(identity.host)
-            ? (hasRedditSession(identity.headers)
-                  ? philomenaBrowserUserAgent(identity.headers) ??
-                        redditUserAgent
-                  : redditUserAgent)
+            ? (philomenaBrowserUserAgent(identity.headers) ??
+                  redditBrowserUserAgent)
             : isPhilomenaHost(identity.host) ||
                   isFurAffinityHost(identity.host) ||
                   isPixivHost(identity.host)
