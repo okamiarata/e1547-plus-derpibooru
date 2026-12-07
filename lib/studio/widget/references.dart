@@ -10,6 +10,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter_sub/flutter_sub.dart';
+import 'package:open_filex/open_filex.dart';
 
 /// Pure filter for the reference library, kept testable outside
 /// the widget: [workId] selects one linked work, [categoryValue]
@@ -970,6 +971,26 @@ bool _isImagePath(String path) {
   }.contains(clean.substring(dot + 1));
 }
 
+bool _isPdfPath(String path) =>
+    path.trim().toLowerCase().split('?').first.endsWith('.pdf');
+
+/// Opens a local reference file with the system viewer
+/// ("Open with"): a PDF reference has no in-app renderer, and
+/// treating it as an image left a broken tile with no way out.
+/// Failures are shown, never silent.
+Future<void> openLocalReferenceFile(
+  BuildContext context,
+  File file, {
+  String? type,
+}) async {
+  final OpenResult result = await OpenFilex.open(file.path, type: type);
+  if (result.type != ResultType.done && context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Could not open file: ${result.message}')),
+    );
+  }
+}
+
 /// Opens a resolved link post in the normal gallery detail page —
 /// the same [PostDetail] the gallery opens, with tags, source,
 /// uploader, favorites and comments. The References page has no
@@ -1299,7 +1320,12 @@ class _LocalFileTile extends StatelessWidget {
         }
         return _ReferenceTileShell(
           reference: reference,
-          media: _referenceMediaPlaceholder(context, Icons.attach_file),
+          media: _referenceMediaPlaceholder(
+            context,
+            _isPdfPath(reference.path)
+                ? Icons.picture_as_pdf
+                : Icons.attach_file,
+          ),
           onTap: () => onOpenViewer(localFile: file),
           onLongPress: onEdit,
         );
@@ -1817,6 +1843,37 @@ class ReferenceViewerPage extends StatelessWidget {
   Widget _localMedia(BuildContext context, File file) {
     if (_isVideo) {
       return _ReferenceVideoPlayer(url: file.path);
+    }
+    if (!_isImagePath(reference.path)) {
+      // PDF (or any non-image file): no in-app renderer, so
+      // offer the system viewer instead of a broken image.
+      final bool pdf = _isPdfPath(reference.path);
+      return Card(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(pdf ? Icons.picture_as_pdf : Icons.attach_file, size: 64),
+              const SizedBox(height: 12),
+              Text(
+                pdf ? 'PDF document' : 'File',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 12),
+              FilledButton.icon(
+                onPressed: () => openLocalReferenceFile(
+                  context,
+                  file,
+                  type: pdf ? 'application/pdf' : null,
+                ),
+                icon: const Icon(Icons.open_in_new),
+                label: const Text('Open'),
+              ),
+            ],
+          ),
+        ),
+      );
     }
     return InkWell(
       onTap: () => openMediaViewer(

@@ -95,6 +95,7 @@ dependencies:
   saf_stream: ^0.12.0
   saf_util: ^0.11.0
   xml: ^7.1.0
+  open_filex: ^5.0.0
 
 dev_dependencies:
   flutter_test:
