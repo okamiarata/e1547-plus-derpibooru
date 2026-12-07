@@ -243,7 +243,7 @@ class UploadClient {
     if (!isPhilomenaHost(identity.host)) {
       throw UnsupportedError(
         'Uploads are only supported on Philomena sites '
-        '(Derpibooru, Tantabus, Furbooru, Ponybooru).',
+        '(Derpibooru, Tantabus, Furbooru).',
       );
     }
     final String? key = philomenaApiKey(identity.headers);

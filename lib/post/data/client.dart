@@ -267,7 +267,7 @@ class PostClient {
     if (_isPhilomena) {
       throw UnsupportedError(
         '$action is not supported on Philomena hosts '
-        '(Derpibooru, Furbooru, Ponybooru, Tantabus).',
+        '(Derpibooru, Furbooru, Tantabus).',
       );
     }
   }
@@ -1262,7 +1262,7 @@ class PostClient {
     if (!_isPhilomena) {
       throw UnsupportedError(
         'Pools for comics and series are only supported on Philomena '
-        'hosts (Derpibooru, Furbooru, Ponybooru, Tantabus).',
+        'hosts (Derpibooru, Furbooru, Tantabus).',
       );
     }
     // A pool cover is one search per visible tile, so on a mobile

@@ -32,7 +32,7 @@ Future<String?> furAffinitySessionCookie(BuildContext context) async {
 /// appears, so the user does not have to type them by hand.
 ///
 /// Supported links (anything else throws [CharacterTagSyncException]):
-/// - Philomena (Derpibooru, Tantabus, Furbooru, Ponybooru):
+/// - Philomena (Derpibooru, Tantabus, Furbooru):
 ///   `…/images/<id>` → `GET /api/v1/json/images/<id>`, `tags`.
 /// - e621 family (e621, e926, blep.art): `…/posts/<id>` →
 ///   `GET /posts/<id>.json`, the `tags` category map flattened.

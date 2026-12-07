@@ -24,9 +24,9 @@ class SourcePreset {
   /// login is the `a` + `b` website session cookies).
   bool get isFurAffinity => isFurAffinityHost(host);
 
-  /// Whether the site is Twitter / X (read-only, guest-only: search
-  /// through a Nitter instance, profiles/tweets through FxTwitter
-  /// v2 — no account, no sign-in).
+  /// Whether the site is Twitter / X. No Twitter preset is offered
+  /// for now (see [sourcePresets]); this stays for identities and
+  /// links the user already has.
   bool get isTwitter => isTwitterHost(host);
 
   /// Whether the site is DeviantArt (read-only, guest-only: public
@@ -72,14 +72,23 @@ class SourcePreset {
   bool get isWildDream => isWildDreamHost(host);
 }
 
-/// The sites the app supports, in picker order.
+/// The sites offered in the picker, in picker order.
+///
+/// Ponybooru and Twitter / X deliberately have no preset
+/// (2026-12-07): Ponybooru fails and Derpibooru covers that place,
+/// and Twitter through Nitter is paused — a future Twitter source
+/// would use the official API or twitterapi.io, which need paid
+/// credits this unfunded project does not buy for now, so Bluesky
+/// below is the offered alternative. The Twitter/Nitter code and
+/// research stay in the app, and an identity the user already has
+/// for either site keeps working; removing a preset deletes no
+/// user data.
 const List<SourcePreset> sourcePresets = [
   SourcePreset(name: 'e621', host: 'https://e621.net'),
   SourcePreset(name: 'e926', host: 'https://e926.net'),
   SourcePreset(name: 'Derpibooru', host: 'https://derpibooru.org'),
   SourcePreset(name: 'Tantabus', host: 'https://tantabus.ai'),
   SourcePreset(name: 'Furbooru', host: 'https://furbooru.org'),
-  SourcePreset(name: 'Ponybooru', host: 'https://ponybooru.org'),
   // Danbooru family, not Philomena: blep.art answers the e621 v2
   // API exactly like e621, so no adapter is needed and
   // isPhilomena is false for it automatically.
@@ -88,11 +97,6 @@ const List<SourcePreset> sourcePresets = [
   // HTML with the `a` + `b` website session cookies, so
   // isFurAffinity is true for it and isPhilomena false.
   SourcePreset(name: 'FurAffinity', host: 'https://furaffinity.net'),
-  // Twitter / X is read-only and guest-only: search goes through a
-  // Nitter instance (configurable in the source's settings) and
-  // profiles, tweets, threads and trends through FxTwitter v2, so
-  // isTwitter is true for it and there is no sign-in.
-  SourcePreset(name: 'Twitter / X', host: 'https://x.com'),
   // DeviantArt is read-only and guest-only: galleries and text
   // search go through the public RSS backend
   // (backend.deviantart.com) and the detail page through oEmbed —

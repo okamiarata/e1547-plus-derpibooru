@@ -2,7 +2,7 @@ import 'package:deep_pick/deep_pick.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 
-/// Parses Philomena (Derpibooru, Furbooru, Ponybooru, Tantabus) image JSON into the
+/// Parses Philomena (Derpibooru, Furbooru, Tantabus) image JSON into the
 /// app's [Post] model.
 ///
 /// Philomena image shape (verified against

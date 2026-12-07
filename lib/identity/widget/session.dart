@@ -794,8 +794,11 @@ class FurAffinityWebSessionSection extends StatelessWidget {
 /// active Twitter identity's Nitter instance did not answer the
 /// last availability check: search is dead even though the trends
 /// home still loads (FxTwitter is up), so the dot alone would not
-/// say why. Tapping it opens the Edit account page, where the
-/// "Nitter instance" can be changed. Hidden on other hosts, and
+/// say why. Twitter/Nitter are not offered for now (2026-12-07),
+/// so there is no instance field to change: the warning only
+/// explains the failure and names Bluesky as the alternative,
+/// while the existing identity and its stored instance stay
+/// untouched. Hidden on other hosts, and
 /// until the first check has run (or the instance answers again).
 class TwitterNitterInstanceWarning extends StatelessWidget {
   const TwitterNitterInstanceWarning({super.key});
@@ -828,11 +831,12 @@ class TwitterNitterInstanceWarning extends StatelessWidget {
               )) {
                 (true, true) =>
                   'Nitter search and FxTwitter did not answer — '
-                      'Twitter reads may not load. Tap to change '
-                      'the Nitter instance.',
+                      'Twitter reads may not load. Bluesky is '
+                      'the offered alternative.',
                 (true, false) =>
                   'No Nitter instance answered search — search '
-                      'will not load. Tap to change instance.',
+                      'will not load. Bluesky is the offered '
+                      'alternative.',
                 _ =>
                   'FxTwitter did not answer — profiles, tweets '
                       'and trends may not load. Search is checked '

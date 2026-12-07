@@ -55,15 +55,6 @@ const List<WikiSite> galleryWikiSites = [
     sourceHost: 'furbooru.org',
   ),
   WikiSite(
-    id: 'ponybooru-tags',
-    name: 'Ponybooru Tags',
-    apiUrl: 'https://ponybooru.org/api/v1/json/search/tags',
-    articleUrl: 'https://ponybooru.org/tags/',
-    supportsExtracts: false,
-    kind: WikiSiteKind.philomena,
-    sourceHost: 'ponybooru.org',
-  ),
-  WikiSite(
     id: 'urban-dictionary',
     name: 'Urban Dictionary',
     apiUrl: 'https://api.urbandictionary.com/v0/define',

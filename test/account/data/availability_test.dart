@@ -917,9 +917,13 @@ void main() {
       expect(find.textContaining('did not answer'), findsNothing);
     });
 
-    testWidgets('Twitter form shows all eight Nitter suggestions', (
+    testWidgets('Twitter form offers no Nitter field or suggestions', (
       tester,
     ) async {
+      // Twitter/Nitter are not offered for now (2026-12-07): even a
+      // manually typed x.com host gets no Nitter instance field and
+      // no suggestion chips. The code stays for existing
+      // identities, whose stored instance is carried unchanged.
       await tester.pumpWidget(
         env.app(
           const Scaffold(
@@ -932,16 +936,20 @@ void main() {
       );
       await tester.pump();
 
+      expect(find.text('Nitter instance'), findsNothing);
       for (final String instance in twitterNitterInstanceSuggestions) {
         expect(
           find.text(
             '${Uri.parse(instance).host} '
             '(${twitterNitterInstanceCapability(instance)})',
           ),
-          findsOneWidget,
+          findsNothing,
         );
       }
-      expect(find.byType(ActionChip), findsNWidgets(8));
+      // The preset picker offers neither Twitter nor Ponybooru,
+      // and keeps Bluesky as the alternative.
+      expect(find.text('Twitter / X'), findsNothing);
+      expect(find.text('Ponybooru'), findsNothing);
     });
   });
 

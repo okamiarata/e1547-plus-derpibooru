@@ -1650,7 +1650,7 @@ class _UploadPageState extends State<UploadPage> {
                         children: [
                           const Text(
                             'No account can upload yet. Add a Derpibooru, '
-                            'Tantabus, Furbooru, Ponybooru, e621, e926 or '
+                            'Tantabus, Furbooru, e621, e926 or '
                             'blep.art account with an API key first, or a '
                             'FurAffinity account with a website session.',
                           ),

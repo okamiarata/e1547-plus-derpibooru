@@ -37,7 +37,7 @@ a one-off debug key: uninstall them before installing a newer
 release; from v21.2.1-derpibooru.3 on, all fork builds share one
 signing key and install over each other.
 
-Derpibooru and Tantabus (like Furbooru and Ponybooru) run on
+Derpibooru and Tantabus (like Furbooru) run on
 Philomena, a different API from e621's, so the fork adapts Philomena
 to be read by the app: it translates e621 searches into Philomena
 queries, maps Philomena posts and tags onto e1547's models, reads
@@ -52,8 +52,7 @@ and how to build the APK.
 1. In the app, add an account with the site's host:
    - Derpibooru: `https://derpibooru.org`
    - Tantabus: `https://tantabus.ai`
-   - (Also Furbooru: `https://furbooru.org`, Ponybooru:
-     `https://ponybooru.org`.)
+   - (Also Furbooru: `https://furbooru.org`.)
 2. Enter your **username** (not your email) and your **API key**.
    Philomena has no password login for its API: the key is a token
    from your account settings on the website (Derpibooru:

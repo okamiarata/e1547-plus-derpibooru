@@ -266,13 +266,15 @@ String twitterEncodeNitterCookies() => jsonEncode({
 });
 
 /// Message shown when a Nitter instance does not answer a search:
-/// the instance is down, rate-limited, or challenging — the fix is
-/// to try another instance in the source's settings.
+/// the instance is down, rate-limited, or challenging. Twitter
+/// through Nitter is not offered for now (2026-12-07) and there is
+/// no instance field to change, so the message names Bluesky as
+/// the offered alternative; the code and any existing identity
+/// stay untouched.
 const String twitterNitterInstanceHelp =
     'The Nitter instance did not answer the search. Instances go '
-    'down and challenge often — try another one: open this source, '
-    'tap Edit, and change the "Nitter instance" to one from the '
-    'suggested list.';
+    'down and challenge often, and Twitter through Nitter is not '
+    'offered for now — Bluesky is the offered alternative.';
 
 /// Delay hook for Twitter retries/failover. Production waits for
 /// real; tests record the requested delays instead of sleeping.

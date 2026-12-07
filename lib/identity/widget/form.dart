@@ -38,10 +38,14 @@ class _AccountFormState extends State<AccountForm> {
         ? OmittedPasswordTextInputFormatter.passwordOmitted
         : null,
   );
-  // The Nitter instance Twitter searches run through (per-identity
-  // config, stored in the headers map — never sent as a header).
-  // A stored value is shown when editing; a new Twitter source
-  // starts on the default instance.
+  // The Nitter instance an existing Twitter identity searches
+  // through (per-identity config, stored in the headers map —
+  // never sent as a header). Twitter/Nitter are not offered as an
+  // option or preset for now (2026-12-07; Bluesky is the offered
+  // alternative), so no field edits this: the controller only
+  // carries the stored value through an edit unchanged, and a
+  // manually typed Twitter host starts on the default instance.
+  // The code and research stay; no user data is deleted.
   late final TextEditingController nitterController = TextEditingController(
     text:
         widget.identity?.headers?[twitterNitterInstanceHeader] ??
@@ -139,9 +143,10 @@ class _AccountFormState extends State<AccountForm> {
     final bool furAffinity = isFurAffinityHost(hostController.text);
     final bool pixiv = isPixivHost(hostController.text);
     final bool redditHost = isRedditHost(hostController.text);
-    // Twitter search runs through a Nitter instance, stored as
-    // per-identity config in the headers map (never sent as a
-    // header). An empty field falls back to the default instance.
+    // An existing Twitter identity keeps its stored Nitter
+    // instance (per-identity config in the headers map, never sent
+    // as a header) through this edit unchanged; there is no field
+    // for it while Twitter/Nitter are not offered.
     final bool twitter = isTwitterHost(hostController.text);
     final bool reddit = redditHost;
     showDialog(
@@ -245,9 +250,6 @@ class _AccountFormState extends State<AccountForm> {
                 if (isFurAffinityHost(hostController.text)) {
                   return const _FurAffinityAddInfoCard();
                 }
-                if (isTwitterHost(hostController.text)) {
-                  return const _TwitterAddInfoCard();
-                }
                 if (isBlueskyHost(hostController.text)) {
                   return const _BlueskyAddInfoCard();
                 }
@@ -272,65 +274,6 @@ class _AccountFormState extends State<AccountForm> {
                 return const SizedBox.shrink();
               },
             ),
-          ListenableBuilder(
-            listenable: hostController,
-            builder: (context, _) {
-              if (!isTwitterHost(hostController.text)) {
-                return const SizedBox.shrink();
-              }
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    controller: nitterController,
-                    keyboardType: TextInputType.url,
-                    decoration: const InputDecoration(
-                      labelText: 'Nitter instance',
-                      border: OutlineInputBorder(),
-                      prefixIcon: Icon(Icons.search),
-                      helperText:
-                          'Searches start through this Nitter '
-                          'instance and fail over to the verified '
-                          'instances below if it does not answer.',
-                      helperMaxLines: 3,
-                    ),
-                    validator: (value) {
-                      final String trimmed = value?.trim() ?? '';
-                      if (trimmed.isEmpty) return null;
-                      final String withScheme = trimmed.contains('://')
-                          ? trimmed
-                          : 'https://$trimmed';
-                      final Uri? uri = Uri.tryParse(withScheme);
-                      if (uri == null ||
-                          uri.host.isEmpty ||
-                          !uri.host.contains('.')) {
-                        return 'Enter a valid instance URL, e.g. '
-                            'https://nitter.click';
-                      }
-                      return null;
-                    },
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    children: [
-                      for (final String suggestion
-                          in twitterNitterInstanceSuggestions)
-                        ActionChip(
-                          label: Text(
-                            '${Uri.parse(suggestion).host}'
-                            '${twitterNitterInstanceCapability(suggestion) == null ? '' : ' (${twitterNitterInstanceCapability(suggestion)})'}',
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                          onPressed: () => nitterController.text = suggestion,
-                        ),
-                    ],
-                  ),
-                ],
-              );
-            },
-          ),
           ListenableBuilder(
             listenable: hostController,
             builder: (context, _) {
@@ -636,51 +579,6 @@ class _FurAffinityAddInfoCard extends StatelessWidget {
                     'FurAffinity has no API key: right after adding, '
                     'sign in on the website to connect your session. '
                     'Without it, nothing loads at all.',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Tells the user, before submitting, that a Twitter / X source is
-/// read-only and guest-only: there is no account, search runs
-/// through the Nitter instance below (which can go down or start
-/// challenging, and can be changed later in the source's settings),
-/// and profiles and tweets come from the FxTwitter proxy.
-class _TwitterAddInfoCard extends StatelessWidget {
-  const _TwitterAddInfoCard();
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      margin: const EdgeInsets.only(bottom: 12),
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Icon(Icons.info_outline, size: 20),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Read-only, no account',
-                    style: Theme.of(context).textTheme.titleSmall,
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Twitter has no free API: searches run through '
-                    'the Nitter instance below, and profiles, tweets '
-                    'and trends through the FxTwitter proxy. There is '
-                    'no sign-in, no likes and no posting.',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ],

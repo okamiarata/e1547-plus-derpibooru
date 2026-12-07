@@ -349,14 +349,19 @@ Pagination sends `page` and `per_page`; when no limit is given,
 Each Philomena site has its own filters, so the "Everything"
 filter id is looked up per host (`philomenaFilterIds` /
 `philomenaFilterIdForHost` in `lib/shared/data/philomena.dart`):
-Derpibooru's is `56027`, Tantabus's is `2`. Every search and
-image request sends that host's id. Verified live: a search for
-`explicit` with the right id returns **558,746 results** on
-Derpibooru and **45,766** on Tantabus (vs **0** with each site's
+Derpibooru's is `56027`, Tantabus's and Furbooru's are `2`. Every
+search and image request sends that host's id. Verified live: a
+search for `explicit` with the right id returns **558,746
+results** on Derpibooru, **45,766** on Tantabus and **103,227**
+on Furbooru (2026-12-07; its /filters page names id `2`
+"Everything" and id `1` "Default") vs **0** with each site's
 default filter for anonymous users — Derpibooru's is id `100073`,
-"Default"; Tantabus's is id `1`, "Default"). Hosts with no
-verified filter id in the map (Furbooru, Ponybooru) send no
-`filter_id` and use the site default filter. "Everything" is
+"Default"; Tantabus's and Furbooru's are id `1`, "Default".
+Hosts with no verified filter id in the map send no `filter_id`
+and use the site default filter; Ponybooru has no entry and no
+preset or wiki source since 2026-12-07 (the site fails and
+Derpibooru covers that place), while an identity or link the
+user already has stays recognized and keeps its site default. "Everything" is
 each site's system filter of that name, verified on its /filters
 page — name "Everything", "This filter won't filter anything out
 at all", no hidden or spoilered tags.

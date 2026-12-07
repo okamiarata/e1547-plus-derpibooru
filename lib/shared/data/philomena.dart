@@ -1,4 +1,4 @@
-/// Philomena (Derpibooru, Furbooru, Ponybooru, Tantabus) support.
+/// Philomena (Derpibooru, Furbooru, Tantabus) support.
 ///
 /// e1547 is written against the e621/Danbooru API. Philomena sites expose a
 /// different API (`/api/v1/json/...`), so hosts in [philomenaHosts] take a
@@ -522,6 +522,11 @@ Map<int, PhilomenaInteraction> parsePhilomenaInteractions(dynamic json) {
 }
 
 /// Hosts that speak the Philomena API instead of the e621/Danbooru API.
+///
+/// Ponybooru stays recognized here so an identity or link the user
+/// already has keeps working; it is no longer offered as a preset
+/// or wiki source (2026-12-07, the site fails and Derpibooru covers
+/// that place). Recognizing a host never deletes user data.
 const Set<String> philomenaHosts = {
   'derpibooru.org',
   'furbooru.org',
@@ -554,11 +559,17 @@ bool isPhilomenaHost(String host) =>
 ///
 /// Each Philomena site has its own filters: the "Everything" filter
 /// (no hidden or spoilered tags) is id `56027` on Derpibooru and id
-/// `2` on Tantabus, both verified live (an anonymous search for
-/// `explicit` returns 558,746 results on Derpibooru and 45,766 on
-/// Tantabus with it, vs 0 with the site default filter — so this
-/// shows NSFW content). Hosts with no verified filter id here send
-/// no `filter_id` and use the site default filter.
+/// `2` on Tantabus and on Furbooru, all verified live (an anonymous
+/// search for `explicit` returns 558,746 results on Derpibooru,
+/// 45,766 on Tantabus and 103,227 on Furbooru with it, vs 0 with
+/// each site default filter — so this shows NSFW content, the same
+/// base filter Derpibooru uses when NSFW content is enabled;
+/// Furbooru joined the map 2026-12-07 and its /filters page names
+/// id `2` "Everything" with id `1` as "Default"). Hosts with no
+/// verified filter id here send no `filter_id` and use the site
+/// default filter; Ponybooru has no entry on purpose, since it is
+/// no longer offered (an existing identity keeps its site default,
+/// nothing is deleted).
 ///
 /// Enabled at the user's request (2026-11-28): explicit content appears
 /// in searches, with no denylist in front of it by default — use the
@@ -569,6 +580,7 @@ bool isPhilomenaHost(String host) =>
 const Map<String, int> philomenaFilterIds = {
   'derpibooru.org': 56027,
   'tantabus.ai': 2,
+  'furbooru.org': 2,
 };
 
 /// The "Everything" filter id for [host] (a full URL or bare

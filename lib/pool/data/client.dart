@@ -543,7 +543,7 @@ class PoolClient {
     if (!_isPhilomena) {
       throw UnsupportedError(
         'Galleries are only supported on Philomena hosts '
-        '(Derpibooru, Furbooru, Ponybooru, Tantabus).',
+        '(Derpibooru, Furbooru, Tantabus).',
       );
     }
     final List<String> clauses = [];

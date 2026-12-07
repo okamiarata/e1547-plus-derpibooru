@@ -245,7 +245,7 @@ class CommentClient {
       // so editing is not supported on Philomena hosts.
       throw UnsupportedError(
         'Editing comments is not supported on Philomena hosts '
-        '(Derpibooru, Furbooru, Ponybooru, Tantabus).',
+        '(Derpibooru, Furbooru, Tantabus).',
       );
     }
     await dio.patch(
@@ -319,7 +319,7 @@ class CommentClient {
       // in the JSON API, and none on the website either.
       throw UnsupportedError(
         'Comment votes are not supported on Philomena hosts '
-        '(Derpibooru, Furbooru, Ponybooru, Tantabus).',
+        '(Derpibooru, Furbooru, Tantabus).',
       );
     }
     return dio
