@@ -160,6 +160,7 @@ class ApikeyFormField extends StatefulWidget {
     this.canOmit = false,
     this.philomena = false,
     this.bluesky = false,
+    this.soFurry = false,
   });
 
   final TextEditingController controller;
@@ -174,6 +175,11 @@ class ApikeyFormField extends StatefulWidget {
   /// (grouped lowercase/digits, e.g. `xxxx-xxxx-xxxx-xxxx`), not
   /// an API key — only non-empty is checked, never a strict shape.
   final bool bluesky;
+
+  /// Whether the host is SoFurry: the field is a Personal
+  /// Access Token the user created in their own account
+  /// settings — only non-empty is checked.
+  final bool soFurry;
 
   @override
   State<ApikeyFormField> createState() => _ApikeyFormFieldState();
@@ -194,10 +200,17 @@ class _ApikeyFormFieldState extends State<ApikeyFormField> {
         autocorrect: false,
         controller: widget.controller,
         decoration: InputDecoration(
-          labelText: widget.bluesky ? 'App password' : 'API key',
+          labelText: widget.bluesky
+              ? 'App password'
+              : widget.soFurry
+              ? 'Personal Access Token'
+              : 'API key',
           helperText: widget.bluesky
               ? 'Create one in Bluesky Settings → App passwords. '
                     'Never use your main password here.'
+              : widget.soFurry
+              ? 'Create one in SoFurry Settings → Personal '
+                    'Access Tokens. Never use your main password here.'
               : null,
           helperMaxLines: 3,
           border: const OutlineInputBorder(),
@@ -231,12 +244,22 @@ class _ApikeyFormFieldState extends State<ApikeyFormField> {
             if (widget.bluesky) {
               return 'You must provide an app password.';
             }
+            if (widget.soFurry) {
+              return 'You must provide a Personal Access Token.';
+            }
             return 'You must provide an API key.\n'
                 'e.g. $apiKeyExample';
           }
 
           if (widget.canOmit &&
               value == OmittedPasswordTextInputFormatter.passwordOmitted) {
+            return null;
+          }
+
+          if (widget.soFurry) {
+            if (value.trim().length < 4) {
+              return 'That token looks too short.';
+            }
             return null;
           }
 

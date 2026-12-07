@@ -66,6 +66,13 @@ class Client with Disposable {
     onHeadersChanged: onHeadersChanged,
   );
 
+  /// The SoFurry sign-in (PAT/OAuth) shared by the
+  /// post/pool/account clients of this identity.
+  late final SoFurrySessionStore soFurrySession = SoFurrySessionStore(
+    headers: identity.headers,
+    onHeadersChanged: onHeadersChanged,
+  );
+
   late final AccountClient accounts = AccountClient(
     dio: dio,
     identity: identity,
@@ -73,6 +80,7 @@ class Client with Disposable {
     postsService: posts,
     blueskySession: blueskySession,
     deviantArtSession: deviantArtSession,
+    soFurrySession: soFurrySession,
   );
   late final UserClient users = UserClient(
     dio: dio,
@@ -87,6 +95,7 @@ class Client with Disposable {
     identity: identity,
     blueskySession: blueskySession,
     deviantArtSession: deviantArtSession,
+    soFurrySession: soFurrySession,
   );
 
   late final TagClient tags = TagClient(dio: dio);
@@ -101,6 +110,7 @@ class Client with Disposable {
     dio: dio,
     identity: identity,
     deviantArtSession: deviantArtSession,
+    soFurrySession: soFurrySession,
   );
   // TODO: add Sets
 

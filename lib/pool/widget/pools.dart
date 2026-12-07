@@ -77,6 +77,19 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
         body: LimitedWidthLayout(child: const DeviantArtCollectionsPage()),
       );
     }
+    if (isSoFurryHost(client.host)) {
+      // SoFurry has no pools: the Pools page lists the
+      // account's own folders instead (guest sees the honest
+      // sign-in/search message).
+      return AdaptiveScaffold(
+        appBar: const DefaultAppBar(
+          title: Text('Pools'),
+          actions: [ContextDrawerButton()],
+        ),
+        drawer: const RouterDrawer(),
+        body: LimitedWidthLayout(child: const SoFurryFoldersPage()),
+      );
+    }
     // Sources without pools say so honestly instead of running a
     // pool query that can only fail ("Failed to load pools").
     final String? noPoolsMessage = isYerfHost(client.host)

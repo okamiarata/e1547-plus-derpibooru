@@ -100,11 +100,14 @@ class AccountClient with Disposable {
     this.redditDelay,
     BlueskySessionStore? blueskySession,
     DeviantArtSessionStore? deviantArtSession,
+    SoFurrySessionStore? soFurrySession,
   }) : blueskySession =
            blueskySession ?? BlueskySessionStore(headers: identity.headers),
        deviantArtSession =
            deviantArtSession ??
-           DeviantArtSessionStore(headers: identity.headers);
+           DeviantArtSessionStore(headers: identity.headers),
+       soFurrySession =
+           soFurrySession ?? SoFurrySessionStore(headers: identity.headers);
 
   final Dio dio;
   final Identity identity;
@@ -125,6 +128,9 @@ class AccountClient with Disposable {
   /// clients, so a refresh during the availability probe
   /// persists instead of stranding the account on dead tokens.
   final DeviantArtSessionStore deviantArtSession;
+
+  /// The SoFurry sign-in (PAT/OAuth) shared with post/pool.
+  final SoFurrySessionStore soFurrySession;
 
   late final BlueskyApiClient _bluesky = BlueskyApiClient(
     dio: dio,
@@ -625,6 +631,18 @@ class AccountClient with Disposable {
       wildDreamListPageFromHtml(html);
       return;
     }
+    if (isSoFurryHost(identity.host)) {
+      if (hasSoFurrySession(identity.headers)) {
+        // Signed in: own folders prove the PAT/OAuth session
+        // against the official API.
+        await SoFurryApiClient(dio: dio, store: soFurrySession).ownFolders();
+        return;
+      }
+      // Guest: no browse endpoint exists to probe, and probing
+      // a random author would be noise. The preset is complete
+      // as guest; author/likes/folder reads prove themselves.
+      return;
+    }
     if (isTailspaceHost(identity.host)) {
       // Custom Host only: the browse list proves the site
       // answers and still serves comic cards.
@@ -776,6 +794,7 @@ class AccountClient with Disposable {
     if (isFursuitDbHost(identity.host)) return;
     if (isTailspaceHost(identity.host)) return;
     if (isWildDreamHost(identity.host)) return;
+    if (isSoFurryHost(identity.host)) return;
     try {
       if (!listEquals(previous.denylist, traits.denylist)) {
         Map<String, dynamic> body = {
@@ -805,7 +824,8 @@ class AccountClient with Disposable {
         isAnthroArtHost(identity.host) ||
         isFursuitDbHost(identity.host) ||
         isTailspaceHost(identity.host) ||
-        isWildDreamHost(identity.host)) {
+        isWildDreamHost(identity.host) ||
+        isSoFurryHost(identity.host)) {
       return null;
     }
     if (isPixivHost(identity.host)) {

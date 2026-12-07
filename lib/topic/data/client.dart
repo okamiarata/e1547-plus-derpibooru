@@ -33,6 +33,9 @@ class TopicClient {
     if (isWildDreamHost(identity.host)) {
       throw UnsupportedError('Forums are not available on WildDream.');
     }
+    if (isSoFurryHost(identity.host)) {
+      throw UnsupportedError('Forums are not available on SoFurry.');
+    }
     if (isFursuitDbHost(identity.host)) {
       throw UnsupportedError('Forums are not available on db.fursuit.me.');
     }

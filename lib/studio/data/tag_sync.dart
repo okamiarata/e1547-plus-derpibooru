@@ -112,6 +112,16 @@ CharacterPublicationLink? parseCharacterPublicationLink(String link) {
       wildDream.postId != null) {
     return (host: 'wilddream.net', kind: 'wilddream', id: wildDream.postId!);
   }
+  final SoFurryLink? soFurry = parseSoFurryLink(link);
+  if (soFurry != null && soFurry.kind == 'post') {
+    return (
+      host: 'sofurry.com',
+      kind: 'sofurry',
+      id: registerSoFurryPostRef(
+        SoFurryPostRef(submissionId: soFurry.submissionId!),
+      ),
+    );
+  }
   final TailspaceLink? tailspace = parseTailspaceLink(link);
   if (tailspace != null && tailspace.kind == 'comic') {
     return (
@@ -356,6 +366,24 @@ Future<CharacterTagSyncResult> syncCharacterTagsFromLink(
         if (tags.isEmpty) {
           throw const CharacterTagSyncException(
             'No tags found on that WildDream post.',
+          );
+        }
+        return CharacterTagSyncResult(
+          tags: tags,
+          source: parsed.host,
+          link: link,
+        );
+      case 'sofurry':
+        final Post? post = await fetchSoFurryPostByLink(dio, link);
+        if (post == null) {
+          throw const CharacterTagSyncException(
+            'That SoFurry submission is unavailable.',
+          );
+        }
+        final List<String> tags = post.tags['general'] ?? const [];
+        if (tags.isEmpty) {
+          throw const CharacterTagSyncException(
+            'No tags found on that SoFurry submission.',
           );
         }
         return CharacterTagSyncResult(

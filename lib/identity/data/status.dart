@@ -117,6 +117,17 @@ IdentityStatus identityStatus(Identity identity) {
     // is fully set up.
     return IdentityStatus.ok;
   }
+  if (isSoFurryHost(identity.host)) {
+    // SoFurry has both modes: guest is a complete setup
+    // (public author/likes/folder/detail reads), signed-in is
+    // complete while its PAT/OAuth tokens are stored. A
+    // username without tokens is a warning, never an error,
+    // because guest browsing still works.
+    if (identity.username == null) return IdentityStatus.ok;
+    return hasSoFurrySession(identity.headers)
+        ? IdentityStatus.ok
+        : IdentityStatus.warning;
+  }
   if (isRedditHost(identity.host)) {
     // Reddit has both modes: guest is a complete setup (public
     // JSON where Reddit serves it), signed-in is complete while

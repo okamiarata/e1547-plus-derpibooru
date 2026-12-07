@@ -15,9 +15,12 @@ class PoolClient {
     this.twitterRetryDelay,
     this.twitterNitterInstances,
     DeviantArtSessionStore? deviantArtSession,
+    SoFurrySessionStore? soFurrySession,
   }) : deviantArtSession =
            deviantArtSession ??
-           DeviantArtSessionStore(headers: identity.headers);
+           DeviantArtSessionStore(headers: identity.headers),
+       soFurrySession =
+           soFurrySession ?? SoFurrySessionStore(headers: identity.headers);
 
   final Dio dio;
   final Identity identity;
@@ -25,6 +28,9 @@ class PoolClient {
   /// The DeviantArt OAuth session for this identity (the Pools
   /// page lists collections/gallery folders through it).
   final DeviantArtSessionStore deviantArtSession;
+
+  /// The SoFurry sign-in (the Pools page lists own folders).
+  final SoFurrySessionStore soFurrySession;
 
   /// Test hooks for Twitter failover pacing/instance order.
   final TwitterRetryDelay? twitterRetryDelay;
@@ -64,6 +70,8 @@ class PoolClient {
   bool get _isTailspace => isTailspaceHost(identity.host);
 
   bool get _isWildDream => isWildDreamHost(identity.host);
+
+  bool get _isSoFurry => isSoFurryHost(identity.host);
 
   /// Query parameters authenticating a Philomena request, or empty
   /// when anonymous.
@@ -118,6 +126,11 @@ class PoolClient {
     if (_isWildDream) {
       throw UnsupportedError('Pools are not available on WildDream.');
     }
+    if (_isSoFurry) {
+      throw UnsupportedError(
+        'Pools are not available on SoFurry; your folders are on the Pools page.',
+      );
+    }
     if (_isFurAffinity) {
       // FurAffinity has no pools (its folders are not pools).
       throw UnsupportedError('Pools are not available on FurAffinity.');
@@ -167,6 +180,11 @@ class PoolClient {
     }
     if (_isWildDream) {
       throw UnsupportedError('Pools are not available on WildDream.');
+    }
+    if (_isSoFurry) {
+      throw UnsupportedError(
+        'Pools are not available on SoFurry; your folders are on the Pools page.',
+      );
     }
     if (_isFurAffinity) {
       throw UnsupportedError('Pools are not available on FurAffinity.');

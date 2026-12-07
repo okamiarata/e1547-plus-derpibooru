@@ -90,6 +90,10 @@ class ClientFactory {
     if (isFurAffinityHost(host)) {
       return null;
     }
+    if (isSoFurryHost(host)) {
+      // The PAT is created in the user's own account settings.
+      return soFurryPatCreateUrl;
+    }
     return switch (normalizeHostUrl(host)) {
       _e621Host || _e926Host => '$host/api_keys',
       _ => null,

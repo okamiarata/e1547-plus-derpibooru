@@ -1,0 +1,503 @@
+/// SoFurry (sofurry.com) Gallery support.
+///
+/// SoFurry is an official preset: its AUP contemplates API
+/// applications, the official API at `api.sofurry.com` accepts a
+/// per-user Personal Access Token (PAT), and OAuth discovery at
+/// `developer.sofurry.com` publishes an authorization-code flow
+/// with PKCE (`plain`/`S256`). Discovery lists only
+/// `client_secret_basic`/`client_secret_post` token-endpoint
+/// auth — no public-client `none` — so the OAuth attempt in
+/// `sofurry_oauth.dart` sends no secret (none is embedded in the
+/// app or repo, ever) and reports honestly if SoFurry demands
+/// one; the PAT sign-in is the functional path either way.
+///
+/// Guest reads use the site's public JSON (the routes gallery-dl
+/// uses): author gallery / likes / folder through
+/// `/api/profile?handle=…&tab=…`, and the submission detail
+/// through `/s/<id>.data`. No browse/search endpoint is
+/// verified, so there is no global home/search: the home grid
+/// shows the signed-in user's own gallery, and search accepts
+/// `user:`/`fav:`/`folder:`/`id:` (see [soFurrySearchQuery]).
+/// Adult content is hidden from guests by the site; a PAT/OAuth
+/// token is retried as Bearer on a refused read, but whether
+/// that unlocks Adult is unverified and never promised.
+const String soFurryBaseUrl = 'https://sofurry.com';
+
+/// The official API base (PAT/OAuth Bearer).
+const String soFurryApiBase = 'https://api.sofurry.com';
+
+/// Where a user creates a Personal Access Token.
+const String soFurryPatCreateUrl =
+    'https://www.sofurry.com/settings/pat-create';
+
+/// Message shown when SoFurry does not answer.
+const String soFurryUnavailableHelp =
+    'SoFurry did not answer. Check your connection and try again.';
+
+/// The honest browse/search limit, shown wherever a global
+/// browse or text search is attempted.
+const String soFurryNoBrowseHelp =
+    'SoFurry has no verified browse/search endpoint for the app '
+    'yet, so there is no global home or text search. Open an '
+    'author with user:<handle>, their likes with fav:<handle>, '
+    'a folder with folder:<handle>/<folder-id>, one submission '
+    'with id:<submission-id>, or paste a sofurry.com link.';
+
+class SoFurryException implements Exception {
+  const SoFurryException(this.message, {this.statusCode, this.error});
+
+  final String message;
+  final int? statusCode;
+  final String? error;
+
+  @override
+  String toString() => message;
+}
+
+/// Whether [host] (a full URL or a bare hostname) is a SoFurry
+/// host. The site also answers on `www.sofurry.com`.
+bool isSoFurryHost(String host) => _normalizedHostName(host) == 'sofurry.com';
+
+String _normalizedHostName(String host) {
+  String name = host.trim().toLowerCase();
+  final Uri? uri = Uri.tryParse(name);
+  if (uri != null && uri.host.isNotEmpty) {
+    name = uri.host;
+  } else {
+    name = name.split('/').first;
+  }
+  if (name.startsWith('www.')) name = name.substring(4);
+  return name;
+}
+
+/// The canonical SoFurry URL of a submission.
+String soFurryPostUrl(String submissionId) =>
+    '$soFurryBaseUrl/s/${Uri.encodeComponent(submissionId)}';
+
+/// The canonical SoFurry URL of a user's profile.
+String soFurryUserUrl(String handle) =>
+    '$soFurryBaseUrl/u/${Uri.encodeComponent(handle)}';
+
+/// A parsed SoFurry link: a submission (`/s/<id>`) or a user
+/// (`/u/<handle>`).
+class SoFurryLink {
+  const SoFurryLink({required this.kind, this.submissionId, this.handle});
+
+  /// `post` or `user`.
+  final String kind;
+  final String? submissionId;
+  final String? handle;
+
+  String get url =>
+      kind == 'user' ? soFurryUserUrl(handle!) : soFurryPostUrl(submissionId!);
+}
+
+bool _isSoFurryHandle(String value) =>
+    RegExp(r'^[A-Za-z0-9_.-]+$').hasMatch(value);
+
+bool _isSoFurrySubmissionId(String value) =>
+    RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(value);
+
+/// Parses a SoFurry link into a submission or a user, or `null`
+/// when it is not one. Query strings and fragments are ignored.
+SoFurryLink? parseSoFurryLink(String link) {
+  final Uri? uri = Uri.tryParse(link.trim());
+  if (uri == null || uri.host.isEmpty) return null;
+  if (uri.scheme != 'http' && uri.scheme != 'https') return null;
+  if (!isSoFurryHost(uri.host)) return null;
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .map(Uri.decodeComponent)
+      .toList();
+  if (segments.length >= 2 && segments[0] == 's') {
+    if (!_isSoFurrySubmissionId(segments[1])) return null;
+    return SoFurryLink(kind: 'post', submissionId: segments[1]);
+  }
+  if (segments.length >= 2 && segments[0] == 'u') {
+    if (!_isSoFurryHandle(segments[1])) return null;
+    return SoFurryLink(kind: 'user', handle: segments[1]);
+  }
+  return null;
+}
+
+/// The stable e1547 id of a SoFurry submission: FNV-1a hash of
+/// the string submission id, masked to a positive 31-bit int
+/// (the Bluesky/Yerf pattern). The registry below keeps the
+/// mapping back to the submission id.
+int soFurryPostId(String submissionId) => _fnv1a31('sofurry/s/$submissionId');
+
+/// The e1547 id of one extra content file of a multi-file
+/// submission (index 1..n; index 0 is the parent itself).
+int soFurryChildPostId(String submissionId, int index) =>
+    _fnv1a31('sofurry/s/$submissionId#$index');
+
+/// The e1547 id of a SoFurry user (hash of the handle).
+int soFurryUserId(String handle) =>
+    _fnv1a31('sofurry/u/${handle.toLowerCase()}');
+
+int _fnv1a31(String key) {
+  int hash = 0x811c9dc5;
+  for (int i = 0; i < key.length; i++) {
+    hash ^= key.codeUnitAt(i);
+    hash = (hash * 0x01000193) & 0x7fffffff;
+  }
+  return hash == 0 ? 1 : hash;
+}
+
+/// What the app knows about one SoFurry post beyond its numeric
+/// id: the submission id and which content file it is.
+class SoFurryPostRef {
+  const SoFurryPostRef({required this.submissionId, this.contentIndex = 0});
+
+  final String submissionId;
+  final int contentIndex;
+}
+
+final Map<int, SoFurryPostRef> _soFurryPostRefs = {};
+
+/// Records [ref] under its numeric id and returns that id.
+int registerSoFurryPostRef(SoFurryPostRef ref) {
+  final int id = ref.contentIndex == 0
+      ? soFurryPostId(ref.submissionId)
+      : soFurryChildPostId(ref.submissionId, ref.contentIndex);
+  _soFurryPostRefs[id] = ref;
+  return id;
+}
+
+/// The ref recorded for [id], or `null` when this run has not
+/// seen the submission (or its link) yet.
+SoFurryPostRef? soFurryPostRefForId(int id) => _soFurryPostRefs[id];
+
+/// Test seam: forget every registered ref.
+void clearSoFurryPostRefs() => _soFurryPostRefs.clear();
+
+/// SoFurry rating value to e1547 rating name: Clean `0` -> `s`,
+/// Mature `10` -> `q`, Adult `20` -> `e` (the official upload
+/// values; string forms accepted too). Unknown values read as
+/// `e` — hidden under the default denylist rather than shown.
+String soFurryRatingName(Object? value) {
+  if (value is num) {
+    return switch (value.round()) {
+      0 => 's',
+      10 => 'q',
+      _ => 'e',
+    };
+  }
+  return switch (value?.toString().trim().toLowerCase()) {
+    '0' || 'clean' || 'general' || 'safe' => 's',
+    '10' || 'mature' => 'q',
+    _ => 'e',
+  };
+}
+
+/// Whether a submission type/category value is Writing
+/// (category `20`, Short Story `21`, Book `22`).
+bool soFurryIsWriting(Object? type, [Object? category]) {
+  bool matches(Object? value) {
+    if (value is num) return value == 20 || value == 21 || value == 22;
+    final String text = value?.toString().trim().toLowerCase() ?? '';
+    return text == '20' ||
+        text == '21' ||
+        text == '22' ||
+        text.contains('writing') ||
+        text.contains('story') ||
+        text.contains('book') ||
+        text.contains('poetry') ||
+        text.contains('text');
+  }
+
+  return matches(type) || matches(category);
+}
+
+enum SoFurryQueryKind { home, user, likes, folder, post }
+
+class SoFurrySearchQuery {
+  const SoFurrySearchQuery({
+    required this.kind,
+    this.handle,
+    this.folderId,
+    this.submissionId,
+    this.rating,
+    this.writingOnly = false,
+  });
+
+  final SoFurryQueryKind kind;
+  final String? handle;
+  final String? folderId;
+  final String? submissionId;
+
+  /// `s`, `q` or `e`, filtered from each item's rating.
+  final String? rating;
+
+  /// `type:writing` — keep only Writing submissions.
+  final bool writingOnly;
+}
+
+/// Translates the Gallery tag box to SoFurry reads.
+///
+/// - empty: home (the signed-in user's own gallery; guests get
+///   the honest no-browse message from the client)
+/// - `user:<handle>` / `uploader:` / `artist:`: author gallery
+/// - `fav:<handle>` / `likes:<handle>`: that user's likes
+///   (`fav:me` is resolved by the client to the signed-in user)
+/// - `folder:<handle>/<folder-id>` (or `folder:<folder-id>`
+///   together with `user:<handle>`): one folder
+/// - `id:<submission-id>`: one submission detail
+/// - `rating:s|q|e`, `type:writing`: client-side filters
+/// - plain words: no verified search endpoint, so this throws
+///   [soFurryNoBrowseHelp] instead of inventing a search
+SoFurrySearchQuery soFurrySearchQuery(String tags) {
+  String? handle;
+  String? likesHandle;
+  String? folderId;
+  String? submissionId;
+  String? rating;
+  bool writingOnly = false;
+  final List<String> words = [];
+
+  for (final String raw in tags.trim().split(RegExp(r'\s+'))) {
+    if (raw.isEmpty) continue;
+    String token = raw.trim();
+    if (token.startsWith('~')) token = token.substring(1);
+    if (token.isEmpty) continue;
+    final String lower = token.toLowerCase();
+    String value() => token.substring(token.indexOf(':') + 1).trim();
+    if (lower.startsWith('user:') ||
+        lower.startsWith('uploader:') ||
+        lower.startsWith('artist:')) {
+      final String name = value().replaceFirst('@', '');
+      if (_isSoFurryHandle(name)) handle = name;
+    } else if (lower.startsWith('fav:') || lower.startsWith('likes:')) {
+      final String name = value().replaceFirst('@', '');
+      if (_isSoFurryHandle(name)) likesHandle = name;
+    } else if (lower.startsWith('folder:')) {
+      final String rest = value();
+      final int slash = rest.indexOf('/');
+      if (slash > 0) {
+        final String owner = rest.substring(0, slash).replaceFirst('@', '');
+        if (_isSoFurryHandle(owner)) handle = owner;
+        folderId = rest.substring(slash + 1);
+      } else {
+        folderId = rest;
+      }
+      if (folderId.isEmpty) folderId = null;
+    } else if (lower.startsWith('id:')) {
+      final String id = value();
+      if (_isSoFurrySubmissionId(id)) submissionId = id;
+    } else if (lower == 'rating:s' || lower == '-rating:e') {
+      rating = 's';
+    } else if (lower == 'rating:q') {
+      rating = 'q';
+    } else if (lower == 'rating:e') {
+      rating = 'e';
+    } else if (lower == 'type:writing' || lower == 'type:story') {
+      writingOnly = true;
+    } else if (lower.startsWith('order:')) {
+      // Lists are newest-first; ordering is not offered.
+    } else if (!lower.contains(':')) {
+      words.add(token);
+    }
+  }
+
+  if (words.isNotEmpty) {
+    throw const SoFurryException(soFurryNoBrowseHelp);
+  }
+  if (submissionId != null) {
+    return SoFurrySearchQuery(
+      kind: SoFurryQueryKind.post,
+      submissionId: submissionId,
+      rating: rating,
+      writingOnly: writingOnly,
+    );
+  }
+  if (folderId != null) {
+    if (handle == null) {
+      throw const SoFurryException(
+        'A SoFurry folder needs its owner: search '
+        'folder:<handle>/<folder-id>.',
+      );
+    }
+    return SoFurrySearchQuery(
+      kind: SoFurryQueryKind.folder,
+      handle: handle,
+      folderId: folderId,
+      rating: rating,
+      writingOnly: writingOnly,
+    );
+  }
+  if (likesHandle != null) {
+    return SoFurrySearchQuery(
+      kind: SoFurryQueryKind.likes,
+      handle: likesHandle,
+      rating: rating,
+      writingOnly: writingOnly,
+    );
+  }
+  if (handle != null) {
+    return SoFurrySearchQuery(
+      kind: SoFurryQueryKind.user,
+      handle: handle,
+      rating: rating,
+      writingOnly: writingOnly,
+    );
+  }
+  return SoFurrySearchQuery(
+    kind: SoFurryQueryKind.home,
+    rating: rating,
+    writingOnly: writingOnly,
+  );
+}
+
+/// Identity-headers keys holding the SoFurry sign-in (PAT or
+/// OAuth). Per-identity config, never sent as HTTP headers of
+/// their own: `createDefaultDio` strips them; only explicit
+/// SoFurry calls send the token as a Bearer header they set.
+const String soFurryUsernameHeader = 'X-SoFurry-Username';
+const String soFurryPatHeader = 'X-SoFurry-PAT';
+const String soFurryAccessTokenHeader = 'X-SoFurry-Access-Token';
+const String soFurryRefreshTokenHeader = 'X-SoFurry-Refresh-Token';
+const String soFurryExpiresAtHeader = 'X-SoFurry-Expires-At';
+const String soFurryScopeHeader = 'X-SoFurry-Scope';
+const String soFurryAuthMethodHeader = 'X-SoFurry-Auth-Method';
+
+const List<String> soFurrySessionHeaders = [
+  soFurryUsernameHeader,
+  soFurryPatHeader,
+  soFurryAccessTokenHeader,
+  soFurryRefreshTokenHeader,
+  soFurryExpiresAtHeader,
+  soFurryScopeHeader,
+  soFurryAuthMethodHeader,
+];
+
+/// One SoFurry sign-in: a PAT the user created in their own
+/// account settings, or OAuth tokens from the PKCE flow. No
+/// password and no client secret exist in this object, ever.
+class SoFurrySession {
+  const SoFurrySession({
+    required this.username,
+    required this.method,
+    this.pat,
+    this.accessToken,
+    this.refreshToken,
+    this.expiresAt,
+    this.scopes = const [],
+  });
+
+  final String username;
+
+  /// `pat` or `oauth`.
+  final String method;
+  final String? pat;
+  final String? accessToken;
+  final String? refreshToken;
+  final DateTime? expiresAt;
+  final List<String> scopes;
+
+  /// The Bearer credential for explicit SoFurry API calls.
+  String? get bearerToken => pat ?? accessToken;
+
+  bool get accessTokenExpired =>
+      expiresAt != null &&
+      DateTime.now().isAfter(expiresAt!.subtract(const Duration(seconds: 60)));
+
+  SoFurrySession copyWith({
+    String? accessToken,
+    String? refreshToken,
+    DateTime? expiresAt,
+    List<String>? scopes,
+  }) => SoFurrySession(
+    username: username,
+    method: method,
+    pat: pat,
+    accessToken: accessToken ?? this.accessToken,
+    refreshToken: refreshToken ?? this.refreshToken,
+    expiresAt: expiresAt ?? this.expiresAt,
+    scopes: scopes ?? this.scopes,
+  );
+
+  Map<String, String> toHeaders() => {
+    soFurryUsernameHeader: username,
+    soFurryAuthMethodHeader: method,
+    if (pat != null) soFurryPatHeader: pat!,
+    if (accessToken != null) soFurryAccessTokenHeader: accessToken!,
+    if (refreshToken != null) soFurryRefreshTokenHeader: refreshToken!,
+    if (expiresAt != null)
+      soFurryExpiresAtHeader: expiresAt!.toUtc().toIso8601String(),
+    if (scopes.isNotEmpty) soFurryScopeHeader: scopes.join(' '),
+  };
+}
+
+String? _string(Object? value) {
+  if (value is! String) return null;
+  final String trimmed = value.trim();
+  return trimmed.isEmpty ? null : trimmed;
+}
+
+/// The stored sign-in in [headers], or `null` for guest.
+SoFurrySession? soFurrySessionFromHeaders(Map<String, String>? headers) {
+  if (headers == null) return null;
+  final String? username = _string(headers[soFurryUsernameHeader]);
+  final String? pat = _string(headers[soFurryPatHeader]);
+  final String? accessToken = _string(headers[soFurryAccessTokenHeader]);
+  if (username == null || (pat == null && accessToken == null)) return null;
+  return SoFurrySession(
+    username: username,
+    method:
+        _string(headers[soFurryAuthMethodHeader]) ??
+        (pat != null ? 'pat' : 'oauth'),
+    pat: pat,
+    accessToken: accessToken,
+    refreshToken: _string(headers[soFurryRefreshTokenHeader]),
+    expiresAt: DateTime.tryParse(headers[soFurryExpiresAtHeader] ?? ''),
+    scopes: (headers[soFurryScopeHeader] ?? '')
+        .split(RegExp(r'\s+'))
+        .where((scope) => scope.isNotEmpty)
+        .toList(),
+  );
+}
+
+/// Whether [headers] hold a SoFurry sign-in (PAT or OAuth).
+bool hasSoFurrySession(Map<String, String>? headers) =>
+    soFurrySessionFromHeaders(headers) != null;
+
+/// A copy of [headers] with every SoFurry session key removed.
+Map<String, String> clearSoFurrySessionHeaders(Map<String, String>? headers) {
+  final Map<String, String> result = Map.of(headers ?? const {});
+  for (final String key in soFurrySessionHeaders) {
+    result.remove(key);
+  }
+  return result;
+}
+
+/// The mutable sign-in state shared by every client of one
+/// identity, persisting through [onHeadersChanged] silently
+/// (the Bluesky/DeviantArt contract).
+class SoFurrySessionStore {
+  SoFurrySessionStore({Map<String, String>? headers, this.onHeadersChanged})
+    : _headers = Map.of(headers ?? const {}),
+      _session = soFurrySessionFromHeaders(headers);
+
+  final void Function(Map<String, String> headers)? onHeadersChanged;
+
+  Map<String, String> _headers;
+  SoFurrySession? _session;
+
+  SoFurrySession? get session => _session;
+  bool get hasSession => _session != null;
+
+  void update(SoFurrySession session) {
+    _session = session;
+    _headers = {
+      ...clearSoFurrySessionHeaders(_headers),
+      ...session.toHeaders(),
+    };
+    onHeadersChanged?.call(Map.of(_headers));
+  }
+
+  void clear() {
+    _session = null;
+    _headers = clearSoFurrySessionHeaders(_headers);
+    onHeadersChanged?.call(Map.of(_headers));
+  }
+}

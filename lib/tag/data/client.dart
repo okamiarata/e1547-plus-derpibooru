@@ -78,6 +78,12 @@ class TagClient {
         'keyword/tag word instead.',
       );
     }
+    if (isSoFurryHost(dio.options.baseUrl)) {
+      throw UnsupportedError(
+        'Tag lists are not available on SoFurry: open an '
+        'author with user:<handle> instead.',
+      );
+    }
     if (isTailspaceHost(dio.options.baseUrl)) {
       throw UnsupportedError(
         'Tag lists are not available on Tailspace: search by '
@@ -133,6 +139,9 @@ class TagClient {
     if (isWildDreamHost(dio.options.baseUrl)) {
       throw UnsupportedError('Tag previews are not available on WildDream.');
     }
+    if (isSoFurryHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Tag previews are not available on SoFurry.');
+    }
     if (isFursuitDbHost(dio.options.baseUrl)) {
       throw UnsupportedError(
         'Tag previews are not available on db.fursuit.me.',
@@ -186,7 +195,8 @@ class TagClient {
         isAnthroArtHost(dio.options.baseUrl) ||
         isFursuitDbHost(dio.options.baseUrl) ||
         isTailspaceHost(dio.options.baseUrl) ||
-        isWildDreamHost(dio.options.baseUrl)) {
+        isWildDreamHost(dio.options.baseUrl) ||
+        isSoFurryHost(dio.options.baseUrl)) {
       return [];
     }
     if (isDeviantArtHost(dio.options.baseUrl) ||
@@ -283,6 +293,9 @@ class TagClient {
     }
     if (isWildDreamHost(dio.options.baseUrl)) {
       throw UnsupportedError('Tag aliases are not available on WildDream.');
+    }
+    if (isSoFurryHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Tag aliases are not available on SoFurry.');
     }
     if (isTailspaceHost(dio.options.baseUrl)) {
       throw UnsupportedError('Tag aliases are not available on Tailspace.');

@@ -65,6 +65,11 @@ Dio createDefaultDio(
   for (final String key in deviantArtSessionHeaders) {
     headers.remove(key);
   }
+  // The SoFurry sign-in (PAT / OAuth tokens) is stored the
+  // same way: only explicit SoFurry calls send it as Bearer.
+  for (final String key in soFurrySessionHeaders) {
+    headers.remove(key);
+  }
   if (isBlueskyHost(identity.host) ||
       isDeviantArtHost(identity.host) ||
       isPixivHost(identity.host) ||
@@ -72,7 +77,8 @@ Dio createDefaultDio(
       isAnthroArtHost(identity.host) ||
       isFursuitDbHost(identity.host) ||
       isTailspaceHost(identity.host) ||
-      isWildDreamHost(identity.host)) {
+      isWildDreamHost(identity.host) ||
+      isSoFurryHost(identity.host)) {
     // A Bluesky identity never carries a Basic Authorization
     // header (sign-in is the app-password session above); drop a
     // stale one so it cannot leak to the API or image hosts.

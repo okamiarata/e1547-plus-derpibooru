@@ -43,6 +43,8 @@ class CommentClient {
 
   bool get _isWildDream => isWildDreamHost(identity.host);
 
+  bool get _isSoFurry => isSoFurryHost(identity.host);
+
   /// Throws when this host has no comments at all.
   void _throwIfNoComments() {
     if (_isTwitter) {
@@ -82,6 +84,11 @@ class CommentClient {
     if (_isWildDream) {
       throw UnsupportedError(
         'Comments are not available in the app for WildDream.',
+      );
+    }
+    if (_isSoFurry) {
+      throw UnsupportedError(
+        'Comments are not available in the app for SoFurry.',
       );
     }
     if (_isTailspace) {

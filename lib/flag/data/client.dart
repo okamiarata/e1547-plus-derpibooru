@@ -31,6 +31,9 @@ class FlagClient {
     if (isWildDreamHost(dio.options.baseUrl)) {
       throw UnsupportedError('Flags are not available on WildDream.');
     }
+    if (isSoFurryHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Flags are not available on SoFurry.');
+    }
     if (isFursuitDbHost(dio.options.baseUrl)) {
       throw UnsupportedError('Flags are not available on db.fursuit.me.');
     }
@@ -66,6 +69,9 @@ class FlagClient {
     }
     if (isWildDreamHost(dio.options.baseUrl)) {
       throw UnsupportedError('Flags are not available on WildDream.');
+    }
+    if (isSoFurryHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Flags are not available on SoFurry.');
     }
     if (isFursuitDbHost(dio.options.baseUrl)) {
       throw UnsupportedError('Flags are not available on db.fursuit.me.');

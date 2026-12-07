@@ -206,6 +206,20 @@ Future<PublicationLinkResolution> resolvePublicationLink(
           host: parsed.host,
           kind: 'wilddream',
         );
+      case 'sofurry':
+        // Writing submissions import the same way: cover,
+        // title/body text and tags as a gallery post.
+        final Post? post = await fetchSoFurryPostByLink(client, link);
+        if (post == null) {
+          return const PublicationLinkFailed(
+            'That SoFurry submission is unavailable.',
+          );
+        }
+        return PublicationLinkResolved(
+          post: post,
+          host: parsed.host,
+          kind: 'sofurry',
+        );
       case 'reddit':
         final Post? post = await fetchRedditPostByLink(client, link);
         if (post == null) {
@@ -234,6 +248,8 @@ Future<PublicationLinkResolution> resolvePublicationLink(
   } on TailspaceException catch (e) {
     return PublicationLinkFailed(e.message);
   } on WildDreamException catch (e) {
+    return PublicationLinkFailed(e.message);
+  } on SoFurryException catch (e) {
     return PublicationLinkFailed(e.message);
   } on Object catch (e) {
     return PublicationLinkFailed('Could not read that post: $e');

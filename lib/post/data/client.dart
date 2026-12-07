@@ -34,11 +34,14 @@ class PostClient {
     this.furAffinityWebToggleFavorite,
     BlueskySessionStore? blueskySession,
     DeviantArtSessionStore? deviantArtSession,
+    SoFurrySessionStore? soFurrySession,
   }) : blueskySession =
            blueskySession ?? BlueskySessionStore(headers: identity.headers),
        deviantArtSession =
            deviantArtSession ??
-           DeviantArtSessionStore(headers: identity.headers);
+           DeviantArtSessionStore(headers: identity.headers),
+       soFurrySession =
+           soFurrySession ?? SoFurrySessionStore(headers: identity.headers);
 
   final Dio dio;
   final PoolClient pools;
@@ -75,6 +78,9 @@ class PostClient {
     dio: dio,
     store: deviantArtSession,
   );
+
+  /// The SoFurry sign-in (PAT/OAuth) for this identity.
+  final SoFurrySessionStore soFurrySession;
 
   /// Viewer like-record URIs by post id, from the last fetch of
   /// each post. Unlike the global post-ref registry these are
@@ -150,6 +156,12 @@ class PostClient {
   /// static mirror as fallback (see `wilddream.dart`).
   bool get _isWildDream => isWildDreamHost(identity.host);
 
+  /// Whether this client talks to SoFurry instead of an
+  /// e621/Danbooru host. Guest author/likes/folder/detail JSON;
+  /// optional PAT/OAuth sign-in; no verified browse/search
+  /// endpoint (see `sofurry.dart`).
+  bool get _isSoFurry => isSoFurryHost(identity.host);
+
   /// db.fursuit.me posts by id (suits and child photos),
   /// cached when a list or detail page is fetched: the detail
   /// fetch merges onto the list card (its main photo and
@@ -180,6 +192,9 @@ class PostClient {
   /// fetched: the detail fetch merges onto the list card
   /// (its thumbnail preview survives).
   final Map<int, Post> _wildDreamPosts = {};
+
+  final Map<int, Post> _soFurryPosts = {};
+  final Map<String, Set<int>> _soFurrySeenIds = {};
 
   final Map<String, Map<int, String?>> _redditCursors = {};
   final Map<String, Set<int>> _redditSeenIds = {};
@@ -372,6 +387,16 @@ class PostClient {
       throw UnsupportedError(
         '$action is not supported on WildDream: the source is '
         'guest-only and read-only.',
+      );
+    }
+  }
+
+  void _throwIfSoFurry(String action) {
+    if (_isSoFurry) {
+      throw UnsupportedError(
+        '$action is not supported on SoFurry in the app: the '
+        'source is read-only here (guest reads, PAT/OAuth '
+        'sign-in for your own folders/likes).',
       );
     }
   }
@@ -885,6 +910,9 @@ class PostClient {
   }
 
   Future<Post> get({required int id, CancelToken? cancelToken}) async {
+    if (_isSoFurry) {
+      return _getSoFurry(id, cancelToken: cancelToken);
+    }
     if (_isAnthroArt) {
       return _getAnthroArt(id, cancelToken: cancelToken);
     }
@@ -1050,7 +1078,8 @@ class PostClient {
         _isAnthroArt ||
         _isFursuitDb ||
         _isTailspace ||
-        _isWildDream) {
+        _isWildDream ||
+        _isSoFurry) {
       // Text-only tweets/posts have no file (the tile shows the
       // unavailable icon and the detail page shows the text), so
       // the file-null filter would drop them: only Flash posts
@@ -1089,6 +1118,14 @@ class PostClient {
     QueryMap? query,
     CancelToken? cancelToken,
   }) async {
+    if (_isSoFurry) {
+      return _searchSoFurry(
+        page: page,
+        limit: limit,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
     if (_isAnthroArt) {
       return _searchAnthroArt(
         page: page,
@@ -1401,7 +1438,8 @@ class PostClient {
         _isAnthroArt ||
         _isFursuitDb ||
         _isTailspace ||
-        _isWildDream) {
+        _isWildDream ||
+        _isSoFurry) {
       // Neither source has a bulk lookup: one detail fetch per
       // id, skipping unavailable ones instead of failing the whole
       // batch. `hidden` has no equivalent and is ignored.
@@ -1487,6 +1525,7 @@ class PostClient {
     _throwIfFursuitDb('Artist recommendations');
     _throwIfTailspace('Artist recommendations');
     _throwIfWildDream('Artist recommendations');
+    _throwIfSoFurry('Artist recommendations');
     return dio
         .get(
           '/posts/$id/similar/artist.json',
@@ -1637,6 +1676,12 @@ class PostClient {
             if (seen.add(post.id)) post,
       ]..sort((a, b) => b.createdAt.compareTo(a.createdAt));
     }
+    if (_isSoFurry) {
+      // No verified SoFurry search endpoint: subscribed tags
+      // cannot be searched, so New Submissions gets nothing
+      // from this source instead of a fake search.
+      return [];
+    }
     if (_isAnthroArt) {
       // Subscribed tags are searched one at a time (multi-tag
       // behaviour on the site is unverified, so joining them
@@ -1783,6 +1828,7 @@ class PostClient {
     _throwIfFursuitDb('Editing posts');
     _throwIfTailspace('Editing posts');
     _throwIfWildDream('Editing posts');
+    _throwIfSoFurry('Editing posts');
     return dio.put('/posts/$id.json', data: FormData.fromMap(data));
   }
 
@@ -1804,6 +1850,7 @@ class PostClient {
     _throwIfFursuitDb('Voting');
     _throwIfTailspace('Voting');
     _throwIfWildDream('Voting');
+    _throwIfSoFurry('Voting');
     if (_isPhilomena) {
       // Philomena votes live on the website, not in the JSON API
       // (there is no vote route under /api/v1/json — verified live:
@@ -1854,6 +1901,24 @@ class PostClient {
         page: page,
         limit: limit,
         query: {'tags': 'fav:${session.username}'},
+        cancelToken: cancelToken,
+      ).then(_filterTwitter);
+    }
+    if (_isSoFurry) {
+      // Favourites are the signed-in user's SoFurry likes.
+      final String? username =
+          soFurrySession.session?.username ?? identity.username;
+      if (username == null) {
+        throw UnsupportedError(
+          'SoFurry favourites need sign-in. Sign in with a '
+          'Personal Access Token in Edit account, or open '
+          'fav:<handle> for any user\'s likes as guest.',
+        );
+      }
+      return _searchSoFurry(
+        page: page,
+        limit: limit,
+        query: {'tags': 'fav:$username'},
         cancelToken: cancelToken,
       ).then(_filterTwitter);
     }
@@ -1948,6 +2013,7 @@ class PostClient {
     _throwIfFursuitDb('Adding server-side favorites');
     _throwIfTailspace('Adding server-side favorites');
     _throwIfWildDream('Adding server-side favorites');
+    _throwIfSoFurry('Adding server-side favorites');
     if (_isPhilomena) {
       // `POST /images/:id/fave` on the website — the JSON API has no
       // fave route (verified live: POST /api/v1/json/images/:id/fave
@@ -1976,6 +2042,7 @@ class PostClient {
     _throwIfFursuitDb('Removing server-side favorites');
     _throwIfTailspace('Removing server-side favorites');
     _throwIfWildDream('Removing server-side favorites');
+    _throwIfSoFurry('Removing server-side favorites');
     if (_isPhilomena) {
       _throwIfPhilomenaAnonymous('Removing server-side favorites');
       _throwIfPhilomenaNoWebSession('Removing server-side favorites');
@@ -3028,6 +3095,136 @@ class PostClient {
       data: {'repo': did, 'collection': 'app.bsky.feed.like', 'rkey': rkey},
     );
     _blueskyLikeUris.remove(postId);
+  }
+
+  // ----------------------------------------------------------------
+  // SoFurry
+  // ----------------------------------------------------------------
+
+  /// One SoFurry submission detail (`GET /s/<id>.data`), merged
+  /// onto the cached list post. A child id returns that extra
+  /// content file of the same submission.
+  Future<Post> _getSoFurry(int id, {CancelToken? cancelToken}) async {
+    SoFurryPostRef? ref = soFurryPostRefForId(id);
+    if (ref == null) {
+      // Recover the submission id from a cached list post's
+      // canonical source URL (the hash alone cannot invert).
+      final Post? cached = _soFurryPosts[id];
+      for (final String source in cached?.sources ?? const <String>[]) {
+        final SoFurryLink? parsed = parseSoFurryLink(source);
+        if (parsed?.submissionId != null) {
+          ref = SoFurryPostRef(submissionId: parsed!.submissionId!);
+          break;
+        }
+      }
+    }
+    if (ref == null) {
+      throw UnsupportedError(
+        'That SoFurry submission is not loaded yet. Open it '
+        'from an author gallery, likes or a folder, or paste '
+        'its sofurry.com link.',
+      );
+    }
+    final Object? payload = await soFurryJsonGet(
+      dio,
+      '$soFurryBaseUrl/s/${ref.submissionId}.data',
+      session: soFurrySession.session,
+      cancelToken: cancelToken,
+    );
+    final List<Post> posts = soFurryPostsFromDetail(
+      payload,
+      submissionId: ref.submissionId,
+      listPost: _soFurryPosts[soFurryPostId(ref.submissionId)],
+    );
+    for (final Post post in posts) {
+      _soFurryPosts[post.id] = post;
+    }
+    for (final Post post in posts) {
+      if (post.id == id) return post;
+    }
+    throw const SoFurryException(
+      'That SoFurry file is unavailable (the submission has '
+      'fewer files now).',
+    );
+  }
+
+  /// SoFurry search: author gallery, likes and folder through
+  /// `/api/profile`, one submission through `id:`, and home as
+  /// the signed-in user's own gallery. Plain words throw the
+  /// honest no-browse message (no verified search endpoint).
+  /// Pagination is the site's 0-based `page=`, deduped across
+  /// the walk.
+  Future<List<Post>> _searchSoFurry({
+    int? page,
+    int? limit,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final SoFurrySearchQuery translated = soFurrySearchQuery(
+      query?['tags'] ?? '',
+    );
+    final int pageNumber = page ?? 1;
+    if (translated.kind == SoFurryQueryKind.post) {
+      if (pageNumber > 1) return [];
+      final int id = registerSoFurryPostRef(
+        SoFurryPostRef(submissionId: translated.submissionId!),
+      );
+      return [await _getSoFurry(id, cancelToken: cancelToken)];
+    }
+    String? handle = translated.handle;
+    if (handle == 'me') {
+      handle = soFurrySession.session?.username ?? identity.username;
+      if (handle == null) {
+        throw const SoFurryException(
+          'fav:me needs SoFurry sign-in. Sign in with a '
+          'Personal Access Token in Edit account, or use '
+          'fav:<handle>.',
+        );
+      }
+    }
+    if (translated.kind == SoFurryQueryKind.home) {
+      handle = soFurrySession.session?.username ?? identity.username;
+      if (handle == null) {
+        throw const SoFurryException(soFurryNoBrowseHelp);
+      }
+    }
+    final String tab = switch (translated.kind) {
+      SoFurryQueryKind.likes => 'likes',
+      SoFurryQueryKind.folder => 'folder',
+      _ => 'gallery',
+    };
+    final String key =
+        '$tab|$handle|${translated.folderId}|${translated.rating}|'
+        '${translated.writingOnly}';
+    final Set<int> seen = _soFurrySeenIds.putIfAbsent(key, () => {});
+    if (pageNumber <= 1) seen.clear();
+    final Object? payload = await soFurryJsonGet(
+      dio,
+      '$soFurryBaseUrl/api/profile',
+      queryParameters: {
+        'handle': handle,
+        'tab': tab,
+        if (translated.folderId != null) 'folder_id': translated.folderId,
+        'page': pageNumber - 1,
+        'per_page': 24,
+      },
+      session: soFurrySession.session,
+      cancelToken: cancelToken,
+    );
+    final ({List<Post> posts, bool hasNextPage}) parsed =
+        soFurryListPageFromJson(payload);
+    for (final Post post in parsed.posts) {
+      _soFurryPosts[post.id] = post;
+    }
+    return parsed.posts
+        .where(
+          (post) =>
+              translated.rating == null ||
+              post.rating.name == translated.rating,
+        )
+        .where((post) => !translated.writingOnly || post.ext == 'txt')
+        .where((post) => seen.add(post.id))
+        .toList();
   }
 
   // ----------------------------------------------------------------

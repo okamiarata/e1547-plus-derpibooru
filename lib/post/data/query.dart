@@ -46,6 +46,11 @@ extension PostQuerying on PostClient {
                   !isWildDreamPartialPost(existing)
               ? existing
               : incoming
+        : isSoFurryHost(identity.host)
+        ? (existing, incoming) =>
+              isSoFurryPartialPost(incoming) && !isSoFurryPartialPost(existing)
+              ? existing
+              : incoming
         : null,
   );
 
@@ -61,7 +66,8 @@ extension PostQuerying on PostClient {
       isFurAffinityHost(identity.host) ||
       isFursuitDbHost(identity.host) ||
       isTailspaceHost(identity.host) ||
-      isWildDreamHost(identity.host);
+      isWildDreamHost(identity.host) ||
+      isSoFurryHost(identity.host);
 
   Query<Post> useGet({required int id, bool? vendored}) => Query(
     cache: queryCache,

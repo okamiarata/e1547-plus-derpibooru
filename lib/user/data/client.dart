@@ -73,6 +73,8 @@ class UserClient {
 
   bool get _isWildDream => isWildDreamHost(identity.host);
 
+  bool get _isSoFurry => isSoFurryHost(identity.host);
+
   // Technically missing users()
   Future<User> get({required int id, CancelToken? cancelToken}) async {
     if (_isAnthroArt) {
@@ -97,6 +99,12 @@ class UserClient {
       throw UnsupportedError(
         'WildDream users cannot be looked up by numeric id. '
         'Use the username instead.',
+      );
+    }
+    if (_isSoFurry) {
+      throw UnsupportedError(
+        'SoFurry users cannot be looked up by numeric id. '
+        'Use the handle instead.',
       );
     }
     if (_isReddit) {
@@ -239,6 +247,38 @@ class UserClient {
         );
       }
       return user;
+    }
+    if (_isSoFurry) {
+      final String handle = name.trim().replaceFirst('@', '');
+      final Object? payload = await soFurryJsonGet(
+        dio,
+        '$soFurryBaseUrl/u/$handle/gallery.data',
+        queryParameters: {'_routes': 'profile'},
+        session: soFurrySessionFromHeaders(identity.headers),
+        cancelToken: cancelToken,
+      );
+      final User? user = soFurryUserFromPayload(payload, handle: handle);
+      if (user != null) return user;
+      // The profile payload shape is defensive: a gallery read
+      // still proves the handle exists.
+      final Object? gallery = await soFurryJsonGet(
+        dio,
+        '$soFurryBaseUrl/api/profile',
+        queryParameters: {
+          'handle': handle,
+          'tab': 'gallery',
+          'page': 0,
+          'per_page': 1,
+        },
+        session: soFurrySessionFromHeaders(identity.headers),
+        cancelToken: cancelToken,
+      );
+      final User? fromGallery = soFurryUserFromPayload(gallery, handle: handle);
+      if (fromGallery != null) return fromGallery;
+      throw UnsupportedError(
+        'Could not load user $name on SoFurry: the account '
+        'does not exist or has no public works.',
+      );
     }
     if (_isTailspace) {
       final String username = name.trim().replaceFirst('@', '');
@@ -681,6 +721,12 @@ class UserClient {
       throw UnsupportedError(
         'User lists are not available on WildDream: search '
         'works by user: instead.',
+      );
+    }
+    if (_isSoFurry) {
+      throw UnsupportedError(
+        'User lists are not available on SoFurry: open an '
+        'author with user:<handle> instead.',
       );
     }
     if (_isPhilomena) {

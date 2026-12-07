@@ -32,6 +32,9 @@ class WikiClient {
     if (isWildDreamHost(dio.options.baseUrl)) {
       throw UnsupportedError('WildDream has no wiki in the app.');
     }
+    if (isSoFurryHost(dio.options.baseUrl)) {
+      throw UnsupportedError('SoFurry has no wiki in the app.');
+    }
     if (isFursuitDbHost(dio.options.baseUrl)) {
       throw UnsupportedError('db.fursuit.me has no wiki in the app.');
     }

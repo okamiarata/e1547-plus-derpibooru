@@ -152,6 +152,12 @@ class IdentityPage extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(horizontal: 24),
                     child: DeviantArtSessionSection(identity: editedIdentity),
                   ),
+                if (editedIdentity != null &&
+                    isSoFurryHost(editedIdentity.host))
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: SoFurrySessionSection(identity: editedIdentity),
+                  ),
               ],
             ),
           ),

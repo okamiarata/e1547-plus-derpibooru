@@ -1285,3 +1285,159 @@ class _DeviantArtSessionSectionState extends State<DeviantArtSessionSection> {
     );
   }
 }
+
+/// Runs the SoFurry OAuth sign-in attempt: opens the authorize
+/// page in the system browser (public app id + PKCE S256, no
+/// secret, no password inside the app), waits for the
+/// `fluffyhoof://oauth/sofurry` callback and exchanges the
+/// code. Discovery lists only secret token-endpoint auth, so
+/// the exchange may fail with [soFurrySecretBlockHelp] — the
+/// PAT sign-in in the form is the functional path. Stores the
+/// session on [identity], or creates/activates a new SoFurry
+/// identity when [identity] is null.
+Future<SoFurrySession> connectSoFurry(
+  BuildContext context, {
+  Identity? identity,
+}) async {
+  final IdentityClient identities = context.read<IdentityClient>();
+  final flow = SoFurryOAuthFlow.instance.start();
+  await launch(flow.authorizeUri.toString());
+  final callback = await flow.callback;
+  final SoFurrySessionStore store = SoFurrySessionStore(
+    headers: identity?.headers,
+  );
+  final SoFurryApiClient api = SoFurryApiClient(
+    dio: Dio(
+      BaseOptions(
+        connectTimeout: const Duration(seconds: 30),
+        sendTimeout: const Duration(seconds: 30),
+        receiveTimeout: const Duration(seconds: 30),
+      ),
+    ),
+    store: store,
+  );
+  final SoFurrySession session = await api.exchangeCode(
+    code: callback.code,
+    verifier: callback.verifier,
+    scopes: callback.scopes,
+  );
+  final Map<String, String> headers = clearSoFurrySessionHeaders(
+    identity?.headers,
+  )..addAll(session.toHeaders());
+  if (identity != null) {
+    await identities.replace(
+      identity.copyWith(username: session.username, headers: headers),
+    );
+  } else {
+    final Identity created = await identities.add(
+      IdentityRequest(
+        host: 'https://sofurry.com',
+        username: session.username,
+        headers: headers,
+      ),
+    );
+    await identities.activate(created.id);
+  }
+  return session;
+}
+
+/// SoFurry session status on the Edit account page: guest,
+/// signed in by PAT/OAuth, or username without a stored
+/// credential. OAuth reconnect runs the browser flow; PAT is
+/// entered in the form above; disconnect is Guest + Save.
+class SoFurrySessionSection extends StatefulWidget {
+  const SoFurrySessionSection({super.key, required this.identity});
+
+  final Identity identity;
+
+  @override
+  State<SoFurrySessionSection> createState() => _SoFurrySessionSectionState();
+}
+
+class _SoFurrySessionSectionState extends State<SoFurrySessionSection> {
+  bool _connecting = false;
+  String? _error;
+
+  Future<void> _connect() async {
+    setState(() {
+      _connecting = true;
+      _error = null;
+    });
+    try {
+      await connectSoFurry(context, identity: widget.identity);
+    } on Object catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _connecting = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Identity active = context.watch<IdentityClient>().identity;
+    final Identity shown = active.id == widget.identity.id
+        ? active
+        : widget.identity;
+    final SoFurrySession? session = soFurrySessionFromHeaders(shown.headers);
+    final bool guest = shown.username == null;
+    final String status = guest
+        ? 'Guest — authors, likes, folders and submissions. '
+              'Sign in for your own gallery, likes and folders.'
+        : session != null
+        ? 'Signed in as ${session.username} '
+              '(${session.method == 'pat' ? 'Personal Access Token' : 'OAuth'})'
+        : 'No stored credential — sign in again. Guest '
+              'browsing still works.';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 24),
+        Text('SoFurry session', style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Icon(
+              session != null || guest
+                  ? Icons.check_circle
+                  : Icons.warning_amber,
+              size: 18,
+              color: session != null || guest
+                  ? Theme.of(context).colorScheme.primary
+                  : Theme.of(context).colorScheme.error,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                status,
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Text(
+          'The Personal Access Token above is the reliable '
+          'sign-in. OAuth opens SoFurry in your browser (PKCE, '
+          'no secret in the app); SoFurry may still demand a '
+          'client secret, in which case use the token. To '
+          'disconnect, switch the form above to Guest and save.',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        if (_error != null) ...[
+          const SizedBox(height: 8),
+          Text(
+            _error!,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        ],
+        const SizedBox(height: 12),
+        OutlinedButton(
+          onPressed: _connecting ? null : _connect,
+          child: Text(
+            _connecting ? 'Waiting for SoFurry…' : 'Sign in with SoFurry OAuth',
+          ),
+        ),
+      ],
+    );
+  }
+}

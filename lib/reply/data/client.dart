@@ -26,6 +26,9 @@ class ReplyClient {
     if (isWildDreamHost(dio.options.baseUrl)) {
       throw UnsupportedError('Forums are not available on WildDream.');
     }
+    if (isSoFurryHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Forums are not available on SoFurry.');
+    }
     if (isFursuitDbHost(dio.options.baseUrl)) {
       throw UnsupportedError('Forums are not available on db.fursuit.me.');
     }

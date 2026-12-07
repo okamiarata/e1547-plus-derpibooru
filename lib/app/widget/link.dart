@@ -30,6 +30,10 @@ class _AppLinkHandlerState extends State<AppLinkHandler> {
       // sign-in flow, never navigated or launched.
       return;
     }
+    if (url != null && SoFurryOAuthFlow.instance.handleCallback(url)) {
+      // SoFurry OAuth callback: same contract.
+      return;
+    }
     if (url != null) {
       VoidCallback? action = const E621LinkParser().parseOnTap(
         widget.navigatorKey.currentContext!,
@@ -46,6 +50,9 @@ class _AppLinkHandlerState extends State<AppLinkHandler> {
 
   Future<void> onLink(Uri? url) async {
     if (url != null && DeviantArtOAuthFlow.instance.handleCallback(url)) {
+      return;
+    }
+    if (url != null && SoFurryOAuthFlow.instance.handleCallback(url)) {
       return;
     }
     if (url != null) {

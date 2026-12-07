@@ -31,7 +31,8 @@ class LikeDisplay extends StatelessWidget {
         !isAnthroArtHost(host) &&
         !isFursuitDbHost(host) &&
         !isTailspaceHost(host) &&
-        !isWildDreamHost(host);
+        !isWildDreamHost(host) &&
+        !isSoFurryHost(host);
 
     return Column(
       children: [
@@ -159,7 +160,8 @@ class FavoriteButton extends StatelessWidget {
               if (isAnthroArtHost(client.identity.host) ||
                   isFursuitDbHost(client.identity.host) ||
                   isTailspaceHost(client.identity.host) ||
-                  isWildDreamHost(client.identity.host)) {
+                  isWildDreamHost(client.identity.host) ||
+                  isSoFurryHost(client.identity.host)) {
                 messenger.showSnackBar(
                   SnackBar(
                     duration: const Duration(seconds: 3),
@@ -170,6 +172,9 @@ class FavoriteButton extends StatelessWidget {
                           : isFursuitDbHost(client.identity.host)
                           ? 'db.fursuit.me has no favorites; this '
                                 'guest source is read-only.'
+                          : isSoFurryHost(client.identity.host)
+                          ? 'SoFurry likes are read-only in the app; '
+                                'like it on SoFurry instead.'
                           : isWildDreamHost(client.identity.host)
                           ? 'WildDream favorites need an account; '
                                 'this guest source is read-only.'
@@ -220,7 +225,8 @@ class FavoriteButton extends StatelessWidget {
                   !isAnthroArtHost(client.identity.host) &&
                   !isFursuitDbHost(client.identity.host) &&
                   !isTailspaceHost(client.identity.host) &&
-                  !isWildDreamHost(client.identity.host)) {
+                  !isWildDreamHost(client.identity.host) &&
+                  !isSoFurryHost(client.identity.host)) {
                 // upvote is best-effort once the favorite succeeded
                 await client.posts.useVote(id: post.id).mutate((
                   upvote: true,

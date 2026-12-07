@@ -1,0 +1,346 @@
+import 'dart:convert';
+
+import 'package:dio/dio.dart';
+import 'package:e1547/identity/identity.dart';
+import 'package:e1547/pool/pool.dart';
+import 'package:e1547/post/post.dart';
+import 'package:e1547/shared/shared.dart';
+import 'package:e1547/traits/traits.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+/// SoFurry Gallery tests: query translation, list/detail
+/// parsing (incl. Writing and multi-file children), Remix
+/// unpacking, client endpoints and honest browse limits.
+/// Payload shapes follow the gallery-dl-verified fields; live
+/// SoFurry can only be proven on the phone/account.
+void main() {
+  setUp(clearSoFurryPostRefs);
+
+  Map<String, dynamic> item(
+    String id, {
+    int rating = 0,
+    int type = 11,
+    String title = 'A work',
+  }) => {
+    'id': id,
+    'title': title,
+    'type': type,
+    'rating': rating,
+    'publishedAt': '2026-12-01T10:00:00Z',
+    'thumbUrl': 'https://sofurryfiles.com/thumb/$id.webp',
+    'coverUrl': 'https://sofurryfiles.com/cover/$id.webp',
+    'tags': ['wolf', 'blue fur'],
+    'likes': 7,
+    'author': {'handle': 'somewolf', 'username': 'Some Wolf'},
+  };
+
+  group('query translation', () {
+    test('author, likes, folder, id, filters', () {
+      expect(soFurrySearchQuery('user:somewolf').kind, SoFurryQueryKind.user);
+      expect(soFurrySearchQuery('uploader:somewolf').handle, 'somewolf');
+      expect(soFurrySearchQuery('fav:somewolf').kind, SoFurryQueryKind.likes);
+      final folder = soFurrySearchQuery('folder:somewolf/abc123');
+      expect(folder.kind, SoFurryQueryKind.folder);
+      expect(folder.handle, 'somewolf');
+      expect(folder.folderId, 'abc123');
+      expect(soFurrySearchQuery('id:nKr2zXXm').submissionId, 'nKr2zXXm');
+      expect(soFurrySearchQuery('user:somewolf rating:e').rating, 'e');
+      expect(
+        soFurrySearchQuery('user:somewolf type:writing').writingOnly,
+        isTrue,
+      );
+      expect(soFurrySearchQuery('').kind, SoFurryQueryKind.home);
+    });
+
+    test('plain words throw the honest no-browse message', () {
+      expect(
+        () => soFurrySearchQuery('wolf'),
+        throwsA(
+          isA<SoFurryException>().having(
+            (e) => e.message,
+            'message',
+            contains('no verified browse/search endpoint'),
+          ),
+        ),
+      );
+    });
+
+    test('links parse post and user', () {
+      expect(parseSoFurryLink('https://sofurry.com/s/nKr2zXXm')?.kind, 'post');
+      expect(
+        parseSoFurryLink('https://www.sofurry.com/u/somewolf')?.handle,
+        'somewolf',
+      );
+      expect(parseSoFurryLink('https://example.com/s/x'), isNull);
+    });
+
+    test('rating mapping', () {
+      expect(soFurryRatingName(0), 's');
+      expect(soFurryRatingName(10), 'q');
+      expect(soFurryRatingName(20), 'e');
+      expect(soFurryRatingName('mature'), 'q');
+      expect(soFurryRatingName('???'), 'e');
+    });
+  });
+
+  group('parsing', () {
+    test('list page maps posts and partial marker', () {
+      final parsed = soFurryListPageFromJson({
+        'submissions': {
+          'data': [item('aaa111'), item('bbb222', rating: 20, type: 21)],
+          'hasNextPage': true,
+        },
+      });
+      expect(parsed.hasNextPage, isTrue);
+      expect(parsed.posts.length, 2);
+      expect(parsed.posts.first.uploaderName, 'somewolf');
+      expect(parsed.posts.first.rating, Rating.s);
+      expect(parsed.posts.first.tags['general'], ['wolf', 'blue_fur']);
+      expect(isSoFurryPartialPost(parsed.posts.first), isTrue);
+      expect(parsed.posts.last.rating, Rating.e);
+      expect(parsed.posts.last.ext, 'txt');
+    });
+
+    test('detail maps writing text, folders and children', () {
+      final List<Post> posts = soFurryPostsFromDetail({
+        'submission': {
+          'id': 'story1',
+          'title': 'Chapter One',
+          'description': '<p>Intro</p>',
+          'type': 21,
+          'rating': 10,
+          'publishedAt': '2026-12-01T10:00:00Z',
+          'tags': ['wolf'],
+          'likes': 3,
+          'author': {'handle': 'somewolf'},
+          'coverUrl': 'https://sofurryfiles.com/cover/story1.webp',
+          'folders': [
+            {'id': 'fold1', 'name': 'My Novel'},
+          ],
+          'content': [
+            {
+              'displayUrl': 'https://sofurryfiles.com/story1.txt',
+              'extension': 'txt',
+              'text': 'Once upon a time.',
+              'meta': {'wordCount': 4},
+            },
+            {
+              'displayUrl': 'https://sofurryfiles.com/story1b.txt',
+              'extension': 'txt',
+              'text': 'Second part.',
+              'meta': {'wordCount': 2},
+            },
+          ],
+        },
+      }, submissionId: 'story1');
+      expect(posts.length, 2);
+      expect(posts.first.ext, 'txt');
+      expect(posts.first.rating, Rating.q);
+      expect(posts.first.description, contains('Once upon a time.'));
+      expect(posts.first.description, contains('folder:somewolf/fold1'));
+      expect(posts.first.relationships.hasChildren, isTrue);
+      expect(posts.last.relationships.parentId, posts.first.id);
+      expect(isSoFurryPartialPost(posts.first), isFalse);
+    });
+
+    test('devalue-packed detail unpacks', () {
+      // Root references indices: submission map at 1, author
+      // at 2, content list at 3, file at 4.
+      final payload = [
+        {'submission': 1},
+        {
+          'id': 'packed1',
+          'title': 'Packed',
+          'type': 11,
+          'rating': 0,
+          'author': 2,
+          'content': 3,
+          'tags': 5,
+        },
+        {'handle': 'somewolf'},
+        [4],
+        {
+          'displayUrl': 'https://sofurryfiles.com/packed1.png',
+          'extension': 'png',
+          'meta': 6,
+        },
+        ['wolf'],
+        {'width': 800, 'height': 600},
+      ];
+      final List<Post> posts = soFurryPostsFromDetail(
+        payload,
+        submissionId: 'packed1',
+      );
+      expect(posts.single.uploaderName, 'somewolf');
+      expect(posts.single.width, 800);
+      expect(posts.single.tags['general'], ['wolf']);
+    });
+
+    test('missing submission throws readable error', () {
+      expect(
+        () => soFurryPostsFromDetail({'nope': true}),
+        throwsA(isA<SoFurryException>()),
+      );
+    });
+  });
+
+  group('client', () {
+    const Identity guest = Identity(
+      id: 1,
+      host: 'https://sofurry.com',
+      username: null,
+      headers: null,
+    );
+
+    PostClient client(_FakeAdapter adapter, {Identity identity = guest}) =>
+        PostClient(
+          dio: _dio(adapter),
+          pools: PoolClient(dio: _dio(adapter), identity: identity),
+          traits: ValueNotifier<Traits>(
+            const Traits(
+              id: 1,
+              userId: null,
+              denylist: [],
+              homeTags: '',
+              avatar: null,
+              perPage: null,
+            ),
+          ),
+          identity: identity,
+        );
+
+    test('author/likes/folder hit /api/profile tabs, deduped', () async {
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) => options.uri.path == '/api/profile',
+          (options) => _json({
+            'submissions': {
+              'data': [
+                // Page 2 repeats page 1's item: deduped.
+                item('aaa111'),
+              ],
+              'hasNextPage': true,
+            },
+          }),
+        ),
+      ]);
+      final PostClient posts = client(adapter);
+      final List<Post> page1 = await posts.page(
+        query: {'tags': 'user:somewolf'},
+      );
+      expect(page1.single.description, 'A work');
+      expect(adapter.requests.last.uri.queryParameters['tab'], 'gallery');
+      expect(adapter.requests.last.uri.queryParameters['page'], '0');
+      final List<Post> page2 = await posts.page(
+        page: 2,
+        query: {'tags': 'user:somewolf'},
+      );
+      expect(page2, isEmpty, reason: 'same id deduped across the walk');
+      await posts.page(query: {'tags': 'fav:somewolf'});
+      expect(adapter.requests.last.uri.queryParameters['tab'], 'likes');
+      await posts.page(query: {'tags': 'folder:somewolf/fold1'});
+      expect(adapter.requests.last.uri.queryParameters['tab'], 'folder');
+      expect(adapter.requests.last.uri.queryParameters['folder_id'], 'fold1');
+    });
+
+    test('guest home and plain search are honest errors', () async {
+      final PostClient posts = client(_FakeAdapter([]));
+      await expectLater(posts.page(), throwsA(isA<SoFurryException>()));
+      await expectLater(
+        posts.page(query: {'tags': 'wolf'}),
+        throwsA(isA<SoFurryException>()),
+      );
+    });
+
+    test('signed-in home is own gallery; detail fetches .data', () async {
+      const Identity signedIn = Identity(
+        id: 2,
+        host: 'https://sofurry.com',
+        username: 'somewolf',
+        headers: {
+          soFurryUsernameHeader: 'somewolf',
+          soFurryAuthMethodHeader: 'pat',
+          soFurryPatHeader: 'test-pat',
+        },
+      );
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) => options.uri.path == '/api/profile',
+          (_) => _json({
+            'submissions': {
+              'data': [item('aaa111')],
+              'hasNextPage': false,
+            },
+          }),
+        ),
+        (
+          (options) => options.uri.path == '/s/aaa111.data',
+          (_) => _json({
+            'submission': {
+              ...item('aaa111'),
+              'description': 'Full body',
+              'content': [
+                {
+                  'displayUrl': 'https://sofurryfiles.com/aaa111.png',
+                  'extension': 'png',
+                  'meta': {'width': 10, 'height': 10},
+                },
+              ],
+            },
+          }),
+        ),
+      ]);
+      final PostClient posts = client(adapter, identity: signedIn);
+      final List<Post> home = await posts.page();
+      expect(adapter.requests.first.uri.queryParameters['handle'], 'somewolf');
+      final Post detail = await posts.get(id: home.single.id);
+      expect(detail.description, contains('Full body'));
+      expect(isSoFurryPartialPost(detail), isFalse);
+    });
+
+    test('preset exists and is official', () {
+      final SourcePreset? preset = sourcePresetForHost('https://sofurry.com');
+      expect(preset?.name, 'SoFurry');
+      expect(preset?.isSoFurry, isTrue);
+    });
+  });
+}
+
+Dio _dio(_FakeAdapter adapter) =>
+    Dio(BaseOptions(baseUrl: 'https://sofurry.com'))
+      ..httpClientAdapter = adapter;
+
+ResponseBody _json(Object body, {int status = 200}) => ResponseBody.fromString(
+  jsonEncode(body),
+  status,
+  headers: {
+    Headers.contentTypeHeader: ['application/json'],
+  },
+);
+
+class _FakeAdapter implements HttpClientAdapter {
+  _FakeAdapter(this.handlers);
+
+  final List<
+    (bool Function(RequestOptions), ResponseBody Function(RequestOptions))
+  >
+  handlers;
+  final List<RequestOptions> requests = [];
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<List<int>>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    requests.add(options);
+    for (final (bool Function(RequestOptions) test, handler) in handlers) {
+      if (test(options)) return handler(options);
+    }
+    return _json({'error': 'not found'}, status: 404);
+  }
+
+  @override
+  void close({bool force = false}) {}
+}

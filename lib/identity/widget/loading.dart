@@ -147,6 +147,13 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
           username =
               deviantArtSessionFromHeaders(headers)?.username ?? username;
         }
+      } else if (isSoFurryHost(host)) {
+        username = await _soFurryLogin(
+          username: username,
+          pat: apikey,
+          headers: headers,
+        );
+        headers = _soFurryHeaders;
       } else if (isBlueskyHost(host)) {
         username = await _blueskyLogin(
           identity: identity,
@@ -229,6 +236,10 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
       await navigator.maybePop();
       widget.onError?.call(reason);
       return;
+    } on SoFurryException catch (e) {
+      await navigator.maybePop();
+      widget.onError?.call(e.message);
+      return;
     } on BlueskyException catch (e) {
       await navigator.maybePop();
       widget.onError?.call(e.message);
@@ -240,6 +251,66 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
     }
     await navigator.maybePop();
     widget.onDone?.call();
+  }
+
+  Map<String, String> _soFurryHeaders = {};
+
+  /// SoFurry sign-in/logout. Guest clears the stored PAT/OAuth
+  /// session. Sign-in validates the PAT against the official
+  /// API (`/v1/user/me`) and stores it under its own header
+  /// key; an omitted PAT keeps a matching stored session.
+  Future<String?> _soFurryLogin({
+    required String? username,
+    required String? pat,
+    required Map<String, String> headers,
+  }) async {
+    final SoFurrySession? existing = soFurrySessionFromHeaders(headers);
+    if (username == null) {
+      _soFurryHeaders = clearSoFurrySessionHeaders(headers)
+        ..remove(HttpHeaders.authorizationHeader)
+        ..remove(philomenaApiKeyHeader);
+      return null;
+    }
+    final String handle = username.trim().replaceFirst('@', '');
+    final bool omitted =
+        pat == null || pat == OmittedPasswordTextInputFormatter.passwordOmitted;
+    if (omitted) {
+      if (existing != null &&
+          existing.username.toLowerCase() == handle.toLowerCase()) {
+        _soFurryHeaders = Map.of(headers)
+          ..remove(HttpHeaders.authorizationHeader)
+          ..remove(philomenaApiKeyHeader);
+        return existing.username;
+      }
+      throw const SoFurryException(
+        'Enter your Personal Access Token to sign in to '
+        'SoFurry. Create one in SoFurry Settings → Personal '
+        'Access Tokens.',
+      );
+    }
+    final SoFurrySessionStore store = SoFurrySessionStore();
+    final SoFurrySession session = await SoFurryApiClient(
+      dio: Dio(
+        BaseOptions(
+          connectTimeout: const Duration(seconds: 30),
+          sendTimeout: const Duration(seconds: 30),
+          receiveTimeout: const Duration(seconds: 30),
+        ),
+      ),
+      store: store,
+    ).connectPat(pat);
+    if (session.username.toLowerCase() != handle.toLowerCase()) {
+      throw SoFurryException(
+        'That Personal Access Token belongs to '
+        '${session.username}, not $handle. Check the handle '
+        'or the token.',
+      );
+    }
+    _soFurryHeaders = clearSoFurrySessionHeaders(headers)
+      ..remove(HttpHeaders.authorizationHeader)
+      ..remove(philomenaApiKeyHeader)
+      ..addAll(session.toHeaders());
+    return session.username;
   }
 
   Map<String, String> _blueskyHeaders = {};

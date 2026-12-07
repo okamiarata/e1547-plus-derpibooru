@@ -168,6 +168,12 @@ String _bareHost(String host) {
     if (parsed != null && parsed.kind == 'user') {
       artist = parsed.username;
     }
+  } else if (host == 'sofurry.com') {
+    tagsFor = (name) => 'user:$name';
+    final SoFurryLink? parsed = parseSoFurryLink(url);
+    if (parsed != null && parsed.kind == 'user') {
+      artist = parsed.handle;
+    }
   } else if (host == 'tailspace.com') {
     tagsFor = (name) => 'user:$name';
     final TailspaceLink? parsed = parseTailspaceLink(url);

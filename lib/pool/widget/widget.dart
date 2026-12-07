@@ -8,5 +8,6 @@ export 'pool.dart';
 export 'pools.dart';
 export 'prompt.dart';
 export 'query.dart';
+export 'sofurry.dart';
 export 'tile.dart';
 export 'twitter.dart';

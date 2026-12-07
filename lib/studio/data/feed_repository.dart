@@ -355,6 +355,12 @@ String tagPostUrl(String host, int id) {
   if (isWildDreamHost(host)) {
     return wildDreamPostUrl(id);
   }
+  if (isSoFurryHost(host)) {
+    final SoFurryPostRef? ref = soFurryPostRefForId(id);
+    return ref == null
+        ? 'https://sofurry.com/browse'
+        : soFurryPostUrl(ref.submissionId);
+  }
   return 'https://${_tagPostHost(host)}/posts/$id';
 }
 

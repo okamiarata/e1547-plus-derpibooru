@@ -452,6 +452,7 @@ String? _readablePostError(Object? error) => switch (error) {
   TailspaceException(:final message) => message,
   AnthroArtException(:final message) => message,
   WildDreamException(:final message) => message,
+  SoFurryException(:final message) => message,
   TwitterNitterFailoverException(:final message) => message,
   UnsupportedError(message: final String message) => message,
   _ => null,

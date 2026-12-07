@@ -5,6 +5,7 @@ import 'package:e1547/shared/data/danbooru.dart';
 import 'package:e1547/shared/data/fursuitdb.dart';
 import 'package:e1547/shared/data/pixiv.dart';
 import 'package:e1547/shared/data/reddit.dart';
+import 'package:e1547/shared/data/sofurry.dart';
 import 'package:e1547/shared/data/tailspace.dart';
 import 'package:e1547/shared/data/twitter.dart';
 import 'package:e1547/shared/data/wilddream.dart';
@@ -51,7 +52,8 @@ String uploaderSearchTag(String host, String username) =>
         isAnthroArtHost(host) ||
         isFursuitDbHost(host) ||
         isTailspaceHost(host) ||
-        isWildDreamHost(host)
+        isWildDreamHost(host) ||
+        isSoFurryHost(host)
     ? 'user:$username'
     : 'uploader:$username';
 
@@ -109,6 +111,16 @@ String uploaderSearchTag(String host, String username) =>
       host: 'wilddream.net',
       postId: wildDream.postId,
       url: wildDream.url,
+    );
+  }
+  final SoFurryLink? soFurry = parseSoFurryLink(url);
+  if (soFurry != null && soFurry.kind == 'post') {
+    return (
+      host: 'sofurry.com',
+      postId: registerSoFurryPostRef(
+        SoFurryPostRef(submissionId: soFurry.submissionId!),
+      ),
+      url: soFurry.url,
     );
   }
   final TailspaceLink? tailspace = parseTailspaceLink(url);

@@ -52,6 +52,7 @@ List<PopupMenuItem<VoidCallback>> postMenuUserActions(
       isFursuitDbHost(host) ||
       isTailspaceHost(host) ||
       isWildDreamHost(host) ||
+      isSoFurryHost(host) ||
       isTwitterHost(host) ||
       isDeviantArtHost(host) ||
       isYerfHost(host)) {

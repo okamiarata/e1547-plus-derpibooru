@@ -1,0 +1,205 @@
+import 'dart:convert';
+
+import 'package:dio/dio.dart';
+import 'package:e1547/shared/shared.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+/// SoFurry OAuth PKCE + PAT tests. The network half runs
+/// against a fake adapter: real SoFurry can only be proven on
+/// the phone/account. Pinned here: PKCE vector, authorize URL
+/// (public app id, exact redirect, least-privilege scopes, no
+/// secret), callback state handling, that no `client_secret`
+/// is ever sent, the secret-demand error, and PAT validation
+/// against `/v1/user/me`.
+void main() {
+  group('PKCE', () {
+    test('S256 challenge matches the RFC 7636 test vector', () {
+      expect(
+        soFurryCodeChallenge('dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk'),
+        'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM',
+      );
+    });
+
+    test('authorize URL carries PKCE, public id, no secret', () {
+      final Uri uri = soFurryAuthorizeUri(
+        scopes: soFurryOAuthScopes,
+        state: 'state-1',
+        codeChallenge: 'challenge-1',
+      );
+      expect(uri.host, 'developer.sofurry.com');
+      expect(uri.path, '/oauth/authorize');
+      expect(uri.queryParameters['response_type'], 'code');
+      expect(uri.queryParameters['client_id'], soFurryClientId);
+      expect(uri.queryParameters['redirect_uri'], 'fluffyhoof://oauth/sofurry');
+      expect(uri.queryParameters['scope'], 'openid profile email');
+      expect(uri.queryParameters['code_challenge_method'], 'S256');
+      expect(uri.toString(), isNot(contains('client_secret')));
+      expect(soFurryOAuthScopes, isNot(contains('stafftools')));
+    });
+
+    test('callback state mismatch and error are readable', () async {
+      final flow = SoFurryOAuthFlow.instance.start();
+      expect(
+        SoFurryOAuthFlow.instance.handleCallback(
+          Uri.parse('fluffyhoof://oauth/sofurry?code=x&state=wrong'),
+        ),
+        isTrue,
+      );
+      await expectLater(flow.callback, throwsA(isA<SoFurryException>()));
+      expect(
+        SoFurryOAuthFlow.instance.handleCallback(
+          Uri.parse('fluffyhoof://oauth/deviantart?code=x'),
+        ),
+        isFalse,
+      );
+    });
+  });
+
+  group('token exchange', () {
+    test('sends no client_secret and stores the session', () async {
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) => options.uri.path == '/oauth/token',
+          (_) => _json({
+            'access_token': 'access-1',
+            'refresh_token': 'refresh-1',
+            'expires_in': 3600,
+            'scope': 'openid profile email',
+          }),
+        ),
+        (
+          (options) => options.uri.path == '/v1/user/me',
+          (_) => _json({'handle': 'somewolf', 'username': 'Some Wolf'}),
+        ),
+      ]);
+      final SoFurrySessionStore store = SoFurrySessionStore();
+      final SoFurrySession session =
+          await SoFurryApiClient(dio: _dio(adapter), store: store).exchangeCode(
+            code: 'code-1',
+            verifier: 'verifier-1',
+            scopes: soFurryOAuthScopes,
+          );
+      expect(session.username, 'somewolf');
+      expect(session.method, 'oauth');
+      final RequestOptions tokenRequest = adapter.requests.first;
+      final Map<dynamic, dynamic> form = tokenRequest.data as Map;
+      expect(form['grant_type'], 'authorization_code');
+      expect(form['client_id'], soFurryClientId);
+      expect(form['code_verifier'], 'verifier-1');
+      expect(form.containsKey('client_secret'), isFalse);
+      expect(store.session?.username, 'somewolf');
+    });
+
+    test('secret demand reports the block and points at PAT', () async {
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) => options.uri.path == '/oauth/token',
+          (_) => _json({
+            'error': 'invalid_client',
+            'error_description': 'client_secret required',
+          }, status: 401),
+        ),
+      ]);
+      await expectLater(
+        SoFurryApiClient(dio: _dio(adapter)).exchangeCode(
+          code: 'code-1',
+          verifier: 'verifier-1',
+          scopes: soFurryOAuthScopes,
+        ),
+        throwsA(
+          isA<SoFurryException>().having(
+            (e) => e.message,
+            'message',
+            allOf(contains('client secret'), contains('Personal Access Token')),
+          ),
+        ),
+      );
+    });
+  });
+
+  group('PAT', () {
+    test('validates against /v1/user/me with Bearer', () async {
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) => options.uri.path == '/v1/user/me',
+          (_) => _json({'handle': 'somewolf'}),
+        ),
+        (
+          (options) => options.uri.path == '/v1/folders',
+          (_) => _json([
+            {'id': 'fold1', 'name': 'My Novel', 'count': 3},
+          ]),
+        ),
+      ]);
+      final SoFurrySessionStore store = SoFurrySessionStore();
+      final SoFurryApiClient api = SoFurryApiClient(
+        dio: _dio(adapter),
+        store: store,
+      );
+      final SoFurrySession session = await api.connectPat('user-pat');
+      expect(session.method, 'pat');
+      expect(
+        adapter.requests.first.headers['Authorization'],
+        'Bearer user-pat',
+      );
+      final List<SoFurryFolder> folders = await api.ownFolders();
+      expect(folders.single.name, 'My Novel');
+      expect(folders.single.count, 3);
+      // Session round-trips through identity headers.
+      final SoFurrySession? restored = soFurrySessionFromHeaders(
+        session.toHeaders(),
+      );
+      expect(restored?.username, 'somewolf');
+      expect(restored?.bearerToken, 'user-pat');
+    });
+
+    test('refused PAT is a readable error', () async {
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) => options.uri.path == '/v1/user/me',
+          (_) => _json({'error': 'unauthorized'}, status: 401),
+        ),
+      ]);
+      await expectLater(
+        SoFurryApiClient(dio: _dio(adapter)).connectPat('bad-pat'),
+        throwsA(isA<SoFurryException>()),
+      );
+    });
+  });
+}
+
+Dio _dio(_FakeAdapter adapter) => Dio()..httpClientAdapter = adapter;
+
+ResponseBody _json(Object body, {int status = 200}) => ResponseBody.fromString(
+  jsonEncode(body),
+  status,
+  headers: {
+    Headers.contentTypeHeader: ['application/json'],
+  },
+);
+
+class _FakeAdapter implements HttpClientAdapter {
+  _FakeAdapter(this.handlers);
+
+  final List<
+    (bool Function(RequestOptions), ResponseBody Function(RequestOptions))
+  >
+  handlers;
+  final List<RequestOptions> requests = [];
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<List<int>>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    requests.add(options);
+    for (final (bool Function(RequestOptions) test, handler) in handlers) {
+      if (test(options)) return handler(options);
+    }
+    return _json({'error': 'not found'}, status: 404);
+  }
+
+  @override
+  void close({bool force = false}) {}
+}

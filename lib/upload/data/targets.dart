@@ -40,7 +40,9 @@ class UploadTargetGuard {
 ///   reconnect-with-upload-permission step in Edit account);
 ///   guest and read-only sign-ins show, blocked, saying so.
 /// - Reddit, Twitter / X, Yerf, anthro.art, db.fursuit.me,
-///   WildDream and Tailspace: read-only in the app, no upload.
+///   WildDream, Tailspace and SoFurry: read-only in the app,
+///   no upload (SoFurry upload exists in its API but is not
+///   wired in this build).
 /// - Any other host: upload is not supported there.
 UploadTargetGuard uploadTargetGuard(Identity identity) {
   final String host = identity.host;
@@ -106,7 +108,8 @@ UploadTargetGuard uploadTargetGuard(Identity identity) {
       isAnthroArtHost(host) ||
       isFursuitDbHost(host) ||
       isWildDreamHost(host) ||
-      isTailspaceHost(host)) {
+      isTailspaceHost(host) ||
+      isSoFurryHost(host)) {
     return const UploadTargetGuard.blocked(
       'Read-only source in the app — no upload.',
     );

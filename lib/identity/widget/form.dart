@@ -34,7 +34,8 @@ class _AccountFormState extends State<AccountForm> {
     text:
         widget.identity?.headers?[HttpHeaders.authorizationHeader] != null ||
             widget.identity?.headers?[philomenaApiKeyHeader] != null ||
-            hasBlueskySession(widget.identity?.headers)
+            hasBlueskySession(widget.identity?.headers) ||
+            hasSoFurrySession(widget.identity?.headers)
         ? OmittedPasswordTextInputFormatter.passwordOmitted
         : null,
   );
@@ -201,6 +202,18 @@ class _AccountFormState extends State<AccountForm> {
     );
   }
 
+  Future<void> _submitSoFurryOAuth() async {
+    setState(() => error = null);
+    try {
+      await connectSoFurry(context, identity: widget.identity);
+      widget.onSubmitted?.call();
+    } on Object catch (e) {
+      if (mounted) {
+        setState(() => error = 'Failed to log in. \n$e');
+      }
+    }
+  }
+
   Future<void> _submitDeviantArtOAuth() async {
     setState(() => error = null);
     try {
@@ -286,6 +299,9 @@ class _AccountFormState extends State<AccountForm> {
                 }
                 if (isDeviantArtHost(hostController.text)) {
                   return const _DeviantArtAddInfoCard();
+                }
+                if (isSoFurryHost(hostController.text)) {
+                  return const _SoFurryAddInfoCard();
                 }
                 if (isPixivHost(hostController.text)) {
                   return const _PixivAddInfoCard();
@@ -378,12 +394,16 @@ class _AccountFormState extends State<AccountForm> {
                           }
                           return UsernameFormField(
                             controller: usernameController,
-                            labelText: isBlueskyHost(hostController.text)
+                            labelText: isSoFurryHost(hostController.text)
+                                ? 'Handle'
+                                : isBlueskyHost(hostController.text)
                                 ? 'Identifier'
                                 : isPixivHost(hostController.text)
                                 ? 'Pixiv user ID'
                                 : 'Username',
-                            helperText: isBlueskyHost(hostController.text)
+                            helperText: isSoFurryHost(hostController.text)
+                                ? 'Your SoFurry handle (sofurry.com/u/<handle>).'
+                                : isBlueskyHost(hostController.text)
                                 ? 'Your handle (name.bsky.social), email '
                                       'or DID.'
                                 : isPixivHost(hostController.text)
@@ -412,10 +432,28 @@ class _AccountFormState extends State<AccountForm> {
                             canOmit: isEditing,
                             philomena: isPhilomenaHost(hostController.text),
                             bluesky: isBlueskyHost(hostController.text),
+                            soFurry: isSoFurryHost(hostController.text),
                           );
                         },
                       ),
                       apiKeyLink(),
+                      ListenableBuilder(
+                        listenable: hostController,
+                        builder: (context, _) {
+                          if (!isSoFurryHost(hostController.text)) {
+                            return const SizedBox.shrink();
+                          }
+                          return Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: OutlinedButton(
+                              onPressed: _submitSoFurryOAuth,
+                              child: const Text(
+                                'Sign in with SoFurry OAuth instead',
+                              ),
+                            ),
+                          );
+                        },
+                      ),
                     ],
                   )
                 : const SizedBox(width: double.infinity),
@@ -723,6 +761,56 @@ class _DeviantArtAddInfoCard extends StatelessWidget {
                     'content as your account allows. Uploading '
                     'asks for one extra permission later, in '
                     'Edit account.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Tells the user what SoFurry guest vs sign-in means:
+/// guest reads authors/likes/folders/details (incl. Writing),
+/// sign-in is a Personal Access Token (or OAuth PKCE) for
+/// your own folders/likes. No global browse/search endpoint
+/// is verified, and Adult is hidden from guests.
+class _SoFurryAddInfoCard extends StatelessWidget {
+  const _SoFurryAddInfoCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Icon(Icons.info_outline, size: 20),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Guest or sign in — your choice',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'As guest you can open authors '
+                    '(user:<handle>), their likes (fav:<handle>), '
+                    'folders and submissions, including Writing. '
+                    'There is no global browse or text search yet. '
+                    'Signing in with a Personal Access Token '
+                    '(SoFurry Settings → Personal Access Tokens, '
+                    'never your main password) adds your own '
+                    'gallery, likes and folders. Adult content '
+                    'is hidden from guests.',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ],

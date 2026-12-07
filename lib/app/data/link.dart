@@ -225,6 +225,7 @@ class E621LinkParser extends BranchLinkParser {
     const FursuitDbLinkParser(),
     const TailspaceLinkParser(),
     const WildDreamLinkParser(),
+    const SoFurryLinkParser(),
   ];
 }
 
@@ -431,6 +432,34 @@ class TailspaceLinkParser extends LinkParser {
         type: LinkType.user,
         id: parsed.username,
         host: 'https://tailspace.com',
+      ),
+      _ => null,
+    };
+  }
+}
+
+/// SoFurry links (`sofurry.com/s/<id>`, `/u/<handle>`): a
+/// submission resolves to the post (registering its ref), a
+/// user to the profile. Host-aware like anthro.art.
+class SoFurryLinkParser extends LinkParser {
+  const SoFurryLinkParser();
+
+  @override
+  Link? parse(String link) {
+    final SoFurryLink? parsed = parseSoFurryLink(link);
+    if (parsed == null) return null;
+    return switch (parsed.kind) {
+      'post' when parsed.submissionId != null => Link(
+        type: LinkType.post,
+        id: registerSoFurryPostRef(
+          SoFurryPostRef(submissionId: parsed.submissionId!),
+        ),
+        host: 'https://sofurry.com',
+      ),
+      'user' when parsed.handle != null => Link(
+        type: LinkType.user,
+        id: parsed.handle,
+        host: 'https://sofurry.com',
       ),
       _ => null,
     };

@@ -85,7 +85,9 @@ class _PostDetailGalleryState extends State<PostDetailGallery>
                   (isTailspaceHost(context.read<Client>().identity.host) &&
                       isTailspacePartialPost(post)) ||
                   (isWildDreamHost(context.read<Client>().identity.host) &&
-                      isWildDreamPartialPost(post))) {
+                      isWildDreamPartialPost(post)) ||
+                  (isSoFurryHost(context.read<Client>().identity.host) &&
+                      isSoFurryPartialPost(post))) {
                 return PostLoadingPage(id);
               }
               return PostDetail(post: post);
@@ -135,7 +137,9 @@ class _PostDetailGalleryState extends State<PostDetailGallery>
                         (isWildDreamHost(
                               context.read<Client>().identity.host,
                             ) &&
-                            isWildDreamPartialPost(item))
+                            isWildDreamPartialPost(item)) ||
+                        (isSoFurryHost(context.read<Client>().identity.host) &&
+                            isSoFurryPartialPost(item))
                     ? PostLoadingPage(item.id)
                     : SubScrollController(
                         builder: (context, scrollController) =>

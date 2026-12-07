@@ -31,6 +31,9 @@ class TicketClient {
     if (isWildDreamHost(dio.options.baseUrl)) {
       throw UnsupportedError('Reports are not available on WildDream.');
     }
+    if (isSoFurryHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Reports are not available on SoFurry.');
+    }
     if (isFursuitDbHost(dio.options.baseUrl)) {
       throw UnsupportedError('Reports are not available on db.fursuit.me.');
     }
