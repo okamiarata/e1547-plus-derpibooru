@@ -498,7 +498,13 @@ class PostFeedTile extends StatelessWidget {
                         ),
                       ],
                     ),
-                  image(),
+                  // Text-only Timeline posts show their text
+                  // only — never a placeholder for an image
+                  // that does not exist.
+                  if (post.file != null ||
+                      (post.sample?.isNotEmpty ?? false) ||
+                      (post.preview?.isNotEmpty ?? false))
+                    image(),
                   const SizedBox(height: 8),
                   actions(),
                 ],

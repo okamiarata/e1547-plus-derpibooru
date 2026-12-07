@@ -123,9 +123,11 @@ BlueskyPostView? blueskyPostFromView(Object? value) {
   String? file;
   String? sample;
   String? preview;
-  String ext = 'jpg';
-  int width = 1000;
-  int height = 1000;
+  // Text-only until a real media embed proves otherwise: no
+  // fake 1000x1000 jpg placeholder for a post with no image.
+  String ext = 'txt';
+  int width = 0;
+  int height = 0;
 
   void applyImages(Map<String, dynamic> embed) {
     final List<Object?> images = _list(embed['images']);
@@ -158,6 +160,8 @@ BlueskyPostView? blueskyPostFromView(Object? value) {
     sample = thumb;
     preview = thumb;
     ext = _extensionOf(thumb, 'jpg');
+    width = 1000;
+    height = 1000;
   }
 
   void applyEmbed(Object? embedValue) {

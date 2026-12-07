@@ -2411,6 +2411,12 @@ class PostClient {
       _rememberBlueskyViews(fetched.views);
       final List<Post> deduped = fetched.views
           .map((view) => view.post)
+          // Gallery is media-only (home/search/author/custom
+          // feeds/likes): text-only posts belong to the
+          // Timeline. The cursor above already advanced, so
+          // filtering cannot break pagination; direct id/link
+          // access still returns the text post.
+          .where((post) => post.file != null)
           .where((post) => seen.add(post.id))
           .toList();
       if (p == pageNumber) result = deduped;

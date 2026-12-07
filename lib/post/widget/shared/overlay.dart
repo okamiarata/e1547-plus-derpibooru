@@ -52,6 +52,17 @@ class PostImageOverlay extends StatelessWidget {
       }
 
       if (!_hasFurAffinityThumbnail(context, post)) {
+        // A text-only post (Bluesky/Twitter/Reddit) is not
+        // unavailable: it simply has no image. Show its text,
+        // no placeholder.
+        if (post.ext == 'txt') {
+          return Padding(
+            padding: const EdgeInsets.all(16),
+            child: Text(
+              post.description.isEmpty ? 'Text post' : post.description,
+            ),
+          );
+        }
         return IconMessage(
           title: const Text('Post is unavailable'),
           icon: Icon(_postUnavailableIcon(context)),

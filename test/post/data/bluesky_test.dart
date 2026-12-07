@@ -120,9 +120,12 @@ void main() {
       expect(post.preview, 'https://video.bsky.app/thumb.jpg');
     });
 
-    test('text-only post has no file', () {
+    test('text-only post has no file and no fake image metadata', () {
       final Post post = blueskyPostFromView(postView())!.post;
       expect(post.file, isNull);
+      expect(post.ext, 'txt');
+      expect(post.width, 0);
+      expect(post.height, 0);
       expect(post.description, 'hello #furry');
     });
 
@@ -538,6 +541,41 @@ void main() {
       );
       final List<Post> thread = await client.blueskyThread(id: id);
       expect(thread, hasLength(2));
+    });
+
+    test('gallery is media-only, cursor still advances', () async {
+      int calls = 0;
+      final _FakeAdapter adapter = _FakeAdapter({
+        'app.bsky.feed.getAuthorFeed': (_) {
+          calls++;
+          if (calls == 1) {
+            return _json({
+              'feed': [
+                {'post': postView(rkey: 'textonly')},
+                {'post': postView(rkey: 'one', embed: imageEmbed(1))},
+              ],
+              'cursor': 'next',
+            });
+          }
+          return _json({
+            'feed': [
+              {'post': postView(rkey: 'two', embed: imageEmbed(1))},
+            ],
+          });
+        },
+      });
+      final PostClient client = clientFor(adapter);
+      final List<Post> page1 = await client.page(
+        query: {'tags': 'user:artist.bsky.social'},
+        page: 1,
+      );
+      expect(page1, hasLength(1));
+      expect(page1.single.file, isNotNull);
+      final List<Post> page2 = await client.page(
+        query: {'tags': 'user:artist.bsky.social'},
+        page: 2,
+      );
+      expect(page2.map((p) => p.sources.single), [contains('/post/two')]);
     });
 
     test('cursor pagination dedupes', () async {
