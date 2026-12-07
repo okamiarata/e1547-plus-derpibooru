@@ -42,6 +42,11 @@ import 'package:flutter/services.dart';
 /// machine (residential IP, real display) the challenge is expected
 /// to complete, but that is only proven by testing on one.
 class PhilomenaDesktopWebExecutor {
+  // Concurrent operations queue instead of failing, like the
+  // mobile executor: rejecting the second one surfaced the
+  // original challenge error on every racing section.
+  static final SequentialQueue _queue = SequentialQueue();
+
   static final Map<String, _DesktopWebview> _webviews = {};
 
   static final Logger _logger = Logger('PhilomenaDesktopWeb');
@@ -185,6 +190,20 @@ class PhilomenaDesktopWebExecutor {
     required String script,
     String? readyScript,
     Duration timeout = const Duration(seconds: 30),
+  }) => _queue.run(
+    () => _run(
+      host: host,
+      script: script,
+      readyScript: readyScript,
+      timeout: timeout,
+    ),
+  );
+
+  static Future<String> _run({
+    required String host,
+    required String script,
+    String? readyScript,
+    Duration timeout = const Duration(seconds: 30),
   }) async {
     if (!philomenaDesktopWebView) {
       throw UnsupportedError(
@@ -221,6 +240,22 @@ class PhilomenaDesktopWebExecutor {
   /// Cloudflare JavaScript challenge; a fetch from the previously
   /// loaded page cannot.
   static Future<String> navigateAndRun({
+    required String host,
+    required String url,
+    required String script,
+    String? readyScript,
+    Duration timeout = const Duration(seconds: 30),
+  }) => _queue.run(
+    () => _navigateAndRun(
+      host: host,
+      url: url,
+      script: script,
+      readyScript: readyScript,
+      timeout: timeout,
+    ),
+  );
+
+  static Future<String> _navigateAndRun({
     required String host,
     required String url,
     required String script,

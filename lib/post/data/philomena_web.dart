@@ -34,6 +34,13 @@ import 'package:webview_flutter/webview_flutter.dart';
 /// because a WebView can only live in the widget tree, while the
 /// client is built by the factory below it.
 class PhilomenaWebExecutor {
+  // One hidden engine, one page at a time: concurrent operations
+  // queue in order instead of failing. Rejecting the second one
+  // surfaced the original challenge error on every section that
+  // raced the first fallback (Resolve, Favorites, Profile each
+  // asked for sign-in again).
+  static final SequentialQueue _queue = SequentialQueue();
+
   static WebViewController? _controller;
   static Completer<String>? _pending;
   static Completer<void>? _readyWaiter;
@@ -135,6 +142,12 @@ class PhilomenaWebExecutor {
     String url,
     String script, {
     Duration timeout = const Duration(seconds: 30),
+  }) => _queue.run(() => _navigateAndRun(url, script, timeout: timeout));
+
+  static Future<String> _navigateAndRun(
+    String url,
+    String script, {
+    Duration timeout = const Duration(seconds: 30),
   }) async {
     if (!philomenaWebViewSupported || philomenaDesktopWebView) {
       throw UnsupportedError(
@@ -174,6 +187,11 @@ class PhilomenaWebExecutor {
   /// Runs [script] in the hidden WebView and returns the string the
   /// script posts back through the [channelName] channel.
   static Future<String> run(
+    String script, {
+    Duration timeout = const Duration(seconds: 30),
+  }) => _queue.run(() => _run(script, timeout: timeout));
+
+  static Future<String> _run(
     String script, {
     Duration timeout = const Duration(seconds: 30),
   }) async {

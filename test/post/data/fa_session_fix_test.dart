@@ -254,7 +254,7 @@ void main() {
     });
   });
 
-  group('furAffinityCaptureShouldAutoSave (follow-up: the sign-in '
+  group('furAffinityCaptureProof (follow-up: the sign-in '
       'WebView must not auto-save on the login form or the challenge '
       'page)', () {
     /// The auto-save decision exactly as `_maybeAutoSave` makes it
@@ -263,10 +263,7 @@ void main() {
     /// the old session on purpose, so the cookie half alone would
     /// fire on the very first page finish.
     bool autoSave({required List<String> cookies, required String html}) =>
-        furAffinityCaptureShouldAutoSave(
-          presentCookieNames: cookies,
-          pageHtml: html,
-        );
+        furAffinityCaptureProof(presentCookieNames: cookies, pageHtml: html);
 
     test('(a) a challenge page never auto-saves, even with old a+b', () {
       expect(

@@ -99,8 +99,8 @@ int? pixivUserIdFromSession(Map<String, String>? headers) {
 }
 
 /// Whether captured cookie names include the session cookie.
-/// Presence alone never auto-saves (see
-/// [pixivCaptureShouldAutoSave]): Pixiv mints a `PHPSESSID` for
+/// Presence alone never proves a login (see
+/// [pixivCaptureProof]): Pixiv mints a `PHPSESSID` for
 /// guests too, and the jar keeps the old session on purpose.
 bool pixivCaptureHasSession(Iterable<String> presentCookieNames) =>
     presentCookieNames.contains('PHPSESSID');
@@ -151,13 +151,37 @@ String? pixivLoggedInUserId(String html) {
 /// WebView stays open — saving on cookie presence alone would
 /// store the guest mint or the stale session and close before the
 /// user can sign in (the FurAffinity lesson).
-bool pixivCaptureShouldAutoSave({
+bool pixivCaptureProof({
   required Iterable<String> presentCookieNames,
   required String pageHtml,
 }) {
   if (!pixivCaptureHasSession(presentCookieNames)) return false;
   if (pageHtml.contains('signup-form')) return false;
   return pixivLoggedInUserId(pageHtml) != null;
+}
+
+/// Whether a Pixiv capture is complete enough to enable the manual
+/// save check: the page names the signed-in user, the captured
+/// `PHPSESSID` is that same user's signed-in value
+/// (`<userId>_<token>`, never a guest mint or a stale session for
+/// somebody else), and a non-empty `cf_clearance` was captured
+/// with it. The name-only proof above fired before the page's
+/// confirmation elements and clearance settled: the capture saved
+/// and closed itself, and the stored session then failed with an
+/// expired browser check. Nothing saves automatically anymore —
+/// this only lights the check button, and the tap re-verifies it.
+bool pixivCaptureSessionReady({
+  required Map<String, String> cookies,
+  required String pageHtml,
+}) {
+  if (pageHtml.contains('signup-form')) return false;
+  if (isPixivChallengeHtml(pageHtml)) return false;
+  final String? userId = pixivLoggedInUserId(pageHtml);
+  if (userId == null) return false;
+  final String? session = cookies['PHPSESSID'];
+  if (session == null || !session.startsWith('${userId}_')) return false;
+  final String? clearance = cookies['cf_clearance'];
+  return clearance != null && clearance.isNotEmpty;
 }
 
 /// The CSRF token (`api.token` in `#__NEXT_DATA__`) a Pixiv page

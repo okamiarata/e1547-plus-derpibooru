@@ -459,6 +459,29 @@ String? parsePhilomenaCsrfToken(String html) {
   return match?.group(1);
 }
 
+/// Whether a Philomena capture is complete enough to enable the
+/// manual save check: a non-empty website-session cookie, a page
+/// that carries the CSRF meta (an Anubis challenge page has none),
+/// and a landing that is not the sign-in form itself. The jar
+/// keeps the old session on purpose, so cookie presence on the
+/// login page proves nothing. Nothing saves automatically; this
+/// only lights the check button, and the tap re-verifies it.
+bool philomenaCaptureSessionReady({
+  required Map<String, String> cookies,
+  required String pageHtml,
+  String? pageUrl,
+}) {
+  final bool hasSession = philomenaSessionCookieNames.any(
+    (name) => (cookies[name] ?? '').isNotEmpty,
+  );
+  if (!hasSession) return false;
+  final String path = Uri.tryParse(pageUrl ?? '')?.path.toLowerCase() ?? '';
+  if (path.startsWith('/sessions/new') || path.startsWith('/sessions/')) {
+    return false;
+  }
+  return parsePhilomenaCsrfToken(pageHtml) != null;
+}
+
 /// One user's interaction state with one image, parsed from Philomena's
 /// `interactions` array: whether it is faved, and the vote (`1` up,
 /// `-1` down, `null` no vote) — the same values e1547's `Post.vote`

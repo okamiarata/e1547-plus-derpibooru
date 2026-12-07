@@ -5,6 +5,7 @@ import 'package:desktop_webview_window/desktop_webview_window.dart';
 import 'package:e1547/account/account.dart';
 import 'package:e1547/account/widget/cookie.dart';
 import 'package:e1547/identity/identity.dart';
+import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
 
@@ -31,12 +32,12 @@ typedef DesktopSessionSaver =
 /// and the app reads the window's cookies and saves them into the
 /// active identity's headers, exactly like the mobile capture does.
 ///
-/// Saving happens in two ways: tapping Save (which reads the
-/// cookies fresh first), or just closing the browser window (the
-/// page saves the last polled cookies and closes itself). Either
-/// way, closing without signing in saves nothing and the account
-/// still works — the session can be connected later from Edit
-/// account.
+/// Saving is always manual, exactly like mobile: the Save button
+/// stays disabled until the capture is complete (session values,
+/// clearance where the site issues one, and a page proving the
+/// login), and only tapping it saves, after re-verifying. The
+/// page never saves or closes itself, and closing the browser
+/// window saves nothing — it can be reopened from this page.
 class DesktopSessionCapturePage extends StatefulWidget {
   const DesktopSessionCapturePage({
     super.key,
@@ -83,9 +84,8 @@ class PhilomenaDesktopSessionCapturePage extends DesktopSessionCapturePage {
             'Sign in with your email and password in the '
             'browser window that just opened (solve the bot '
             'check if it appears) and tick "Remember me" so '
-            'the session lasts. Then tap Save below — or just '
-            'close the browser window, and the app saves the '
-            'session.',
+            'the session lasts. When the Save button lights up, '
+            'tap it to save the session.',
         notSignedInMessage:
             'No website session found yet — sign in on the website '
             'first (tick "Remember me"), then tap Save.',
@@ -107,9 +107,8 @@ class FurAffinityDesktopSessionCapturePage extends DesktopSessionCapturePage {
              'Sign in with your username and password in the '
              'browser window that just opened (solve the bot '
              'check if it appears) and tick "Remember me" so '
-             'the session lasts. Then tap Save below — or just '
-             'close the browser window, and the app saves the '
-             'session.',
+             'the session lasts. When the Save button lights up, '
+             'tap it to save the session.',
          notSignedInMessage:
              'No website session found yet — sign in on the website '
              'first (tick "Remember me"), then tap Save.',
@@ -127,8 +126,8 @@ class PixivDesktopSessionCapturePage extends DesktopSessionCapturePage {
         instructions:
             'Sign in with your Pixiv account in the browser '
             'window that just opened (solve the bot check if it '
-            'appears). Then tap Save below — or just close the '
-            'browser window, and the app saves the session.',
+            'appears). When the Save button lights up, tap it '
+            'to save the session.',
         notSignedInMessage:
             'No website session found yet — sign in on the '
             'website first, then tap Save.',
@@ -147,8 +146,8 @@ class RedditDesktopSessionCapturePage extends DesktopSessionCapturePage {
         instructions:
             'Sign in with your Reddit account in the browser '
             'window that just opened (solve the bot check if it '
-            'appears). Then tap Save below — or just close the '
-            'browser window, and the app saves the session.',
+            'appears). When the Save button lights up, tap it '
+            'to save the session.',
         notSignedInMessage:
             'No website session found yet — sign in on the '
             'website first, then tap Save.',
@@ -162,13 +161,15 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
   bool _creating = true;
   bool _saving = false;
   bool _done = false;
+  bool _browserClosed = false;
   String? _error;
   Map<String, String> _cookies = {};
   String? _userAgent;
 
-  /// Last polled page HTML (Reddit only): its session proof is
-  /// the page naming the signed-in user, exactly like mobile.
+  /// Last polled page HTML and URL: the session proof is the
+  /// page naming the signed-in user, exactly like mobile.
   String? _pageHtml;
+  String? _pageUrl;
 
   // Reddit: whether the window already detoured to
   // old.reddit.com to mint `reddit_session` (see
@@ -180,35 +181,37 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
   String get _signInUrl =>
       '${normalizeHostUrl(widget.identity.host)}${widget.signInPath}';
 
-  /// Whether the polled cookies prove a session. FurAffinity
-  /// needs BOTH `a` and `b` (a lone `b` is the anonymous mint on
-  /// the login form — see [furAffinityCaptureHasSession]); other
-  /// hosts keep the any-cookie check.
+  /// Whether the polled capture is complete enough to enable
+  /// Save: the same readiness proof as the mobile check button
+  /// (session values, clearance where the site issues one, and a
+  /// page proving the login). Cookie presence alone proves
+  /// nothing — the jar keeps the old session on purpose.
   bool get _signedIn {
+    final String? html = _pageHtml;
+    if (html == null) return false;
     if (isFurAffinityHost(widget.identity.host)) {
-      return furAffinityCaptureHasSession(_cookies.keys);
+      return furAffinityCaptureSessionReady(cookies: _cookies, pageHtml: html);
     }
     if (isPixivHost(widget.identity.host)) {
-      // A signed-in PHPSESSID embeds the numeric user id
-      // (<id>_<token>); the guest mint does not.
-      final String? value = _cookies['PHPSESSID'];
-      if (value == null) return false;
-      final int split = value.indexOf('_');
-      return split > 0 && int.tryParse(value.substring(0, split)) != null;
+      return pixivCaptureSessionReady(cookies: _cookies, pageHtml: html);
     }
     if (isRedditHost(widget.identity.host)) {
-      // The jar keeps the old `reddit_session` on purpose, so
-      // cookie presence alone would save the stale session from
-      // the login or bot-check page. Only a page naming the
-      // signed-in user proves a fresh login (the mobile rule).
-      final String? html = _pageHtml;
-      if (html == null) return false;
-      return redditCaptureShouldAutoSave(
-        presentCookieNames: _cookies.keys,
+      return redditCaptureSessionReady(
+        cookies: _cookies,
         pageHtml: html,
+        pageUrl: _pageUrl,
       );
     }
-    return widget.sessionCookieNames.any(_cookies.containsKey);
+    if (isPhilomenaHost(widget.identity.host)) {
+      return philomenaCaptureSessionReady(
+        cookies: _cookies,
+        pageHtml: html,
+        pageUrl: _pageUrl,
+      );
+    }
+    return widget.sessionCookieNames.any(
+      (name) => (_cookies[name] ?? '').isNotEmpty,
+    );
   }
 
   @override
@@ -218,6 +221,11 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
   }
 
   Future<void> _openBrowser() async {
+    setState(() {
+      _creating = true;
+      _browserClosed = false;
+      _error = null;
+    });
     try {
       // On Windows this checks the WebView2 runtime is installed;
       // on Linux it always returns true.
@@ -280,9 +288,12 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
       };
       String? agent = _userAgent;
       agent ??= await _readUserAgent(webview);
-      String? pageHtml = _pageHtml;
-      if (isRedditHost(widget.identity.host)) {
-        pageHtml = await _readPageHtml(webview) ?? pageHtml;
+      final String? pageHtml = await _readPageHtml(webview) ?? _pageHtml;
+      String? pageUrl = _pageUrl;
+      try {
+        pageUrl = webview.navigationState.value.url ?? pageUrl;
+      } on Object catch (_) {
+        // Keep the last known URL.
       }
       if (!mounted) return;
       if (isRedditHost(widget.identity.host) &&
@@ -299,6 +310,7 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
       final bool changed =
           agent != _userAgent || !_mapsEqual(cookies, _cookies);
       _pageHtml = pageHtml;
+      _pageUrl = pageUrl;
       if (changed || _signedIn != wasSignedIn) {
         setState(() {
           _cookies = cookies;
@@ -369,30 +381,18 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
     Navigator.of(context).pop(false);
   }
 
-  /// The user closed the browser window directly: save the session
-  /// if the last snapshot has one, then close this page too.
+  /// The user closed the browser window directly. Nothing is
+  /// saved and this page stays open: saving is manual only, so
+  /// the window can be reopened and Save tapped when it lights
+  /// up. (This used to save the last snapshot and close itself —
+  /// the desktop twin of the mobile auto-save.)
   Future<void> _onBrowserClosed() async {
     if (_done) return;
-    _done = true;
     _poll?.cancel();
     _poll = null;
     _webview = null;
-    // The page may already be gone (popped while the window was
-    // closing): nothing left to save into or pop from.
     if (!mounted) return;
-    if (!_signedIn) {
-      Navigator.of(context).pop(false);
-      return;
-    }
-    final IdentityClient client = context.read<IdentityClient>();
-    await widget.saveSession(
-      client: client,
-      identity: widget.identity,
-      cookies: _cookies,
-      userAgent: _userAgent,
-    );
-    if (!mounted) return;
-    Navigator.of(context).pop(true);
+    setState(() => _browserClosed = true);
   }
 
   Future<void> _closeBrowser() async {
@@ -467,9 +467,28 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
                     ],
                   ),
                   const SizedBox(height: 24),
-                  FilledButton(
-                    onPressed: _saving ? null : _save,
-                    child: Text(_saving ? 'Saving…' : 'Save session'),
+                  if (_browserClosed) ...[
+                    Text(
+                      'The browser window was closed without '
+                      'saving. Reopen it, finish signing in, and '
+                      'tap Save when it lights up.',
+                      style: Theme.of(context).textTheme.bodyMedium,
+                    ),
+                    const SizedBox(height: 12),
+                    OutlinedButton(
+                      onPressed: _saving
+                          ? null
+                          : () => unawaited(_openBrowser()),
+                      child: const Text('Reopen sign-in window'),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+                  Opacity(
+                    opacity: _signedIn && !_saving ? 1 : 0.35,
+                    child: FilledButton(
+                      onPressed: _signedIn && !_saving ? _save : null,
+                      child: Text(_saving ? 'Saving…' : 'Save session'),
+                    ),
                   ),
                   const SizedBox(height: 8),
                   OutlinedButton(
@@ -504,10 +523,15 @@ Future<bool> saveDesktopWebSession({
   headers.removeWhere(
     (key, value) => isCloudflareCookie(key) || captured.contains(key),
   );
-  final Map<String, String> jar = parseCookieHeader(
-    headers[HttpHeaders.cookieHeader],
-  );
-  jar.addAll(cookies);
+  final Map<String, String> jar =
+      parseCookieHeader(headers[HttpHeaders.cookieHeader])..removeWhere(
+        (name, value) =>
+            isCloudflareCookie(name) || sessionCookieNames.contains(name),
+      );
+  jar.addAll({
+    for (final MapEntry<String, String> entry in cookies.entries)
+      if (entry.value.isNotEmpty) entry.key: entry.value,
+  });
   if (jar.isEmpty) return false;
   if (userAgent != null && userAgent.isNotEmpty) {
     headers[philomenaBrowserUserAgentHeader] = userAgent;

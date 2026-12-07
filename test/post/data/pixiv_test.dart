@@ -342,28 +342,25 @@ void main() {
       expect(pixivLoggedInUserId(signed), '4242');
       expect(pixivCsrfToken(signed), 'csrf');
       expect(
-        pixivCaptureShouldAutoSave(
+        pixivCaptureProof(
           presentCookieNames: const ['PHPSESSID'],
           pageHtml: signed,
         ),
         isTrue,
       );
       expect(
-        pixivCaptureShouldAutoSave(
+        pixivCaptureProof(
           presentCookieNames: const ['PHPSESSID'],
           pageHtml: guest,
         ),
         isFalse,
       );
       expect(
-        pixivCaptureShouldAutoSave(
-          presentCookieNames: const [],
-          pageHtml: signed,
-        ),
+        pixivCaptureProof(presentCookieNames: const [], pageHtml: signed),
         isFalse,
       );
       expect(
-        pixivCaptureShouldAutoSave(
+        pixivCaptureProof(
           presentCookieNames: const ['PHPSESSID'],
           pageHtml: nextDataHtml(pixivId: '4242', signupForm: true),
         ),

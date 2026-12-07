@@ -55,23 +55,6 @@ bool availabilityFailureNeedsResolve(Object error, String host) {
   return false;
 }
 
-/// Whether a failed availability check should drop the stored
-/// Cloudflare cookies first: the clearance they carry is what the
-/// challenge (or the 403) just refused, so keeping it would make
-/// the next check fail the same way. A merely expired session
-/// keeps them — the sign-in re-mints what it needs.
-bool availabilityFailureDropsCloudflareCookies(Object error, String host) {
-  if (error is FurAffinityChallengeException) return true;
-  if (error is DioException) {
-    if (isCloudflareChallenge(error.response)) return true;
-    if (isFurAffinityHost(host) &&
-        error.response?.statusCode == HttpStatus.forbidden) {
-      return true;
-    }
-  }
-  return false;
-}
-
 class _AvailabilityCheckState extends State<AvailabilityCheck> {
   final Logger logger = Logger('ClientAvailability');
   Timer? _deferred;
@@ -205,13 +188,14 @@ class _AvailabilityCheckState extends State<AvailabilityCheck> {
       });
       offerResolve = true;
     } on FurAffinityChallengeException catch (_) {
-      // FurAffinity answered with a Cloudflare challenge: the
-      // stored clearance is stale. Drop it so the next check
-      // cannot fail the same way, and offer Resolve — signing in
-      // on the website again mints a fresh clearance in a real
-      // browser, which Dio can never do itself.
+      // FurAffinity answered with a Cloudflare challenge. Offer
+      // Resolve — signing in on the website again mints a fresh
+      // clearance in a real browser, which Dio can never do
+      // itself. The stored clearance is NOT dropped: one failed
+      // probe must never delete a saved clearance the hidden
+      // WebView may still refresh, and deleting it only made the
+      // next load ask for sign-in again.
       scope.warn('FurAffinity behind a Cloudflare challenge, resolving');
-      await dropCloudflareCookies(identities);
       offerResolve = true;
     } on ClientException catch (e, stacktrace) {
       if (CancelToken.isCancel(e)) {
@@ -219,12 +203,7 @@ class _AvailabilityCheckState extends State<AvailabilityCheck> {
         return;
       }
       if (availabilityFailureNeedsResolve(e, client.host)) {
-        if (availabilityFailureDropsCloudflareCookies(e, client.host)) {
-          scope.warn('Behind a Cloudflare challenge, resolving');
-          await dropCloudflareCookies(identities);
-        } else {
-          scope.warn('Availability check failed, resolving');
-        }
+        scope.warn('Availability check failed, resolving');
         offerResolve = true;
       } else {
         int? statusCode = e.response?.statusCode;

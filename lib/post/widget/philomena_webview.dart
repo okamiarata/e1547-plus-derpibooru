@@ -101,7 +101,19 @@ class _PhilomenaWebViewState extends State<PhilomenaWebView> {
       final IdentityClient identities = context.read<IdentityClient>();
       final String? before =
           identities.identity.headers?[HttpHeaders.cookieHeader];
-      await syncFurAffinityCloudflareCookiesFromWebView(identities);
+      String? userAgent;
+      try {
+        userAgent = decodeJavaScriptString(
+          await controller.runJavaScriptReturningResult('navigator.userAgent'),
+        );
+      } on Object catch (_) {
+        userAgent = null;
+      }
+      if (!mounted) return;
+      await syncFurAffinityCloudflareCookiesFromWebView(
+        identities,
+        userAgent: userAgent,
+      );
       if (!mounted) return;
       final String? stored =
           identities.identity.headers?[HttpHeaders.cookieHeader];
@@ -112,6 +124,14 @@ class _PhilomenaWebViewState extends State<PhilomenaWebView> {
         context.read<Client>().dio,
         stored,
       );
+      if (userAgent != null && userAgent.isNotEmpty) {
+        context
+                .read<Client>()
+                .dio
+                .options
+                .headers[HttpHeaders.userAgentHeader] =
+            userAgent;
+      }
       _logger.debug('FurAffinity clearance sync', {
         'storedChanged': before != stored,
         'liveDioUpdated': liveDioUpdated,

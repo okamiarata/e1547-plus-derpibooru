@@ -35,11 +35,17 @@ on a normal connection is the live proof.
   using the page CSRF token (`api.token` in `#__NEXT_DATA__`,
   sent as `x-csrf-token`). `fav:<userId>` and Favorites list
   public bookmarks.
-- Capture never auto-saves on cookie presence alone: Pixiv mints
-  `PHPSESSID` for guests too. Auto-save requires the cookie, no
-  signup form, and a loaded page whose `#__NEXT_DATA__` names the
-  signed-in user (`userData.self.pixivId`). The manual ✓ remains
-  a fallback. Switching back to Guest clears the stored session.
+- Capture never auto-saves or auto-closes (phone batch A,
+  2026-12-07): Pixiv mints `PHPSESSID` for guests too, and the
+  old auto-save closed before confirmation settled, storing a
+  session whose browser check was already expired. The check
+  button stays opaque/disabled until the capture is complete —
+  the page's `#__NEXT_DATA__` names the signed-in user
+  (`userData.self.pixivId`), the captured `PHPSESSID` is that
+  same user's `<userId>_<token>` value, and a `cf_clearance` was
+  captured with it — then full color; only the tap saves, after
+  re-verifying. Switching back to Guest clears the stored
+  session.
 - Availability is honest: a guest probe reads ranking ajax; a
   signed-in probe requires the home page to name the signed-in
   user. A username without a session, a dead session or a

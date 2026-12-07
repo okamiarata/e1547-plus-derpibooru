@@ -37,6 +37,8 @@
 /// `FurAffinityWebExecutor`).
 library;
 
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:intl/intl.dart';
 
@@ -108,7 +110,7 @@ bool hasFurAffinitySession(Map<String, String>? headers) {
 /// FA mints an anonymous `b` on its login form, so a lone `b`
 /// proves nothing — `a` is only set at login. The same guard as
 /// [hasFurAffinitySession], but over captured cookie names instead
-/// of a stored header: a capture page that auto-saves on "any
+/// of a stored header: a capture page that trusted "any
 /// session cookie present" would save the anonymous mint and close
 /// before the user ever signed in.
 bool furAffinityCaptureHasSession(Iterable<String> presentCookieNames) {
@@ -136,29 +138,49 @@ Map<String, String> furAffinitySessionCookies(Map<String, String>? headers) {
 String furAffinityAvatarUrl(String username) =>
     'https://a.furaffinity.net/$username.gif';
 
-/// Paces FurAffinity page requests so the app never exceeds the
-/// site's `robots.txt` crawl delay of 1 second: at most one request
-/// per second, across all FurAffinity hosts. The Dio interceptor in
-/// `createDefaultDio` awaits a slot before sending any request to
-/// the site host itself (image downloads from the `t.`/`d.`/`a.`
-/// CDN hosts are not paced — they are file fetches, not page
-/// crawls). The first slot is immediate; each later slot waits
-/// until 1 second after the previous request was sent.
+/// Serializes and paces FurAffinity page requests: at most one
+/// request to the site host is ever in flight, and starts are at
+/// least 1 second apart (the site's `robots.txt` crawl delay).
+///
+/// Pacing starts alone was not enough: a slow page overlapped the
+/// next request, so the availability probe, Favorites and Profile
+/// could all be challenged at once on a stale clearance, race the
+/// single hidden-WebView fallback, and each surface its own
+/// re-login prompt. The Dio interceptor in `createDefaultDio`
+/// acquires this gate before sending and releases it only after
+/// the response (and its `Set-Cookie` fold) completed, so a queued
+/// request always carries the freshest session/clearance the
+/// previous one earned. Image downloads from the `t.`/`d.`/`a.`
+/// CDN hosts are not gated — they are file fetches, not page
+/// crawls. The gate is process-wide: every Dio built for a
+/// FurAffinity identity shares the one queue.
+///
+/// Returns the release callback; calling it more than once is a
+/// no-op. The `pacing` and `now` parameters exist for tests.
 DateTime _lastFurAffinityRequest = DateTime.fromMillisecondsSinceEpoch(0);
-Future<void> _furAffinityRequestChain = Future.value();
+Future<void> _furAffinityRequestChain = Future<void>.value();
 
-Future<void> furAffinityRequestSlot() {
-  final Future<void> slot = _furAffinityRequestChain.then((_) async {
-    final Duration wait = _lastFurAffinityRequest
-        .add(const Duration(seconds: 1))
-        .difference(DateTime.now());
+Future<void Function()> furAffinityRequestGate({
+  Duration pacing = const Duration(seconds: 1),
+  DateTime Function() now = DateTime.now,
+}) {
+  final Completer<void Function()> acquired = Completer<void Function()>();
+  final Completer<void> released = Completer<void>();
+  _furAffinityRequestChain = _furAffinityRequestChain.then((_) async {
+    final Duration wait = _lastFurAffinityRequest.add(pacing).difference(now());
     if (wait > Duration.zero) {
       await Future<void>.delayed(wait);
     }
-    _lastFurAffinityRequest = DateTime.now();
+    _lastFurAffinityRequest = now();
+    bool done = false;
+    acquired.complete(() {
+      if (done) return;
+      done = true;
+      released.complete();
+    });
+    await released.future;
   });
-  _furAffinityRequestChain = slot;
-  return slot;
+  return acquired.future;
 }
 
 /// Search parameters for a FurAffinity search (`GET /search/`), from
@@ -348,16 +370,14 @@ class FurAffinityChallengeException extends DioException {
 /// it like a challenge for fallback purposes; when the WebView is
 /// signed out too, this specific message is what the UI shows.
 class FurAffinitySignedOutException extends DioException {
-  FurAffinitySignedOutException({
-    required super.requestOptions,
-    super.response,
-  }) : super(
-         message:
-             'Your FurAffinity session has expired. Connect the '
-             'website session again: open this account, tap Edit, '
-             'then "Website session", and sign in on the website '
-             '(tick "Remember me").',
-       );
+  FurAffinitySignedOutException({required super.requestOptions, super.response})
+    : super(
+        message:
+            'Your FurAffinity session has expired. Connect the '
+            'website session again: open this account, tap Edit, '
+            'then "Website session", and sign in on the website '
+            '(tick "Remember me").',
+      );
 }
 
 /// Thrown when a FurAffinity read fails because its Dio was closed

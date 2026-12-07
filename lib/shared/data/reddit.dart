@@ -157,8 +157,8 @@ bool _cookieHeaderHasSession(String? cookieHeader) {
 }
 
 /// Whether captured cookie names include the session cookie.
-/// Presence alone never auto-saves (see
-/// [redditCaptureShouldAutoSave]): the WebView jar keeps the old
+/// Presence alone never proves a login (see
+/// [redditCaptureProof]): the WebView jar keeps the old
 /// session on purpose, so the login and challenge pages load
 /// with it already present.
 bool redditCaptureHasSession(Iterable<String> presentCookieNames) =>
@@ -327,7 +327,7 @@ String? redditLoggedInUsername(String html) {
 /// check. Without that proof the WebView stays open — saving on
 /// cookie presence alone would store the stale session and close
 /// before the user can sign in (the FurAffinity lesson).
-bool redditCaptureShouldAutoSave({
+bool redditCaptureProof({
   required Iterable<String> presentCookieNames,
   required String pageHtml,
   String? pageUrl,
@@ -343,17 +343,37 @@ bool redditCaptureShouldAutoSave({
   return redditLoggedInUsername(pageHtml) != null;
 }
 
+/// Whether a Reddit capture is complete enough to enable the
+/// manual save check: a non-empty `reddit_session` value (the
+/// cookie old-Reddit JSON reads — `token_v2` alone is incomplete)
+/// plus the page proof of [redditCaptureProof]. Nothing
+/// saves automatically; this only lights the check button, and
+/// the tap re-verifies it.
+bool redditCaptureSessionReady({
+  required Map<String, String> cookies,
+  required String pageHtml,
+  String? pageUrl,
+}) {
+  final String? session = cookies['reddit_session'];
+  if (session == null || session.isEmpty) return false;
+  return redditCaptureProof(
+    presentCookieNames: cookies.keys,
+    pageHtml: pageHtml,
+    pageUrl: pageUrl,
+  );
+}
+
 /// Whether a capture page has finished the modern sign-in but
 /// still lacks the cookie old-Reddit JSON reads.
 ///
 /// The current website login mints `token_v2`; `reddit_session`
 /// is only minted when old.reddit.com itself loads signed in.
-/// Auto-save requires `reddit_session`, so a capture that only
+/// Readiness requires `reddit_session`, so a capture that only
 /// ever visits www.reddit.com can sign in successfully and still
 /// never save (the dot stays amber and reads stay guest). When
 /// this returns true the capture page navigates once to
 /// old.reddit.com, which mints `reddit_session` under the same
-/// login, and the normal auto-save fires there.
+/// login, and the check button lights there.
 bool redditCaptureNeedsOldReddit({
   required Iterable<String> presentCookieNames,
   required String pageHtml,

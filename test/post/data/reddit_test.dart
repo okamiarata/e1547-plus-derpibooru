@@ -387,7 +387,7 @@ void main() {
     test('auto-save requires cookie plus signed-in page proof', () {
       for (final String page in [oldSignedIn, configSignedIn, newSignedIn]) {
         expect(
-          redditCaptureShouldAutoSave(
+          redditCaptureProof(
             presentCookieNames: const ['reddit_session', 'token_v2'],
             pageHtml: page,
             pageUrl: 'https://www.reddit.com/',
@@ -396,7 +396,7 @@ void main() {
         );
       }
       expect(
-        redditCaptureShouldAutoSave(
+        redditCaptureProof(
           presentCookieNames: const ['reddit_session'],
           pageHtml: loginPage,
           pageUrl: 'https://www.reddit.com/login/',
@@ -404,24 +404,21 @@ void main() {
         isFalse,
       );
       expect(
-        redditCaptureShouldAutoSave(
+        redditCaptureProof(
           presentCookieNames: const ['reddit_session'],
           pageHtml: challengePage,
         ),
         isFalse,
       );
       expect(
-        redditCaptureShouldAutoSave(
+        redditCaptureProof(
           presentCookieNames: const ['token_v2'],
           pageHtml: oldSignedIn,
         ),
         isFalse,
       );
       expect(
-        redditCaptureShouldAutoSave(
-          presentCookieNames: const [],
-          pageHtml: oldSignedIn,
-        ),
+        redditCaptureProof(presentCookieNames: const [], pageHtml: oldSignedIn),
         isFalse,
       );
     });
@@ -605,7 +602,10 @@ void main() {
         redditPostNumericId('bbb'),
       );
       expect(adapter.requests.last.uri.queryParameters['after'], 't3_aaa');
-      expect(adapter.requests.first.headers['User-Agent'], redditBrowserUserAgent);
+      expect(
+        adapter.requests.first.headers['User-Agent'],
+        redditBrowserUserAgent,
+      );
     });
 
     test('gallery is media-only, text posts stay out of the grid', () async {
@@ -752,7 +752,10 @@ void main() {
       expect(adapter.requests, hasLength(2));
       expect(adapter.requests.first.headers['Cookie'], 'reddit_session=stale');
       expect(adapter.requests.last.headers['Cookie'], isNull);
-      expect(adapter.requests.last.headers['User-Agent'], redditBrowserUserAgent);
+      expect(
+        adapter.requests.last.headers['User-Agent'],
+        redditBrowserUserAgent,
+      );
       expect(adapter.requests.last.extra[redditGuestFallbackExtra], isTrue);
     });
 

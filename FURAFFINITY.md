@@ -249,6 +249,26 @@ provable on a real device.
   (`available()` answers 200 even signed out, so it cannot prove a
   login there) — and closes itself when the host works again,
   landing the user back in the app.
+- Manual save only (phone batch A, 2026-12-07): no website
+  session ever auto-saves or auto-closes, on any source. The
+  check button stays opaque/disabled until the capture is
+  complete (`a` + `b` values, captured `cf_clearance`, page
+  naming the user), then full color; only the tap saves, after
+  re-verifying. A stale stored clearance/session is never merged
+  back into a fresh capture.
+- Sequential transport (same build): one FA page request in
+  flight at a time across every Dio, starts paced 1 s, gate held
+  until the response cookies fold; the next queued request
+  re-reads the live cookie/UA. Hidden-WebView operations queue
+  in order instead of rejecting concurrent callers (Resolve +
+  Favorites + Profile racing one fallback each surfaced the
+  original DioException browser-check error). A failed
+  availability probe never deletes the saved clearance. The
+  hidden WebView sync also follows the live user agent, since
+  the clearance is bound to the exact agent that solved it
+  (behavior compared against Ceylo/FurAffinityApp `FALogin` /
+  `FAWebSession` at `dd18255`; no code copied — the repo ships
+  no license file).
 - Cookie domain: FA's `a`/`b` are domain cookies
   (`.furaffinity.net`, verified against Ceylo's `faAuthCookies`
   domain filter and the cookie-manager implementations on both

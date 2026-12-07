@@ -46,22 +46,20 @@ class CookieCapturePage extends StatefulWidget {
   final bool useDefaultUserAgent;
 
   /// Cookie names that prove a session exists (e.g. FurAffinity's
-  /// `a` + `b`, or Philomena's session cookies). When set, the page
-  /// auto-saves and closes the moment the WebView lands on a page
-  /// that proves a login — the navigation is the login-success
-  /// signal (like NOC, which harvests on landing on `/` or
-  /// `/user/*`), and the cookies are the confirmation. On
-  /// FurAffinity both `a` and `b` must be present (a lone `b` is
-  /// the anonymous mint on the login form) AND the loaded page must
-  /// name the logged-in user (see
-  /// [furAffinityCaptureShouldAutoSave]): the jar still holds the
-  /// old session on purpose, so cookie presence alone would save
-  /// the stale session and close the sign-in on the login form or
-  /// the challenge page itself. The redirect target after `/login/`
-  /// still does not matter — any landing that names the user proves
-  /// the login; other hosts keep the home/user-page landing check.
-  /// When null (the generic Cloudflare-only page), only the manual
-  /// ✓ button saves.
+  /// `a` + `b`, or Philomena's session cookies).
+  ///
+  /// Saving is always manual: the page never saves or closes
+  /// itself. The check button stays opaque and disabled until the
+  /// capture is complete — session cookies with values, the
+  /// bot-check clearance where the site issues one, and a loaded
+  /// page that proves the login (see the `*CaptureSessionReady`
+  /// helpers) — then it turns full color and only the user's tap
+  /// saves, after re-verifying the same proof. Auto-saving on
+  /// landing closed the Pixiv sign-in before its confirmation
+  /// elements settled and stored a session whose browser check
+  /// was already expired. When null (the generic Cloudflare-only
+  /// page and the Nitter resolver), the same rule applies to the
+  /// clearance/instance cookies instead of a session.
   final Set<String>? sessionCookieNames;
 
   /// Optional explanation shown above the WebView.
@@ -83,15 +81,43 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
 
   late final WebViewController controller = _createController();
 
-  // Whether the navigation-triggered auto-save already ran, so a
-  // second page finish cannot save (and pop) twice.
-  bool _autoSaved = false;
+  // Whether the capture is complete enough to save (see
+  // [_refreshReadiness]). The check button is opaque and disabled
+  // until this is true; nothing ever saves or closes on its own.
+  bool _sessionReady = false;
+
+  // Whether a readiness refresh is already running, so the poll
+  // and page-finished callbacks cannot interleave cookie reads.
+  bool _refreshingReadiness = false;
+
+  // Whether the manual save tap is already running.
+  bool _saving = false;
+
+  // Confirmation elements and clearance cookies can settle after
+  // onPageFinished, so readiness is polled while the page is open
+  // instead of being judged once at landing.
+  Timer? _readinessPoll;
 
   // Reddit: whether the capture already detoured to
   // old.reddit.com to mint `reddit_session` (see
   // [redditCaptureNeedsOldReddit]). Once only — if old Reddit
-  // still does not mint it, the manual check stays the fallback.
+  // still does not mint it, the check simply never lights.
   bool _redditOldRedirected = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _readinessPoll = Timer.periodic(
+      const Duration(seconds: 2),
+      (_) => unawaited(_refreshReadiness()),
+    );
+  }
+
+  @override
+  void dispose() {
+    _readinessPoll?.cancel();
+    super.dispose();
+  }
 
   // Built lazily on first use in build(): Theme.of() (an inherited
   // widget lookup) is not allowed in initState(), and this keeps the
@@ -102,7 +128,7 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
       ..setBackgroundColor(Theme.of(context).colorScheme.surface)
       ..setNavigationDelegate(
         NavigationDelegate(
-          onPageFinished: (String url) => unawaited(_maybeAutoSave(url)),
+          onPageFinished: (String url) => unawaited(_refreshReadiness(url)),
         ),
       );
     if (!widget.useDefaultUserAgent) {
@@ -191,6 +217,7 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
       existing: headers[HttpHeaders.cookieHeader],
       captured: cookies,
       captureAllCookies: widget.captureAllCookies,
+      replaceNames: widget.sessionCookieNames ?? const {},
     );
     if (merged == null) return false;
 
@@ -225,129 +252,154 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
     return _saveCapture(context, cookies);
   }
 
-  /// Auto-saves when the WebView lands on a page that proves a
-  /// login and holds the session cookies.
+  /// Re-checks whether the capture is complete, lighting the
+  /// check button when it is. Never saves and never closes: the
+  /// user taps the check to save (see [_saveFromCheckButton]).
   ///
-  /// FurAffinity needs BOTH `a` and `b` (a lone `b` is the
-  /// anonymous mint on the login form — see
-  /// [furAffinityCaptureHasSession]) AND the loaded page naming
-  /// the logged-in user (see [furAffinityCaptureShouldAutoSave]).
-  /// The cookies alone prove nothing about the page that just
-  /// loaded — the jar keeps the old session on purpose (see
-  /// [clearCloudflareCookiesForHost]) — so without the page proof
-  /// the auto-save would fire on the login form and on the
-  /// Cloudflare challenge page itself, saving the stale session
-  /// and closing the sign-in before the user can type or the
-  /// challenge can finish. The redirect target after `/login/`
-  /// still does not matter: any landing that names the user proves
-  /// the login, so no path check applies. Other hosts keep the
-  /// home/user-page landing check — that navigation is the
-  /// login-success signal there — with any session cookie present
-  /// (their session names have no login-only member, so the path
-  /// is what proves the login). The manual ✓ button stays as the
-  /// fallback, and a page that cannot be read proves nothing and
-  /// leaves the WebView open for it.
-  Future<void> _maybeAutoSave(String url) async {
-    final Set<String>? sessionNames = widget.sessionCookieNames;
-    if (sessionNames == null || sessionNames.isEmpty) return;
-    if (_autoSaved || !mounted) return;
-    final Uri? uri = Uri.tryParse(url);
-    if (uri == null) return;
-    final bool isFurAffinity = isFurAffinityHost(context.read<Client>().host);
-    final bool isPixiv = isPixivHost(context.read<Client>().host);
-    final bool isReddit = isRedditHost(context.read<Client>().host);
-    final String path = uri.path;
-    if (!isFurAffinity &&
-        !isPixiv &&
-        !isReddit &&
-        path != '/' &&
-        !path.startsWith('/user/')) {
-      return;
-    }
-    final List<Cookie> cookies = await _readCaptureCookies();
-    if (!mounted || _autoSaved) return;
-    final Set<String> present = cookies.map((cookie) => cookie.name).toSet();
-    if (isFurAffinity) {
-      // The jar still holds the old session on purpose (see
-      // [clearCloudflareCookiesForHost]), so `a` + `b` being
-      // present proves nothing about the page that just loaded:
-      // the login form and the Cloudflare challenge page both
-      // load with the old session in the jar. Only a page that
-      // names the logged-in user proves a fresh login — on any
-      // landing path, so the real post-login redirects
-      // (`/msg/submissions/`, `/controls/`, ...) still auto-save.
-      // Without that proof the WebView stays open: the user
-      // finishes the sign-in (or the challenge finishes) and the
-      // next page finish re-checks; the manual ✓ stays as the
-      // fallback.
-      final String? html = await _readCapturePageHtml();
-      if (!mounted || _autoSaved) return;
-      if (html == null ||
-          !furAffinityCaptureShouldAutoSave(
-            presentCookieNames: present,
-            pageHtml: html,
-          )) {
-        return;
+  /// FurAffinity and Pixiv need the session values, a captured
+  /// `cf_clearance`, and a page proving the login; Reddit needs
+  /// `reddit_session` plus its page proof (detouring once to
+  /// old.reddit.com to mint it when only `token_v2` exists);
+  /// Philomena needs a session cookie off the sign-in form with
+  /// the CSRF meta present. The generic Cloudflare page needs a
+  /// captured clearance, and the Nitter resolver a non-challenge
+  /// page with instance cookies. A page that cannot be read
+  /// proves nothing and keeps the check disabled.
+  Future<void> _refreshReadiness([String? finishedUrl]) async {
+    if (_refreshingReadiness || !mounted) return;
+    _refreshingReadiness = true;
+    try {
+      final String host = context.read<Client>().host;
+      final List<Cookie> cookies = await _readCaptureCookies();
+      if (!mounted) return;
+      final Map<String, String> byName = {
+        for (final Cookie cookie in cookies) cookie.name: cookie.value,
+      };
+      String? url = finishedUrl;
+      if (url == null) {
+        try {
+          url = (await controller.currentUrl())?.toString();
+        } on Object catch (_) {
+          url = null;
+        }
       }
-    } else if (isPixiv) {
-      // Same lesson as FurAffinity: PHPSESSID exists for guests
-      // and the jar keeps the old session, so only a page naming
-      // the signed-in user proves a fresh login.
+      if (!mounted) return;
       final String? html = await _readCapturePageHtml();
-      if (!mounted || _autoSaved) return;
-      if (html == null ||
-          !pixivCaptureShouldAutoSave(
-            presentCookieNames: present,
+      if (!mounted) return;
+
+      bool ready = false;
+      if (html != null) {
+        if (isFurAffinityHost(host)) {
+          ready = furAffinityCaptureSessionReady(
+            cookies: byName,
             pageHtml: html,
-          )) {
-        return;
-      }
-    } else if (isReddit) {
-      // Same lesson again: the jar keeps the old
-      // `reddit_session`, so the login form and the bot-check
-      // page both load with it present. Only a page naming the
-      // signed-in user (and neither login nor challenge) proves
-      // a fresh login.
-      final String? html = await _readCapturePageHtml();
-      if (!mounted || _autoSaved) return;
-      if (html == null) return;
-      if (!_redditOldRedirected &&
-          redditCaptureNeedsOldReddit(
-            presentCookieNames: present,
+          );
+        } else if (isPixivHost(host)) {
+          ready = pixivCaptureSessionReady(cookies: byName, pageHtml: html);
+        } else if (isRedditHost(host)) {
+          if (!_redditOldRedirected &&
+              redditCaptureNeedsOldReddit(
+                presentCookieNames: byName.keys,
+                pageHtml: html,
+                pageUrl: url,
+              )) {
+            // Signed in on the modern site, but only `token_v2`
+            // was minted: old.reddit.com mints the
+            // `reddit_session` cookie the JSON reads need, under
+            // the same login. Navigation only — still no save.
+            _redditOldRedirected = true;
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Finishing sign-in on old Reddit…')),
+            );
+            await controller.loadRequest(Uri.parse('https://old.reddit.com/'));
+            return;
+          }
+          ready = redditCaptureSessionReady(
+            cookies: byName,
             pageHtml: html,
             pageUrl: url,
-          )) {
-        // Signed in on the modern site, but only `token_v2` was
-        // minted: old.reddit.com mints the `reddit_session`
-        // cookie the JSON reads need, under the same login.
-        _redditOldRedirected = true;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Finishing sign-in on old Reddit…')),
-        );
-        await controller.loadRequest(Uri.parse('https://old.reddit.com/'));
-        return;
+          );
+        } else if (isPhilomenaHost(host)) {
+          ready = philomenaCaptureSessionReady(
+            cookies: byName,
+            pageHtml: html,
+            pageUrl: url,
+          );
+        } else if (widget.captureUrls != null) {
+          // Nitter challenge resolver: results loaded (no bot
+          // check page) and the instance set cookies to keep.
+          ready = cookies.isNotEmpty && !isNitterChallengeHtml(html);
+        } else if (widget.sessionCookieNames != null) {
+          final Set<String> names = widget.sessionCookieNames!;
+          ready = names.any((name) => (byName[name] ?? '').isNotEmpty);
+        } else {
+          // Generic Cloudflare-only capture: the clearance itself
+          // is the thing being saved.
+          ready =
+              (byName['cf_clearance'] ?? '').isNotEmpty &&
+              !isFurAffinityChallengeHtml(html);
+        }
       }
-      if (!redditCaptureShouldAutoSave(
-        presentCookieNames: present,
-        pageHtml: html,
-        pageUrl: url,
-      )) {
-        return;
+      if (mounted && ready != _sessionReady) {
+        setState(() => _sessionReady = ready);
       }
-    } else if (!sessionNames.any(present.contains)) {
-      return;
+    } finally {
+      _refreshingReadiness = false;
     }
-    _autoSaved = true;
-    final bool saved = await _saveCapture(context, cookies);
-    if (!mounted) return;
-    if (saved) {
-      // Visible confirmation: the page closes itself on
-      // auto-save, so without this the user cannot tell a saved
-      // session from a page they closed by accident.
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Website session saved')));
-      await Navigator.of(context).maybePop();
+  }
+
+  /// The manual save: re-verifies readiness against fresh cookies
+  /// and page proof, and only then saves and closes. An
+  /// incomplete capture is never saved — the page stays open with
+  /// the check disabled until the session and clearance settle.
+  Future<void> _saveFromCheckButton() async {
+    if (_saving || !_sessionReady) return;
+    _saving = true;
+    try {
+      await _refreshReadiness();
+      if (!mounted) return;
+      if (!_sessionReady) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Session is not ready yet — wait for the check '
+              'button to light up, then tap it.',
+            ),
+          ),
+        );
+        return;
+      }
+      final NavigatorState navigator = Navigator.of(context);
+      bool saved = false;
+      try {
+        saved = await setCookies(context);
+      } on Exception catch (e, stacktrace) {
+        logger.error('Failed to capture cookies', null, e, stacktrace);
+      }
+      if (!mounted) return;
+      if (!saved) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Nothing was saved — the session is incomplete. '
+              'Finish signing in, then tap the check again.',
+            ),
+          ),
+        );
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            widget.sessionCookieNames == null
+                ? 'Cookies saved'
+                : 'Website session saved',
+          ),
+        ),
+      );
+      await navigator.maybePop();
+    } finally {
+      _saving = false;
     }
   }
 
@@ -369,57 +421,16 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
       floatingActionButtonLocation: Handedness.of(
         context,
       ).floatingActionButtonLocation,
-      floatingActionButton: FloatingActionButton(
-        child: const Icon(Icons.check),
-        onPressed: () async {
-          NavigatorState navigator = Navigator.of(context);
-          // Reddit manual save with only `token_v2` would store a
-          // session the JSON reads cannot use and still claim
-          // success: detour to old Reddit to mint
-          // `reddit_session` first, and stay open for auto-save.
-          if (isRedditHost(context.read<Client>().host) &&
-              !_redditOldRedirected) {
-            final List<Cookie> cookies = await _readCaptureCookies();
-            if (!context.mounted) return;
-            final Set<String> present = cookies
-                .map((cookie) => cookie.name)
-                .toSet();
-            if (!present.contains('reddit_session') &&
-                present.contains('token_v2')) {
-              _redditOldRedirected = true;
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Finishing sign-in on old Reddit…'),
-                ),
-              );
-              await controller.loadRequest(
-                Uri.parse('https://old.reddit.com/'),
-              );
-              return;
-            }
-          }
-          bool saved = false;
-          try {
-            saved = await setCookies(context);
-          } on Exception catch (e, stacktrace) {
-            logger.error('Failed to capture cookies', null, e, stacktrace);
-          }
-          if (saved && context.mounted) {
-            // Visible confirmation, same as the auto-save: without
-            // it the user cannot tell a saved session from a page
-            // they closed by accident.
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(
-                  widget.sessionCookieNames == null
-                      ? 'Cookies saved'
-                      : 'Website session saved',
-                ),
-              ),
-            );
-          }
-          await navigator.maybePop();
-        },
+      floatingActionButton: Opacity(
+        // Opaque while the session/clearance are incomplete, full
+        // color once they are ready to save.
+        opacity: _sessionReady && !_saving ? 1 : 0.35,
+        child: FloatingActionButton(
+          onPressed: _sessionReady && !_saving
+              ? () => unawaited(_saveFromCheckButton())
+              : null,
+          child: const Icon(Icons.check),
+        ),
       ),
     );
   }
@@ -508,15 +519,22 @@ List<String> captureUrlsForHost(String host, {String? currentUrl}) {
 /// Merges WebView [captured] cookies into the stored `Cookie`
 /// header value [existing].
 ///
-/// Later entries win on name clash; the stored header's cookies
-/// survive unless the WebView has a newer value for the name. When
-/// [captureAllCookies] is false only Cloudflare cookies are kept;
-/// when true every cookie is kept. Returns the new header value,
-/// or null when nothing was captured and nothing was stored.
+/// Later entries win on name clash. When [captureAllCookies] is
+/// false only Cloudflare cookies are kept; when true every cookie
+/// is kept. Returns the new header value, or null when nothing
+/// was captured and nothing was stored.
+///
+/// The capture is authoritative for Cloudflare cookies and for
+/// [replaceNames] (the session cookies): a stored value the
+/// WebView did not just capture never survives the merge. Keeping
+/// it resurrected the stale stored clearance (and stale session)
+/// into a fresh capture that had not earned one yet — the saved
+/// session then failed its first browser check.
 String? mergeCapturedCookies({
   required String? existing,
   required Iterable<Cookie> captured,
   required bool captureAllCookies,
+  Set<String> replaceNames = const {},
 }) {
   bool keep(String name) => captureAllCookies || isCloudflareCookie(name);
   final Map<String, String> jar = {};
@@ -525,11 +543,16 @@ String? mergeCapturedCookies({
       final int split = pair.indexOf('=');
       if (split <= 0) continue;
       final String name = pair.substring(0, split);
+      if (isCloudflareCookie(name) || replaceNames.contains(name)) {
+        continue;
+      }
       if (keep(name)) jar[name] = pair.substring(split + 1);
     }
   }
   for (final Cookie cookie in captured) {
-    if (keep(cookie.name)) jar[cookie.name] = cookie.value;
+    if (keep(cookie.name) && cookie.value.isNotEmpty) {
+      jar[cookie.name] = cookie.value;
+    }
   }
   if (jar.isEmpty) return null;
   return jar.entries.map((entry) => '${entry.key}=${entry.value}').join('; ');
@@ -543,8 +566,8 @@ String? mergeCapturedCookies({
 /// Session cookies are deliberately kept — unlike NOC's blanket
 /// `removeAllCookies()`: when the WebView is still signed in, the
 /// login page redirects straight to `/` or `/user/*` and the
-/// capture's auto-save harvests the fresh clearance without the
-/// user retyping a password. A failed clear never throws.
+/// capture harvests the fresh clearance without the user
+/// retyping a password, once they tap the lit check button. A failed clear never throws.
 Future<void> clearCloudflareCookiesForHost(String host) async {
   final WebviewCookieManager cookieManager = WebviewCookieManager();
   for (final String url in captureUrlsForHost(host)) {
@@ -616,8 +639,9 @@ String? mergeFurAffinityWebViewCookies({
 /// logged-out load) or when nothing changed — and a `__cf_bm`-only
 /// rotation never persists (see [mergeFurAffinityWebViewCookies]).
 Future<void> syncFurAffinityCloudflareCookiesFromWebView(
-  IdentityClient client,
-) async {
+  IdentityClient client, {
+  String? userAgent,
+}) async {
   final Identity identity = client.identity;
   if (!isFurAffinityHost(identity.host)) return;
   final WebviewCookieManager cookieManager = WebviewCookieManager();
@@ -633,14 +657,30 @@ Future<void> syncFurAffinityCloudflareCookiesFromWebView(
       // A failed read just skips this URL.
     }
   }
-  if (live.isEmpty) return;
   final Map<String, String> headers = Map.of(identity.headers ?? {});
-  final String? merged = mergeFurAffinityWebViewCookies(
-    existing: headers[HttpHeaders.cookieHeader],
-    live: live,
-  );
-  if (merged == null) return;
-  headers[HttpHeaders.cookieHeader] = merged;
+  bool changed = false;
+  if (live.isNotEmpty) {
+    final String? merged = mergeFurAffinityWebViewCookies(
+      existing: headers[HttpHeaders.cookieHeader],
+      live: live,
+    );
+    if (merged != null) {
+      headers[HttpHeaders.cookieHeader] = merged;
+      changed = true;
+    }
+  }
+  // The clearance is bound to the byte-exact user agent that
+  // solved it: if the WebView's agent drifted from the stored
+  // one (a WebView/app update), Dio replaying the clearance
+  // under the old agent is challenged again. The live agent is
+  // the single source of truth, so it follows the same sync.
+  if (userAgent != null &&
+      userAgent.isNotEmpty &&
+      headers[philomenaBrowserUserAgentHeader] != userAgent) {
+    headers[philomenaBrowserUserAgentHeader] = userAgent;
+    changed = true;
+  }
+  if (!changed) return;
   // Silent: a clearance rotation is a header-only change — a
   // notified replace would rebuild the whole `Client`, closing its
   // Dio under any pending load (the loop in
@@ -670,6 +710,10 @@ bool applyStoredCookieHeaderToDio(Dio dio, String? stored) {
 /// Decodes the result of `runJavaScriptReturningResult` for a string
 /// expression (`navigator.userAgent`): on Android the value comes back
 /// JSON-encoded (wrapped in quotes), on other platforms raw.
+/// Decodes a JavaScript string result (see [_decodeJavaScriptString]).
+String? decodeJavaScriptString(Object? result) =>
+    _decodeJavaScriptString(result);
+
 String? _decodeJavaScriptString(Object? result) {
   if (result is! String) return null;
   String value = result.trim();

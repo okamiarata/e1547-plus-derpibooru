@@ -606,18 +606,36 @@ bool furAffinityCapturePageProvesLogin(String html) {
 }
 
 /// Whether a FurAffinity capture page that just finished loading
-/// [pageHtml] may auto-save the cookies it holds
+/// [pageHtml] proves the cookies it holds
 /// ([presentCookieNames]): the cookies must prove a session (see
 /// [furAffinityCaptureHasSession]) AND the page itself must prove
 /// the login (see [furAffinityCapturePageProvesLogin]). Either half
 /// alone is not enough — the jar keeps the old `a` + `b` on
 /// purpose, and a page that names nobody is a login form, a
 /// challenge, or a logged-out load.
-bool furAffinityCaptureShouldAutoSave({
+bool furAffinityCaptureProof({
   required Iterable<String> presentCookieNames,
   required String pageHtml,
 }) {
   if (!furAffinityCaptureHasSession(presentCookieNames)) return false;
+  return furAffinityCapturePageProvesLogin(pageHtml);
+}
+
+/// Whether a FurAffinity capture is complete enough to enable the
+/// manual save check: non-empty `a` + `b` values, a non-empty
+/// `cf_clearance` captured with them, and the page proof of
+/// [furAffinityCapturePageProvesLogin]. A session saved without
+/// its clearance (or with a stale stored one merged back in) is
+/// exactly the session that then asks for sign-in again on every
+/// section, so an incomplete capture never lights the check.
+/// Nothing saves automatically; the tap re-verifies this.
+bool furAffinityCaptureSessionReady({
+  required Map<String, String> cookies,
+  required String pageHtml,
+}) {
+  for (final String name in const ['a', 'b', 'cf_clearance']) {
+    if ((cookies[name] ?? '').isEmpty) return false;
+  }
   return furAffinityCapturePageProvesLogin(pageHtml);
 }
 

@@ -1,0 +1,260 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:e1547/account/account.dart';
+import 'package:e1547/post/post.dart';
+import 'package:e1547/shared/shared.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+/// Manual website-session save (phone batch A): nothing auto-saves
+/// or auto-closes; the check button only lights when the capture
+/// is complete — session values, clearance where the site issues
+/// one, and a page proving the login — and an incomplete capture
+/// is never saved. Plus the FA sequential queue: requests and
+/// hidden-WebView operations run one at a time instead of racing.
+void main() {
+  String faFixture(String name) =>
+      File('test/post/data/fixtures/fa/$name').readAsStringSync();
+
+  String pixivPage(String pixivId) {
+    final String state = jsonEncode({
+      'userData': {
+        'self': {'pixivId': pixivId},
+      },
+      'api': {'token': 'csrf'},
+    });
+    final String payload = jsonEncode({
+      'props': {
+        'pageProps': {'serverSerializedPreloadedState': state},
+      },
+    });
+    return '<html><body><script id="__NEXT_DATA__" '
+        'type="application/json">$payload</script></body></html>';
+  }
+
+  group('furAffinityCaptureSessionReady', () {
+    final String loggedIn = faFixture('loggedin.html');
+
+    test('complete capture lights the check', () {
+      expect(
+        furAffinityCaptureSessionReady(
+          cookies: const {'a': '1', 'b': '2', 'cf_clearance': 'fresh'},
+          pageHtml: loggedIn,
+        ),
+        isTrue,
+      );
+    });
+
+    test('missing clearance never lights the check', () {
+      expect(
+        furAffinityCaptureSessionReady(
+          cookies: const {'a': '1', 'b': '2'},
+          pageHtml: loggedIn,
+        ),
+        isFalse,
+      );
+      expect(
+        furAffinityCaptureSessionReady(
+          cookies: const {'a': '1', 'b': '2', 'cf_clearance': ''},
+          pageHtml: loggedIn,
+        ),
+        isFalse,
+      );
+    });
+
+    test('challenge and login pages never light the check', () {
+      for (final String fixture in ['challenge.html', 'loggedout.html']) {
+        expect(
+          furAffinityCaptureSessionReady(
+            cookies: const {'a': '1', 'b': '2', 'cf_clearance': 'fresh'},
+            pageHtml: faFixture(fixture),
+          ),
+          isFalse,
+          reason: fixture,
+        );
+      }
+    });
+  });
+
+  group('pixivCaptureSessionReady', () {
+    test('signed session for the named user plus clearance lights it', () {
+      expect(
+        pixivCaptureSessionReady(
+          cookies: const {'PHPSESSID': '4242_token', 'cf_clearance': 'fresh'},
+          pageHtml: pixivPage('4242'),
+        ),
+        isTrue,
+      );
+    });
+
+    test('guest mint, stale user, or missing clearance stays dark', () {
+      // The phone evidence: the capture saved and closed before
+      // confirmation settled, then failed with an expired browser
+      // check. Each incomplete half must keep the check dark.
+      expect(
+        pixivCaptureSessionReady(
+          cookies: const {'PHPSESSID': 'guest', 'cf_clearance': 'fresh'},
+          pageHtml: pixivPage('4242'),
+        ),
+        isFalse,
+      );
+      expect(
+        pixivCaptureSessionReady(
+          cookies: const {'PHPSESSID': '9999_token', 'cf_clearance': 'fresh'},
+          pageHtml: pixivPage('4242'),
+        ),
+        isFalse,
+      );
+      expect(
+        pixivCaptureSessionReady(
+          cookies: const {'PHPSESSID': '4242_token'},
+          pageHtml: pixivPage('4242'),
+        ),
+        isFalse,
+      );
+    });
+  });
+
+  group('redditCaptureSessionReady', () {
+    const String signedIn =
+        '<html><body><span class="user"> '
+        '<a href="https://old.reddit.com/user/tester">tester</a></span> '
+        '<a href="/logout">logout</a></body></html>';
+
+    test('reddit_session plus page proof lights it', () {
+      expect(
+        redditCaptureSessionReady(
+          cookies: const {'reddit_session': 'abc', 'token_v2': 'tok'},
+          pageHtml: signedIn,
+          pageUrl: 'https://old.reddit.com/',
+        ),
+        isTrue,
+      );
+    });
+
+    test('token_v2 alone is incomplete and stays dark', () {
+      expect(
+        redditCaptureSessionReady(
+          cookies: const {'token_v2': 'tok'},
+          pageHtml: signedIn,
+          pageUrl: 'https://www.reddit.com/',
+        ),
+        isFalse,
+      );
+    });
+  });
+
+  group('philomenaCaptureSessionReady', () {
+    const String page =
+        '<html><head><meta name="csrf-token" content="tok"></head> '
+        '<body>home</body></html>';
+
+    test('session cookie off the sign-in form lights it', () {
+      expect(
+        philomenaCaptureSessionReady(
+          cookies: const {'_philomena_key': 'abc'},
+          pageHtml: page,
+          pageUrl: 'https://derpibooru.org/',
+        ),
+        isTrue,
+      );
+    });
+
+    test('sign-in form and challenge page stay dark', () {
+      expect(
+        philomenaCaptureSessionReady(
+          cookies: const {'_philomena_key': 'abc'},
+          pageHtml: page,
+          pageUrl: 'https://derpibooru.org/sessions/new',
+        ),
+        isFalse,
+      );
+      expect(
+        philomenaCaptureSessionReady(
+          cookies: const {'_philomena_key': 'abc'},
+          pageHtml: '<html><body>checking your browser</body></html>',
+          pageUrl: 'https://derpibooru.org/',
+        ),
+        isFalse,
+      );
+    });
+  });
+
+  group('mergeCapturedCookies is authoritative', () {
+    test('stale stored clearance/session never merge back in', () {
+      expect(
+        mergeCapturedCookies(
+          existing: 'a=old; b=old; cf_clearance=stale; other=keep',
+          captured: [Cookie('a', 'new'), Cookie('b', 'new')],
+          captureAllCookies: true,
+          replaceNames: const {'a', 'b'},
+        ),
+        'other=keep; a=new; b=new',
+      );
+    });
+
+    test('empty captured values do not overwrite', () {
+      expect(
+        mergeCapturedCookies(
+          existing: 'other=keep',
+          captured: [Cookie('cf_clearance', '')],
+          captureAllCookies: true,
+        ),
+        'other=keep',
+      );
+    });
+  });
+
+  group('SequentialQueue', () {
+    test('tasks run one at a time in order, errors do not wedge it', () async {
+      final SequentialQueue queue = SequentialQueue();
+      final List<String> order = [];
+      final Completer<void> gate = Completer<void>();
+
+      final Future<String> first = queue.run(() async {
+        order.add('first-start');
+        await gate.future;
+        order.add('first-end');
+        return 'first';
+      });
+      final Future<String> failing = queue.run(() async {
+        order.add('failing');
+        throw StateError('boom');
+      });
+      final Future<String> third = queue.run(() async {
+        order.add('third');
+        return 'third';
+      });
+
+      await Future<void>.delayed(Duration.zero);
+      expect(order, ['first-start']);
+      gate.complete();
+      expect(await first, 'first');
+      await expectLater(failing, throwsStateError);
+      expect(await third, 'third');
+      expect(order, ['first-start', 'first-end', 'failing', 'third']);
+    });
+  });
+
+  group('furAffinityRequestGate', () {
+    test('second request waits for the first to release', () async {
+      final void Function() releaseFirst = await furAffinityRequestGate(
+        pacing: Duration.zero,
+      );
+      bool secondAcquired = false;
+      final Future<void Function()> second =
+          furAffinityRequestGate(pacing: Duration.zero).then((release) {
+            secondAcquired = true;
+            return release;
+          });
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(secondAcquired, isFalse);
+      releaseFirst();
+      releaseFirst(); // idempotent
+      final void Function() releaseSecond = await second;
+      expect(secondAcquired, isTrue);
+      releaseSecond();
+    });
+  });
+}

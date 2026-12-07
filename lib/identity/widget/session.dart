@@ -30,7 +30,8 @@ CookieCapturePage philomenaWebSessionCapturePage(
     instructions: Text(
       'Sign in with your email and password (solve the bot check if '
       'it appears) and tick "Remember me" so the session lasts. '
-      'Then tap the check button to save the session in the app.',
+      'When the check button lights up, tap it to save the '
+      'session in the app.',
       style: Theme.of(context).textTheme.bodySmall,
     ),
   );
@@ -180,8 +181,8 @@ CookieCapturePage furAffinityWebSessionCapturePage(
     instructions: Text(
       'Sign in with your username and password (solve the bot check '
       'if it appears) and tick "Remember me" so the session lasts. '
-      'The app saves the session when the sign-in lands — or tap '
-      'the check button to save it now.',
+      'When the check button lights up, tap it to save the '
+      'session.',
       style: Theme.of(context).textTheme.bodySmall,
     ),
   );
@@ -203,8 +204,8 @@ CookieCapturePage pixivWebSessionCapturePage(
     sessionCookieNames: pixivSessionCookieNames,
     instructions: Text(
       'Sign in with your Pixiv account (solve the bot check if '
-      'it appears). The app saves the session when the sign-in '
-      'lands — or tap the check button to save it now.',
+      'it appears). When the check button lights up, tap it to '
+      'save the session.',
       style: Theme.of(context).textTheme.bodySmall,
     ),
   );
@@ -333,8 +334,8 @@ CookieCapturePage redditWebSessionCapturePage(
     sessionCookieNames: redditSessionCookieNames,
     instructions: Text(
       'Sign in with your Reddit account (solve the bot check if '
-      'it appears). The app saves the session when the sign-in '
-      'lands — or tap the check button to save it now.',
+      'it appears). When the check button lights up, tap it to '
+      'save the session.',
       style: Theme.of(context).textTheme.bodySmall,
     ),
   );
@@ -457,7 +458,8 @@ CookieCapturePage twitterNitterChallengeCapturePage(
     captureUrls: [instance],
     instructions: Text(
       'This Nitter instance asked for a bot check. Solve it here '
-      'yourself; when results load, tap the check button and the '
+      'yourself; when results load and the check button lights '
+      'up, tap it and the '
       'app keeps the cookie for this instance.',
       style: Theme.of(context).textTheme.bodySmall,
     ),

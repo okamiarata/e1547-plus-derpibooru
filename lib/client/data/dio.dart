@@ -210,43 +210,6 @@ Dio createDefaultDio(
     );
   }
   if (isFurAffinityHost(identity.host)) {
-    // FurAffinity's robots.txt sets Crawl-delay: 1: pace every
-    // request to the site itself to one per second (see
-    // [furAffinityRequestSlot]). Image downloads from the `t.`/`d.`/
-    // `a.` CDN hosts and streamed file fetches are not page crawls
-    // and go through unpaced, or the grid would load one thumb per
-    // second.
-    dio.interceptors.add(
-      InterceptorsWrapper(
-        onRequest: (options, handler) async {
-          if (isFurAffinityHost(options.uri.host) &&
-              options.responseType != ResponseType.stream) {
-            await furAffinityRequestSlot();
-            // Ceylo's `browserHeaders`: the site's pages are fetched
-            // as a browser navigation, not an API call. Cloudflare
-            // scores the request partly on these headers, and a bare
-            // Dio request (no Accept, no sec-fetch-*) looks nothing
-            // like one. Deliberately no `sec-ch-ua*` client hints:
-            // they must agree with the UA or Cloudflare reads the
-            // contradiction as a bot signal, so Ceylo omits them
-            // entirely — and so do we.
-            options.headers.addAll(const {
-              'Accept':
-                  'text/html,application/xhtml+xml,application/xml;q=0.9,'
-                  'image/avif,image/webp,image/apng,*/*;q=0.8,'
-                  'application/signed-exchange;v=b3;q=0.7',
-              'Accept-Language': 'en-US,en;q=0.9',
-              'sec-fetch-dest': 'document',
-              'sec-fetch-mode': 'navigate',
-              'sec-fetch-site': 'none',
-              'sec-fetch-user': '?1',
-              'Upgrade-Insecure-Requests': '1',
-            });
-          }
-          handler.next(options);
-        },
-      ),
-    );
     // FurAffinity rotates its session and transport cookies via
     // `Set-Cookie`, and the stored `Cookie` header is otherwise
     // frozen at capture time: a rotated `b` (or a fresh
@@ -280,14 +243,81 @@ Dio createDefaultDio(
       }
     }
 
+    // One request to the site host at a time, starts paced to the
+    // robots.txt crawl delay (see [furAffinityRequestGate]). The
+    // gate is held until the response's cookies are folded, so
+    // the next queued request re-reads the freshest session and
+    // clearance instead of racing the previous one on a stale
+    // copy. Image downloads from the `t.`/`d.`/`a.` CDN hosts and
+    // streamed file fetches are not page crawls and go through
+    // ungated, or the grid would load one thumb per second.
     dio.interceptors.add(
       InterceptorsWrapper(
+        onRequest: (options, handler) async {
+          if (!isFurAffinityHost(options.uri.host) ||
+              options.responseType == ResponseType.stream) {
+            handler.next(options);
+            return;
+          }
+          final void Function() release = await furAffinityRequestGate();
+          options.extra['furAffinityGateRelease'] = release;
+          if (options.cancelToken?.isCancelled ?? false) {
+            release();
+            handler.reject(
+              DioException.requestCancelled(
+                requestOptions: options,
+                reason: 'Cancelled while queued for FurAffinity.',
+              ),
+            );
+            return;
+          }
+          // Re-read the live session/clearance and user agent:
+          // this request's headers were copied when it was queued,
+          // before the previous response (or the hidden WebView
+          // sync) may have rotated them.
+          final Object? liveCookie =
+              dio.options.headers[HttpHeaders.cookieHeader];
+          if (liveCookie is String && liveCookie.isNotEmpty) {
+            options.headers[HttpHeaders.cookieHeader] = liveCookie;
+          }
+          final Object? liveAgent =
+              dio.options.headers[HttpHeaders.userAgentHeader];
+          if (liveAgent is String && liveAgent.isNotEmpty) {
+            options.headers[HttpHeaders.userAgentHeader] = liveAgent;
+          }
+          // Browser-navigation headers: the site's pages are
+          // fetched as a browser navigation, not an API call.
+          // Cloudflare scores the request partly on these headers,
+          // and a bare Dio request (no Accept, no sec-fetch-*)
+          // looks nothing like one. Deliberately no `sec-ch-ua*`
+          // client hints: they must agree with the UA or
+          // Cloudflare reads the contradiction as a bot signal.
+          options.headers.addAll(const {
+            'Accept':
+                'text/html,application/xhtml+xml,application/xml;q=0.9,'
+                'image/avif,image/webp,image/apng,*/*;q=0.8,'
+                'application/signed-exchange;v=b3;q=0.7',
+            'Accept-Language': 'en-US,en;q=0.9',
+            'sec-fetch-dest': 'document',
+            'sec-fetch-mode': 'navigate',
+            'sec-fetch-site': 'none',
+            'sec-fetch-user': '?1',
+            'Upgrade-Insecure-Requests': '1',
+          });
+          handler.next(options);
+        },
         onResponse: (response, handler) {
           foldSetCookies(response);
+          final Object? release =
+              response.requestOptions.extra['furAffinityGateRelease'];
+          if (release is void Function()) release();
           handler.next(response);
         },
         onError: (error, handler) {
           foldSetCookies(error.response);
+          final Object? release =
+              error.requestOptions.extra['furAffinityGateRelease'];
+          if (release is void Function()) release();
           handler.next(error);
         },
       ),

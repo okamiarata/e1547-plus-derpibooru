@@ -2,6 +2,31 @@ import 'dart:async';
 
 import 'package:async/async.dart';
 
+/// Runs asynchronous tasks one at a time, in submission order.
+///
+/// A task that throws (or whose caller stops waiting) never wedges
+/// the queue: the next task still runs. Used where concurrent work
+/// would corrupt shared state — one hidden WebView engine that can
+/// only show one page, or one website session whose requests must
+/// not overlap.
+class SequentialQueue {
+  Future<void> _tail = Future<void>.value();
+
+  /// Queues [task] behind every previously submitted task and
+  /// completes with its result.
+  Future<T> run<T>(Future<T> Function() task) {
+    final Completer<T> completer = Completer<T>();
+    _tail = _tail.then((_) async {
+      try {
+        completer.complete(await task());
+      } on Object catch (error, stackTrace) {
+        completer.completeError(error, stackTrace);
+      }
+    });
+    return completer.future;
+  }
+}
+
 /// A [Future] that wraps a [Stream].
 ///
 /// This is useful for situations where you usually only need the first item of a
