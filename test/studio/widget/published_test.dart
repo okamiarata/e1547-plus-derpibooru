@@ -54,14 +54,14 @@ void main() {
           host: 'derpibooru.org',
           username: 'okamiarata',
         ),
-        'uploader:okamiarata order:id_desc',
+        'uploader:okamiarata',
       );
       expect(
         publishedWorksSearchTags(
           host: 'furaffinity.net',
           username: 'okamiarata',
         ),
-        'uploader:okamiarata order:id_desc',
+        'uploader:okamiarata',
       );
     });
   });

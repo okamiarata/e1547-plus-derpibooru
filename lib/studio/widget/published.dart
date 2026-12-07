@@ -69,7 +69,15 @@ enum PublishedWorkFilter {
 String publishedWorksSearchTags({
   required String host,
   required String username,
-}) => '${uploaderSearchTag(host, username)} order:id_desc';
+}) =>
+    // order:id_desc is Danbooru syntax only: Philomena answers
+    // total 0 to it (verified live on Derpibooru 2026-12-06:
+    // uploader:okamiarata = 11, with order:id_desc = 0) and
+    // FurAffinity's adapter chokes on the token. Every other
+    // source already lists newest first.
+    isDanbooruUploadHost(host)
+    ? '${uploaderSearchTag(host, username)} order:id_desc'
+    : uploaderSearchTag(host, username);
 
 /// Whether [host] is a source the published-works pages can list
 /// uploads from: Philomena, the Danbooru family, FurAffinity,
@@ -854,7 +862,7 @@ class _PublishedGridSliver extends StatelessWidget {
         builderDelegate: defaultPagedChildBuilderDelegate<Post>(
           onRetry: fetchNextPage,
           onEmpty: const Text('No posts'),
-          onError: const Text('Failed to load posts'),
+          onError: Text('Failed to load posts\n${state.error ?? ''}'),
           onEnd: const Text('No more posts'),
           itemBuilder: itemBuilder,
         ),
