@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -14,6 +15,10 @@ class AvailabilityCheck extends StatefulWidget {
     required this.child,
     required this.navigatorKey,
   });
+
+  @visibleForTesting
+  static void resetProbeCacheForTest() =>
+      _AvailabilityCheckState.resetProbeCache();
 
   final Widget child;
   final GlobalKey<NavigatorState> navigatorKey;
@@ -69,11 +74,38 @@ bool availabilityFailureDropsCloudflareCookies(Object error, String host) {
 
 class _AvailabilityCheckState extends State<AvailabilityCheck> {
   final Logger logger = Logger('ClientAvailability');
+  Timer? _deferred;
+
+  /// Last successful probe per host, and probes in flight: the
+  /// check remounts on navigation and client rebuilds, and every
+  /// re-probe competed with the home search for bandwidth and
+  /// pacing slots (Derpibooru first open: probe + account pull +
+  /// home search at once). A host that just answered is not
+  /// re-probed for [availabilityProbeFreshness], and concurrent
+  /// checks share one probe.
+  static final Map<String, DateTime> _lastSuccess = {};
+  static final Map<String, Future<void>> _inFlight = {};
+
+  static void resetProbeCache() {
+    _lastSuccess.clear();
+    _inFlight.clear();
+  }
 
   @override
   void initState() {
     super.initState();
-    check(context);
+    // Defer the probe so the first post page gets the connection
+    // (and the Philomena pacing slot) first; availability only
+    // drives the dot and the Resolve offer.
+    _deferred = Timer(availabilityProbeDelay, () {
+      if (mounted) check(context);
+    });
+  }
+
+  @override
+  void dispose() {
+    _deferred?.cancel();
+    super.dispose();
   }
 
   /// Runs the availability probe for the active client, offering
@@ -86,13 +118,40 @@ class _AvailabilityCheckState extends State<AvailabilityCheck> {
   /// re-check ([userInitiated]) bypasses the cooldown — tapping
   /// Resolve re-probes through [HostUnavailablePage] directly and
   /// never waits on it.
-  Future<void> check(BuildContext context, {bool userInitiated = false}) async {
+  Future<void> check(BuildContext context, {bool userInitiated = false}) {
+    final String host = context.read<Client>().host;
+    if (!userInitiated) {
+      final DateTime? last = _lastSuccess[host];
+      if (last != null &&
+          DateTime.now().difference(last) < availabilityProbeFreshness) {
+        return Future.value();
+      }
+      final Future<void>? running = _inFlight[host];
+      if (running != null) return running;
+    }
+    final Future<void> probe = _checkOnce(context, userInitiated: userInitiated)
+        .then((_) {
+          // Only a probe that did not offer Resolve counts as fresh;
+          // _checkOnce records success itself via _lastSuccess.
+        });
+    if (!userInitiated) {
+      _inFlight[host] = probe;
+      probe.whenComplete(() => _inFlight.remove(host)).ignore();
+    }
+    return probe;
+  }
+
+  Future<void> _checkOnce(
+    BuildContext context, {
+    bool userInitiated = false,
+  }) async {
     bool? offerResolve;
     final client = context.read<Client>();
     final identities = context.read<IdentityClient>();
     final Logger scope = logger.child({'host': client.host});
     try {
       await client.accounts.available();
+      _lastSuccess[client.host] = DateTime.now();
       scope.info('Client is available');
     } on TwitterNitterUnavailableException catch (e) {
       // The Nitter instances are down, but the source itself is
@@ -167,7 +226,12 @@ class _AvailabilityCheckState extends State<AvailabilityCheck> {
         offerResolve = true;
       } else {
         int? statusCode = e.response?.statusCode;
-        if (statusCode == null) return;
+        if (statusCode == null) {
+          scope.warn('Availability probe failed ({type}), not blocking', {
+            'type': e.type.name,
+          });
+          return;
+        }
         switch (statusCode) {
           case HttpStatus.forbidden:
             scope.warn('Client denied access ({status}), failing silently', {
@@ -178,10 +242,16 @@ class _AvailabilityCheckState extends State<AvailabilityCheck> {
             // Logout the user, and if theyre already logged out, trigger Resolver?
             break;
           case >= 500 && < 600:
-            scope.warn('Client unavailable ({status}), cannot resolve', {
-              'status': statusCode,
-            });
-            offerResolve = false;
+            // Transient server/challenge answer (Derpibooru 501
+            // on first open while the home search then loads):
+            // never block with Host unavailable for a probe the
+            // post load may outlive. Log the exact status; the
+            // post list surfaces its own exact error if it fails.
+            scope.warn(
+              'Availability probe transient failure ({status}), '
+              'not blocking',
+              {'status': statusCode},
+            );
             break;
           default:
             scope.warn(
@@ -229,6 +299,13 @@ class _AvailabilityCheckState extends State<AvailabilityCheck> {
 /// few seconds. User-initiated re-checks bypass it (see
 /// [AvailabilityResolveGuard.shouldPush]).
 const Duration availabilityResolveCooldown = Duration(seconds: 30);
+
+/// Delay before the automatic probe so the first post page loads
+/// first (see [_AvailabilityCheckState.initState]).
+const Duration availabilityProbeDelay = Duration(milliseconds: 2500);
+
+/// How long a successful probe stays fresh per host.
+const Duration availabilityProbeFreshness = Duration(minutes: 5);
 
 /// Guard for [_AvailabilityCheckState]'s resolve push.
 ///

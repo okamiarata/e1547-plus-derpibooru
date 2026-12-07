@@ -96,15 +96,17 @@ Dio createDefaultDio(
             : AppInfo.instance.userAgent,
         ...headers,
       },
-      sendTimeout: const Duration(seconds: 30),
-      connectTimeout: const Duration(seconds: 30),
+      sendTimeout: const Duration(seconds: 20),
+      // 12s: a dead route fails fast enough for the retry below
+      // instead of holding the skeleton for half a minute.
+      connectTimeout: const Duration(seconds: 12),
       // Without a receive timeout Dio waits forever for a response
       // that never arrives: a search that connects and then stalls
       // (a few of them do when the Pools page fires its burst of
       // ~100 date lookups) never errors, so the retry loops never
       // run and the tile stays black until it is rebuilt — the pool
       // covers loaded only after opening a pool and coming back.
-      receiveTimeout: const Duration(seconds: 30),
+      receiveTimeout: const Duration(seconds: 20),
     ),
   );
   // Philomena, FurAffinity, Pixiv and Reddit hosts use dart:io's

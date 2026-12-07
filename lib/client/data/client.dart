@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:e1547/account/account.dart';
 import 'package:e1547/app/app.dart';
@@ -124,7 +126,18 @@ class Client with Disposable {
 
   @override
   void dispose() {
-    dio.close();
+    // Do not close Dio under in-flight requests: Cronet throws
+    // "Cannot shutdown with running requests" and FollowSync
+    // then fails on the closed Dio (phone log 2026-12-06
+    // 23:14). Defer the close past the receive timeout so
+    // running requests finish; new work uses the new client.
+    Timer(const Duration(seconds: 35), () {
+      try {
+        dio.close();
+      } on Object {
+        // Native adapter already gone; nothing to release.
+      }
+    });
     for (final client in [
       accounts,
       users,

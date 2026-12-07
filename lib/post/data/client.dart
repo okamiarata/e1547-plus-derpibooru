@@ -1022,7 +1022,7 @@ class PostClient {
     int? limit,
     QueryMap? query,
     CancelToken? cancelToken,
-  }) {
+  }) async {
     if (_isAnthroArt) {
       return _searchAnthroArt(
         page: page,
@@ -1111,8 +1111,14 @@ class PostClient {
         cancelToken: cancelToken,
       );
     }
-    return dio
-        .get(
+    // Danbooru-family search: retry transient failures (timeout,
+    // connection, 429, 5xx) with a short backoff instead of
+    // holding the skeleton until the 20s receive timeout and
+    // then failing the whole page (e621 first open: ~43s to
+    // "Failed to load posts", fixed only by Try again).
+    for (int attempt = 0; attempt < 3; attempt++) {
+      try {
+        final Response response = await dio.get(
           '/posts.json',
           queryParameters: {
             'page': page,
@@ -1122,11 +1128,20 @@ class PostClient {
             ...?query,
           }.toQuery(),
           cancelToken: cancelToken,
-        )
-        .then(
-          (response) =>
-              (response.data as List).map<Post>(E621Post.fromJson).toList(),
         );
+        return (response.data as List).map<Post>(E621Post.fromJson).toList();
+      } on DioException catch (error) {
+        final int? status = error.response?.statusCode;
+        final bool transient = status == null || status == 429 || status >= 500;
+        if (!transient || attempt == 2 || CancelToken.isCancel(error)) {
+          rethrow;
+        }
+        await Future<void>.delayed(
+          Duration(milliseconds: 1000 * (1 << attempt)),
+        );
+      }
+    }
+    throw StateError('unreachable');
   }
 
   /// Philomena search: `GET /api/v1/json/search/images`.

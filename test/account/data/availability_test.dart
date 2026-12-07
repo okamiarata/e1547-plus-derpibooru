@@ -1016,6 +1016,7 @@ void main() {
     setUp(() async {
       env = await TestEnvironment.start();
       AvailabilityResolveGuard.reset();
+      AvailabilityCheck.resetProbeCacheForTest();
     });
 
     tearDown(() => env.dispose());
@@ -1089,11 +1090,14 @@ void main() {
       );
 
       await tester.pumpWidget(tree(const ValueKey(1)));
+      // The probe is deferred behind the first post page.
+      await tester.pump(const Duration(seconds: 3));
       await tester.pumpAndSettle();
       expect(find.byType(HostUnavailablePage), findsOneWidget);
 
       // A remount re-runs the check: no second page stacks.
       await tester.pumpWidget(tree(const ValueKey(2)));
+      await tester.pump(const Duration(seconds: 3));
       await tester.pumpAndSettle();
       expect(find.byType(HostUnavailablePage), findsOneWidget);
 
@@ -1102,6 +1106,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(HostUnavailablePage), findsNothing);
       await tester.pumpWidget(tree(const ValueKey(3)));
+      await tester.pump(const Duration(seconds: 3));
       await tester.pumpAndSettle();
       expect(find.byType(HostUnavailablePage), findsNothing);
 
@@ -1115,7 +1120,7 @@ void main() {
       // page requests): give the fake clock time to fire its delay
       // before settling, or the probe is still pending at the
       // expect below.
-      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 4));
       await tester.pumpAndSettle();
       expect(find.byType(HostUnavailablePage), findsOneWidget);
 
