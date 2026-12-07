@@ -2,7 +2,6 @@ import 'dart:math';
 
 import 'package:e1547/app/app.dart';
 import 'package:e1547/client/client.dart';
-import 'package:e1547/comment/comment.dart';
 import 'package:e1547/markup/markup.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/query/query.dart';
@@ -320,11 +319,10 @@ class PostFeedTile extends StatelessWidget {
               children: [
                 IconButton(
                   icon: const Icon(Icons.comment),
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (context) => PostCommentsPage(postId: post.id),
-                    ),
-                  ),
+                  // Thread sources (Bluesky/Twitter/Reddit) open
+                  // the comment-style thread view, not the
+                  // generic comments page that throws for them.
+                  onPressed: () => pushPostComments(context, post),
                 ),
                 const SizedBox(width: 12),
                 Text(post.commentCount.toString()),

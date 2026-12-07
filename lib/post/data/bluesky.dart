@@ -22,6 +22,8 @@ class BlueskyPostView {
     required this.cid,
     this.likeUri,
     this.repostUri,
+    this.authorDisplayName,
+    this.authorAvatarUrl,
   });
 
   final Post post;
@@ -33,6 +35,11 @@ class BlueskyPostView {
 
   /// The viewer's repost record URI, when present.
   final String? repostUri;
+
+  /// Author display name / avatar, for the comments view (the
+  /// Post itself only carries the handle).
+  final String? authorDisplayName;
+  final String? authorAvatarUrl;
 }
 
 Map<String, dynamic> _map(Object? value) {
@@ -233,6 +240,8 @@ BlueskyPostView? blueskyPostFromView(Object? value) {
     cid: cid,
     likeUri: likeUri,
     repostUri: repostUri,
+    authorDisplayName: _string(author['displayName']),
+    authorAvatarUrl: _string(author['avatar']),
   );
 }
 
@@ -292,6 +301,58 @@ List<BlueskyPostView> blueskyThreadFromJson(Map<String, dynamic> json) {
   addParents(thread);
   add(thread['post']);
   addReplies(thread);
+  return result;
+}
+
+/// Flattens a thread view into comment entries for the
+/// comments view: parents first, then the original post, then
+/// replies depth-first with their nesting depth. Text-only
+/// replies carry no media post, so they render as text only.
+List<ThreadCommentEntry> blueskyThreadCommentsFromJson(
+  Map<String, dynamic> json,
+) {
+  final List<ThreadCommentEntry> result = [];
+  final Set<int> seen = {};
+
+  void add(Object? postValue, {int depth = 0, bool isOriginal = false}) {
+    final BlueskyPostView? parsed = blueskyPostFromView(postValue);
+    if (parsed == null || !seen.add(parsed.post.id)) return;
+    result.add(
+      threadCommentFromPost(
+        parsed.post,
+        authorName: parsed.authorDisplayName ?? parsed.post.uploaderName,
+        authorHandle: parsed.authorDisplayName == null
+            ? null
+            : parsed.post.uploaderName,
+        authorAvatarUrl: parsed.authorAvatarUrl,
+        depth: depth,
+        isOriginal: isOriginal,
+      ),
+    );
+  }
+
+  void addParents(Map<String, dynamic> node) {
+    final Object? parent = node['parent'];
+    if (parent is Map) {
+      final Map<String, dynamic> parentNode = _map(parent);
+      addParents(parentNode);
+      add(parentNode['post']);
+    }
+  }
+
+  void addReplies(Map<String, dynamic> node, int depth) {
+    for (final Object? reply in _list(node['replies'])) {
+      final Map<String, dynamic> replyNode = _map(reply);
+      add(replyNode['post'], depth: depth);
+      addReplies(replyNode, depth + 1);
+    }
+  }
+
+  final Map<String, dynamic> thread = _map(json['thread']);
+  if (thread.isEmpty) return result;
+  addParents(thread);
+  add(thread['post'], isOriginal: true);
+  addReplies(thread, 1);
   return result;
 }
 

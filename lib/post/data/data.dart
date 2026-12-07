@@ -20,6 +20,7 @@ export 'post.dart';
 export 'query.dart';
 export 'reddit.dart';
 export 'tailspace.dart';
+export 'thread_comment.dart';
 export 'twitter.dart';
 export 'wilddream.dart';
 export 'yerf.dart';

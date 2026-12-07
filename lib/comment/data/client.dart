@@ -56,7 +56,7 @@ class CommentClient {
     }
     if (_isBluesky) {
       // Bluesky replies are a thread, not a comments section:
-      // the detail page shows the THREAD button instead.
+      // the detail page shows the thread as comments instead.
       throw UnsupportedError('Comments are not available on Bluesky.');
     }
     if (_isPixiv) {

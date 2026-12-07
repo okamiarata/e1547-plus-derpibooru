@@ -2097,8 +2097,7 @@ class PostClient {
   }
 
   /// A tweet's thread, via FxTwitter v2 (`/2/thread/{id}`) — the
-  /// list includes the tweet itself. Implemented for tests and
-  /// callers; the detail page does not show it in v1.
+  /// list includes the tweet itself.
   Future<List<Post>> twitterThread({
     required int id,
     CancelToken? cancelToken,
@@ -2114,6 +2113,31 @@ class PostClient {
         delay: twitterRetryDelay ?? Future.delayed,
       );
       return twitterThreadFromJson(response.data as Map<String, dynamic>);
+    } on DioException catch (e) {
+      throw UnsupportedError(_twitterFxError(e, 'thread'));
+    }
+  }
+
+  /// A tweet's thread as comment entries, for the detail
+  /// page's COMMENTS button (the Bluesky pattern).
+  Future<List<ThreadCommentEntry>> twitterThreadComments({
+    required int id,
+    CancelToken? cancelToken,
+  }) async {
+    if (!_isTwitter) {
+      throw UnsupportedError('Threads are only available on Twitter / X.');
+    }
+    try {
+      final Response response = await fxTwitterGet(
+        dio,
+        '$fxTwitterApiBase/2/thread/$id',
+        cancelToken: cancelToken,
+        delay: twitterRetryDelay ?? Future.delayed,
+      );
+      return twitterThreadCommentsFromJson(
+        response.data as Map<String, dynamic>,
+        originalId: id,
+      );
     } on DioException catch (e) {
       throw UnsupportedError(_twitterFxError(e, 'thread'));
     }
@@ -2690,8 +2714,7 @@ class PostClient {
     );
   }
 
-  /// A Bluesky post's thread (parents, the post, replies), for
-  /// the detail page's THREAD button.
+  /// A Bluesky post's thread (parents, the post, replies).
   Future<List<Post>> blueskyThread({
     required int id,
     CancelToken? cancelToken,
@@ -2719,6 +2742,38 @@ class PostClient {
     final List<BlueskyPostView> views = blueskyThreadFromJson(json);
     _rememberBlueskyViews(views);
     return views.map((view) => view.post).toList();
+  }
+
+  /// A Bluesky post's thread as comment entries, for the
+  /// detail page's COMMENTS button. Text-only replies carry
+  /// no media, so they render as text only — never as the
+  /// empty grid tiles of the old THREAD page.
+  Future<List<ThreadCommentEntry>> blueskyThreadComments({
+    required int id,
+    CancelToken? cancelToken,
+  }) async {
+    if (!_isBluesky) {
+      throw UnsupportedError('Threads are only available on Bluesky.');
+    }
+    final BlueskyPostRef? ref = blueskyPostRefForId(id);
+    if (ref == null) {
+      throw UnsupportedError(
+        'That Bluesky post is not loaded yet. Open it from a feed '
+        'or a search first.',
+      );
+    }
+    final ({String uri, String? cid}) resolved = await _blueskyUriForRef(
+      ref,
+      cancelToken: cancelToken,
+    );
+    final Map<String, dynamic> json = await _bluesky.get(
+      'app.bsky.feed.getPostThread',
+      queryParameters: {'uri': resolved.uri, 'depth': 10, 'parentHeight': 10},
+      publicFallback: true,
+      cancelToken: cancelToken,
+    );
+    _rememberBlueskyViews(blueskyThreadFromJson(json));
+    return blueskyThreadCommentsFromJson(json);
   }
 
   /// Like/unlike through `com.atproto.repo.createRecord` /
@@ -3169,6 +3224,29 @@ class PostClient {
   // ----------------------------------------------------------------
   // Reddit
   // ----------------------------------------------------------------
+
+  /// A Reddit submission's comments as comment entries, for
+  /// the detail page's COMMENTS button (the Bluesky pattern):
+  /// the second listing of `/comments/<id>.json`, flattened
+  /// depth-first. Text-only comments carry no media.
+  Future<List<ThreadCommentEntry>> redditComments({
+    required int id,
+    CancelToken? cancelToken,
+  }) async {
+    if (!_isReddit) {
+      throw UnsupportedError('Comments are only available on Reddit.');
+    }
+    final decoded = redditDecodeGalleryPagePostId(id);
+    final int parentId = decoded?.parentId ?? id;
+    final Object? json = await redditJsonGet(
+      dio,
+      '/comments/${redditBase36Id(parentId)}.json',
+      queryParameters: const {'limit': 500, 'depth': 10},
+      cancelToken: cancelToken,
+      delay: redditDelay,
+    );
+    return redditCommentsFromJson(json);
+  }
 
   Future<Post> _getReddit(int id, {CancelToken? cancelToken}) async {
     final decoded = redditDecodeGalleryPagePostId(id);

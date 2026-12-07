@@ -68,7 +68,7 @@ Pagination is cursor-based with seen-id dedupe across pages
 | author | Handle (`uploaderName`), DID hash (`uploaderId`) |
 | created | Record `createdAt` |
 | score/favCount | Like count |
-| commentCount | Reply count; replies open as a THREAD grid, not a comments section |
+| commentCount | Reply count; replies open from COMMENTS as a comment-style thread (author/text/media, text-only replies without image placeholder), not a post grid |
 | source URL | Canonical `https://bsky.app/profile/<handle>/post/<rkey>` |
 | rating | **Approximate**, from content labels: `porn`/`sexual` → Explicit, `nudity`/`graphic-media`/`suggestive` → Questionable, no label → Safe. Label coverage is voluntary, so an unlabeled post can still be adult — the UI says so where the pattern allows |
 

@@ -347,6 +347,130 @@ Map<String, dynamic>? redditSubmissionFromComments(Object? value) {
   return null;
 }
 
+/// The media a Reddit comment carries (`media_metadata`, e.g.
+/// a giphy/image comment), as a synthetic post for the Gallery
+/// viewer. Null when the comment is text only, so the comments
+/// view renders no image placeholder for it.
+Post? _redditCommentMediaPost(
+  Map<String, dynamic> data, {
+  required String author,
+  required String body,
+  required DateTime createdAt,
+}) {
+  final Map<String, dynamic> metadata = _map(data['media_metadata']);
+  for (final Object? raw in metadata.values) {
+    final Map<String, dynamic> media = _map(raw);
+    if (media.isEmpty || media['status'] == 'failed') continue;
+    final Map<String, dynamic> source = _map(media['s']);
+    final String? file =
+        _cleanUrl(source['mp4']) ??
+        _cleanUrl(source['gif']) ??
+        _cleanUrl(source['u']);
+    if (file == null) continue;
+    final List<Map<String, dynamic>> previews = [
+      for (final Object? preview in _list(media['p'])) _map(preview),
+    ]..sort((a, b) => _int(a['x']).compareTo(_int(b['x'])));
+    final String preview = previews.isEmpty
+        ? file
+        : _cleanUrl(previews.first['u']) ?? file;
+    final int width = _int(source['x']) > 0 ? _int(source['x']) : 1000;
+    final int height = _int(source['y']) > 0 ? _int(source['y']) : 1000;
+    final String ext = _extensionOf(
+      file,
+      media['e'] == 'AnimatedImage' ? 'gif' : 'jpg',
+    );
+    final String? permalink = _string(data['permalink']);
+    return Post(
+      // Negative: a comment-media post never collides with a
+      // real submission id in caches or history thumbnails.
+      id: -redditUserNumericId('comment:${data['id']}'),
+      file: file,
+      sample: file,
+      preview: preview,
+      width: width,
+      height: height,
+      ext: ext,
+      size: 0,
+      variants: const {'mp4', 'webm', 'm3u8'}.contains(ext)
+          ? {'${width}x$height': file}
+          : null,
+      tags: const {'general': []},
+      uploaderId: redditUserNumericId(author),
+      uploaderName: author,
+      createdAt: createdAt,
+      updatedAt: null,
+      score: _int(data['score']),
+      vote: null,
+      isDeleted: false,
+      rating: Rating.s,
+      favCount: 0,
+      isFavorited: false,
+      commentCount: 0,
+      description: body,
+      sources: [if (permalink != null) '$redditCanonicalBaseUrl$permalink'],
+      pools: null,
+      relationships: const Relationships(
+        parentId: null,
+        hasChildren: false,
+        hasActiveChildren: null,
+        children: [],
+      ),
+    );
+  }
+  return null;
+}
+
+/// Flattens the comments of a `/comments/<id>.json` response
+/// (its second listing) into comment entries for the comments
+/// view, depth-first with nesting depth — the same pattern as
+/// Bluesky replies. `more` stubs and empty bodies are skipped;
+/// text-only comments carry no media post.
+List<ThreadCommentEntry> redditCommentsFromJson(Object? value) {
+  final List<ThreadCommentEntry> result = [];
+
+  void addChildren(Object? listingValue, int depth) {
+    final Map<String, dynamic> listing = _map(_map(listingValue)['data']);
+    for (final Object? child in _list(listing['children'])) {
+      final Map<String, dynamic> wrapper = _map(child);
+      if (wrapper['kind'] != 't1') continue;
+      final Map<String, dynamic> data = _map(wrapper['data']);
+      final String author = _string(data['author']) ?? '[deleted]';
+      final String body = _string(data['body']) ?? '';
+      final double created = data['created_utc'] is num
+          ? (data['created_utc'] as num).toDouble()
+          : double.tryParse(data['created_utc']?.toString() ?? '') ?? 0;
+      final DateTime createdAt = DateTime.fromMillisecondsSinceEpoch(
+        (created * 1000).round(),
+        isUtc: true,
+      );
+      if (body.isNotEmpty) {
+        result.add(
+          ThreadCommentEntry(
+            authorName: author,
+            body: body,
+            createdAt: createdAt,
+            score: _int(data['score']),
+            depth: depth,
+            mediaPost: _redditCommentMediaPost(
+              data,
+              author: author,
+              body: body,
+              createdAt: createdAt,
+            ),
+          ),
+        );
+      }
+      final Object? replies = data['replies'];
+      if (replies is Map) addChildren(replies, depth + 1);
+    }
+  }
+
+  if (value is List && value.length > 1) {
+    addChildren(value[1], 0);
+  }
+  return result;
+}
+
 User? redditUserFromProfile(Object? value) {
   final Map<String, dynamic> data = _map(_map(value)['data']);
   final String? name = _string(data['name']);

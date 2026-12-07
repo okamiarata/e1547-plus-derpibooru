@@ -205,6 +205,46 @@ List<Post> twitterThreadFromJson(Map<String, dynamic> json) {
       .toList();
 }
 
+/// Parses FxTwitter's `/2/thread/{id}` response into comment
+/// entries for the comments view (the same pattern as Bluesky
+/// replies): text-only tweets carry no media post, so they
+/// render as text only, never as an empty image tile.
+List<ThreadCommentEntry> twitterThreadCommentsFromJson(
+  Map<String, dynamic> json, {
+  int? originalId,
+}) {
+  final List<dynamic> thread = json['thread'] as List? ?? const [];
+  final List<ThreadCommentEntry> result = [];
+  final Set<int> seen = {};
+  for (final Map<String, dynamic> item
+      in thread.whereType<Map<String, dynamic>>()) {
+    try {
+      final Post post = twitterPostFromStatus(item);
+      if (!seen.add(post.id)) continue;
+      final Map<String, dynamic> author =
+          item['author'] as Map<String, dynamic>? ?? const {};
+      final String? displayName = author['name']?.toString().trim();
+      final String? avatar = author['avatar_url']?.toString().trim();
+      result.add(
+        threadCommentFromPost(
+          post,
+          authorName: displayName == null || displayName.isEmpty
+              ? post.uploaderName
+              : displayName,
+          authorHandle: displayName == null || displayName.isEmpty
+              ? null
+              : post.uploaderName,
+          authorAvatarUrl: avatar == null || avatar.isEmpty ? null : avatar,
+          isOriginal: post.id == originalId,
+        ),
+      );
+    } on Object catch (e) {
+      _logger.debug('Skipping unparseable thread tweet', {'error': e});
+    }
+  }
+  return result;
+}
+
 /// A parsed FxTwitter profile (`/2/profile/{handle}`) as an e1547
 /// user.
 ///

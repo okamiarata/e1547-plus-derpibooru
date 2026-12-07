@@ -100,7 +100,7 @@ fully proven on a real device.
 | Search | `GET {instance}/search?f=tweets&q=...` (Nitter HTML). Pages walk forward with the instance's `cursor` (the "Load more" link), cached per query like the FA URL-chain walker (`_twitterSearchCursors`) |
 | Tweet | `GET /2/status/{id}` (FxTwitter) |
 | Profile / timeline | `GET /2/profile/{handle}`, `GET /2/profile/{handle}/statuses?count=…&cursor=…` |
-| Thread | `GET /2/thread/{id}` (implemented + tested, not wired to the UI in v1) |
+| Thread | `GET /2/thread/{id}`; opens from COMMENTS as a comment-style thread (author/text/media, text-only tweets without image placeholder), the Bluesky pattern |
 | Trends (home) | `GET /2/trends` — the home page of a Twitter identity is the trends list; tapping one runs a Nitter search for it |
 | Pools (lists) | `GET {instance}/search?f=lists&q=...` (list search) and `GET {instance}/i/lists/{id}` (a list's timeline, parsed with the search parser) — Twitter has no comics, so lists fill the Pools section (round 24) |
 | Author tap | `UserLoadingPage.name` → `UserClient.getByName` → FxTwitter profile |

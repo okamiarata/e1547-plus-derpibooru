@@ -98,8 +98,12 @@ remain readable text posts when they have no direct media.
 ## Limits
 
 No OAuth credentials are shipped or invented. Votes, saves,
-comments, pools, forum, wiki, upload, flags, and reports are
-not available in the app for this source, session or not —
+comment posting, pools, forum, wiki, upload, flags, and
+reports are not available in the app for this source, session
+or not — reading comments is: COMMENTS opens the submission's
+comments (`/comments/<id>.json`, second listing) as a
+comment-style thread (author/text/media, text-only comments
+without image placeholder), the Bluesky pattern.
 the session only proves the reads. Reddit can still block
 datacenter or other connections, signed in or not, which is
 why availability can show amber even though the source is
