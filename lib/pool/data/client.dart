@@ -282,7 +282,10 @@ class PoolClient {
         delay: twitterRetryDelay ?? Future.delayed,
         parse: twitterSearchPageFromHtml,
       );
-      return fetched.value;
+      return (
+        posts: fetched.value.posts.where((post) => post.file != null).toList(),
+        nextCursor: fetched.value.nextCursor,
+      );
     } on TwitterNitterFailoverException catch (e) {
       throw UnsupportedError(e.message);
     } on DioException catch (e) {

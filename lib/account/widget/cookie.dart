@@ -22,6 +22,7 @@ class CookieCapturePage extends StatefulWidget {
     this.useDefaultUserAgent = false,
     this.sessionCookieNames,
     this.instructions,
+    this.captureUrls,
   });
 
   final Widget? title;
@@ -65,6 +66,11 @@ class CookieCapturePage extends StatefulWidget {
 
   /// Optional explanation shown above the WebView.
   final Widget? instructions;
+
+  /// Cookie-harvest URLs overriding the identity host's (the
+  /// Nitter challenge resolver captures an instance's cookies,
+  /// not the Twitter identity host's).
+  final List<String>? captureUrls;
 
   @override
   State<CookieCapturePage> createState() => _CookieCapturePageState();
@@ -137,10 +143,9 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
       currentUrl = null;
     }
     final List<Cookie> cookies = [];
-    for (final String url in captureUrlsForHost(
-      client.identity.host,
-      currentUrl: currentUrl,
-    )) {
+    for (final String url
+        in widget.captureUrls ??
+            captureUrlsForHost(client.identity.host, currentUrl: currentUrl)) {
       try {
         cookies.addAll(await cookieManager.getCookies(url));
       } on Object catch (_) {

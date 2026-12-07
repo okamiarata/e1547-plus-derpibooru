@@ -666,14 +666,31 @@ void main() {
   });
 
   group('Nitter instance config', () {
-    test('defaults to the instance Okami verified (nohup.cz)', () {
-      expect(twitterDefaultNitterInstance, 'https://nohup.cz');
-      expect(twitterNitterInstanceSuggestions.first, 'https://nohup.cz');
-      // The old default stays as a fallback suggestion.
+    test('defaults to nitter.click, capabilities phone-verified', () {
+      expect(twitterDefaultNitterInstance, 'https://nitter.click');
+      expect(twitterNitterInstanceSuggestions.first, 'https://nitter.click');
+      expect(twitterNitterSearchInstances, [
+        'https://nitter.click',
+        'https://shitter.thepixora.com',
+      ]);
       expect(
-        twitterNitterInstanceSuggestions,
-        contains('https://nitter.jaydenha.uk'),
+        twitterNitterProfileOnlyInstances,
+        containsAll([
+          'https://xitter.cf',
+          'https://nitter.netbub.com',
+          'https://xnologin.com',
+          'https://shi.meowing.de',
+        ]),
       );
+      expect(twitterNitterDownInstances, [
+        'https://nohup.cz',
+        'https://nitter.jaydenha.uk',
+      ]);
+      expect(
+        twitterNitterInstanceCapability('https://xnologin.com'),
+        'profile only',
+      );
+      expect(twitterNitterInstanceCapability('https://nohup.cz'), 'down');
     });
 
     test('normalizes user-typed instances', () {
@@ -800,10 +817,10 @@ void main() {
       expect(
         () => client.page(query: {'tags': 'furry'}),
         throwsA(
-          isA<UnsupportedError>().having(
+          isA<TwitterNitterFailoverException>().having(
             (e) => e.message,
             'message',
-            contains('Nitter instance'),
+            contains('Nitter instances answered'),
           ),
         ),
       );
@@ -889,7 +906,9 @@ void main() {
       final (:posts, :nextCursor) = await client.twitterListTimeline(
         id: int.parse('1786910973544050847'),
       );
-      expect(posts, hasLength(8));
+      // 8 tweets in the fixture, one text-only: Gallery list
+      // timelines are media-only.
+      expect(posts, hasLength(7));
       expect(posts.first.id, int.parse('2128656665377452122'));
       expect(posts.first.uploaderName, 'x103p');
       expect(nextCursor, isNotNull);
@@ -973,8 +992,16 @@ void main() {
       return dio;
     }
 
-    Response<dynamic> ok(RequestOptions options, Object data) =>
-        Response(requestOptions: options, statusCode: 200, data: data);
+    Response<dynamic> ok(
+      RequestOptions options,
+      Object data, {
+      Map<String, List<String>>? headers,
+    }) => Response(
+      requestOptions: options,
+      statusCode: 200,
+      data: data,
+      headers: Headers.fromMap(headers ?? const {}),
+    );
 
     DioException refused(
       RequestOptions options,
@@ -1015,24 +1042,42 @@ void main() {
       );
     }
 
-    test('failover order starts configured, then verified set', () {
-      final List<String> order = twitterNitterFailoverInstances(
-        'https://xitter.cf',
-      );
-      expect(order.first, 'https://xitter.cf');
-      expect(order, hasLength(8));
-      expect(order.toSet(), hasLength(8));
-      expect(
-        twitterNitterFailoverInstances('https://custom.example'),
-        hasLength(9),
-      );
+    test('failover is search-capable only, profile/down excluded', () {
+      // A configured profile-only instance is skipped, not
+      // counted as a failure or an empty search result.
+      expect(twitterNitterFailoverInstances('https://xitter.cf'), [
+        'https://nitter.click',
+        'https://shitter.thepixora.com',
+      ]);
+      expect(twitterNitterFailoverInstances('https://nohup.cz'), [
+        'https://nitter.click',
+        'https://shitter.thepixora.com',
+      ]);
+      expect(twitterNitterFailoverInstances('https://custom.example'), [
+        'https://custom.example',
+        'https://nitter.click',
+        'https://shitter.thepixora.com',
+      ]);
+    });
+
+    test('challenge phrases from the phone are detected', () {
+      for (final String html in [
+        'To defend Nitter from evil bots, click here to continue.',
+        'Checking browser',
+        "Making sure you're not a bot",
+        "Prove You're Human Click the dog's NOSE",
+        'Anubis loader',
+        'refresh the challenge',
+      ]) {
+        expect(isNitterChallengeHtml(html), isTrue, reason: html);
+      }
     });
 
     test('first instance 429 fails over and honors Retry-After', () async {
       final List<String> requested = [];
       final List<Duration> delays = [];
       final Dio dio = fakeDio((options) async {
-        if (options.uri.host == 'nohup.cz') {
+        if (options.uri.host == 'nitter.click') {
           throw refused(
             options,
             429,
@@ -1057,9 +1102,47 @@ void main() {
       expect(fetched.value.posts.single.id, photoTweetId);
       expect(delays, [const Duration(seconds: 2)]);
       expect(requested.map((url) => Uri.parse(url).host), [
-        'nohup.cz',
+        'nitter.click',
         'shitter.thepixora.com',
       ]);
+      dio.close();
+    });
+
+    test('click-to-continue is followed once and cookie kept', () async {
+      int searchCalls = 0;
+      final List<String> requested = [];
+      final Dio dio = fakeDio((options) async {
+        if (options.uri.path == '/continue') {
+          return ok(
+            options,
+            '<html>ok</html>',
+            headers: {
+              HttpHeaders.setCookieHeader: ['shield=abc; Path=/'],
+            },
+          );
+        }
+        searchCalls++;
+        if (searchCalls == 1) {
+          return ok(
+            options,
+            '<a href="/continue?x=1">To defend Nitter from evil '
+            'bots, click here to continue.</a>',
+          );
+        }
+        expect(options.headers[HttpHeaders.cookieHeader], 'shield=abc');
+        return ok(options, loadHtml('search-photo.html'));
+      }, requested);
+      final fetched = await fetchTwitterNitter(
+        dio: dio,
+        configuredInstance: 'https://nitter.click',
+        instances: const ['https://nitter.click'],
+        path: '/search',
+        queryParameters: const {'f': 'tweets', 'q': 'furry'},
+        delay: (_) async {},
+        parse: twitterSearchPageFromHtml,
+      );
+      expect(fetched.value.posts.single.id, photoTweetId);
+      expect(twitterNitterCookieHeader('https://nitter.click'), 'shield=abc');
       dio.close();
     });
 
@@ -1128,7 +1211,7 @@ void main() {
         final List<String> requested = [];
         final List<Duration> delays = [];
         final Dio dio = fakeDio((options) async {
-          if (options.uri.host == 'nohup.cz') throw refused(options, 429);
+          if (options.uri.host == 'nitter.click') throw refused(options, 429);
           return ok(options, loadHtml('search-photo.html'));
         }, requested);
         final PostClient client = postClient(dio, delays);
@@ -1137,7 +1220,7 @@ void main() {
 
         expect(posts.single.id, photoTweetId);
         expect(requested.map((url) => Uri.parse(url).host), [
-          'nohup.cz',
+          'nitter.click',
           'shitter.thepixora.com',
         ]);
         expect(delays, [twitterNitterFailoverDelay]);
@@ -1148,7 +1231,7 @@ void main() {
     test('PoolClient list search fails over too', () async {
       final List<Duration> delays = [];
       final Dio dio = fakeDio((options) async {
-        if (options.uri.host == 'nohup.cz') throw refused(options, 503);
+        if (options.uri.host == 'nitter.click') throw refused(options, 503);
         return ok(options, loadHtml('lists-search-furry.html'));
       }, []);
       const Identity identity = Identity(

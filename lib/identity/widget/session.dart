@@ -439,6 +439,31 @@ class RedditWebSessionSection extends StatelessWidget {
   }
 }
 
+/// Visible WebView resolver for a Nitter instance bot challenge
+/// (human captcha / Anubis / checking-browser). The user solves
+/// it themselves — captchas are never automated — then taps the
+/// check button; the captured instance cookies are folded into
+/// the per-instance jar by the caller.
+CookieCapturePage twitterNitterChallengeCapturePage(
+  BuildContext context,
+  String instance,
+) {
+  final String host = Uri.parse(instance).host;
+  return CookieCapturePage(
+    title: Text('Bot check on $host'),
+    initialUrl: '$instance/search?f=tweets&q=furry',
+    captureAllCookies: true,
+    useDefaultUserAgent: true,
+    captureUrls: [instance],
+    instructions: Text(
+      'This Nitter instance asked for a bot check. Solve it here '
+      'yourself; when results load, tap the check button and the '
+      'app keeps the cookie for this instance.',
+      style: Theme.of(context).textTheme.bodySmall,
+    ),
+  );
+}
+
 /// Amber warning under the drawer profile when the active Pixiv
 /// identity failed its availability check (expired session or
 /// Pixiv not answering). Guest browsing still works.

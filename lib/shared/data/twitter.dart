@@ -26,6 +26,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -72,34 +73,66 @@ const String fxTwitterApiBase = 'https://api.fxtwitter.com';
 /// and the client reads it back through [twitterNitterInstance].
 const String twitterNitterInstanceHeader = 'X-Twitter-Nitter-Instance';
 
-/// The default Nitter instance: the one Okami verified on their
-/// phone (2026-12-03, Nitterium + FluffyHoof search — the only
-/// instance of the ones they tried that works for them), and the
-/// only probed instance that answers 200 with a real timeline to a
-/// plain HTTP client from this VM (curl, 2026-12-03: 18
-/// timeline-items for `furry art`). `nitter.jaydenha.uk` used to
-/// be the default (the only one of 18 that rendered a timeline in
-/// twitterapi.io's 2026 check) but now answers 403.
-const String twitterDefaultNitterInstance = 'https://nohup.cz';
+/// Per-instance Nitter cookies (challenge clearances) stored in
+/// the identity's headers map as a JSON object of
+/// host -> Cookie header value. Per-identity config, never sent
+/// as a header itself (stripped in `createDefaultDio`); the
+/// search code sends each instance only its own cookies.
+const String twitterNitterCookiesHeader = 'X-Twitter-Nitter-Cookies';
 
-/// Nitter/Teapot instances to suggest when the user picks one.
-/// EXACTLY the set Okami verified on his phone with Nitterium
-/// (2026-12-03) — nothing else: of the instances originally in
-/// the app, only jaydenha.uk, xnologin.com and shi.meowing.de
-/// worked for them, plus the four new ones they tried afterwards.
-/// The default is first. Do NOT verify these from this VM:
-/// datacenter IPs get 403 even from instances that work on a
-/// phone; Okami's phone test is the source of truth.
-const List<String> twitterNitterInstanceSuggestions = [
-  'https://nohup.cz',
-  'https://shitter.thepixora.com',
-  'https://xitter.cf',
+/// Phone-verified instance capabilities (Okami, 2026-12-06,
+/// Nitterium + FluffyHoof). Only these two answer general
+/// search/lists at all, and both gate it behind a challenge:
+/// nitter.click behind a click-to-continue link (followed once
+/// by Dio, cookie kept), shitter.thepixora.com behind a human
+/// captcha (never automated — the visible WebView resolver
+/// captures its cookie). The default is nitter.click: the old
+/// default nohup.cz no longer loads even profiles on the phone.
+const String twitterDefaultNitterInstance = 'https://nitter.click';
+
+const List<String> twitterNitterSearchInstances = [
   'https://nitter.click',
+  'https://shitter.thepixora.com',
+];
+
+/// Instances that only serve user profiles (no general search):
+/// xitter.cf, nitter.netbub.com, xnologin.com (Anubis loader)
+/// and shi.meowing.de ("Checking browser"). They are excluded
+/// from search/list failover and never counted as a failure or
+/// an empty result there.
+const List<String> twitterNitterProfileOnlyInstances = [
+  'https://xitter.cf',
   'https://nitter.netbub.com',
-  'https://nitter.jaydenha.uk',
   'https://xnologin.com',
   'https://shi.meowing.de',
 ];
+
+/// Instances that did not load at all on the phone, not even a
+/// user profile. Excluded from failover until revalidated.
+const List<String> twitterNitterDownInstances = [
+  'https://nohup.cz',
+  'https://nitter.jaydenha.uk',
+];
+
+/// Every known instance, search-capable first, for the form's
+/// suggestion chips (labelled by capability there).
+const List<String> twitterNitterInstanceSuggestions = [
+  ...twitterNitterSearchInstances,
+  ...twitterNitterProfileOnlyInstances,
+  ...twitterNitterDownInstances,
+];
+
+/// Capability label of a known instance for the form chips, or
+/// null for a custom instance.
+String? twitterNitterInstanceCapability(String instance) {
+  final String normalized = normalizeTwitterNitterInstance(instance);
+  if (twitterNitterSearchInstances.contains(normalized)) return 'search';
+  if (twitterNitterProfileOnlyInstances.contains(normalized)) {
+    return 'profile only';
+  }
+  if (twitterNitterDownInstances.contains(normalized)) return 'down';
+  return null;
+}
 
 /// The Nitter instance for [headers] (the stored value, or the
 /// default when none is stored or the stored value is unusable).
@@ -140,10 +173,97 @@ String normalizeTwitterNitterInstance(String? value) {
 /// Nitter path can only be proven on a real device.
 bool isNitterChallengeHtml(String html) => const [
   'Checking your browser',
+  'Checking browser',
   '/__shield',
   'Anubis',
+  "Making sure you're not a bot",
   "Prove You're Human",
+  'To defend Nitter from evil bots',
+  'refresh the challenge',
 ].any(html.contains);
+
+/// The click-to-continue href of a nitter.click-style challenge
+/// page ("To defend Nitter from evil bots, click here to
+/// continue."), resolved against [instance], or null when the
+/// page carries no such link. Dio follows it once and keeps the
+/// cookie it sets; human captchas have no such link and are
+/// never automated.
+String? nitterContinueUrl(String html, String instance) {
+  for (final RegExpMatch match in RegExp(
+    r'<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>',
+    caseSensitive: false,
+    dotAll: true,
+  ).allMatches(html)) {
+    final String text = match.group(2)!.replaceAll(RegExp(r'<[^>]+>'), '');
+    if (text.contains('evil bots') || text.contains('click here to continue')) {
+      final String href = match.group(1)!.replaceAll('&amp;', '&');
+      return Uri.parse(instance).resolve(href).toString();
+    }
+  }
+  return null;
+}
+
+/// Cookies captured per Nitter instance host, in memory. Seeded
+/// from the identity's stored config at client creation and
+/// folded back there by the Dio interceptor (see
+/// `createDefaultDio`), so a solved challenge survives restarts.
+final Map<String, Map<String, String>> _nitterCookies = {};
+
+void twitterSeedNitterCookies(Map<String, String>? headers) {
+  final String? raw = headers?[twitterNitterCookiesHeader];
+  if (raw == null || raw.isEmpty) return;
+  try {
+    final Object? decoded = jsonDecode(raw);
+    if (decoded is Map) {
+      for (final MapEntry<dynamic, dynamic> entry in decoded.entries) {
+        twitterRememberNitterCookieHeader(
+          entry.key.toString(),
+          entry.value.toString(),
+        );
+      }
+    }
+  } on Object catch (_) {
+    // A corrupt stored value just means no remembered cookies.
+  }
+}
+
+void twitterRememberNitterCookieHeader(String host, String cookieHeader) {
+  final Map<String, String> jar = _nitterCookies.putIfAbsent(
+    host.toLowerCase(),
+    () => {},
+  );
+  for (final String pair in cookieHeader.split(';')) {
+    final int split = pair.indexOf('=');
+    if (split <= 0) continue;
+    final String name = pair.substring(0, split).trim();
+    final String value = pair.substring(split + 1).trim();
+    if (name.isNotEmpty && value.isNotEmpty) jar[name] = value;
+  }
+}
+
+void twitterRememberNitterSetCookies(String host, List<String>? setCookies) {
+  if (setCookies == null) return;
+  for (final String raw in setCookies) {
+    twitterRememberNitterCookieHeader(host, raw.split(';').first);
+  }
+}
+
+String? twitterNitterCookieHeader(String instance) {
+  final Map<String, String>? jar =
+      _nitterCookies[Uri.parse(instance).host.toLowerCase()];
+  if (jar == null || jar.isEmpty) return null;
+  return jar.entries.map((e) => '${e.key}=${e.value}').join('; ');
+}
+
+/// The stored-config JSON of every remembered instance cookie.
+String twitterEncodeNitterCookies() => jsonEncode({
+  for (final MapEntry<String, Map<String, String>> entry
+      in _nitterCookies.entries)
+    if (entry.value.isNotEmpty)
+      entry.key: entry.value.entries
+          .map((e) => '${e.key}=${e.value}')
+          .join('; '),
+});
 
 /// Message shown when a Nitter instance does not answer a search:
 /// the instance is down, rate-limited, or challenging — the fix is
@@ -175,17 +295,20 @@ const Duration twitterFxRetryDelay = Duration(milliseconds: 750);
 /// still means the failed host is not retried in this operation.
 const Duration twitterMaxRetryAfterDelay = Duration(seconds: 5);
 
-/// The ordered Nitter instances one read may try: the configured
-/// instance first, then Okami's verified suggestions in their
-/// stable order, without duplicates. A custom configured instance
-/// therefore gets one attempt before the verified set.
+/// The ordered Nitter instances one search/list read may try:
+/// the configured instance first when it can search (or is a
+/// custom instance of unknown capability), then the
+/// search-capable set. Profile-only and down instances are
+/// excluded entirely — their answer is neither a failure nor an
+/// empty result for search.
 List<String> twitterNitterFailoverInstances(String configuredInstance) {
   final String configured = normalizeTwitterNitterInstance(configuredInstance);
+  final bool knownNonSearch =
+      twitterNitterProfileOnlyInstances.contains(configured) ||
+      twitterNitterDownInstances.contains(configured);
   return [
-    configured,
-    ...twitterNitterInstanceSuggestions.where(
-      (instance) => instance != configured,
-    ),
+    if (!knownNonSearch) configured,
+    ...twitterNitterSearchInstances.where((instance) => instance != configured),
   ];
 }
 
@@ -250,6 +373,9 @@ class TwitterNitterFailoverException implements Exception {
           final String reason = switch (error) {
             DioException(:final response?) => 'HTTP ${response.statusCode}',
             DioException() => error.type.name,
+            FormatException(:final message)
+                when message.contains('challenge') =>
+              'bot challenge',
             FormatException() => 'unparseable page',
             _ => error.runtimeType.toString(),
           };
@@ -262,6 +388,15 @@ class TwitterNitterFailoverException implements Exception {
         'Try again later, or change the configured instance in '
         'this source settings.';
   }
+
+  /// Instances that answered with a bot challenge, in attempt
+  /// order: the visible WebView resolver targets the first.
+  List<String> get challengedInstances => [
+    for (final attempt in attempts)
+      if (attempt.error is FormatException &&
+          (attempt.error as FormatException).message.contains('challenge'))
+        attempt.instance,
+  ];
 
   @override
   String toString() => message;
@@ -297,15 +432,58 @@ Future<({T value, String instance})> fetchTwitterNitter<T>({
   for (int index = 0; index < candidates.length; index++) {
     final String instance = candidates[index];
     try {
-      final Response response = await dio.get(
+      Future<Response> getPage() => dio.get(
         '$instance$path',
         queryParameters: queryParameters,
-        options: Options(responseType: ResponseType.plain),
+        options: Options(
+          responseType: ResponseType.plain,
+          headers: {
+            if (twitterNitterCookieHeader(instance) != null)
+              HttpHeaders.cookieHeader: twitterNitterCookieHeader(instance),
+          },
+        ),
         cancelToken: cancelToken,
       );
-      final String html = response.data as String? ?? '';
+      Response response = await getPage();
+      twitterRememberNitterSetCookies(
+        Uri.parse(instance).host,
+        response.headers[HttpHeaders.setCookieHeader],
+      );
+      String html = response.data as String? ?? '';
       if (isNitterChallengeHtml(html)) {
-        throw const FormatException('Nitter challenge page');
+        // Click-to-continue challenges (nitter.click) are a plain
+        // link: follow it once, keep the cookie it sets, and
+        // retry the read. Human captchas / Anubis have no such
+        // link and fall through to failover + the WebView
+        // resolver — they are never automated.
+        final String? continueUrl = nitterContinueUrl(html, instance);
+        if (continueUrl != null) {
+          final Response continued = await dio.get(
+            continueUrl,
+            options: Options(
+              responseType: ResponseType.plain,
+              headers: {
+                if (twitterNitterCookieHeader(instance) != null)
+                  HttpHeaders.cookieHeader: twitterNitterCookieHeader(instance),
+                HttpHeaders.refererHeader: '$instance$path',
+              },
+            ),
+            cancelToken: cancelToken,
+          );
+          twitterRememberNitterSetCookies(
+            Uri.parse(instance).host,
+            continued.headers[HttpHeaders.setCookieHeader],
+          );
+          response = await getPage();
+          twitterRememberNitterSetCookies(
+            Uri.parse(instance).host,
+            response.headers[HttpHeaders.setCookieHeader],
+          );
+          html = response.data as String? ?? '';
+        }
+      }
+      if (isNitterChallengeHtml(html)) {
+        throw FormatException('Nitter challenge page on $instance');
       }
       return (value: parse(html, instance), instance: instance);
     } on DioException catch (error) {

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/query/query.dart';
@@ -50,6 +52,22 @@ class PostList extends StatelessWidget {
                 child: _FurAffinityChallengeBanner(
                   pixiv: state.error is PixivChallengeException,
                   onSignedIn: () => query.invalidate(),
+                ),
+              ),
+            ),
+          if (state.error is TwitterNitterFailoverException &&
+              (state.error! as TwitterNitterFailoverException)
+                  .challengedInstances
+                  .isNotEmpty &&
+              !philomenaDesktopWebView)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                child: _NitterChallengeBanner(
+                  instance: (state.error! as TwitterNitterFailoverException)
+                      .challengedInstances
+                      .first,
+                  onResolved: () => query.invalidate(),
                 ),
               ),
             ),
@@ -179,6 +197,76 @@ class _FurAffinityChallengeBanner extends StatelessWidget {
                 if (context.mounted) await onSignedIn();
               },
               child: const Text('Sign in again'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Banner when every search-capable Nitter instance answered
+/// with a bot challenge: opens the visible WebView resolver for
+/// the first challenged instance so the user solves the captcha
+/// themselves (never automated), folds the captured cookie into
+/// the per-instance jar, then retries the list.
+class _NitterChallengeBanner extends StatelessWidget {
+  const _NitterChallengeBanner({
+    required this.instance,
+    required this.onResolved,
+  });
+
+  final String instance;
+  final Future<void> Function() onResolved;
+
+  @override
+  Widget build(BuildContext context) {
+    final String host = Uri.parse(instance).host;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              '$host asked for a bot check',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Solve it in the browser view; the app keeps the '
+              'cookie for this instance and retries the search.',
+            ),
+            const SizedBox(height: 12),
+            FilledButton(
+              onPressed: () async {
+                final IdentityClient client = context.read<IdentityClient>();
+                await Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (context) =>
+                        twitterNitterChallengeCapturePage(context, instance),
+                  ),
+                );
+                if (!context.mounted) return;
+                // The capture page stored the instance cookies as
+                // the identity Cookie header: fold them into the
+                // per-instance jar and remove the raw header.
+                final Identity identity = client.identity;
+                final Map<String, String> headers = Map.of(
+                  identity.headers ?? {},
+                );
+                final String? cookie = headers.remove(HttpHeaders.cookieHeader);
+                if (cookie != null && cookie.isNotEmpty) {
+                  twitterRememberNitterCookieHeader(host, cookie);
+                  headers[twitterNitterCookiesHeader] =
+                      twitterEncodeNitterCookies();
+                  await client.replaceSilently(
+                    identity.copyWith(headers: headers),
+                  );
+                }
+                if (context.mounted) await onResolved();
+              },
+              child: const Text('Solve bot check'),
             ),
           ],
         ),

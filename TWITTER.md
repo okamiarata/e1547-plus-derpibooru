@@ -50,9 +50,8 @@ fully proven on a real device.
   same pattern as the Philomena API key: it is never sent as an
   HTTP header (stripped in `createDefaultDio`), and the search code
   reads it back through `twitterNitterInstance()`. Default:
-  `https://nohup.cz` — the instance Okami verified on their phone
-  (2026-12-03), and the only probed instance that answers 200
-  with a real timeline to a plain HTTP client from this VM.
+  `https://nitter.click` (phone re-verified 2026-12-06; the old
+  default nohup.cz no longer loads even profiles on the phone).
   The suggestions are exactly the 8 instances Okami verified on
   their phone with Nitterium (2026-12-03): `nohup.cz`,
   `shitter.thepixora.com`, `xitter.cf`, `nitter.click`,
@@ -450,3 +449,23 @@ its `#hashtags` as tags.
 10. Check the **source switcher dot** is green for the Twitter
     identity, and that Favorites shows a readable
     "not supported" error instead of crashing.
+
+
+## Phone re-verification 2026-12-06 (instance capabilities)
+
+- Search-capable, challenge-gated: `nitter.click`
+  (click-to-continue link — Dio follows it once, keeps the
+  cookie per instance, retries) and `shitter.thepixora.com`
+  (human captcha — never automated; visible WebView resolver,
+  cookie captured per instance).
+- Profile-only, excluded from search/list failover: `xitter.cf`,
+  `nitter.netbub.com`, `xnologin.com` (Anubis), `shi.meowing.de`
+  ("Checking browser").
+- Down on the phone: `nohup.cz`, `nitter.jaydenha.uk`.
+- Challenge HTML 200 is detected (evil-bots, checking-browser,
+  Anubis, DogWAF, not-a-bot) and fails over; the error names
+  each tried instance and reason. Per-instance cookies persist
+  in the identity config (`X-Twitter-Nitter-Cookies`), never as
+  a base Cookie header.
+- Gallery search/list timelines are media-only; text-only
+  tweets belong to the Timeline, no placeholder image.

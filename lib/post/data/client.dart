@@ -1856,6 +1856,10 @@ class PostClient {
         pages[p + 1] = (cursor: parsed.nextCursor, instance: parsed.instance);
       }
       final List<Post> deduped = parsed.posts
+          // Gallery is media-only: text-only tweets belong to
+          // the Timeline, never the grid. The cursor above
+          // already advanced, so pagination cannot break.
+          .where((post) => post.file != null)
           .where((post) => seen.add(post.id))
           .toList();
       if (p == pageNumber) result = deduped;
@@ -1892,8 +1896,10 @@ class PostClient {
         nextCursor: fetched.value.nextCursor,
         instance: fetched.instance,
       );
-    } on TwitterNitterFailoverException catch (e) {
-      throw UnsupportedError(e.message);
+    } on TwitterNitterFailoverException {
+      // Typed, so the list can offer the WebView challenge
+      // resolver for the challenged instance.
+      rethrow;
     } on DioException catch (e) {
       throw UnsupportedError(
         _twitterSearchError(e, preferredInstance ?? _twitterNitterInstance),

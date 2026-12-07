@@ -47,6 +47,13 @@ Dio createDefaultDio(
   headers.remove(philomenaApiKeyHeader);
   headers.remove(philomenaBrowserUserAgentHeader);
   headers.remove(twitterNitterInstanceHeader);
+  headers.remove(twitterNitterCookiesHeader);
+  twitterSeedNitterCookies(identity.headers);
+  if (isTwitterHost(identity.host)) {
+    // Instance cookies are per-instance config above, never a
+    // base Cookie header leaking to FxTwitter.
+    headers.remove(HttpHeaders.cookieHeader);
+  }
   headers.remove(redditSubredditHeader);
   for (final String key in blueskySessionHeaders) {
     headers.remove(key);
@@ -124,6 +131,31 @@ Dio createDefaultDio(
     dio.httpClientAdapter = IOHttpClientAdapter();
   } else {
     dio.httpClientAdapter = NativeAdapter();
+  }
+  if (isTwitterHost(identity.host)) {
+    // Nitter challenge cookies live per instance in the stored
+    // config, never as a base Cookie header (that would leak to
+    // FxTwitter). Fold any Set-Cookie a Nitter instance sends
+    // into the remembered jar and persist it silently.
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onResponse: (response, handler) {
+          final String host = response.requestOptions.uri.host;
+          final List<String>? setCookies =
+              response.headers[HttpHeaders.setCookieHeader];
+          if (setCookies != null && setCookies.isNotEmpty) {
+            twitterRememberNitterSetCookies(host, setCookies);
+            final Map<String, String> persisted = Map.of(
+              identity.headers ?? {},
+            );
+            persisted[twitterNitterCookiesHeader] =
+                twitterEncodeNitterCookies();
+            onHeadersChanged?.call(persisted);
+          }
+          handler.next(response);
+        },
+      ),
+    );
   }
   dio.interceptors.add(NewlineReplaceInterceptor());
   dio.interceptors.add(LoggingDioInterceptor());

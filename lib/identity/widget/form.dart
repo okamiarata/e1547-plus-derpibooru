@@ -302,7 +302,7 @@ class _AccountFormState extends State<AccountForm> {
                           uri.host.isEmpty ||
                           !uri.host.contains('.')) {
                         return 'Enter a valid instance URL, e.g. '
-                            'https://nohup.cz';
+                            'https://nitter.click';
                       }
                       return null;
                     },
@@ -315,7 +315,8 @@ class _AccountFormState extends State<AccountForm> {
                           in twitterNitterInstanceSuggestions)
                         ActionChip(
                           label: Text(
-                            Uri.parse(suggestion).host,
+                            '${Uri.parse(suggestion).host}'
+                            '${twitterNitterInstanceCapability(suggestion) == null ? '' : ' (${twitterNitterInstanceCapability(suggestion)})'}',
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
                           onPressed: () => nitterController.text = suggestion,

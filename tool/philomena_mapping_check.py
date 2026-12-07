@@ -2263,11 +2263,15 @@ def main() -> int:
     # on Okami's phone, so it stays suggested). Ground truth: the
     # fixture (test/post/data/fixtures/twitter/search-nohup-real.html).
     twitter_default = (root / "lib/shared/data/twitter.dart").read_text()
-    check("round24 nitter: default instance is nohup.cz (verified "
-          "by Okami on their phone) and jaydenha.uk stays suggested",
-          "twitterDefaultNitterInstance = 'https://nohup.cz'" in twitter_default
-          and twitter_default.index("'https://nohup.cz'")
-          < twitter_default.index("'https://nitter.jaydenha.uk'"))
+    check("twitter challenge: default is nitter.click, capabilities "
+          "phone-verified 2026-12-06 (search/profile-only/down)",
+          "twitterDefaultNitterInstance = 'https://nitter.click'"
+          in twitter_default
+          and "twitterNitterSearchInstances" in twitter_default
+          and "twitterNitterProfileOnlyInstances" in twitter_default
+          and "twitterNitterDownInstances" in twitter_default
+          and "nitterContinueUrl" in twitter_default
+          and "To defend Nitter from evil bots" in twitter_default)
     check("round24 nitter: parser threads the instance through and "
           "absolutizes relative /pic/ and /vid/ URLs",
           "twitterSearchPageFromHtml(\n  String html,\n  String instance,"

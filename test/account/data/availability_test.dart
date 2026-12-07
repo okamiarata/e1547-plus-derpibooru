@@ -224,7 +224,7 @@ void main() {
           isA<TwitterNitterUnavailableException>().having(
             (e) => e.reason,
             'reason',
-            contains('unparseable page'),
+            contains('bot challenge'),
           ),
         ),
       );
@@ -998,7 +998,13 @@ void main() {
       await tester.pump();
 
       for (final String instance in twitterNitterInstanceSuggestions) {
-        expect(find.text(Uri.parse(instance).host), findsOneWidget);
+        expect(
+          find.text(
+            '${Uri.parse(instance).host} '
+            '(${twitterNitterInstanceCapability(instance)})',
+          ),
+          findsOneWidget,
+        );
       }
       expect(find.byType(ActionChip), findsNWidgets(8));
     });
