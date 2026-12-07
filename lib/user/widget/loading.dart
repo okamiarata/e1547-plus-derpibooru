@@ -36,7 +36,7 @@ class UserLoadingPage extends StatelessWidget {
           user: const UserGhost(),
           summary: id == null ? null : users.partialUserCache.get(id),
         ),
-        onError: const Text('Failed to load user'),
+        onError: Text('Failed to load user\n${state.error ?? ''}'),
         onRetry: query.invalidate,
         onEmpty: const Text('User not found'),
         child: (context) => UserPage(user: state.data!),

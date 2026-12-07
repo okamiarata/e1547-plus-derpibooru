@@ -461,6 +461,15 @@ class UserClient {
       // parsing it as a user would return an empty user instead of
       // the site's message.
       final doc = furAffinityParseHtml(html);
+      if (doc.querySelector('userpage-nav-header') == null &&
+          !html.contains('userpage')) {
+        // Without a session /user/<name>/ is the login form:
+        // parsing it would yield an empty user. Say so exactly.
+        throw UnsupportedError(
+          'FurAffinity session expired or missing: sign in again '
+          'to load profiles.',
+        );
+      }
       final String? systemMessage = furAffinitySystemMessage(doc);
       if (systemMessage != null) {
         throw UnsupportedError('FurAffinity: $systemMessage');
@@ -471,11 +480,30 @@ class UserClient {
       // Philomena profiles are looked up by numeric id, and the JSON
       // API has no user search, so the name is resolved through the
       // image search (first upload by that user carries its id).
-      final int? id = await philomenaUserIdByName(dio, identity.headers, name);
+      int? id = await philomenaUserIdByName(dio, identity.headers, name);
+      if (id == null) {
+        // A user with no uploads (Okami on Tantabus) is invisible
+        // to the image search, but the website profile page links
+        // carry the numeric id (comments?cq=user_id%3A7590).
+        try {
+          final Response page = await dio.get(
+            '/profiles/${Uri.encodeComponent(name)}',
+            options: Options(responseType: ResponseType.plain),
+            cancelToken: cancelToken,
+          );
+          final String html = page.data as String? ?? '';
+          final RegExpMatch? match = RegExp(
+            r'user_id(?:%3A|:)(\d+)',
+          ).firstMatch(html);
+          id = int.tryParse(match?.group(1) ?? '');
+        } on DioException {
+          // Fall through to the exact error below.
+        }
+      }
       if (id == null) {
         throw UnsupportedError(
-          'Could not load user $name on this host: the profile can '
-          'only be found through an upload, and this user has none.',
+          'Could not load user $name on this host: no upload and '
+          'no profile page carries their id.',
         );
       }
       return get(id: id, cancelToken: cancelToken);
