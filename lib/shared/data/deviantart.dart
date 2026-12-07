@@ -1,20 +1,17 @@
-/// DeviantArt (deviantart.com) support, via the public RSS backend.
+/// DeviantArt (deviantart.com) support: guest RSS + oEmbed,
+/// and signed-in official OAuth API (see `deviantart_oauth.dart`
+/// and DEVIANTART.md).
 ///
-/// DeviantArt has no usable official API for the app: the OAuth2
-/// API needs a registered application (`client_id` /
-/// `client_secret`), and the `client_secret` cannot stay secret
-/// inside a public APK — that decision is still pending with
-/// Okami, so no OAuth is implemented here (see NEW_SOURCES.md).
-///
-/// What the adapter does use is the public RSS backend, which
-/// answers without any auth (verified live 2026-12-03):
+/// Guest reads use the public RSS backend, which answers
+/// without any auth (verified live 2026-12-03):
 ///
 /// - **Gallery by user:** `GET {rssBase}/rss.xml?q=gallery:<user>`
 ///   `&type=deviation&offset=<n*60>` — 60 deviations per page.
 /// - **Text search:** `GET {rssBase}/rss.xml?type=deviation`
 ///   `&q=sort:time <terms> meta:all` — the results are *not*
 ///   chronologically ordered despite `sort:time`; they read as
-///   relevance/popularity order.
+///   relevance/popularity order. Text search stays on RSS even
+///   signed in: the official API has no general text search.
 /// - **Detail:** `GET {oembedBase}/oembed?url=<canonical-url>` —
 ///   the JSON that fills what the RSS does not carry: tags,
 ///   statistics (views/favorites/comments) and a usable-size
@@ -23,19 +20,18 @@
 ///   is displayable without oEmbed; the detail fetch only adds
 ///   tags and counts.
 ///
-/// The source is read-only and guest-only: there is no account, no
-/// likes, no upload, no comments. The identity's status dot is
-/// always green — a guest DeviantArt identity is fully set up,
-/// exactly like Twitter.
+/// Signed in (public-client OAuth + PKCE, no secret), galleries,
+/// collections/favourites, the watched feed and the detail page
+/// go through the official API with `mature_content=true`, and
+/// fave/unfave plus Sta.sh upload (extra `stash` scope) work.
 ///
 /// Two things the caller must respect, both from the live
 /// verification: image URLs carry a `?token=` that probably
 /// expires, so **never cache them long-term** — store the
 /// deviation id (and its canonical URL while the app runs) and
-/// re-resolve through RSS/oEmbed when needed; and the anonymous
-/// RSS only ever showed `nonadult` items, so mature content is
-/// probably excluded (or at least indistinguishable) here — any
-/// other rating value is treated as NSFW until verified.
+/// re-resolve through RSS/oEmbed/API when needed; and the
+/// anonymous RSS only ever showed `nonadult`/`adult` items, so
+/// any rating value other than `nonadult` is treated as NSFW.
 
 /// Whether [host] (a full URL such as `https://deviantart.com`,
 /// or a bare hostname) is a DeviantArt host.

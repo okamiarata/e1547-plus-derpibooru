@@ -64,16 +64,22 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
         body: LimitedWidthLayout(child: const BlueskyFeedsPage()),
       );
     }
+    if (isDeviantArtHost(client.host)) {
+      // DeviantArt has no pools: the Pools page lists the
+      // account's collections and gallery folders instead
+      // (guest sees the honest sign-in message).
+      return AdaptiveScaffold(
+        appBar: const DefaultAppBar(
+          title: Text('Pools'),
+          actions: [ContextDrawerButton()],
+        ),
+        drawer: const RouterDrawer(),
+        body: LimitedWidthLayout(child: const DeviantArtCollectionsPage()),
+      );
+    }
     // Sources without pools say so honestly instead of running a
     // pool query that can only fail ("Failed to load pools").
-    // DeviantArt, Yerf and FurAffinity were missing here and fell
-    // through to that failure.
-    final String? noPoolsMessage = isDeviantArtHost(client.host)
-        ? 'DeviantArt has no pools in the app. This source is '
-              'guest RSS only for now — collections and favourites '
-              'need DeviantArt OAuth sign-in, which is not '
-              'implemented yet.'
-        : isYerfHost(client.host)
+    final String? noPoolsMessage = isYerfHost(client.host)
         ? 'Yerf has no pools. It is a frozen artist archive; '
               'browse an artist gallery instead.'
         : isFurAffinityHost(client.host)

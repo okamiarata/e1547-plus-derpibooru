@@ -1,5 +1,6 @@
 export 'bluesky.dart';
 export 'connector.dart';
+export 'deviantart.dart';
 export 'info.dart';
 export 'input.dart';
 export 'loading.dart';

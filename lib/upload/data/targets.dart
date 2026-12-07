@@ -35,8 +35,10 @@ class UploadTargetGuard {
 ///   client credential, which this app does not adopt. The
 ///   account shows, blocked, saying so; posting stays on
 ///   pixiv.net.
-/// - DeviantArt: no upload yet — the source is guest RSS only
-///   and OAuth sign-in is not implemented yet.
+/// - DeviantArt: uploads through Sta.sh with the OAuth session,
+///   but only when the granted scopes include `stash` (the
+///   reconnect-with-upload-permission step in Edit account);
+///   guest and read-only sign-ins show, blocked, saying so.
 /// - Reddit, Twitter / X, Yerf, anthro.art, db.fursuit.me,
 ///   WildDream and Tailspace: read-only in the app, no upload.
 /// - Any other host: upload is not supported there.
@@ -81,10 +83,22 @@ UploadTargetGuard uploadTargetGuard(Identity identity) {
     );
   }
   if (isDeviantArtHost(host)) {
-    return const UploadTargetGuard.blocked(
-      'Upload is not available yet: DeviantArt here is guest '
-      'RSS only, and OAuth sign-in is not implemented yet.',
+    final DeviantArtSession? session = deviantArtSessionFromHeaders(
+      identity.headers,
     );
+    if (session == null) {
+      return const UploadTargetGuard.blocked(
+        'Guest account — sign in with DeviantArt OAuth in Edit '
+        'account to upload.',
+      );
+    }
+    if (!session.canUpload) {
+      return const UploadTargetGuard.blocked(
+        'Signed in read-only — reconnect with upload permission '
+        'in Edit account to upload.',
+      );
+    }
+    return const UploadTargetGuard.eligible();
   }
   if (isRedditHost(host) ||
       isTwitterHost(host) ||

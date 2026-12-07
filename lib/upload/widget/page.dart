@@ -884,6 +884,42 @@ class _UploadPageState extends State<UploadPage> {
             state.progress = 1;
             state.resultUrl = result.url;
           });
+        } else if (isDeviantArtHost(target.host)) {
+          // DeviantArt target: Sta.sh submit + publish with the
+          // OAuth session (stash scope; the guard already kept
+          // read-only sign-ins unselectable).
+          final String? fileError = validateDeviantArtUploadFile(
+            fileName: file!.name,
+            fileSize: file.size,
+          );
+          if (fileError != null) {
+            setState(() {
+              state.status = _TargetStatus.failed;
+              state.error = fileError;
+            });
+            continue;
+          }
+          final DeviantArtUploadResult result = await _uploadClientFor(target)
+              .uploadDeviantArt(
+                file: await _multipartFile(),
+                fileName: file.name,
+                title: _titleController.text,
+                description: description,
+                tags: _danbooruTags(),
+                sources: sources,
+                ratingWord: _rating,
+                onSendProgress: (int sent, int total) {
+                  if (!mounted || total <= 0) return;
+                  setState(() => state.progress = sent / total);
+                },
+                cancelToken: token,
+              );
+          if (!mounted) return;
+          setState(() {
+            state.status = _TargetStatus.done;
+            state.progress = 1;
+            state.resultUrl = Uri.tryParse(result.url);
+          });
         } else {
           throw UnsupportedError(
             'Uploads are not supported on ${target.host}.',
@@ -909,6 +945,12 @@ class _UploadPageState extends State<UploadPage> {
           state.status = _TargetStatus.failed;
           state.error = e.message;
           state.duplicateUrl = e.duplicateUrl;
+        });
+      } on DeviantArtUploadException catch (e) {
+        if (!mounted) return;
+        setState(() {
+          state.status = _TargetStatus.failed;
+          state.error = e.message;
         });
       } on BlueskyUploadException catch (e) {
         if (!mounted) return;

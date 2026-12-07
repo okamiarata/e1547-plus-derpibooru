@@ -696,7 +696,7 @@ class UserClient {
       // (only galleries by username), so user lists cannot be
       // loaded.
       throw UnsupportedError(
-        'User lists are not available on DeviantArt (RSS): the '
+        'User lists are not available on DeviantArt in the app: the '
         'backend has no user search endpoint.',
       );
     }

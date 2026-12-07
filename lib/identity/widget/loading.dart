@@ -117,6 +117,36 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
                 .join('; ');
           }
         }
+      } else if (isDeviantArtHost(host)) {
+        // DeviantArt sign-in is OAuth in the system browser,
+        // run by the form itself (see AccountForm) — this dialog
+        // only saves the guest mode (sign-out: revoke + clear)
+        // or an unchanged signed-in identity.
+        headers.remove(HttpHeaders.authorizationHeader);
+        headers.remove(philomenaApiKeyHeader);
+        if (username == null) {
+          final DeviantArtSession? existing = deviantArtSessionFromHeaders(
+            headers,
+          );
+          if (existing != null) {
+            await DeviantArtApiClient(
+              dio: Dio(
+                BaseOptions(
+                  connectTimeout: const Duration(seconds: 30),
+                  sendTimeout: const Duration(seconds: 30),
+                  receiveTimeout: const Duration(seconds: 30),
+                ),
+              ),
+              store: DeviantArtSessionStore(headers: headers),
+            ).signOut();
+          }
+          headers = clearDeviantArtSessionHeaders(headers);
+        } else {
+          // Keep the stored session; the username is the
+          // session's own.
+          username =
+              deviantArtSessionFromHeaders(headers)?.username ?? username;
+        }
       } else if (isBlueskyHost(host)) {
         username = await _blueskyLogin(
           identity: identity,

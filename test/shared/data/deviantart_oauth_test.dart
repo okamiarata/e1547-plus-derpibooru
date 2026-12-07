@@ -1,0 +1,421 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:dio/dio.dart';
+import 'package:e1547/post/post.dart';
+import 'package:e1547/shared/shared.dart';
+import 'package:e1547/upload/upload.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+/// DeviantArt OAuth (public client + PKCE) tests.
+///
+/// The network half runs against a local stand-in server: the
+/// real DeviantArt can only be proven on Okami's phone/account
+/// (see DEVIANTART.md). What is pinned here: PKCE vectors, the
+/// authorize URL, callback state handling, that no
+/// `client_secret` is ever sent, token refresh (expiry + 401),
+/// 429 backoff, session persistence shape, API deviation
+/// mapping (mature unblur + rating), upload guards and the
+/// Sta.sh submit/publish calls.
+void main() {
+  group('PKCE', () {
+    test('S256 challenge matches the RFC 7636 test vector', () {
+      expect(
+        deviantArtCodeChallenge('dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk'),
+        'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM',
+      );
+    });
+
+    test('verifier is 64 unreserved characters', () {
+      final String verifier = deviantArtCodeVerifier();
+      expect(verifier.length, 64);
+      expect(verifier, matches(RegExp(r'^[A-Za-z0-9\-._~]+$')));
+    });
+
+    test('authorize URL carries PKCE and no secret', () {
+      final Uri uri = deviantArtAuthorizeUri(
+        scopes: deviantArtReadScopes,
+        state: 'state-1',
+        codeChallenge: 'challenge-1',
+      );
+      expect(uri.host, 'www.deviantart.com');
+      expect(uri.path, '/oauth2/authorize');
+      expect(uri.queryParameters['response_type'], 'code');
+      expect(uri.queryParameters['client_id'], deviantArtClientId);
+      expect(uri.queryParameters['redirect_uri'], deviantArtRedirectUri);
+      expect(
+        uri.queryParameters['scope'],
+        'basic browse gallery collection feed user',
+      );
+      expect(uri.queryParameters['code_challenge_method'], 'S256');
+      expect(uri.queryParameters.containsKey('client_secret'), isFalse);
+    });
+  });
+
+  group('callback flow', () {
+    test('matching state completes with the code', () async {
+      final flow = DeviantArtOAuthFlow.instance.start(
+        scopes: deviantArtReadScopes,
+      );
+      final String state = flow.authorizeUri.queryParameters['state']!;
+      final bool consumed = DeviantArtOAuthFlow.instance.handleCallback(
+        Uri.parse('$deviantArtRedirectUri?code=abc&state=$state'),
+      );
+      expect(consumed, isTrue);
+      final callback = await flow.callback;
+      expect(callback.code, 'abc');
+      expect(callback.scopes, deviantArtReadScopes);
+    });
+
+    test('state mismatch fails and never yields a code', () async {
+      final flow = DeviantArtOAuthFlow.instance.start(
+        scopes: deviantArtReadScopes,
+      );
+      DeviantArtOAuthFlow.instance.handleCallback(
+        Uri.parse('$deviantArtRedirectUri?code=abc&state=wrong'),
+      );
+      await expectLater(flow.callback, throwsA(isA<DeviantArtException>()));
+    });
+
+    test('access_denied reads as cancelled', () async {
+      final flow = DeviantArtOAuthFlow.instance.start(
+        scopes: deviantArtReadScopes,
+      );
+      final String state = flow.authorizeUri.queryParameters['state']!;
+      DeviantArtOAuthFlow.instance.handleCallback(
+        Uri.parse('$deviantArtRedirectUri?error=access_denied&state=$state'),
+      );
+      await expectLater(
+        flow.callback,
+        throwsA(predicate((Object e) => e.toString().contains('cancelled'))),
+      );
+    });
+
+    test('other links are not consumed', () {
+      expect(
+        DeviantArtOAuthFlow.instance.handleCallback(
+          Uri.parse('https://www.deviantart.com/someone/art/x-1'),
+        ),
+        isFalse,
+      );
+    });
+  });
+
+  group('session headers', () {
+    test('round-trips through the identity headers map', () {
+      final DeviantArtSession session = DeviantArtSession(
+        username: 'okamiarata',
+        userId: 'uuid-1',
+        accessToken: 'access',
+        refreshToken: 'refresh',
+        expiresAt: DateTime.utc(2026, 12, 7, 13),
+        scopes: [...deviantArtReadScopes, deviantArtStashScope],
+      );
+      final DeviantArtSession? restored = deviantArtSessionFromHeaders(
+        session.toHeaders(),
+      );
+      expect(restored?.username, 'okamiarata');
+      expect(restored?.canUpload, isTrue);
+      expect(hasDeviantArtSession(session.toHeaders()), isTrue);
+      expect(
+        hasDeviantArtSession(
+          clearDeviantArtSessionHeaders(session.toHeaders()),
+        ),
+        isFalse,
+      );
+    });
+
+    test('read-only session cannot upload', () {
+      final DeviantArtSession session = DeviantArtSession(
+        username: 'okamiarata',
+        userId: '',
+        accessToken: 'access',
+        refreshToken: 'refresh',
+        expiresAt: DateTime.utc(2026, 12, 7, 13),
+        scopes: deviantArtReadScopes,
+      );
+      expect(session.canUpload, isFalse);
+    });
+  });
+
+  group('API deviation mapping', () {
+    Map<String, dynamic> deviation({bool mature = false}) => {
+      'deviationid': 'uuid-123',
+      'url': 'https://www.deviantart.com/okamiarata/art/Wolf-987654',
+      'title': 'Wolf',
+      'is_mature': mature,
+      'is_favourited': true,
+      'published_time': '1765000000',
+      'author': {'username': 'okamiarata'},
+      'stats': {'favourites': 12, 'comments': 3},
+      'preview': {
+        'src': 'https://images-wixmp.example/preview.jpg',
+        'width': 400,
+        'height': 300,
+      },
+      'content': {
+        'src': 'https://images-wixmp.example/full.jpg',
+        'width': 2000,
+        'height': 1500,
+        'filesize': 123456,
+      },
+    };
+
+    test('numeric id, full image, counts, uuid registered', () {
+      final Post? post = deviantArtPostFromApiDeviation(deviation());
+      expect(post?.id, 987654);
+      expect(post?.file, 'https://images-wixmp.example/full.jpg');
+      expect(post?.preview, 'https://images-wixmp.example/preview.jpg');
+      expect(post?.rating, Rating.s);
+      expect(post?.isFavorited, isTrue);
+      expect(post?.favCount, 12);
+      expect(deviantArtDeviationUuid(987654), 'uuid-123');
+    });
+
+    test('mature maps to questionable, never safe', () {
+      final Post? post = deviantArtPostFromApiDeviation(
+        deviation(mature: true),
+      );
+      expect(post?.rating, Rating.q);
+      // The unblurred full image is what the grid/detail show.
+      expect(post?.file, contains('full.jpg'));
+    });
+
+    test('metadata fills tags and description', () {
+      final Post post = deviantArtPostFromApiDeviation(deviation())!;
+      final Post merged = deviantArtPostWithMetadata(post, {
+        'tags': [
+          {'tag_name': 'wolf'},
+          {'tag_name': 'furry'},
+        ],
+        'description': '<p>A wolf.</p>',
+        'stats': {'favourites': 13, 'comments': 4},
+      });
+      expect(merged.tags['general'], ['wolf', 'furry']);
+      expect(merged.description, 'A wolf.');
+      expect(merged.favCount, 13);
+    });
+  });
+
+  group('upload guards and mapping', () {
+    test('file validation and mature flags', () {
+      expect(
+        validateDeviantArtUploadFile(fileName: 'art.png', fileSize: 10),
+        isNull,
+      );
+      expect(
+        validateDeviantArtUploadFile(fileName: 'art.mp4', fileSize: 10),
+        contains('JPG, PNG or GIF'),
+      );
+      expect(deviantArtMatureFlags('safe').isMature, isFalse);
+      expect(deviantArtMatureFlags('questionable').matureLevel, 'moderate');
+      expect(deviantArtMatureFlags('explicit').matureLevel, 'strict');
+      expect(deviantArtMatureFlags('explicit').matureClassification, [
+        'sexual',
+      ]);
+    });
+  });
+
+  group('against a stand-in server', () {
+    late HttpServer server;
+    late String base;
+    final List<({String method, String path, String body})> requests = [];
+    int tokenCalls = 0;
+    int galleryCalls = 0;
+
+    DeviantArtSessionStore storeWith({
+      required DateTime expiresAt,
+      List<String> scopes = deviantArtReadScopes,
+    }) => DeviantArtSessionStore(
+      headers: DeviantArtSession(
+        username: 'okamiarata',
+        userId: 'uuid-1',
+        accessToken: 'old-access',
+        refreshToken: 'old-refresh',
+        expiresAt: expiresAt,
+        scopes: scopes,
+      ).toHeaders(),
+    );
+
+    setUp(() async {
+      requests.clear();
+      tokenCalls = 0;
+      galleryCalls = 0;
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      base = 'http://127.0.0.1:${server.port}';
+      server.listen((HttpRequest request) async {
+        final String body = await utf8.decoder.bind(request).join();
+        requests.add((
+          method: request.method,
+          path: request.uri.path,
+          body: body,
+        ));
+        final HttpResponse response = request.response;
+        void json(Object value, [int status = 200]) {
+          response.statusCode = status;
+          response.headers.contentType = ContentType.json;
+          response.write(jsonEncode(value));
+          response.close();
+        }
+
+        switch (request.uri.path) {
+          case '/oauth2/token':
+            tokenCalls++;
+            json({
+              'access_token': 'new-access-$tokenCalls',
+              'refresh_token': 'new-refresh-$tokenCalls',
+              'expires_in': 3600,
+              'scope': 'basic browse gallery collection feed user',
+            });
+          case '/api/user/whoami':
+            json({'userid': 'uuid-1', 'username': 'okamiarata'});
+          case '/api/gallery/all':
+            galleryCalls++;
+            // First call 401s (dead access token), then 429s
+            // once, then answers: refresh + backoff both run.
+            if (galleryCalls == 1) {
+              json({'error': 'invalid_token'}, 401);
+            } else if (galleryCalls == 2) {
+              json({'error': 'rate_limit'}, 429);
+            } else {
+              expect(request.uri.queryParameters['mature_content'], 'true');
+              json({
+                'has_more': false,
+                'results': [
+                  {
+                    'deviationid': 'uuid-9',
+                    'url': 'https://www.deviantart.com/okamiarata/art/X-42',
+                    'title': 'X',
+                    'is_mature': true,
+                    'author': {'username': 'okamiarata'},
+                    'content': {'src': 'https://img.example/full.jpg'},
+                  },
+                ],
+              });
+            }
+          case '/api/collections/fave':
+            json({'success': true});
+          case '/api/stash/submit':
+            json({'itemid': 777, 'status': 'success'});
+          case '/api/stash/publish':
+            json({
+              'deviationid': 'uuid-10',
+              'url': 'https://www.deviantart.com/okamiarata/art/New-43',
+              'status': 'success',
+            });
+          default:
+            json({'error': 'not_found'}, 404);
+        }
+      });
+    });
+
+    tearDown(() => server.close(force: true));
+
+    DeviantArtApiClient client(DeviantArtSessionStore store) =>
+        DeviantArtApiClient(
+          dio: Dio(),
+          store: store,
+          apiBase: '$base/api',
+          tokenUrl: '$base/oauth2/token',
+          revokeUrl: '$base/oauth2/revoke',
+          delay: (_) async {},
+        );
+
+    test('code exchange sends no secret and stores whoami', () async {
+      final DeviantArtSessionStore store = DeviantArtSessionStore();
+      final DeviantArtSession session = await client(store).exchangeCode(
+        code: 'the-code',
+        verifier: 'the-verifier',
+        scopes: deviantArtReadScopes,
+      );
+      expect(session.username, 'okamiarata');
+      expect(store.hasSession, isTrue);
+      final String tokenBody = requests
+          .firstWhere((r) => r.path == '/oauth2/token')
+          .body;
+      expect(tokenBody, contains('grant_type=authorization_code'));
+      expect(tokenBody, contains('code_verifier=the-verifier'));
+      expect(tokenBody, contains('client_id=$deviantArtClientId'));
+      expect(tokenBody, isNot(contains('client_secret')));
+    });
+
+    test('expired token refreshes before the call', () async {
+      final DeviantArtSessionStore store = storeWith(
+        expiresAt: DateTime.now().subtract(const Duration(hours: 1)),
+      );
+      await client(store).whoami();
+      expect(tokenCalls, 1);
+      expect(store.session?.accessToken, 'new-access-1');
+      expect(store.session?.refreshToken, 'new-refresh-1');
+    });
+
+    test('401 refreshes once and 429 backs off', () async {
+      final DeviantArtSessionStore store = storeWith(
+        expiresAt: DateTime.now().add(const Duration(hours: 1)),
+      );
+      final page = await client(
+        store,
+      ).galleryAll(username: 'okamiarata', offset: 0, limit: 24);
+      expect(galleryCalls, 3);
+      expect(tokenCalls, 1);
+      expect(page.results.single['deviationid'], 'uuid-9');
+    });
+
+    test('fave posts the deviation id', () async {
+      final DeviantArtSessionStore store = storeWith(
+        expiresAt: DateTime.now().add(const Duration(hours: 1)),
+      );
+      await client(store).setFavourited('uuid-9', favourited: true);
+      final request = requests.single;
+      expect(request.path, '/api/collections/fave');
+      expect(request.body, contains('deviationid=uuid-9'));
+    });
+
+    test('stash submit then publish', () async {
+      final DeviantArtSessionStore store = storeWith(
+        expiresAt: DateTime.now().add(const Duration(hours: 1)),
+        scopes: [...deviantArtReadScopes, deviantArtStashScope],
+      );
+      final DeviantArtUploadResult result = await uploadDeviantArtDeviation(
+        api: client(store),
+        file: MultipartFile.fromBytes([1, 2, 3], filename: 'art.png'),
+        fileName: 'art.png',
+        title: 'New art',
+        description: 'desc',
+        tags: const ['wolf'],
+        sources: const [],
+        ratingWord: 'explicit',
+      );
+      expect(result.url, contains('/art/New-43'));
+      final String submitBody = requests
+          .firstWhere((r) => r.path == '/api/stash/submit')
+          .body;
+      expect(submitBody, contains('is_mature'));
+      expect(submitBody, contains('strict'));
+      expect(
+        requests.map((r) => r.path),
+        containsAllInOrder(['/api/stash/submit', '/api/stash/publish']),
+      );
+    });
+
+    test('upload without stash scope is refused before network', () async {
+      final DeviantArtSessionStore store = storeWith(
+        expiresAt: DateTime.now().add(const Duration(hours: 1)),
+      );
+      await expectLater(
+        uploadDeviantArtDeviation(
+          api: client(store),
+          file: MultipartFile.fromBytes([1], filename: 'art.png'),
+          fileName: 'art.png',
+          title: 'x',
+          description: '',
+          tags: const [],
+          sources: const [],
+          ratingWord: 'safe',
+        ),
+        throwsA(isA<DeviantArtUploadException>()),
+      );
+      expect(requests, isEmpty);
+    });
+  });
+}

@@ -57,12 +57,22 @@ class Client with Disposable {
     onHeadersChanged: onHeadersChanged,
   );
 
+  /// The DeviantArt OAuth session shared by the post/pool/upload
+  /// clients of this identity, so a token refresh anywhere is
+  /// the refresh everywhere. Refreshed tokens persist silently
+  /// through [onHeadersChanged], like the Bluesky session.
+  late final DeviantArtSessionStore deviantArtSession = DeviantArtSessionStore(
+    headers: identity.headers,
+    onHeadersChanged: onHeadersChanged,
+  );
+
   late final AccountClient accounts = AccountClient(
     dio: dio,
     identity: identity,
     traits: traits,
     postsService: posts,
     blueskySession: blueskySession,
+    deviantArtSession: deviantArtSession,
   );
   late final UserClient users = UserClient(
     dio: dio,
@@ -76,6 +86,7 @@ class Client with Disposable {
     traits: traits,
     identity: identity,
     blueskySession: blueskySession,
+    deviantArtSession: deviantArtSession,
   );
 
   late final TagClient tags = TagClient(dio: dio);
@@ -86,10 +97,18 @@ class Client with Disposable {
     identity: identity,
   );
 
-  late final PoolClient pools = PoolClient(dio: dio, identity: identity);
+  late final PoolClient pools = PoolClient(
+    dio: dio,
+    identity: identity,
+    deviantArtSession: deviantArtSession,
+  );
   // TODO: add Sets
 
-  late final UploadClient uploads = UploadClient(dio: dio, identity: identity);
+  late final UploadClient uploads = UploadClient(
+    dio: dio,
+    identity: identity,
+    onHeadersChanged: onHeadersChanged,
+  );
 
   late final TopicClient topics = TopicClient(dio: dio, identity: identity);
   late final ReplyClient replies = ReplyClient(dio: dio);

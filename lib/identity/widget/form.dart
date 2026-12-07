@@ -77,7 +77,11 @@ class _AccountFormState extends State<AccountForm> {
       case true:
         // FurAffinity has no API key: the username alone is enough
         // (the website session is connected right after adding).
-        // Pixiv and Reddit are the same.
+        // Pixiv and Reddit are the same. DeviantArt sign-in is
+        // OAuth in the browser: no fields at all.
+        if (isDeviantArtHost(hostController.text)) {
+          return true;
+        }
         if (isFurAffinityHost(hostController.text) ||
             isPixivHost(hostController.text) ||
             isRedditHost(hostController.text)) {
@@ -99,10 +103,10 @@ class _AccountFormState extends State<AccountForm> {
   /// switches to sign-in mode (and hides Guest) as soon as its host
   /// is typed or picked. Twitter is the opposite — guest-only, no
   /// sign-in — so the form switches to Guest (and hides Sign in)
-  /// as soon as its host is typed or picked. DeviantArt (RSS),
-  /// yerf, anthro.art, db.fursuit.me and WildDream are guest-only too.
-  /// Reddit keeps both modes: guest, or sign in for the website
-  /// session.
+  /// as soon as its host is typed or picked. Yerf, anthro.art,
+  /// db.fursuit.me and WildDream are guest-only too. Reddit and
+  /// DeviantArt keep both modes: guest, or sign in (website
+  /// session / OAuth).
   void _onHostChanged() {
     if (!isEditing &&
         isFurAffinityHost(hostController.text) &&
@@ -111,7 +115,6 @@ class _AccountFormState extends State<AccountForm> {
     }
     if (!isEditing &&
         (isTwitterHost(hostController.text) ||
-            isDeviantArtHost(hostController.text) ||
             isYerfHost(hostController.text) ||
             isAnthroArtHost(hostController.text) ||
             isFursuitDbHost(hostController.text) ||
@@ -136,6 +139,16 @@ class _AccountFormState extends State<AccountForm> {
   void submit() {
     if (!formKey.currentState!.validate()) return;
     if (withAuth == null) return;
+    // DeviantArt sign-in is OAuth in the system browser, run
+    // here instead of the loading dialog: a new source or an
+    // expired session connects; an already-connected identity
+    // just saves through the dialog below (session kept).
+    if (isDeviantArtHost(hostController.text) &&
+        withAuth == true &&
+        !hasDeviantArtSession(widget.identity?.headers)) {
+      _submitDeviantArtOAuth();
+      return;
+    }
     // FurAffinity has no API key: pass null, so no Authorization
     // header is stored (see LoginLoadingDialog). An empty string
     // here would instead store a Basic header with an empty
@@ -155,7 +168,13 @@ class _AccountFormState extends State<AccountForm> {
       builder: (context) => LoginLoadingDialog(
         identity: widget.identity,
         host: hostController.text,
-        username: withAuth! ? usernameController.text : null,
+        username: withAuth!
+            ? (isDeviantArtHost(hostController.text)
+                  ? deviantArtSessionFromHeaders(
+                      widget.identity?.headers,
+                    )?.username
+                  : usernameController.text)
+            : null,
         apikey: withAuth! && !furAffinity && !pixiv && !reddit
             ? apikeyController.text
             : null,
@@ -180,6 +199,18 @@ class _AccountFormState extends State<AccountForm> {
         onDone: widget.onSubmitted,
       ),
     );
+  }
+
+  Future<void> _submitDeviantArtOAuth() async {
+    setState(() => error = null);
+    try {
+      await connectDeviantArt(context, identity: widget.identity);
+      widget.onSubmitted?.call();
+    } on Object catch (e) {
+      if (mounted) {
+        setState(() => error = 'Failed to log in. \n$e');
+      }
+    }
   }
 
   Widget apiKeyLink() {
@@ -253,6 +284,9 @@ class _AccountFormState extends State<AccountForm> {
                 if (isBlueskyHost(hostController.text)) {
                   return const _BlueskyAddInfoCard();
                 }
+                if (isDeviantArtHost(hostController.text)) {
+                  return const _DeviantArtAddInfoCard();
+                }
                 if (isPixivHost(hostController.text)) {
                   return const _PixivAddInfoCard();
                 }
@@ -306,11 +340,10 @@ class _AccountFormState extends State<AccountForm> {
               withAuth: withAuth,
               // FurAffinity is login-only: there is no guest mode.
               showGuest: !isFurAffinityHost(hostController.text),
-              // Twitter, DeviantArt (RSS) and yerf are guest-only:
-              // there is no sign-in.
+              // Twitter and yerf are guest-only: there is no
+              // sign-in. DeviantArt sign-in is OAuth.
               showSignIn:
                   !isTwitterHost(hostController.text) &&
-                  !isDeviantArtHost(hostController.text) &&
                   !isYerfHost(hostController.text) &&
                   !isAnthroArtHost(hostController.text) &&
                   !isFursuitDbHost(hostController.text) &&
@@ -332,23 +365,35 @@ class _AccountFormState extends State<AccountForm> {
                       const SizedBox(height: 12),
                       ListenableBuilder(
                         listenable: hostController,
-                        builder: (context, _) => UsernameFormField(
-                          controller: usernameController,
-                          labelText: isBlueskyHost(hostController.text)
-                              ? 'Identifier'
-                              : isPixivHost(hostController.text)
-                              ? 'Pixiv user ID'
-                              : 'Username',
-                          helperText: isBlueskyHost(hostController.text)
-                              ? 'Your handle (name.bsky.social), email '
-                                    'or DID.'
-                              : isPixivHost(hostController.text)
-                              ? 'The number in your profile URL '
-                                    '(pixiv.net/users/<id>).'
-                              : isRedditHost(hostController.text)
-                              ? 'Your Reddit username, without u/.'
-                              : null,
-                        ),
+                        builder: (context, _) {
+                          if (isDeviantArtHost(hostController.text)) {
+                            return const Padding(
+                              padding: EdgeInsets.symmetric(horizontal: 12),
+                              child: Text(
+                                'Sign-in opens DeviantArt in your '
+                                'browser (OAuth). No password is '
+                                'entered in the app.',
+                              ),
+                            );
+                          }
+                          return UsernameFormField(
+                            controller: usernameController,
+                            labelText: isBlueskyHost(hostController.text)
+                                ? 'Identifier'
+                                : isPixivHost(hostController.text)
+                                ? 'Pixiv user ID'
+                                : 'Username',
+                            helperText: isBlueskyHost(hostController.text)
+                                ? 'Your handle (name.bsky.social), email '
+                                      'or DID.'
+                                : isPixivHost(hostController.text)
+                                ? 'The number in your profile URL '
+                                      '(pixiv.net/users/<id>).'
+                                : isRedditHost(hostController.text)
+                                ? 'Your Reddit username, without u/.'
+                                : null,
+                          );
+                        },
                       ),
                       ListenableBuilder(
                         listenable: hostController,
@@ -358,6 +403,7 @@ class _AccountFormState extends State<AccountForm> {
                           // after adding. Pixiv and Reddit neither.
                           if (isFurAffinityHost(hostController.text) ||
                               isPixivHost(hostController.text) ||
+                              isDeviantArtHost(hostController.text) ||
                               isRedditHost(hostController.text)) {
                             return const SizedBox.shrink();
                           }
@@ -627,6 +673,56 @@ class _BlueskyAddInfoCard extends StatelessWidget {
                     'hashtag/text search, your timeline and likes. '
                     'Post ratings come from content labels and are '
                     'approximate.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Tells the user what DeviantArt guest vs sign-in means before
+/// submitting: guest reads galleries and text search through
+/// RSS, sign-in (OAuth in the browser, no password in the app)
+/// unlocks galleries/collections/favourites through the API,
+/// the watched feed, faving and mature content as the account
+/// allows. Text search stays on RSS either way.
+class _DeviantArtAddInfoCard extends StatelessWidget {
+  const _DeviantArtAddInfoCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Icon(Icons.info_outline, size: 20),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Guest or sign in — your choice',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'As guest you can browse galleries and search '
+                    '(RSS). Signing in opens DeviantArt in your '
+                    'browser (OAuth, no password in the app) and '
+                    'unlocks your collections and favourites, '
+                    'your watched feed, faving, and mature '
+                    'content as your account allows. Uploading '
+                    'asks for one extra permission later, in '
+                    'Edit account.',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ],

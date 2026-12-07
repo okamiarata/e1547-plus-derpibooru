@@ -1,0 +1,1064 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:dio/dio.dart';
+import 'package:e1547/shared/data/sha256.dart';
+
+/// DeviantArt OAuth2 (official API) support.
+///
+/// The registered application is a **public** client (id
+/// [deviantArtClientId], confirmed by Okami): there is no
+/// `client_secret` anywhere — not in the APK, not in the repo —
+/// and the authorization-code flow authenticates with PKCE
+/// (S256) plus the exact redirect [deviantArtRedirectUri]. The
+/// client id is a public identifier, safe to embed.
+///
+/// Flow: the authorize page opens in the system browser (never
+/// a WebView with the password inside the app), DeviantArt
+/// redirects to `fluffyhoof://oauth/deviantart?code=...&state=...`,
+/// the app link handler hands the callback to
+/// [DeviantArtOAuthFlow.handleCallback], and the code is
+/// exchanged at the token endpoint with the PKCE verifier. The
+/// access/refresh tokens are kept in the identity headers map
+/// under the `X-DeviantArt-*` keys below — the same persistence
+/// as the Bluesky session (stripped from ordinary HTTP headers
+/// in `createDefaultDio`; only explicit API calls send the
+/// access token as a Bearer header they set themselves).
+/// Tokens are never logged.
+///
+/// Scopes: sign-in asks for the read scopes
+/// ([deviantArtReadScopes]). Uploading needs the extra `stash`
+/// scope, requested only when the user explicitly reconnects
+/// with upload permission from Edit account — so a registration
+/// without `stash` enabled can never break plain sign-in. The
+/// granted scopes are stored with the session, and the Upload
+/// page guard reads them.
+///
+/// Guest mode is unchanged: public RSS gallery/search plus
+/// oEmbed detail (see `deviantart.dart`). Text search stays on
+/// RSS even signed in — the official API has no general text
+/// search. Signed-in reads send `mature_content=true`, so
+/// mature deviations come back with their real (unblurred)
+/// image URLs as far as the account's own DeviantArt settings
+/// allow; the app still maps `is_mature` to a non-safe rating.
+
+/// The public OAuth client id of the registered FluffyHoof
+/// application. A public identifier, not a credential.
+const String deviantArtClientId = '85988';
+
+/// The exact redirect URI whitelisted for the application.
+const String deviantArtRedirectUri = 'fluffyhoof://oauth/deviantart';
+
+/// The authorize endpoint (system browser).
+const String deviantArtAuthorizeUrl =
+    'https://www.deviantart.com/oauth2/authorize';
+
+/// The token endpoint (code exchange and refresh).
+const String deviantArtTokenUrl = 'https://www.deviantart.com/oauth2/token';
+
+/// The revoke endpoint (best-effort on sign-out).
+const String deviantArtRevokeUrl = 'https://www.deviantart.com/oauth2/revoke';
+
+/// The official API base.
+const String deviantArtApiBase = 'https://www.deviantart.com/api/v1/oauth2';
+
+/// Read scopes requested at sign-in: profile, browse/feed of
+/// watched deviants, galleries and collections/favourites.
+const List<String> deviantArtReadScopes = [
+  'basic',
+  'browse',
+  'gallery',
+  'collection',
+  'feed',
+  'user',
+];
+
+/// The extra scope uploading through Sta.sh needs. Requested
+/// only on an explicit reconnect with upload permission.
+const String deviantArtStashScope = 'stash';
+
+/// Identity-headers keys holding the DeviantArt session. They
+/// are per-identity config, never sent as HTTP headers of their
+/// own: `createDefaultDio` strips them.
+const String deviantArtUsernameHeader = 'X-DeviantArt-Username';
+const String deviantArtUserIdHeader = 'X-DeviantArt-User-Id';
+const String deviantArtAccessTokenHeader = 'X-DeviantArt-Access-Token';
+const String deviantArtRefreshTokenHeader = 'X-DeviantArt-Refresh-Token';
+const String deviantArtExpiresAtHeader = 'X-DeviantArt-Expires-At';
+const String deviantArtScopeHeader = 'X-DeviantArt-Scope';
+
+const List<String> deviantArtSessionHeaders = [
+  deviantArtUsernameHeader,
+  deviantArtUserIdHeader,
+  deviantArtAccessTokenHeader,
+  deviantArtRefreshTokenHeader,
+  deviantArtExpiresAtHeader,
+  deviantArtScopeHeader,
+];
+
+/// Message shown when DeviantArt does not answer.
+const String deviantArtUnavailableHelp =
+    'DeviantArt did not answer. Check your connection and try again.';
+
+/// Message shown when a signed-in feature is used as guest.
+const String deviantArtSignInHelp =
+    'Sign in to DeviantArt in Edit account to use this; guest '
+    'browsing (RSS) still works.';
+
+/// A readable DeviantArt failure. [statusCode] is the HTTP
+/// status when the server answered; [error] is the OAuth/API
+/// error name when present. Never carries a token.
+class DeviantArtException implements Exception {
+  const DeviantArtException(this.message, {this.statusCode, this.error});
+
+  final String message;
+  final int? statusCode;
+  final String? error;
+
+  @override
+  String toString() => message;
+}
+
+/// The stored session can no longer be refreshed (refresh token
+/// expired/revoked, or no session where one is required). Guest
+/// RSS reads keep working; signed-in features need a fresh
+/// OAuth sign-in. The identity itself is kept so re-login is
+/// one edit.
+class DeviantArtSessionExpiredException extends DeviantArtException {
+  const DeviantArtSessionExpiredException([
+    super.message =
+        'Your DeviantArt session expired. Sign in again in Edit '
+        'account; guest browsing (RSS) still works.',
+  ]);
+}
+
+/// One DeviantArt OAuth session: who it belongs to, its two
+/// tokens, when the access token expires and the granted
+/// scopes. There is no password and no client secret in this
+/// object, ever.
+class DeviantArtSession {
+  const DeviantArtSession({
+    required this.username,
+    required this.userId,
+    required this.accessToken,
+    required this.refreshToken,
+    required this.expiresAt,
+    required this.scopes,
+  });
+
+  final String username;
+  final String userId;
+  final String accessToken;
+  final String refreshToken;
+  final DateTime expiresAt;
+  final List<String> scopes;
+
+  bool get canUpload => scopes.contains(deviantArtStashScope);
+
+  bool get accessTokenExpired =>
+      DateTime.now().isAfter(expiresAt.subtract(const Duration(seconds: 60)));
+
+  DeviantArtSession copyWith({
+    String? accessToken,
+    String? refreshToken,
+    DateTime? expiresAt,
+    List<String>? scopes,
+  }) => DeviantArtSession(
+    username: username,
+    userId: userId,
+    accessToken: accessToken ?? this.accessToken,
+    refreshToken: refreshToken ?? this.refreshToken,
+    expiresAt: expiresAt ?? this.expiresAt,
+    scopes: scopes ?? this.scopes,
+  );
+
+  Map<String, String> toHeaders() => {
+    deviantArtUsernameHeader: username,
+    deviantArtUserIdHeader: userId,
+    deviantArtAccessTokenHeader: accessToken,
+    deviantArtRefreshTokenHeader: refreshToken,
+    deviantArtExpiresAtHeader: expiresAt.toUtc().toIso8601String(),
+    deviantArtScopeHeader: scopes.join(' '),
+  };
+}
+
+String? _string(Object? value) {
+  if (value is! String) return null;
+  final String trimmed = value.trim();
+  return trimmed.isEmpty ? null : trimmed;
+}
+
+/// The stored session in [headers], or `null` when any piece is
+/// missing (guest, signed out, or an expired session whose
+/// tokens were cleared).
+DeviantArtSession? deviantArtSessionFromHeaders(Map<String, String>? headers) {
+  if (headers == null) return null;
+  final String? username = _string(headers[deviantArtUsernameHeader]);
+  final String? accessToken = _string(headers[deviantArtAccessTokenHeader]);
+  final String? refreshToken = _string(headers[deviantArtRefreshTokenHeader]);
+  if (username == null || accessToken == null || refreshToken == null) {
+    return null;
+  }
+  return DeviantArtSession(
+    username: username,
+    userId: _string(headers[deviantArtUserIdHeader]) ?? '',
+    accessToken: accessToken,
+    refreshToken: refreshToken,
+    expiresAt:
+        DateTime.tryParse(headers[deviantArtExpiresAtHeader] ?? '') ??
+        DateTime.fromMillisecondsSinceEpoch(0),
+    scopes: (headers[deviantArtScopeHeader] ?? '')
+        .split(RegExp(r'\s+'))
+        .where((scope) => scope.isNotEmpty)
+        .toList(),
+  );
+}
+
+/// Whether [headers] hold a complete DeviantArt session.
+bool hasDeviantArtSession(Map<String, String>? headers) =>
+    deviantArtSessionFromHeaders(headers) != null;
+
+/// A copy of [headers] with every DeviantArt session key
+/// removed (sign-out). Other keys are preserved.
+Map<String, String> clearDeviantArtSessionHeaders(
+  Map<String, String>? headers,
+) {
+  final Map<String, String> result = Map.of(headers ?? const {});
+  for (final String key in deviantArtSessionHeaders) {
+    result.remove(key);
+  }
+  return result;
+}
+
+/// The mutable session state shared by every client of one
+/// identity (posts, pools, upload), so a token refresh in one
+/// place is the refresh everywhere and concurrent refreshes
+/// dedupe. Persists through [onHeadersChanged] with the
+/// identity's full new headers map — silently, without
+/// rebuilding the client (the Bluesky/Philomena contract).
+class DeviantArtSessionStore {
+  DeviantArtSessionStore({Map<String, String>? headers, this.onHeadersChanged})
+    : _headers = Map.of(headers ?? const {}),
+      _session = deviantArtSessionFromHeaders(headers);
+
+  final void Function(Map<String, String> headers)? onHeadersChanged;
+
+  Map<String, String> _headers;
+  DeviantArtSession? _session;
+  bool _expired = false;
+  Future<DeviantArtSession>? _refreshing;
+
+  DeviantArtSession? get session => _session;
+  bool get hasSession => _session != null;
+
+  /// True after a refresh failed for good: the identity keeps
+  /// its username for re-login, but the tokens are gone.
+  bool get expired => _expired;
+
+  /// The username kept for re-login after expiry, when known.
+  String? get knownUsername => _headers[deviantArtUsernameHeader];
+
+  void update(DeviantArtSession session) {
+    _session = session;
+    _expired = false;
+    _headers = {..._headers, ...session.toHeaders()};
+    onHeadersChanged?.call(Map.of(_headers));
+  }
+
+  /// Drops the tokens after a dead refresh, keeping the
+  /// username so the edit form can show who to reconnect as.
+  /// Guest RSS reads are unaffected.
+  void markExpired() {
+    _session = null;
+    _expired = true;
+    _headers = Map.of(_headers)
+      ..remove(deviantArtAccessTokenHeader)
+      ..remove(deviantArtRefreshTokenHeader)
+      ..remove(deviantArtExpiresAtHeader);
+    onHeadersChanged?.call(Map.of(_headers));
+  }
+
+  /// Full sign-out: every session key goes.
+  void clear() {
+    _session = null;
+    _expired = false;
+    _headers = clearDeviantArtSessionHeaders(_headers);
+    onHeadersChanged?.call(Map.of(_headers));
+  }
+}
+
+/// PKCE code verifier: 64 characters from the unreserved set
+/// (RFC 7636 allows 43–128), from a secure random source.
+String deviantArtCodeVerifier([Random? random]) {
+  const String alphabet =
+      'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~';
+  final Random rng = random ?? Random.secure();
+  return String.fromCharCodes(
+    List.generate(64, (_) => alphabet.codeUnitAt(rng.nextInt(alphabet.length))),
+  );
+}
+
+/// PKCE S256 code challenge for [verifier]:
+/// base64url(sha256(verifier)) without padding.
+String deviantArtCodeChallenge(String verifier) =>
+    base64UrlEncode(sha256Digest(utf8.encode(verifier))).replaceAll('=', '');
+
+/// An opaque OAuth `state` value (CSRF protection for the
+/// callback).
+String deviantArtOAuthState([Random? random]) {
+  final Random rng = random ?? Random.secure();
+  return base64UrlEncode(
+    List.generate(24, (_) => rng.nextInt(256)),
+  ).replaceAll('=', '');
+}
+
+/// The authorize URL to open in the system browser.
+Uri deviantArtAuthorizeUri({
+  required List<String> scopes,
+  required String state,
+  required String codeChallenge,
+}) => Uri.parse(deviantArtAuthorizeUrl).replace(
+  queryParameters: {
+    'response_type': 'code',
+    'client_id': deviantArtClientId,
+    'redirect_uri': deviantArtRedirectUri,
+    'scope': scopes.join(' '),
+    'state': state,
+    'code_challenge': codeChallenge,
+    'code_challenge_method': 'S256',
+  },
+);
+
+/// Whether [uri] is the DeviantArt OAuth callback deep link.
+bool isDeviantArtOAuthCallback(Uri uri) =>
+    uri.scheme == 'fluffyhoof' &&
+    uri.host == 'oauth' &&
+    uri.path == '/deviantart';
+
+/// One pending authorization: the verifier/state pair created
+/// when the browser was opened, completed by the callback.
+class DeviantArtOAuthFlow {
+  DeviantArtOAuthFlow._();
+
+  static final DeviantArtOAuthFlow instance = DeviantArtOAuthFlow._();
+
+  String? _verifier;
+  String? _state;
+  List<String> _scopes = const [];
+  Completer<({String code, String verifier, List<String> scopes})>? _completer;
+
+  bool get pending => _completer != null && !_completer!.isCompleted;
+
+  /// Starts a flow and returns the authorize URL to open in the
+  /// system browser plus the future the callback completes.
+  /// Starting a new flow abandons any previous pending one.
+  ({
+    Uri authorizeUri,
+    Future<({String code, String verifier, List<String> scopes})> callback,
+  })
+  start({required List<String> scopes}) {
+    cancel();
+    _verifier = deviantArtCodeVerifier();
+    _state = deviantArtOAuthState();
+    _scopes = List.of(scopes);
+    _completer = Completer();
+    return (
+      authorizeUri: deviantArtAuthorizeUri(
+        scopes: scopes,
+        state: _state!,
+        codeChallenge: deviantArtCodeChallenge(_verifier!),
+      ),
+      callback: _completer!.future,
+    );
+  }
+
+  /// Handles the callback deep link. Returns `true` when the
+  /// link was the OAuth callback (consumed, success or error),
+  /// `false` when it is some other link. A state mismatch or an
+  /// `error` parameter completes the pending flow with a
+  /// readable [DeviantArtException] — never with a code.
+  bool handleCallback(Uri uri) {
+    if (!isDeviantArtOAuthCallback(uri)) return false;
+    final Completer<({String code, String verifier, List<String> scopes})>?
+    completer = _completer;
+    final String? verifier = _verifier;
+    final String? state = _state;
+    final List<String> scopes = _scopes;
+    _completer = null;
+    _verifier = null;
+    _state = null;
+    _scopes = const [];
+    if (completer == null || completer.isCompleted) return true;
+    final String? error = uri.queryParameters['error'];
+    if (error != null) {
+      completer.completeError(
+        DeviantArtException(
+          error == 'access_denied'
+              ? 'DeviantArt sign-in was cancelled on the authorize page.'
+              : 'DeviantArt sign-in failed ($error). Try again.',
+          error: error,
+        ),
+      );
+      return true;
+    }
+    if (state == null || uri.queryParameters['state'] != state) {
+      completer.completeError(
+        const DeviantArtException(
+          'DeviantArt sign-in failed: the callback did not match '
+          'the request (state mismatch). Try again.',
+        ),
+      );
+      return true;
+    }
+    final String? code = uri.queryParameters['code'];
+    if (code == null || code.isEmpty || verifier == null) {
+      completer.completeError(
+        const DeviantArtException(
+          'DeviantArt sign-in failed: no authorization code came '
+          'back. Try again.',
+        ),
+      );
+      return true;
+    }
+    completer.complete((code: code, verifier: verifier, scopes: scopes));
+    return true;
+  }
+
+  /// Abandons any pending flow (the user closed the dialog).
+  void cancel() {
+    final completer = _completer;
+    _completer = null;
+    _verifier = null;
+    _state = null;
+    _scopes = const [];
+    if (completer != null && !completer.isCompleted) {
+      completer.completeError(
+        const DeviantArtException('DeviantArt sign-in was cancelled.'),
+      );
+    }
+  }
+}
+
+/// DeviantArt API client: token exchange/refresh plus the
+/// authorized reads/writes the app uses.
+///
+/// Every API call sends `mature_content=true` (see the library
+/// doc) and the session's Bearer token; an expired access token
+/// is refreshed first, a 401 refreshes once and retries, and a
+/// 429 backs off (1s, 2s, 4s) — DeviantArt's rate limiting is
+/// adaptive and asks for exactly that. [delay] is a test hook
+/// for the backoff pacing.
+class DeviantArtApiClient {
+  DeviantArtApiClient({
+    required this.dio,
+    DeviantArtSessionStore? store,
+    this.apiBase = deviantArtApiBase,
+    this.tokenUrl = deviantArtTokenUrl,
+    this.revokeUrl = deviantArtRevokeUrl,
+    this.delay,
+  }) : store = store ?? DeviantArtSessionStore();
+
+  final Dio dio;
+  final DeviantArtSessionStore store;
+  final String apiBase;
+  final String tokenUrl;
+  final String revokeUrl;
+  final Future<void> Function(Duration duration)? delay;
+
+  bool get hasSession => store.hasSession;
+  DeviantArtSession? get session => store.session;
+
+  static const Map<String, String> _headers = {
+    'User-Agent': 'FluffyHoof (e1547 fork)',
+    'Accept': 'application/json',
+  };
+
+  /// Exchanges an authorization [code] (with its PKCE
+  /// [verifier]) for tokens, reads `user/whoami`, stores the
+  /// session and returns it. No client secret is sent: this is
+  /// a public client.
+  Future<DeviantArtSession> exchangeCode({
+    required String code,
+    required String verifier,
+    required List<String> scopes,
+  }) async {
+    final Map<String, dynamic> token = await _tokenRequest({
+      'grant_type': 'authorization_code',
+      'client_id': deviantArtClientId,
+      'code': code,
+      'redirect_uri': deviantArtRedirectUri,
+      'code_verifier': verifier,
+    });
+    final DeviantArtSession provisional = _sessionFromToken(
+      token,
+      username: '',
+      userId: '',
+      fallbackScopes: scopes,
+    );
+    store.update(provisional);
+    try {
+      final Map<String, dynamic> whoami = await _getJson('user/whoami');
+      final String? username = _string(whoami['username']);
+      if (username == null) {
+        throw const DeviantArtException(
+          'DeviantArt answered sign-in without a username. Try again.',
+        );
+      }
+      final DeviantArtSession session = DeviantArtSession(
+        username: username,
+        userId: _string(whoami['userid']) ?? '',
+        accessToken: provisional.accessToken,
+        refreshToken: provisional.refreshToken,
+        expiresAt: provisional.expiresAt,
+        scopes: provisional.scopes,
+      );
+      store.update(session);
+      return session;
+    } on Object {
+      store.clear();
+      rethrow;
+    }
+  }
+
+  /// Best-effort revoke of the stored refresh token, then the
+  /// local session is cleared either way.
+  Future<void> signOut() async {
+    final DeviantArtSession? current = store.session;
+    store.clear();
+    if (current == null) return;
+    try {
+      await dio.post(
+        revokeUrl,
+        data: {'token': current.refreshToken, 'client_id': deviantArtClientId},
+        options: Options(
+          headers: _headers,
+          contentType: Headers.formUrlEncodedContentType,
+          validateStatus: (_) => true,
+        ),
+      );
+    } on Object {
+      // Best effort: the local sign-out already happened.
+    }
+  }
+
+  /// Refreshes the access token when it is expired (or about
+  /// to), deduping concurrent refreshes through the store.
+  Future<DeviantArtSession> ensureFreshSession() async {
+    final DeviantArtSession? current = store.session;
+    if (current == null) throw const DeviantArtSessionExpiredException();
+    if (!current.accessTokenExpired) return current;
+    return _refresh(current);
+  }
+
+  Future<DeviantArtSession> _refresh(DeviantArtSession current) {
+    final Future<DeviantArtSession>? inFlight = store._refreshing;
+    if (inFlight != null) return inFlight;
+    final Future<DeviantArtSession> future = () async {
+      try {
+        final Map<String, dynamic> token = await _tokenRequest({
+          'grant_type': 'refresh_token',
+          'client_id': deviantArtClientId,
+          'refresh_token': current.refreshToken,
+        });
+        final DeviantArtSession refreshed = _sessionFromToken(
+          token,
+          username: current.username,
+          userId: current.userId,
+          fallbackScopes: current.scopes,
+          fallbackRefreshToken: current.refreshToken,
+        );
+        store.update(refreshed);
+        return refreshed;
+      } on DeviantArtException catch (e) {
+        // invalid_grant (and friends): the refresh token is
+        // dead. Drop the tokens, keep the username for re-login.
+        if (e.statusCode == 400 || e.statusCode == 401) {
+          store.markExpired();
+          throw const DeviantArtSessionExpiredException();
+        }
+        rethrow;
+      } finally {
+        store._refreshing = null;
+      }
+    }();
+    store._refreshing = future;
+    return future;
+  }
+
+  DeviantArtSession _sessionFromToken(
+    Map<String, dynamic> token, {
+    required String username,
+    required String userId,
+    required List<String> fallbackScopes,
+    String? fallbackRefreshToken,
+  }) {
+    final String? accessToken = _string(token['access_token']);
+    final String? refreshToken =
+        _string(token['refresh_token']) ?? fallbackRefreshToken;
+    if (accessToken == null || refreshToken == null) {
+      throw const DeviantArtException(
+        'DeviantArt answered without a complete session. Try again.',
+      );
+    }
+    final Object? expiresIn = token['expires_in'];
+    final int seconds = expiresIn is num ? expiresIn.toInt() : 3600;
+    final String? scope = _string(token['scope']);
+    return DeviantArtSession(
+      username: username,
+      userId: userId,
+      accessToken: accessToken,
+      refreshToken: refreshToken,
+      expiresAt: DateTime.now().add(Duration(seconds: seconds)),
+      scopes: scope == null
+          ? fallbackScopes
+          : scope.split(RegExp(r'\s+')).where((s) => s.isNotEmpty).toList(),
+    );
+  }
+
+  Future<Map<String, dynamic>> _tokenRequest(Map<String, String> form) async {
+    try {
+      final Response response = await dio.post(
+        tokenUrl,
+        data: form,
+        options: Options(
+          headers: _headers,
+          contentType: Headers.formUrlEncodedContentType,
+        ),
+      );
+      final Object? data = response.data;
+      if (data is Map<String, dynamic>) return data;
+      throw const DeviantArtException(
+        'DeviantArt answered the sign-in with something unreadable.',
+      );
+    } on DioException catch (e) {
+      throw _exceptionFrom(e, 'sign-in');
+    }
+  }
+
+  DeviantArtException _exceptionFrom(DioException e, String what) {
+    final int? status = e.response?.statusCode;
+    String? error;
+    String? description;
+    final Object? data = e.response?.data;
+    if (data is Map) {
+      error = _string(data['error']);
+      description =
+          _string(data['error_description']) ?? _string(data['error_message']);
+    }
+    if (status == 429) {
+      return DeviantArtException(
+        'DeviantArt is rate-limiting the app right now. '
+        'Wait a moment and try again.',
+        statusCode: status,
+        error: error,
+      );
+    }
+    if (status != null) {
+      return DeviantArtException(
+        description ??
+            'DeviantArt answered the $what with HTTP $status'
+                '${error == null ? '' : ' ($error)'}.',
+        statusCode: status,
+        error: error,
+      );
+    }
+    return DeviantArtException(
+      '$deviantArtUnavailableHelp (${e.message ?? e.type.name})',
+    );
+  }
+
+  /// One authorized API call with refresh-on-401 and 429
+  /// backoff. [path] is relative to [apiBase].
+  Future<Response> _request(
+    String method,
+    String path, {
+    Map<String, dynamic>? query,
+    Object? data,
+    String? contentType,
+    CancelToken? cancelToken,
+    void Function(int sent, int total)? onSendProgress,
+  }) async {
+    DeviantArtSession current = await ensureFreshSession();
+    for (int attempt = 0; ; attempt++) {
+      try {
+        return await dio.request(
+          '$apiBase/$path',
+          data: data,
+          queryParameters: {'mature_content': 'true', ...?query},
+          cancelToken: cancelToken,
+          onSendProgress: onSendProgress,
+          options: Options(
+            method: method,
+            headers: {
+              ..._headers,
+              'Authorization': 'Bearer ${current.accessToken}',
+            },
+            contentType: contentType,
+          ),
+        );
+      } on DioException catch (e) {
+        final int? status = e.response?.statusCode;
+        if (status == 401 && attempt == 0) {
+          // The access token died early: refresh once, retry.
+          current = await _refresh(current);
+          continue;
+        }
+        if (status == 429 && attempt < 3) {
+          final Duration wait = Duration(seconds: 1 << attempt);
+          await (delay?.call(wait) ?? Future<void>.delayed(wait));
+          continue;
+        }
+        if (CancelToken.isCancel(e)) rethrow;
+        throw _exceptionFrom(e, 'request');
+      }
+    }
+  }
+
+  Future<Map<String, dynamic>> _getJson(
+    String path, {
+    Map<String, dynamic>? query,
+    CancelToken? cancelToken,
+  }) async {
+    final Response response = await _request(
+      'GET',
+      path,
+      query: query,
+      cancelToken: cancelToken,
+    );
+    final Object? data = response.data;
+    if (data is Map<String, dynamic>) return data;
+    if (data is Map) return Map<String, dynamic>.from(data);
+    throw const DeviantArtException(
+      'DeviantArt answered with something unreadable.',
+    );
+  }
+
+  /// One offset page of deviations (`results` + `has_more` +
+  /// `next_offset`) from a list endpoint.
+  Future<({List<Map<String, dynamic>> results, bool hasMore, int? nextOffset})>
+  _deviationPage(
+    String path, {
+    required int offset,
+    required int limit,
+    Map<String, dynamic>? query,
+    CancelToken? cancelToken,
+  }) async {
+    final Map<String, dynamic> json = await _getJson(
+      path,
+      query: {'offset': offset, 'limit': limit, ...?query},
+      cancelToken: cancelToken,
+    );
+    final Object? results = json['results'];
+    return (
+      results: results is List
+          ? results.whereType<Map>().map(Map<String, dynamic>.from).toList()
+          : const <Map<String, dynamic>>[],
+      hasMore: json['has_more'] == true,
+      nextOffset: json['next_offset'] is num
+          ? (json['next_offset'] as num).toInt()
+          : null,
+    );
+  }
+
+  /// The signed-in user (`user/whoami`): proves the session
+  /// (and refreshes it when needed).
+  Future<Map<String, dynamic>> whoami({CancelToken? cancelToken}) =>
+      _getJson('user/whoami', cancelToken: cancelToken);
+
+  /// A user's gallery (`gallery/all`), newest first.
+  Future<({List<Map<String, dynamic>> results, bool hasMore, int? nextOffset})>
+  galleryAll({
+    required String username,
+    required int offset,
+    required int limit,
+    CancelToken? cancelToken,
+  }) => _deviationPage(
+    'gallery/all',
+    offset: offset,
+    limit: limit,
+    query: {'username': username},
+    cancelToken: cancelToken,
+  );
+
+  /// One gallery folder's deviations (`gallery/{folderid}`).
+  Future<({List<Map<String, dynamic>> results, bool hasMore, int? nextOffset})>
+  galleryFolder({
+    required String folderId,
+    required String username,
+    required int offset,
+    required int limit,
+    CancelToken? cancelToken,
+  }) => _deviationPage(
+    'gallery/$folderId',
+    offset: offset,
+    limit: limit,
+    query: {'username': username},
+    cancelToken: cancelToken,
+  );
+
+  /// A user's favourites, all collections (`collections/all`).
+  Future<({List<Map<String, dynamic>> results, bool hasMore, int? nextOffset})>
+  collectionsAll({
+    required String username,
+    required int offset,
+    required int limit,
+    CancelToken? cancelToken,
+  }) => _deviationPage(
+    'collections/all',
+    offset: offset,
+    limit: limit,
+    query: {'username': username},
+    cancelToken: cancelToken,
+  );
+
+  /// One collection folder's deviations
+  /// (`collections/{folderid}`).
+  Future<({List<Map<String, dynamic>> results, bool hasMore, int? nextOffset})>
+  collectionFolder({
+    required String folderId,
+    required String username,
+    required int offset,
+    required int limit,
+    CancelToken? cancelToken,
+  }) => _deviationPage(
+    'collections/$folderId',
+    offset: offset,
+    limit: limit,
+    query: {'username': username},
+    cancelToken: cancelToken,
+  );
+
+  /// The watched-deviants feed (`browse/deviantsyouwatch`,
+  /// `feed` scope): the signed-in home.
+  Future<({List<Map<String, dynamic>> results, bool hasMore, int? nextOffset})>
+  deviantsYouWatch({
+    required int offset,
+    required int limit,
+    CancelToken? cancelToken,
+  }) => _deviationPage(
+    'browse/deviantsyouwatch',
+    offset: offset,
+    limit: limit,
+    cancelToken: cancelToken,
+  );
+
+  /// A user's collection folders (`collections/folders`).
+  Future<List<DeviantArtFolder>> collectionFolders({
+    required String username,
+    CancelToken? cancelToken,
+  }) async {
+    final Map<String, dynamic> json = await _getJson(
+      'collections/folders',
+      query: {'username': username, 'calculate_size': 'true'},
+      cancelToken: cancelToken,
+    );
+    return _foldersFrom(json);
+  }
+
+  /// A user's gallery folders (`gallery/folders`).
+  Future<List<DeviantArtFolder>> galleryFolders({
+    required String username,
+    CancelToken? cancelToken,
+  }) async {
+    final Map<String, dynamic> json = await _getJson(
+      'gallery/folders',
+      query: {'username': username, 'calculate_size': 'true'},
+      cancelToken: cancelToken,
+    );
+    return _foldersFrom(json);
+  }
+
+  List<DeviantArtFolder> _foldersFrom(Map<String, dynamic> json) {
+    final Object? folders = json['folders'];
+    if (folders is! List) return const [];
+    return folders
+        .whereType<Map>()
+        .map(
+          (folder) =>
+              DeviantArtFolder.tryFromJson(Map<String, dynamic>.from(folder)),
+        )
+        .whereType<DeviantArtFolder>()
+        .toList();
+  }
+
+  /// One deviation by its API id (UUID).
+  Future<Map<String, dynamic>> deviation(
+    String deviationId, {
+    CancelToken? cancelToken,
+  }) => _getJson('deviation/$deviationId', cancelToken: cancelToken);
+
+  /// Metadata (tags, description, stats) for deviations: the
+  /// detail page's tags come from here, the deviation object
+  /// itself carries none.
+  Future<List<Map<String, dynamic>>> deviationMetadata(
+    List<String> deviationIds, {
+    CancelToken? cancelToken,
+  }) async {
+    final Map<String, dynamic> json = await _getJson(
+      'deviation/metadata',
+      query: {
+        'deviationids[]': deviationIds,
+        'ext_submission': 'false',
+        'ext_camera': 'false',
+        'ext_stats': 'true',
+      },
+      cancelToken: cancelToken,
+    );
+    final Object? metadata = json['metadata'];
+    if (metadata is! List) return const [];
+    return metadata.whereType<Map>().map(Map<String, dynamic>.from).toList();
+  }
+
+  /// Faves/unfaves a deviation (`collections/fave` /
+  /// `collections/unfave`, `collection` scope).
+  Future<void> setFavourited(
+    String deviationId, {
+    required bool favourited,
+  }) async {
+    await _request(
+      'POST',
+      favourited ? 'collections/fave' : 'collections/unfave',
+      data: {'deviationid': deviationId},
+      contentType: Headers.formUrlEncodedContentType,
+    );
+  }
+
+  /// Submits a file to Sta.sh (`stash/submit`, `stash` scope).
+  /// Returns the stash item id for [stashPublish].
+  Future<int> stashSubmit({
+    required MultipartFile file,
+    required String title,
+    required String artistComments,
+    required List<String> tags,
+    required bool isMature,
+    String? matureLevel,
+    List<String> matureClassification = const [],
+    CancelToken? cancelToken,
+    void Function(int sent, int total)? onSendProgress,
+  }) async {
+    final FormData form = FormData.fromMap({
+      'title': title,
+      'artist_comments': artistComments,
+      if (tags.isNotEmpty) 'tags': tags.join(','),
+      'is_mature': isMature ? 'true' : 'false',
+      if (isMature && matureLevel != null) 'mature_level': matureLevel,
+      if (isMature && matureClassification.isNotEmpty)
+        'mature_classification[]': matureClassification,
+      'agree_submission': 'true',
+      'agree_tos': 'true',
+      'file': file,
+    });
+    final Response response = await _request(
+      'POST',
+      'stash/submit',
+      data: form,
+      cancelToken: cancelToken,
+      onSendProgress: onSendProgress,
+    );
+    final Object? data = response.data;
+    final Object? itemId = data is Map ? data['itemid'] : null;
+    final int? parsed = itemId is num
+        ? itemId.toInt()
+        : int.tryParse(itemId?.toString() ?? '');
+    if (parsed == null) {
+      throw const DeviantArtException(
+        'DeviantArt accepted the upload but answered without a '
+        'Sta.sh item id, so it cannot be published from here. '
+        'Check your Sta.sh on deviantart.com.',
+      );
+    }
+    return parsed;
+  }
+
+  /// Publishes a Sta.sh item (`stash/publish`). Returns the
+  /// published deviation URL when DeviantArt sends one.
+  Future<String?> stashPublish({
+    required int itemId,
+    required bool isMature,
+    String? matureLevel,
+    List<String> matureClassification = const [],
+    CancelToken? cancelToken,
+  }) async {
+    final Response response = await _request(
+      'POST',
+      'stash/publish',
+      data: {
+        'itemid': itemId.toString(),
+        'is_mature': isMature ? 'true' : 'false',
+        if (isMature && matureLevel != null) 'mature_level': matureLevel,
+        if (isMature && matureClassification.isNotEmpty)
+          'mature_classification[]': matureClassification,
+        'agree_submission': 'true',
+        'agree_tos': 'true',
+        'allow_comments': 'true',
+        'request_critique': 'false',
+        'sharing': 'allow',
+      },
+      contentType: Headers.formUrlEncodedContentType,
+      cancelToken: cancelToken,
+    );
+    final Object? data = response.data;
+    if (data is Map) return _string(data['url']);
+    return null;
+  }
+}
+
+/// One DeviantArt folder (a collection or a gallery folder), as
+/// listed on the Pools page.
+class DeviantArtFolder {
+  const DeviantArtFolder({
+    required this.folderId,
+    required this.name,
+    required this.size,
+    this.previewUrl,
+  });
+
+  factory DeviantArtFolder.fromJson(Map<String, dynamic> json) {
+    final String? folderId = _string(json['folderid']);
+    if (folderId == null) {
+      throw const FormatException('folder without id');
+    }
+    final Object? size = json['size'];
+    String? previewUrl;
+    final Object? preview = json['preview'];
+    if (preview is Map) previewUrl = _string(preview['src']);
+    return DeviantArtFolder(
+      folderId: folderId,
+      name: _string(json['name']) ?? 'Untitled',
+      size: size is num ? size.toInt() : 0,
+      previewUrl: previewUrl,
+    );
+  }
+
+  /// Like [DeviantArtFolder.fromJson] but `null` instead of
+  /// throwing for a folder without an id.
+  static DeviantArtFolder? tryFromJson(Map<String, dynamic> json) {
+    try {
+      return DeviantArtFolder.fromJson(json);
+    } on FormatException {
+      return null;
+    }
+  }
+
+  final String folderId;
+  final String name;
+  final int size;
+  final String? previewUrl;
+}
+
+/// Deviation API ids (UUIDs) by numeric deviation id, learned
+/// from API list/detail responses in this run. The numeric id
+/// (from the deviation URL) is the app's post id — the same id
+/// the RSS path uses — but fave/detail API calls need the UUID,
+/// which cannot be derived from the number. A deviation only
+/// ever seen through RSS has no entry here, and fave says so
+/// honestly instead of guessing.
+final Map<int, String> _deviantArtDeviationUuids = {};
+
+void registerDeviantArtDeviationUuid(int numericId, String uuid) {
+  _deviantArtDeviationUuids[numericId] = uuid;
+}
+
+String? deviantArtDeviationUuid(int numericId) =>
+    _deviantArtDeviationUuids[numericId];

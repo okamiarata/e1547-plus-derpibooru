@@ -12,7 +12,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../../_support/harness.dart';
 
-/// DeviantArt (RSS + oEmbed) source tests.
+/// DeviantArt source tests (guest RSS + oEmbed here; OAuth in
+/// `test/shared/data/deviantart_oauth_test.dart`).
 ///
 /// Fixtures in `test/post/data/fixtures/deviantart/`, captured
 /// live 2026-12-03 (tokens redacted):
@@ -306,7 +307,7 @@ void main() {
         'https://deviantart.com',
       );
       expect(preset, isNotNull);
-      expect(preset!.name, 'DeviantArt (RSS)');
+      expect(preset!.name, 'DeviantArt');
       expect(preset.isDeviantArt, isTrue);
       expect(preset.isPhilomena, isFalse);
       expect(
@@ -350,9 +351,20 @@ void main() {
         () => client.vote(id: 1, upvote: true, replace: true),
         throwsUnsupportedError,
       );
-      expect(() => client.favorites(), throwsUnsupportedError);
-      expect(() => client.addFavorite(1), throwsUnsupportedError);
-      expect(() => client.removeFavorite(1), throwsUnsupportedError);
+      // Favourites/fave exist signed in; as guest they fail
+      // honestly with the sign-in message, not UnsupportedError.
+      expect(
+        () => client.favorites(),
+        throwsA(isA<DeviantArtSessionExpiredException>()),
+      );
+      expect(
+        () => client.addFavorite(1),
+        throwsA(isA<DeviantArtSessionExpiredException>()),
+      );
+      expect(
+        () => client.removeFavorite(1),
+        throwsA(isA<DeviantArtSessionExpiredException>()),
+      );
       expect(() => client.update(id: 1, data: {}), throwsUnsupportedError);
       expect(() => client.artistRecommendations(id: 1), throwsUnsupportedError);
     });

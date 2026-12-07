@@ -146,6 +146,12 @@ class IdentityPage extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(horizontal: 24),
                     child: BlueskySessionSection(identity: editedIdentity),
                   ),
+                if (editedIdentity != null &&
+                    isDeviantArtHost(editedIdentity.host))
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: DeviantArtSessionSection(identity: editedIdentity),
+                  ),
               ],
             ),
           ),

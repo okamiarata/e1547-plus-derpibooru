@@ -33,8 +33,12 @@ class PostClient {
     this.furAffinityWebReadDocument,
     this.furAffinityWebToggleFavorite,
     BlueskySessionStore? blueskySession,
+    DeviantArtSessionStore? deviantArtSession,
   }) : blueskySession =
-           blueskySession ?? BlueskySessionStore(headers: identity.headers);
+           blueskySession ?? BlueskySessionStore(headers: identity.headers),
+       deviantArtSession =
+           deviantArtSession ??
+           DeviantArtSessionStore(headers: identity.headers);
 
   final Dio dio;
   final PoolClient pools;
@@ -61,6 +65,15 @@ class PostClient {
   late final BlueskyApiClient _bluesky = BlueskyApiClient(
     dio: dio,
     store: blueskySession,
+  );
+
+  /// The DeviantArt OAuth session for this identity, shared with
+  /// the pool/upload clients when built through the app client.
+  final DeviantArtSessionStore deviantArtSession;
+
+  late final DeviantArtApiClient _deviantArt = DeviantArtApiClient(
+    dio: dio,
+    store: deviantArtSession,
   );
 
   /// Viewer like-record URIs by post id, from the last fetch of
@@ -92,9 +105,11 @@ class PostClient {
   bool get _isTwitter => isTwitterHost(identity.host);
 
   /// Whether this client talks to DeviantArt instead of an
-  /// e621/Danbooru host. DeviantArt has no usable API for the app:
-  /// galleries and text search go through the public RSS backend
-  /// and the detail page through oEmbed (see `deviantart.dart`).
+  /// e621/Danbooru host. Guest: galleries and text search go
+  /// through the public RSS backend and the detail page through
+  /// oEmbed. Signed in (OAuth): galleries, collections, the
+  /// watched feed and detail go through the official API; text
+  /// search stays on RSS (see `deviantart.dart`).
   bool get _isDeviantArt => isDeviantArtHost(identity.host);
 
   /// Whether this client talks to the Yerf Historical Archive
@@ -290,8 +305,7 @@ class PostClient {
   void _throwIfDeviantArt(String action) {
     if (_isDeviantArt) {
       throw UnsupportedError(
-        '$action is not supported on DeviantArt (RSS): the source '
-        'is read-only and has no account.',
+        '$action is not supported on DeviantArt in the app.',
       );
     }
   }
@@ -893,7 +907,35 @@ class PostClient {
       return _getBluesky(id, cancelToken: cancelToken);
     }
     if (_isDeviantArt) {
-      // The detail page, via oEmbed: the canonical URL comes from
+      // Signed in and the deviation's API id is known (it was
+      // listed through the API in this run): the official
+      // deviation + metadata, with mature content unblurred.
+      final String? uuid = deviantArtDeviationUuid(id);
+      if (uuid != null && _deviantArt.hasSession) {
+        try {
+          final Map<String, dynamic> deviation = await _deviantArt.deviation(
+            uuid,
+            cancelToken: cancelToken,
+          );
+          Post? post = deviantArtPostFromApiDeviation(deviation);
+          post ??= _deviantArtListPosts[id];
+          if (post == null) {
+            throw const DeviantArtException(
+              'That deviation could not be read on DeviantArt.',
+            );
+          }
+          final List<Map<String, dynamic>> metadata = await _deviantArt
+              .deviationMetadata([uuid], cancelToken: cancelToken);
+          if (metadata.isNotEmpty) {
+            post = deviantArtPostWithMetadata(post, metadata.first);
+          }
+          _deviantArtListPosts[post.id] = post;
+          return post;
+        } on DeviantArtException catch (e) {
+          throw UnsupportedError(e.message);
+        }
+      }
+      // Guest detail, via oEmbed: the canonical URL comes from
       // the cached list post (the id alone cannot be turned back
       // into a URL), and the oEmbed response fills in the tags and
       // counts the RSS does not carry.
@@ -1799,7 +1841,22 @@ class PostClient {
     // Twitter is guest-only and read-only: there is no account,
     // so there are no server-side favorites.
     _throwIfTwitter('Server-side favorites');
-    _throwIfDeviantArt('Server-side favorites');
+    if (_isDeviantArt) {
+      // Favourites are the signed-in account's collections.
+      final DeviantArtSession? session = deviantArtSession.session;
+      if (session == null) {
+        throw const DeviantArtSessionExpiredException(
+          'DeviantArt favourites need sign-in. '
+          '$deviantArtSignInHelp',
+        );
+      }
+      return _searchDeviantArt(
+        page: page,
+        limit: limit,
+        query: {'tags': 'fav:${session.username}'},
+        cancelToken: cancelToken,
+      ).then(_filterTwitter);
+    }
     _throwIfYerf('Server-side favorites');
     _throwIfReddit('Server-side favorites');
     _throwIfAnthroArt('Server-side favorites');
@@ -1883,8 +1940,8 @@ class PostClient {
   Future<void> addFavorite(int postId) {
     if (_isPixiv) return _pixivSetBookmark(postId, bookmark: true);
     if (_isBluesky) return _blueskySetLike(postId, like: true);
+    if (_isDeviantArt) return _deviantArtSetFavourited(postId, true);
     _throwIfTwitter('Adding server-side favorites');
-    _throwIfDeviantArt('Adding server-side favorites');
     _throwIfYerf('Adding server-side favorites');
     _throwIfReddit('Adding server-side favorites');
     _throwIfAnthroArt('Adding server-side favorites');
@@ -1911,8 +1968,8 @@ class PostClient {
   Future<void> removeFavorite(int postId) {
     if (_isPixiv) return _pixivSetBookmark(postId, bookmark: false);
     if (_isBluesky) return _blueskySetLike(postId, like: false);
+    if (_isDeviantArt) return _deviantArtSetFavourited(postId, false);
     _throwIfTwitter('Removing server-side favorites');
-    _throwIfDeviantArt('Removing server-side favorites');
     _throwIfYerf('Removing server-side favorites');
     _throwIfReddit('Removing server-side favorites');
     _throwIfAnthroArt('Removing server-side favorites');
@@ -2144,18 +2201,26 @@ class PostClient {
   }
 
   // ----------------------------------------------------------------
-  // DeviantArt (RSS + oEmbed)
+  // DeviantArt (guest RSS + oEmbed, signed-in OAuth API)
   // ----------------------------------------------------------------
 
-  /// DeviantArt search: one RSS fetch per page.
+  /// DeviantArt search.
   ///
-  /// A lone `user:<name>` query is a gallery lookup for that
-  /// user; anything else is a text search (`sort:time <terms>
-  /// meta:all` — the results are not chronological despite the
-  /// prefix, see `deviantart.dart`). An empty query is the
-  /// identity's own gallery when it has a username, and no posts
-  /// otherwise (there is no "everything" feed in the RSS).
-  /// Pages are `offset=(page-1)*60`.
+  /// Signed in, the structured queries go through the official
+  /// API (with `mature_content=true`): a lone `user:<name>` is
+  /// that gallery, `fav:<name>` is their favourites
+  /// (collections), `collection:<folderid>` (with optional
+  /// `user:<name>`, default own) is one collection folder,
+  /// `galleryfolder:<folderid>` one gallery folder, and an
+  /// empty query is the watched-deviants feed — the signed-in
+  /// home. Text search stays on the RSS backend either way
+  /// (the API has no general text search): `sort:time <terms>
+  /// meta:all`, results not chronological despite the prefix.
+  ///
+  /// As guest everything is RSS: `user:<name>` gallery, text
+  /// search, and an empty query is the identity's own gallery
+  /// when it has a username, else no posts. `fav:`/folder
+  /// queries as guest fail honestly — they need the API.
   Future<List<Post>> _searchDeviantArt({
     int? page,
     int? limit,
@@ -2163,8 +2228,91 @@ class PostClient {
     CancelToken? cancelToken,
   }) async {
     final String tags = query?['tags'] ?? '';
-    final DeviantArtSearchQuery translated = deviantArtSearchQuery(tags);
     final int pageNumber = page ?? 1;
+    final DeviantArtSession? session = deviantArtSession.session;
+
+    // Structured API queries: fav:, collection:, galleryfolder:.
+    String? favUser;
+    String? collectionFolder;
+    String? galleryFolder;
+    String? namedUser;
+    for (final String token in tags.split(RegExp(r'\s+'))) {
+      if (token.startsWith('fav:') && token.length > 4) {
+        favUser = token.substring(4);
+      } else if (token.startsWith('collection:') && token.length > 11) {
+        collectionFolder = token.substring(11);
+      } else if (token.startsWith('galleryfolder:') && token.length > 14) {
+        galleryFolder = token.substring(14);
+      } else if (token.startsWith('user:') && token.length > 5) {
+        namedUser = token.substring(5);
+      }
+    }
+    if (favUser != null || collectionFolder != null || galleryFolder != null) {
+      if (session == null) {
+        throw const DeviantArtSessionExpiredException(
+          'DeviantArt collections and favourites need sign-in. '
+          '$deviantArtSignInHelp',
+        );
+      }
+      final int apiLimit = _deviantArtApiLimit(limit);
+      final int offset = (pageNumber - 1) * apiLimit;
+      try {
+        final pageResult = favUser != null
+            ? await _deviantArt.collectionsAll(
+                username: favUser,
+                offset: offset,
+                limit: apiLimit,
+                cancelToken: cancelToken,
+              )
+            : collectionFolder != null
+            ? await _deviantArt.collectionFolder(
+                folderId: collectionFolder,
+                username: namedUser ?? session.username,
+                offset: offset,
+                limit: apiLimit,
+                cancelToken: cancelToken,
+              )
+            : await _deviantArt.galleryFolder(
+                folderId: galleryFolder!,
+                username: namedUser ?? session.username,
+                offset: offset,
+                limit: apiLimit,
+                cancelToken: cancelToken,
+              );
+        return _cacheDeviantArtApiPosts(pageResult.results);
+      } on DeviantArtException catch (e) {
+        throw UnsupportedError(e.message);
+      }
+    }
+
+    final DeviantArtSearchQuery translated = deviantArtSearchQuery(tags);
+    if (session != null && translated.galleryUser != null) {
+      return _deviantArtApiPage(
+        pageNumber: pageNumber,
+        limit: limit,
+        cancelToken: cancelToken,
+        fetch: (offset, apiLimit) => _deviantArt.galleryAll(
+          username: translated.galleryUser!,
+          offset: offset,
+          limit: apiLimit,
+          cancelToken: cancelToken,
+        ),
+      );
+    }
+    if (session != null && translated.q.trim().isEmpty) {
+      // The signed-in home: deviations from watched deviants.
+      return _deviantArtApiPage(
+        pageNumber: pageNumber,
+        limit: limit,
+        cancelToken: cancelToken,
+        fetch: (offset, apiLimit) => _deviantArt.deviantsYouWatch(
+          offset: offset,
+          limit: apiLimit,
+          cancelToken: cancelToken,
+        ),
+      );
+    }
+
     final int offset = (pageNumber - 1) * deviantArtRssPageSize;
     final Map<String, dynamic> params;
     if (translated.galleryUser != null) {
@@ -2189,6 +2337,63 @@ class PostClient {
       };
     }
     return _fetchDeviantArtRss(params, cancelToken: cancelToken);
+  }
+
+  int _deviantArtApiLimit(int? limit) {
+    final int value = limit ?? 24;
+    return value < 1 ? 24 : (value > 50 ? 50 : value);
+  }
+
+  Future<List<Post>> _deviantArtApiPage({
+    required int pageNumber,
+    required int? limit,
+    required CancelToken? cancelToken,
+    required Future<
+      ({List<Map<String, dynamic>> results, bool hasMore, int? nextOffset})
+    >
+    Function(int offset, int limit)
+    fetch,
+  }) async {
+    final int apiLimit = _deviantArtApiLimit(limit);
+    try {
+      final pageResult = await fetch((pageNumber - 1) * apiLimit, apiLimit);
+      return _cacheDeviantArtApiPosts(pageResult.results);
+    } on DeviantArtException catch (e) {
+      throw UnsupportedError(e.message);
+    }
+  }
+
+  List<Post> _cacheDeviantArtApiPosts(List<Map<String, dynamic>> results) {
+    final List<Post> posts = deviantArtPostsFromApiPage(results);
+    for (final Post post in posts) {
+      _deviantArtListPosts[post.id] = post;
+    }
+    return posts;
+  }
+
+  /// Fave/unfave through the API (`collection` scope). The
+  /// deviation's API id is known only when it was listed
+  /// through the API in this run; an RSS-only deviation says so
+  /// instead of guessing a UUID from its number.
+  Future<void> _deviantArtSetFavourited(int postId, bool favourited) async {
+    if (!_deviantArt.hasSession) {
+      throw const DeviantArtSessionExpiredException(
+        'Faving on DeviantArt needs sign-in. $deviantArtSignInHelp',
+      );
+    }
+    final String? uuid = deviantArtDeviationUuid(postId);
+    if (uuid == null) {
+      throw UnsupportedError(
+        'This deviation was loaded through the guest RSS feed, '
+        'which does not carry the id faving needs. Open it from '
+        'a signed-in gallery, collection or feed first.',
+      );
+    }
+    try {
+      await _deviantArt.setFavourited(uuid, favourited: favourited);
+    } on DeviantArtException catch (e) {
+      throw UnsupportedError(e.message);
+    }
   }
 
   /// Fetches one DeviantArt RSS page and parses it, caching every

@@ -96,15 +96,25 @@ IdentityStatus identityStatus(Identity identity) {
     // identity is fully set up.
     return IdentityStatus.ok;
   }
-  if (isDeviantArtHost(identity.host) ||
-      isYerfHost(identity.host) ||
+  if (isDeviantArtHost(identity.host)) {
+    // DeviantArt has both modes: guest is a complete setup
+    // (RSS reads), signed-in is complete while its OAuth tokens
+    // are stored. A username without tokens is an expired
+    // session waiting for re-login — a warning, never an error,
+    // because guest browsing still works.
+    if (identity.username == null) return IdentityStatus.ok;
+    return hasDeviantArtSession(identity.headers)
+        ? IdentityStatus.ok
+        : IdentityStatus.warning;
+  }
+  if (isYerfHost(identity.host) ||
       isAnthroArtHost(identity.host) ||
       isFursuitDbHost(identity.host) ||
       isTailspaceHost(identity.host) ||
       isWildDreamHost(identity.host)) {
-    // DeviantArt (RSS), yerf, anthro.art, db.fursuit.me and
-    // WildDream are guest-only too: there is no sign-in, so a
-    // guest identity is fully set up.
+    // Yerf, anthro.art, db.fursuit.me and WildDream are
+    // guest-only too: there is no sign-in, so a guest identity
+    // is fully set up.
     return IdentityStatus.ok;
   }
   if (isRedditHost(identity.host)) {

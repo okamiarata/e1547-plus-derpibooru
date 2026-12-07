@@ -5,6 +5,7 @@ import 'package:e1547/client/client.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/upload/data/bluesky.dart';
+import 'package:e1547/upload/data/deviantart.dart';
 import 'package:e1547/upload/data/furaffinity.dart';
 
 /// Manual upload to Philomena sites (Derpibooru, Furbooru, Ponybooru,
@@ -642,6 +643,48 @@ class UploadClient {
       tags: tags,
       ratingWord: ratingWord,
       altText: altText,
+      onSendProgress: onSendProgress,
+      cancelToken: cancelToken,
+    );
+  }
+
+  /// Uploads one file to DeviantArt through Sta.sh
+  /// (`stash/submit` + `stash/publish`) with the OAuth session.
+  /// The session must carry the `stash` scope (see
+  /// `uploadTargetGuard`); refreshed tokens persist through
+  /// [onHeadersChanged] like Bluesky's.
+  Future<DeviantArtUploadResult> uploadDeviantArt({
+    required MultipartFile file,
+    required String fileName,
+    required String title,
+    required String description,
+    required List<String> tags,
+    required List<String> sources,
+    required String ratingWord,
+    void Function(int sent, int total)? onSendProgress,
+    CancelToken? cancelToken,
+  }) {
+    if (!isDeviantArtHost(identity.host)) {
+      throw UnsupportedError(
+        'DeviantArt uploads are only supported on deviantart.com.',
+      );
+    }
+    final DeviantArtApiClient api = DeviantArtApiClient(
+      dio: dio,
+      store: DeviantArtSessionStore(
+        headers: identity.headers,
+        onHeadersChanged: onHeadersChanged,
+      ),
+    );
+    return uploadDeviantArtDeviation(
+      api: api,
+      file: file,
+      fileName: fileName,
+      title: title,
+      description: description,
+      tags: tags,
+      sources: sources,
+      ratingWord: ratingWord,
       onSendProgress: onSendProgress,
       cancelToken: cancelToken,
     );

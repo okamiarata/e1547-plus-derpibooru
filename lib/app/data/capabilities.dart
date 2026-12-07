@@ -30,7 +30,16 @@ abstract final class PlatformCapabilities {
 
   /// Whether this platform supports deep links.
   /// This means that the platform supports opening the app from a URL.
-  static bool hasDeepLinks = [Platform.isAndroid, Platform.isIOS].any((e) => e);
+  /// Desktop is included for the DeviantArt OAuth callback
+  /// (`fluffyhoof://oauth/deviantart`): Windows registers the
+  /// scheme through app_links, Linux through the .desktop
+  /// `x-scheme-handler/fluffyhoof` MimeType.
+  static bool hasDeepLinks = [
+    Platform.isAndroid,
+    Platform.isIOS,
+    Platform.isWindows,
+    Platform.isLinux,
+  ].any((e) => e);
 
   /// Whether this platform is experimental.
   /// Experimental platforms receive builds but no support.

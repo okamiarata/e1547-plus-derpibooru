@@ -317,3 +317,165 @@ String _extensionOf(String url) {
   }
   return ext;
 }
+
+/// One parsed DeviantArt API deviation object
+/// (`GET /api/v1/oauth2/gallery/all` and friends), or `null`
+/// when it cannot be parsed (a malformed item must not break
+/// the grid).
+///
+/// - `id` is the numeric deviation id from the canonical URL —
+///   the same id the RSS path uses — and the API UUID is
+///   registered against it ([registerDeviantArtDeviationUuid])
+///   for detail/fave calls.
+/// - `file`/`sample` come from `content.src` (the full image,
+///   unblurred for mature works when the request asked for
+///   `mature_content=true`); `preview` is `preview.src`, else
+///   the largest `thumbs` entry. Literature has no `content`:
+///   the grid shows the unavailable icon, like the RSS path.
+/// - `tags` are empty here: the deviation object carries none —
+///   the detail fetch (`deviation/metadata`) fills them.
+/// - `rating`: `is_mature` maps to Questionable, otherwise
+///   Safe. DeviantArt's mature levels are not in this object,
+///   so mature is never mapped to Safe and never claimed
+///   Explicit either.
+/// - `isFavorited` is the API's `is_favourited`.
+Post? deviantArtPostFromApiDeviation(Map<String, dynamic> json) {
+  try {
+    final String url = json['url']?.toString() ?? '';
+    final DeviantArtLink? parsed = parseDeviantArtLink(url);
+    final int? id = parsed?.deviationId;
+    if (id == null) return null;
+    final String? uuid = json['deviationid']?.toString();
+    if (uuid != null && uuid.isNotEmpty) {
+      registerDeviantArtDeviationUuid(id, uuid);
+    }
+    final Map<String, dynamic> author =
+        json['author'] as Map<String, dynamic>? ?? const {};
+    final String username =
+        author['username']?.toString() ?? parsed?.username ?? '';
+    final Map<String, dynamic> content =
+        json['content'] as Map<String, dynamic>? ?? const {};
+    final Map<String, dynamic> preview =
+        json['preview'] as Map<String, dynamic>? ?? const {};
+    final String? file = _nonEmpty(content['src']);
+    String? previewUrl = _nonEmpty(preview['src']);
+    if (previewUrl == null && json['thumbs'] is List) {
+      int bestWidth = 0;
+      for (final Object? thumb in json['thumbs'] as List) {
+        if (thumb is! Map) continue;
+        final int width = _intOf(thumb['width']) ?? 0;
+        final String? src = _nonEmpty(thumb['src']);
+        if (src != null && width >= bestWidth) {
+          bestWidth = width;
+          previewUrl = src;
+        }
+      }
+    }
+    previewUrl ??= file;
+    final Map<String, dynamic> stats =
+        json['stats'] as Map<String, dynamic>? ?? const {};
+    final int favourites = _intOf(stats['favourites']) ?? 0;
+    final int comments = _intOf(stats['comments']) ?? 0;
+    final int? published = _intOf(json['published_time']);
+    final String title = json['title']?.toString() ?? '';
+    final String excerpt = _plainText(json['excerpt']?.toString());
+    return Post(
+      id: id,
+      file: file,
+      sample: file,
+      preview: previewUrl,
+      width: _intOf(content['width']) ?? _intOf(preview['width']) ?? 400,
+      height: _intOf(content['height']) ?? _intOf(preview['height']) ?? 400,
+      ext: _extensionOf(file ?? ''),
+      size: _intOf(content['filesize']) ?? 0,
+      variants: null,
+      tags: const {'general': []},
+      uploaderId: 0,
+      uploaderName: username.isEmpty ? null : username,
+      createdAt: published == null
+          ? DateTime.fromMillisecondsSinceEpoch(0)
+          : DateTime.fromMillisecondsSinceEpoch(published * 1000, isUtc: true),
+      updatedAt: null,
+      // No score on DeviantArt: the favourites count stands in.
+      score: favourites,
+      vote: null,
+      isDeleted: json['is_deleted'] == true,
+      rating: json['is_mature'] == true ? Rating.q : Rating.s,
+      favCount: favourites,
+      isFavorited: json['is_favourited'] == true,
+      commentCount: comments,
+      description: excerpt.isEmpty ? title : excerpt,
+      sources: [url],
+      pools: const [],
+      relationships: const Relationships(
+        parentId: null,
+        hasChildren: false,
+        hasActiveChildren: null,
+        children: [],
+      ),
+    );
+  } on Object catch (e) {
+    _logger.debug('Skipping unparseable DeviantArt API deviation', {
+      'error': e,
+    });
+    return null;
+  }
+}
+
+/// A list page of API deviations as posts, skipping malformed
+/// items.
+List<Post> deviantArtPostsFromApiPage(List<Map<String, dynamic>> results) =>
+    results.map(deviantArtPostFromApiDeviation).whereType<Post>().toList();
+
+/// Merges `deviation/metadata` onto an API list post: tags
+/// (all `general`), the real description and fresh stats.
+Post deviantArtPostWithMetadata(Post post, Map<String, dynamic> metadata) {
+  final List<String> tags = [];
+  final Set<String> seen = {};
+  final Object? rawTags = metadata['tags'];
+  if (rawTags is List) {
+    for (final Object? tag in rawTags) {
+      final String? name = tag is Map
+          ? _nonEmpty(tag['tag_name'])
+          : _nonEmpty(tag);
+      if (name != null && seen.add(name)) tags.add(name);
+    }
+  }
+  final Map<String, dynamic> stats =
+      metadata['stats'] as Map<String, dynamic>? ?? const {};
+  final int favourites = _intOf(stats['favourites']) ?? post.favCount;
+  final int comments = _intOf(stats['comments']) ?? post.commentCount;
+  final String description = _plainText(metadata['description']?.toString());
+  return Post(
+    id: post.id,
+    file: post.file,
+    sample: post.sample,
+    preview: post.preview,
+    width: post.width,
+    height: post.height,
+    ext: post.ext,
+    size: post.size,
+    variants: post.variants,
+    tags: {'general': tags},
+    uploaderId: post.uploaderId,
+    uploaderName: post.uploaderName,
+    createdAt: post.createdAt,
+    updatedAt: post.updatedAt,
+    score: favourites,
+    vote: post.vote,
+    isDeleted: post.isDeleted,
+    rating: metadata['is_mature'] == true ? Rating.q : post.rating,
+    favCount: favourites,
+    isFavorited: metadata['is_favourited'] == true || post.isFavorited,
+    commentCount: comments,
+    description: description.isEmpty ? post.description : description,
+    sources: post.sources,
+    pools: post.pools,
+    relationships: post.relationships,
+  );
+}
+
+String? _nonEmpty(Object? value) {
+  final String? text = value?.toString().trim();
+  return text == null || text.isEmpty ? null : text;
+}

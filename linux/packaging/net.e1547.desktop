@@ -1,9 +1,10 @@
 [Desktop Entry]
 Name=FluffyHoof
 Comment=A sophisticated e621 browser
-Exec=e1547
+Exec=e1547 %u
 Icon=e1547
 Terminal=false
 Type=Application
 Categories=Graphics;Viewer;
 StartupWMClass=net.e1547
+MimeType=x-scheme-handler/fluffyhoof;

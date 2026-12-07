@@ -49,7 +49,9 @@ class CommentClient {
       throw UnsupportedError('Comments are not available on Twitter / X.');
     }
     if (_isDeviantArt) {
-      throw UnsupportedError('Comments are not available on DeviantArt (RSS).');
+      throw UnsupportedError(
+        'Comments are not available on DeviantArt in the app.',
+      );
     }
     if (_isYerf) {
       throw UnsupportedError('Comments are not available on Yerf.');

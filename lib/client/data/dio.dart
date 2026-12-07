@@ -58,7 +58,15 @@ Dio createDefaultDio(
   for (final String key in blueskySessionHeaders) {
     headers.remove(key);
   }
+  // The DeviantArt OAuth session (username, access/refresh
+  // tokens, scopes) is stored the same way: only explicit
+  // DeviantArt API calls send the access token, as a Bearer
+  // header they set themselves.
+  for (final String key in deviantArtSessionHeaders) {
+    headers.remove(key);
+  }
   if (isBlueskyHost(identity.host) ||
+      isDeviantArtHost(identity.host) ||
       isPixivHost(identity.host) ||
       isRedditHost(identity.host) ||
       isAnthroArtHost(identity.host) ||

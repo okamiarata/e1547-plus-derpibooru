@@ -29,9 +29,9 @@ class SourcePreset {
   /// links the user already has.
   bool get isTwitter => isTwitterHost(host);
 
-  /// Whether the site is DeviantArt (read-only, guest-only: public
-  /// RSS gallery/search plus oEmbed detail — no account, no
-  /// sign-in, no OAuth).
+  /// Whether the site is DeviantArt (guest RSS gallery/search
+  /// plus oEmbed detail, optional OAuth sign-in for galleries,
+  /// collections, favourites, the watched feed and upload).
   bool get isDeviantArt => isDeviantArtHost(host);
 
   /// Whether the site is the Yerf Historical Archive (read-only,
@@ -97,12 +97,13 @@ const List<SourcePreset> sourcePresets = [
   // HTML with the `a` + `b` website session cookies, so
   // isFurAffinity is true for it and isPhilomena false.
   SourcePreset(name: 'FurAffinity', host: 'https://furaffinity.net'),
-  // DeviantArt is read-only and guest-only: galleries and text
-  // search go through the public RSS backend
-  // (backend.deviantart.com) and the detail page through oEmbed —
-  // no account, no sign-in, no OAuth (pending Okami's decision
-  // on the registered app, see NEW_SOURCES.md).
-  SourcePreset(name: 'DeviantArt (RSS)', host: 'https://deviantart.com'),
+  // DeviantArt: guest galleries and text search go through the
+  // public RSS backend (backend.deviantart.com) and the detail
+  // page through oEmbed; the optional sign-in is official OAuth
+  // (public client + PKCE, no secret) unlocking galleries,
+  // collections/favourites, the watched feed, fave and — with
+  // the extra stash scope — upload. See DEVIANTART.md.
+  SourcePreset(name: 'DeviantArt', host: 'https://deviantart.com'),
   // Yerf is a frozen historical archive (1996–2004), read-only
   // and guest-only: static HTML artist galleries, no search, no
   // account at all — so isYerf is true for it and there is no

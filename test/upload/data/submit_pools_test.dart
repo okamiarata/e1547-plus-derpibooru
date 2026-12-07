@@ -78,12 +78,40 @@ void main() {
       }
     });
 
-    test('DeviantArt is blocked until OAuth exists', () {
-      final UploadTargetGuard guard = uploadTargetGuard(
+    test('DeviantArt needs OAuth sign-in, then the stash scope', () {
+      // Guest: blocked, pointing at OAuth sign-in.
+      final UploadTargetGuard guest = uploadTargetGuard(
         _identity('https://deviantart.com'),
       );
-      expect(guard.eligible, isFalse);
-      expect(guard.reason, contains('OAuth'));
+      expect(guest.eligible, isFalse);
+      expect(guest.reason, contains('OAuth'));
+      // Signed in read-only: blocked, pointing at the reconnect
+      // with upload permission.
+      Map<String, String> sessionHeaders(List<String> scopes) =>
+          DeviantArtSession(
+            username: 'okamiarata',
+            userId: '',
+            accessToken: 'access',
+            refreshToken: 'refresh',
+            expiresAt: DateTime.utc(2026, 12, 7),
+            scopes: scopes,
+          ).toHeaders();
+      final UploadTargetGuard readOnly = uploadTargetGuard(
+        _identity(
+          'https://deviantart.com',
+          sessionHeaders(deviantArtReadScopes),
+        ),
+      );
+      expect(readOnly.eligible, isFalse);
+      expect(readOnly.reason, contains('upload permission'));
+      // With the stash scope: eligible.
+      final UploadTargetGuard eligible = uploadTargetGuard(
+        _identity(
+          'https://deviantart.com',
+          sessionHeaders([...deviantArtReadScopes, deviantArtStashScope]),
+        ),
+      );
+      expect(eligible.eligible, isTrue);
     });
 
     test('read-only sources and unknown hosts are blocked honestly', () {

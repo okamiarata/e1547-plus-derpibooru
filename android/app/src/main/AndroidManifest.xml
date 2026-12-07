@@ -39,6 +39,13 @@
                 <data android:host="e621.net" />
                 <data android:host="e926.net" />
             </intent-filter>
+            <!-- DeviantArt OAuth callback: fluffyhoof://oauth/deviantart -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="fluffyhoof" android:host="oauth" android:path="/deviantart" />
+            </intent-filter>
         </activity>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->

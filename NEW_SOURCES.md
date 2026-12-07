@@ -1,10 +1,13 @@
-# New sources: DeviantArt (RSS), yerf, anthro.art, db.fursuit.me
+# New sources: DeviantArt, yerf, anthro.art, db.fursuit.me
 
 Bluesky (guest + app-password sign-in, official AT Protocol
 API) is documented separately in `BLUESKY.md`. Pixiv (guest
 public works + website-session sign-in for R18/bookmarks,
 website ajax only, no borrowed app-API credentials) is
-documented separately in `PIXIV.md`.
+documented separately in `PIXIV.md`. DeviantArt (guest RSS +
+official OAuth sign-in, public client + PKCE, no secret) is
+documented separately in `DEVIANTART.md`; the RSS section below
+is the guest half.
 
 New read-only guest sources added in round 24 (2026-12-03), workstream J.
 The research that drove this is
@@ -22,19 +25,16 @@ identities (the add form hides Sign in, the status dot is always
 green), and readable `UnsupportedError`s everywhere an action does
 not exist.
 
-## DeviantArt — public RSS + oEmbed
+## DeviantArt — public RSS + oEmbed (guest), OAuth (signed in)
 
-DeviantArt has **no usable official API for the app**: the OAuth2
-API needs a registered application (`client_id` / `client_secret`),
-and the secret cannot stay secret inside a public APK. That
-decision is still pending with Okami (who registers the app, and
-where the secret lives), so **no OAuth is implemented** — the
-adapter below is the ceiling for DeviantArt in FluffyHoof until
-then. The official endpoints (`/api/v1/oauth2/browse/dailydeviations`,
-`/gallery/all`, `/collections/all`, `/deviation/{id}`, `/placebo`)
-are documented in the research file for whoever picks OAuth up.
+Update (2026-12-07): the registered application is a **public**
+client, so OAuth needs no `client_secret` in the APK — PKCE
+authenticates the flow. Signed-in galleries, collections,
+favourites, the watched feed, fave and Sta.sh upload go through
+the official API; see `DEVIANTART.md`. The guest adapter below
+is unchanged, and text search stays on RSS either way.
 
-What the adapter uses instead is the public RSS backend, which
+What the guest adapter uses is the public RSS backend, which
 answers without any auth:
 
 | What | Request |
@@ -43,7 +43,7 @@ answers without any auth:
 | Text search | `GET https://backend.deviantart.com/rss.xml?type=deviation&q=sort:time <terms> meta:all` |
 | Detail | `GET https://backend.deviantart.com/oembed?url=<canonical-deviation-URL>` (JSON by default) |
 
-The app never contacts `www.deviantart.com` itself for reads.
+Guest reads never contact `www.deviantart.com` itself.
 
 ### Mapping to Post
 

@@ -35,7 +35,7 @@ class TagClient {
       // DeviantArt tags only exist per deviation (via oEmbed), so
       // tag lists cannot be loaded.
       throw UnsupportedError(
-        'Tag lists are not available on DeviantArt (RSS): tags '
+        'Tag lists are not available on DeviantArt in the app: tags '
         'only exist on deviations.',
       );
     }
@@ -112,7 +112,7 @@ class TagClient {
     }
     if (isDeviantArtHost(dio.options.baseUrl)) {
       throw UnsupportedError(
-        'Tag previews are not available on DeviantArt (RSS).',
+        'Tag previews are not available on DeviantArt in the app.',
       );
     }
     if (isYerfHost(dio.options.baseUrl)) {
@@ -260,7 +260,7 @@ class TagClient {
     }
     if (isDeviantArtHost(dio.options.baseUrl)) {
       throw UnsupportedError(
-        'Tag aliases are not available on DeviantArt (RSS).',
+        'Tag aliases are not available on DeviantArt in the app.',
       );
     }
     if (isYerfHost(dio.options.baseUrl)) {

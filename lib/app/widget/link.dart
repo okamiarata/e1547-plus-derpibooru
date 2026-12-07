@@ -25,6 +25,11 @@ class _AppLinkHandlerState extends State<AppLinkHandler> {
   bool initialLinkHandled = false;
 
   Future<void> onInitialLink(Uri? url) async {
+    if (url != null && DeviantArtOAuthFlow.instance.handleCallback(url)) {
+      // DeviantArt OAuth callback: consumed by the pending
+      // sign-in flow, never navigated or launched.
+      return;
+    }
     if (url != null) {
       VoidCallback? action = const E621LinkParser().parseOnTap(
         widget.navigatorKey.currentContext!,
@@ -40,6 +45,9 @@ class _AppLinkHandlerState extends State<AppLinkHandler> {
   }
 
   Future<void> onLink(Uri? url) async {
+    if (url != null && DeviantArtOAuthFlow.instance.handleCallback(url)) {
+      return;
+    }
     if (url != null) {
       if (!const E621LinkParser().open(
         widget.navigatorKey.currentContext!,

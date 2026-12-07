@@ -1,6 +1,8 @@
 import 'dart:io';
 
+import 'package:dio/dio.dart';
 import 'package:e1547/account/account.dart';
+import 'package:e1547/app/app.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/shared/shared.dart';
@@ -1095,6 +1097,191 @@ class BlueskySessionWarning extends StatelessWidget {
           },
         );
       },
+    );
+  }
+}
+
+/// Runs the DeviantArt OAuth sign-in: opens the authorize page
+/// in the system browser (public client + PKCE, no secret, no
+/// password inside the app), waits for the
+/// `fluffyhoof://oauth/deviantart` callback, exchanges the code
+/// and stores the session on [identity] — or creates and
+/// activates a new DeviantArt identity when [identity] is null
+/// (adding the source). Returns the connected session.
+///
+/// [scopes] defaults to the read scopes; reconnecting with
+/// upload permission passes read + `stash`.
+Future<DeviantArtSession> connectDeviantArt(
+  BuildContext context, {
+  Identity? identity,
+  List<String> scopes = deviantArtReadScopes,
+}) async {
+  final IdentityClient identities = context.read<IdentityClient>();
+  final flow = DeviantArtOAuthFlow.instance.start(scopes: scopes);
+  await launch(flow.authorizeUri.toString());
+  final callback = await flow.callback;
+  final DeviantArtSessionStore store = DeviantArtSessionStore(
+    headers: identity?.headers,
+  );
+  final DeviantArtApiClient api = DeviantArtApiClient(
+    dio: Dio(
+      BaseOptions(
+        connectTimeout: const Duration(seconds: 30),
+        sendTimeout: const Duration(seconds: 30),
+        receiveTimeout: const Duration(seconds: 30),
+      ),
+    ),
+    store: store,
+  );
+  final DeviantArtSession session = await api.exchangeCode(
+    code: callback.code,
+    verifier: callback.verifier,
+    scopes: callback.scopes,
+  );
+  final Map<String, String> headers = clearDeviantArtSessionHeaders(
+    identity?.headers,
+  )..addAll(session.toHeaders());
+  if (identity != null) {
+    await identities.replace(
+      identity.copyWith(username: session.username, headers: headers),
+    );
+  } else {
+    final Identity created = await identities.add(
+      IdentityRequest(
+        host: 'https://deviantart.com',
+        username: session.username,
+        headers: headers,
+      ),
+    );
+    await identities.activate(created.id);
+  }
+  return session;
+}
+
+/// DeviantArt OAuth session status on the Edit account page:
+/// guest, connected as a username (with or without the upload
+/// scope), or expired waiting for re-login. Sign-in/reconnect
+/// runs the browser OAuth flow; disconnect is the form's
+/// Guest + Save (the logout pattern).
+class DeviantArtSessionSection extends StatefulWidget {
+  const DeviantArtSessionSection({super.key, required this.identity});
+
+  final Identity identity;
+
+  @override
+  State<DeviantArtSessionSection> createState() =>
+      _DeviantArtSessionSectionState();
+}
+
+class _DeviantArtSessionSectionState extends State<DeviantArtSessionSection> {
+  bool _connecting = false;
+  String? _error;
+
+  Future<void> _connect(List<String> scopes) async {
+    setState(() {
+      _connecting = true;
+      _error = null;
+    });
+    try {
+      await connectDeviantArt(
+        context,
+        identity: widget.identity,
+        scopes: scopes,
+      );
+    } on Object catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _connecting = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Identity active = context.watch<IdentityClient>().identity;
+    final Identity shown = active.id == widget.identity.id
+        ? active
+        : widget.identity;
+    final DeviantArtSession? session = deviantArtSessionFromHeaders(
+      shown.headers,
+    );
+    final bool guest = shown.username == null;
+    final String status = guest
+        ? 'Guest — RSS browsing and search only. Sign in for '
+              'galleries, collections, favourites and your '
+              'watched feed.'
+        : session != null
+        ? 'Signed in as ${session.username}'
+              '${session.canUpload ? ' (upload permission granted)' : ''}'
+        : 'Session expired — sign in again. Guest browsing '
+              'still works.';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 24),
+        Text(
+          'DeviantArt session',
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Icon(
+              session != null || guest
+                  ? Icons.check_circle
+                  : Icons.warning_amber,
+              size: 18,
+              color: session != null || guest
+                  ? Theme.of(context).colorScheme.primary
+                  : Theme.of(context).colorScheme.error,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                status,
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Text(
+          'Sign-in opens DeviantArt in your browser (OAuth, no '
+          'password in the app). To disconnect, switch the form '
+          'above to Guest and save.',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        if (_error != null) ...[
+          const SizedBox(height: 8),
+          Text(
+            _error!,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        ],
+        const SizedBox(height: 12),
+        if (session == null)
+          FilledButton(
+            onPressed: _connecting
+                ? null
+                : () => _connect(deviantArtReadScopes),
+            child: Text(
+              _connecting
+                  ? 'Waiting for DeviantArt…'
+                  : 'Sign in with DeviantArt',
+            ),
+          )
+        else if (!session.canUpload)
+          OutlinedButton(
+            onPressed: _connecting
+                ? null
+                : () =>
+                      _connect([...deviantArtReadScopes, deviantArtStashScope]),
+            child: Text(
+              _connecting
+                  ? 'Waiting for DeviantArt…'
+                  : 'Reconnect with upload permission',
+            ),
+          ),
+      ],
     );
   }
 }

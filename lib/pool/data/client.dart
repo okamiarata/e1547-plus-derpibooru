@@ -14,10 +14,17 @@ class PoolClient {
     required this.identity,
     this.twitterRetryDelay,
     this.twitterNitterInstances,
-  });
+    DeviantArtSessionStore? deviantArtSession,
+  }) : deviantArtSession =
+           deviantArtSession ??
+           DeviantArtSessionStore(headers: identity.headers);
 
   final Dio dio;
   final Identity identity;
+
+  /// The DeviantArt OAuth session for this identity (the Pools
+  /// page lists collections/gallery folders through it).
+  final DeviantArtSessionStore deviantArtSession;
 
   /// Test hooks for Twitter failover pacing/instance order.
   final TwitterRetryDelay? twitterRetryDelay;
@@ -36,7 +43,8 @@ class PoolClient {
   bool get _isTwitter => isTwitterHost(identity.host);
 
   /// Whether this client talks to DeviantArt instead of an
-  /// e621/Danbooru host. DeviantArt has no pools.
+  /// e621/Danbooru host. DeviantArt has no pools — the Pools
+  /// page lists collections and gallery folders instead.
   bool get _isDeviantArt => isDeviantArtHost(identity.host);
 
   /// Whether this client talks to the Yerf Historical Archive
@@ -81,8 +89,9 @@ class PoolClient {
       throw UnsupportedError('Pools are not available on Twitter / X.');
     }
     if (_isDeviantArt) {
-      // DeviantArt has no pools.
-      throw UnsupportedError('Pools are not available on DeviantArt (RSS).');
+      throw UnsupportedError(
+        'Pools are not available on DeviantArt; collections and gallery folders are on the Pools page.',
+      );
     }
     if (_isYerf) {
       // Yerf has no pools.
@@ -131,7 +140,9 @@ class PoolClient {
       throw UnsupportedError('Pools are not available on Twitter / X.');
     }
     if (_isDeviantArt) {
-      throw UnsupportedError('Pools are not available on DeviantArt (RSS).');
+      throw UnsupportedError(
+        'Pools are not available on DeviantArt; collections and gallery folders are on the Pools page.',
+      );
     }
     if (_isYerf) {
       throw UnsupportedError('Pools are not available on Yerf.');

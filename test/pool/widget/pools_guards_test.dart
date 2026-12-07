@@ -26,6 +26,9 @@ void main() {
 
     displayTest('Pools explains instead of failing', (tester) async {
       await openPools(tester);
+      // Guest: the collections page states the OAuth sign-in
+      // requirement instead of running a pool query.
+      expect(find.byType(DeviantArtCollectionsPage), findsOneWidget);
       expect(find.textContaining('DeviantArt has no pools'), findsOneWidget);
       expect(find.textContaining('OAuth'), findsOneWidget);
       expect(find.textContaining('Failed to load pools'), findsNothing);

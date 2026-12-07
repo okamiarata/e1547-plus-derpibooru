@@ -99,8 +99,12 @@ class AccountClient with Disposable {
     this.twitterNitterInstances,
     this.redditDelay,
     BlueskySessionStore? blueskySession,
+    DeviantArtSessionStore? deviantArtSession,
   }) : blueskySession =
-           blueskySession ?? BlueskySessionStore(headers: identity.headers);
+           blueskySession ?? BlueskySessionStore(headers: identity.headers),
+       deviantArtSession =
+           deviantArtSession ??
+           DeviantArtSessionStore(headers: identity.headers);
 
   final Dio dio;
   final Identity identity;
@@ -116,6 +120,11 @@ class AccountClient with Disposable {
 
   /// The Bluesky session shared with the post/user clients.
   final BlueskySessionStore blueskySession;
+
+  /// The DeviantArt OAuth session shared with the post/pool
+  /// clients, so a refresh during the availability probe
+  /// persists instead of stranding the account on dead tokens.
+  final DeviantArtSessionStore deviantArtSession;
 
   late final BlueskyApiClient _bluesky = BlueskyApiClient(
     dio: dio,
@@ -545,9 +554,15 @@ class AccountClient with Disposable {
       return;
     }
     if (isDeviantArtHost(identity.host)) {
-      // DeviantArt is guest-only and has no account: a text
-      // search against the public RSS backend proves it answers
-      // (the app never contacts www.deviantart.com itself).
+      if (hasDeviantArtSession(identity.headers)) {
+        // Signed in: whoami proves the OAuth session
+        // (refreshing it when needed, through the shared store
+        // so rotated tokens persist).
+        await DeviantArtApiClient(dio: dio, store: deviantArtSession).whoami();
+        return;
+      }
+      // Guest: a text search against the public RSS backend
+      // proves it answers.
       await dio.get(
         '$deviantArtRssBase/rss.xml',
         queryParameters: {'type': 'deviation', 'q': 'sort:time art meta:all'},
@@ -748,8 +763,8 @@ class AccountClient with Disposable {
     if (isFurAffinityHost(identity.host)) return;
     // Twitter has no account at all: there is nothing to push.
     if (isTwitterHost(identity.host)) return;
-    // DeviantArt (RSS) and yerf have no account at all: there is
-    // nothing to push.
+    // DeviantArt and yerf have no per-account settings the app
+    // manages: there is nothing to push.
     if (isDeviantArtHost(identity.host)) return;
     if (isYerfHost(identity.host)) return;
     // Bluesky denylist stays local; nothing to push.
