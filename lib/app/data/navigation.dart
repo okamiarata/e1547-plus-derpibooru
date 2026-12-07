@@ -117,6 +117,22 @@ final List<RouterDrawerDestination> rootDestintations = [
         isYerfHost(context.watch<IdentityClient>().identity.host),
   ),
   NamedRouterDrawerDestination(
+    path: '/fursuit/random-image',
+    name: 'Random Image',
+    icon: const Icon(Icons.shuffle),
+    // The FurryAPI random fursuit photo: a section of the
+    // Fursuit Database source, not a source of its own (no
+    // preset, no catalogue). Visible only in viewer mode while
+    // the active identity is db.fursuit.me, like the Yerf
+    // Artists entry above.
+    builder: (context) => const RandomImagePage(),
+    unique: true,
+    group: _drawerSearchGroup,
+    visible: (context) =>
+        _visibleInViewer(context) &&
+        isFursuitDbHost(context.watch<IdentityClient>().identity.host),
+  ),
+  NamedRouterDrawerDestination(
     path: '/profile',
     name: 'Profile',
     icon: const Icon(Icons.person),
