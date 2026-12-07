@@ -120,6 +120,7 @@ class _AccountFormState extends State<AccountForm> {
             isAnthroArtHost(hostController.text) ||
             isFursuitDbHost(hostController.text) ||
             isTailspaceHost(hostController.text) ||
+            isFurPicHost(hostController.text) ||
             isWildDreamHost(hostController.text)) &&
         withAuth != false) {
       setState(() => withAuth = false);
@@ -321,6 +322,9 @@ class _AccountFormState extends State<AccountForm> {
                 if (isTailspaceHost(hostController.text)) {
                   return const _TailspaceAddInfoCard();
                 }
+                if (isFurPicHost(hostController.text)) {
+                  return const _FurPicAddInfoCard();
+                }
                 return const SizedBox.shrink();
               },
             ),
@@ -364,6 +368,7 @@ class _AccountFormState extends State<AccountForm> {
                   !isAnthroArtHost(hostController.text) &&
                   !isFursuitDbHost(hostController.text) &&
                   !isTailspaceHost(hostController.text) &&
+                  !isFurPicHost(hostController.text) &&
                   !isWildDreamHost(hostController.text),
               onChanged: (value) => setState(() {
                 withAuth = value;
@@ -1054,6 +1059,26 @@ class _TailspaceAddInfoCard extends StatelessWidget {
           'recommended source. Adding it is your decision and '
           'responsibility. It is guest-only and read-only in '
           'the app: browse comics, with pages as child posts.',
+        ),
+      ),
+    );
+  }
+}
+
+class _FurPicAddInfoCard extends StatelessWidget {
+  const _FurPicAddInfoCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Card(
+      child: Padding(
+        padding: EdgeInsets.all(12),
+        child: Text(
+          'Custom Host only: FurPic is not a preset or a '
+          'recommended source. Adding it is your decision and '
+          'responsibility, including checking its current '
+          'terms. It is guest-only and read-only in the app: '
+          'browse drawings and photos, no account.',
         ),
       ),
     );

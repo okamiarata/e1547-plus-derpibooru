@@ -194,6 +194,18 @@ Future<PublicationLinkResolution> resolvePublicationLink(
           host: parsed.host,
           kind: 'tailspace',
         );
+      case 'furpic':
+        final Post? post = await fetchFurPicPostByLink(client, link);
+        if (post == null) {
+          return const PublicationLinkFailed(
+            'That FurPic picture is unavailable.',
+          );
+        }
+        return PublicationLinkResolved(
+          post: post,
+          host: parsed.host,
+          kind: 'furpic',
+        );
       case 'wilddream':
         final Post? post = await fetchWildDreamPostByLink(client, link);
         if (post == null) {
@@ -246,6 +258,8 @@ Future<PublicationLinkResolution> resolvePublicationLink(
   } on FursuitDbException catch (e) {
     return PublicationLinkFailed(e.message);
   } on TailspaceException catch (e) {
+    return PublicationLinkFailed(e.message);
+  } on FurPicException catch (e) {
     return PublicationLinkFailed(e.message);
   } on WildDreamException catch (e) {
     return PublicationLinkFailed(e.message);

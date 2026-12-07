@@ -659,6 +659,19 @@ class AccountClient with Disposable {
       }
       return;
     }
+    if (isFurPicHost(identity.host)) {
+      // Custom Host only: one guest picture proves the JSON
+      // API answers and still serves pictures.
+      final Object? data = await furPicJsonGet(
+        dio,
+        '$furPicApiBaseUrl/pictures',
+        queryParameters: {'limit': 1, 'offset': 0, 'order': '-createdAt'},
+      );
+      if (furPicListPageFromJson(data).posts.isEmpty) {
+        throw const FurPicException('FurPic answered with no pictures.');
+      }
+      return;
+    }
     await dio.head('/posts.json', queryParameters: {'limit': 1});
   }
 
@@ -793,6 +806,7 @@ class AccountClient with Disposable {
     if (isAnthroArtHost(identity.host)) return;
     if (isFursuitDbHost(identity.host)) return;
     if (isTailspaceHost(identity.host)) return;
+    if (isFurPicHost(identity.host)) return;
     if (isWildDreamHost(identity.host)) return;
     if (isSoFurryHost(identity.host)) return;
     try {
@@ -824,6 +838,7 @@ class AccountClient with Disposable {
         isAnthroArtHost(identity.host) ||
         isFursuitDbHost(identity.host) ||
         isTailspaceHost(identity.host) ||
+        isFurPicHost(identity.host) ||
         isWildDreamHost(identity.host) ||
         isSoFurryHost(identity.host)) {
       return null;

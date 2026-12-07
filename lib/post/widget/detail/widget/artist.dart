@@ -27,6 +27,7 @@ class ArtistDisplay extends StatelessWidget {
         isAnthroArtHost(host) ||
         isFursuitDbHost(host) ||
         isTailspaceHost(host) ||
+        isFurPicHost(host) ||
         isWildDreamHost(host) ||
         isSoFurryHost(host);
     return Column(
@@ -115,6 +116,7 @@ class ArtistName extends StatelessWidget {
         isRedditHost(host) ||
         isAnthroArtHost(host) ||
         isTailspaceHost(host) ||
+        isFurPicHost(host) ||
         isWildDreamHost(host) ||
         isSoFurryHost(host)) {
       return Padding(

@@ -90,6 +90,12 @@ class TagClient {
         'words or artist instead.',
       );
     }
+    if (isFurPicHost(dio.options.baseUrl)) {
+      throw UnsupportedError(
+        'Tag lists are not available on FurPic: search by '
+        'user:, character: or fursuit: instead.',
+      );
+    }
     if (isFursuitDbHost(dio.options.baseUrl)) {
       throw UnsupportedError(
         'Tag lists are not available on db.fursuit.me: search '
@@ -150,6 +156,9 @@ class TagClient {
     if (isTailspaceHost(dio.options.baseUrl)) {
       throw UnsupportedError('Tag previews are not available on Tailspace.');
     }
+    if (isFurPicHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Tag previews are not available on FurPic.');
+    }
     return dio
         .post(
           '/tags/preview.json',
@@ -195,6 +204,7 @@ class TagClient {
         isAnthroArtHost(dio.options.baseUrl) ||
         isFursuitDbHost(dio.options.baseUrl) ||
         isTailspaceHost(dio.options.baseUrl) ||
+        isFurPicHost(dio.options.baseUrl) ||
         isWildDreamHost(dio.options.baseUrl) ||
         isSoFurryHost(dio.options.baseUrl)) {
       return [];
@@ -299,6 +309,9 @@ class TagClient {
     }
     if (isTailspaceHost(dio.options.baseUrl)) {
       throw UnsupportedError('Tag aliases are not available on Tailspace.');
+    }
+    if (isFurPicHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Tag aliases are not available on FurPic.');
     }
     return dio
         .get(

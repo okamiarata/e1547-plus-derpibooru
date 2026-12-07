@@ -12,6 +12,7 @@ export 'direction.dart';
 export 'download.dart';
 export 'export.dart';
 export 'furaffinity.dart';
+export 'furpic.dart';
 export 'furry_ist.dart';
 export 'fursuitdb.dart';
 export 'future.dart';

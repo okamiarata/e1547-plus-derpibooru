@@ -30,6 +30,9 @@ class TopicClient {
     if (isTailspaceHost(identity.host)) {
       throw UnsupportedError('Forums are not available on Tailspace.');
     }
+    if (isFurPicHost(identity.host)) {
+      throw UnsupportedError('Forums are not available on FurPic.');
+    }
     if (isWildDreamHost(identity.host)) {
       throw UnsupportedError('Forums are not available on WildDream.');
     }

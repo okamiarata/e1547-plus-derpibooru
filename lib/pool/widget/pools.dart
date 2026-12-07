@@ -108,6 +108,8 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
         : isTailspaceHost(client.host)
         ? 'Tailspace has no pools in the app. Comic pages are '
               'child posts in the gallery.'
+        : isFurPicHost(client.host)
+        ? 'FurPic has no pools in the app.'
         : isFursuitDbHost(client.host)
         ? 'db.fursuit.me has no pools in the app. Extra suit '
               'photos are child posts in the gallery.'

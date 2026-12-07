@@ -2,6 +2,7 @@ import 'package:e1547/post/data/post.dart';
 import 'package:e1547/shared/data/anthroart.dart';
 import 'package:e1547/shared/data/bluesky.dart';
 import 'package:e1547/shared/data/danbooru.dart';
+import 'package:e1547/shared/data/furpic.dart';
 import 'package:e1547/shared/data/fursuitdb.dart';
 import 'package:e1547/shared/data/pixiv.dart';
 import 'package:e1547/shared/data/reddit.dart';
@@ -52,6 +53,7 @@ String uploaderSearchTag(String host, String username) =>
         isAnthroArtHost(host) ||
         isFursuitDbHost(host) ||
         isTailspaceHost(host) ||
+        isFurPicHost(host) ||
         isWildDreamHost(host) ||
         isSoFurryHost(host)
     ? 'user:$username'
@@ -130,6 +132,11 @@ String uploaderSearchTag(String host, String username) =>
       postId: registerTailspaceComicLink(url),
       url: tailspace.url,
     );
+  }
+  final FurPicLink? furPic = parseFurPicLink(url);
+  if (furPic != null) {
+    registerFurPicPicture(furPic.snowflake);
+    return (host: 'furpic.net', postId: furPic.postId, url: furPic.url);
   }
   final Uri? uri = Uri.tryParse(url.trim());
   if (uri == null || uri.host.isEmpty) return null;
@@ -263,6 +270,12 @@ String manualPublishedUrl({required String host, required int postId}) {
     final int suitId = fursuitDbDecodeChildPostId(postId)?.suitId ?? postId;
     return fursuitDbSuitUrl(suitId);
   }
+  if (bare == 'furpic.net') {
+    final String? snowflake = furPicSnowflakeForId(postId);
+    return snowflake == null
+        ? 'https://furpic.net/drawings'
+        : furPicPictureUrl(snowflake);
+  }
   if (bare == 'tailspace.com') {
     // Comic URLs carry the title, not the id: only a URL seen
     // this run can be rebuilt.
@@ -309,6 +322,12 @@ String postPageUrl({required Post post, required String host}) {
     for (final String source in post.sources) {
       final TailspaceLink? link = parseTailspaceLink(source);
       if (link != null && link.kind == 'comic') return source;
+    }
+    return manualPublishedUrl(host: host, postId: post.id);
+  }
+  if (isFurPicHost(host)) {
+    for (final String source in post.sources) {
+      if (parseFurPicLink(source) != null) return source;
     }
     return manualPublishedUrl(host: host, postId: post.id);
   }

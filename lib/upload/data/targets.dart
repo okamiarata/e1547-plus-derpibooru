@@ -109,6 +109,7 @@ UploadTargetGuard uploadTargetGuard(Identity identity) {
       isFursuitDbHost(host) ||
       isWildDreamHost(host) ||
       isTailspaceHost(host) ||
+      isFurPicHost(host) ||
       isSoFurryHost(host)) {
     return const UploadTargetGuard.blocked(
       'Read-only source in the app — no upload.',

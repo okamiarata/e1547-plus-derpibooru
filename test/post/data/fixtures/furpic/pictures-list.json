@@ -1,0 +1,125 @@
+{
+ "count": 2003,
+ "results": [
+  {
+   "id": "383682685672888320",
+   "type": "drawing",
+   "title": "목도리만",
+   "asmImage": "https://media.furpic.net/asm/383682685672888320/AcaxBJQriu6qgkjzJBQf.webp",
+   "mdImage": "https://media.furpic.net/md/383682685672888320/AcaxBJQriu6qgkjzJBQf.webp",
+   "thumb": {
+    "width": 512,
+    "height": 512
+   },
+   "uploaderId": "a94caad1-fd57-4912-946e-5db85b4fa361",
+   "eventId": null,
+   "isGroupPicture": false,
+   "createdAt": "2026-11-24T18:18:01.053Z",
+   "updatedAt": "2026-12-03T14:58:52.046Z",
+   "likeCount": 1,
+   "commentCount": 0,
+   "viewCount": 48,
+   "event": null,
+   "tags": [],
+   "driveItemId": null,
+   "uploader": {
+    "id": "a94caad1-fd57-4912-946e-5db85b4fa361",
+    "name": "리피아",
+    "username": "Leafia_seirei",
+    "bio": "숲속 정령",
+    "xsImage": "https://media.furpic.net/xs/15f9b03c-a254-4e92-acb1-128dfce885e4.webp",
+    "smImage": "https://media.furpic.net/sm/15f9b03c-a254-4e92-acb1-128dfce885e4.webp",
+    "createdAt": "2026-11-05T11:16:56.655Z",
+    "updatedAt": "2026-11-29T17:02:21.444Z"
+   },
+   "authors": [
+    {
+     "id": "a94caad1-fd57-4912-946e-5db85b4fa361",
+     "name": "리피아",
+     "username": "Leafia_seirei",
+     "bio": "숲속 정령",
+     "xsImage": "https://media.furpic.net/xs/15f9b03c-a254-4e92-acb1-128dfce885e4.webp",
+     "smImage": "https://media.furpic.net/sm/15f9b03c-a254-4e92-acb1-128dfce885e4.webp",
+     "createdAt": "2026-11-05T11:16:56.655Z",
+     "updatedAt": "2026-11-29T17:02:21.444Z",
+     "profileDisplay": "displayed"
+    }
+   ],
+   "characters": [
+    {
+     "id": "0f308915-494c-40e1-a4d5-21e5a1eabbe6",
+     "userId": "a94caad1-fd57-4912-946e-5db85b4fa361",
+     "username": null,
+     "nameKo": "리피아",
+     "nameEn": "Leafia",
+     "nameJa": "リピア",
+     "nameZh": null,
+     "xsImage": "https://media.furpic.net/xs/6342d9b5-6a68-440e-b54b-0e00503a5bf0.webp",
+     "smImage": "https://media.furpic.net/sm/6342d9b5-6a68-440e-b54b-0e00503a5bf0.webp",
+     "profileDisplay": "displayed"
+    }
+   ],
+   "fursuits": []
+  },
+  {
+   "id": "383682512863367169",
+   "type": "drawing",
+   "title": "복장",
+   "asmImage": "https://media.furpic.net/asm/383682512863367169/XjUzHwI2QfYTI9-CVXnq.webp",
+   "mdImage": "https://media.furpic.net/md/383682512863367169/XjUzHwI2QfYTI9-CVXnq.webp",
+   "thumb": {
+    "width": 512,
+    "height": 512
+   },
+   "uploaderId": "a94caad1-fd57-4912-946e-5db85b4fa361",
+   "eventId": null,
+   "isGroupPicture": false,
+   "createdAt": "2026-11-24T18:17:19.883Z",
+   "updatedAt": "2026-12-04T16:30:51.873Z",
+   "likeCount": 0,
+   "commentCount": 0,
+   "viewCount": 33,
+   "event": null,
+   "tags": [],
+   "driveItemId": null,
+   "uploader": {
+    "id": "a94caad1-fd57-4912-946e-5db85b4fa361",
+    "name": "리피아",
+    "username": "Leafia_seirei",
+    "bio": "숲속 정령",
+    "xsImage": "https://media.furpic.net/xs/15f9b03c-a254-4e92-acb1-128dfce885e4.webp",
+    "smImage": "https://media.furpic.net/sm/15f9b03c-a254-4e92-acb1-128dfce885e4.webp",
+    "createdAt": "2026-11-05T11:16:56.655Z",
+    "updatedAt": "2026-11-29T17:02:21.444Z"
+   },
+   "authors": [
+    {
+     "id": "a94caad1-fd57-4912-946e-5db85b4fa361",
+     "name": "리피아",
+     "username": "Leafia_seirei",
+     "bio": "숲속 정령",
+     "xsImage": "https://media.furpic.net/xs/15f9b03c-a254-4e92-acb1-128dfce885e4.webp",
+     "smImage": "https://media.furpic.net/sm/15f9b03c-a254-4e92-acb1-128dfce885e4.webp",
+     "createdAt": "2026-11-05T11:16:56.655Z",
+     "updatedAt": "2026-11-29T17:02:21.444Z",
+     "profileDisplay": "displayed"
+    }
+   ],
+   "characters": [
+    {
+     "id": "0f308915-494c-40e1-a4d5-21e5a1eabbe6",
+     "userId": "a94caad1-fd57-4912-946e-5db85b4fa361",
+     "username": null,
+     "nameKo": "리피아",
+     "nameEn": "Leafia",
+     "nameJa": "リピア",
+     "nameZh": null,
+     "xsImage": "https://media.furpic.net/xs/6342d9b5-6a68-440e-b54b-0e00503a5bf0.webp",
+     "smImage": "https://media.furpic.net/sm/6342d9b5-6a68-440e-b54b-0e00503a5bf0.webp",
+     "profileDisplay": "displayed"
+    }
+   ],
+   "fursuits": []
+  }
+ ]
+}

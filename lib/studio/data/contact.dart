@@ -168,6 +168,9 @@ class ContactMethodEntry {
     if (networkName.contains('anthro')) {
       return 'https://anthro.art/$encoded';
     }
+    if (networkName.contains('sofurry')) {
+      return 'https://sofurry.com/u/$encoded';
+    }
     if (networkName.contains('wilddream')) {
       return 'https://www.wilddream.net/user/$encoded';
     }

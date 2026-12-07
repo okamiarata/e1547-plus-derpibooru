@@ -352,6 +352,12 @@ String tagPostUrl(String host, int id) {
         tailspaceComicUrlForId(id) ??
         'https://tailspace.com/browse';
   }
+  if (isFurPicHost(host)) {
+    final String? snowflake = furPicSnowflakeForId(id);
+    return snowflake == null
+        ? 'https://furpic.net/drawings'
+        : furPicPictureUrl(snowflake);
+  }
   if (isWildDreamHost(host)) {
     return wildDreamPostUrl(id);
   }

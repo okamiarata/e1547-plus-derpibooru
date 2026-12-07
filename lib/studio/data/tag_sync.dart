@@ -130,6 +130,11 @@ CharacterPublicationLink? parseCharacterPublicationLink(String link) {
       id: registerTailspaceComicLink(link),
     );
   }
+  final FurPicLink? furPic = parseFurPicLink(link);
+  if (furPic != null) {
+    registerFurPicPicture(furPic.snowflake);
+    return (host: 'furpic.net', kind: 'furpic', id: furPic.postId);
+  }
   final List<String> segments = uri.pathSegments
       .where((segment) => segment.isNotEmpty)
       .toList();
@@ -174,7 +179,7 @@ Future<CharacterTagSyncResult> syncCharacterTagsFromLink(
     throw const CharacterTagSyncException(
       'That link is not a Derpibooru, e621, blep.art, FurAffinity, '
       'Twitter, Bluesky, Pixiv, Reddit, anthro.art, '
-      'db.fursuit.me, Tailspace or WildDream post.',
+      'db.fursuit.me, Tailspace, FurPic or WildDream post.',
     );
   }
   final Dio dio = Dio(
@@ -355,6 +360,28 @@ Future<CharacterTagSyncResult> syncCharacterTagsFromLink(
           source: parsed.host,
           link: link,
         );
+      case 'furpic':
+        final Post? post = await fetchFurPicPostByLink(dio, link);
+        if (post == null) {
+          throw const CharacterTagSyncException(
+            'That FurPic picture is unavailable.',
+          );
+        }
+        final List<String> tags = [
+          ...(post.tags['character'] ?? const []),
+          ...(post.tags['artist'] ?? const []),
+        ];
+        if (tags.isEmpty) {
+          throw const CharacterTagSyncException(
+            'No character or artist tags found on that '
+            'FurPic picture.',
+          );
+        }
+        return CharacterTagSyncResult(
+          tags: tags,
+          source: parsed.host,
+          link: link,
+        );
       case 'wilddream':
         final Post? post = await fetchWildDreamPostByLink(dio, link);
         if (post == null) {
@@ -423,6 +450,8 @@ Future<CharacterTagSyncResult> syncCharacterTagsFromLink(
   } on FursuitDbException catch (e) {
     throw CharacterTagSyncException(e.message);
   } on TailspaceException catch (e) {
+    throw CharacterTagSyncException(e.message);
+  } on FurPicException catch (e) {
     throw CharacterTagSyncException(e.message);
   } on WildDreamException catch (e) {
     throw CharacterTagSyncException(e.message);

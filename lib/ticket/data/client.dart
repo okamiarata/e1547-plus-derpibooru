@@ -28,6 +28,9 @@ class TicketClient {
     if (isTailspaceHost(dio.options.baseUrl)) {
       throw UnsupportedError('Reports are not available on Tailspace.');
     }
+    if (isFurPicHost(dio.options.baseUrl)) {
+      throw UnsupportedError('Reports are not available on FurPic.');
+    }
     if (isWildDreamHost(dio.options.baseUrl)) {
       throw UnsupportedError('Reports are not available on WildDream.');
     }

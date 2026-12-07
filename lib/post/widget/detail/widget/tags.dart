@@ -37,6 +37,7 @@ class TagDisplay extends StatelessWidget {
     final bool isWildDream = isWildDreamHost(
       context.read<Client>().identity.host,
     );
+    final bool isFurPic = isFurPicHost(context.read<Client>().identity.host);
     Widget tagCategory(String category) {
       return Wrap(
         children: [
@@ -47,7 +48,11 @@ class TagDisplay extends StatelessWidget {
               // top tags in Spanish on the chip, keep the raw
               // tag as the searchable keyword value.
               label: isWildDream ? wildDreamTagLabel(tag) : null,
-              searchTag: isWildDream ? tag : null,
+              searchTag: isWildDream
+                  ? tag
+                  : isFurPic
+                  ? furPicTagSearchTag(category, tag)
+                  : null,
               category: category,
               icon: denylist.contains(tag)
                   ? Icons.block

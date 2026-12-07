@@ -71,6 +71,8 @@ class UserClient {
 
   bool get _isTailspace => isTailspaceHost(identity.host);
 
+  bool get _isFurPic => isFurPicHost(identity.host);
+
   bool get _isWildDream => isWildDreamHost(identity.host);
 
   bool get _isSoFurry => isSoFurryHost(identity.host);
@@ -93,6 +95,12 @@ class UserClient {
       throw UnsupportedError(
         'Tailspace artists cannot be looked up by numeric id. '
         'Use the artist name instead.',
+      );
+    }
+    if (_isFurPic) {
+      throw UnsupportedError(
+        'FurPic artists cannot be looked up by numeric id. '
+        'Use the username instead.',
       );
     }
     if (_isWildDream) {
@@ -279,6 +287,21 @@ class UserClient {
         'Could not load user $name on SoFurry: the account '
         'does not exist or has no public works.',
       );
+    }
+    if (_isFurPic) {
+      final String username = name.trim().replaceFirst('@', '');
+      final User? user = await furPicUserByName(
+        dio,
+        username,
+        cancelToken: cancelToken,
+      );
+      if (user == null) {
+        throw UnsupportedError(
+          'Could not load artist $name on FurPic: the '
+          'account does not exist.',
+        );
+      }
+      return user;
     }
     if (_isTailspace) {
       final String username = name.trim().replaceFirst('@', '');
@@ -715,6 +738,12 @@ class UserClient {
       throw UnsupportedError(
         'User lists are not available on Tailspace: search '
         'comics by artist instead.',
+      );
+    }
+    if (_isFurPic) {
+      throw UnsupportedError(
+        'User lists are not available on FurPic: search '
+        'pictures by user: instead.',
       );
     }
     if (_isWildDream) {

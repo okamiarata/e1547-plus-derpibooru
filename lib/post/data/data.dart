@@ -7,6 +7,7 @@ export 'editing.dart';
 export 'filter.dart';
 export 'furaffinity.dart';
 export 'furaffinity_web.dart';
+export 'furpic.dart';
 export 'furry_ist.dart';
 export 'fursuitdb.dart';
 export 'image.dart';

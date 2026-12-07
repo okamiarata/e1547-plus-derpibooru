@@ -150,6 +150,10 @@ class PostClient {
   /// added Custom Host; it is not a preset. Guest HTML reads.
   bool get _isTailspace => isTailspaceHost(identity.host);
 
+  /// FurPic compatibility only activates for a manually
+  /// added Custom Host; it is not a preset. Guest JSON reads.
+  bool get _isFurPic => isFurPicHost(identity.host);
+
   /// Whether this client talks to WildDream Art instead of an
   /// e621/Danbooru host. WildDream has no API: guest HTML
   /// index/search/gallery/detail reads, www first with the
@@ -187,6 +191,11 @@ class PostClient {
 
   final Map<int, Post> _tailspacePosts = {};
   final Map<String, Set<int>> _tailspaceSeenIds = {};
+
+  final Map<int, Post> _furPicPosts = {};
+  final Map<String, Set<int>> _furPicSeenIds = {};
+  final Map<String, int> _furPicCounts = {};
+  final Map<String, String?> _furPicResolvedIds = {};
 
   /// WildDream list posts by id, cached when a list page is
   /// fetched: the detail fetch merges onto the list card
@@ -377,6 +386,15 @@ class PostClient {
     if (_isTailspace) {
       throw UnsupportedError(
         '$action is not supported on Tailspace: this Custom '
+        'Host source is guest-only and read-only.',
+      );
+    }
+  }
+
+  void _throwIfFurPic(String action) {
+    if (_isFurPic) {
+      throw UnsupportedError(
+        '$action is not supported on FurPic: this Custom '
         'Host source is guest-only and read-only.',
       );
     }
@@ -922,6 +940,9 @@ class PostClient {
     if (_isTailspace) {
       return _getTailspace(id, cancelToken: cancelToken);
     }
+    if (_isFurPic) {
+      return _getFurPic(id, cancelToken: cancelToken);
+    }
     if (_isWildDream) {
       return _getWildDream(id, cancelToken: cancelToken);
     }
@@ -1078,6 +1099,7 @@ class PostClient {
         _isAnthroArt ||
         _isFursuitDb ||
         _isTailspace ||
+        _isFurPic ||
         _isWildDream ||
         _isSoFurry) {
       // Text-only tweets/posts have no file (the tile shows the
@@ -1144,6 +1166,14 @@ class PostClient {
     }
     if (_isTailspace) {
       return _searchTailspace(
+        page: page,
+        limit: limit,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isFurPic) {
+      return _searchFurPic(
         page: page,
         limit: limit,
         query: query,
@@ -1438,6 +1468,7 @@ class PostClient {
         _isAnthroArt ||
         _isFursuitDb ||
         _isTailspace ||
+        _isFurPic ||
         _isWildDream ||
         _isSoFurry) {
       // Neither source has a bulk lookup: one detail fetch per
@@ -1524,6 +1555,7 @@ class PostClient {
     _throwIfAnthroArt('Artist recommendations');
     _throwIfFursuitDb('Artist recommendations');
     _throwIfTailspace('Artist recommendations');
+    _throwIfFurPic('Artist recommendations');
     _throwIfWildDream('Artist recommendations');
     _throwIfSoFurry('Artist recommendations');
     return dio
@@ -1764,6 +1796,12 @@ class PostClient {
       merged.sort((a, b) => b.id.compareTo(a.id));
       return merged;
     }
+    if (_isFurPic) {
+      // FurPic pictures have no text/tag search, so subscribed
+      // tags cannot be searched: New Submissions gets nothing
+      // from this source instead of a fake unfiltered list.
+      return [];
+    }
     if (_isWildDream) {
       // Subscribed tags are keyword searches, one at a time
       // (multi-tag behaviour on the site is unverified, and
@@ -1827,6 +1865,7 @@ class PostClient {
     _throwIfAnthroArt('Editing posts');
     _throwIfFursuitDb('Editing posts');
     _throwIfTailspace('Editing posts');
+    _throwIfFurPic('Editing posts');
     _throwIfWildDream('Editing posts');
     _throwIfSoFurry('Editing posts');
     return dio.put('/posts/$id.json', data: FormData.fromMap(data));
@@ -1849,6 +1888,7 @@ class PostClient {
     _throwIfAnthroArt('Voting');
     _throwIfFursuitDb('Voting');
     _throwIfTailspace('Voting');
+    _throwIfFurPic('Voting');
     _throwIfWildDream('Voting');
     _throwIfSoFurry('Voting');
     if (_isPhilomena) {
@@ -1927,6 +1967,7 @@ class PostClient {
     _throwIfAnthroArt('Server-side favorites');
     _throwIfFursuitDb('Server-side favorites');
     _throwIfTailspace('Server-side favorites');
+    _throwIfFurPic('Server-side favorites');
     _throwIfWildDream('Server-side favorites');
     if (_isPixiv) {
       final int? selfId = _pixivSelfId();
@@ -2012,6 +2053,7 @@ class PostClient {
     _throwIfAnthroArt('Adding server-side favorites');
     _throwIfFursuitDb('Adding server-side favorites');
     _throwIfTailspace('Adding server-side favorites');
+    _throwIfFurPic('Adding server-side favorites');
     _throwIfWildDream('Adding server-side favorites');
     _throwIfSoFurry('Adding server-side favorites');
     if (_isPhilomena) {
@@ -2041,6 +2083,7 @@ class PostClient {
     _throwIfAnthroArt('Removing server-side favorites');
     _throwIfFursuitDb('Removing server-side favorites');
     _throwIfTailspace('Removing server-side favorites');
+    _throwIfFurPic('Removing server-side favorites');
     _throwIfWildDream('Removing server-side favorites');
     _throwIfSoFurry('Removing server-side favorites');
     if (_isPhilomena) {
@@ -3540,6 +3583,164 @@ class PostClient {
         )
         .where((post) => seen.add(post.id))
         .toList();
+  }
+
+  // ----------------------------------------------------------------
+  // FurPic (Custom Host only; not a preset)
+  // ----------------------------------------------------------------
+
+  Future<Post> _getFurPic(int id, {CancelToken? cancelToken}) async {
+    final String? snowflake =
+        furPicSnowflakeForId(id) ??
+        _furPicPosts[id]?.sources.firstOrNull?.split('/').lastOrNull;
+    if (snowflake == null || !RegExp(r'^\d+$').hasMatch(snowflake)) {
+      throw const FurPicException(
+        'That FurPic picture is not loaded yet. Open it from '
+        'a gallery, a search or its link first.',
+      );
+    }
+    final Object? data = await furPicJsonGet(
+      dio,
+      '$furPicApiBaseUrl/pictures/$snowflake',
+      cancelToken: cancelToken,
+    );
+    final Map<String, dynamic>? map = data is Map
+        ? data.cast<String, dynamic>()
+        : null;
+    final Post? post = map == null ? null : furPicPostFromJson(map);
+    if (post == null) {
+      throw const FurPicException('That FurPic picture is unavailable.');
+    }
+    _furPicPosts[post.id] = post;
+    return post;
+  }
+
+  Future<String?> _resolveFurPicFilterId(
+    String path,
+    String name,
+    List<String> fields, {
+    CancelToken? cancelToken,
+  }) async {
+    final String key = '$path|${name.toLowerCase()}';
+    if (_furPicResolvedIds.containsKey(key)) {
+      return _furPicResolvedIds[key];
+    }
+    final String? id = await furPicResolveId(
+      dio,
+      path: path,
+      name: name,
+      nameFields: fields,
+      cancelToken: cancelToken,
+    );
+    _furPicResolvedIds[key] = id;
+    return id;
+  }
+
+  /// FurPic search: empty is the home list (drawings + photos,
+  /// newest first); `type:` narrows it; `user:`/`character:`/
+  /// `fursuit:` resolve sequentially to the API id filters.
+  /// Pages are offset-based at the web app's 36 per page, and
+  /// the known total caps the last page so the API's
+  /// offset+limit overflow 400 is never requested.
+  Future<List<Post>> _searchFurPic({
+    int? page,
+    int? limit,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final FurPicSearchQuery translated = furPicSearchQuery(
+      query?['tags'] ?? '',
+    );
+    final int pageNumber = page ?? 1;
+    if (translated.kind == FurPicQueryKind.picture) {
+      if (pageNumber > 1) return [];
+      registerFurPicPicture(translated.snowflake!);
+      return [
+        await _getFurPic(
+          furPicPostId(translated.snowflake!),
+          cancelToken: cancelToken,
+        ),
+      ];
+    }
+
+    String? authorId;
+    String? characterId;
+    String? fursuitId;
+    if (translated.author != null) {
+      authorId = await _resolveFurPicFilterId(
+        '/users',
+        translated.author!,
+        const ['username', 'name'],
+        cancelToken: cancelToken,
+      );
+      if (authorId == null) return [];
+    }
+    if (translated.character != null) {
+      characterId = await _resolveFurPicFilterId(
+        '/characters',
+        translated.character!,
+        const ['nameEn', 'nameKo', 'nameJa', 'nameZh', 'username'],
+        cancelToken: cancelToken,
+      );
+      if (characterId == null) return [];
+    }
+    if (translated.fursuit != null) {
+      fursuitId = await _resolveFurPicFilterId(
+        '/fursuits',
+        translated.fursuit!,
+        const ['nameEn', 'nameKo', 'nameJa', 'nameZh', 'name'],
+        cancelToken: cancelToken,
+      );
+      if (fursuitId == null) return [];
+    }
+
+    final int perPage = (limit ?? 36).clamp(1, 36);
+    final int offset = (pageNumber - 1) * perPage;
+    final String key =
+        '${translated.type}|$authorId|$characterId|$fursuitId|'
+        '${translated.order}|$perPage';
+    final Set<int> seen = _furPicSeenIds.putIfAbsent(key, () => {});
+    if (pageNumber <= 1) {
+      seen.clear();
+      _furPicCounts.remove(key);
+    }
+    int requestLimit = perPage;
+    final int? knownCount = _furPicCounts[key];
+    if (knownCount != null) {
+      if (offset >= knownCount) return [];
+      if (offset + requestLimit > knownCount) {
+        requestLimit = knownCount - offset;
+      }
+    }
+
+    final Object? data;
+    try {
+      data = await furPicJsonGet(
+        dio,
+        '$furPicApiBaseUrl/pictures',
+        queryParameters: {
+          if (translated.type != null) 'type': translated.type,
+          if (authorId != null) 'authorId': authorId,
+          if (characterId != null) 'characterId': characterId,
+          if (fursuitId != null) 'fursuitId': fursuitId,
+          'order': translated.order,
+          'limit': requestLimit,
+          'offset': offset,
+        },
+        cancelToken: cancelToken,
+      );
+    } on FurPicException catch (e) {
+      // A page past the end (total not known yet) is an empty
+      // page, not a load failure.
+      if (e.statusCode == 400 && pageNumber > 1) return [];
+      rethrow;
+    }
+    final ({List<Post> posts, int count}) parsed = furPicListPageFromJson(data);
+    _furPicCounts[key] = parsed.count;
+    for (final Post post in parsed.posts) {
+      _furPicPosts[post.id] = post;
+    }
+    return parsed.posts.where((post) => seen.add(post.id)).toList();
   }
 
   // ----------------------------------------------------------------

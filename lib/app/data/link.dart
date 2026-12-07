@@ -224,6 +224,7 @@ class E621LinkParser extends BranchLinkParser {
     const AnthroArtLinkParser(),
     const FursuitDbLinkParser(),
     const TailspaceLinkParser(),
+    const FurPicLinkParser(),
     const WildDreamLinkParser(),
     const SoFurryLinkParser(),
   ];
@@ -435,6 +436,26 @@ class TailspaceLinkParser extends LinkParser {
       ),
       _ => null,
     };
+  }
+}
+
+/// FurPic picture links (`/pictures/<snowflake>`). Custom
+/// Host compatibility only; the snowflake registers so the
+/// hashed post id resolves through the post client. Other
+/// FurPic paths are not post links and do not parse.
+class FurPicLinkParser extends LinkParser {
+  const FurPicLinkParser();
+
+  @override
+  Link? parse(String link) {
+    final FurPicLink? parsed = parseFurPicLink(link);
+    if (parsed == null) return null;
+    registerFurPicPicture(parsed.snowflake);
+    return Link(
+      type: LinkType.post,
+      id: parsed.postId,
+      host: 'https://furpic.net',
+    );
   }
 }
 

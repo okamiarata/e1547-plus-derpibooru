@@ -41,6 +41,8 @@ class CommentClient {
 
   bool get _isTailspace => isTailspaceHost(identity.host);
 
+  bool get _isFurPic => isFurPicHost(identity.host);
+
   bool get _isWildDream => isWildDreamHost(identity.host);
 
   bool get _isSoFurry => isSoFurryHost(identity.host);
@@ -94,6 +96,11 @@ class CommentClient {
     if (_isTailspace) {
       throw UnsupportedError(
         'Comments are not available in the app for Tailspace.',
+      );
+    }
+    if (_isFurPic) {
+      throw UnsupportedError(
+        'Comments are not available in the app for FurPic.',
       );
     }
   }

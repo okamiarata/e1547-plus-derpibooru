@@ -31,6 +31,7 @@ class LikeDisplay extends StatelessWidget {
         !isAnthroArtHost(host) &&
         !isFursuitDbHost(host) &&
         !isTailspaceHost(host) &&
+        !isFurPicHost(host) &&
         !isWildDreamHost(host) &&
         !isSoFurryHost(host);
 
@@ -160,6 +161,7 @@ class FavoriteButton extends StatelessWidget {
               if (isAnthroArtHost(client.identity.host) ||
                   isFursuitDbHost(client.identity.host) ||
                   isTailspaceHost(client.identity.host) ||
+                  isFurPicHost(client.identity.host) ||
                   isWildDreamHost(client.identity.host) ||
                   isSoFurryHost(client.identity.host)) {
                 messenger.showSnackBar(
@@ -168,6 +170,9 @@ class FavoriteButton extends StatelessWidget {
                     content: Text(
                       isTailspaceHost(client.identity.host)
                           ? 'Tailspace favorites need an account; '
+                                'this guest source is read-only.'
+                          : isFurPicHost(client.identity.host)
+                          ? 'FurPic favorites need an account; '
                                 'this guest source is read-only.'
                           : isFursuitDbHost(client.identity.host)
                           ? 'db.fursuit.me has no favorites; this '
@@ -225,6 +230,7 @@ class FavoriteButton extends StatelessWidget {
                   !isAnthroArtHost(client.identity.host) &&
                   !isFursuitDbHost(client.identity.host) &&
                   !isTailspaceHost(client.identity.host) &&
+                  !isFurPicHost(client.identity.host) &&
                   !isWildDreamHost(client.identity.host) &&
                   !isSoFurryHost(client.identity.host)) {
                 // upvote is best-effort once the favorite succeeded

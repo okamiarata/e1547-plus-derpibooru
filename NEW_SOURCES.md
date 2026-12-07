@@ -223,6 +223,18 @@ parent Post plus child page Posts, Safe-ish as
 no `/api/` calls. Phone verification is still needed for
 guest browse/detail on the phone network.
 
+## FurPic — Custom Host compatibility only (not a preset)
+
+FurPic is **not** a preset and **not** a recommended
+Gallery or Feeds source (see `FURPIC.md`). Compatibility
+exists only for a user who manually adds `furpic.net`
+as a Custom Host, at their own decision and
+responsibility: guest JSON reads, sequential and
+human-paced, `Rating.s` (adult uploads are forbidden by
+its terms and no rating flag is published), and no
+account, likes, comments or Drive. Phone verification is
+still needed for guest browse/detail on the phone network.
+
 ## What is left pending
 
 - **DeviantArt OAuth** (blocked): Okami has not decided whose
@@ -245,6 +257,9 @@ guest browse/detail on the phone network.
 - **Tailspace**: Custom Host compatibility only, no preset;
   phone verification is still needed for guest browse/detail
   on the phone network.
+- **FurPic**: Custom Host compatibility only, no preset;
+  phone verification is still needed for guest JSON
+  browse/detail on the phone network.
 - **Mapping checks**: the philomena mapping script checks for
   these sources are *not* in this round — see the report for the
   list to add (the parent agent owns `tool/philomena_mapping_check.py`

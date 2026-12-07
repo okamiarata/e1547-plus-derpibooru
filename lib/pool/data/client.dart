@@ -69,6 +69,8 @@ class PoolClient {
 
   bool get _isTailspace => isTailspaceHost(identity.host);
 
+  bool get _isFurPic => isFurPicHost(identity.host);
+
   bool get _isWildDream => isWildDreamHost(identity.host);
 
   bool get _isSoFurry => isSoFurryHost(identity.host);
@@ -122,6 +124,9 @@ class PoolClient {
     }
     if (_isTailspace) {
       throw UnsupportedError('Pools are not available on Tailspace.');
+    }
+    if (_isFurPic) {
+      throw UnsupportedError('Pools are not available on FurPic.');
     }
     if (_isWildDream) {
       throw UnsupportedError('Pools are not available on WildDream.');
@@ -177,6 +182,9 @@ class PoolClient {
     }
     if (_isTailspace) {
       throw UnsupportedError('Pools are not available on Tailspace.');
+    }
+    if (_isFurPic) {
+      throw UnsupportedError('Pools are not available on FurPic.');
     }
     if (_isWildDream) {
       throw UnsupportedError('Pools are not available on WildDream.');

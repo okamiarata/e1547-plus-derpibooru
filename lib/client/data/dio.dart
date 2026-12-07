@@ -77,6 +77,7 @@ Dio createDefaultDio(
       isAnthroArtHost(identity.host) ||
       isFursuitDbHost(identity.host) ||
       isTailspaceHost(identity.host) ||
+      isFurPicHost(identity.host) ||
       isWildDreamHost(identity.host) ||
       isSoFurryHost(identity.host)) {
     // A Bluesky identity never carries a Basic Authorization

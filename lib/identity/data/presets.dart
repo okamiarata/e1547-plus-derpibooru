@@ -66,6 +66,10 @@ class SourcePreset {
   /// Deliberately has no preset entry below.
   bool get isTailspace => isTailspaceHost(host);
 
+  /// FurPic compatibility for a manually added Custom Host.
+  /// Deliberately has no preset entry below.
+  bool get isFurPic => isFurPicHost(host);
+
   /// Whether the site is WildDream Art (read-only, guest-only:
   /// HTML art index/search/galleries/details, all-ages; reads
   /// fall back from www to the static mirror host).

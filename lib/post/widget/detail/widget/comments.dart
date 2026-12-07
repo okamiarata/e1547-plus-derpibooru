@@ -43,6 +43,7 @@ class CommentDisplay extends StatelessWidget {
     if (isAnthroArtHost(client.identity.host) ||
         isFursuitDbHost(client.identity.host) ||
         isTailspaceHost(client.identity.host) ||
+        isFurPicHost(client.identity.host) ||
         isWildDreamHost(client.identity.host) ||
         isSoFurryHost(client.identity.host)) {
       return const SizedBox();
@@ -92,6 +93,7 @@ class SliverPostCommentSection extends StatelessWidget {
         isAnthroArtHost(client.identity.host) ||
         isFursuitDbHost(client.identity.host) ||
         isTailspaceHost(client.identity.host) ||
+        isFurPicHost(client.identity.host) ||
         isWildDreamHost(client.identity.host) ||
         isSoFurryHost(client.identity.host)) {
       return const SliverToBoxAdapter(child: SizedBox.shrink());
