@@ -485,6 +485,13 @@ class CharacterRepository {
     'cover',
     'tags',
     'category',
+    'author',
+    'author_url',
+    'source',
+    'source_url',
+    'external_id',
+    'rating',
+    'word_count',
     'created_at',
     'updated_at',
   ];
@@ -502,6 +509,13 @@ class CharacterRepository {
       cover,
       jsonEncode(story.tags),
       story.category.name,
+      story.author,
+      story.authorUrl,
+      story.source,
+      story.sourceUrl,
+      story.externalId,
+      story.rating,
+      story.wordCount,
       story.createdAt.toIso8601String(),
       story.updatedAt.toIso8601String(),
     ];
@@ -525,6 +539,27 @@ class CharacterRepository {
         .get();
     if (rows.isEmpty) return null;
     return CharacterStory.fromRow(rows.single.data);
+  }
+
+  /// The already-imported story for a fanfic [source] +
+  /// [externalId] pair, or null when it was never imported —
+  /// the dedupe key for fanfic import/update (schema v26).
+  Future<CharacterStory?> findStoryByExternal(
+    String source,
+    String externalId,
+  ) async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT * FROM character_stories_table '
+          'WHERE source = ? AND external_id = ? ORDER BY id ASC',
+          variables: [
+            Variable.withString(source),
+            Variable.withString(externalId),
+          ],
+        )
+        .get();
+    if (rows.isEmpty) return null;
+    return CharacterStory.fromRow(rows.first.data);
   }
 
   /// Inserts [story] and returns its new id.
@@ -607,6 +642,8 @@ class CharacterRepository {
     'blocks',
     'position',
     'cover',
+    'external_id',
+    'source_url',
     'created_at',
     'updated_at',
   ];
@@ -629,6 +666,8 @@ class CharacterRepository {
       journalBlocksToJson(chapter.blocks),
       chapter.position,
       cover,
+      chapter.externalId,
+      chapter.sourceUrl,
       chapter.createdAt.toIso8601String(),
       chapter.updatedAt.toIso8601String(),
     ];

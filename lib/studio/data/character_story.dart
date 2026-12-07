@@ -45,6 +45,13 @@ class CharacterStory {
     this.cover,
     this.tags = const [],
     this.category = FeedCategory.general,
+    this.author,
+    this.authorUrl,
+    this.source,
+    this.sourceUrl,
+    this.externalId,
+    this.rating,
+    this.wordCount,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) : createdAt = createdAt ?? _epoch,
@@ -97,6 +104,13 @@ class CharacterStory {
       cover: cover,
       tags: stringList(row['tags']),
       category: FeedCategory.fromName(row['category'] as String?),
+      author: row['author'] as String?,
+      authorUrl: row['author_url'] as String?,
+      source: row['source'] as String?,
+      sourceUrl: row['source_url'] as String?,
+      externalId: row['external_id'] as String?,
+      rating: row['rating'] as String?,
+      wordCount: row['word_count'] as int?,
       createdAt: parseDate(row['created_at']),
       updatedAt: parseDate(row['updated_at']),
     );
@@ -141,6 +155,32 @@ class CharacterStory {
   /// Rows written before schema v23 read as general.
   final FeedCategory category;
 
+  /// The original author, for an imported fanfic (schema v26).
+  /// Null for a story written here.
+  final String? author;
+
+  /// The author's profile URL on the source site, when known.
+  final String? authorUrl;
+
+  /// The source an imported fanfic came from (`'fimfiction'`
+  /// in phase 1 — see `fanfic.dart`). Null for a local story.
+  final String? source;
+
+  /// The story's canonical URL on the source site.
+  final String? sourceUrl;
+
+  /// The story's id on the source site: with [source] it
+  /// identifies the import, so re-importing or updating never
+  /// duplicates it.
+  final String? externalId;
+
+  /// The source's content rating text ("Everyone", "Teen",
+  /// "Mature"), finer than the [nsfw] flag.
+  final String? rating;
+
+  /// The source's word count at import/update time.
+  final int? wordCount;
+
   final DateTime createdAt;
 
   final DateTime updatedAt;
@@ -148,6 +188,10 @@ class CharacterStory {
   /// True when this is a fan fic (its cast may include
   /// mainstream characters).
   bool get isFanfic => kind == CharacterStoryKind.fanfic;
+
+  /// True when this story was imported from a fanfic source
+  /// and can be updated from it (new chapters).
+  bool get isImportedFanfic => source != null && externalId != null;
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -159,6 +203,13 @@ class CharacterStory {
     'cover': cover == null ? null : jsonEncode(cover!.toJson()),
     'tags': jsonEncode(tags),
     'category': category.name,
+    'author': author,
+    'author_url': authorUrl,
+    'source': source,
+    'source_url': sourceUrl,
+    'external_id': externalId,
+    'rating': rating,
+    'word_count': wordCount,
     'created_at': createdAt.toIso8601String(),
     'updated_at': updatedAt.toIso8601String(),
   };
@@ -173,6 +224,13 @@ class CharacterStory {
     NoteImage? cover,
     List<String>? tags,
     FeedCategory? category,
+    String? author,
+    String? authorUrl,
+    String? source,
+    String? sourceUrl,
+    String? externalId,
+    String? rating,
+    int? wordCount,
     DateTime? createdAt,
     DateTime? updatedAt,
 
@@ -189,6 +247,13 @@ class CharacterStory {
     cover: clearCover ? null : (cover ?? this.cover),
     tags: tags ?? this.tags,
     category: category ?? this.category,
+    author: author ?? this.author,
+    authorUrl: authorUrl ?? this.authorUrl,
+    source: source ?? this.source,
+    sourceUrl: sourceUrl ?? this.sourceUrl,
+    externalId: externalId ?? this.externalId,
+    rating: rating ?? this.rating,
+    wordCount: wordCount ?? this.wordCount,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
   );
@@ -219,6 +284,8 @@ class CharacterChapter {
     this.blocks = const [],
     this.position = 0,
     this.cover,
+    this.externalId,
+    this.sourceUrl,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) : createdAt = createdAt ?? _epoch,
@@ -267,6 +334,8 @@ class CharacterChapter {
       blocks: blocks,
       position: row['position'] as int? ?? 0,
       cover: cover,
+      externalId: row['external_id'] as String?,
+      sourceUrl: row['source_url'] as String?,
       createdAt: parseDate(row['created_at']),
       updatedAt: parseDate(row['updated_at']),
     );
@@ -300,6 +369,15 @@ class CharacterChapter {
   /// schema v23 have no cover.
   final NoteImage? cover;
 
+  /// The chapter's id on the source site, for an imported
+  /// fanfic chapter (schema v26): an update inserts only the
+  /// remote chapters whose external id is not imported yet.
+  /// Null for a chapter written here.
+  final String? externalId;
+
+  /// The chapter's reading URL on the source site.
+  final String? sourceUrl;
+
   final DateTime createdAt;
 
   final DateTime updatedAt;
@@ -331,6 +409,8 @@ class CharacterChapter {
     'blocks': journalBlocksToJson(blocks),
     'position': position,
     'cover': cover == null ? null : jsonEncode(cover!.toJson()),
+    'external_id': externalId,
+    'source_url': sourceUrl,
     'created_at': createdAt.toIso8601String(),
     'updated_at': updatedAt.toIso8601String(),
   };
@@ -343,6 +423,8 @@ class CharacterChapter {
     List<JournalBlock>? blocks,
     int? position,
     NoteImage? cover,
+    String? externalId,
+    String? sourceUrl,
     DateTime? createdAt,
     DateTime? updatedAt,
 
@@ -357,6 +439,8 @@ class CharacterChapter {
     blocks: blocks ?? this.blocks,
     position: position ?? this.position,
     cover: clearCover ? null : (cover ?? this.cover),
+    externalId: externalId ?? this.externalId,
+    sourceUrl: sourceUrl ?? this.sourceUrl,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
   );

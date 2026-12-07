@@ -231,7 +231,8 @@ void main() {
     await tester.tap(find.text('First'));
     await env.settle(tester, animating: true);
     await tester.pump(const Duration(milliseconds: 500));
-    await tester.tap(find.text('First'));
+    // Chapter tap opens the reader; edit is explicit.
+    await tester.tap(find.byTooltip('Edit chapter'));
     await env.settle(tester, animating: true);
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.text('Chapter 1: First'), findsOneWidget);

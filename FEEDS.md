@@ -15,7 +15,7 @@ any other feed URL — see [RSS-Bridge](#rss-bridge).
 | Piece | Where | How |
 |---|---|---|
 | Feeds page + feeds Home | `lib/studio/widget/feeds.dart` (`FeedsPage`, `FeedsManagePage`) | Aggregated items of the subscribed feeds, grouped by feed, newest first; manual refresh; tap opens the link in the browser / matching app |
-| Feeds search | `lib/studio/widget/feeds_search.dart` (`FeedsSearchPage`) | Two tabs: **Feed items** (local filter over the subscribed feeds) and **Wikis** (remote MediaWiki search) |
+| Feeds search | `lib/studio/widget/feeds_search.dart` (`FeedsSearchPage`) | Three tabs: **Feed items** (local filter over the subscribed feeds), **Wikis** (remote MediaWiki search) and **Fanfics** (Fimfiction import by URL/ID — see FANFICS.md) |
 | Wiki search | `lib/studio/data/wiki.dart` (`WikiClient`, `wikiSites`) | One anonymous `GET` per wiki, no key: `action=query&generator=search&prop=extracts\|info` |
 | Feed fetching + parsing | `lib/studio/data/feed_client.dart`, `lib/studio/data/feed_parser.dart` | Dio fetch, `xml` package parser (`parseFeed` dispatcher: RSS 2.0, Atom, RDF, JSON Feed) |
 | Storage | `lib/app/data/storage.dart` (`feedsTablesV16Sql`) | Tables `feeds` and `useful_pages`, schema v16, same version as W2's studio tables |

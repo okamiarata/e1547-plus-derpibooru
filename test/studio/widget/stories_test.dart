@@ -148,7 +148,9 @@ void main() {
     expect(find.text('Faye F-List'), findsOneWidget);
   });
 
-  testWidgets('story detail opens the chapter editor', (tester) async {
+  testWidgets('story detail opens the chapter reader, then editor', (
+    tester,
+  ) async {
     await pumpPage(tester);
     // The Long Road is the last tile and sits just below the
     // fold: drag the list up to bring it on screen before
@@ -161,7 +163,12 @@ void main() {
     await tester.tap(find.text('Chapter One'));
     await env.settle(tester, animating: true);
     await tester.pump(const Duration(milliseconds: 500));
-    expect(find.text('Chapter 1: Chapter One'), findsOneWidget);
+    // Tapping a chapter opens the reader; editing is explicit.
+    expect(find.text('Chapter 1 of 2'), findsOneWidget);
     expect(find.text('It began.'), findsOneWidget);
+    await tester.tap(find.byTooltip('Edit chapter'));
+    await env.settle(tester, animating: true);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Chapter 1: Chapter One'), findsOneWidget);
   });
 }

@@ -629,6 +629,29 @@ BEGIN
 END;
 ''';
 
+/// Fanfics phase 1 additions (schema v26): the imported-fanfic
+/// metadata on stories (author, source, external id, rating,
+/// word count) and the per-chapter external id + source URL, so
+/// an imported Fimfiction fanfic can be updated with only its
+/// new chapters (see `lib/studio/data/fanfic.dart`). All columns
+/// are nullable: local stories and chapters keep nulls.
+///
+/// Run after `studioTablesV25Sql` on fresh installs and under
+/// `if (from < 26)` on upgrade.
+const String studioTablesV26Sql = '''
+ALTER TABLE character_stories_table ADD COLUMN author TEXT;
+ALTER TABLE character_stories_table ADD COLUMN author_url TEXT;
+ALTER TABLE character_stories_table ADD COLUMN source TEXT;
+ALTER TABLE character_stories_table ADD COLUMN source_url TEXT;
+ALTER TABLE character_stories_table ADD COLUMN external_id TEXT;
+ALTER TABLE character_stories_table ADD COLUMN rating TEXT;
+ALTER TABLE character_stories_table ADD COLUMN word_count INTEGER;
+ALTER TABLE character_chapters_table ADD COLUMN external_id TEXT;
+ALTER TABLE character_chapters_table ADD COLUMN source_url TEXT;
+CREATE INDEX IF NOT EXISTS character_stories_source_external
+  ON character_stories_table (source, external_id);
+''';
+
 @DriftDatabase(
   tables: [
     IdentitiesTable,
@@ -647,7 +670,7 @@ class AppDatabase extends $AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 25;
+  int get schemaVersion => 26;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -670,6 +693,7 @@ class AppDatabase extends $AppDatabase {
         await customStatement(studioTablesV23Sql);
         await customStatement(studioTablesV24Sql);
         await customStatement(studioTablesV25Sql);
+        await customStatement(studioTablesV26Sql);
         await customStatement('''
               CREATE TRIGGER delete_identity_follows
               AFTER DELETE ON identities_table
@@ -815,6 +839,9 @@ class AppDatabase extends $AppDatabase {
       }
       if (from < 25) {
         await customStatement(studioTablesV25Sql);
+      }
+      if (from < 26) {
+        await customStatement(studioTablesV26Sql);
       }
     },
     beforeOpen: (details) => customStatement('PRAGMA foreign_keys = ON'),

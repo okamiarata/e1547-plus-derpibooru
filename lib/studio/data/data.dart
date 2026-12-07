@@ -13,6 +13,7 @@ export 'custom_type.dart';
 export 'depicted_character.dart';
 export 'draft.dart';
 export 'e621_wiki.dart';
+export 'fanfic.dart';
 export 'feed.dart';
 export 'feed_client.dart';
 export 'feed_mark.dart';

@@ -91,6 +91,16 @@ class _StoriesPageState extends State<StoriesPage> {
     }
   }
 
+  Future<void> _importFanfic() async {
+    final int? storyId = await showFanficImportDialog(context);
+    if (storyId == null || !mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => StoryDetailPage(storyId: storyId),
+      ),
+    );
+  }
+
   Future<void> _openDetail(CharacterStory story) async {
     await Navigator.of(context).push(
       MaterialPageRoute(
@@ -126,6 +136,12 @@ class _StoriesPageState extends State<StoriesPage> {
                             'of your characters.',
                           ),
                         ),
+                        IconButton.filledTonal(
+                          onPressed: _importFanfic,
+                          icon: const Icon(Icons.download),
+                          tooltip: 'Import fanfic',
+                        ),
+                        const SizedBox(width: 8),
                         FilledButton.icon(
                           onPressed: () => _editStory(),
                           icon: const Icon(Icons.add),
@@ -339,6 +355,20 @@ class _StoryCardState extends State<StoryCard> {
                       ],
                     ],
                   ),
+                  if (story.author != null || story.rating != null) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      [
+                        if (story.author != null) 'by ${story.author}',
+                        if (story.rating != null) story.rating!,
+                        if (story.source == fimfictionSource)
+                          fimfictionSourceLabel
+                        else if (story.source != null)
+                          story.source!,
+                      ].join(' \u2022 '),
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
                   if (story.synopsis.isNotEmpty) ...[
                     const SizedBox(height: 8),
                     Text(
@@ -486,6 +516,15 @@ class _StoryDetailPageState extends State<StoryDetailPage> {
       await _repository.deleteStory(story.id!);
       if (mounted) Navigator.of(context).pop();
     }
+  }
+
+  Future<void> _openChapterReader(CharacterChapter chapter) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) =>
+            ChapterReaderPage(storyId: widget.storyId, chapterId: chapter.id!),
+      ),
+    );
   }
 
   Future<void> _openChapterEditor([CharacterChapter? chapter]) async {
@@ -671,8 +710,44 @@ class _StoryDetailPageState extends State<StoryDetailPage> {
               Chip(label: Text(story.finished ? 'Finished' : 'Unfinished')),
               Chip(label: Text(story.kind.label)),
               if (story.nsfw) const Chip(label: Text('NSFW')),
+              if (story.rating != null) Chip(label: Text(story.rating!)),
+              if (story.source != null)
+                Chip(
+                  label: Text(
+                    story.source == fimfictionSource
+                        ? fimfictionSourceLabel
+                        : story.source!,
+                  ),
+                ),
+              if (story.wordCount != null)
+                Chip(label: Text('${story.wordCount} words')),
             ],
           ),
+          if (story.author != null) ...[
+            const SizedBox(height: 8),
+            Text('by ${story.author}'),
+          ],
+          if (story.isImportedFanfic) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FilledButton.tonalIcon(
+                  onPressed: () =>
+                      updateFanficWithFeedback(context, _repository, story),
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Update fanfic'),
+                ),
+                if (story.sourceUrl != null)
+                  OutlinedButton.icon(
+                    onPressed: () => launch(story.sourceUrl!),
+                    icon: const Icon(Icons.open_in_browser),
+                    label: const Text('Open on $fimfictionSourceLabel'),
+                  ),
+              ],
+            ),
+          ],
           if (story.synopsis.isNotEmpty) ...[
             const SizedBox(height: 16),
             Text(story.synopsis),
@@ -779,6 +854,8 @@ class _StoryDetailPageState extends State<StoryDetailPage> {
                               tooltip: 'Chapter actions',
                               onSelected: (action) {
                                 switch (action) {
+                                  case 'read':
+                                    _openChapterReader(chapter);
                                   case 'edit':
                                     _openChapterEditor(chapter);
                                   case 'delete':
@@ -786,6 +863,10 @@ class _StoryDetailPageState extends State<StoryDetailPage> {
                                 }
                               },
                               itemBuilder: (context) => const [
+                                PopupMenuItem(
+                                  value: 'read',
+                                  child: Text('Read'),
+                                ),
                                 PopupMenuItem(
                                   value: 'edit',
                                   child: Text('Edit'),
@@ -798,7 +879,7 @@ class _StoryDetailPageState extends State<StoryDetailPage> {
                             ),
                           ],
                         ),
-                        onTap: () => _openChapterEditor(chapter),
+                        onTap: () => _openChapterReader(chapter),
                       ),
                     ),
                 ],
@@ -998,6 +1079,16 @@ Future<CharacterStory?> showStoryEditDialog(
                   cover: cover,
                   tags: tags,
                   category: category,
+                  // Imported-fanfic metadata survives an edit:
+                  // dropping it would orphan the story from its
+                  // source and break Update fanfic.
+                  author: story?.author,
+                  authorUrl: story?.authorUrl,
+                  source: story?.source,
+                  sourceUrl: story?.sourceUrl,
+                  externalId: story?.externalId,
+                  rating: story?.rating,
+                  wordCount: story?.wordCount,
                   // Keep the original dates: building a fresh
                   // story without them wrote created_at as the
                   // epoch (1970) on every edit — the story
@@ -1092,6 +1183,8 @@ class _ChapterEditorPageState extends State<ChapterEditorPage> {
         blocks: _blocks,
         position: widget.chapter?.position ?? 0,
         cover: _cover,
+        externalId: widget.chapter?.externalId,
+        sourceUrl: widget.chapter?.sourceUrl,
         // Keep the original dates: building a fresh chapter
         // without them wrote created_at as the epoch (1970)
         // on every edit. updateChapter still bumps updated_at

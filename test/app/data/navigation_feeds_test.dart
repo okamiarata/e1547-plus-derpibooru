@@ -114,6 +114,7 @@ void main() {
       'Community',
       'General',
       'Wiki',
+      'Fanfics',
       'Feed Favorites',
       'Feed History',
     ]) {
@@ -168,6 +169,7 @@ void main() {
       'Community',
       'General',
       'Wiki',
+      'Fanfics',
       'Feed Favorites',
       'Feed History',
     ]) {
@@ -235,6 +237,7 @@ void main() {
     await openDrawer(tester);
 
     await tester.scrollUntilVisible(find.text('Feed Favorites'), 200);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Feed Favorites'));
     await tester.pumpAndSettle();
 

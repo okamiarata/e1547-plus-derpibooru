@@ -36,8 +36,8 @@ void main() {
 
     tearDown(() => sqlite.close());
 
-    test('schemaVersion is 25 and tag_feed_settings exists', () async {
-      expect(sqlite.schemaVersion, 25);
+    test('schemaVersion is 26 and tag_feed_settings exists', () async {
+      expect(sqlite.schemaVersion, 26);
       // Touch the database so onCreate runs, then ask sqlite.
       await tags.all();
       final List<QueryRow> rows = await sqlite
@@ -420,6 +420,21 @@ void main() {
           PRIMARY KEY (identity, follow)
         )
       ''');
+      // The v24 shape of the story tables the v26 fanfic
+      // migration alters (a real v24 database has them).
+      await v24.customStatement('''
+        CREATE TABLE character_stories_table (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          title TEXT NOT NULL
+        )
+      ''');
+      await v24.customStatement('''
+        CREATE TABLE character_chapters_table (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          story_id INTEGER NOT NULL,
+          title TEXT NOT NULL
+        )
+      ''');
       await v24.customStatement('''
         INSERT INTO identities_table (host, username)
         VALUES ('https://derpibooru.org', '')
@@ -434,9 +449,9 @@ void main() {
       ''');
       await v24.close();
 
-      // Reopen with the app database: the 24 -> 25 upgrade runs.
+      // Reopen with the app database: the 24 -> 26 upgrade runs.
       final AppDatabase sqlite = AppDatabase(NativeDatabase(file));
-      expect(sqlite.schemaVersion, 25);
+      expect(sqlite.schemaVersion, 26);
       final FeedRepository feeds = FeedRepository(database: sqlite);
       final List<FeedSubscription> kept = await feeds.all();
       expect(kept, hasLength(1));

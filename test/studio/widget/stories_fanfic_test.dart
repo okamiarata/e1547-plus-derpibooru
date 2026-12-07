@@ -183,6 +183,10 @@ void main() {
     await pumpDetail(tester, storyId);
     await tester.tap(find.text('Chapter One'));
     await env.settle(tester, animating: true);
+    // Reader first; the editor is the explicit action.
+    expect(find.text('Chapter 1 of 1'), findsOneWidget);
+    await tester.tap(find.byTooltip('Edit chapter'));
+    await env.settle(tester, animating: true);
     expect(find.byType(BlockEditor), findsOneWidget);
     // The body-only chapter starts as one text block.
     Finder textBlockField() => find.byWidgetPredicate(

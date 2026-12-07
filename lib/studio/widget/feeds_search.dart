@@ -6,13 +6,15 @@ import 'package:e1547/studio/studio.dart';
 import 'package:flutter/material.dart';
 
 /// Which tab the feeds search opens on: the subscribed feeds'
-/// items, or the wikis (WikiFur EN/ES + MLP Fandom wiki). The
-/// drawer Wiki entry opens the search on the Wikis tab.
-enum FeedsSearchTab { items, wikis }
+/// items, the wikis (WikiFur EN/ES + MLP Fandom wiki), or the
+/// fanfics (Fimfiction import by URL/ID — phase 1 has no
+/// fanfic search). The drawer Wiki entry opens the search on
+/// the Wikis tab; the drawer Fanfics entry on the Fanfics tab.
+enum FeedsSearchTab { items, wikis, fanfics }
 
 /// The feeds-mode Search (`/search` in feeds mode).
 ///
-/// Two tabs, because the two searches work differently — that is
+/// Three tabs, because the searches work differently — that is
 /// the documented decision (see FEEDS.md):
 ///
 /// - **Feed items** searches what is already subscribed: it
@@ -27,6 +29,8 @@ enum FeedsSearchTab { items, wikis }
 ///   MLP Fandom wiki, Wikipedia EN/ES, the e621 wiki and any
 ///   user-added wiki): one request per selected wiki, results
 ///   with title, summary and link.
+/// - **Fanfics** imports a Fimfiction fanfic by URL/ID (no
+///   search endpoint exists yet) and lists the imported ones.
 ///
 /// The query field is shared; switching tabs with a query typed
 /// searches the new tab automatically.
@@ -41,6 +45,7 @@ class FeedsSearchPage extends StatefulWidget {
     super.key,
     this.feedClient,
     this.wikiClient,
+    this.fanficClient,
     this.initialTab = FeedsSearchTab.items,
   });
 
@@ -49,6 +54,8 @@ class FeedsSearchPage extends StatefulWidget {
   final FeedClient? feedClient;
 
   final WikiClient? wikiClient;
+
+  final FanficClient? fanficClient;
 
   final FeedsSearchTab initialTab;
 
@@ -83,7 +90,7 @@ class _FeedsSearchPageState extends State<FeedsSearchPage> {
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
-      length: 2,
+      length: 3,
       initialIndex: widget.initialTab.index,
       child: Scaffold(
         appBar: const TransparentAppBar(
@@ -102,6 +109,7 @@ class _FeedsSearchPageState extends State<FeedsSearchPage> {
                 tabs: [
                   Tab(text: 'Feed items'),
                   Tab(text: 'Wikis'),
+                  Tab(text: 'Fanfics'),
                 ],
               ),
               Padding(
@@ -112,7 +120,8 @@ class _FeedsSearchPageState extends State<FeedsSearchPage> {
                   controller: _searchController,
                   decoration: const InputDecoration(
                     prefixIcon: Icon(Icons.search),
-                    hintText: 'Search feed items and wikis',
+                    hintText:
+                        'Search feed items and wikis, or paste a fanfic URL',
                     border: OutlineInputBorder(),
                   ),
                   textInputAction: TextInputAction.search,
@@ -130,6 +139,7 @@ class _FeedsSearchPageState extends State<FeedsSearchPage> {
                   children: [
                     _FeedItemsTab(query: _query, client: widget.feedClient),
                     _WikiTab(query: _query, client: widget.wikiClient),
+                    FanficsTab(query: _query, client: widget.fanficClient),
                   ],
                 ),
               ),

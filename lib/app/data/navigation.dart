@@ -91,8 +91,9 @@ final List<RouterDrawerDestination> rootDestintations = [
     // queries the source, the creator search only searches the
     // local studio (works, references, notes), the characters
     // search only searches characters, and the feeds search
-    // searches within the subscribed feeds and the wikis (two
-    // tabs — see FeedsSearchPage). Same branch-on-open caveat as
+    // searches within the subscribed feeds, the wikis and the
+    // fanfics (three tabs — see FeedsSearchPage). Same
+    // branch-on-open caveat as
     // Home.
     builder: (context) => switch (_drawerMode(context)) {
       DrawerMode.viewer => const PostsPage(),
@@ -472,6 +473,20 @@ final List<RouterDrawerDestination> rootDestintations = [
     // items tab the /search entry opens.
     builder: (context) =>
         const FeedsSearchPage(initialTab: FeedsSearchTab.wikis),
+    unique: true,
+    group: _drawerFeedsGroup,
+    visible: _visibleInFeeds,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/feeds/fanfics',
+    name: 'Fanfics',
+    icon: const Icon(Icons.auto_stories),
+    // The feeds search, opened straight on the Fanfics tab:
+    // import a Fimfiction fanfic by URL/ID (phase 1 — no fanfic
+    // search, chapters as metadata + link) and see the imported
+    // ones.
+    builder: (context) =>
+        const FeedsSearchPage(initialTab: FeedsSearchTab.fanfics),
     unique: true,
     group: _drawerFeedsGroup,
     visible: _visibleInFeeds,
