@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/upload/data/bluesky.dart';
 import 'package:e1547/upload/data/furaffinity.dart';
 
 /// Manual upload to Philomena sites (Derpibooru, Furbooru, Ponybooru,
@@ -216,14 +217,29 @@ String philomenaUploadErrorMessage(dynamic body, int? statusCode) {
 /// builds one per selected target. Only Philomena hosts are supported:
 /// every other host throws [UnsupportedError].
 class UploadClient {
-  UploadClient({required this.dio, required this.identity});
+  UploadClient({
+    required this.dio,
+    required this.identity,
+    this.onHeadersChanged,
+  });
 
   /// Builds a client for [identity] with its own Dio instance.
-  factory UploadClient.forIdentity(Identity identity) =>
-      UploadClient(dio: createDefaultDio(identity), identity: identity);
+  /// [onHeadersChanged] persists rotated session headers (a
+  /// refreshed Bluesky token pair) back to the stored identity —
+  /// without it a refresh during the upload would strand the
+  /// account on dead tokens.
+  factory UploadClient.forIdentity(
+    Identity identity, {
+    void Function(Map<String, String> headers)? onHeadersChanged,
+  }) => UploadClient(
+    dio: createDefaultDio(identity),
+    identity: identity,
+    onHeadersChanged: onHeadersChanged,
+  );
 
   final Dio dio;
   final Identity identity;
+  final void Function(Map<String, String> headers)? onHeadersChanged;
 
   /// Uploads one file to this client's Philomena host.
   ///
@@ -589,6 +605,46 @@ class UploadClient {
         '${e.response?.statusCode != null ? ' with HTTP ${e.response!.statusCode}' : ''}.',
       );
     }
+  }
+
+  /// Uploads one image to this client's Bluesky host as a new
+  /// post (see `lib/upload/data/bluesky.dart` for the two-call
+  /// flow and its limits). [tags] have rating words stripped;
+  /// [ratingWord] maps to a self-label. Needs the app-password
+  /// session; a guest identity throws [BlueskyUploadException]
+  /// saying so. Refreshed tokens persist through
+  /// [onHeadersChanged].
+  Future<BlueskyUploadResult> uploadBluesky({
+    required List<int> bytes,
+    required String fileName,
+    required String text,
+    required List<String> tags,
+    required String ratingWord,
+    String altText = '',
+    void Function(int sent, int total)? onSendProgress,
+    CancelToken? cancelToken,
+  }) {
+    if (!isBlueskyHost(identity.host)) {
+      throw UnsupportedError('Bluesky uploads are only supported on bsky.app.');
+    }
+    final BlueskyApiClient api = BlueskyApiClient(
+      dio: dio,
+      store: BlueskySessionStore(
+        headers: identity.headers,
+        onHeadersChanged: onHeadersChanged,
+      ),
+    );
+    return uploadBlueskyPost(
+      api: api,
+      bytes: bytes,
+      fileName: fileName,
+      text: text,
+      tags: tags,
+      ratingWord: ratingWord,
+      altText: altText,
+      onSendProgress: onSendProgress,
+      cancelToken: cancelToken,
+    );
   }
 
   /// The account's folders for the upload form, from

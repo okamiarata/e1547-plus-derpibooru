@@ -52,74 +52,53 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
   Widget build(BuildContext context) {
     final client = context.watch<Client>();
     if (isBlueskyHost(client.host)) {
-      // Bluesky has no pools: say so instead of running a pool
-      // query against bsky.app.
+      // Bluesky has no pools: the Pools page lists custom feeds
+      // instead (saved feeds signed in, popular feeds as guest),
+      // like Twitter lists.
       return AdaptiveScaffold(
         appBar: const DefaultAppBar(
           title: Text('Pools'),
           actions: [ContextDrawerButton()],
         ),
         drawer: const RouterDrawer(),
-        body: LimitedWidthLayout(
-          child: const Center(
-            child: Padding(
-              padding: EdgeInsets.all(24),
-              child: Text(
-                'Bluesky has no pools. Custom feeds can be opened '
-                'with a feed: search.',
-                textAlign: TextAlign.center,
-              ),
-            ),
-          ),
-        ),
+        body: LimitedWidthLayout(child: const BlueskyFeedsPage()),
       );
     }
-    if (isPixivHost(client.host)) {
-      return AdaptiveScaffold(
-        appBar: const DefaultAppBar(
-          title: Text('Pools'),
-          actions: [ContextDrawerButton()],
-        ),
-        drawer: const RouterDrawer(),
-        body: LimitedWidthLayout(
-          child: const Center(
-            child: Padding(
-              padding: EdgeInsets.all(24),
-              child: Text(
-                'Pixiv has no pools. Multi-page works page '
-                'through their children in the detail view.',
-                textAlign: TextAlign.center,
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-    if (isRedditHost(client.host)) {
-      return AdaptiveScaffold(
-        appBar: const DefaultAppBar(
-          title: Text('Pools'),
-          actions: [ContextDrawerButton()],
-        ),
-        drawer: const RouterDrawer(),
-        body: LimitedWidthLayout(
-          child: const Center(
-            child: Padding(
-              padding: EdgeInsets.all(24),
-              child: Text(
-                'Reddit has no pools. Gallery posts page through '
-                'their children in the detail view.',
-                textAlign: TextAlign.center,
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-    if (isAnthroArtHost(client.host) ||
-        isFursuitDbHost(client.host) ||
-        isTailspaceHost(client.host) ||
-        isWildDreamHost(client.host)) {
+    // Sources without pools say so honestly instead of running a
+    // pool query that can only fail ("Failed to load pools").
+    // DeviantArt, Yerf and FurAffinity were missing here and fell
+    // through to that failure.
+    final String? noPoolsMessage = isDeviantArtHost(client.host)
+        ? 'DeviantArt has no pools in the app. This source is '
+              'guest RSS only for now — collections and favourites '
+              'need DeviantArt OAuth sign-in, which is not '
+              'implemented yet.'
+        : isYerfHost(client.host)
+        ? 'Yerf has no pools. It is a frozen artist archive; '
+              'browse an artist gallery instead.'
+        : isFurAffinityHost(client.host)
+        ? 'FurAffinity has no pools in the app. Gallery folders '
+              'are on the artist page; multi-page works page '
+              'through their children in the detail view.'
+        : isPixivHost(client.host)
+        ? 'Pixiv has no pools. Multi-page works page through '
+              'their children in the detail view.'
+        : isRedditHost(client.host)
+        ? 'Reddit has no pools. Gallery posts page through '
+              'their children in the detail view.'
+        : isTailspaceHost(client.host)
+        ? 'Tailspace has no pools in the app. Comic pages are '
+              'child posts in the gallery.'
+        : isFursuitDbHost(client.host)
+        ? 'db.fursuit.me has no pools in the app. Extra suit '
+              'photos are child posts in the gallery.'
+        : isWildDreamHost(client.host)
+        ? 'WildDream has no pools in the app.'
+        : isAnthroArtHost(client.host)
+        ? 'anthro.art has no pools in the app. Comic pages are '
+              'ordinary posts in the gallery.'
+        : null;
+    if (noPoolsMessage != null) {
       return AdaptiveScaffold(
         appBar: const DefaultAppBar(
           title: Text('Pools'),
@@ -130,20 +109,7 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
           child: Center(
             child: Padding(
               padding: const EdgeInsets.all(24),
-              child: Text(
-                isTailspaceHost(client.host)
-                    ? 'Tailspace has no pools in the app. Comic '
-                          'pages are child posts in the gallery.'
-                    : isFursuitDbHost(client.host)
-                    ? 'db.fursuit.me has no pools in the app. '
-                          'Extra suit photos are child posts in '
-                          'the gallery.'
-                    : isWildDreamHost(client.host)
-                    ? 'WildDream has no pools in the app.'
-                    : 'anthro.art has no pools in the app. Comic '
-                          'pages are ordinary posts in the gallery.',
-                textAlign: TextAlign.center,
-              ),
+              child: Text(noPoolsMessage, textAlign: TextAlign.center),
             ),
           ),
         ),

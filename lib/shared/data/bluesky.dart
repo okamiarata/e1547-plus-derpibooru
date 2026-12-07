@@ -614,6 +614,111 @@ class BlueskySessionStore {
   }
 }
 
+/// One custom feed generator, as shown on the Pools page (the
+/// Bluesky counterpart of a Twitter list): the saved/pinned feeds
+/// of a signed-in account, or popular feeds for guests.
+class BlueskyFeedGenerator {
+  const BlueskyFeedGenerator({
+    required this.uri,
+    required this.displayName,
+    this.description,
+    this.avatarUrl,
+    this.creatorHandle,
+    this.likeCount,
+    this.pinned = false,
+  });
+
+  /// The feed generator AT URI (`at://…/app.bsky.feed.generator/…`),
+  /// opened with a `feed:<uri>` search.
+  final String uri;
+
+  final String displayName;
+  final String? description;
+  final String? avatarUrl;
+  final String? creatorHandle;
+  final int? likeCount;
+
+  /// Whether the account pinned this feed (saved feeds only).
+  final bool pinned;
+
+  BlueskyFeedGenerator copyWith({bool? pinned}) => BlueskyFeedGenerator(
+    uri: uri,
+    displayName: displayName,
+    description: description,
+    avatarUrl: avatarUrl,
+    creatorHandle: creatorHandle,
+    likeCount: likeCount,
+    pinned: pinned ?? this.pinned,
+  );
+}
+
+/// Parses one `generatorView` object, or `null` when it carries no
+/// usable URI.
+BlueskyFeedGenerator? blueskyFeedGeneratorFromJson(Object? json) {
+  if (json is! Map) return null;
+  final String? uri = _string(json['uri']);
+  if (uri == null) return null;
+  final Object? creator = json['creator'];
+  final Object? likeCount = json['likeCount'];
+  return BlueskyFeedGenerator(
+    uri: uri,
+    displayName: _string(json['displayName']) ?? uri.split('/').last,
+    description: _string(json['description']),
+    avatarUrl: _string(json['avatar']),
+    creatorHandle: creator is Map ? _string(creator['handle']) : null,
+    likeCount: likeCount is num ? likeCount.toInt() : null,
+  );
+}
+
+/// The saved custom-feed URIs of an account, in preference order,
+/// from an `app.bsky.actor.getPreferences` answer.
+///
+/// Reads both preference shapes: `savedFeedsPrefV2` (items with a
+/// `type`/`value`/`pinned`; only `feed` items are custom feeds —
+/// saved lists and the timeline are not) and the legacy
+/// `savedFeedsPref` (`saved`/`pinned` URI lists). V2 wins when
+/// present, matching the official client. Returns `(uri, pinned)`
+/// pairs, de-duplicated.
+List<(String, bool)> blueskySavedFeedUris(Map<String, dynamic> preferences) {
+  final Object? list = preferences['preferences'];
+  if (list is! List) return const [];
+  List<(String, bool)>? legacy;
+  for (final Object? pref in list) {
+    if (pref is! Map) continue;
+    switch (pref[r'$type']) {
+      case 'app.bsky.actor.defs#savedFeedsPrefV2':
+        final Object? items = pref['items'];
+        if (items is! List) return const [];
+        final List<(String, bool)> result = [];
+        final Set<String> seen = {};
+        for (final Object? item in items) {
+          if (item is! Map || item['type'] != 'feed') continue;
+          final String? uri = _string(item['value']);
+          if (uri == null || !seen.add(uri)) continue;
+          result.add((uri, item['pinned'] == true));
+        }
+        return result;
+      case 'app.bsky.actor.defs#savedFeedsPref':
+        final Set<String> pinned = {
+          if (pref['pinned'] is List)
+            for (final Object? uri in pref['pinned'] as List)
+              if (_string(uri) != null) _string(uri)!,
+        };
+        final List<(String, bool)> result = [];
+        final Set<String> seen = {};
+        if (pref['saved'] is List) {
+          for (final Object? value in pref['saved'] as List) {
+            final String? uri = _string(value);
+            if (uri == null || !seen.add(uri)) continue;
+            result.add((uri, pinned.contains(uri)));
+          }
+        }
+        legacy = result;
+    }
+  }
+  return legacy ?? const [];
+}
+
 /// Hand-written Dio client for the AT Protocol XRPC endpoints the
 /// source uses. No SDK: requests are plain JSON GET/POST, the
 /// session refresh is explicit, and the app password only ever
@@ -801,6 +906,124 @@ class BlueskyApiClient {
     }
   }
 
+  /// POST raw bytes to one authenticated XRPC endpoint
+  /// (`com.atproto.repo.uploadBlob`): the body is the file itself,
+  /// typed by [contentType]. Needs a session; refresh-and-retry
+  /// applies like [post]. Send progress reports through
+  /// [onSendProgress].
+  Future<Map<String, dynamic>> postRaw(
+    String endpoint, {
+    required List<int> bytes,
+    required String contentType,
+    void Function(int sent, int total)? onSendProgress,
+    CancelToken? cancelToken,
+  }) async {
+    if (!store.hasSession) {
+      throw const BlueskySessionExpiredException();
+    }
+    await _refreshIfExpiring(cancelToken: cancelToken);
+    Future<Response<dynamic>> send() => _send(
+      'POST',
+      '$blueskyServiceApiBase/$endpoint',
+      data: bytes,
+      accessJwt: store.session!.accessJwt,
+      contentType: contentType,
+      onSendProgress: onSendProgress,
+      cancelToken: cancelToken,
+    );
+    try {
+      return _jsonMap((await send()).data);
+    } on BlueskyException catch (e) {
+      if (!_isExpiredTokenError(e)) rethrow;
+      await refreshSession(cancelToken: cancelToken);
+      return _jsonMap((await send()).data);
+    }
+  }
+
+  /// The signed-in account's saved custom feeds, in preference
+  /// order (pinned flags kept), for the Pools page. Needs a
+  /// session: guests have no saved feeds, and the page says so
+  /// instead of calling this. A saved feed whose generator no
+  /// longer answers still appears (named by its rkey) so tapping
+  /// it can try the feed itself.
+  Future<List<BlueskyFeedGenerator>> savedFeedGenerators({
+    CancelToken? cancelToken,
+  }) async {
+    final Map<String, dynamic> preferences = await get(
+      'app.bsky.actor.getPreferences',
+      authenticated: true,
+      cancelToken: cancelToken,
+    );
+    final List<(String, bool)> saved = blueskySavedFeedUris(preferences);
+    if (saved.isEmpty) return const [];
+    // getFeedGenerators takes at most 25 URIs per call.
+    final Map<String, BlueskyFeedGenerator> byUri = {};
+    for (int start = 0; start < saved.length; start += 25) {
+      final List<(String, bool)> chunk = saved.sublist(
+        start,
+        start + 25 > saved.length ? saved.length : start + 25,
+      );
+      final Map<String, dynamic> json = await get(
+        'app.bsky.feed.getFeedGenerators',
+        queryParameters: {
+          'feeds': [for (final (String uri, _) in chunk) uri],
+        },
+        publicFallback: true,
+        cancelToken: cancelToken,
+      );
+      final Object? feeds = json['feeds'];
+      if (feeds is List) {
+        for (final Object? feed in feeds) {
+          final BlueskyFeedGenerator? generator = blueskyFeedGeneratorFromJson(
+            feed,
+          );
+          if (generator != null) byUri[generator.uri] = generator;
+        }
+      }
+    }
+    return [
+      for (final (String uri, bool pinned) in saved)
+        (byUri[uri] ??
+                BlueskyFeedGenerator(
+                  uri: uri,
+                  displayName: uri.split('/').last,
+                ))
+            .copyWith(pinned: pinned),
+    ];
+  }
+
+  /// Popular custom feeds (`app.bsky.unspecced.getPopularFeedGenerators`),
+  /// optionally filtered by [query]. Works as guest — this is what
+  /// the Pools page shows when there is no session (and what its
+  /// search box searches either way).
+  Future<({List<BlueskyFeedGenerator> feeds, String? cursor})>
+  popularFeedGenerators({
+    String? query,
+    String? cursor,
+    CancelToken? cancelToken,
+  }) async {
+    final Map<String, dynamic> json = await get(
+      'app.bsky.unspecced.getPopularFeedGenerators',
+      queryParameters: {
+        'limit': 30,
+        if (query != null && query.isNotEmpty) 'query': query,
+        if (cursor != null) 'cursor': cursor,
+      },
+      publicFallback: true,
+      cancelToken: cancelToken,
+    );
+    final Object? feeds = json['feeds'];
+    return (
+      feeds: [
+        if (feeds is List)
+          for (final Object? feed in feeds)
+            if (blueskyFeedGeneratorFromJson(feed) case final generator?)
+              generator,
+      ],
+      cursor: _string(json['cursor']),
+    );
+  }
+
   Future<Map<String, dynamic>> _getAuthenticated(
     String endpoint, {
     Map<String, dynamic>? queryParameters,
@@ -847,8 +1070,10 @@ class BlueskyApiClient {
     String method,
     String url, {
     Map<String, dynamic>? queryParameters,
-    Map<String, dynamic>? data,
+    Object? data,
     String? accessJwt,
+    String? contentType,
+    void Function(int sent, int total)? onSendProgress,
     CancelToken? cancelToken,
     bool login = false,
   }) async {
@@ -858,8 +1083,13 @@ class BlueskyApiClient {
         queryParameters: queryParameters,
         data: data,
         cancelToken: cancelToken,
+        onSendProgress: onSendProgress,
         options: Options(
           method: method,
+          contentType: contentType,
+          // A blob upload on a slow connection needs longer than
+          // the default send timeout to leave the device.
+          sendTimeout: contentType == null ? null : const Duration(minutes: 5),
           headers: {
             if (accessJwt != null) 'Authorization': 'Bearer $accessJwt',
           },

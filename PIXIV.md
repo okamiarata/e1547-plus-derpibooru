@@ -146,7 +146,12 @@ positive numeric user id; an artist-page contact URL maps to the
 
 ## Limits and guards
 
-- **No upload**: Pixiv is never offered as an upload target.
+- **No upload**: Pixiv shows in "Upload to" disabled, with the
+  reason — Pixiv has no official upload API for third-party
+  apps, and the unofficial wrappers (azuline's pixiv-api)
+  authenticate with the official app's borrowed client
+  credential, which the app does not adopt. Posting stays on
+  pixiv.net.
 - **No pools, forum, wiki or tag system**: those surfaces say so
   instead of querying Pixiv. Wiki/Tags falls back to
   WikiFur/Wikipedia and labels it as such. Tag autocomplete is

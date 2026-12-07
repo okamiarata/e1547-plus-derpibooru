@@ -32,8 +32,11 @@ class _TargetUpload {
 }
 
 /// Uploads one image to Philomena sites (Derpibooru, Tantabus,
-/// Furbooru, Ponybooru), Danbooru sites (e621, e926, blep.art) and
-/// FurAffinity, by hand.
+/// Furbooru), Danbooru sites (e621, e926, blep.art), FurAffinity
+/// and Bluesky, by hand. Every account appears under "Upload to":
+/// one that cannot upload (Pixiv, DeviantArt, a guest Bluesky, a
+/// Furbooru without API key, …) shows disabled with the reason
+/// instead of silently missing (see [uploadTargetGuard]).
 ///
 /// Manual uploads only, one file at a time: pick a file, fill in the
 /// tags, description and sources, choose which of your accounts to
@@ -146,20 +149,32 @@ class _UploadPageState extends State<UploadPage> {
   bool _hasFurAffinityTarget(List<Identity> targets) =>
       targets.any((target) => isFurAffinityHost(target.host));
 
-  List<Identity> _eligibleTargets(List<Identity> identities) => identities
-      .where(
-        (identity) =>
-            (isPhilomenaHost(identity.host) &&
-                philomenaApiKey(identity.headers) != null) ||
-            (isDanbooruUploadHost(identity.host) &&
-                parseBasicAuth(
-                      identity.headers?[HttpHeaders.authorizationHeader],
-                    ) !=
-                    null) ||
-            (isFurAffinityHost(identity.host) &&
-                hasFurAffinitySession(identity.headers)),
-      )
-      .toList();
+  List<Identity> _eligibleTargets(List<Identity> identities) =>
+      identities.where(isEligibleUploadTarget).toList();
+
+  /// Whether any of [targets] is a Bluesky account.
+  bool _hasBlueskyTarget(List<Identity> targets) =>
+      targets.any((target) => isBlueskyHost(target.host));
+
+  /// An upload client for [target] whose refreshed Bluesky tokens
+  /// persist back to the stored account. The current account goes
+  /// through `replaceSilently` (a notified replace would rebuild
+  /// the whole client mid-upload); any other account is written
+  /// straight to storage.
+  UploadClient _uploadClientFor(Identity target) {
+    final IdentityClient identities = context.read<IdentityClient>();
+    return UploadClient.forIdentity(
+      target,
+      onHeadersChanged: (headers) {
+        final Identity updated = target.copyWith(headers: headers);
+        if (identities.identity.id == target.id) {
+          unawaited(identities.replaceSilently(updated));
+        } else {
+          unawaited(identities.replace(updated));
+        }
+      },
+    );
+  }
 
   /// Loads the selected FurAffinity account's folders for the
   /// form, once per account. A failed fetch just leaves the folder
@@ -170,7 +185,7 @@ class _UploadPageState extends State<UploadPage> {
       _faFoldersLoading = true;
       _faFoldersIdentityId = identity.id;
     });
-    final List<FurAffinityFolder> folders = await UploadClient.forIdentity(
+    final List<FurAffinityFolder> folders = await _uploadClientFor(
       identity,
     ).fetchFurAffinityFolders();
     if (!mounted) return;
@@ -591,6 +606,7 @@ class _UploadPageState extends State<UploadPage> {
       (target) => isDanbooruUploadHost(target.host),
     );
     final bool hasFurAffinity = _hasFurAffinityTarget(targets);
+    final bool hasBluesky = _hasBlueskyTarget(targets);
     if (file == null) {
       errors.add('Pick a file first.');
     } else {
@@ -613,6 +629,9 @@ class _UploadPageState extends State<UploadPage> {
               fileSize: file.size,
             )
           : null;
+      final String? blueskyFileError = hasBluesky
+          ? validateBlueskyUploadFile(fileName: file.name, fileSize: file.size)
+          : null;
       // The file is blocked at the form only when every selected
       // family rejects it; each target re-validates it before its
       // own upload, so a file one site rejects (say, an MP4 for
@@ -621,11 +640,13 @@ class _UploadPageState extends State<UploadPage> {
         if (philomenaFileError != null) philomenaFileError,
         if (danbooruFileError != null) danbooruFileError,
         if (furAffinityFileError != null) furAffinityFileError,
+        if (blueskyFileError != null) blueskyFileError,
       ];
       final int selectedFamilies = [
         hasPhilomena,
         hasDanbooru,
         hasFurAffinity,
+        hasBluesky,
       ].where((selected) => selected).length;
       if (selectedFamilies > 0 && fileErrors.length == selectedFamilies) {
         errors.addAll(fileErrors);
@@ -724,8 +745,8 @@ class _UploadPageState extends State<UploadPage> {
       });
       try {
         if (isPhilomenaHost(target.host)) {
-          final PhilomenaUploadResult result =
-              await UploadClient.forIdentity(target).uploadPhilomena(
+          final PhilomenaUploadResult result = await _uploadClientFor(target)
+              .uploadPhilomena(
                 file: await _multipartFile(),
                 tags: tags,
                 description: description,
@@ -758,8 +779,8 @@ class _UploadPageState extends State<UploadPage> {
             });
             continue;
           }
-          final DanbooruUploadResult result =
-              await UploadClient.forIdentity(target).uploadDanbooru(
+          final DanbooruUploadResult result = await _uploadClientFor(target)
+              .uploadDanbooru(
                 file: await _multipartFile(),
                 tags: _danbooruTags(),
                 rating: danbooruRatingLetter(_rating),
@@ -791,8 +812,8 @@ class _UploadPageState extends State<UploadPage> {
             });
             continue;
           }
-          final FurAffinityUploadResult result =
-              await UploadClient.forIdentity(target).uploadFurAffinity(
+          final FurAffinityUploadResult result = await _uploadClientFor(target)
+              .uploadFurAffinity(
                 file: await _multipartFile(),
                 title: _titleController.text,
                 keywords: _faKeywords(),
@@ -805,6 +826,52 @@ class _UploadPageState extends State<UploadPage> {
                 folderIds: _faFolderIds.toList(),
                 scrap: _faScrap,
                 lockComments: _faLockComments,
+                onSendProgress: (int sent, int total) {
+                  if (!mounted || total <= 0) return;
+                  setState(() => state.progress = sent / total);
+                },
+                cancelToken: token,
+              );
+          if (!mounted) return;
+          setState(() {
+            state.status = _TargetStatus.done;
+            state.progress = 1;
+            state.resultUrl = result.url;
+          });
+        } else if (isBlueskyHost(target.host)) {
+          // Bluesky target: re-validate the file (1 MB image cap)
+          // and the post text (300 characters) for this site
+          // instead of failing the whole batch.
+          final String? fileError = validateBlueskyUploadFile(
+            fileName: file!.name,
+            fileSize: file.size,
+          );
+          final List<String> blueskyTags = _danbooruTags();
+          final String text = blueskyUploadText(
+            description: description,
+            tags: blueskyTags,
+            sources: sources,
+          );
+          final String? textError = validateBlueskyUploadText(text);
+          if (fileError != null || textError != null) {
+            setState(() {
+              state.status = _TargetStatus.failed;
+              state.error = fileError ?? textError;
+            });
+            continue;
+          }
+          final List<int> bytes =
+              file.bytes ?? await File(file.path!).readAsBytes();
+          final BlueskyUploadResult result = await _uploadClientFor(target)
+              .uploadBluesky(
+                bytes: bytes,
+                fileName: file.name,
+                text: text,
+                tags: blueskyTags,
+                ratingWord: _rating,
+                altText: _titleController.text.trim().isNotEmpty
+                    ? _titleController.text.trim()
+                    : description,
                 onSendProgress: (int sent, int total) {
                   if (!mounted || total <= 0) return;
                   setState(() => state.progress = sent / total);
@@ -842,6 +909,12 @@ class _UploadPageState extends State<UploadPage> {
           state.status = _TargetStatus.failed;
           state.error = e.message;
           state.duplicateUrl = e.duplicateUrl;
+        });
+      } on BlueskyUploadException catch (e) {
+        if (!mounted) return;
+        setState(() {
+          state.status = _TargetStatus.failed;
+          state.error = e.message;
         });
       } on FurAffinityUploadException catch (e) {
         if (!mounted) return;
@@ -1232,11 +1305,15 @@ class _UploadPageState extends State<UploadPage> {
   Widget _targetTile(Identity identity, bool isCurrent) {
     final bool selected = _selectedTargets.contains(identity.id);
     final _TargetUpload? state = _targets[identity.id];
+    // Every account shows here: one that cannot upload is
+    // disabled with the reason (see uploadTargetGuard) instead
+    // of silently missing from the list.
+    final UploadTargetGuard guard = uploadTargetGuard(identity);
     return Column(
       children: [
         CheckboxListTile(
-          value: selected,
-          onChanged: _uploading
+          value: guard.eligible && selected,
+          onChanged: _uploading || !guard.eligible
               ? null
               : (bool? value) {
                   setState(() {
@@ -1257,8 +1334,9 @@ class _UploadPageState extends State<UploadPage> {
             overflow: TextOverflow.ellipsis,
           ),
           subtitle: Text(
-            isCurrent ? '${identity.host} (current)' : identity.host,
-            overflow: TextOverflow.ellipsis,
+            guard.eligible
+                ? (isCurrent ? '${identity.host} (current)' : identity.host)
+                : '${identity.host} — ${guard.reason}',
           ),
         ),
         if (state != null) _targetProgress(identity, state),
@@ -1579,8 +1657,9 @@ class _UploadPageState extends State<UploadPage> {
                   padding: EdgeInsets.only(top: 4),
                   child: Text(
                     'At least 3 tags for Derpibooru and FurAffinity (1 '
-                    'for e621 and blep.art). Separate tags with spaces; '
-                    'use _ inside a tag name (pinkie_pie). The rating '
+                    'for e621 and blep.art; Bluesky posts them as '
+                    'hashtags). Separate tags with spaces; use _ '
+                    'inside a tag name (pinkie_pie). The rating '
                     'picker sets the rating on each site.',
                   ),
                 ),
@@ -1600,7 +1679,8 @@ class _UploadPageState extends State<UploadPage> {
                   decoration: const InputDecoration(
                     labelText: 'Sources (optional)',
                     hintText:
-                        'One URL per line, up to 15 (10 on e621/blep.art)',
+                        'One URL per line, up to 15 (10 on e621/blep.art; '
+                        'Bluesky appends them to the post text)',
                     border: OutlineInputBorder(),
                   ),
                   maxLines: 3,
@@ -1618,13 +1698,23 @@ class _UploadPageState extends State<UploadPage> {
                   SwitchListTile(
                     title: const Text('Post anonymously'),
                     subtitle: const Text(
-                      'Philomena sites only — e621 and blep.art always '
-                      'post under your account.',
+                      'Philomena sites only — e621, blep.art and '
+                      'Bluesky always post under your account.',
                     ),
                     value: _anonymous,
                     onChanged: _uploading
                         ? null
                         : (bool value) => setState(() => _anonymous = value),
+                  ),
+                if (_hasBlueskyTarget(selected))
+                  const Padding(
+                    padding: EdgeInsets.only(top: 8),
+                    child: Text(
+                      'Bluesky: JPG/PNG/WebP up to 1 MB, post text '
+                      '(description + sources + hashtags) up to 300 '
+                      'characters. The rating picker becomes a '
+                      'content label (suggestive / nudity / sexual).',
+                    ),
                   ),
                 const Divider(),
                 const Text(
@@ -1641,7 +1731,7 @@ class _UploadPageState extends State<UploadPage> {
                     icon: Icon(Icons.warning_amber),
                     title: Text('Failed to load accounts'),
                   )
-                else if (eligible.isEmpty)
+                else if (identities.isEmpty)
                   Card(
                     child: Padding(
                       padding: const EdgeInsets.all(16),
@@ -1649,10 +1739,12 @@ class _UploadPageState extends State<UploadPage> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           const Text(
-                            'No account can upload yet. Add a Derpibooru, '
+                            'No accounts yet. Add a Derpibooru, '
                             'Tantabus, Furbooru, e621, e926 or '
-                            'blep.art account with an API key first, or a '
-                            'FurAffinity account with a website session.',
+                            'blep.art account with an API key, a '
+                            'FurAffinity account with a website '
+                            'session, or a Bluesky account signed in '
+                            'with an app password.',
                           ),
                           const SizedBox(height: 12),
                           FilledButton(
@@ -1667,9 +1759,24 @@ class _UploadPageState extends State<UploadPage> {
                       ),
                     ),
                   )
-                else
-                  for (final Identity identity in eligible)
+                else ...[
+                  // All accounts, eligible or explained — never a
+                  // silently shorter list.
+                  for (final Identity identity in identities)
                     _targetTile(identity, identity == current),
+                  if (eligible.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: FilledButton(
+                        onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (context) => const IdentitiesPage(),
+                          ),
+                        ),
+                        child: const Text('Manage accounts'),
+                      ),
+                    ),
+                ],
                 if (_formErrors.isNotEmpty)
                   Card(
                     color: Theme.of(context).colorScheme.errorContainer,
@@ -1714,8 +1821,8 @@ class _UploadPageState extends State<UploadPage> {
                   'Uploads are manual, one file at a time — review '
                   'everything before you post. Philomena asks that '
                   'automated tools never use the upload endpoint, and '
-                  'e621/blep.art uploads go through their official API '
-                  'the same way.',
+                  'e621/blep.art/Bluesky uploads go through their '
+                  'official APIs the same way.',
                   style: TextStyle(fontStyle: FontStyle.italic),
                 ),
                 const SizedBox(height: 16),

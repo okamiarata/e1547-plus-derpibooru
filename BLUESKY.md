@@ -35,10 +35,29 @@ client (`lib/shared/data/bluesky.dart`,
   the heart likes/unlikes (`app.bsky.feed.like` records).
   `fav:<handle>` lists an actor's likes.
 
-Out of scope, deliberately: posting, DMs, follow/unfollow,
-reposts as an action, reports/flags, and upload. Those actions
-are hidden or throw a readable `UnsupportedError`; Bluesky is
-never offered as an upload target.
+## Upload (Submit) and Pools
+
+- **Upload** (signed in only): the Upload page offers Bluesky as
+  a target and posts one image by hand —
+  `com.atproto.repo.uploadBlob` + `com.atproto.repo.createRecord`
+  (`app.bsky.feed.post` with an `app.bsky.embed.images` embed,
+  hashtag/link facets, up to 8 record tags, and a self-label
+  from the rating picker: suggestive → `suggestive`,
+  questionable → `nudity`, explicit → `sexual`). Limits are the
+  lexicon's: JPG/PNG/WebP, image blob ≤ 1,000,000 bytes, post
+  text ≤ 300 characters; the app does not resize/recompress, an
+  oversized file is refused with that message. A guest account
+  shows in "Upload to" disabled, saying sign-in unlocks it.
+- **Pools** lists custom feeds, like Twitter lists: signed in,
+  the account's saved/pinned feeds first
+  (`app.bsky.actor.getPreferences` → `getFeedGenerators`), then
+  popular feeds (`app.bsky.unspecced.getPopularFeedGenerators`,
+  searchable); guests see popular feeds with the saved-feeds
+  sign-in limit stated. Tapping a feed opens it (`feed:<uri>`).
+
+Out of scope, deliberately: DMs, follow/unfollow, reposts as an
+action, and reports/flags. Those actions are hidden or throw a
+readable `UnsupportedError`.
 
 ## Search translation
 
@@ -82,8 +101,9 @@ present; `recordWithMedia` uses its media.
   its URL after a restart. Links, References, tag sync, manual
   works and Published Works keep the original bsky.app URL, and
   share/browse use the canonical source URL.
-- **No pools, forum, wiki or tag system**: those pages say so
-  instead of querying bsky.app; Wiki/Tags falls back to
+- **No forum, wiki or tag system** (Pools lists custom feeds,
+  see above): those pages say so instead of querying bsky.app;
+  Wiki/Tags falls back to
   WikiFur/Wikipedia and labels it as such. Hashtag autocomplete
   does not exist; search is free text.
 - **Rating is approximate** (see above).
