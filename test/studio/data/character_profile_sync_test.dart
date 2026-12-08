@@ -618,4 +618,123 @@ void main() {
       );
     });
   });
+
+  group('Kiln', () {
+    test('parses shared links and bare ids, rejects other hosts', () {
+      expect(
+        parseKilnContentLink(
+          'https://kilnrpg.com/en/charactersheet'
+          '?contentID=lDBhyhcgVyvbiYgxfpHI&preview=true',
+        ),
+        'lDBhyhcgVyvbiYgxfpHI',
+      );
+      expect(
+        parseKilnContentLink('lDBhyhcgVyvbiYgxfpHI'),
+        'lDBhyhcgVyvbiYgxfpHI',
+      );
+      expect(
+        parseKilnContentLink('https://example.com/?contentID=abc'),
+        isNull,
+      );
+    });
+
+    Map<String, dynamic> doc(Map<String, dynamic> fields) => {
+      'fields': {
+        for (final MapEntry<String, dynamic> e in fields.entries)
+          e.key: switch (e.value) {
+            String v => {'stringValue': v},
+            bool v => {'booleanValue': v},
+            num v => {'integerValue': '$v'},
+            List v => {
+              'arrayValue': {
+                'values': [
+                  for (final Object? item in v)
+                    if (item is Map)
+                      {
+                        'mapValue': {
+                          'fields': {
+                            for (final MapEntry<dynamic, dynamic> f
+                                in item.entries)
+                              '${f.key}': f.value == null
+                                  ? {'nullValue': null}
+                                  : f.value is num
+                                  ? {'integerValue': '${f.value}'}
+                                  : {'stringValue': '${f.value}'},
+                          },
+                        },
+                      }
+                    else
+                      {'stringValue': '$item'},
+                ],
+              },
+            },
+            _ => {'nullValue': null},
+          },
+      },
+    };
+
+    test('maps a public sheet to the character columns', () {
+      final CharacterProfileSyncResult result = parseKilnContent(
+        contentId: 'abc123',
+        contentDocument: doc({
+          'isPublic': true,
+          'name': 'Kiln Hero',
+          'contentName': 'Template',
+          'description': 'A sheet',
+          'gameName': 'the witcher',
+          'mainData': [
+            {'title': 'Race', 'value': 'Elf'},
+            {'title': 'Profession', 'value': null},
+          ],
+          'money': [
+            {'title': 'Couronnes', 'currentValue': 12},
+          ],
+          'gallery': ['https://example.com/g.jpg'],
+        }),
+        sheetDocuments: [
+          doc({
+            'name': 'Feuille de personnage',
+            'modules': [
+              {'type': 'valueboxes', 'title': 'Statistiques'},
+            ],
+          }),
+        ],
+        itemDocuments: [
+          {
+            'name': 'projects/x/documents/sheetContentItems/a/items/i1',
+            ...doc({'name': 'Silver sword'}),
+          },
+        ],
+        categoryDocuments: [
+          doc({
+            'name': 'Armes',
+            'itemIDs': ['i1'],
+          }),
+        ],
+      );
+      expect(result.name, 'Kiln Hero');
+      expect(result.species, 'Elf');
+      expect(result.source, 'kilnrpg.com');
+      expect(result.roleplaySystem, 'the witcher');
+      expect(result.roleplayCurrency, '12 Couronnes');
+      expect(result.appearance, contains('Race: Elf'));
+      expect(result.inventory, contains('Silver sword'));
+      expect(result.inventory, contains('Armes: Silver sword'));
+      expect(result.images.single.path, 'https://example.com/g.jpg');
+      expect(
+        CharacterSource.of(result.applyTo(StudioCharacter(name: 'Old'))),
+        CharacterSource.kiln,
+      );
+    });
+
+    test('private content throws a readable error', () {
+      expect(
+        () => parseKilnContent(
+          contentId: 'abc',
+          contentDocument: doc({'isPublic': false, 'name': 'Secret'}),
+        ),
+        throwsA(isA<CharacterProfileSyncException>()),
+      );
+    });
+  });
 }

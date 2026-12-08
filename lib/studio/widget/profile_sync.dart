@@ -18,7 +18,7 @@ Future<CharacterProfileSyncResult?> showCharacterProfileSyncDialog(
       _CharacterProfileSyncDialog(initialSource: initialSource),
 );
 
-enum CharacterProfileSyncSource { fList, wolfery, dndBeyond }
+enum CharacterProfileSyncSource { fList, wolfery, dndBeyond, kiln }
 
 class _CharacterProfileSyncDialog extends StatefulWidget {
   const _CharacterProfileSyncDialog({required this.initialSource});
@@ -69,10 +69,14 @@ class _CharacterProfileSyncDialogState
       _preview = null;
     });
     try {
-      final CharacterProfileSyncResult result =
-          _source == CharacterProfileSyncSource.dndBeyond
-          ? await syncDndBeyondCharacterFromLink(link)
-          : await syncFListCharacterFromLink(link);
+      final CharacterProfileSyncResult result = switch (_source) {
+        CharacterProfileSyncSource.dndBeyond =>
+          await syncDndBeyondCharacterFromLink(link),
+        CharacterProfileSyncSource.kiln => await syncKilnCharacterFromLink(
+          link,
+        ),
+        _ => await syncFListCharacterFromLink(link),
+      };
       if (!mounted) return;
       setState(() => _preview = result);
     } on CharacterProfileSyncException catch (e) {
@@ -155,6 +159,7 @@ class _CharacterProfileSyncDialogState
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             SegmentedButton<CharacterProfileSyncSource>(
+              showSelectedIcon: false,
               segments: const [
                 ButtonSegment(
                   value: CharacterProfileSyncSource.fList,
@@ -167,6 +172,10 @@ class _CharacterProfileSyncDialogState
                 ButtonSegment(
                   value: CharacterProfileSyncSource.dndBeyond,
                   label: Text('D&D Beyond'),
+                ),
+                ButtonSegment(
+                  value: CharacterProfileSyncSource.kiln,
+                  label: Text('Kiln'),
                 ),
               ],
               selected: {_source},
@@ -185,6 +194,11 @@ class _CharacterProfileSyncDialogState
                     ? 'Reads a public character sheet by link — no '
                           'login needed. The character privacy must '
                           'be Public; private sheets cannot be read.'
+                    : _source == CharacterProfileSyncSource.kiln
+                    ? 'Reads a shared/public Kiln sheet by link — '
+                          'no login needed. Your own private Kiln '
+                          'characters cannot be read; share the '
+                          'sheet first.'
                     : 'Reads the public profile page — no login '
                           'needed. Only safe fields are imported '
                           '(name, species, gender, description, '
@@ -194,12 +208,19 @@ class _CharacterProfileSyncDialogState
               TextField(
                 controller: _linkController,
                 decoration: InputDecoration(
-                  labelText: _source == CharacterProfileSyncSource.dndBeyond
-                      ? 'D&D Beyond character link'
-                      : 'F-List profile link',
-                  hintText: _source == CharacterProfileSyncSource.dndBeyond
-                      ? 'https://www.dndbeyond.com/characters/<id>'
-                      : 'https://www.f-list.net/c/character name',
+                  labelText: switch (_source) {
+                    CharacterProfileSyncSource.dndBeyond =>
+                      'D&D Beyond character link',
+                    CharacterProfileSyncSource.kiln => 'Kiln shared sheet link',
+                    _ => 'F-List profile link',
+                  },
+                  hintText: switch (_source) {
+                    CharacterProfileSyncSource.dndBeyond =>
+                      'https://www.dndbeyond.com/characters/<id>',
+                    CharacterProfileSyncSource.kiln =>
+                      'https://kilnrpg.com/en/charactersheet?contentID=…',
+                    _ => 'https://www.f-list.net/c/character name',
+                  },
                   border: const OutlineInputBorder(),
                 ),
                 enabled: !_loading,

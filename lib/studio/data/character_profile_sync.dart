@@ -1016,6 +1016,329 @@ Future<CharacterProfileSyncResult> syncDndBeyondCharacterFromLink(
 }
 
 // ---------------------------------------------------------------------------
+// kilnrpg.com
+// ---------------------------------------------------------------------------
+
+/// Parses a Kiln shared-content link
+/// (`https://kilnrpg.com/<lang>/charactersheet?contentID=<id>`)
+/// or a bare content id into the content id, or `null`.
+String? parseKilnContentLink(String link) {
+  final String text = link.trim();
+  if (RegExp(r'^[A-Za-z0-9_-]{16,}$').hasMatch(text)) return text;
+  final Uri? uri = Uri.tryParse(text);
+  if (uri == null) return null;
+  final String host = uri.host.toLowerCase();
+  if (host != 'kilnrpg.com' && host != 'www.kilnrpg.com') return null;
+  final String? contentId = uri.queryParameters['contentID'];
+  return contentId == null || contentId.isEmpty ? null : contentId;
+}
+
+/// Decodes one Firestore REST value (`stringValue`,
+/// `arrayValue`, `mapValue`, …) into plain Dart data.
+Object? _firestoreValue(Object? raw) {
+  final Map<String, dynamic> value = _map(raw);
+  if (value.containsKey('stringValue')) return value['stringValue'];
+  if (value.containsKey('integerValue')) {
+    return int.tryParse('${value['integerValue']}');
+  }
+  if (value.containsKey('doubleValue')) return value['doubleValue'];
+  if (value.containsKey('booleanValue')) return value['booleanValue'];
+  if (value.containsKey('nullValue')) return null;
+  if (value.containsKey('timestampValue')) return value['timestampValue'];
+  if (value.containsKey('arrayValue')) {
+    return [
+      for (final Object? entry in _list(_map(value['arrayValue'])['values']))
+        _firestoreValue(entry),
+    ];
+  }
+  if (value.containsKey('mapValue')) {
+    return {
+      for (final MapEntry<String, dynamic> entry in _map(
+        _map(value['mapValue'])['fields'],
+      ).entries)
+        entry.key: _firestoreValue(entry.value),
+    };
+  }
+  return null;
+}
+
+Map<String, dynamic> _firestoreFields(Map<String, dynamic> document) => {
+  for (final MapEntry<String, dynamic> entry in _map(
+    document['fields'],
+  ).entries)
+    entry.key: _firestoreValue(entry.value),
+};
+
+String _kilnText(Object? value) {
+  if (value == null) return '';
+  if (value is num) {
+    return value == value.roundToDouble() ? '${value.toInt()}' : '$value';
+  }
+  return '$value'.trim();
+}
+
+/// Renders one Kiln sheet module (and its nested modules) as
+/// Roleplay blocks: module titles as headings, fields and
+/// tables as text lines. Empty template fields are kept with
+/// their title so the sheet structure survives the import.
+List<JournalBlock> _kilnModuleBlocks(Object? rawModule) {
+  final Map<String, dynamic> module = _map(rawModule);
+  if (module.isEmpty) return const [];
+  final List<JournalBlock> blocks = [];
+  final String title = _str(module['title']);
+  if (title.isNotEmpty) blocks.add(JournalBlock.heading(title, level: 3));
+  final List<String> lines = [];
+  for (final Object? rawField in _list(module['fields'])) {
+    final Map<String, dynamic> field = _map(rawField);
+    final String fieldTitle = _str(field['title']);
+    final List<String> values = [
+      for (final String key in ['value', 'value1', 'value2', 'value3'])
+        if (_kilnText(field[key]).isNotEmpty) _kilnText(field[key]),
+      if (field.containsKey('currentValue'))
+        _kilnText(field['currentValue']) +
+            (_kilnText(field['maxValue']).isEmpty ||
+                    _kilnText(field['maxValue']) == '0'
+                ? ''
+                : ' / ${_kilnText(field['maxValue'])}'),
+    ];
+    if (fieldTitle.isEmpty && values.isEmpty) continue;
+    lines.add(
+      values.isEmpty ? fieldTitle : '$fieldTitle: ${values.join(' / ')}',
+    );
+  }
+  for (final Object? rawRow in _list(module['tableData'])) {
+    final List<String> cells = [
+      for (final Object? cell in _list(rawRow))
+        if (_kilnText(cell is Map ? _map(cell)['value'] : cell).isNotEmpty)
+          _kilnText(cell is Map ? _map(cell)['value'] : cell),
+    ];
+    if (cells.isNotEmpty) lines.add(cells.join(' · '));
+  }
+  if (lines.isNotEmpty) blocks.add(JournalBlock.text(lines.join('\n')));
+  for (final Object? sub in _list(module['modules'])) {
+    blocks.addAll(_kilnModuleBlocks(sub));
+  }
+  return blocks;
+}
+
+/// Parses a Kiln shared sheet content (Firestore documents:
+/// the `sheetContents` doc plus its sheets/items/categories)
+/// into a sync result mapped to the character columns:
+/// mainData to Appearance, money to Roleplay currency, sheet
+/// modules to Roleplay blocks, belongings categories/items to
+/// Inventory, gallery images as character images, and the
+/// game name as the roleplay system.
+///
+/// Only shared/public content can be read this way (verified
+/// live 2026-12-08 against a public template): a user's own
+/// private characters need their Kiln login, which is not
+/// collected. Throws when the content is not public.
+CharacterProfileSyncResult parseKilnContent({
+  required Map<String, dynamic> contentDocument,
+  List<Map<String, dynamic>> sheetDocuments = const [],
+  List<Map<String, dynamic>> itemDocuments = const [],
+  List<Map<String, dynamic>> categoryDocuments = const [],
+  required String contentId,
+}) {
+  final Map<String, dynamic> content = _firestoreFields(contentDocument);
+  if (content.isEmpty || content['isPublic'] != true) {
+    throw const CharacterProfileSyncException(
+      'That Kiln sheet is not shared publicly. Share it from '
+      'Kiln first, then paste the shared link.',
+    );
+  }
+  final String name = _str(content['name']).isNotEmpty
+      ? _str(content['name'])
+      : _str(content['contentName']);
+  if (name.isEmpty) {
+    throw const CharacterProfileSyncException(
+      'Kiln did not return a character sheet for that link.',
+    );
+  }
+  final List<String> mainDataLines = [];
+  String species = '';
+  for (final Object? raw in _list(content['mainData'])) {
+    final Map<String, dynamic> entry = _map(raw);
+    final String title = _str(entry['title']);
+    final String value = _kilnText(entry['value']);
+    if (title.isEmpty) continue;
+    mainDataLines.add(value.isEmpty ? title : '$title: $value');
+    final String lower = title.toLowerCase();
+    if (species.isEmpty &&
+        (lower.contains('race') ||
+            lower.contains('species') ||
+            lower.contains('especie'))) {
+      species = value;
+    }
+  }
+  final String currency = [
+    for (final Object? raw in _list(content['money']))
+      if (_str(_map(raw)['title']).isNotEmpty)
+        '${_kilnText(_map(raw)['currentValue'])} ${_str(_map(raw)['title'])}',
+  ].join(', ');
+
+  final List<JournalBlock> roleplayBlocks = [
+    JournalBlock.heading('Kiln sheet'),
+    if (_str(content['gameName']).isNotEmpty)
+      JournalBlock.text('Game: ${_str(content['gameName'])}'),
+  ];
+  for (final Map<String, dynamic> sheetDocument in sheetDocuments) {
+    final Map<String, dynamic> sheet = _firestoreFields(sheetDocument);
+    if (_str(sheet['name']).isNotEmpty) {
+      roleplayBlocks.add(JournalBlock.heading(_str(sheet['name'])));
+    }
+    for (final Object? module in _list(sheet['modules'])) {
+      roleplayBlocks.addAll(_kilnModuleBlocks(module));
+    }
+  }
+
+  final Map<String, String> itemNames = {};
+  final List<String> inventoryLines = [];
+  for (final Map<String, dynamic> itemDocument in itemDocuments) {
+    final Map<String, dynamic> item = _firestoreFields(itemDocument);
+    final String itemName = _str(item['name']).isNotEmpty
+        ? _str(item['name'])
+        : _str(item['title']);
+    if (itemName.isEmpty) continue;
+    final String docName = _str(itemDocument['name']);
+    if (docName.isNotEmpty) itemNames[docName.split('/').last] = itemName;
+    final List<String> details = [
+      for (final MapEntry<String, dynamic> entry in item.entries)
+        if (!{
+              'name',
+              'title',
+              'icon',
+              'tagIDs',
+              'categoryID',
+            }.contains(entry.key) &&
+            _kilnText(entry.value).isNotEmpty &&
+            entry.value is! List &&
+            entry.value is! Map)
+          '${entry.key}: ${_kilnText(entry.value)}',
+    ];
+    inventoryLines.add(
+      details.isEmpty ? itemName : '$itemName (${details.join(', ')})',
+    );
+  }
+  for (final Map<String, dynamic> categoryDocument in categoryDocuments) {
+    final Map<String, dynamic> category = _firestoreFields(categoryDocument);
+    final String categoryName = _str(category['name']);
+    final List<String> names = [
+      for (final Object? id in _list(category['itemIDs']))
+        if (itemNames['$id'] != null) itemNames['$id']!,
+    ];
+    if (categoryName.isNotEmpty && names.isNotEmpty) {
+      inventoryLines.add('$categoryName: ${names.join(', ')}');
+    }
+  }
+
+  final List<CharacterImage> images = [];
+  for (final Object? raw in _list(content['gallery'])) {
+    final String url = raw is Map
+        ? _str(_map(raw)['imageUrl']).isNotEmpty
+              ? _str(_map(raw)['imageUrl'])
+              : _str(_map(raw)['url'])
+        : _str(raw);
+    if (url.startsWith('http')) images.add(CharacterImage.url(url));
+  }
+  if (_str(content['authorImageUrl']).startsWith('http')) {
+    images.add(CharacterImage.url(_str(content['authorImageUrl'])));
+  }
+
+  return CharacterProfileSyncResult(
+    name: name,
+    species: species,
+    description: _str(content['description']),
+    images: images,
+    roleplayBlocks: roleplayBlocks,
+    appearance: mainDataLines.join('\n'),
+    isRoleplay: true,
+    roleplaySystem: _str(content['gameName']),
+    roleplayCurrency: currency,
+    inventory: inventoryLines.join('\n'),
+    source: 'kilnrpg.com',
+    link: 'https://kilnrpg.com/en/charactersheet?contentID=$contentId',
+  );
+}
+
+/// Fetches a shared/public Kiln sheet by link through the
+/// public Firestore REST read the Kiln web app itself uses
+/// (verified live 2026-12-08, no key or login for public
+/// content). Private characters are not read: they need the
+/// owner's Kiln login, which is never collected here.
+///
+/// Pass a [dio] only to inject a fake transport in tests.
+Future<CharacterProfileSyncResult> syncKilnCharacterFromLink(
+  String link, {
+  Dio? dio,
+}) async {
+  final String? contentId = parseKilnContentLink(link);
+  if (contentId == null) {
+    throw const CharacterProfileSyncException(
+      'That is not a Kiln shared sheet link '
+      '(https://kilnrpg.com/en/charactersheet?contentID=…).',
+    );
+  }
+  final Dio client =
+      dio ??
+      Dio(
+        BaseOptions(
+          headers: {HttpHeaders.userAgentHeader: _browserUserAgent},
+          connectTimeout: const Duration(seconds: 30),
+          sendTimeout: const Duration(seconds: 30),
+          receiveTimeout: const Duration(seconds: 30),
+        ),
+      );
+  const String base =
+      'https://firestore.googleapis.com/v1/projects/kilnrpg/'
+      'databases/(default)/documents';
+  Future<Map<String, dynamic>> getDocument(String path) async {
+    final Response<dynamic> response = await client.get<dynamic>('$base/$path');
+    return _map(response.data);
+  }
+
+  Future<List<Map<String, dynamic>>> getCollection(String path) async {
+    try {
+      final Map<String, dynamic> body = await getDocument('$path?pageSize=100');
+      return [for (final Object? doc in _list(body['documents'])) _map(doc)];
+    } on DioException {
+      // A missing subcollection must not sink the whole import.
+      return const [];
+    }
+  }
+
+  try {
+    final Map<String, dynamic> content = await getDocument(
+      'sheetContents/$contentId',
+    );
+    final List<List<Map<String, dynamic>>> parts = await Future.wait([
+      getCollection('sheetContentSheets/$contentId/sheets'),
+      getCollection('sheetContentItems/$contentId/items'),
+      getCollection('sheetContentCategories/$contentId/categories'),
+    ]);
+    return parseKilnContent(
+      contentDocument: content,
+      sheetDocuments: parts[0],
+      itemDocuments: parts[1],
+      categoryDocuments: parts[2],
+      contentId: contentId,
+    );
+  } on CharacterProfileSyncException {
+    rethrow;
+  } on DioException catch (e) {
+    final int? status = e.response?.statusCode;
+    throw CharacterProfileSyncException(
+      status == 403 || status == 404
+          ? 'That Kiln sheet is not shared publicly. Share it '
+                'from Kiln first, then paste the shared link.'
+          : 'Could not reach Kiln'
+                '${status == null ? '' : ' (HTTP $status)'}. '
+                'Check the link and your connection.',
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
 // wolfery.com
 // ---------------------------------------------------------------------------
 

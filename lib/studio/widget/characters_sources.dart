@@ -278,6 +278,20 @@ class _CharactersSourcesSheetState extends State<_CharactersSourcesSheet> {
               ),
             ),
             _sourceTile(
+              url: 'https://kilnrpg.com',
+              title: 'Kiln',
+              subtitle:
+                  'Shared/public sheet by link — private '
+                  'characters need sharing first.',
+              trailing: TextButton(
+                onPressed: () => showCharacterProfileSyncDialog(
+                  context,
+                  initialSource: CharacterProfileSyncSource.kiln,
+                ),
+                child: const Text('Sync'),
+              ),
+            ),
+            _sourceTile(
               url: 'https://wolfery.com',
               title: 'Wolfery',
               subtitle:

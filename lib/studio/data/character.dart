@@ -188,7 +188,8 @@ enum CharacterSource {
   local('Local'),
   fList('F-List'),
   wolfery('Wolfery'),
-  dndBeyond('D&D Beyond');
+  dndBeyond('D&D Beyond'),
+  kiln('Kiln');
 
   const CharacterSource(this.label);
 
@@ -204,6 +205,7 @@ enum CharacterSource {
         'f-list.net' => CharacterSource.fList,
         'wolfery.com' => CharacterSource.wolfery,
         'dndbeyond.com' => CharacterSource.dndBeyond,
+        'kilnrpg.com' => CharacterSource.kiln,
         _ => CharacterSource.local,
       };
 }
