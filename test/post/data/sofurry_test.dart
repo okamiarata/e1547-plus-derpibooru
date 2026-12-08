@@ -96,6 +96,38 @@ void main() {
       expect(parsed.posts.last.ext, 'txt');
     });
 
+    test('music item is audio with avatar cover fallback', () {
+      final parsed = soFurryListPageFromJson({
+        'submissions': {
+          'data': [
+            {
+              'id': 'song1',
+              'title': 'A track',
+              'type': 41,
+              'category': 40,
+              'rating': 0,
+              'publishedAt': '2026-12-01T10:00:00Z',
+              'author': {
+                'handle': 'somewolf',
+                'avatarUrl': 'https://sofurryfiles.com/avatar.webp',
+              },
+              'content': [
+                {
+                  'displayUrl': 'https://sofurryfiles.com/song1.mp3',
+                  'extension': 'mp3',
+                },
+              ],
+            },
+          ],
+          'hasNextPage': false,
+        },
+      });
+      expect(parsed.posts.single.ext, 'mp3');
+      expect(parsed.posts.single.type, PostType.audio);
+      expect(parsed.posts.single.preview, contains('avatar.webp'));
+      expect(parsed.posts.single.file, contains('song1.mp3'));
+    });
+
     test('detail maps writing text, folders and children', () {
       final List<Post> posts = soFurryPostsFromDetail({
         'submission': {

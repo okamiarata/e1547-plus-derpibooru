@@ -209,6 +209,23 @@ bool soFurryIsWriting(Object? type, [Object? category]) {
   return matches(type) || matches(category);
 }
 
+/// Whether a submission type/category value is Music
+/// (category `40`, Track `41`, Album `42`).
+bool soFurryIsMusic(Object? type, [Object? category]) {
+  bool matches(Object? value) {
+    if (value is num) return value == 40 || value == 41 || value == 42;
+    final String text = value?.toString().trim().toLowerCase() ?? '';
+    return text == '40' ||
+        text == '41' ||
+        text == '42' ||
+        text.contains('music') ||
+        text.contains('audio') ||
+        text.contains('track');
+  }
+
+  return matches(type) || matches(category);
+}
+
 enum SoFurryQueryKind { home, search, user, likes, folder, post }
 
 class SoFurrySearchQuery {

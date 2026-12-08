@@ -21,6 +21,12 @@ class VideoPlayer extends Player {
         _failed = true;
         _update();
       }),
+      // Audio has no video params or first frame: a known
+      // duration is its initialized signal.
+      stream.duration.listen((event) {
+        _hasDuration = event > Duration.zero;
+        _update();
+      }),
     ]);
     unawaited(
       controller.waitUntilFirstFrameRendered
@@ -44,6 +50,7 @@ class VideoPlayer extends Player {
 
   bool _rendered = false;
   bool _hasParams = false;
+  bool _hasDuration = false;
   bool _failed = false;
 
   String? _media;
@@ -55,7 +62,7 @@ class VideoPlayer extends Player {
 
   void _update() {
     if (_initialized.isClosed) return;
-    bool value = _failed || (_rendered && _hasParams);
+    bool value = _failed || (_rendered && _hasParams) || _hasDuration;
     if (_initialized.value == value) return;
     _initialized.add(value);
   }
@@ -64,6 +71,7 @@ class VideoPlayer extends Player {
     _media = media;
     _failed = false;
     _hasParams = false;
+    _hasDuration = false;
     _update();
     if (platform case NativePlayer native) {
       await native.setProperty('stream-buffer-size', '32MiB');
@@ -75,6 +83,7 @@ class VideoPlayer extends Player {
     _media = null;
     _failed = false;
     _hasParams = false;
+    _hasDuration = false;
     _update();
     await stop();
   }

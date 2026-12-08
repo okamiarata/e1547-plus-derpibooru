@@ -92,12 +92,20 @@ Future<void> openInlineLink(
     '',
   );
 
+  if (isExternalOnlyUrl(trimmed)) {
+    await launch(trimmed);
+    return;
+  }
   if (isDirectImageUrl(trimmed)) {
     await openMediaViewer(context, imageUrl: trimmed, title: 'Image');
     return;
   }
   if (isDirectVideoUrl(trimmed) || isYouTubeUrl(trimmed)) {
     await openMediaViewer(context, videoUrl: trimmed, title: 'Video');
+    return;
+  }
+  if (isDirectAudioUrl(trimmed)) {
+    await openMediaViewer(context, audioUrl: trimmed, title: 'Audio');
     return;
   }
 

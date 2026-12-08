@@ -23,13 +23,16 @@ class PostFullscreen extends StatelessWidget {
                 case PostType.image:
                   return _PostFullscreenImage(post: post);
                 case PostType.video:
+                case PostType.audio:
                   VideoPlayer? player = post.getVideo(context);
                   return Center(
                     child: ContentHero(
                       tag: post.link,
                       content: FittedContent(
                         fit: BoxFit.contain,
-                        aspectRatio: post.width / post.height,
+                        aspectRatio: post.type == PostType.audio
+                            ? 1
+                            : post.width / post.height,
                       ),
                       child: player != null
                           ? VideoGestures(

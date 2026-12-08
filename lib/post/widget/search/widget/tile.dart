@@ -71,6 +71,14 @@ class PostImageTile extends StatelessWidget {
                               post: post,
                               fit: fit ?? BoxFit.cover,
                             )
+                          : post.type == PostType.audio
+                          ? PostAudioCover(post: post, fit: fit ?? BoxFit.cover)
+                          : post.type == PostType.unsupported
+                          ? PostAudioCover(
+                              post: post,
+                              fit: fit ?? BoxFit.cover,
+                              fallbackIcon: Icons.public,
+                            )
                           : PostImageWidget(
                               post: post,
                               size: size ?? PostImageSize.sample,
@@ -115,6 +123,20 @@ class PostImageTag extends StatelessWidget {
       return const ColoredBox(
         color: Colors.black12,
         child: Icon(Icons.play_arrow, color: Colors.white),
+      );
+    }
+    if (post.type == PostType.audio) {
+      return const ColoredBox(
+        color: Colors.black12,
+        child: Icon(Icons.music_note, color: Colors.white),
+      );
+    }
+    if (post.type == PostType.unsupported) {
+      // Planet: web-only content (Flash, 3D, PDF…), opens
+      // in the browser / external viewer, never in-app.
+      return const ColoredBox(
+        color: Colors.black12,
+        child: Icon(Icons.public, color: Colors.white),
       );
     }
     return const SizedBox.shrink();

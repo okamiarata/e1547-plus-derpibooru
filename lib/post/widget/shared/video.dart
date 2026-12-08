@@ -110,9 +110,10 @@ class VideoButton extends StatelessWidget {
 }
 
 class VideoBar extends StatefulWidget {
-  const VideoBar({super.key, required this.player});
+  const VideoBar({super.key, required this.player, this.showFullscreen = true});
 
   final VideoPlayer player;
+  final bool showFullscreen;
 
   @override
   State<VideoBar> createState() => _VideoBarState();
@@ -235,18 +236,20 @@ class _VideoBarState extends State<VideoBar> {
                     ),
                   ),
                   Text(videoTime(duration)),
-                  const SizedBox(width: 4),
-                  InkWell(
-                    onTap: Navigator.of(context).maybePop,
-                    child: Padding(
-                      padding: const EdgeInsets.all(4),
-                      child: Icon(
-                        Icons.fullscreen_exit,
-                        size: 24,
-                        color: Theme.of(context).iconTheme.color,
+                  if (widget.showFullscreen) ...[
+                    const SizedBox(width: 4),
+                    InkWell(
+                      onTap: Navigator.of(context).maybePop,
+                      child: Padding(
+                        padding: const EdgeInsets.all(4),
+                        child: Icon(
+                          Icons.fullscreen_exit,
+                          size: 24,
+                          color: Theme.of(context).iconTheme.color,
+                        ),
                       ),
                     ),
-                  ),
+                  ],
                 ],
               ),
             ),
@@ -526,6 +529,7 @@ class PostVideoWidget extends StatelessWidget {
       );
     }
 
+    if (post.type == PostType.audio) return PostAudioCover(post: post);
     if (player == null) return placeholder();
 
     return SubStream<bool>(
@@ -590,6 +594,118 @@ class PostVideoThumbnail extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+bool _isImageLikeUrl(String? url) {
+  if (url == null || url.isEmpty) return false;
+  final String path = Uri.tryParse(url)?.path.toLowerCase() ?? '';
+  return const {
+    '.png',
+    '.jpg',
+    '.jpeg',
+    '.gif',
+    '.webp',
+    '.bmp',
+    '.avif',
+  }.any(path.endsWith);
+}
+
+/// The visual of an audio post, like the video still: the song
+/// thumbnail/cover when the source gives one (the parser puts
+/// the cover, else the author's avatar, in preview/sample),
+/// otherwise the source site's icon, otherwise a music sign.
+class PostAudioCover extends StatelessWidget {
+  const PostAudioCover({
+    super.key,
+    required this.post,
+    this.fit,
+    this.fallbackIcon = Icons.music_note,
+  });
+
+  final Post post;
+  final BoxFit? fit;
+  final IconData fallbackIcon;
+
+  @override
+  Widget build(BuildContext context) {
+    if (_isImageLikeUrl(post.preview) || _isImageLikeUrl(post.sample)) {
+      return PostImageWidget(
+        post: post,
+        size: PostImageSize.sample,
+        fit: fit ?? BoxFit.cover,
+        showProgress: false,
+        lowResCacheSize: context.watch<ImageCacheSize?>()?.size,
+      );
+    }
+    return ColoredBox(
+      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+      child: Center(
+        child: post.sources.isNotEmpty
+            ? SiteFavicon(url: post.sources.first, size: 96)
+            : Icon(fallbackIcon, size: 96, color: dimTextColor(context)),
+      ),
+    );
+  }
+}
+
+/// An audio player with the video viewer's controls: cover
+/// (thumbnail, else [fallback] — source icon for feeds, app
+/// icon for imported audio), play button and playback bar.
+class MediaAudioPlayer extends StatelessWidget {
+  const MediaAudioPlayer({
+    super.key,
+    required this.url,
+    this.cover,
+    this.fallback,
+  });
+
+  final String url;
+
+  /// Cover image widget (thumbnail/avatar), when there is one.
+  final Widget? cover;
+
+  /// Shown when there is no cover.
+  final Widget? fallback;
+
+  @override
+  Widget build(BuildContext context) {
+    final VideoPlayer player = context.watch<VideoService>().getVideo(url);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        AspectRatio(
+          aspectRatio: 1,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => player.state.playing ? player.pause() : player.play(),
+            child: Stack(
+              alignment: Alignment.center,
+              fit: StackFit.expand,
+              children: [
+                cover ??
+                    ColoredBox(
+                      color: Theme.of(
+                        context,
+                      ).colorScheme.surfaceContainerHighest,
+                      child: Center(
+                        child:
+                            fallback ??
+                            Icon(
+                              Icons.music_note,
+                              size: 96,
+                              color: dimTextColor(context),
+                            ),
+                      ),
+                    ),
+                VideoButton(player: player),
+              ],
+            ),
+          ),
+        ),
+        VideoBar(player: player, showFullscreen: false),
+      ],
     );
   }
 }

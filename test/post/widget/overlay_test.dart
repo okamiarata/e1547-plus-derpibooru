@@ -63,8 +63,12 @@ void main() {
       expect(find.byIcon(Icons.lock), findsOneWidget);
       expect(find.text('image'), findsNothing);
 
+      // Web-only (Flash/3D/PDF): the thumbnail stays, with a
+      // planet sign in its corner (PostImageTag), not an icon
+      // replacing it.
       await show(tester, shown.copyWith(ext: 'swf'));
-      expect(find.byIcon(Icons.open_in_new), findsOneWidget);
+      expect(find.byIcon(Icons.open_in_new), findsNothing);
+      expect(find.text('image'), findsOneWidget);
     },
   );
 

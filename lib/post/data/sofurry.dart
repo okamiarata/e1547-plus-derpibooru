@@ -327,8 +327,14 @@ Post? soFurryPostFromItem(Map<String, dynamic> item) {
     final String? display =
         _string(first['displayUrl']) ?? _string(item['displayUrl']);
     final String? cover = _string(item['coverUrl']);
-    final String? thumb = _string(item['thumbUrl']) ?? cover ?? display;
+    final bool music = soFurryIsMusic(item['type'], item['category']);
     final bool writing = soFurryIsWriting(item['type'], item['category']);
+    // Audio cover chain: song thumbnail/cover, else the
+    // author's avatar; the tile falls back to the source icon.
+    final String? thumb =
+        _string(item['thumbUrl']) ??
+        cover ??
+        (music ? _string(author['avatarUrl']) : display);
     final Map<String, dynamic> meta = _map(first['meta']);
     registerSoFurryPostRef(SoFurryPostRef(submissionId: submissionId));
     return Post(
@@ -342,7 +348,7 @@ Post? soFurryPostFromItem(Map<String, dynamic> item) {
           ? 'txt'
           : _extensionOf(
               display ?? cover,
-              _string(first['extension']) ?? 'png',
+              _string(first['extension']) ?? (music ? 'mp3' : 'png'),
             ),
       size: 0,
       variants: null,
@@ -425,6 +431,7 @@ List<Post> soFurryPostsFromDetail(
     submission['type'],
     submission['category'],
   );
+  final bool music = soFurryIsMusic(submission['type'], submission['category']);
   final String title = _string(submission['title']) ?? '';
   final String body = _htmlToText(_string(submission['description']));
   final List<Object?> content = _list(submission['content']);
@@ -457,7 +464,10 @@ List<Post> soFurryPostsFromDetail(
     final Map<String, dynamic> meta = _map(file['meta']);
     final String? display = _string(file['displayUrl']);
     final String? cover = _string(submission['coverUrl']);
-    final String? thumb = _string(submission['thumbUrl']) ?? cover;
+    final String? thumb =
+        _string(submission['thumbUrl']) ??
+        cover ??
+        (music ? _string(author['avatarUrl']) : null);
     final String text = writing ? writingText(file) : '';
     final int? wordCount = _intOrNull(meta['wordCount']);
     final String fileTitle = _string(file['title']) ?? '';
@@ -493,7 +503,9 @@ List<Post> soFurryPostsFromDetail(
             ? 'txt'
             : _extensionOf(
                 display ?? cover,
-                _string(file['extension']) ?? listPost?.ext ?? 'png',
+                _string(file['extension']) ??
+                    listPost?.ext ??
+                    (music ? 'mp3' : 'png'),
               ),
         size: 0,
         variants: null,

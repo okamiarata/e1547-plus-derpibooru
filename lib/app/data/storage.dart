@@ -664,6 +664,12 @@ const String feedsNsfwV27Sql = '''
 ALTER TABLE feeds ADD COLUMN nsfw INTEGER NOT NULL DEFAULT 0;
 ''';
 
+/// Reference thumbnails (schema v28): user-assigned thumbnail
+/// image for imported audio/video references.
+const String referenceThumbnailV28Sql = '''
+ALTER TABLE studio_references_table ADD COLUMN thumbnail_path TEXT;
+''';
+
 @DriftDatabase(
   tables: [
     IdentitiesTable,
@@ -682,7 +688,7 @@ class AppDatabase extends $AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 27;
+  int get schemaVersion => 28;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -707,6 +713,7 @@ class AppDatabase extends $AppDatabase {
         await customStatement(studioTablesV25Sql);
         await customStatement(studioTablesV26Sql);
         await customStatement(feedsNsfwV27Sql);
+        await customStatement(referenceThumbnailV28Sql);
         await customStatement('''
               CREATE TRIGGER delete_identity_follows
               AFTER DELETE ON identities_table
@@ -876,6 +883,17 @@ CREATE TABLE IF NOT EXISTS feeds (
 ''');
         } else if (!columns.any((row) => row.read<String>('name') == 'nsfw')) {
           await customStatement(feedsNsfwV27Sql);
+        }
+      }
+      if (from < 28) {
+        final List<QueryRow> columns = await customSelect(
+          'PRAGMA table_info(studio_references_table)',
+        ).get();
+        if (columns.isNotEmpty &&
+            !columns.any(
+              (row) => row.read<String>('name') == 'thumbnail_path',
+            )) {
+          await customStatement(referenceThumbnailV28Sql);
         }
       }
     },

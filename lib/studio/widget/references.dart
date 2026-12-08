@@ -971,6 +971,23 @@ bool _isImagePath(String path) {
   }.contains(clean.substring(dot + 1));
 }
 
+bool _isAudioPath(String path) {
+  final String clean =
+      Uri.tryParse(path.trim())?.path ?? path.trim().toLowerCase();
+  final int dot = clean.lastIndexOf('.');
+  if (dot < 0) return false;
+  return const {
+    'mp3',
+    'ogg',
+    'oga',
+    'opus',
+    'wav',
+    'flac',
+    'm4a',
+    'aac',
+  }.contains(clean.substring(dot + 1).toLowerCase());
+}
+
 bool _isPdfPath(String path) =>
     path.trim().toLowerCase().split('?').first.endsWith('.pdf');
 
@@ -1137,6 +1154,7 @@ class _ReferenceGridTile extends StatelessWidget {
     if (_isVideoPath(reference.path)) {
       return _DirectVideoTile(
         reference: reference,
+        repository: repository,
         onEdit: onEdit,
         onOpenViewer: onOpenViewer,
       );
@@ -1302,8 +1320,38 @@ class _LocalFileTile extends StatelessWidget {
             media: Stack(
               fit: StackFit.expand,
               children: [
-                _VideoFirstFrame(url: file.path),
+                _ReferenceThumbnail(
+                  reference: reference,
+                  repository: repository,
+                  fallback: _VideoFirstFrame(url: file.path),
+                ),
                 const Center(child: _PlayBadge()),
+              ],
+            ),
+            onTap: () => onOpenViewer(localFile: file),
+            onLongPress: onEdit,
+          );
+        }
+        if (_isAudioPath(reference.path)) {
+          return _ReferenceTileShell(
+            reference: reference,
+            media: Stack(
+              fit: StackFit.expand,
+              children: [
+                _ReferenceThumbnail(
+                  reference: reference,
+                  repository: repository,
+                  fallback: _appIconCover(),
+                ),
+                const Positioned(
+                  top: 0,
+                  right: 0,
+                  child: ColoredBox(
+                    color: Colors.black12,
+                    child: Icon(Icons.music_note, color: Colors.white),
+                  ),
+                ),
+                const Center(child: _MusicBadge()),
               ],
             ),
             onTap: () => onOpenViewer(localFile: file),
@@ -1320,11 +1368,28 @@ class _LocalFileTile extends StatelessWidget {
         }
         return _ReferenceTileShell(
           reference: reference,
-          media: _referenceMediaPlaceholder(
-            context,
-            _isPdfPath(reference.path)
-                ? Icons.picture_as_pdf
-                : Icons.attach_file,
+          media: Stack(
+            fit: StackFit.expand,
+            children: [
+              _ReferenceThumbnail(
+                reference: reference,
+                repository: repository,
+                fallback: _referenceMediaPlaceholder(
+                  context,
+                  _isPdfPath(reference.path)
+                      ? Icons.picture_as_pdf
+                      : Icons.attach_file,
+                ),
+              ),
+              const Positioned(
+                top: 0,
+                right: 0,
+                child: ColoredBox(
+                  color: Colors.black12,
+                  child: Icon(Icons.public, color: Colors.white),
+                ),
+              ),
+            ],
           ),
           onTap: () => onOpenViewer(localFile: file),
           onLongPress: onEdit,
@@ -1376,7 +1441,11 @@ class _LocalVideoTile extends StatelessWidget {
           media: Stack(
             fit: StackFit.expand,
             children: [
-              _VideoFirstFrame(url: file.path),
+              _ReferenceThumbnail(
+                reference: reference,
+                repository: repository,
+                fallback: _VideoFirstFrame(url: file.path),
+              ),
               const Center(child: _PlayBadge()),
             ],
           ),
@@ -1394,11 +1463,13 @@ class _LocalVideoTile extends StatelessWidget {
 class _DirectVideoTile extends StatelessWidget {
   const _DirectVideoTile({
     required this.reference,
+    required this.repository,
     required this.onEdit,
     required this.onOpenViewer,
   });
 
   final StudioReference reference;
+  final StudioRepository repository;
 
   final VoidCallback onEdit;
 
@@ -1411,7 +1482,11 @@ class _DirectVideoTile extends StatelessWidget {
       media: Stack(
         fit: StackFit.expand,
         children: [
-          _VideoFirstFrame(url: reference.path),
+          _ReferenceThumbnail(
+            reference: reference,
+            repository: repository,
+            fallback: _VideoFirstFrame(url: reference.path),
+          ),
           const Center(child: _PlayBadge()),
         ],
       ),
@@ -1618,6 +1693,54 @@ class _ResolvedLinkTile extends StatelessWidget {
   );
 }
 
+/// User-assigned thumbnail of an imported audio/video
+/// reference, or [fallback] when none is assigned (app icon
+/// for audio, a video frame for video).
+class _ReferenceThumbnail extends StatelessWidget {
+  const _ReferenceThumbnail({
+    required this.reference,
+    required this.repository,
+    required this.fallback,
+  });
+
+  final StudioReference reference;
+  final StudioRepository repository;
+  final Widget fallback;
+
+  @override
+  Widget build(BuildContext context) {
+    final String? thumbnail = reference.thumbnailPath;
+    if (thumbnail == null || thumbnail.isEmpty) return fallback;
+    return FutureBuilder<File?>(
+      future: repository.localReferenceFile(thumbnail),
+      builder: (context, snapshot) {
+        final File? file = snapshot.data;
+        if (file == null) return fallback;
+        return Image.file(file, fit: BoxFit.cover);
+      },
+    );
+  }
+}
+
+Widget _appIconCover() => ColoredBox(
+  color: const Color(0xFF1A1A2E),
+  child: Center(
+    child: Image.asset('assets/icon/app/icon.png', width: 96, height: 96),
+  ),
+);
+
+class _MusicBadge extends StatelessWidget {
+  const _MusicBadge();
+
+  @override
+  Widget build(BuildContext context) {
+    return const CircleAvatar(
+      backgroundColor: Colors.black45,
+      child: Icon(Icons.music_note, color: Colors.white),
+    );
+  }
+}
+
 class _PlayBadge extends StatelessWidget {
   const _PlayBadge();
 
@@ -1690,6 +1813,8 @@ class ReferenceViewerPage extends StatelessWidget {
     );
     if (saved == true && context.mounted) Navigator.of(context).pop(true);
   }
+
+  bool get _isAudio => _isAudioPath(reference.path);
 
   bool get _isVideo {
     if (reference.kind == StudioReferenceKind.video) {
@@ -1819,6 +1944,12 @@ class ReferenceViewerPage extends StatelessWidget {
     if (_isVideo) {
       return _ReferenceVideoPlayer(url: reference.path);
     }
+    if (_isAudio) {
+      return MediaAudioPlayer(
+        url: reference.path,
+        fallback: SiteFavicon(url: reference.path, size: 96),
+      );
+    }
     return InkWell(
       onTap: () => openMediaViewer(
         context,
@@ -1843,6 +1974,26 @@ class ReferenceViewerPage extends StatelessWidget {
   Widget _localMedia(BuildContext context, File file) {
     if (_isVideo) {
       return _ReferenceVideoPlayer(url: file.path);
+    }
+    if (_isAudio) {
+      final StudioRepository repository = StudioRepository(
+        database: context.read<AppStorage>().sqlite,
+      );
+      return MediaAudioPlayer(
+        url: file.path,
+        cover: reference.thumbnailPath == null
+            ? null
+            : _ReferenceThumbnail(
+                reference: reference,
+                repository: repository,
+                fallback: _appIconCover(),
+              ),
+        fallback: Image.asset(
+          'assets/icon/app/icon.png',
+          width: 120,
+          height: 120,
+        ),
+      );
     }
     if (!_isImagePath(reference.path)) {
       // PDF (or any non-image file): no in-app renderer, so
@@ -1978,6 +2129,11 @@ class _ReferenceEditorPageState extends State<ReferenceEditorPage> {
 
   PlatformFile? _pendingFile;
 
+  /// User-assigned thumbnail for imported audio/video: a pending
+  /// pick, or the stored one unless cleared in this form.
+  PlatformFile? _pendingThumbnail;
+  bool _thumbnailRemoved = false;
+
   /// The preview's delete button removed the reference's stored
   /// local file from this form: saving then needs a new pick (a
   /// file reference) or a URL (a video reference), and the old
@@ -2097,6 +2253,36 @@ class _ReferenceEditorPageState extends State<ReferenceEditorPage> {
     });
   }
 
+  Future<void> _pickThumbnail() async {
+    final FilePickerResult? result;
+    try {
+      result = await FilePicker.platform.pickFiles(
+        dialogTitle: 'Pick a thumbnail image',
+        type: FileType.custom,
+        allowedExtensions: const ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'],
+        withData: true,
+      );
+    } on Object catch (e) {
+      if (!mounted) return;
+      setState(() => _formError = 'Could not pick a thumbnail: $e');
+      return;
+    }
+    final PlatformFile? picked = result?.files.firstOrNull;
+    if (picked == null || !mounted) return;
+    if (picked.path == null && picked.bytes == null) {
+      setState(
+        () =>
+            _formError = 'That thumbnail could not be read. Try another file.',
+      );
+      return;
+    }
+    setState(() {
+      _pendingThumbnail = picked;
+      _thumbnailRemoved = false;
+      _formError = null;
+    });
+  }
+
   Future<void> _save() async {
     final String title = _titleController.text.trim();
     if (title.isEmpty) {
@@ -2181,6 +2367,21 @@ class _ReferenceEditorPageState extends State<ReferenceEditorPage> {
       } else if (_hasLocalFile) {
         path = widget.reference!.path;
       }
+      String? thumbnailPath = _thumbnailRemoved
+          ? null
+          : widget.reference?.thumbnailPath;
+      if (_pendingThumbnail != null) {
+        final PlatformFile pending = _pendingThumbnail!;
+        thumbnailPath = pending.path != null
+            ? await _repository.storeLocalReference(
+                File(pending.path!),
+                pending.name,
+              )
+            : await _repository.storeLocalReferenceBytes(
+                pending.bytes!,
+                pending.name,
+              );
+      }
       // Built directly (not copyWith) so clearing the linked work
       // really clears it — copyWith cannot set a nullable field
       // to null.
@@ -2194,6 +2395,7 @@ class _ReferenceEditorPageState extends State<ReferenceEditorPage> {
         workId: workId,
         categoryType: _category,
         categoryValue: categoryValue,
+        thumbnailPath: thumbnailPath,
         createdAt: widget.reference?.createdAt,
       );
       if (reference.id == null) {
@@ -2208,6 +2410,10 @@ class _ReferenceEditorPageState extends State<ReferenceEditorPage> {
       final String? oldLocal = _storedLocalName;
       if (oldLocal != null && oldLocal != path) {
         await _repository.deleteLocalReference(oldLocal);
+      }
+      final String? oldThumbnail = widget.reference?.thumbnailPath;
+      if (oldThumbnail != null && oldThumbnail != thumbnailPath) {
+        await _repository.deleteLocalReference(oldThumbnail);
       }
       if (mounted) Navigator.of(context).pop(true);
     } on Object catch (e) {
@@ -2434,6 +2640,47 @@ class _ReferenceEditorPageState extends State<ReferenceEditorPage> {
                 ),
                 enabled: !_saving,
               ),
+            if (_kind == StudioReferenceKind.file || isVideo) ...[
+              const SizedBox(height: 16),
+              const Text(
+                'Thumbnail (audio/video)',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                _pendingThumbnail != null
+                    ? _pendingThumbnail!.name
+                    : !_thumbnailRemoved &&
+                          widget.reference?.thumbnailPath != null
+                    ? 'Custom thumbnail assigned'
+                    : isVideo
+                    ? 'No thumbnail: a frame of the video is used.'
+                    : 'No thumbnail: the app icon is used for audio.',
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  FilledButton.tonal(
+                    onPressed: _saving ? null : _pickThumbnail,
+                    child: const Text('Pick thumbnail'),
+                  ),
+                  if (_pendingThumbnail != null ||
+                      (!_thumbnailRemoved &&
+                          widget.reference?.thumbnailPath != null)) ...[
+                    const SizedBox(width: 8),
+                    TextButton(
+                      onPressed: _saving
+                          ? null
+                          : () => setState(() {
+                              _pendingThumbnail = null;
+                              _thumbnailRemoved = true;
+                            }),
+                      child: const Text('Remove'),
+                    ),
+                  ],
+                ],
+              ),
+            ],
             const SizedBox(height: 16),
             TextField(
               controller: _noteController,

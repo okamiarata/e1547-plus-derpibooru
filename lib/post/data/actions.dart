@@ -160,7 +160,7 @@ extension PostDenying on PostSummary {
   }
 }
 
-enum PostType { image, video, unsupported }
+enum PostType { image, video, audio, unsupported }
 
 extension PostTyping on PostSummary {
   PostType get type {
@@ -172,17 +172,43 @@ extension PostTyping on PostSummary {
           return PostType.video;
         }
         return PostType.unsupported;
-      case 'swf':
+      case 'mp3':
+      case 'ogg':
+      case 'oga':
+      case 'opus':
+      case 'wav':
+      case 'flac':
+      case 'm4a':
+      case 'aac':
+        // Music (SoFurry/FA audio submissions): played by the
+        // same media_kit player as video, cover as the visual.
+        if (PlatformCapabilities.hasVideos) {
+          return PostType.audio;
+        }
         return PostType.unsupported;
-      default:
+      case 'jpg':
+      case 'jpeg':
+      case 'png':
+      case 'gif':
+      case 'webp':
+      case 'bmp':
+      case 'avif':
+      // Writing/text posts carry a cover image as preview.
+      case 'txt':
         return PostType.image;
+      default:
+        // Flash (swf), 3D viewers (glb/gltf/obj/stl/fbx),
+        // PDF and anything else complex: never rendered
+        // in-app; thumbnail + planet corner, opens in the
+        // browser / external viewer.
+        return PostType.unsupported;
     }
   }
 }
 
 extension PostVideoPlaying on Post {
   VideoPlayer? getVideo(BuildContext context) {
-    if (type == PostType.video && file != null) {
+    if ((type == PostType.video || type == PostType.audio) && file != null) {
       // An inactive subtree holds no player, so that a stack of post routes
       // cannot pin one video each.
       if (!TickerMode.valuesOf(context).enabled) return null;

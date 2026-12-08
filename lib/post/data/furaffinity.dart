@@ -286,9 +286,8 @@ furAffinitySearchPageInfo(Document doc) {
   if (isText || isAudio) {
     // Stories and music are document-backed: the file is the
     // download, the rendered page thumbnail (stories) or cover
-    // (music) is the preview. The audio stream URL is not used:
-    // e1547 has no audio post type, so the cover shows and the
-    // download action hands over the file.
+    // (music) is the preview. Music plays in the audio viewer
+    // (PostType.audio) with that cover as its visual.
     file = downloadUrl;
   } else {
     file = fullview ?? downloadUrl;

@@ -7,6 +7,7 @@ import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/data/links.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
+import 'package:open_filex/open_filex.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 /// Whether [url] points directly at a playable video file.
@@ -21,6 +22,72 @@ bool isDirectVideoUrl(String url) {
     '.m4v',
     '.mkv',
     '.avi',
+  }.any(path.endsWith);
+}
+
+/// Whether [url] points directly at a playable audio file.
+bool isDirectAudioUrl(String url) {
+  final Uri? uri = Uri.tryParse(url.trim());
+  if (uri == null || uri.host.isEmpty) return false;
+  final String path = uri.path.toLowerCase();
+  return const {
+    '.mp3',
+    '.ogg',
+    '.oga',
+    '.opus',
+    '.wav',
+    '.flac',
+    '.m4a',
+    '.aac',
+  }.any(path.endsWith);
+}
+
+bool _isAudioFile(File file) {
+  final String path = file.path.toLowerCase();
+  return const {
+    '.mp3',
+    '.ogg',
+    '.oga',
+    '.opus',
+    '.wav',
+    '.flac',
+    '.m4a',
+    '.aac',
+  }.any(path.endsWith);
+}
+
+/// Whether [url] is a PDF or other complex file (Flash, 3D…)
+/// that must open in an external viewer/browser, never render
+/// as an image or in the internal viewer.
+bool isExternalOnlyUrl(String url) {
+  final Uri? uri = Uri.tryParse(url.trim());
+  if (uri == null) return false;
+  final String path = uri.path.toLowerCase();
+  return const {
+    '.pdf',
+    '.swf',
+    '.glb',
+    '.gltf',
+    '.obj',
+    '.stl',
+    '.fbx',
+    '.blend',
+    '.usdz',
+  }.any(path.endsWith);
+}
+
+bool _isExternalOnlyFile(File file) {
+  final String path = file.path.toLowerCase();
+  return const {
+    '.pdf',
+    '.swf',
+    '.glb',
+    '.gltf',
+    '.obj',
+    '.stl',
+    '.fbx',
+    '.blend',
+    '.usdz',
   }.any(path.endsWith);
 }
 
@@ -45,6 +112,7 @@ Future<void> openMediaViewer(
   String? imageUrl,
   File? file,
   String? videoUrl,
+  String? audioUrl,
   String? posterUrl,
   String? caption,
   String? referer,
@@ -56,6 +124,7 @@ Future<void> openMediaViewer(
         imageUrl: imageUrl,
         file: file,
         videoUrl: videoUrl,
+        audioUrl: audioUrl,
         posterUrl: posterUrl,
         caption: caption,
         referer: referer,
@@ -71,6 +140,7 @@ class MediaViewerPage extends StatelessWidget {
     this.imageUrl,
     this.file,
     this.videoUrl,
+    this.audioUrl,
     this.posterUrl,
     this.caption,
     this.referer,
@@ -80,6 +150,7 @@ class MediaViewerPage extends StatelessWidget {
   final String? imageUrl;
   final File? file;
   final String? videoUrl;
+  final String? audioUrl;
   final String? posterUrl;
   final String? caption;
   final String? referer;
@@ -87,7 +158,7 @@ class MediaViewerPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final String? externalUrl = videoUrl ?? imageUrl;
+    final String? externalUrl = videoUrl ?? audioUrl ?? imageUrl;
     return Scaffold(
       appBar: TransparentAppBar(
         child: DefaultAppBar(
@@ -123,6 +194,32 @@ class MediaViewerPage extends StatelessWidget {
       if (_isVideoFile(localFile)) {
         return _DirectVideoPlayer(url: localFile.path);
       }
+      if (_isExternalOnlyFile(localFile)) {
+        return _ExternalOnlyCard(
+          label: localFile.path.toLowerCase().endsWith('.pdf')
+              ? 'PDF document'
+              : 'External file',
+          onOpen: () => OpenFilex.open(
+            localFile.path,
+            type: localFile.path.toLowerCase().endsWith('.pdf')
+                ? 'application/pdf'
+                : null,
+          ),
+        );
+      }
+      if (_isAudioFile(localFile)) {
+        // Imported audio with no assigned thumbnail: app icon.
+        return Center(
+          child: MediaAudioPlayer(
+            url: localFile.path,
+            fallback: Image.asset(
+              'assets/icon/app/icon.png',
+              width: 120,
+              height: 120,
+            ),
+          ),
+        );
+      }
       return InteractiveViewer(
         child: Center(
           child: Image.file(
@@ -131,6 +228,25 @@ class MediaViewerPage extends StatelessWidget {
             errorBuilder: (context, error, stackTrace) =>
                 const Icon(Icons.image_not_supported, size: 56),
           ),
+        ),
+      );
+    }
+    final String? audio = audioUrl?.trim();
+    if (audio != null && audio.isNotEmpty) {
+      return Center(
+        child: MediaAudioPlayer(
+          url: audio,
+          cover: posterUrl == null
+              ? null
+              : CachedNetworkImage(
+                  imageUrl: posterUrl!,
+                  httpHeaders: mediaHttpHeaders(posterUrl!),
+                  cacheManager: context.read<BaseCacheManager>(),
+                  fit: BoxFit.cover,
+                  errorWidget: (context, url, error) =>
+                      SiteFavicon(url: audio, size: 96),
+                ),
+          fallback: SiteFavicon(url: audio, size: 96),
         ),
       );
     }
@@ -148,6 +264,22 @@ class MediaViewerPage extends StatelessWidget {
       return const Center(child: Icon(Icons.image_not_supported, size: 56));
     }
     if (isDirectVideoUrl(image)) return _DirectVideoPlayer(url: image);
+    if (isExternalOnlyUrl(image)) {
+      return _ExternalOnlyCard(
+        label: image.toLowerCase().contains('.pdf')
+            ? 'PDF document'
+            : 'Web-only content',
+        onOpen: () => launch(image),
+      );
+    }
+    if (isDirectAudioUrl(image)) {
+      return Center(
+        child: MediaAudioPlayer(
+          url: image,
+          fallback: SiteFavicon(url: image, size: 96),
+        ),
+      );
+    }
     return InteractiveViewer(
       child: Center(
         child: CachedNetworkImage(
@@ -158,6 +290,38 @@ class MediaViewerPage extends StatelessWidget {
           placeholder: (context, url) => const HexagonalLoadingIndicator(),
           errorWidget: (context, url, error) =>
               const Icon(Icons.image_not_supported, size: 56),
+        ),
+      ),
+    );
+  }
+}
+
+class _ExternalOnlyCard extends StatelessWidget {
+  const _ExternalOnlyCard({required this.label, required this.onOpen});
+
+  final String label;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.public, size: 64),
+              const SizedBox(height: 12),
+              Text(label, style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 12),
+              FilledButton.icon(
+                onPressed: onOpen,
+                icon: const Icon(Icons.open_in_new),
+                label: const Text('Open externally'),
+              ),
+            ],
+          ),
         ),
       ),
     );

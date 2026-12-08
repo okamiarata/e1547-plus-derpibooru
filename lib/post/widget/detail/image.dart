@@ -95,7 +95,9 @@ class PostDetailImageActions extends StatelessWidget {
 
     Widget muteButton() {
       return CrossFade.builder(
-        showChild: post.type == PostType.video && post.file != null,
+        showChild:
+            (post.type == PostType.video || post.type == PostType.audio) &&
+            post.file != null,
         builder: (context) => const Card(
           elevation: 0,
           color: Colors.black12,
@@ -128,7 +130,8 @@ class PostDetailImageActions extends StatelessWidget {
     }
 
     Widget? fullscreenButton() {
-      if (post.type != PostType.video || onTap == null) {
+      if ((post.type != PostType.video && post.type != PostType.audio) ||
+          onTap == null) {
         return null;
       }
       return CrossFade.builder(
@@ -236,8 +239,13 @@ class PostDetailImageDisplay extends StatelessWidget {
             child: ImageCacheSizeProvider(
               size: context.watch<ImageCacheSize?>()?.size,
               child: switch (post.type) {
-                PostType.video => PostDetailVideo(post: post),
-                _ => PostDetailImage(post: post),
+                PostType.video || PostType.audio => PostDetailVideo(post: post),
+                PostType.unsupported => PostAudioCover(
+                  post: post,
+                  fit: BoxFit.contain,
+                  fallbackIcon: Icons.public,
+                ),
+                PostType.image => PostDetailImage(post: post),
               },
             ),
           ),

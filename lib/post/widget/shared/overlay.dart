@@ -27,7 +27,6 @@ IconData? postFileIcon(BuildContext context, PostSummary post) {
         ? null
         : _postUnavailableIcon(context);
   }
-  if (post.type == PostType.unsupported) return _postUnsupportedIcon;
   return null;
 }
 

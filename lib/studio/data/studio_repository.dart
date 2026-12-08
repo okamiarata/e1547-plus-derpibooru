@@ -333,6 +333,9 @@ class StudioRepository {
       if (reference.isLocal) {
         await deleteLocalReference(reference.path);
       }
+      if (reference.thumbnailPath != null) {
+        await deleteLocalReference(reference.thumbnailPath!);
+      }
     }
     await database.customStatement(
       'DELETE FROM studio_references_table WHERE work_id = ?',
@@ -387,6 +390,7 @@ class StudioRepository {
     'work_id',
     'category_type',
     'category_value',
+    'thumbnail_path',
     'created_at',
   ];
 
@@ -399,6 +403,7 @@ class StudioRepository {
     reference.workId,
     reference.categoryType.name,
     reference.categoryValue,
+    reference.thumbnailPath,
     reference.createdAt.toIso8601String(),
   ];
 

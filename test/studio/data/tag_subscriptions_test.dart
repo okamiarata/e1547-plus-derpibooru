@@ -36,8 +36,8 @@ void main() {
 
     tearDown(() => sqlite.close());
 
-    test('schemaVersion is 27 and tag_feed_settings exists', () async {
-      expect(sqlite.schemaVersion, 27);
+    test('schemaVersion is 28 and tag_feed_settings exists', () async {
+      expect(sqlite.schemaVersion, 28);
       // Touch the database so onCreate runs, then ask sqlite.
       await tags.all();
       final List<QueryRow> rows = await sqlite
@@ -451,7 +451,7 @@ void main() {
 
       // Reopen with the app database: the 24 -> 26 upgrade runs.
       final AppDatabase sqlite = AppDatabase(NativeDatabase(file));
-      expect(sqlite.schemaVersion, 27);
+      expect(sqlite.schemaVersion, 28);
       final FeedRepository feeds = FeedRepository(database: sqlite);
       final List<FeedSubscription> kept = await feeds.all();
       expect(kept, hasLength(1));

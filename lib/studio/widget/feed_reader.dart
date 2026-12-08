@@ -103,7 +103,13 @@ String feedReaderMediaBlock(FeedItem item) {
           'src="${_escapeAttribute(media)}"></video></div>';
     }
     if (item.kind == FeedItemKind.audio) {
-      return '<div class="media"><audio controls preload="metadata" '
+      // Cover first (the episode/track thumbnail); without one
+      // the card/reader header already carries the source icon.
+      final String cover = item.imageUrl == null
+          ? ''
+          : '<img src="${_escapeAttribute(item.imageUrl!)}" alt="">';
+      return '<div class="media">$cover<audio controls '
+          'preload="metadata" '
           'src="${_escapeAttribute(media)}"></audio></div>';
     }
   }

@@ -63,6 +63,7 @@ class StudioReference {
     this.workId,
     this.categoryType = StudioReferenceCategory.work,
     this.categoryValue = '',
+    this.thumbnailPath,
     DateTime? createdAt,
   }) : createdAt = createdAt ?? _epoch;
 
@@ -95,6 +96,7 @@ class StudioReference {
       workId: workId,
       categoryType: categoryType,
       categoryValue: row['category_value'] as String? ?? '',
+      thumbnailPath: row['thumbnail_path'] as String?,
       createdAt: parseDate(row['created_at']),
     );
   }
@@ -132,6 +134,11 @@ class StudioReference {
   /// is `custom`, '' when it is `work`.
   final String categoryValue;
 
+  /// User-assigned thumbnail image file name in the
+  /// `studio_references/` folder (imported audio/video), or
+  /// null: audio then shows the app icon and video a frame.
+  final String? thumbnailPath;
+
   final DateTime createdAt;
 
   bool get isLocal => kind == StudioReferenceKind.file;
@@ -163,6 +170,7 @@ class StudioReference {
     'work_id': workId,
     'category_type': categoryType.name,
     'category_value': categoryValue,
+    'thumbnail_path': thumbnailPath,
     'created_at': createdAt.toIso8601String(),
   };
 
@@ -176,11 +184,13 @@ class StudioReference {
     int? workId,
     StudioReferenceCategory? categoryType,
     String? categoryValue,
+    String? thumbnailPath,
     DateTime? createdAt,
 
     /// Clears [medium] (copyWith cannot set a nullable field to
     /// null on its own).
     bool clearMedium = false,
+    bool clearThumbnail = false,
   }) => StudioReference(
     id: id ?? this.id,
     title: title ?? this.title,
@@ -191,6 +201,9 @@ class StudioReference {
     workId: workId ?? this.workId,
     categoryType: categoryType ?? this.categoryType,
     categoryValue: categoryValue ?? this.categoryValue,
+    thumbnailPath: clearThumbnail
+        ? null
+        : (thumbnailPath ?? this.thumbnailPath),
     createdAt: createdAt ?? this.createdAt,
   );
 }
