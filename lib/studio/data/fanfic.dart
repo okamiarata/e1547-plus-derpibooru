@@ -1,44 +1,67 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:e1547/post/data/sofurry.dart';
 import 'package:e1547/settings/settings.dart';
+import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/data/character_story.dart';
 import 'package:e1547/studio/data/feed.dart';
 import 'package:e1547/studio/data/journal_block.dart';
 import 'package:e1547/studio/data/note.dart';
 import 'package:e1547/studio/data/repository.dart';
+import 'package:e1547/studio/data/wiki_article.dart';
+import 'package:html/dom.dart' as dom;
+import 'package:html/parser.dart' as html_parser;
 
-/// Fanfics, phase 1: Fimfiction only, import by URL/ID.
+/// Fanfic import/search data for Characters mode.
 ///
-/// What phase 1 deliberately does NOT do (see the fanfics
-/// evaluation in the goal's hidden files):
+/// Sources:
+/// - Fimfiction: metadata from the unauthenticated API v1;
+///   tags and chapter text are read from the public story /
+///   chapter-download HTML when the phone transport can reach
+///   it (plain HTTP first, then the hidden WebView document
+///   reader). No Fimfiction account/session is created: the
+///   public pages are guest-readable in a browser, and the
+///   API key route would need a client secret that must not
+///   ship in the APK. When Cloudflare still refuses, chapters
+///   import as honest metadata + link, labelled Fimfiction.
+/// - DeviantArt: oEmbed metadata/tags guest; full literature /
+///   journal HTML through the official `deviation/content`
+///   endpoint when the existing Gallery OAuth session is
+///   available. The same saved session is reused — fanfics
+///   never ask for a second DeviantArt login.
+/// - SoFurry: direct Writing import from `/s/<id>.data`,
+///   reusing the existing Gallery PAT/OAuth/Guest session.
+///   Adult/private Writing follows whatever that session can
+///   see; guest stays Clean-only.
 ///
-/// - No search: Fimfiction has no proven search endpoint (the
-///   web search is HTML behind Cloudflare).
-/// - No chapter text: the chapter/story HTML downloads answer
-///   403 "Just a moment..." (Cloudflare) to plain HTTP, verified
-///   live from the VM on 2026-12-07. Imported chapters therefore
-///   carry honest metadata blocks plus the link to read the
-///   chapter on Fimfiction — never a fake body, and no
-///   Cloudflare bypass is attempted.
-/// - No Furry Writers' Guild (a guild blog, not a fiction
-///   host) and no Wattpad (its terms forbid scraping; that
-///   needs an explicit decision first).
-///
-/// The metadata comes from the unauthenticated API v1
-/// (`GET /api/story.php?story=<id>`), which passes Cloudflare
-/// cleanly and returns title, author, rating, status, word
-/// count, cover and the full chapter list (id, title, words,
-/// link, date). It returns no tags/characters and no chapter
-/// text. An invalid id answers HTTP 200 with
-/// `{"error":"Invalid story id"}` — the body is checked, not
-/// just the status.
+/// Imported chapter text is stored as the same Journal blocks
+/// used by Journals/Stories. Re-import/update refreshes
+/// recognisable metadata-only placeholder chapters with real
+/// text, without overwriting chapters the user edited.
 const String fimfictionSource = 'fimfiction';
 
 const String fimfictionSourceLabel = 'Fimfiction';
 
 const String deviantArtSource = 'deviantart';
+
+const String deviantArtSourceLabel = 'DeviantArt';
+
+const String soFurrySource = 'sofurry';
+
+const String soFurrySourceLabel = 'SoFurry';
+
+/// Human label for a stored fanfic [source] key.
+String fanficSourceLabel(String? source) => switch (source) {
+  fimfictionSource => fimfictionSourceLabel,
+  deviantArtSource => deviantArtSourceLabel,
+  soFurrySource => soFurrySourceLabel,
+  'epub' => 'EPUB',
+  'pdf' => 'PDF',
+  _ => source ?? '',
+};
 
 class FanficException implements Exception {
   const FanficException(this.message);
@@ -49,8 +72,33 @@ class FanficException implements Exception {
   String toString() => message;
 }
 
-/// One chapter of a remote fanfic, as the source lists it
-/// (metadata only — phase 1 has no chapter text, see above).
+/// Saved Gallery sessions reused by fanfic import/search.
+/// Stores are shared with the Gallery client when the chosen
+/// identity is active, or kept per identity by the resolver;
+/// [flush] waits for silent header persistence after a token
+/// refresh.
+class FanficSessions {
+  const FanficSessions({
+    this.deviantArt,
+    this.soFurry,
+    this.deviantArtUsername,
+    this.soFurryUsername,
+    this.flush,
+  });
+
+  final DeviantArtSessionStore? deviantArt;
+  final SoFurrySessionStore? soFurry;
+  final String? deviantArtUsername;
+  final String? soFurryUsername;
+  final Future<void> Function()? flush;
+
+  bool get deviantArtSignedIn => deviantArt?.hasSession ?? false;
+  bool get soFurrySignedIn => soFurry?.hasSession ?? false;
+}
+
+/// One chapter of a remote fanfic. [blocks] carries the real
+/// chapter text when the source served it; empty means the
+/// chapter imports as metadata + source link.
 class FanficChapterMeta {
   const FanficChapterMeta({
     required this.externalId,
@@ -58,23 +106,40 @@ class FanficChapterMeta {
     this.words = 0,
     this.link = '',
     this.dateModified,
+    this.blocks = const [],
   });
 
   final String externalId;
-
   final String title;
-
   final int words;
 
   /// The chapter's reading URL on the source site.
   final String link;
-
   final DateTime? dateModified;
+  final List<JournalBlock> blocks;
+
+  bool get hasText => blocks.any(
+    (block) =>
+        block.type == JournalBlockType.text && block.text.trim().isNotEmpty,
+  );
+
+  FanficChapterMeta copyWith({
+    String? title,
+    int? words,
+    String? link,
+    List<JournalBlock>? blocks,
+  }) => FanficChapterMeta(
+    externalId: externalId,
+    title: title ?? this.title,
+    words: words ?? this.words,
+    link: link ?? this.link,
+    dateModified: dateModified,
+    blocks: blocks ?? this.blocks,
+  );
 }
 
-/// A remote fanfic's metadata, ready to import as a
-/// [CharacterStory] (kind fanfic) plus one [CharacterChapter]
-/// per entry in [chapters].
+/// A remote fanfic ready to import as a [CharacterStory]
+/// (kind fanfic) plus one [CharacterChapter] per chapter.
 class FanficStory {
   const FanficStory({
     required this.externalId,
@@ -90,61 +155,223 @@ class FanficStory {
     this.description = '',
     this.coverUrl,
     this.wordCount = 0,
+    this.tags = const [],
     this.chapters = const [],
+    this.contentNote,
   });
 
   final String externalId;
-
   final String title;
-
   final String author;
-
   final String? authorUrl;
 
-  /// The source key stored on the imported story
-  /// ([fimfictionSource] in phase 1).
+  /// Stored source key: [fimfictionSource], [deviantArtSource]
+  /// or [soFurrySource].
   final String source;
 
-  /// The story's canonical URL on the source site.
+  /// Canonical URL on the source site.
   final String sourceUrl;
 
-  /// The source's content rating text ("Everyone", "Teen",
-  /// "Mature" on Fimfiction).
+  /// Source rating text (Everyone/Teen/Mature, adult, Adult…).
   final String rating;
-
   final int ratingValue;
 
-  /// The source's status text ("Complete" / "Incomplete").
+  /// Source status text ("Complete" / "Incomplete").
   final String status;
-
   final String synopsis;
-
-  /// The long description with BBCode stripped to plain text.
   final String description;
-
   final String? coverUrl;
-
   final int wordCount;
 
+  /// Remote tags/categories/characters, normalised to the
+  /// space-free tag shape Stories already uses.
+  final List<String> tags;
   final List<FanficChapterMeta> chapters;
+
+  /// Honest preview note when chapter text could not be
+  /// fetched (guest limit, Cloudflare, …).
+  final String? contentNote;
 
   bool get finished => status.toLowerCase() == 'complete';
 
-  /// Mature (rating value 2 on Fimfiction) imports as NSFW, so
-  /// the existing hide-NSFW switch guards it like any other
-  /// NSFW story. The API serves mature metadata without a
-  /// login, so this flag is what keeps it from showing
-  /// unannounced.
-  bool get nsfw => ratingValue >= 2 || rating.toLowerCase() == 'mature';
+  bool get hasChapterText => chapters.any((chapter) => chapter.hasText);
+
+  /// Mature/Adult imports as NSFW so the hide-NSFW switch
+  /// guards it like any other NSFW story.
+  bool get nsfw {
+    if (ratingValue >= 2) return true;
+    final String value = rating.toLowerCase();
+    return value.contains('mature') ||
+        value.contains('adult') ||
+        value == 'explicit';
+  }
+
+  FanficStory copyWith({
+    String? title,
+    String? author,
+    String? authorUrl,
+    String? rating,
+    int? ratingValue,
+    String? status,
+    String? synopsis,
+    String? description,
+    String? coverUrl,
+    int? wordCount,
+    List<String>? tags,
+    List<FanficChapterMeta>? chapters,
+    String? contentNote,
+  }) => FanficStory(
+    externalId: externalId,
+    title: title ?? this.title,
+    author: author ?? this.author,
+    authorUrl: authorUrl ?? this.authorUrl,
+    source: source,
+    sourceUrl: sourceUrl,
+    rating: rating ?? this.rating,
+    ratingValue: ratingValue ?? this.ratingValue,
+    status: status ?? this.status,
+    synopsis: synopsis ?? this.synopsis,
+    description: description ?? this.description,
+    coverUrl: coverUrl ?? this.coverUrl,
+    wordCount: wordCount ?? this.wordCount,
+    tags: tags ?? this.tags,
+    chapters: chapters ?? this.chapters,
+    contentNote: contentNote ?? this.contentNote,
+  );
 }
 
-/// Parses a Fimfiction story id from what the user pasted: a
-/// bare id (`289663`) or a story/chapter/download URL
-/// (`https://www.fimfiction.net/story/289663/summer-island`,
-/// `.../story/289663/1/summer-island/summer-island`,
-/// `.../story/download/289663/html`). Anything else — another
-/// host, a search URL, free text — returns null: phase 1
-/// imports by URL/ID only, it does not search.
+/// One fanfic search result, before the full story is fetched
+/// for preview/import.
+class FanficSearchResult {
+  const FanficSearchResult({
+    required this.source,
+    required this.externalId,
+    required this.url,
+    required this.title,
+    this.author = '',
+    this.coverUrl,
+    this.rating = '',
+    this.nsfw = false,
+    this.wordCount = 0,
+    this.status = '',
+    this.synopsis = '',
+    this.tags = const [],
+  });
+
+  final String source;
+  final String externalId;
+  final String url;
+  final String title;
+  final String author;
+  final String? coverUrl;
+  final String rating;
+  final bool nsfw;
+  final int wordCount;
+  final String status;
+  final String synopsis;
+  final List<String> tags;
+}
+
+/// One page of fanfic search: results plus per-source errors,
+/// so one source refusing never hides the others.
+class FanficSearchPage {
+  const FanficSearchPage({
+    this.results = const [],
+    this.errors = const {},
+    this.hasMore = false,
+  });
+
+  final List<FanficSearchResult> results;
+
+  /// Source key → readable error for that source only.
+  final Map<String, String> errors;
+  final bool hasMore;
+}
+
+/// Normalises remote tag labels to Stories' space-free tags,
+/// dropping empties and duplicates (order preserved).
+List<String> normalizeFanficTags(Iterable<Object?> raw) {
+  final List<String> tags = [];
+  final Set<String> seen = {};
+  for (final Object? item in raw) {
+    String? label;
+    if (item is String) {
+      label = item;
+    } else if (item is Map) {
+      label =
+          (item['name'] ?? item['tag_name'] ?? item['title'] ?? item['label'])
+              ?.toString();
+    } else if (item != null) {
+      label = item.toString();
+    }
+    if (label == null) continue;
+    for (final String part in label.split(',')) {
+      final String tag = part
+          .trim()
+          .toLowerCase()
+          .replaceAll(RegExp(r'\s+'), '_')
+          .replaceAll(RegExp(r'^_+|_+$'), '');
+      if (tag.isNotEmpty && seen.add(tag)) tags.add(tag);
+    }
+  }
+  return tags;
+}
+
+List<String> _tagsFromPayload(Object? value) {
+  if (value is List) return normalizeFanficTags(value);
+  if (value is String) return normalizeFanficTags([value]);
+  if (value is Map) return normalizeFanficTags(value.values);
+  return const [];
+}
+
+List<String> _mergeTags(Iterable<List<String>> groups) =>
+    normalizeFanficTags([for (final List<String> group in groups) ...group]);
+
+int _wordCountOfBlocks(List<JournalBlock> blocks) {
+  int words = 0;
+  for (final JournalBlock block in blocks) {
+    final String text = block.text.trim();
+    if (text.isNotEmpty) words += text.split(RegExp(r'\s+')).length;
+  }
+  return words;
+}
+
+/// Converts source HTML to Journal blocks, dropping page
+/// chrome. Reuses the wiki HTML converter so links/images
+/// behave exactly like Journals/Wikis.
+List<JournalBlock> fanficBlocksFromHtml(String html, {String? baseUrl}) {
+  if (html.trim().isEmpty) return const [];
+  return wikiArticleBlocksFromHtml(html, baseUrl: baseUrl)
+      .where(
+        (block) =>
+            block.type != JournalBlockType.text || block.text.trim().isNotEmpty,
+      )
+      .toList();
+}
+
+/// Converts plain text (or HTML, detected by tags) to blocks:
+/// blank lines split paragraphs.
+List<JournalBlock> fanficBlocksFromText(String text, {String? baseUrl}) {
+  final String trimmed = text.trim();
+  if (trimmed.isEmpty) return const [];
+  if (RegExp(
+    r'<(?:p|div|br|h[1-6]|ul|ol|blockquote)[\s>]',
+    caseSensitive: false,
+  ).hasMatch(trimmed)) {
+    final List<JournalBlock> blocks = fanficBlocksFromHtml(
+      trimmed,
+      baseUrl: baseUrl,
+    );
+    if (blocks.isNotEmpty) return blocks;
+  }
+  return [
+    for (final String paragraph in trimmed.split(RegExp(r'\n\s*\n')))
+      if (paragraph.trim().isNotEmpty) JournalBlock.text(paragraph.trim()),
+  ];
+}
+
+/// Parses a Fimfiction story id from a bare id or story /
+/// chapter / download URL. Anything else returns null.
 int? parseFimfictionStoryId(String input) {
   final String trimmed = input.trim();
   if (trimmed.isEmpty) return null;
@@ -157,7 +384,6 @@ int? parseFimfictionStoryId(String input) {
   final String host = uri.host.toLowerCase();
   if (host != 'fimfiction.net' && host != 'www.fimfiction.net') return null;
   final List<String> segments = uri.pathSegments;
-  // /story/<id>/... and /story/download/<id>/...
   if (segments.length >= 2 && segments[0] == 'story') {
     final int idIndex = segments[1] == 'download' ? 2 : 1;
     if (segments.length > idIndex) {
@@ -168,13 +394,39 @@ int? parseFimfictionStoryId(String input) {
   return null;
 }
 
-/// True when [url] is a Fimfiction story URL (the fanfic
-/// analogue of `isWikiArticleUrl`).
+/// The canonical DeviantArt deviation URL in [input], or null.
+String? parseDeviantArtDeviationUrl(String input) {
+  final Uri? uri = Uri.tryParse(input.trim());
+  if (uri == null || !uri.hasScheme) return null;
+  final String host = uri.host.toLowerCase();
+  if (host != 'deviantart.com' && host != 'www.deviantart.com') return null;
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  if (segments.length >= 3 && segments[1] == 'art') {
+    return 'https://www.deviantart.com/${segments[0]}/art/${segments[2]}';
+  }
+  return null;
+}
+
+/// The SoFurry submission id in [input], or null.
+String? parseSoFurrySubmissionId(String input) {
+  final SoFurryLink? parsed = parseSoFurryLink(input.trim());
+  if (parsed == null || parsed.kind != 'post') return null;
+  final String? id = parsed.submissionId;
+  return id == null || id.isEmpty ? null : id;
+}
+
+/// True when [input] is a fanfic link/ID the importer accepts.
+bool isFanficImportInput(String input) =>
+    parseFimfictionStoryId(input) != null ||
+    parseDeviantArtDeviationUrl(input) != null ||
+    parseSoFurrySubmissionId(input) != null;
+
+/// True when [url] is a Fimfiction story URL.
 bool isFanficUrl(String url) => parseFimfictionStoryId(url) != null;
 
-/// Strips BBCode (`[i]…[/i]`, `[url=…]text[/url]`, …) to plain
-/// text: Fimfiction's long description is BBCode, not HTML.
-/// Link targets are dropped, their text kept.
+/// Strips BBCode to plain text (Fimfiction descriptions).
 String stripBbCode(String input) {
   String text = input.replaceAll('\r\n', '\n');
   text = text.replaceAllMapped(
@@ -189,9 +441,83 @@ String stripBbCode(String input) {
   return text.trim();
 }
 
-/// Parses one API v1 story payload. Throws [FanficException]
-/// on the `{"error": …}` body (HTTP 200!) and on payloads
-/// without a story object.
+String _htmlToPlainText(String? html) {
+  if (html == null || html.trim().isEmpty) return '';
+  final dom.Document document = html_parser.parse(html);
+  return (document.body?.text ?? '').replaceAll(RegExp(r'[ \t]+'), ' ').trim();
+}
+
+/// Tags/categories/characters from a Fimfiction story page.
+/// The API v1 payload carries none, so the public HTML is the
+/// source: tag anchors and the story-tags box.
+List<String> fimfictionTagsFromHtml(String html) {
+  final dom.Document document = html_parser.parse(html);
+  final List<String> labels = [];
+  for (final dom.Element anchor in document.querySelectorAll('a[href]')) {
+    final String href = anchor.attributes['href'] ?? '';
+    final bool tagLink =
+        href.contains('/tag/') ||
+        href.contains('tags=') ||
+        href.contains('/stories?') && href.contains('tag');
+    if (!tagLink) continue;
+    final String label = anchor.text.trim();
+    if (label.isNotEmpty && label.length <= 60) labels.add(label);
+  }
+  for (final dom.Element box in document.querySelectorAll(
+    '.story-tags, .story-card__tags, .tags, .categories, .characters',
+  )) {
+    for (final dom.Element item in box.querySelectorAll('a, li')) {
+      final String label = item.text.trim();
+      if (label.isNotEmpty && label.length <= 60) labels.add(label);
+    }
+  }
+  return normalizeFanficTags(labels);
+}
+
+/// Chapter blocks from a Fimfiction chapter/download page:
+/// the chapter body when present, else the cleaned document
+/// body. Returns empty for challenge/login pages.
+List<JournalBlock> fimfictionChapterBlocksFromHtml(String html) {
+  if (html.trim().isEmpty) return const [];
+  final String lower = html.toLowerCase();
+  if (lower.contains('just a moment') ||
+      lower.contains('cf-challenge') ||
+      lower.contains('attention required')) {
+    return const [];
+  }
+  final dom.Document document = html_parser.parse(html);
+  for (final String selector in const [
+    '.chapter-body',
+    '#chapter-body',
+    '.chapter_content',
+    '.chapter-content',
+    '.story-chapter-body',
+    'article',
+  ]) {
+    final dom.Element? element = document.querySelector(selector);
+    if (element != null && element.text.trim().length >= 40) {
+      return fanficBlocksFromHtml(
+        element.outerHtml,
+        baseUrl: 'https://www.fimfiction.net',
+      );
+    }
+  }
+  final dom.Element? body = document.body;
+  if (body == null) return const [];
+  for (final dom.Element chrome in body.querySelectorAll(
+    'script, style, nav, header, footer, form, .navbar, .footer, .sidebar',
+  )) {
+    chrome.remove();
+  }
+  if (body.text.trim().length < 40) return const [];
+  return fanficBlocksFromHtml(
+    body.outerHtml,
+    baseUrl: 'https://www.fimfiction.net',
+  );
+}
+
+/// Parses one Fimfiction API v1 story payload. Throws on the
+/// `{"error": …}` body (HTTP 200!) and missing story objects.
 FanficStory parseFimfictionStoryJson(Map<String, dynamic> json) {
   final Object? error = json['error'];
   if (error != null) {
@@ -244,6 +570,12 @@ FanficStory parseFimfictionStoryJson(Map<String, dynamic> json) {
       : asString(story['image']);
   final String description = stripBbCode(asString(story['description']));
   final String shortDescription = asString(story['short_description']);
+  final List<String> tags = _mergeTags([
+    _tagsFromPayload(story['tags']),
+    _tagsFromPayload(story['categories']),
+    _tagsFromPayload(story['characters']),
+    _tagsFromPayload(story['genres']),
+  ]);
 
   return FanficStory(
     externalId: '${asInt(story['id'])}',
@@ -260,13 +592,161 @@ FanficStory parseFimfictionStoryJson(Map<String, dynamic> json) {
     description: description,
     coverUrl: cover.isEmpty ? null : cover,
     wordCount: asInt(story['words']),
+    tags: tags,
     chapters: chapters,
   );
 }
 
-/// The Fimfiction API v1 client. One endpoint, no auth.
+/// DeviantArt fanfic metadata from oEmbed (guest): title,
+/// author, thumbnail, safety and tags. Chapter text is added
+/// by [FanficClient] through the official API when the saved
+/// Gallery session exists.
+FanficStory deviantArtFanficFromOEmbed(
+  Map<String, dynamic> json, {
+  required String url,
+}) {
+  final String title = json['title']?.toString() ?? 'Untitled';
+  final String author = json['author_name']?.toString() ?? '';
+  final String? thumbnail = json['thumbnail_url']?.toString();
+  final DeviantArtLink? parsed = parseDeviantArtLink(url);
+  final String id = parsed?.deviationId?.toString() ?? url.split('-').last;
+  final String rating = json['safety']?.toString() ?? '';
+  return FanficStory(
+    externalId: id,
+    title: title,
+    author: author,
+    authorUrl: json['author_url']?.toString(),
+    source: deviantArtSource,
+    sourceUrl: url,
+    rating: rating,
+    synopsis: _htmlToPlainText(json['description']?.toString()),
+    coverUrl: (thumbnail == null || thumbnail.isEmpty) ? null : thumbnail,
+    tags: _tagsFromPayload(json['tags']),
+    chapters: [FanficChapterMeta(externalId: id, title: title, link: url)],
+  );
+}
+
+/// SoFurry Writing submission payload → fanfic. Pure, so the
+/// detail shape is unit-testable without the network.
+FanficStory soFurryFanficFromSubmission(
+  Map<String, dynamic> submission, {
+  required String submissionId,
+}) {
+  String? stringOf(Object? value) {
+    final String text = value?.toString().trim() ?? '';
+    return text.isEmpty ? null : text;
+  }
+
+  int intOf(Object? value) =>
+      value is int ? value : int.tryParse('${value ?? ''}') ?? 0;
+
+  final Map<String, dynamic> author = submission['author'] is Map
+      ? Map<String, dynamic>.from(submission['author'] as Map)
+      : const {};
+  final String? handle = stringOf(author['handle']);
+  final String authorName = stringOf(author['username']) ?? handle ?? '';
+  final String title = stringOf(submission['title']) ?? 'Untitled';
+  final String descriptionHtml = stringOf(submission['description']) ?? '';
+  final String description = _htmlToPlainText(descriptionHtml);
+  final Object? rawRating = submission['rating'];
+  final int ratingValue = intOf(rawRating);
+  final String rating = switch (ratingValue) {
+    >= 20 => 'Adult',
+    >= 10 => 'Mature',
+    _ =>
+      stringOf(rawRating)?.toLowerCase() == 'adult'
+          ? 'Adult'
+          : stringOf(rawRating)?.toLowerCase() == 'mature'
+          ? 'Mature'
+          : 'Clean',
+  };
+  final String url = soFurryPostUrl(submissionId);
+  final List<Object?> content = submission['content'] is List
+      ? submission['content'] as List<Object?>
+      : const [];
+  final List<FanficChapterMeta> chapters = [];
+  int wordCount = 0;
+  for (int index = 0; index < content.length; index++) {
+    final Object? raw = content[index];
+    if (raw is! Map) continue;
+    final Map<String, dynamic> file = Map<String, dynamic>.from(raw);
+    String text = '';
+    for (final String key in const ['text', 'body', 'content', 'html']) {
+      final String? value = stringOf(file[key]);
+      if (value != null) {
+        text = value;
+        break;
+      }
+    }
+    if (text.isEmpty) continue;
+    final List<JournalBlock> blocks = fanficBlocksFromText(
+      text,
+      baseUrl: soFurryBaseUrl,
+    );
+    if (blocks.isEmpty) continue;
+    final Map<String, dynamic> meta = file['meta'] is Map
+        ? Map<String, dynamic>.from(file['meta'] as Map)
+        : const {};
+    final int words = intOf(meta['wordCount']) > 0
+        ? intOf(meta['wordCount'])
+        : _wordCountOfBlocks(blocks);
+    wordCount += words;
+    chapters.add(
+      FanficChapterMeta(
+        externalId: index == 0 ? submissionId : '$submissionId#$index',
+        title: stringOf(file['title']) ?? title,
+        words: words,
+        link: url,
+        blocks: blocks,
+      ),
+    );
+  }
+  if (chapters.isEmpty) {
+    // Writing whose text rides in the description, or a
+    // non-Writing submission imported directly: the
+    // description is the content we have; never invent more.
+    final List<JournalBlock> blocks = descriptionHtml.isEmpty
+        ? const []
+        : fanficBlocksFromText(descriptionHtml, baseUrl: soFurryBaseUrl);
+    wordCount = _wordCountOfBlocks(blocks);
+    chapters.add(
+      FanficChapterMeta(
+        externalId: submissionId,
+        title: title,
+        words: wordCount,
+        link: url,
+        blocks: blocks,
+      ),
+    );
+  }
+  return FanficStory(
+    externalId: submissionId,
+    title: title,
+    author: authorName,
+    authorUrl: handle == null ? null : soFurryUserUrl(handle),
+    source: soFurrySource,
+    sourceUrl: url,
+    rating: rating,
+    ratingValue: ratingValue,
+    synopsis: description,
+    description: description,
+    coverUrl:
+        stringOf(submission['coverUrl']) ?? stringOf(submission['thumbUrl']),
+    wordCount: wordCount,
+    tags: _tagsFromPayload(submission['tags']),
+    chapters: chapters,
+    contentNote: chapters.any((chapter) => chapter.hasText)
+        ? null
+        : 'SoFurry did not serve the Writing text for this '
+              'submission to the app; it imports as metadata + link.',
+  );
+}
+
+/// Fanfic client: import by link/ID and search, reusing the
+/// saved Gallery sessions in [sessions].
 class FanficClient {
-  FanficClient({Dio? dio}) : _dio = dio ?? _defaultDio();
+  FanficClient({Dio? dio, this.sessions = const FanficSessions()})
+    : _dio = dio ?? _defaultDio();
 
   static Dio _defaultDio() => Dio(
     BaseOptions(
@@ -277,18 +757,46 @@ class FanficClient {
   );
 
   final Dio _dio;
+  final FanficSessions sessions;
 
-  /// Fetches the story [input] names (a URL or a bare ID).
+  /// Fetches the story [input] names (Fimfiction URL/ID,
+  /// DeviantArt deviation URL, or SoFurry submission URL),
+  /// with chapter text and tags when the source serves them.
   Future<FanficStory> fetchStory(String input) async {
     final String? deviantArtUrl = parseDeviantArtDeviationUrl(input);
     if (deviantArtUrl != null) return _fetchDeviantArt(deviantArtUrl);
+    final String? soFurryId = parseSoFurrySubmissionId(input);
+    if (soFurryId != null) return _fetchSoFurry(soFurryId);
     final int? id = parseFimfictionStoryId(input);
     if (id == null) {
       throw const FanficException(
-        'Paste a Fimfiction story URL or ID, or a DeviantArt '
-        'deviation URL — search is not available for fanfics yet.',
+        'Paste a Fimfiction story URL or ID, a DeviantArt '
+        'deviation URL, or a SoFurry submission URL.',
       );
     }
+    return _fetchFimfiction(id);
+  }
+
+  /// Fetches by stored source + external id/URL (update path:
+  /// a DeviantArt/SoFurry id alone is not a Fimfiction id).
+  Future<FanficStory> fetchStoryBySource(
+    String source,
+    String externalId, {
+    String? sourceUrl,
+  }) {
+    if (sourceUrl != null && sourceUrl.isNotEmpty) {
+      return fetchStory(sourceUrl);
+    }
+    return switch (source) {
+      deviantArtSource => throw const FanficException(
+        'This DeviantArt import has no source URL to update from.',
+      ),
+      soFurrySource => _fetchSoFurry(externalId.split('#').first),
+      _ => fetchStory(externalId),
+    };
+  }
+
+  Future<FanficStory> _fetchFimfiction(int id) async {
     final Response<String> response;
     try {
       response = await _dio.get<String>(
@@ -301,10 +809,9 @@ class FanficClient {
         'Could not reach Fimfiction (${error.response?.statusCode ?? error.type.name}) — check the connection and try again.',
       );
     }
-    final String body = response.data ?? '';
     final Object? decoded;
     try {
-      decoded = jsonDecode(body);
+      decoded = jsonDecode(response.data ?? '');
     } on FormatException {
       throw const FanficException(
         'Fimfiction did not return story data for that ID.',
@@ -315,13 +822,107 @@ class FanficClient {
         'Fimfiction did not return story data for that ID.',
       );
     }
-    return parseFimfictionStoryJson(decoded);
+    FanficStory story = parseFimfictionStoryJson(decoded);
+    if (story.sourceUrl.isEmpty) {
+      story = FanficStory(
+        externalId: story.externalId,
+        title: story.title,
+        author: story.author,
+        authorUrl: story.authorUrl,
+        sourceUrl: 'https://www.fimfiction.net/story/$id',
+        rating: story.rating,
+        ratingValue: story.ratingValue,
+        status: story.status,
+        synopsis: story.synopsis,
+        description: story.description,
+        coverUrl: story.coverUrl,
+        wordCount: story.wordCount,
+        tags: story.tags,
+        chapters: story.chapters,
+      );
+    }
+    // Tags + chapter text from the public HTML. Sequential on
+    // purpose: one story, human-paced, no parallel hammering.
+    final String? storyHtml = await _fetchHtml(story.sourceUrl);
+    List<String> tags = story.tags;
+    if (storyHtml != null) {
+      tags = _mergeTags([tags, fimfictionTagsFromHtml(storyHtml)]);
+    }
+    final List<FanficChapterMeta> chapters = [];
+    bool anyText = false;
+    for (final FanficChapterMeta chapter in story.chapters) {
+      List<JournalBlock> blocks = const [];
+      final String download =
+          'https://www.fimfiction.net/chapters/download/${chapter.externalId}/html';
+      final String? downloadHtml = await _fetchHtml(download);
+      if (downloadHtml != null) {
+        blocks = fimfictionChapterBlocksFromHtml(downloadHtml);
+      }
+      if (blocks.isEmpty && chapter.link.isNotEmpty) {
+        final String? chapterHtml = await _fetchHtml(chapter.link);
+        if (chapterHtml != null) {
+          blocks = fimfictionChapterBlocksFromHtml(chapterHtml);
+        }
+      }
+      if (blocks.isNotEmpty) anyText = true;
+      chapters.add(chapter.copyWith(blocks: blocks));
+    }
+    return story.copyWith(
+      tags: tags,
+      chapters: chapters,
+      contentNote: anyText
+          ? null
+          : 'Fimfiction chapter text could not be fetched '
+                '(Cloudflare refused the app transport); chapters '
+                'import as metadata + link. Tags and metadata '
+                'still import, and Update can retry the text.',
+    );
   }
 
-  /// A DeviantArt text deviation as a fanfic: oEmbed metadata
-  /// (title, author, thumbnail) plus one chapter linking the
-  /// deviation — the text itself stays on DeviantArt, like
-  /// Fimfiction chapters in phase 1.
+  /// Public HTML through plain HTTP, then the hidden WebView
+  /// document reader (the real browser on the phone). Null
+  /// when both refuse — never a fake body.
+  Future<String?> _fetchHtml(String url) async {
+    try {
+      final Response<String> response = await _dio.get<String>(
+        url,
+        options: Options(
+          responseType: ResponseType.plain,
+          headers: const {
+            'Accept': 'text/html,application/xhtml+xml',
+            'User-Agent':
+                'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 '
+                '(KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36',
+          },
+          validateStatus: (status) => status != null && status < 500,
+        ),
+      );
+      final String body = response.data ?? '';
+      final int status = response.statusCode ?? 200;
+      if (status < 400 &&
+          body.isNotEmpty &&
+          !body.toLowerCase().contains('just a moment')) {
+        return body;
+      }
+    } on DioException {
+      // Fall through to the WebView reader.
+    }
+    final WebsiteDocumentReader? reader = websiteDocumentReader;
+    if (reader == null) return null;
+    try {
+      final Uri uri = Uri.parse(url);
+      final String? html = await reader(
+        host: '${uri.scheme}://${uri.host}',
+        url: url,
+      );
+      if (html == null || html.isEmpty) return null;
+      if (html.toLowerCase().contains('just a moment')) return null;
+      return html;
+    } on Object {
+      return null;
+    }
+  }
+
   Future<FanficStory> _fetchDeviantArt(String url) async {
     final Response<String> response;
     try {
@@ -348,51 +949,401 @@ class FanficClient {
         'DeviantArt did not return data for that deviation.',
       );
     }
-    return deviantArtFanficFromOEmbed(decoded, url: url);
+    FanficStory story = deviantArtFanficFromOEmbed(decoded, url: url);
+    final DeviantArtSessionStore? store = sessions.deviantArt;
+    if (store == null || !store.hasSession) {
+      return story.copyWith(
+        contentNote:
+            'Chapter text needs the DeviantArt session already '
+            'saved in Gallery (official API). Without it this '
+            'imports as metadata + link — no second login is '
+            'asked here.',
+      );
+    }
+    try {
+      final DeviantArtApiClient api = DeviantArtApiClient(
+        dio: _dio,
+        store: store,
+      );
+      final DeviantArtLink? parsed = parseDeviantArtLink(url);
+      final int? numericId = parsed?.deviationId;
+      final String username = parsed?.username ?? story.author;
+      String? uuid = numericId == null
+          ? null
+          : deviantArtDeviationUuid(numericId);
+      if (uuid == null && numericId != null && username.isNotEmpty) {
+        uuid = await _resolveDeviantArtUuid(api, username, numericId);
+      }
+      if (uuid == null) {
+        return story.copyWith(
+          contentNote:
+              'The saved DeviantArt session could not locate '
+              'this deviation in the author gallery, so the '
+              'text could not be fetched; it imports as '
+              'metadata + link.',
+        );
+      }
+      registerDeviantArtDeviationUuid(numericId!, uuid);
+      final List<Map<String, dynamic>> metadata = await api.deviationMetadata([
+        uuid,
+      ]);
+      List<String> tags = story.tags;
+      String synopsis = story.synopsis;
+      if (metadata.isNotEmpty) {
+        tags = _mergeTags([tags, _tagsFromPayload(metadata.first['tags'])]);
+        final String description = _htmlToPlainText(
+          metadata.first['description']?.toString(),
+        );
+        if (description.isNotEmpty) synopsis = description;
+      }
+      final Map<String, dynamic> content = await api.deviationContent(uuid);
+      final String html = content['html']?.toString() ?? '';
+      final List<JournalBlock> blocks = fanficBlocksFromHtml(
+        html,
+        baseUrl: 'https://www.deviantart.com',
+      );
+      if (blocks.isEmpty) {
+        return story.copyWith(
+          tags: tags,
+          synopsis: synopsis,
+          contentNote:
+              'DeviantArt served no literature text for this '
+              'deviation; it imports as metadata + link.',
+        );
+      }
+      final int words = _wordCountOfBlocks(blocks);
+      return story.copyWith(
+        tags: tags,
+        synopsis: synopsis,
+        wordCount: words,
+        chapters: [story.chapters.first.copyWith(blocks: blocks, words: words)],
+      );
+    } on Object catch (error) {
+      return story.copyWith(
+        contentNote:
+            'DeviantArt text could not be fetched with the '
+            'saved Gallery session ($error); it imports as '
+            'metadata + link.',
+      );
+    } finally {
+      await sessions.flush?.call();
+    }
+  }
+
+  /// Numeric deviation id → API UUID by walking the author's
+  /// gallery (the official API has no direct lookup). Bounded
+  /// and sequential; null when not found within the bound.
+  Future<String?> _resolveDeviantArtUuid(
+    DeviantArtApiClient api,
+    String username,
+    int numericId,
+  ) async {
+    int offset = 0;
+    for (int page = 0; page < 20; page++) {
+      final result = await api.galleryAll(
+        username: username,
+        offset: offset,
+        limit: 50,
+      );
+      for (final Map<String, dynamic> deviation in result.results) {
+        final String? url = deviation['url']?.toString();
+        final int? id = url == null
+            ? null
+            : parseDeviantArtLink(url)?.deviationId;
+        if (id == numericId) return deviation['deviationid']?.toString();
+      }
+      if (!result.hasMore || result.results.isEmpty) break;
+      offset = result.nextOffset ?? offset + result.results.length;
+    }
+    return null;
+  }
+
+  Future<FanficStory> _fetchSoFurry(String submissionId) async {
+    SoFurrySession? session;
+    final SoFurrySessionStore? store = sessions.soFurry;
+    if (store != null && store.hasSession) {
+      try {
+        session = await SoFurryApiClient(
+          dio: _dio,
+          store: store,
+        ).ensureFreshSession();
+      } on Object {
+        session = store.session;
+      }
+    }
+    final Object? payload;
+    try {
+      payload = await soFurryJsonGet(
+        _dio,
+        '$soFurryBaseUrl/s/$submissionId.data',
+        session: session,
+        preferSession: session != null,
+      );
+    } on SoFurryException catch (error) {
+      throw FanficException(error.message);
+    } finally {
+      await sessions.flush?.call();
+    }
+    final Map<String, dynamic>? submission = soFurrySubmissionFromPayload(
+      payload,
+      submissionId: submissionId,
+    );
+    if (submission == null) {
+      throw FanficException(
+        session == null
+            ? 'That SoFurry submission is unavailable to guests '
+                  '(deleted, private, or Adult). Sign in to '
+                  'SoFurry in Gallery once; fanfics reuse that '
+                  'same session.'
+            : 'That SoFurry submission is unavailable with the '
+                  'saved Gallery session (deleted, private, or '
+                  'Adult content this account cannot see).',
+      );
+    }
+    return soFurryFanficFromSubmission(submission, submissionId: submissionId);
+  }
+
+  /// Searches fanfics by title/text across [sources] (default
+  /// all three). Each source answers or fails independently.
+  ///
+  /// - Fimfiction: public search HTML (guest; no session is
+  ///   created). Cloudflare refusal is reported per source.
+  /// - DeviantArt: guest RSS text search filtered to text
+  ///   deviations; the saved OAuth session is for content /
+  ///   mature detail, not general search.
+  /// - SoFurry: browse/search transport filtered to Writing,
+  ///   reusing the saved Gallery session so Adult follows the
+  ///   account.
+  Future<FanficSearchPage> search(
+    String query, {
+    Set<String> sources = const {
+      fimfictionSource,
+      deviantArtSource,
+      soFurrySource,
+    },
+    int page = 1,
+  }) async {
+    final String text = query.trim();
+    if (text.isEmpty) return const FanficSearchPage();
+    final List<FanficSearchResult> results = [];
+    final Map<String, String> errors = {};
+    bool hasMore = false;
+
+    Future<void> run(
+      String source,
+      Future<({List<FanficSearchResult> results, bool hasMore})> Function()
+      task,
+    ) async {
+      if (!sources.contains(source)) return;
+      try {
+        final result = await task();
+        results.addAll(result.results);
+        hasMore = hasMore || result.hasMore;
+      } on Object catch (error) {
+        errors[source] = error is FanficException
+            ? error.message
+            : error.toString();
+      }
+    }
+
+    await run(fimfictionSource, () => _searchFimfiction(text, page));
+    await run(deviantArtSource, () => _searchDeviantArt(text, page));
+    await run(soFurrySource, () => _searchSoFurry(text, page));
+    return FanficSearchPage(results: results, errors: errors, hasMore: hasMore);
+  }
+
+  Future<({List<FanficSearchResult> results, bool hasMore})> _searchFimfiction(
+    String query,
+    int page,
+  ) async {
+    final String url =
+        'https://www.fimfiction.net/stories?search=${Uri.encodeQueryComponent(query)}'
+        '${page > 1 ? '&page=$page' : ''}';
+    final String? html = await _fetchHtml(url);
+    if (html == null) {
+      throw const FanficException(
+        'Fimfiction search did not answer (Cloudflare refused '
+        'the app transport). Import by story link/ID still '
+        'works; no Fimfiction session is needed for that.',
+      );
+    }
+    final List<FanficSearchResult> results = fimfictionSearchResultsFromHtml(
+      html,
+    );
+    return (results: results, hasMore: results.length >= 20);
+  }
+
+  Future<({List<FanficSearchResult> results, bool hasMore})> _searchDeviantArt(
+    String query,
+    int page,
+  ) async {
+    final int offset = (page - 1) * deviantArtRssPageSize;
+    final Response<String> response;
+    try {
+      response = await _dio.get<String>(
+        '$deviantArtRssBase/rss.xml',
+        queryParameters: {
+          'type': 'deviation',
+          'q': deviantArtSearchQuery(query).q,
+          'offset': offset,
+        },
+        options: Options(responseType: ResponseType.plain),
+      );
+    } on DioException catch (error) {
+      throw FanficException(
+        'DeviantArt search did not answer '
+        '(${error.response?.statusCode ?? error.type.name}).',
+      );
+    }
+    final List<FanficSearchResult> results = deviantArtSearchResultsFromRss(
+      response.data ?? '',
+    );
+    return (results: results, hasMore: results.length >= 20);
+  }
+
+  Future<({List<FanficSearchResult> results, bool hasMore})> _searchSoFurry(
+    String query,
+    int page,
+  ) async {
+    SoFurrySession? session;
+    final SoFurrySessionStore? store = sessions.soFurry;
+    if (store != null && store.hasSession) {
+      try {
+        session = await SoFurryApiClient(
+          dio: _dio,
+          store: store,
+        ).ensureFreshSession();
+      } on Object {
+        session = store.session;
+      }
+    }
+    try {
+      final result = await soFurryBrowsePage(
+        _dio,
+        text: query,
+        page: page,
+        session: session,
+      );
+      final List<FanficSearchResult> results = [
+        for (final post in result.posts)
+          if (post.ext == 'txt' && post.sources.isNotEmpty)
+            FanficSearchResult(
+              source: soFurrySource,
+              externalId:
+                  parseSoFurrySubmissionId(post.sources.first) ?? '${post.id}',
+              url: post.sources.first,
+              title: post.description,
+              author: post.uploaderName ?? '',
+              coverUrl: post.preview,
+              rating: post.rating.name,
+              nsfw: post.rating.name != 's',
+              tags: normalizeFanficTags(post.tags['general'] ?? const []),
+            ),
+      ];
+      return (results: results, hasMore: result.hasNextPage);
+    } on SoFurryException catch (error) {
+      throw FanficException(error.message);
+    } finally {
+      await sessions.flush?.call();
+    }
   }
 }
 
-/// The canonical deviation URL in [input], or null when it is
-/// not a DeviantArt deviation link.
-String? parseDeviantArtDeviationUrl(String input) {
-  final Uri? uri = Uri.tryParse(input.trim());
-  if (uri == null || !uri.hasScheme) return null;
-  final String host = uri.host.toLowerCase();
-  if (host != 'deviantart.com' && host != 'www.deviantart.com') return null;
-  final List<String> segments = uri.pathSegments;
-  if (segments.length >= 3 && segments[1] == 'art') {
-    return 'https://www.deviantart.com/${segments[0]}/art/${segments[2]}';
+/// Fimfiction search-page story cards → results. Pure parser.
+List<FanficSearchResult> fimfictionSearchResultsFromHtml(String html) {
+  final dom.Document document = html_parser.parse(html);
+  final Map<String, FanficSearchResult> byId = {};
+  for (final dom.Element anchor in document.querySelectorAll('a[href]')) {
+    final String href = anchor.attributes['href'] ?? '';
+    final RegExpMatch? match = RegExp(r'/story/(\d+)').firstMatch(href);
+    if (match == null) continue;
+    final String id = match.group(1)!;
+    final String title = anchor.text.trim();
+    if (title.isEmpty || title.length > 160) continue;
+    final FanficSearchResult? existing = byId[id];
+    if (existing != null && existing.title.length >= title.length) continue;
+    final dom.Element? card = anchor.parent;
+    final dom.Element? img = card?.querySelector('img');
+    byId[id] = FanficSearchResult(
+      source: fimfictionSource,
+      externalId: id,
+      url: 'https://www.fimfiction.net/story/$id',
+      title: title,
+      coverUrl: img?.attributes['src'],
+    );
   }
-  return null;
+  return byId.values.toList();
 }
 
-FanficStory deviantArtFanficFromOEmbed(
-  Map<String, dynamic> json, {
-  required String url,
-}) {
-  final String title = json['title']?.toString() ?? 'Untitled';
-  final String author = json['author_name']?.toString() ?? '';
-  final String? thumbnail = json['thumbnail_url']?.toString();
-  final String id = url.split('-').last;
-  return FanficStory(
-    externalId: id,
-    title: title,
-    author: author,
-    authorUrl: json['author_url']?.toString(),
-    source: deviantArtSource,
-    sourceUrl: url,
-    rating: json['safety']?.toString() ?? '',
-    coverUrl: (thumbnail == null || thumbnail.isEmpty) ? null : thumbnail,
-    chapters: [FanficChapterMeta(externalId: id, title: title, link: url)],
-  );
+/// DeviantArt RSS → text-deviation results. Pure parser:
+/// items without media content are literature/journal text.
+List<FanficSearchResult> deviantArtSearchResultsFromRss(String rss) {
+  final List<FanficSearchResult> results = [];
+  final RegExp itemPattern = RegExp(r'<item>(.*?)</item>', dotAll: true);
+  String? tag(String xml, String name) {
+    final RegExpMatch? match = RegExp(
+      '<$name>(.*?)</$name>',
+      dotAll: true,
+    ).firstMatch(xml);
+    if (match == null) return null;
+    String value = match.group(1)!.trim();
+    value = value
+        .replaceAll('<![CDATA[', '')
+        .replaceAll(']]>', '')
+        .replaceAll('&amp;', '&')
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&#39;', "'");
+    return value.trim();
+  }
+
+  for (final RegExpMatch match in itemPattern.allMatches(rss)) {
+    final String item = match.group(1)!;
+    if (item.contains('<media:content')) continue;
+    final String? link = tag(item, 'link');
+    final String? title = tag(item, 'title');
+    if (link == null || title == null) continue;
+    final String? url = parseDeviantArtDeviationUrl(link);
+    if (url == null) continue;
+    final DeviantArtLink? parsed = parseDeviantArtLink(url);
+    final String? thumb = RegExp(
+      r'<media:thumbnail[^>]+url="([^"]+)"',
+    ).firstMatch(item)?.group(1);
+    final String rating = tag(item, 'media:rating') ?? '';
+    results.add(
+      FanficSearchResult(
+        source: deviantArtSource,
+        externalId: parsed?.deviationId?.toString() ?? url,
+        url: url,
+        title: title,
+        author: parsed?.username ?? '',
+        coverUrl: thumb,
+        rating: rating,
+        nsfw: rating.toLowerCase().contains('adult'),
+        synopsis: _htmlToPlainText(tag(item, 'description')),
+      ),
+    );
+  }
+  return results;
 }
 
-/// The local story an imported [fanfic] becomes: kind fanfic,
-/// with the author/source/external/rating fields filled (schema
-/// v26). [existing] keeps its id, dates, tags and category when
-/// an already-imported fanfic is refreshed — only the remote
-/// metadata is overwritten.
+/// The local story an imported [fanfic] becomes. [existing]
+/// keeps id/dates/category and the user's own tags; remote
+/// tags merge in and a wrong source tag from the old
+/// Fimfiction-default bug is dropped.
 CharacterStory storyFromFanfic(FanficStory fanfic, {CharacterStory? existing}) {
+  const Set<String> sourceTags = {
+    fimfictionSource,
+    deviantArtSource,
+    soFurrySource,
+  };
+  final List<String> kept = [
+    for (final String tag in existing?.tags ?? const <String>[])
+      if (!sourceTags.contains(tag) || tag == fanfic.source) tag,
+  ];
+  List<String> tags = _mergeTags([kept, fanfic.tags]);
+  if (tags.isEmpty) tags = [fanfic.source];
   return CharacterStory(
     id: existing?.id,
     title: fanfic.title,
@@ -403,7 +1354,7 @@ CharacterStory storyFromFanfic(FanficStory fanfic, {CharacterStory? existing}) {
     cover: fanfic.coverUrl == null
         ? existing?.cover
         : NoteImage.url(fanfic.coverUrl!),
-    tags: existing?.tags ?? const [fimfictionSource],
+    tags: tags,
     category: existing?.category ?? FeedCategory.general,
     author: fanfic.author.isEmpty ? null : fanfic.author,
     authorUrl: fanfic.authorUrl,
@@ -417,37 +1368,63 @@ CharacterStory storyFromFanfic(FanficStory fanfic, {CharacterStory? existing}) {
   );
 }
 
-/// The honest chapter blocks for an imported chapter: its
-/// metadata and the link to read it on the source site. Phase 1
-/// has no chapter text (Cloudflare — see the file doc), so the
-/// chapter says exactly that instead of pretending to hold the
-/// text.
-List<JournalBlock> fanficChapterBlocks(FanficChapterMeta chapter) {
+/// Blocks stored for an imported chapter: real text when the
+/// source served it, otherwise honest metadata + link labelled
+/// with the correct source.
+List<JournalBlock> fanficChapterBlocks(
+  FanficChapterMeta chapter, {
+  String source = fimfictionSource,
+}) {
+  if (chapter.blocks.isNotEmpty) return chapter.blocks;
+  final String label = fanficSourceLabel(source);
   final List<String> facts = [
     if (chapter.words > 0) '${chapter.words} words',
-    'Imported from $fimfictionSourceLabel (metadata only)',
+    'Imported from $label (metadata only)',
   ];
   return [
     JournalBlock.text(
-      'This chapter was imported as metadata only: '
-      '$fimfictionSourceLabel does not serve chapter text to the '
-      'app, so the text itself stays on $fimfictionSourceLabel. '
-      'Open the chapter link to read it there.',
+      'This chapter was imported as metadata only: $label did '
+      'not serve chapter text to the app, so the text itself '
+      'stays on $label. Open the chapter link to read it there, '
+      'or use Update fanfic to retry.',
     ),
     JournalBlock.text(facts.join(' • ')),
     if (chapter.link.isNotEmpty)
       JournalBlock.link(
         url: chapter.link,
-        title: 'Read "${chapter.title}" on $fimfictionSourceLabel',
+        title: 'Read "${chapter.title}" on $label',
       ),
   ];
 }
 
-/// The local chapters for [fanfic]'s remote chapters that are
-/// not imported yet. A remote chapter is already imported when
-/// a local chapter carries its external id; local chapters
-/// without one (written by hand, or imported before schema
-/// v26) match by title, so an update never duplicates them.
+/// True when [chapter] is still the generated metadata-only
+/// placeholder (any source label), so an update may replace
+/// it with real text. User-edited chapters return false.
+bool isFanficMetadataPlaceholder(CharacterChapter chapter) {
+  final List<JournalBlock> blocks = chapter.displayBlocks;
+  if (blocks.isEmpty) return chapter.body.trim().isEmpty;
+  bool sawPlaceholder = false;
+  for (final JournalBlock block in blocks) {
+    if (block.type == JournalBlockType.link) continue;
+    if (block.type != JournalBlockType.text) return false;
+    final String text = block.text.trim();
+    if (text.startsWith('This chapter was imported as metadata only:')) {
+      sawPlaceholder = true;
+      continue;
+    }
+    if (RegExp(
+      r'^(\d+ words • )?Imported from .+ \(metadata only\)$',
+    ).hasMatch(text)) {
+      sawPlaceholder = true;
+      continue;
+    }
+    return false;
+  }
+  return sawPlaceholder;
+}
+
+/// Remote chapters not imported yet (external-id match, else
+/// title match for hand-written/pre-v26 chapters).
 List<FanficChapterMeta> newFanficChapters(
   FanficStory fanfic,
   List<CharacterChapter> existing,
@@ -468,30 +1445,28 @@ List<FanficChapterMeta> newFanficChapters(
   ];
 }
 
-/// The outcome of importing (or updating) one fanfic.
+/// Outcome of importing/updating one fanfic.
 class FanficImportResult {
   const FanficImportResult({
     required this.storyId,
     required this.addedChapters,
     required this.alreadyImported,
+    this.refreshedChapters = 0,
   });
 
   final int storyId;
-
-  /// Chapters inserted by this import/update (0 when everything
-  /// was already there).
   final int addedChapters;
-
-  /// True when the fanfic was already in the library and this
-  /// was a refresh instead of a first import.
   final bool alreadyImported;
+
+  /// Existing placeholder chapters replaced with real text /
+  /// corrected source wording by this update.
+  final int refreshedChapters;
 }
 
-/// Imports [fanfic] as a Story + chapters, or refreshes the
-/// already-imported copy (matched by source + external id):
-/// metadata is updated and only the chapters that are not
-/// imported yet are inserted — importing the same URL twice
-/// never duplicates the story or its chapters.
+/// Imports [fanfic], or refreshes the already-imported copy:
+/// metadata/tags update, new chapters insert, and placeholder
+/// chapters are replaced when real text now arrives. Edited
+/// chapters are never overwritten.
 Future<FanficImportResult> importFanfic(
   CharacterRepository repository,
   FanficStory fanfic,
@@ -510,13 +1485,55 @@ Future<FanficImportResult> importFanfic(
   final List<CharacterChapter> local = await repository.chaptersForStory(
     storyId,
   );
-  final List<FanficChapterMeta> fresh = newFanficChapters(fanfic, local);
+  int refreshed = 0;
+  for (final FanficChapterMeta remote in fanfic.chapters) {
+    CharacterChapter? match;
+    for (final CharacterChapter chapter in local) {
+      if (chapter.externalId == remote.externalId) {
+        match = chapter;
+        break;
+      }
+    }
+    if (match == null) {
+      for (final CharacterChapter chapter in local) {
+        if (chapter.externalId == null && chapter.title == remote.title) {
+          match = chapter;
+          break;
+        }
+      }
+    }
+    if (match == null) continue;
+    if (isFanficMetadataPlaceholder(match)) {
+      await repository.updateChapter(
+        match.copyWith(
+          title: remote.title,
+          body: '',
+          blocks: fanficChapterBlocks(remote, source: fanfic.source),
+          externalId: remote.externalId,
+          sourceUrl: remote.link.isEmpty ? match.sourceUrl : remote.link,
+        ),
+      );
+      refreshed++;
+    } else if (match.externalId != remote.externalId ||
+        (remote.link.isNotEmpty && match.sourceUrl != remote.link)) {
+      await repository.updateChapter(
+        match.copyWith(
+          externalId: remote.externalId,
+          sourceUrl: remote.link.isEmpty ? match.sourceUrl : remote.link,
+        ),
+      );
+    }
+  }
+  final List<CharacterChapter> afterRefresh = await repository.chaptersForStory(
+    storyId,
+  );
+  final List<FanficChapterMeta> fresh = newFanficChapters(fanfic, afterRefresh);
   for (final FanficChapterMeta chapter in fresh) {
     await repository.insertChapter(
       CharacterChapter(
         storyId: storyId,
         title: chapter.title,
-        blocks: fanficChapterBlocks(chapter),
+        blocks: fanficChapterBlocks(chapter, source: fanfic.source),
         externalId: chapter.externalId,
         sourceUrl: chapter.link.isEmpty ? null : chapter.link,
       ),
@@ -526,12 +1543,12 @@ Future<FanficImportResult> importFanfic(
     storyId: storyId,
     addedChapters: fresh.length,
     alreadyImported: existing != null,
+    refreshedChapters: refreshed,
   );
 }
 
-/// The "update fanfic" action for an already-imported story:
-/// re-fetch it from its source and insert only the new
-/// chapters (see [importFanfic]).
+/// "Update fanfic": re-fetch from the story's own source/URL
+/// and refresh (new chapters + placeholder text).
 Future<FanficImportResult> updateImportedFanfic(
   CharacterRepository repository,
   CharacterStory story, {
@@ -540,8 +1557,11 @@ Future<FanficImportResult> updateImportedFanfic(
   if (!story.isImportedFanfic) {
     throw const FanficException('This story was not imported from a source.');
   }
-  final FanficStory fanfic = await (client ?? FanficClient()).fetchStory(
-    story.externalId!,
-  );
+  final FanficStory fanfic = await (client ?? FanficClient())
+      .fetchStoryBySource(
+        story.source!,
+        story.externalId!,
+        sourceUrl: story.sourceUrl,
+      );
   return importFanfic(repository, fanfic);
 }

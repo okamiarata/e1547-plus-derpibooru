@@ -260,6 +260,8 @@ class DeviantArtSessionStore {
   /// The username kept for re-login after expiry, when known.
   String? get knownUsername => _headers[deviantArtUsernameHeader];
 
+  Map<String, String> get headers => Map.of(_headers);
+
   void update(DeviantArtSession session) {
     _session = session;
     _expired = false;
@@ -910,6 +912,19 @@ class DeviantArtApiClient {
     if (metadata is! List) return const [];
     return metadata.whereType<Map>().map(Map<String, dynamic>.from).toList();
   }
+
+  /// Full HTML for a journal/literature deviation
+  /// (`deviation/content`). The deviation object itself only
+  /// carries an excerpt; this is the official route to the
+  /// text, using the same Gallery OAuth session.
+  Future<Map<String, dynamic>> deviationContent(
+    String deviationId, {
+    CancelToken? cancelToken,
+  }) => _getJson(
+    'deviation/content',
+    query: {'deviationid': deviationId},
+    cancelToken: cancelToken,
+  );
 
   /// Faves/unfaves a deviation (`collections/fave` /
   /// `collections/unfave`, `collection` scope).

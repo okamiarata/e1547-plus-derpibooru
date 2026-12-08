@@ -14,7 +14,7 @@ Future<void> showSharedLinkOptions(
 }) async {
   final Link? parsed = const E621LinkParser().parse(url);
   final bool isFeedLike =
-      url.contains('fimfiction.net') ||
+      isFanficImportInput(url) ||
       url.endsWith('.xml') ||
       url.endsWith('.rss') ||
       url.contains('/feed');

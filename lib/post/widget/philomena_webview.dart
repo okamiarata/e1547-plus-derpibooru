@@ -2,11 +2,13 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:e1547/account/account.dart';
+import 'package:e1547/app/app.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/logs/logs.dart';
 import 'package:e1547/post/data/furaffinity_web.dart';
 import 'package:e1547/post/data/philomena_web.dart';
+import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -36,16 +38,28 @@ class PhilomenaWebViewHost extends StatelessWidget {
     websiteDocumentReader ??= FurAffinityWebExecutor.readDocument;
     if (!philomenaWebViewSupported || philomenaDesktopWebView) return child;
     final String host = context.watch<Client>().host;
-    final bool philomena =
+    // Characters/Feeds also mount it: fanfic HTML (Fimfiction
+    // tags/chapter text/search) reads through the same hidden
+    // WebView document reader when plain HTTP is refused.
+    final bool sourceHost =
         isPhilomenaHost(host) ||
         isFurAffinityHost(host) ||
         isFursuitDbHost(host) ||
         isRedditHost(host);
-    return Stack(
-      children: [
-        child,
-        if (philomena) Offstage(child: PhilomenaWebView(host: host)),
-      ],
+    return ValueListenableBuilder<DrawerMode>(
+      valueListenable: context.read<Settings>().drawerMode,
+      builder: (context, mode, _) {
+        final bool mount =
+            sourceHost ||
+            mode == DrawerMode.characters ||
+            mode == DrawerMode.feeds;
+        return Stack(
+          children: [
+            child,
+            if (mount) Offstage(child: PhilomenaWebView(host: host)),
+          ],
+        );
+      },
     );
   }
 }

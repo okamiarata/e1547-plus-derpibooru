@@ -357,22 +357,32 @@ class SoFurryApiClient {
         'use a Personal Access Token; guest browsing still works.',
       );
     }
-    final String? secret = current.clientSecret ?? store.clientSecret;
-    final Map<String, dynamic> token = await _tokenRequest({
-      'grant_type': 'refresh_token',
-      'client_id': soFurryClientId,
-      if (secret != null) 'client_secret': secret,
-      'refresh_token': refreshToken,
-    });
-    final SoFurrySession refreshed = _sessionFromToken(
-      token,
-      username: current.username,
-      fallbackScopes: current.scopes,
-      fallbackRefreshToken: refreshToken,
-      clientSecret: secret,
-    );
-    store.update(refreshed);
-    return refreshed;
+    final Future<SoFurrySession>? inFlight = store.refreshing;
+    if (inFlight != null) return inFlight;
+    final Future<SoFurrySession> refreshing = () async {
+      final String? secret = current.clientSecret ?? store.clientSecret;
+      final Map<String, dynamic> token = await _tokenRequest({
+        'grant_type': 'refresh_token',
+        'client_id': soFurryClientId,
+        if (secret != null) 'client_secret': secret,
+        'refresh_token': refreshToken,
+      });
+      final SoFurrySession refreshed = _sessionFromToken(
+        token,
+        username: current.username,
+        fallbackScopes: current.scopes,
+        fallbackRefreshToken: refreshToken,
+        clientSecret: secret,
+      );
+      store.update(refreshed);
+      return refreshed;
+    }();
+    store.refreshing = refreshing;
+    try {
+      return await refreshing;
+    } finally {
+      if (identical(store.refreshing, refreshing)) store.refreshing = null;
+    }
   }
 
   /// The signed-in user's own folders (`GET /v1/folders`).

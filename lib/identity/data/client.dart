@@ -15,6 +15,8 @@ class IdentityClient extends IdentityRepository with ChangeNotifier {
 
   bool _disposed = false;
 
+  Future<void> _headerPersistQueue = Future<void>.value();
+
   Future<void> activate(int? id) async {
     _subscription?.cancel();
     Identity? result;
@@ -85,6 +87,33 @@ class IdentityClient extends IdentityRepository with ChangeNotifier {
   Future<void> replaceSilently(Identity item) async {
     await replace(item);
     _identity = item;
+  }
+
+  /// Persists only [values]/[clearKeys] on identity [id],
+  /// serialized with other header writes. Unlike
+  /// [replaceSilently], this is safe for a non-active identity:
+  /// it never assigns that identity to [_identity]. When [id]
+  /// is active, [_identity] catches up after the write without
+  /// notifying, so the live Gallery client is not rebuilt.
+  Future<void> persistIdentityHeaderKeys(
+    int id, {
+    Map<String, String> values = const {},
+    Iterable<String> clearKeys = const [],
+  }) {
+    final Future<void> operation = _headerPersistQueue.then((_) async {
+      final Identity? current = await getOrNull(id);
+      if (current == null) return;
+      final Map<String, String> headers = Map.of(current.headers ?? const {});
+      for (final String key in clearKeys) {
+        headers.remove(key);
+      }
+      headers.addAll(values);
+      final Identity updated = current.copyWith(headers: headers);
+      await replace(updated);
+      if (_identity?.id == id) _identity = updated;
+    });
+    _headerPersistQueue = operation.catchError((Object _) {});
+    return operation;
   }
 
   Identity? _identity;

@@ -5,20 +5,17 @@ import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:flutter/material.dart';
 
-/// Fanfics, phase 1 (Fimfiction, import by URL/ID): the Feeds
-/// Fanfics tab, the import form with preview, and the chapter
-/// reader.
-///
-/// Honest limits, shown in the UI itself: there is no fanfic
-/// search (Fimfiction has no proven search endpoint) and no
-/// chapter text in-app (its HTML downloads sit behind
-/// Cloudflare) — imported chapters carry metadata and the link
-/// to read them on Fimfiction. See `data/fanfic.dart`.
+/// Fanfics: the Feeds Fanfics tab, the import form with
+/// preview, and the chapter reader. Fimfiction, DeviantArt
+/// and SoFurry import by link with tags and chapter text when
+/// the source serves them; DeviantArt/SoFurry reuse the saved
+/// Gallery session. See `data/fanfic.dart`.
 
 /// The import form shared by the Feeds Fanfics tab and the
-/// Stories import dialog: paste a Fimfiction URL/ID, fetch a
-/// preview, then import (preview-then-apply, like the profile
-/// sync). [onImported] receives the local story id.
+/// Stories import dialog: paste a Fimfiction, DeviantArt or
+/// SoFurry link, fetch a preview, then import
+/// (preview-then-apply, like the profile sync). [onImported]
+/// receives the local story id.
 class FanficImportForm extends StatefulWidget {
   const FanficImportForm({
     super.key,
@@ -43,7 +40,10 @@ class _FanficImportFormState extends State<FanficImportForm> {
     database: context.read<AppStorage>().sqlite,
   );
 
-  late final FanficClient _client = widget.client ?? FanficClient();
+  late final Future<FanficClient> _clientFuture = fanficClientForContext(
+    context,
+    override: widget.client,
+  );
 
   late final TextEditingController _controller = TextEditingController(
     text: widget.initialInput,
@@ -56,13 +56,23 @@ class _FanficImportFormState extends State<FanficImportForm> {
   String? _error;
 
   @override
+  void initState() {
+    super.initState();
+    if (isFanficImportInput(widget.initialInput)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_fetch());
+      });
+    }
+  }
+
+  @override
   void didUpdateWidget(FanficImportForm oldWidget) {
     super.didUpdateWidget(oldWidget);
     // The Feeds search field doubles as the import input: a
-    // pasted URL/ID there lands here ready to fetch.
+    // pasted link/ID there lands here ready to fetch.
     if (widget.initialInput != oldWidget.initialInput &&
         widget.initialInput.isNotEmpty &&
-        parseFimfictionStoryId(widget.initialInput) != null) {
+        isFanficImportInput(widget.initialInput)) {
       _controller.text = widget.initialInput;
       unawaited(_fetch());
     }
@@ -81,7 +91,8 @@ class _FanficImportFormState extends State<FanficImportForm> {
       _preview = null;
     });
     try {
-      final FanficStory fanfic = await _client.fetchStory(_controller.text);
+      final FanficClient client = await _clientFuture;
+      final FanficStory fanfic = await client.fetchStory(_controller.text);
       if (!mounted) return;
       setState(() {
         _preview = fanfic;
@@ -127,8 +138,8 @@ class _FanficImportFormState extends State<FanficImportForm> {
         TextField(
           controller: _controller,
           decoration: const InputDecoration(
-            labelText: 'Fimfiction or DeviantArt story URL',
-            hintText: 'https://www.fimfiction.net/story/289663/…',
+            labelText: 'Fimfiction, DeviantArt or SoFurry story URL',
+            hintText: 'https://sofurry.com/s/…',
             border: OutlineInputBorder(),
             prefixIcon: Icon(Icons.link),
           ),
@@ -215,7 +226,8 @@ class FanficPreviewCard extends StatelessWidget {
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    const Chip(label: Text(fimfictionSourceLabel)),
+                    Chip(label: Text(fanficSourceLabel(fanfic.source))),
+                    if (fanfic.nsfw) const Chip(label: Text('NSFW')),
                     if (fanfic.rating.isNotEmpty)
                       Chip(label: Text(fanfic.rating)),
                     if (fanfic.status.isNotEmpty)
@@ -238,11 +250,26 @@ class FanficPreviewCard extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                   ),
                 ],
+                if (fanfic.tags.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final String tag in fanfic.tags.take(12))
+                        Chip(label: Text(tag)),
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 8),
-                const Text(
-                  'Chapters import as metadata with a link to read '
-                  'them on Fimfiction — the chapter text itself is '
-                  'not available to the app.',
+                Text(
+                  fanfic.contentNote ??
+                      (fanfic.hasChapterText
+                          ? 'Chapter text and tags import into '
+                                'Stories, readable in the app.'
+                          : 'Chapters import as metadata with a '
+                                'link to read them on '
+                                '${fanficSourceLabel(fanfic.source)}.'),
                 ),
               ],
             ),
@@ -269,6 +296,7 @@ Future<int?> showFanficImportDialog(
         child: SingleChildScrollView(
           child: FanficImportForm(
             client: client,
+            initialInput: initialInput,
             onImported: (storyId, result) => Navigator.of(context).pop(storyId),
           ),
         ),
@@ -289,7 +317,7 @@ Future<int?> showFanficImportDialog(
 class FanficsTab extends StatefulWidget {
   const FanficsTab({super.key, required this.query, this.client});
 
-  /// The shared Feeds search query: a pasted Fimfiction URL/ID
+  /// The shared Feeds search query: a pasted fanfic link/ID
   /// is taken as the import input.
   final String query;
 
@@ -346,9 +374,10 @@ class _FanficsTabState extends State<FanficsTab> {
       ).padding.add(defaultActionListPadding),
       children: [
         const Text(
-          'Import a Fimfiction fanfic by URL or ID. There is no '
-          'fanfic search yet, and chapters import as metadata '
-          'with a link to read them on Fimfiction.',
+          'Import a fanfic by Fimfiction, DeviantArt or '
+          'SoFurry link. Chapter text and tags import when the '
+          'source serves them; DeviantArt and SoFurry reuse '
+          'your saved Gallery session.',
         ),
         const SizedBox(height: 16),
         FanficImportForm(
@@ -387,8 +416,8 @@ class _FanficsTabState extends State<FanficsTab> {
                 child: ListTile(
                   title: Text('No imported fanfics yet'),
                   subtitle: Text(
-                    'Paste a Fimfiction story URL or ID above to '
-                    'import the first one.',
+                    'Paste a Fimfiction, DeviantArt or SoFurry '
+                    'link above to import the first one.',
                   ),
                 ),
               );
@@ -416,19 +445,24 @@ Future<void> updateFanficWithFeedback(
   FanficClient? client,
 }) async {
   try {
+    final FanficClient resolved = await fanficClientForContext(
+      context,
+      override: client,
+    );
     final FanficImportResult result = await updateImportedFanfic(
       repository,
       story,
-      client: client,
+      client: resolved,
     );
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          result.addedChapters == 0
+          result.addedChapters == 0 && result.refreshedChapters == 0
               ? 'Fanfic is up to date — no new chapters.'
               : 'Fanfic updated: ${result.addedChapters} new '
-                    '${result.addedChapters == 1 ? 'chapter' : 'chapters'}.',
+                    '${result.addedChapters == 1 ? 'chapter' : 'chapters'}'
+                    '${result.refreshedChapters == 0 ? '' : ', ${result.refreshedChapters} refreshed with text'}.',
         ),
       ),
     );
@@ -499,16 +533,18 @@ class _ChapterReaderPageState extends State<ChapterReaderPage> {
           (chapter) => chapter.id == _chapterId,
         );
         final CharacterChapter? chapter = index < 0 ? null : chapters[index];
+        final String? chapterSourceUrl = chapter?.sourceUrl;
         return Scaffold(
           appBar: TransparentAppBar(
             child: DefaultAppBar(
               title: Text(chapter?.title ?? 'Chapter'),
               actions: [
-                if (chapter?.sourceUrl != null)
+                if (chapterSourceUrl != null)
                   IconButton(
                     icon: const Icon(Icons.open_in_browser),
-                    tooltip: 'Read on $fimfictionSourceLabel',
-                    onPressed: () => launch(chapter!.sourceUrl!),
+                    tooltip:
+                        'Read on ${fanficSourceLabel(_sourceForUrl(chapterSourceUrl))}',
+                    onPressed: () => launch(chapterSourceUrl),
                   ),
                 if (chapter != null)
                   IconButton(
@@ -604,4 +640,12 @@ class _ChapterReaderPageState extends State<ChapterReaderPage> {
       },
     );
   }
+}
+
+String _sourceForUrl(String url) {
+  final String host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
+  if (host.contains('deviantart')) return deviantArtSource;
+  if (host.contains('sofurry')) return soFurrySource;
+  if (host.contains('fimfiction')) return fimfictionSource;
+  return host;
 }

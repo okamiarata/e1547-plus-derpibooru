@@ -93,7 +93,10 @@ void main() {
     expect(find.text('No imported fanfics yet'), findsOneWidget);
 
     await tester.enterText(
-      find.widgetWithText(TextField, 'Fimfiction story URL or ID'),
+      find.widgetWithText(
+        TextField,
+        'Fimfiction, DeviantArt or SoFurry story URL',
+      ),
       'https://www.fimfiction.net/story/289663/summer-island',
     );
     await tester.tap(find.text('Fetch preview'));

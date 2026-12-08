@@ -361,10 +361,8 @@ class _StoryCardState extends State<StoryCard> {
                       [
                         if (story.author != null) 'by ${story.author}',
                         if (story.rating != null) story.rating!,
-                        if (story.source == fimfictionSource)
-                          fimfictionSourceLabel
-                        else if (story.source != null)
-                          story.source!,
+                        if (story.source != null)
+                          fanficSourceLabel(story.source),
                       ].join(' \u2022 '),
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
@@ -712,13 +710,7 @@ class _StoryDetailPageState extends State<StoryDetailPage> {
               if (story.nsfw) const Chip(label: Text('NSFW')),
               if (story.rating != null) Chip(label: Text(story.rating!)),
               if (story.source != null)
-                Chip(
-                  label: Text(
-                    story.source == fimfictionSource
-                        ? fimfictionSourceLabel
-                        : story.source!,
-                  ),
-                ),
+                Chip(label: Text(fanficSourceLabel(story.source))),
               if (story.wordCount != null)
                 Chip(label: Text('${story.wordCount} words')),
             ],
@@ -743,7 +735,7 @@ class _StoryDetailPageState extends State<StoryDetailPage> {
                   OutlinedButton.icon(
                     onPressed: () => launch(story.sourceUrl!),
                     icon: const Icon(Icons.open_in_browser),
-                    label: const Text('Open on $fimfictionSourceLabel'),
+                    label: Text('Open on ${fanficSourceLabel(story.source)}'),
                   ),
               ],
             ),

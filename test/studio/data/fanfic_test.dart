@@ -3,10 +3,9 @@ import 'package:e1547/app/app.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// Fanfics phase 1: Fimfiction import by URL/ID via API v1.
-/// Pure parsing + repository tests on an in-memory database —
-/// the payload below mirrors the live API v1 shape verified
-/// 2026-12-07 (story 289663); no network here.
+/// Fanfic import: Fimfiction/DeviantArt/SoFurry parsing,
+/// tags, chapter text and repository refresh. Pure tests on
+/// an in-memory database; no network here.
 Map<String, dynamic> _payload({int chapters = 1, String rating = 'Everyone'}) {
   return {
     'story': {
@@ -153,6 +152,104 @@ void main() {
     );
   });
 
+  group('source correctness (Okami 2026-12-07)', () {
+    test('DeviantArt oEmbed keeps source, tags and adult NSFW', () {
+      final FanficStory fanfic = deviantArtFanficFromOEmbed({
+        'title': 'A Tale',
+        'author_name': 'someone',
+        'author_url': 'https://www.deviantart.com/someone',
+        'safety': 'adult',
+        'tags': 'wolf, slice of life',
+      }, url: 'https://www.deviantart.com/someone/art/A-Tale-123456');
+      expect(fanfic.source, deviantArtSource);
+      expect(fanfic.externalId, '123456');
+      expect(fanfic.nsfw, isTrue);
+      expect(fanfic.tags, ['wolf', 'slice_of_life']);
+      expect(storyFromFanfic(fanfic).tags, ['wolf', 'slice_of_life']);
+      final String text = fanficChapterBlocks(
+        fanfic.chapters.single,
+        source: fanfic.source,
+      ).map((block) => block.text).join('\n');
+      expect(text, contains('DeviantArt'));
+      expect(text, isNot(contains('Fimfiction')));
+    });
+
+    test('SoFurry Writing payload imports text, tags, Adult', () {
+      final FanficStory fanfic = soFurryFanficFromSubmission({
+        'id': 'm8DxgbYm',
+        'title': 'Night Tale',
+        'description': '<p>A synopsis.</p>',
+        'rating': 20,
+        'author': {'handle': 'someone', 'username': 'Some One'},
+        'tags': ['wolf', 'slice of life'],
+        'content': [
+          {
+            'title': 'Chapter One',
+            'text': 'First paragraph.\n\nSecond paragraph.',
+            'meta': {'wordCount': 4},
+          },
+        ],
+      }, submissionId: 'm8DxgbYm');
+      expect(fanfic.source, soFurrySource);
+      expect(fanfic.rating, 'Adult');
+      expect(fanfic.nsfw, isTrue);
+      expect(fanfic.tags, ['wolf', 'slice_of_life']);
+      expect(fanfic.hasChapterText, isTrue);
+      expect(
+        fanfic.chapters.single.blocks.map((b) => b.text).join('\n'),
+        contains('First paragraph.'),
+      );
+      expect(
+        parseSoFurrySubmissionId('https://sofurry.com/s/m8DxgbYm'),
+        'm8DxgbYm',
+      );
+      expect(isFanficImportInput('https://sofurry.com/s/m8DxgbYm'), isTrue);
+    });
+
+    test('Fimfiction HTML yields tags and chapter text', () {
+      const String storyHtml =
+          '<div class="story-tags"><ul> '
+          '<li><a href="/tag/slice-of-life">Slice of Life</a></li> '
+          '<li><a href="/tag/spike">Spike</a></li>'
+          ' </ul></div>';
+      expect(fimfictionTagsFromHtml(storyHtml), ['slice_of_life', 'spike']);
+      const String chapterHtml =
+          '<html><body><nav>menu</nav> '
+          '<div class="chapter-body"><p>It was a quiet night in '
+          'Ponyville, and everypony was asleep except one.</p>'
+          ' <p>Second paragraph here.</p></div></body></html>';
+      final List<JournalBlock> blocks = fimfictionChapterBlocksFromHtml(
+        chapterHtml,
+      );
+      expect(blocks.map((b) => b.text).join('\n'), contains('quiet night'));
+      expect(
+        fimfictionChapterBlocksFromHtml('<title>Just a moment...</title>'),
+        isEmpty,
+      );
+    });
+
+    test('search parsers keep source and text-only DA items', () {
+      final List<FanficSearchResult> fim = fimfictionSearchResultsFromHtml(
+        '<a href="/story/42/dragon-pal">Dragon Pal</a>',
+      );
+      expect(fim.single.source, fimfictionSource);
+      expect(fim.single.title, 'Dragon Pal');
+      const String rss =
+          '<rss><channel> '
+          '<item><title>Text Tale</title>'
+          '<link>https://www.deviantart.com/someone/art/Text-Tale-99</link>'
+          '<description>Hi</description></item> '
+          '<item><title>Picture</title>'
+          '<link>https://www.deviantart.com/someone/art/Pic-100</link> '
+          '<media:content url="https://example.com/x.jpg"/></item> '
+          '</channel></rss>';
+      final List<FanficSearchResult> da = deviantArtSearchResultsFromRss(rss);
+      expect(da, hasLength(1));
+      expect(da.single.source, deviantArtSource);
+      expect(da.single.externalId, '99');
+    });
+  });
+
   group('import/update in the repository (schema v26)', () {
     late AppDatabase sqlite;
     late CharacterRepository repository;
@@ -228,6 +325,60 @@ void main() {
         'Chapter 2',
         'Chapter 3',
       ]);
+    });
+
+    test('update refreshes placeholders, keeps edited chapters', () async {
+      const FanficStory placeholder = FanficStory(
+        externalId: '99',
+        title: 'Text Tale',
+        source: deviantArtSource,
+        sourceUrl: 'https://www.deviantart.com/someone/art/Text-Tale-99',
+        rating: 'adult',
+        tags: ['wolf'],
+        chapters: [
+          FanficChapterMeta(
+            externalId: '99',
+            title: 'Text Tale',
+            link: 'https://www.deviantart.com/someone/art/Text-Tale-99',
+          ),
+        ],
+      );
+      final FanficImportResult first = await importFanfic(
+        repository,
+        placeholder,
+      );
+      final FanficStory withText = placeholder.copyWith(
+        chapters: [
+          placeholder.chapters.single.copyWith(
+            blocks: [JournalBlock.text('The real chapter text.')],
+          ),
+        ],
+      );
+      final FanficImportResult second = await importFanfic(
+        repository,
+        withText,
+      );
+      expect(second.refreshedChapters, 1);
+      List<CharacterChapter> chapters = await repository.chaptersForStory(
+        first.storyId,
+      );
+      expect(chapters.single.blocksPlainText, 'The real chapter text.');
+      final CharacterStory? story = await repository.getStory(first.storyId);
+      expect(story!.source, deviantArtSource);
+      expect(story.tags, contains('wolf'));
+      expect(story.tags, isNot(contains(fimfictionSource)));
+      expect(story.nsfw, isTrue);
+
+      await repository.updateChapter(
+        chapters.single.copyWith(
+          body: '',
+          blocks: [JournalBlock.text('My own edit.')],
+        ),
+      );
+      final FanficImportResult third = await importFanfic(repository, withText);
+      expect(third.refreshedChapters, 0);
+      chapters = await repository.chaptersForStory(first.storyId);
+      expect(chapters.single.blocksPlainText, 'My own edit.');
     });
 
     test('findStoryByExternal misses cleanly', () async {

@@ -16,6 +16,7 @@ export 'creator_search.dart';
 export 'creator_timeline.dart';
 export 'detail.dart';
 export 'editor.dart';
+export 'fanfic_sessions.dart';
 export 'fanfics.dart';
 export 'feed_reader.dart';
 export 'feed_saved.dart';

@@ -527,6 +527,9 @@ class SoFurrySessionStore {
 
   SoFurrySession? get session => _session;
   bool get hasSession => _session != null;
+  Map<String, String> get headers => Map.of(_headers);
+
+  Future<SoFurrySession>? refreshing;
 
   /// The locally entered OAuth client secret, if any. Kept
   /// apart from the session so an OAuth exchange can use it
