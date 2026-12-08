@@ -125,7 +125,7 @@ void main() {
     await tester.tap(find.byIcon(Icons.keyboard_arrow_down).first);
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(find.text('Stories'));
+    await tester.tap(find.text('Stories / Fanfics'));
     await env.settle(tester, animating: true);
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.text('Middle Story'), findsOneWidget);

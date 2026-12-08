@@ -128,13 +128,10 @@ const List<SourcePreset> sourcePresets = [
   // sign-in is a website session (PHPSESSID from a WebView)
   // unlocking R18 and bookmarks. See PIXIV.md.
   SourcePreset(name: 'Pixiv', host: 'https://www.pixiv.net'),
-  // Reddit is read-only through old.reddit.com JSON. Guest
-  // reads work where Reddit serves them; the optional sign-in
-  // is a website session (reddit_session from a WebView) for
-  // connections where guest JSON is walled off. The home
-  // subreddit is configurable in the add/edit form. See
-  // REDDIT.md.
-  SourcePreset(name: 'Reddit', host: 'https://www.reddit.com'),
+  // Reddit Gallery temporarily discarded 2026-12-08 (black
+  // tiles on device, r/furry): no preset/recommendation,
+  // existing identities and data are kept, and the Feeds
+  // RSS route stays. See REDDIT.md.
   // anthro.art is read-only and guest-only: list/detail data is
   // embedded JSON in the HTML, NSFW tiers are excluded
   // server-side for guests, and there is no sign-in. See

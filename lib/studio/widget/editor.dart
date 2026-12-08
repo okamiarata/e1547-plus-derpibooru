@@ -1544,8 +1544,8 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
               padding: EdgeInsets.only(top: 4),
               child: Text(
                 'Import safe profile fields (name, species, gender, '
-                'description, avatar) from an F-List profile link or '
-                'from your own Wolfery characters. You get a preview '
+                'description, avatar) from an F-List, D&D Beyond or Kiln '
+                'link. You get a preview '
                 'first — nothing is applied until you confirm it.',
               ),
             ),
@@ -1555,9 +1555,7 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
                 FilledButton.tonalIcon(
                   onPressed: _syncingProfile || _saving ? null : _syncProfile,
                   icon: const Icon(Icons.sync),
-                  label: Text(
-                    _syncingProfile ? 'Syncing…' : 'Sync from f-list / Wolfery',
-                  ),
+                  label: Text(_syncingProfile ? 'Syncing…' : 'Sync profile'),
                 ),
               ],
             ),

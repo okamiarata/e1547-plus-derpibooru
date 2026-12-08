@@ -378,7 +378,12 @@ class BlockListView extends StatelessWidget {
     final List<Widget> sections = _sections;
     return ListView.builder(
       shrinkWrap: shrinkWrap,
-      physics: physics,
+      // A shrink-wrapped list lives inside another scrollable:
+      // it must never capture the drag itself, or the outer
+      // page sticks at this section (F-List character detail,
+      // phone video 2026-12-08).
+      physics:
+          physics ?? (shrinkWrap ? const NeverScrollableScrollPhysics() : null),
       padding: const EdgeInsets.symmetric(vertical: 4),
       itemCount: sections.length,
       itemBuilder: (context, index) => sections[index],

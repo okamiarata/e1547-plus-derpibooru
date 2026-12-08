@@ -193,14 +193,17 @@ bool pixivCaptureSessionReady({
   required String pageHtml,
 }) {
   final String lower = pageHtml.toLowerCase();
-  if (lower.contains('signup-form') ||
-      lower.contains('login-form') ||
-      lower.contains('type="password"') ||
-      lower.contains("type='password'")) {
-    return false;
-  }
   if (isPixivChallengeHtml(pageHtml)) return false;
-  final String? session = cookies['PHPSESSID'];
+  String? session = cookies['PHPSESSID'];
+  if (session != null) {
+    // The WebView jar may hand the value back URL-encoded
+    // (`4242%5Ftoken`): decode before judging its shape.
+    try {
+      session = Uri.decodeComponent(session);
+    } on Object {
+      // Keep the raw value; the shape check below judges it.
+    }
+  }
   if (session == null) return false;
   final int split = session.indexOf('_');
   if (split <= 0) return false;
@@ -215,6 +218,20 @@ bool pixivCaptureSessionReady({
   // still vetoes: a login/signup form, a bot check, or a page
   // naming a DIFFERENT user keeps the check dark. Saving stays
   // manual — this only lights the button.
+  // Signed-in home markers win over form vetoes: the SPA
+  // home can carry hidden login-form markup in its payload
+  // while showing Latest works for you (phone 2026-12-08).
+  final bool signedInMarker =
+      lower.contains('latest works for you') ||
+      lower.contains('/logout') ||
+      lower.contains('mypage');
+  if (signedInMarker) return true;
+  if (lower.contains('signup-form') ||
+      lower.contains('login-form') ||
+      lower.contains('type="password"') ||
+      lower.contains("type='password'")) {
+    return false;
+  }
   final String? userId = pixivLoggedInUserId(pageHtml);
   if (userId != null) return userId == sessionUserId;
   return true;

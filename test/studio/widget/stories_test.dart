@@ -134,7 +134,7 @@ void main() {
     // The Long Road is the last tile and sits just below the
     // fold: drag the list up to bring it on screen before
     // tapping it (ensureVisible leaves it where it is here).
-    await tester.drag(find.byType(GridView), const Offset(0, -200));
+    await tester.drag(find.byType(ListView).first, const Offset(0, -200));
     await tester.pump(const Duration(milliseconds: 100));
     await tester.tap(find.text('The Long Road'));
     await env.settle(tester, animating: true);
@@ -157,7 +157,7 @@ void main() {
     // The Long Road is the last tile and sits just below the
     // fold: drag the list up to bring it on screen before
     // tapping it (ensureVisible leaves it where it is here).
-    await tester.drag(find.byType(GridView), const Offset(0, -200));
+    await tester.drag(find.byType(ListView).first, const Offset(0, -200));
     await tester.pump(const Duration(milliseconds: 100));
     await tester.tap(find.text('The Long Road'));
     await env.settle(tester, animating: true);

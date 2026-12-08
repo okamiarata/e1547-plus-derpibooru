@@ -264,7 +264,11 @@ String fListProfileUrl(String name) =>
 /// Throws [CharacterProfileSyncException] when the page is the
 /// 18+ warning interstitial, a 404 page, or carries no safe
 /// fields to import.
-CharacterProfileSyncResult parseFListCharacterHtml(String html, String name) {
+CharacterProfileSyncResult parseFListCharacterHtml(
+  String html,
+  String name, {
+  List<CharacterImage> extraImages = const [],
+}) {
   final Document doc = parse(html);
   final String title = doc.querySelector('title')?.text.trim() ?? '';
   if (title.contains('Warning')) {
@@ -315,39 +319,110 @@ CharacterProfileSyncResult parseFListCharacterHtml(String html, String name) {
             .replaceAll(RegExp(r'\n{3,}'), '\n\n')
             .trim();
 
-  // Images: avatar first, then inline + Images-tab images.
-  // Related characters' avatars (not 100x100) are excluded.
+  // Images: only this character's avatar plus real character
+  // images. Real uploads live under /images/charimage/<id>.<ext>
+  // on the static host; every other static image is site
+  // chrome (header logo, RTA badge, F-List book icon, related
+  // characters' avatars) and must never import, like wiki
+  // header/footer images (phone evidence 2026-12-08: the
+  // Images grid showed RTA/book chrome and broken tiles).
+  // Within charimage, collect every served shape: src,
+  // data-src, srcset, linked href, background-image,
+  // protocol-relative, relative, http and escaped script URLs
+  // (inline Overview images and Images-tab data).
   final List<CharacterImage> images = [];
   final Set<String> seenImages = {};
-  void addImage(String src) {
-    final String url = src.startsWith('//') ? 'https:$src' : src;
-    if (!url.startsWith('http') || !seenImages.add(url)) return;
+  final String slug = name.toLowerCase().replaceAll(' ', '_');
+  final RegExp charImagePattern = RegExp(
+    r'^https://static\.f-list\.net/images/charimage/\d+\.'
+    r'(?:jpg|jpeg|png|gif|webp)$',
+    caseSensitive: false,
+  );
+  String? normalize(String raw) {
+    String url = raw.trim().replaceAll(r'\/', '/');
+    // Strip query/fragment: thumbnails may carry sizing params
+    // that break the tile; the bare file is the real image.
+    url = url.split('?').first.split('#').first;
+    if (url.startsWith('//')) url = 'https:$url';
+    if (url.startsWith('/images/')) {
+      url = 'https://static.f-list.net$url';
+    }
+    if (url.startsWith('http://')) {
+      url = 'https://${url.substring('http://'.length)}';
+    }
+    return url.startsWith('https://') ? url : null;
+  }
+
+  void addImage(String raw) {
+    final String? url = normalize(raw);
+    if (url == null || !charImagePattern.hasMatch(url)) return;
+    if (!seenImages.add(url)) return;
     images.add(CharacterImage.url(url));
   }
 
-  for (final Element img in doc.querySelectorAll('img')) {
-    final String src = img.attributes['src'] ?? '';
-    if (src.contains('/images/avatar/') &&
-        img.attributes['width'] == '100' &&
-        img.attributes['height'] == '100') {
-      addImage(src);
-      break;
+  // Avatar: only the file named for this character; related
+  // characters' avatars and chrome stay out. No match means
+  // no avatar rather than someone else's.
+  final List<String> avatarCandidates = [];
+  final List<String> otherCandidates = [];
+  void collect(String raw, {bool bigAvatar = false}) {
+    final String? url = normalize(raw);
+    if (url == null) return;
+    if (url.contains('/images/avatar/')) {
+      final String file = url.split('/').last.toLowerCase();
+      if (bigAvatar ||
+          file == '$slug.png' ||
+          file == '$slug.jpg' ||
+          file == '$slug.gif') {
+        avatarCandidates.add(url);
+      }
+    } else if (charImagePattern.hasMatch(url)) {
+      otherCandidates.add(url);
     }
   }
-  for (final Element img in doc.querySelectorAll('img')) {
-    final String src = img.attributes['src'] ?? '';
-    if (!src.contains('static.f-list.net')) continue;
-    if (src.contains('/images/avatar/')) continue;
-    addImage(src);
+
+  for (final Element el in doc.querySelectorAll('img, a, div, span, td')) {
+    for (final String attr in const [
+      'src',
+      'data-src',
+      'data-original',
+      'href',
+    ]) {
+      collect(
+        el.attributes[attr] ?? '',
+        bigAvatar:
+            el.attributes['width'] == '100' && el.attributes['height'] == '100',
+      );
+    }
+    final String srcset = el.attributes['srcset'] ?? '';
+    for (final String part in srcset.split(',')) {
+      collect(part.trim().split(RegExp(r'\s+')).first);
+    }
+    final String style = el.attributes['style'] ?? '';
+    for (final RegExpMatch match in RegExp(
+      r'url\(([^)]+)\)',
+    ).allMatches(style)) {
+      collect(match.group(1)!.replaceAll('"', '').replaceAll("'", ''));
+    }
   }
-  // Image URLs embedded in scripts (Images tab data).
+  // Image URLs embedded in scripts (Images tab data), in
+  // https, http, protocol-relative and escaped shapes.
+  final String unescaped = html.replaceAll(r'\/', '/');
   for (final RegExpMatch match in RegExp(
-    r'https://static\.f-list\.net/images/[^\s"'
-    r"'\\<>]+",
-  ).allMatches(html)) {
-    final String url = match.group(0)!;
-    if (url.contains('/images/avatar/')) continue;
+    r'(?:https?:)?//static\.f-list\.net/images/[^\s"'
+    r"'<>]+",
+  ).allMatches(unescaped)) {
+    collect(match.group(0)!);
+  }
+  if (avatarCandidates.isNotEmpty) {
+    final String avatar = avatarCandidates.first;
+    if (seenImages.add(avatar)) images.add(CharacterImage.url(avatar));
+  }
+  for (final String url in otherCandidates) {
     addImage(url);
+  }
+  for (final CharacterImage image in extraImages) {
+    addImage(image.path);
   }
 
   // Overview as wiki-style blocks: rendered HTML when the page
@@ -615,12 +690,64 @@ Future<CharacterProfileSyncResult> syncFListCharacterFromLink(
       fListProfileUrl(name),
       options: Options(responseType: ResponseType.plain),
     );
-    return parseFListCharacterHtml(response.data ?? '', name);
+    final String html = response.data ?? '';
+    final List<CharacterImage> probed = await _probeFListInlineImages(
+      client,
+      html,
+    );
+    return parseFListCharacterHtml(html, name, extraImages: probed);
   } on CharacterProfileSyncException {
     rethrow;
   } on DioException catch (e) {
     throw CharacterProfileSyncException(_dioErrorMessage(e, name));
   }
+}
+
+/// Resolves inline `[img=<id>]` BBCode images whose URLs are
+/// not in the served HTML (the Images tab data is not always
+/// embedded): the static host serves them as
+/// `images/charimage/<id>.<ext>`, so probe the extensions
+/// with HEAD requests and keep the one that answers.
+Future<List<CharacterImage>> _probeFListInlineImages(
+  Dio client,
+  String html,
+) async {
+  final Set<String> ids = {
+    for (final RegExpMatch match in RegExp(
+      r'\[img=(\d+)\]',
+      caseSensitive: false,
+    ).allMatches(html))
+      match.group(1)!,
+  };
+  final List<CharacterImage> found = [];
+  for (final String id in ids.take(60)) {
+    if (html.contains('charimage/$id.') ||
+        html.contains(
+          r'charimage\/'
+          '$id.',
+        )) {
+      continue;
+    }
+    for (final String ext in const ['jpg', 'png', 'gif', 'webp', 'jpeg']) {
+      final String url = 'https://static.f-list.net/images/charimage/$id.$ext';
+      try {
+        final Response<void> response = await client.head<void>(
+          url,
+          options: Options(
+            validateStatus: (status) => status != null && status < 500,
+          ),
+        );
+        if (response.statusCode == 200) {
+          found.add(CharacterImage.url(url));
+          break;
+        }
+      } on Object {
+        // Keep probing other extensions; a miss just leaves
+        // the link-card fallback in the blocks.
+      }
+    }
+  }
+  return found;
 }
 
 String _dioErrorMessage(DioException e, String name) {

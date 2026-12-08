@@ -905,6 +905,7 @@ class _FanficSearchPanelState extends State<FanficSearchPanel> {
                 furAffinitySource,
                 wildDreamSource,
                 furrySearchEngineSource,
+                mlpFictionsSource,
               }
             : {_sourceFilter!},
       );
@@ -999,6 +1000,7 @@ class _FanficSearchPanelState extends State<FanficSearchPanel> {
                 furAffinitySource,
                 wildDreamSource,
                 furrySearchEngineSource,
+                mlpFictionsSource,
               ]) ...[
                 const SizedBox(width: 8),
                 ChoiceChip(

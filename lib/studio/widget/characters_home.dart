@@ -296,7 +296,7 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
                       children: [
                         Expanded(
                           child: Text(
-                            'Stories',
+                            'Stories / Fanfics',
                             style: Theme.of(context).textTheme.titleMedium,
                           ),
                         ),

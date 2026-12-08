@@ -17,7 +17,7 @@ import 'package:flutter/material.dart';
 /// open its detail page; the + button adds a new one.
 
 /// The Add-character menu, Lore/Wiki style: create by hand,
-/// import from the Characters sources (F-List / Wolfery), or
+/// import from the Characters sources (F-List / D&D Beyond / Kiln), or
 /// import an EPUB/PDF. Shared by the Characters sections and
 /// Characters Home so every create entry point offers import.
 Future<void> showAddCharacterMenu(
@@ -41,7 +41,7 @@ Future<void> showAddCharacterMenu(
           child: const ListTile(
             leading: Icon(Icons.download),
             title: Text('Import from Characters sources'),
-            subtitle: Text('F-List profile link or your Wolfery characters'),
+            subtitle: Text('F-List, D&D Beyond or Kiln profile link'),
           ),
         ),
         SimpleDialogOption(

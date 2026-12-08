@@ -1206,7 +1206,7 @@ class _DeviantArtSessionSectionState extends State<DeviantArtSessionSection> {
         scopes: scopes,
       );
     } on Object catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      if (mounted) setState(() => _error = redactError(e));
     } finally {
       if (mounted) setState(() => _connecting = false);
     }

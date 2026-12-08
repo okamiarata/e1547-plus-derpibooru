@@ -920,7 +920,7 @@ class _FeedsPageState extends State<FeedsPage> {
                         : source.kind == FeedSourceKind.journals
                         ? 'Journals'
                         : source.kind == FeedSourceKind.stories
-                        ? 'Stories'
+                        ? 'Stories / Fanfics'
                         : source.feed?.displayTitle ?? source.feed?.url ?? '',
                   ),
                   subtitle: source.isAll

@@ -152,6 +152,19 @@ void main() {
       );
     });
 
+    test('encoded cookie and hidden login markup still light it', () {
+      expect(
+        pixivCaptureSessionReady(
+          cookies: const {'PHPSESSID': '4242%5Ftoken'},
+          pageHtml:
+              '<html><body><h2>Latest works for you</h2>'
+              '<form id="login-form"><input type="password"></form>'
+              '</body></html>',
+        ),
+        isTrue,
+      );
+    });
+
     test('guest mint or stale user stays dark', () {
       // The phone evidence: the capture saved and closed before
       // confirmation settled, then failed with an expired browser

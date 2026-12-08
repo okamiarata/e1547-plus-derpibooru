@@ -115,7 +115,7 @@ void main() {
     await pumpHome(tester);
 
     expect(find.text('Media Characters'), findsOneWidget);
-    expect(find.text('Stories'), findsOneWidget);
+    expect(find.text('Stories / Fanfics'), findsOneWidget);
     expect(find.text('Beastars fic'), findsOneWidget);
     expect(find.text('Fan Fic'), findsOneWidget);
     expect(find.text('Original tale'), findsOneWidget);

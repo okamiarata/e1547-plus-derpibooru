@@ -66,6 +66,30 @@ void main() {
 
   JournalBlock image(String url) => JournalBlock.image(kind: 'url', value: url);
 
+  testWidgets('shrink-wrapped BlockListView never captures scroll', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      wrap(
+        Scaffold(
+          body: ListView(
+            children: [
+              BlockListView(
+                blocks: [JournalBlock.text('inside')],
+                shrinkWrap: true,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    final ListView inner = tester
+        .widgetList<ListView>(find.byType(ListView))
+        .last;
+    expect(inner.physics, isA<NeverScrollableScrollPhysics>());
+  });
+
   testWidgets('a lone image block renders large, not as a grid', (
     tester,
   ) async {

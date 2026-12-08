@@ -264,7 +264,7 @@ void main() {
     expect(find.text('MLP Fictions'), findsOneWidget);
     expect(find.text('Furry Search Engine'), findsOneWidget);
     expect(find.text('F-List'), findsOneWidget);
-    expect(find.text('Wolfery'), findsOneWidget);
+    expect(find.text('Wolfery'), findsNothing);
     expect(find.text('e621'), findsNothing);
     expect(find.text('Derpibooru'), findsNothing);
   });

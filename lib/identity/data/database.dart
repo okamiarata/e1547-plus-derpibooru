@@ -103,8 +103,26 @@ class IdentityRepository extends DatabaseAccessor<GeneratedDatabase>
     ).watch().future;
   }
 
-  Future<Identity> add(IdentityRequest item) async =>
-      into(identitiesTable).insertReturning(item.toCompanion());
+  /// Adds an identity, or updates the existing row with the
+  /// same host+username (unique key) instead of failing with
+  /// a constraint error whose message embeds the headers —
+  /// OAuth reconnects hit exactly that duplicate.
+  Future<Identity> add(IdentityRequest item) async {
+    final IdentityCompanion companion = item.toCompanion();
+    final Identity? existing =
+        await (select(identitiesTable)..where(
+              (tbl) =>
+                  tbl.host.equals(companion.host.value) &
+                  tbl.username.equals(item.username ?? ''),
+            ))
+            .getSingleOrNull();
+    if (existing == null) {
+      return into(identitiesTable).insertReturning(companion);
+    }
+    final Identity updated = existing.copyWith(headers: item.headers);
+    await replace(updated);
+    return updated;
+  }
 
   Future<void> addAll(List<IdentityRequest> items) async => batch(
     (batch) => batch.insertAll(
@@ -120,9 +138,28 @@ class IdentityRepository extends DatabaseAccessor<GeneratedDatabase>
     identitiesTable,
   )..where((tbl) => tbl.id.isIn(items.map((e) => e.id)))).go();
 
-  Future<void> replace(Identity item) async => (update(
-    identitiesTable,
-  )..where((tbl) => tbl.id.equals(item.id))).write(item.toInsertable());
+  Future<void> replace(Identity item) async {
+    // Renaming onto an existing host+username row (OAuth
+    // reconnect on a guest identity) updates that row's
+    // headers instead of violating the unique key.
+    final Identity? conflict =
+        await (select(identitiesTable)..where(
+              (tbl) =>
+                  tbl.host.equals(item.host) &
+                  tbl.username.equals(item.username ?? '') &
+                  tbl.id.equals(item.id).not(),
+            ))
+            .getSingleOrNull();
+    if (conflict != null) {
+      await (update(identitiesTable)
+            ..where((tbl) => tbl.id.equals(conflict.id)))
+          .write(conflict.copyWith(headers: item.headers).toInsertable());
+      return;
+    }
+    await (update(
+      identitiesTable,
+    )..where((tbl) => tbl.id.equals(item.id))).write(item.toInsertable());
+  }
 }
 
 extension IdentityRequestCompanion on IdentityRequest {

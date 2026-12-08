@@ -3,8 +3,9 @@ import 'package:flutter/material.dart';
 
 /// Opens the profile-sync dialog: import a character's safe
 /// profile fields from f-list.net (by profile link, no login
-/// needed — the public page is read) or from wolfery.com (your
-/// own characters, with your login or a bot token).
+/// needed — the public page is read), D&D Beyond or Kiln
+/// (public/shared sheet by link). Wolfery was removed from
+/// the options 2026-12-08; existing character data is kept.
 ///
 /// The dialog always shows a preview of the imported fields
 /// first — nothing is applied until the user taps Apply — and
@@ -18,7 +19,7 @@ Future<CharacterProfileSyncResult?> showCharacterProfileSyncDialog(
       _CharacterProfileSyncDialog(initialSource: initialSource),
 );
 
-enum CharacterProfileSyncSource { fList, wolfery, dndBeyond, kiln }
+enum CharacterProfileSyncSource { fList, dndBeyond, kiln }
 
 class _CharacterProfileSyncDialog extends StatefulWidget {
   const _CharacterProfileSyncDialog({required this.initialSource});
@@ -35,12 +36,6 @@ class _CharacterProfileSyncDialogState
   late CharacterProfileSyncSource _source = widget.initialSource;
 
   final TextEditingController _linkController = TextEditingController();
-  final TextEditingController _loginController = TextEditingController();
-  final TextEditingController _passwordController = TextEditingController();
-  final TextEditingController _tokenController = TextEditingController();
-
-  List<WolferyOwnCharacter> _wolferyCharacters = [];
-  WolferyOwnCharacter? _selectedWolferyCharacter;
 
   CharacterProfileSyncResult? _preview;
 
@@ -51,9 +46,6 @@ class _CharacterProfileSyncDialogState
   @override
   void dispose() {
     _linkController.dispose();
-    _loginController.dispose();
-    _passwordController.dispose();
-    _tokenController.dispose();
     super.dispose();
   }
 
@@ -90,65 +82,6 @@ class _CharacterProfileSyncDialogState
     }
   }
 
-  Future<void> _listWolferyCharacters() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-      _preview = null;
-      _wolferyCharacters = [];
-      _selectedWolferyCharacter = null;
-    });
-    try {
-      final List<WolferyOwnCharacter> characters =
-          await listWolferyOwnCharacters(
-            loginName: _loginController.text.trim(),
-            password: _passwordController.text,
-            botToken: _tokenController.text.trim().isEmpty
-                ? null
-                : _tokenController.text.trim(),
-          );
-      if (!mounted) return;
-      setState(() => _wolferyCharacters = characters);
-    } on CharacterProfileSyncException catch (e) {
-      if (!mounted) return;
-      setState(() => _error = e.message);
-    } on Object catch (e) {
-      if (!mounted) return;
-      setState(() => _error = e.toString());
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  Future<void> _fetchWolferyCharacter(WolferyOwnCharacter character) async {
-    setState(() {
-      _loading = true;
-      _error = null;
-      _preview = null;
-      _selectedWolferyCharacter = character;
-    });
-    try {
-      final CharacterProfileSyncResult result = await syncWolferyCharacter(
-        loginName: _loginController.text.trim(),
-        password: _passwordController.text,
-        botToken: _tokenController.text.trim().isEmpty
-            ? null
-            : _tokenController.text.trim(),
-        charId: character.id,
-      );
-      if (!mounted) return;
-      setState(() => _preview = result);
-    } on CharacterProfileSyncException catch (e) {
-      if (!mounted) return;
-      setState(() => _error = e.message);
-    } on Object catch (e) {
-      if (!mounted) return;
-      setState(() => _error = e.toString());
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
@@ -164,10 +97,6 @@ class _CharacterProfileSyncDialogState
                 ButtonSegment(
                   value: CharacterProfileSyncSource.fList,
                   label: Text('F-List'),
-                ),
-                ButtonSegment(
-                  value: CharacterProfileSyncSource.wolfery,
-                  label: Text('Wolfery'),
                 ),
                 ButtonSegment(
                   value: CharacterProfileSyncSource.dndBeyond,
@@ -188,121 +117,48 @@ class _CharacterProfileSyncDialogState
                     }),
             ),
             const SizedBox(height: 16),
-            if (_source != CharacterProfileSyncSource.wolfery) ...[
-              Text(
-                _source == CharacterProfileSyncSource.dndBeyond
-                    ? 'Reads a public character sheet by link — no '
-                          'login needed. The character privacy must '
-                          'be Public; private sheets cannot be read.'
-                    : _source == CharacterProfileSyncSource.kiln
-                    ? 'Reads a shared/public Kiln sheet by link — '
-                          'no login needed. Your own private Kiln '
-                          'characters cannot be read; share the '
-                          'sheet first.'
-                    : 'Reads the public profile page — no login '
-                          'needed. Only safe fields are imported '
-                          '(name, species, gender, description, '
-                          'avatar); kinks are never read.',
+            Text(
+              _source == CharacterProfileSyncSource.dndBeyond
+                  ? 'Reads a public character sheet by link — no '
+                        'login needed. The character privacy must '
+                        'be Public; private sheets cannot be read.'
+                  : _source == CharacterProfileSyncSource.kiln
+                  ? 'Reads a shared/public Kiln sheet by link — '
+                        'no login needed. Your own private Kiln '
+                        'characters cannot be read; share the '
+                        'sheet first.'
+                  : 'Reads the public profile page — no login '
+                        'needed. Only safe fields are imported '
+                        '(name, species, gender, description, '
+                        'avatar); kinks are never read.',
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _linkController,
+              decoration: InputDecoration(
+                labelText: switch (_source) {
+                  CharacterProfileSyncSource.dndBeyond =>
+                    'D&D Beyond character link',
+                  CharacterProfileSyncSource.kiln => 'Kiln shared sheet link',
+                  _ => 'F-List profile link',
+                },
+                hintText: switch (_source) {
+                  CharacterProfileSyncSource.dndBeyond =>
+                    'https://www.dndbeyond.com/characters/<id>',
+                  CharacterProfileSyncSource.kiln =>
+                    'https://kilnrpg.com/en/charactersheet?contentID=…',
+                  _ => 'https://www.f-list.net/c/character name',
+                },
+                border: const OutlineInputBorder(),
               ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _linkController,
-                decoration: InputDecoration(
-                  labelText: switch (_source) {
-                    CharacterProfileSyncSource.dndBeyond =>
-                      'D&D Beyond character link',
-                    CharacterProfileSyncSource.kiln => 'Kiln shared sheet link',
-                    _ => 'F-List profile link',
-                  },
-                  hintText: switch (_source) {
-                    CharacterProfileSyncSource.dndBeyond =>
-                      'https://www.dndbeyond.com/characters/<id>',
-                    CharacterProfileSyncSource.kiln =>
-                      'https://kilnrpg.com/en/charactersheet?contentID=…',
-                    _ => 'https://www.f-list.net/c/character name',
-                  },
-                  border: const OutlineInputBorder(),
-                ),
-                enabled: !_loading,
-              ),
-              const SizedBox(height: 12),
-              FilledButton.tonalIcon(
-                onPressed: _loading ? null : _fetchLink,
-                icon: const Icon(Icons.sync),
-                label: Text(_loading ? 'Fetching…' : 'Fetch profile'),
-              ),
-            ] else ...[
-              const Text(
-                'Wolfery has no public profiles: this lists your own '
-                'characters. Your password is only used to log in '
-                'for this sync and is never stored. A bot token '
-                '(supporter accounts) works instead of a password.',
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _loginController,
-                decoration: const InputDecoration(
-                  labelText: 'Wolfery login name',
-                  border: OutlineInputBorder(),
-                ),
-                enabled: !_loading,
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _passwordController,
-                decoration: const InputDecoration(
-                  labelText: 'Password',
-                  border: OutlineInputBorder(),
-                ),
-                obscureText: true,
-                enableSuggestions: false,
-                autocorrect: false,
-                enabled: !_loading,
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _tokenController,
-                decoration: const InputDecoration(
-                  labelText: 'Bot token (optional, instead of password)',
-                  hintText: 'bot.…',
-                  border: OutlineInputBorder(),
-                ),
-                obscureText: true,
-                enableSuggestions: false,
-                autocorrect: false,
-                enabled: !_loading,
-              ),
-              const SizedBox(height: 12),
-              FilledButton.tonalIcon(
-                onPressed: _loading ? null : _listWolferyCharacters,
-                icon: const Icon(Icons.sync),
-                label: Text(_loading ? 'Connecting…' : 'List my characters'),
-              ),
-              if (_wolferyCharacters.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                const Text(
-                  'Your characters',
-                  style: TextStyle(fontWeight: FontWeight.bold),
-                ),
-                RadioGroup<WolferyOwnCharacter>(
-                  groupValue: _selectedWolferyCharacter,
-                  onChanged: (WolferyOwnCharacter? value) {
-                    if (_loading || value == null) return;
-                    _fetchWolferyCharacter(value);
-                  },
-                  child: Column(
-                    children: [
-                      for (final WolferyOwnCharacter character
-                          in _wolferyCharacters)
-                        RadioListTile<WolferyOwnCharacter>(
-                          title: Text(character.name),
-                          value: character,
-                        ),
-                    ],
-                  ),
-                ),
-              ],
-            ],
+              enabled: !_loading,
+            ),
+            const SizedBox(height: 12),
+            FilledButton.tonalIcon(
+              onPressed: _loading ? null : _fetchLink,
+              icon: const Icon(Icons.sync),
+              label: Text(_loading ? 'Fetching…' : 'Fetch profile'),
+            ),
             if (_error != null) ...[
               const SizedBox(height: 12),
               Text(

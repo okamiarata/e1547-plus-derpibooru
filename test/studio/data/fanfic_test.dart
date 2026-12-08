@@ -384,6 +384,24 @@ void main() {
       expect(chapters.single.blocksPlainText, 'My own edit.');
     });
 
+    test('MLP Fictions index search filters title and author', () {
+      const String html = '''
+<a href="/story/123/symbiose"><img src="/img/stories/covers/150-story-Symbiose.png"/> Symbiose Par QuietOne 5 567 mots Ro Sl NS No On Symbiose</a>
+<a href="/story/124/burn">Burn Par Illheart 1 115 mots On Tr Ro Burn</a>''';
+      final List<FanficSearchResult> byTitle = mlpFictionsSearchResultsFromHtml(
+        html,
+        'symbiose',
+      );
+      expect(byTitle.single.title, 'Symbiose');
+      expect(byTitle.single.author, 'QuietOne');
+      expect(byTitle.single.nsfw, isTrue);
+      expect(byTitle.single.coverUrl, contains('150-story-Symbiose.png'));
+      expect(
+        mlpFictionsSearchResultsFromHtml(html, 'illheart').single.title,
+        'Burn',
+      );
+    });
+
     test('MLP Fictions and FSE links parse and import metadata', () {
       expect(
         parseMlpFictionsStoryUrl(

@@ -1,4 +1,5 @@
 import 'package:e1547/logs/logs.dart';
+import 'package:e1547/shared/data/redact.dart';
 import 'package:logging/logging.dart' as logging;
 
 class LogEvent {
@@ -50,7 +51,8 @@ class Logger {
     _logger.log(
       level.level,
       LogEvent(event, {...context, ...?attributes}),
-      error,
+      // Never log credential values embedded in errors.
+      error == null ? null : redactError(error),
       stackTrace,
     );
   }

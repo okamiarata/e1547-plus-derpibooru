@@ -282,7 +282,7 @@ class _AccountFormState extends State<AccountForm> {
       widget.onSubmitted?.call();
     } on Object catch (e) {
       if (mounted) {
-        setState(() => error = 'Failed to log in. \n$e');
+        setState(() => error = 'Failed to log in. \n${redactError(e)}');
       }
     }
   }
@@ -298,7 +298,7 @@ class _AccountFormState extends State<AccountForm> {
       widget.onSubmitted?.call();
     } on Object catch (e) {
       if (mounted) {
-        setState(() => error = 'Failed to log in. \n$e');
+        setState(() => error = 'Failed to log in. \n${redactError(e)}');
       }
     }
   }

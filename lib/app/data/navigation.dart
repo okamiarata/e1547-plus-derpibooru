@@ -387,7 +387,7 @@ final List<RouterDrawerDestination> rootDestintations = [
   ),
   NamedRouterDrawerDestination(
     path: '/stories',
-    name: 'Stories',
+    name: 'Stories / Fanfics',
     icon: const Icon(Icons.menu_book),
     // Writing, continued by chapters, with a cast of characters
     // — characters mode only, like the Characters gallery.

@@ -247,7 +247,7 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
       return;
     } on Object catch (e) {
       await navigator.maybePop();
-      widget.onError?.call(e.toString());
+      widget.onError?.call(redactError(e));
       return;
     }
     await navigator.maybePop();

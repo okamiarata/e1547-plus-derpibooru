@@ -25,6 +25,7 @@ export 'philomena.dart';
 export 'pixiv.dart';
 export 'provider.dart';
 export 'rails.dart';
+export 'redact.dart';
 export 'reddit.dart';
 export 'website_document.dart';
 export 'sha256.dart';

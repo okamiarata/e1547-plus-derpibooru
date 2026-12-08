@@ -300,8 +300,8 @@ void main() {
       );
     });
 
-    test('preset and both modes have honest local status', () {
-      expect(sourcePresetForHost('https://www.reddit.com')?.name, 'Reddit');
+    test('no Gallery preset (discarded 2026-12-08); modes keep status', () {
+      expect(sourcePresetForHost('https://www.reddit.com'), isNull);
       Identity identity({String? username, Map<String, String>? headers}) =>
           Identity(
             id: 1,

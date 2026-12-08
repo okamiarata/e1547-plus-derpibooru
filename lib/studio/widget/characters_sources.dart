@@ -6,7 +6,7 @@ import 'package:flutter/material.dart';
 /// Sources button for Characters mode (Okami, 2026-12-07):
 /// tapping it shows ONLY this section's sources — fanfic
 /// sources (Fimfiction, DeviantArt, SoFurry) and character
-/// profile sources (F-List, Wolfery) — never the whole
+/// profile sources (F-List, D&D Beyond, Kiln) — never the whole
 /// Gallery source list.
 ///
 /// DeviantArt/SoFurry reuse the saved Gallery identities and
@@ -14,7 +14,6 @@ import 'package:flutter/material.dart';
 /// identity. Fimfiction needs no session (guest metadata,
 /// tags, chapter text and search through the public pages),
 /// so none is created. F-List reads public profiles by link;
-/// Wolfery login is transient for your own characters.
 class CharactersSourcesButton extends StatelessWidget {
   const CharactersSourcesButton({super.key});
 
@@ -287,20 +286,6 @@ class _CharactersSourcesSheetState extends State<_CharactersSourcesSheet> {
                 onPressed: () => showCharacterProfileSyncDialog(
                   context,
                   initialSource: CharacterProfileSyncSource.kiln,
-                ),
-                child: const Text('Sync'),
-              ),
-            ),
-            _sourceTile(
-              url: 'https://wolfery.com',
-              title: 'Wolfery',
-              subtitle:
-                  'Your own characters with login or bot token '
-                  '(not stored).',
-              trailing: TextButton(
-                onPressed: () => showCharacterProfileSyncDialog(
-                  context,
-                  initialSource: CharacterProfileSyncSource.wolfery,
                 ),
                 child: const Text('Sync'),
               ),

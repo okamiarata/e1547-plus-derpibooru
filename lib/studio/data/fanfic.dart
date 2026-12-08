@@ -2037,6 +2037,7 @@ class FanficClient {
       furAffinitySource,
       wildDreamSource,
       furrySearchEngineSource,
+      mlpFictionsSource,
     },
     int page = 1,
   }) async {
@@ -2072,6 +2073,7 @@ class FanficClient {
       furrySearchEngineSource,
       () => _searchFurrySearchEngine(text, page),
     );
+    await run(mlpFictionsSource, () => _searchMlpFictions(text, page));
     // FSE and SoFurry can return the same submission: keep
     // the SoFurry result (cover/rating) and drop the dupe.
     final Set<String> soFurryIds = {
@@ -2271,6 +2273,84 @@ class FanficClient {
       await sessions.flush?.call();
     }
   }
+
+  /// MLP Fictions is a static archive now: its own search
+  /// answers that search no longer works, so title/author
+  /// search filters the public story index pages locally
+  /// (first pages, sequential and human-paced).
+  Future<({List<FanficSearchResult> results, bool hasMore})> _searchMlpFictions(
+    String query,
+    int page,
+  ) async {
+    final List<FanficSearchResult> results = [];
+    for (int indexPage = 1; indexPage <= 10; indexPage++) {
+      final String url = indexPage == 1
+          ? 'https://mlpfictions.com/Stories.html'
+          : 'https://mlpfictions.com/Stories/index/page_$indexPage.html';
+      final String? html = await _fetchHtml(url);
+      if (html == null) break;
+      results.addAll(mlpFictionsSearchResultsFromHtml(html, query));
+      if (results.length >= 20) break;
+    }
+    if (results.isEmpty) {
+      throw const FanficException(
+        'MLP Fictions search found nothing in its static '
+        'archive index. Import by story link still works.',
+      );
+    }
+    return (results: results, hasMore: false);
+  }
+}
+
+/// MLP Fictions index cards matching [query] in title or
+/// author. Pure parser; the site search is dead (static
+/// archive), so this filters index pages locally.
+List<FanficSearchResult> mlpFictionsSearchResultsFromHtml(
+  String html,
+  String query,
+) {
+  final dom.Document document = html_parser.parse(html);
+  final String needle = query.trim().toLowerCase();
+  final Map<String, FanficSearchResult> byId = {};
+  for (final dom.Element anchor in document.querySelectorAll('a[href]')) {
+    final String href = anchor.attributes['href'] ?? '';
+    final RegExpMatch? match = RegExp(
+      r'/story/(\d+)/([^/?#]+)',
+    ).firstMatch(href);
+    if (match == null) continue;
+    final String text = anchor.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final RegExpMatch? card = RegExp(
+      r'^(.+?) Par (\S+) [\d\s]+mots',
+    ).firstMatch(text);
+    if (card == null) continue;
+    final String title = card.group(1)!.trim();
+    final String author = card.group(2)!.trim();
+    if (needle.isNotEmpty &&
+        !title.toLowerCase().contains(needle) &&
+        !author.toLowerCase().contains(needle)) {
+      continue;
+    }
+    String? coverUrl;
+    for (final dom.Element img in anchor.querySelectorAll('img[src]')) {
+      final String src = img.attributes['src'] ?? '';
+      if (src.contains('/img/stories/covers/')) {
+        coverUrl = Uri.parse(
+          'https://mlpfictions.com/',
+        ).resolve(src).toString();
+        break;
+      }
+    }
+    byId[match.group(1)!] = FanficSearchResult(
+      source: mlpFictionsSource,
+      externalId: match.group(1)!,
+      url: 'https://mlpfictions.com/story/${match.group(1)}/${match.group(2)}',
+      title: title,
+      author: author,
+      coverUrl: coverUrl,
+      nsfw: text.contains(' NS '),
+    );
+  }
+  return byId.values.toList();
 }
 
 /// Fimfiction search-page story cards → results. Pure parser.

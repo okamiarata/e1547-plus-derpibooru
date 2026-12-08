@@ -584,13 +584,21 @@ String? mergeCapturedCookies({
   for (final Cookie cookie in captured) {
     if (keep(cookie.name) && cookie.value.isNotEmpty) {
       final String? existing = jar[cookie.name];
+      String value = cookie.value;
+      if (cookie.name == 'PHPSESSID') {
+        try {
+          value = Uri.decodeComponent(value);
+        } on Object {
+          // Keep raw; shape checks judge it.
+        }
+      }
       if (cookie.name == 'PHPSESSID' &&
           existing != null &&
           RegExp(r'^\d+_').hasMatch(existing) &&
-          !RegExp(r'^\d+_').hasMatch(cookie.value)) {
+          !RegExp(r'^\d+_').hasMatch(value)) {
         continue;
       }
-      jar[cookie.name] = cookie.value;
+      jar[cookie.name] = value;
     }
   }
   if (jar.isEmpty) return null;

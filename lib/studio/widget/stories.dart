@@ -7,9 +7,12 @@ import 'package:flutter/material.dart';
 
 /// The Stories / Fanfics list in Characters mode, copying the
 /// Lore / Wiki design (Okami, 2026-12-07): search field,
-/// filter chips, two-column Card grid and ONE floating `+`
+/// filter chips and ONE floating `+`
 /// button whose menu offers writing or importing — inspired
-/// by Journal's single add button. NSFW stories disappear
+/// by Journal's single add button. The cards themselves are
+/// the previous full-width format with the big cover header
+/// (Okami, 2026-12-08: only the button arrangement changed,
+/// the Card format returns). NSFW stories disappear
 /// while Settings' `hideNsfwPublished` is on.
 class StoriesPage extends StatefulWidget {
   const StoriesPage({super.key});
@@ -372,20 +375,15 @@ class _StoriesPageState extends State<StoriesPage> {
                               ),
                             );
                           }
-                          return GridView.builder(
+                          return ListView.builder(
                             padding: LimitedWidthLayout.of(
                               context,
                             ).padding.add(defaultActionListPadding),
-                            gridDelegate:
-                                const SliverGridDelegateWithFixedCrossAxisCount(
-                                  crossAxisCount: 2,
-                                  crossAxisSpacing: 8,
-                                  mainAxisSpacing: 8,
-                                  childAspectRatio: 1.4,
-                                ),
                             itemCount: stories.length,
-                            itemBuilder: (context, index) =>
-                                _storyTile(stories[index]),
+                            itemBuilder: (context, index) => StoryCard(
+                              story: stories[index].story,
+                              onTap: () => _openDetail(stories[index].story),
+                            ),
                           );
                         },
                       ),
@@ -394,84 +392,6 @@ class _StoriesPageState extends State<StoriesPage> {
             ],
           );
         },
-      ),
-    );
-  }
-
-  Widget _storyTile(_StoryTileData tile) {
-    final CharacterStory story = tile.story;
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      margin: EdgeInsets.zero,
-      child: InkWell(
-        onTap: () => _openDetail(story),
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  if (story.cover != null)
-                    SizedBox(
-                      width: 36,
-                      height: 36,
-                      child: CoverImage(
-                        image: story.cover!,
-                        interactive: false,
-                      ),
-                    )
-                  else
-                    const Icon(Icons.menu_book, size: 18),
-                  const SizedBox(width: 6),
-                  Chip(
-                    label: Text(
-                      story.source == null
-                          ? story.kind.label
-                          : fanficSourceLabel(story.source),
-                    ),
-                    visualDensity: VisualDensity.compact,
-                  ),
-                  if (story.nsfw) ...[
-                    const SizedBox(width: 6),
-                    const Chip(
-                      label: Text('NSFW'),
-                      visualDensity: VisualDensity.compact,
-                    ),
-                  ],
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                story.title,
-                style: Theme.of(context).textTheme.titleMedium,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-              if (story.synopsis.isNotEmpty) ...[
-                const SizedBox(height: 4),
-                Expanded(
-                  child: Text(
-                    story.synopsis,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ] else
-                const Spacer(),
-              Text(
-                [
-                  if (story.author != null) 'by ${story.author}',
-                  '${tile.chapters} ${tile.chapters == 1 ? 'chapter' : 'chapters'}',
-                  DateFormatting.named(story.updatedAt),
-                ].join(' • '),
-                style: Theme.of(context).textTheme.bodySmall,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ],
-          ),
-        ),
       ),
     );
   }
@@ -498,6 +418,124 @@ class _StoryCardState extends State<StoryCard> {
   late final CharacterRepository _repository = CharacterRepository(
     database: context.read<AppStorage>().sqlite,
   );
+  late final StudioRepository _marks = StudioRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+
+  FeedMark? _mark;
+  bool _markLoaded = false;
+
+  String get _key => 'story:${widget.story.id ?? 0}';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadMark();
+  }
+
+  Future<void> _loadMark() async {
+    if (widget.story.id == null) return;
+    final FeedMark? mark = await _marks.getFeedMark(_key);
+    if (!mounted) return;
+    setState(() {
+      _mark = mark;
+      _markLoaded = true;
+    });
+  }
+
+  Future<void> _setMarkFields({
+    bool? favorite,
+    bool? watchLater,
+    bool? read,
+  }) async {
+    await _marks.setFeedMarkFields(
+      _key,
+      favorite: favorite,
+      watchLater: watchLater,
+      read: read,
+      title: widget.story.title,
+    );
+    await _loadMark();
+  }
+
+  /// The journal card buttons (like + the "+" menu), without
+  /// Download: a story's content is already stored locally.
+  Widget _markButtons(BuildContext context) {
+    final FeedMark? mark = _mark;
+    return Row(
+      children: [
+        const Spacer(),
+        IconButton(
+          icon: Icon(
+            (mark?.favorite ?? false) ? Icons.favorite : Icons.favorite_border,
+            color: (mark?.favorite ?? false)
+                ? Theme.of(context).colorScheme.error
+                : null,
+          ),
+          tooltip: (mark?.favorite ?? false) ? 'Unlike' : 'Like',
+          onPressed: !_markLoaded
+              ? null
+              : () => _setMarkFields(favorite: !(mark?.favorite ?? false)),
+        ),
+        PopupMenuButton<String>(
+          icon: const Icon(Icons.add),
+          tooltip: 'More options',
+          onSelected: (choice) async {
+            switch (choice) {
+              case 'watch_later':
+                await _setMarkFields(watchLater: !(mark?.watchLater ?? false));
+              case 'read':
+                await _setMarkFields(read: !(mark?.read ?? false));
+              case 'browser':
+                final String? link = widget.story.sourceUrl;
+                if (link != null) launch(link);
+            }
+          },
+          itemBuilder: (context) => [
+            PopupMenuItem<String>(
+              value: 'watch_later',
+              child: ListTile(
+                leading: Icon(
+                  (mark?.watchLater ?? false)
+                      ? Icons.check
+                      : Icons.watch_later_outlined,
+                ),
+                title: Text(
+                  (mark?.watchLater ?? false)
+                      ? 'Remove from Watch Later'
+                      : 'Watch Later',
+                ),
+                contentPadding: EdgeInsets.zero,
+              ),
+            ),
+            PopupMenuItem<String>(
+              value: 'read',
+              child: ListTile(
+                leading: Icon(
+                  (mark?.read ?? false)
+                      ? Icons.remove_circle_outline
+                      : Icons.mark_email_read_outlined,
+                ),
+                title: Text(
+                  (mark?.read ?? false) ? 'Mark as unread' : 'Mark as read',
+                ),
+                contentPadding: EdgeInsets.zero,
+              ),
+            ),
+            if (widget.story.sourceUrl != null)
+              const PopupMenuItem<String>(
+                value: 'browser',
+                child: ListTile(
+                  leading: Icon(Icons.open_in_browser),
+                  title: Text('Open in browser'),
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -615,6 +653,7 @@ class _StoryCardState extends State<StoryCard> {
                       ),
                     ],
                   ),
+                  _markButtons(context),
                 ],
               ),
             ),

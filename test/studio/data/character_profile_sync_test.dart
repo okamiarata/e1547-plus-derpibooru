@@ -179,6 +179,76 @@ void main() {
       expect(applied.isNsfw, isTrue);
     });
 
+    test('image URL shapes: relative, protocol-relative, escaped, probed', () {
+      const String html = """
+<html><head><title>F-list - Never</title></head><body>
+<span class="taglabel">Species</span>: Goetia<br/>
+<div id="tabs-1"><div class='FormattedBlock'>[img=4704888]StolasBel[/img]</div></div>
+<img src="//static.f-list.net/images/avatar/never_the_problem.png"/>
+<img data-src="/images/charimage/111.jpg"/>
+<a href="http://static.f-list.net/images/charimage/222.png">x</a>
+<script>var imgs=["https:\\/\\/static.f-list.net\\/images\\/charimage\\/333.gif"];</script>
+</body></html>""";
+      final CharacterProfileSyncResult result = parseFListCharacterHtml(
+        html,
+        'never the problem',
+        extraImages: const [
+          CharacterImage(
+            kind: 'url',
+            path: 'https://static.f-list.net/images/charimage/4704888.jpg',
+          ),
+        ],
+      );
+      final List<String> paths = [
+        for (final CharacterImage image in result.images) image.path,
+      ];
+      expect(paths.first, contains('/images/avatar/never_the_problem.png'));
+      expect(
+        paths,
+        contains('https://static.f-list.net/images/charimage/111.jpg'),
+      );
+      expect(
+        paths,
+        contains('https://static.f-list.net/images/charimage/222.png'),
+      );
+      expect(
+        paths,
+        contains('https://static.f-list.net/images/charimage/333.gif'),
+      );
+      expect(
+        paths,
+        contains('https://static.f-list.net/images/charimage/4704888.jpg'),
+      );
+      expect(
+        result.infoBlocks.any((b) => b.type == JournalBlockType.image),
+        isTrue,
+      );
+    });
+
+    test('site chrome never imports as character images', () {
+      const String html = """
+<html><head><title>F-list - Never</title></head><body>
+<img src="https://static.f-list.net/images/header/logo.png"/>
+<img src="https://static.f-list.net/images/rta.png"/>
+<img src="https://static.f-list.net/images/book.png"/>
+<img src="https://static.f-list.net/images/avatar/someone_else.png"/>
+<img src="https://static.f-list.net/images/avatar/never_the_problem.png"/>
+<img src="https://static.f-list.net/images/charimage/999.jpg"/>
+<div id="tabs-1"><div class='FormattedBlock'>Overview.</div></div>
+</body></html>""";
+      final CharacterProfileSyncResult result = parseFListCharacterHtml(
+        html,
+        'never the problem',
+      );
+      final List<String> paths = [
+        for (final CharacterImage image in result.images) image.path,
+      ];
+      expect(paths, [
+        'https://static.f-list.net/images/avatar/never_the_problem.png',
+        'https://static.f-list.net/images/charimage/999.jpg',
+      ]);
+    });
+
     test('kink text outside Fave/Yes/Maybe/No stays out', () {
       final CharacterProfileSyncResult result = parseFListCharacterHtml(
         _fListProfileHtml.replaceFirst(
