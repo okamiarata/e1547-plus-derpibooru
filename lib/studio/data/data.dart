@@ -1,6 +1,7 @@
 export 'activity.dart';
 export 'art_events.dart';
 export 'artist_request.dart';
+export 'book_import.dart';
 export 'character.dart';
 export 'character_campaign.dart';
 export 'character_profile_sync.dart';

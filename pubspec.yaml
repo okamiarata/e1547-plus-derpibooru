@@ -51,6 +51,7 @@ dependencies:
 
   # data
   app_links: ^7.0.0
+  archive: ^4.7.1
   async: ^2.11.0
   cached_query: ^3.7.0
   cached_query_flutter: ^3.4.0

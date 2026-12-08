@@ -25,7 +25,7 @@ void main() {
   });
 
   test('schema is still v25, with the saved/content columns', () async {
-    expect(sqlite.schemaVersion, 28);
+    expect(sqlite.schemaVersion, 29);
     final List<Map<String, Object?>> columns = await sqlite
         .customSelect("SELECT name FROM pragma_table_info('feed_marks')")
         .get()

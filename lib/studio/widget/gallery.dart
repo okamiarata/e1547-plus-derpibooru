@@ -81,6 +81,49 @@ class _CharactersPageState extends State<CharactersPage> {
     );
   }
 
+  Future<void> _showAddMenu() async {
+    final String? choice = await showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Add character'),
+        children: [
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(context).pop('write'),
+            child: const ListTile(
+              leading: Icon(Icons.person_add),
+              title: Text('Create character'),
+            ),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(context).pop('book'),
+            child: const ListTile(
+              leading: Icon(Icons.book),
+              title: Text('Import EPUB / PDF'),
+              subtitle: Text(
+                'EPUB imports its content; PDF stays attached '
+                'and opens externally',
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    switch (choice) {
+      case 'write':
+        await _openEditor();
+      case 'book':
+        final int? id = await importBookToCharacters(context);
+        if (id != null && mounted) {
+          await Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (context) => CharacterDetailPage(characterId: id),
+            ),
+          );
+        }
+    }
+  }
+
   Future<void> _openDetail(StudioCharacter character) async {
     await Navigator.of(context).push(
       MaterialPageRoute(
@@ -101,7 +144,7 @@ class _CharactersPageState extends State<CharactersPage> {
       // Sections keep the menu button: the drawer lives on this page.
       drawer: const RouterDrawer(),
       floatingActionButton: FloatingActionButton(
-        onPressed: () => _openEditor(),
+        onPressed: _showAddMenu,
         tooltip: 'Add character',
         child: const Icon(Icons.add),
       ),

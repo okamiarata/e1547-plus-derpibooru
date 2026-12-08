@@ -1337,6 +1337,10 @@ CharacterStory storyFromFanfic(FanficStory fanfic, {CharacterStory? existing}) {
     fimfictionSource,
     deviantArtSource,
     soFurrySource,
+    'epub',
+    'pdf',
+    'mlpfictions',
+    'fse',
   };
   final List<String> kept = [
     for (final String tag in existing?.tags ?? const <String>[])
@@ -1556,6 +1560,11 @@ Future<FanficImportResult> updateImportedFanfic(
 }) async {
   if (!story.isImportedFanfic) {
     throw const FanficException('This story was not imported from a source.');
+  }
+  if (story.source == 'epub' || story.source == 'pdf') {
+    throw const FanficException(
+      'EPUB/PDF imports update by importing the file again.',
+    );
   }
   final FanficStory fanfic = await (client ?? FanficClient())
       .fetchStoryBySource(

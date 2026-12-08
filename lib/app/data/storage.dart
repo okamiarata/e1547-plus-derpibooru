@@ -670,6 +670,13 @@ const String referenceThumbnailV28Sql = '''
 ALTER TABLE studio_references_table ADD COLUMN thumbnail_path TEXT;
 ''';
 
+/// EPUB/PDF character attachments (schema v29): JSON list of
+/// attached books per character. Default empty, existing rows
+/// survive untouched.
+const String characterBooksV29Sql = '''
+ALTER TABLE characters_table ADD COLUMN book_attachments TEXT NOT NULL DEFAULT '[]';
+''';
+
 @DriftDatabase(
   tables: [
     IdentitiesTable,
@@ -688,7 +695,7 @@ class AppDatabase extends $AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 28;
+  int get schemaVersion => 29;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -714,6 +721,7 @@ class AppDatabase extends $AppDatabase {
         await customStatement(studioTablesV26Sql);
         await customStatement(feedsNsfwV27Sql);
         await customStatement(referenceThumbnailV28Sql);
+        await customStatement(characterBooksV29Sql);
         await customStatement('''
               CREATE TRIGGER delete_identity_follows
               AFTER DELETE ON identities_table
@@ -883,6 +891,17 @@ CREATE TABLE IF NOT EXISTS feeds (
 ''');
         } else if (!columns.any((row) => row.read<String>('name') == 'nsfw')) {
           await customStatement(feedsNsfwV27Sql);
+        }
+      }
+      if (from < 29) {
+        final List<QueryRow> columns = await customSelect(
+          'PRAGMA table_info(characters_table)',
+        ).get();
+        if (columns.isNotEmpty &&
+            !columns.any(
+              (row) => row.read<String>('name') == 'book_attachments',
+            )) {
+          await customStatement(characterBooksV29Sql);
         }
       }
       if (from < 28) {

@@ -31,8 +31,8 @@ void main() {
       await sqlite.close();
     });
 
-    test('schemaVersion is 28', () async {
-      expect(sqlite.schemaVersion, 28);
+    test('schemaVersion is 29', () async {
+      expect(sqlite.schemaVersion, 29);
     });
 
     test('a story round-trips its cover, tags and category', () async {
@@ -238,7 +238,7 @@ void main() {
 
       // Reopen with the app database: the 22 -> 23 upgrade runs.
       final AppDatabase sqlite = AppDatabase(NativeDatabase(file));
-      expect(sqlite.schemaVersion, 28);
+      expect(sqlite.schemaVersion, 29);
       final CharacterRepository characters = CharacterRepository(
         database: sqlite,
       );

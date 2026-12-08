@@ -1,5 +1,6 @@
 export 'artist_request_editor.dart';
 export 'block_editor.dart';
+export 'book_import.dart';
 export 'block_renderer.dart';
 export 'calculator.dart';
 export 'character_tasks.dart';

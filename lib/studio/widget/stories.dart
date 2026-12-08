@@ -169,6 +169,17 @@ class _StoriesPageState extends State<StoriesPage> {
               subtitle: Text('Fimfiction, DeviantArt or SoFurry link'),
             ),
           ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(context).pop('book'),
+            child: const ListTile(
+              leading: Icon(Icons.book),
+              title: Text('Import EPUB / PDF'),
+              subtitle: Text(
+                'EPUB imports its content; PDF stays attached '
+                'and opens externally',
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -178,6 +189,15 @@ class _StoriesPageState extends State<StoriesPage> {
         await _editStory();
       case 'import':
         await _importFanfic();
+      case 'book':
+        final int? storyId = await importBookToStories(context);
+        if (storyId != null && mounted) {
+          await Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (context) => StoryDetailPage(storyId: storyId),
+            ),
+          );
+        }
     }
   }
 
@@ -896,13 +916,23 @@ class _StoryDetailPageState extends State<StoryDetailPage> {
               spacing: 8,
               runSpacing: 8,
               children: [
-                FilledButton.tonalIcon(
-                  onPressed: () =>
-                      updateFanficWithFeedback(context, _repository, story),
-                  icon: const Icon(Icons.refresh),
-                  label: const Text('Update fanfic'),
-                ),
-                if (story.sourceUrl != null)
+                if (story.source != epubSource && story.source != pdfSource)
+                  FilledButton.tonalIcon(
+                    onPressed: () =>
+                        updateFanficWithFeedback(context, _repository, story),
+                    icon: const Icon(Icons.refresh),
+                    label: const Text('Update fanfic'),
+                  ),
+                if (story.sourceUrl != null &&
+                    (story.source == epubSource || story.source == pdfSource))
+                  OutlinedButton.icon(
+                    onPressed: () => openStoredBook(context, story.sourceUrl!),
+                    icon: const Icon(Icons.open_in_new),
+                    label: Text(
+                      story.source == pdfSource ? 'Open PDF' : 'Open EPUB file',
+                    ),
+                  )
+                else if (story.sourceUrl != null)
                   OutlinedButton.icon(
                     onPressed: () => launch(story.sourceUrl!),
                     icon: const Icon(Icons.open_in_browser),

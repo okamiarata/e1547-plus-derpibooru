@@ -204,6 +204,35 @@ class CharacterRelationship {
   );
 }
 
+/// One EPUB/PDF book attached to a character (Okami,
+/// 2026-12-07): [kind] is `'epub'` or `'pdf'`, [file] is the
+/// stored file name in `studio_books/`. EPUB content is also
+/// imported into the character fields; PDF is attachment
+/// only and opens in the external viewer.
+@immutable
+class CharacterBookAttachment {
+  const CharacterBookAttachment({
+    required this.kind,
+    required this.file,
+    this.title = '',
+  });
+
+  factory CharacterBookAttachment.fromJson(Map<String, dynamic> json) =>
+      CharacterBookAttachment(
+        kind: json['kind'] as String? ?? '',
+        file: json['file'] as String? ?? '',
+        title: json['title'] as String? ?? '',
+      );
+
+  final String kind;
+  final String file;
+  final String title;
+
+  bool get isPdf => kind == 'pdf';
+
+  Map<String, dynamic> toJson() => {'kind': kind, 'file': file, 'title': title};
+}
+
 /// One of the user's own characters (OC, fursona, ponysona or
 /// roleplay character).
 ///
@@ -237,6 +266,7 @@ class StudioCharacter {
     this.tagLink,
     this.tagUpdated,
     this.profileSource,
+    this.bookAttachments = const [],
     DateTime? createdAt,
     DateTime? updatedAt,
   }) : createdAt = createdAt ?? _epoch,
@@ -279,6 +309,21 @@ class StudioCharacter {
       return _epoch;
     }
 
+    List<CharacterBookAttachment> bookAttachments = [];
+    final Object? rawBooks = row['book_attachments'];
+    if (rawBooks is String && rawBooks.isNotEmpty) {
+      try {
+        final Object? decoded = jsonDecode(rawBooks);
+        if (decoded is List) {
+          bookAttachments = decoded
+              .whereType<Map<String, dynamic>>()
+              .map(CharacterBookAttachment.fromJson)
+              .toList();
+        }
+      } on FormatException {
+        bookAttachments = [];
+      }
+    }
     return StudioCharacter(
       id: row['id'] as int?,
       name: row['name'] as String? ?? '',
@@ -302,6 +347,7 @@ class StudioCharacter {
       tagLink: row['tag_link'] as String?,
       tagUpdated: _parseDateOrNull(row['tag_updated']),
       profileSource: row['profile_source'] as String?,
+      bookAttachments: bookAttachments,
       createdAt: parseDate(row['created_at']),
       updatedAt: parseDate(row['updated_at']),
     );
@@ -387,6 +433,9 @@ class StudioCharacter {
   /// Read through [CharacterSource.of] for the gallery filter.
   final String? profileSource;
 
+  /// EPUB/PDF books attached to this character (schema v29).
+  final List<CharacterBookAttachment> bookAttachments;
+
   final DateTime createdAt;
 
   final DateTime updatedAt;
@@ -416,6 +465,9 @@ class StudioCharacter {
     'tag_link': tagLink,
     'tag_updated': tagUpdated?.toIso8601String(),
     'profile_source': profileSource,
+    'book_attachments': jsonEncode(
+      bookAttachments.map((book) => book.toJson()).toList(),
+    ),
     'created_at': createdAt.toIso8601String(),
     'updated_at': updatedAt.toIso8601String(),
   };
@@ -443,6 +495,7 @@ class StudioCharacter {
     String? tagLink,
     DateTime? tagUpdated,
     String? profileSource,
+    List<CharacterBookAttachment>? bookAttachments,
     DateTime? createdAt,
     DateTime? updatedAt,
 
@@ -475,6 +528,7 @@ class StudioCharacter {
     tagLink: tagLink ?? this.tagLink,
     tagUpdated: tagUpdated ?? this.tagUpdated,
     profileSource: profileSource ?? this.profileSource,
+    bookAttachments: bookAttachments ?? this.bookAttachments,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
   );

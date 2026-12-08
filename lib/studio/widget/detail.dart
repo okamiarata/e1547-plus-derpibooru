@@ -504,6 +504,55 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   const Text(
+                    'Books (EPUB / PDF)',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'EPUB imports its content into lore; PDF is '
+                    'only attached and opens in the external viewer.',
+                  ),
+                  for (final CharacterBookAttachment book
+                      in character.bookAttachments) ...[
+                    const SizedBox(height: 8),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(
+                        book.isPdf ? Icons.picture_as_pdf : Icons.book,
+                      ),
+                      title: Text(book.title.isEmpty ? book.file : book.title),
+                      subtitle: Text(book.kind.toUpperCase()),
+                      trailing: IconButton(
+                        icon: const Icon(Icons.open_in_new),
+                        tooltip: book.isPdf ? 'Open PDF' : 'Open EPUB file',
+                        onPressed: () => openStoredBook(context, book.file),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  FilledButton.tonalIcon(
+                    onPressed: () async {
+                      final bool done = await attachBookToCharacter(
+                        context,
+                        character,
+                      );
+                      if (done && mounted) _refresh();
+                    },
+                    icon: const Icon(Icons.book),
+                    label: const Text('Import EPUB / PDF'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
                     'Profile sync',
                     style: TextStyle(fontWeight: FontWeight.bold),
                   ),
