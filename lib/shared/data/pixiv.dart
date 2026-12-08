@@ -164,8 +164,7 @@ bool pixivCaptureProof({
 /// save check: the page names the signed-in user, the captured
 /// `PHPSESSID` is that same user's signed-in value
 /// (`<userId>_<token>`, never a guest mint or a stale session for
-/// somebody else), and a non-empty `cf_clearance` was captured
-/// with it. The name-only proof above fired before the page's
+/// somebody else). The name-only proof above fired before the page's
 /// confirmation elements and clearance settled: the capture saved
 /// and closed itself, and the stored session then failed with an
 /// expired browser check. Nothing saves automatically anymore —
@@ -176,12 +175,27 @@ bool pixivCaptureSessionReady({
 }) {
   if (pageHtml.contains('signup-form')) return false;
   if (isPixivChallengeHtml(pageHtml)) return false;
-  final String? userId = pixivLoggedInUserId(pageHtml);
-  if (userId == null) return false;
   final String? session = cookies['PHPSESSID'];
-  if (session == null || !session.startsWith('${userId}_')) return false;
-  final String? clearance = cookies['cf_clearance'];
-  return clearance != null && clearance.isNotEmpty;
+  if (session == null) return false;
+  final int split = session.indexOf('_');
+  if (split <= 0) return false;
+  final String sessionUserId = session.substring(0, split);
+  if (int.tryParse(sessionUserId) == null) return false;
+  // cf_clearance is NOT required: Pixiv does not always issue
+  // one, and requiring it left the check dark on a signed-in
+  // account page (phone evidence 2026-12-07). The signed
+  // `<userId>_<token>` cookie plus a page proving the login is
+  // the proof: either __NEXT_DATA__ names the same user, or
+  // the account page shows signed-in markers (it carries no
+  // __NEXT_DATA__ self user).
+  final String? userId = pixivLoggedInUserId(pageHtml);
+  if (userId != null) return userId == sessionUserId;
+  final String lower = pageHtml.toLowerCase();
+  return lower.contains('logout') ||
+      lower.contains('/users/$sessionUserId') ||
+      lower.contains('mypage') ||
+      lower.contains('"pixivId":"$sessionUserId"'.toLowerCase()) ||
+      lower.contains('"pixivId":$sessionUserId'.toLowerCase());
 }
 
 /// The CSRF token (`api.token` in `#__NEXT_DATA__`) a Pixiv page

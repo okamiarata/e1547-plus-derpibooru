@@ -88,7 +88,29 @@ void main() {
       );
     });
 
-    test('guest mint, stale user, or missing clearance stays dark', () {
+    test('signed session without clearance lights it (account page)', () {
+      // Phone evidence 2026-12-07: signed in on the account
+      // page, check stayed dark — Pixiv had issued no
+      // cf_clearance and the page carries no __NEXT_DATA__.
+      expect(
+        pixivCaptureSessionReady(
+          cookies: const {'PHPSESSID': '4242_token'},
+          pageHtml: pixivPage('4242'),
+        ),
+        isTrue,
+      );
+      expect(
+        pixivCaptureSessionReady(
+          cookies: const {'PHPSESSID': '4242_token'},
+          pageHtml:
+              '<html><body><a href="/users/4242">Okami Arata</a>'
+              '<a href="/logout">Logout</a></body></html>',
+        ),
+        isTrue,
+      );
+    });
+
+    test('guest mint or stale user stays dark', () {
       // The phone evidence: the capture saved and closed before
       // confirmation settled, then failed with an expired browser
       // check. Each incomplete half must keep the check dark.
@@ -102,13 +124,6 @@ void main() {
       expect(
         pixivCaptureSessionReady(
           cookies: const {'PHPSESSID': '9999_token', 'cf_clearance': 'fresh'},
-          pageHtml: pixivPage('4242'),
-        ),
-        isFalse,
-      );
-      expect(
-        pixivCaptureSessionReady(
-          cookies: const {'PHPSESSID': '4242_token'},
           pageHtml: pixivPage('4242'),
         ),
         isFalse,
