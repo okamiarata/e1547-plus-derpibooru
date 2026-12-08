@@ -657,6 +657,33 @@ Future<String> fursuitDbHtmlGet(
     );
   }
   final int status = response.statusCode ?? 200;
+  if (status == 403 || status == 429) {
+    // Last try: read through the hidden WebView (a real
+    // browser), like FurAffinity. The phone's plain HTTP is
+    // walled off (403, 2026-12-07) even with browser headers
+    // over dart:io.
+    final WebsiteDocumentReader? reader = websiteDocumentReader;
+    if (reader != null) {
+      try {
+        final Uri uri = Uri.parse(url).replace(
+          queryParameters: queryParameters?.map(
+            (key, value) => MapEntry(key, value.toString()),
+          ),
+        );
+        final String html = await reader(
+          host: fursuitDbBaseUrl,
+          url: uri.toString(),
+        );
+        if (html.contains('card-item') ||
+            html.contains('viewsuit') ||
+            html.contains('viewuser')) {
+          return html;
+        }
+      } on Object catch (e) {
+        _logger.debug('WebView fallback failed', {'error': '$e'});
+      }
+    }
+  }
   if (status >= 400) throw _fursuitDbStatusError(status);
   final Object? data = response.data;
   if (data is String) return data;

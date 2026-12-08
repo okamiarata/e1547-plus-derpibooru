@@ -33,9 +33,14 @@ class PhilomenaWebViewHost extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    websiteDocumentReader ??= FurAffinityWebExecutor.readDocument;
     if (!philomenaWebViewSupported || philomenaDesktopWebView) return child;
     final String host = context.watch<Client>().host;
-    final bool philomena = isPhilomenaHost(host) || isFurAffinityHost(host);
+    final bool philomena =
+        isPhilomenaHost(host) ||
+        isFurAffinityHost(host) ||
+        isFursuitDbHost(host) ||
+        isRedditHost(host);
     return Stack(
       children: [
         child,

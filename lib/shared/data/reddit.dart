@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
+import 'package:e1547/shared/data/website_document.dart';
 import 'package:flutter/foundation.dart' show immutable;
 
 /// Reddit Gallery support.
@@ -1106,6 +1107,13 @@ Future<Object?> _redditJsonGetOnce(
     throw RedditRateLimitException(retryAfter: retryAfter);
   }
   if (status == 401 || status == 403) {
+    // Last try: read the JSON through the hidden WebView (a
+    // real browser, with its live session), like FurAffinity.
+    final Object? viaWebView = await _redditJsonViaWebView(
+      path,
+      queryParameters,
+    );
+    if (viaWebView != null) return viaWebView;
     throw _redditRefusal(response.data, signedIn: signedIn, status: status);
   }
   if (status == 404) {
@@ -1148,6 +1156,46 @@ Future<Object?> _redditJsonGetOnce(
     );
   }
   return data;
+}
+
+/// Reads one Reddit JSON path through the hidden WebView and
+/// decodes the JSON out of the rendered document, or null when
+/// the WebView is unavailable or the page is not JSON (bot
+/// check / login), so the caller surfaces the original refusal.
+Future<Object?> _redditJsonViaWebView(
+  String path,
+  Map<String, dynamic>? queryParameters,
+) async {
+  final WebsiteDocumentReader? reader = websiteDocumentReader;
+  if (reader == null) return null;
+  try {
+    final Uri uri = Uri.parse('$redditBaseUrl$path').replace(
+      queryParameters: {
+        'raw_json': '1',
+        ...?queryParameters?.map(
+          (key, value) => MapEntry(key, value.toString()),
+        ),
+      },
+    );
+    final String html = await reader(host: redditBaseUrl, url: uri.toString());
+    final int start = html.indexOf('{');
+    final int listStart = html.indexOf('[');
+    final int from = start < 0
+        ? listStart
+        : (listStart >= 0 && listStart < start ? listStart : start);
+    if (from < 0) return null;
+    final int end = html.lastIndexOf(html[from] == '{' ? '}' : ']');
+    if (end <= from) return null;
+    final String text = html
+        .substring(from, end + 1)
+        .replaceAll('&quot;', '"')
+        .replaceAll('&amp;', '&')
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>');
+    return jsonDecode(text);
+  } on Object catch (_) {
+    return null;
+  }
 }
 
 /// Classifies a refused Reddit answer: a bot check is a
