@@ -157,9 +157,18 @@ Future<FanficSessions> resolveFanficSessions(BuildContext context) async {
     }
   }
 
+  final Identity? furAffinityIdentity = _choose(
+    all,
+    isFurAffinityHost,
+    hasFurAffinitySession,
+    activeId,
+  );
+
   return FanficSessions(
     deviantArt: deviantArtStore,
     soFurry: soFurryStore,
+    furAffinityHeaders: furAffinityIdentity?.headers,
+    furAffinityUsername: furAffinityIdentity?.username,
     deviantArtUsername:
         deviantArtStore?.session?.username ?? deviantArtIdentity?.username,
     soFurryUsername:

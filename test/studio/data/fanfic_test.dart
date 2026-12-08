@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:archive/archive.dart';
 import 'package:drift/native.dart';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/studio/studio.dart';
@@ -417,6 +420,111 @@ void main() {
       );
       expect(fse.single.externalId, '1422708');
       expect(fse.single.source, furrySearchEngineSource);
+    });
+
+    test('FurAffinity story link, page, search and docx text parse', () {
+      expect(
+        parseFurAffinitySubmissionId(
+          'https://www.furaffinity.net/view/65390484/',
+        ),
+        '65390484',
+      );
+      final parsed = furAffinityStoryFromHtml(
+        '<html><head><title>Tail Tale by Fox -- Fur Affinity</title></head>'
+        '<body><div class="submission-description-artist">'
+        '<a href="/user/fox/">Fox</a></div>'
+        '<div class="submission-title"><h2>Tail Tale</h2></div>'
+        '<div class="submission-description-text">A short tale.</div>'
+        '<div class="submission-page-stats">'
+        '<div class="c-contentRating">Adult</div></div>'
+        '<a href="//d.furaffinity.net/download/art/fox/stories/1/tale.docx">Download</a>'
+        '</body></html>',
+        id: '65390484',
+      );
+      expect(parsed.story.source, furAffinitySource);
+      expect(parsed.story.author, 'fox');
+      expect(parsed.story.nsfw, isTrue);
+      expect(parsed.downloadUrl, endsWith('tale.docx'));
+      final List<FanficSearchResult> results = furAffinitySearchResultsFromHtml(
+        '<figure id="sid-42" class="r-adult"><figcaption>'
+        '<p><a href="/view/42/">Tail Tale</a></p>'
+        '<p><a href="/user/fox/">Fox</a></p></figcaption></figure>',
+      );
+      expect(results.single.source, furAffinitySource);
+      expect(results.single.nsfw, isTrue);
+      final Archive archive = Archive()
+        ..addFile(
+          ArchiveFile.string(
+            'word/document.xml',
+            '<w:document><w:p><w:r><w:t>Once &amp; again.</w:t></w:r></w:p>'
+                '<w:p><w:r><w:t>The end.</w:t></w:r></w:p></w:document>',
+          ),
+        );
+      final List<int> docx = ZipEncoder().encode(archive);
+      final blocks = furAffinityDownloadBlocks(
+        docx,
+        'https://d.furaffinity.net/download/tale.docx',
+      );
+      expect(blocks.map((block) => block.text), ['Once & again.', 'The end.']);
+      expect(utf8.decode(docx.sublist(0, 2)), 'PK');
+    });
+
+    test('WildDream article link, page and results parse', () {
+      expect(
+        parseWildDreamArticleId('https://www.wilddream.net/journal/view/123'),
+        '123',
+      );
+      final FanficStory story = wildDreamArticleFromHtml(
+        '<html><head><title>Tail Tale - WildDream</title></head><body>'
+        '<h1>Tail Tale</h1><a href="/user/fox">fox</a>'
+        '<p>Once upon a time there was a very long tail indeed.</p>'
+        '<p>And everyone lived happily ever after that day.</p>'
+        '</body></html>',
+        id: '123',
+      );
+      expect(story.source, wildDreamSource);
+      expect(story.author, 'fox');
+      expect(story.chapters.single.blocks, hasLength(2));
+      final List<FanficSearchResult> results = wildDreamArticleResultsFromHtml(
+        '<a href="/journal/view/123">Tail Tale</a>',
+      );
+      expect(results.single.source, wildDreamSource);
+    });
+
+    test('Wattpad story link and JSON parse (link only)', () {
+      expect(
+        parseWattpadStoryId(
+          'https://www.wattpad.com/story/238173571-became-a-furry',
+        ),
+        '238173571',
+      );
+      expect(
+        parseWattpadStoryId('https://www.wattpad.com/942191589-chapter'),
+        'part:942191589',
+      );
+      final FanficStory story = wattpadStoryFromJson({
+        'id': 238173571,
+        'title': 'Became a Furry',
+        'description': 'A tale.',
+        'user': {'name': 'sanariasepher17'},
+        'cover': 'https://example.com/cover.jpg',
+        'tags': ['furry', 'anthro'],
+        'completed': true,
+        'mature': false,
+        'length': 434710,
+        'url': 'https://www.wattpad.com/story/238173571-became-a-furry',
+        'parts': [
+          {
+            'id': 942191589,
+            'title': 'Word from author',
+            'url': 'https://www.wattpad.com/942191589-x',
+            'length': 100,
+          },
+        ],
+      });
+      expect(story.source, wattpadSource);
+      expect(story.finished, isTrue);
+      expect(story.chapters.single.externalId, '942191589');
     });
 
     test('findStoryByExternal misses cleanly', () async {

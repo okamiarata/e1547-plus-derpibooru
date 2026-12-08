@@ -123,7 +123,7 @@ void main() {
     await tester.enterText(
       find.widgetWithText(
         TextField,
-        'Fanfic story URL (Fimfiction, DeviantArt, SoFurry, MLP Fictions, FSE)',
+        'Fanfic story URL (Fimfiction, DeviantArt, SoFurry, FurAffinity, WildDream, Wattpad, MLP Fictions, FSE)',
       ),
       'https://www.fimfiction.net/story/289663/summer-island',
     );

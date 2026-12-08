@@ -2,8 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:archive/archive.dart';
 import 'package:dio/dio.dart';
+import 'package:e1547/post/data/furaffinity.dart';
 import 'package:e1547/post/data/sofurry.dart';
+import 'package:e1547/post/data/wilddream.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/data/character_story.dart';
@@ -32,6 +35,10 @@ import 'package:html/parser.dart' as html_parser;
 ///   endpoint when the existing Gallery OAuth session is
 ///   available. The same saved session is reused — fanfics
 ///   never ask for a second DeviantArt login.
+/// - FurAffinity: story/poetry submissions by `/view/<id>/`
+///   link and search, reusing the saved Gallery website
+///   session (a+b cookies); text from the submission download
+///   (txt/html/rtf/docx) when served.
 /// - SoFurry: direct Writing import from `/s/<id>.data`,
 ///   reusing the existing Gallery PAT/OAuth/Guest session.
 ///   Adult/private Writing follows whatever that session can
@@ -51,6 +58,20 @@ const String deviantArtSourceLabel = 'DeviantArt';
 
 const String soFurrySource = 'sofurry';
 
+const String furAffinitySource = 'furaffinity';
+
+const String furAffinitySourceLabel = 'FurAffinity';
+
+const String wildDreamSource = 'wilddream';
+
+const String wildDreamSourceLabel = 'WildDream';
+
+/// Wattpad is link-import only (Okami, 2026-12-08): never
+/// in fanfic search.
+const String wattpadSource = 'wattpad';
+
+const String wattpadSourceLabel = 'Wattpad';
+
 const String soFurrySourceLabel = 'SoFurry';
 
 const String mlpFictionsSource = 'mlpfictions';
@@ -67,6 +88,9 @@ String fanficSourceLabel(String? source) => switch (source) {
   fimfictionSource => fimfictionSourceLabel,
   deviantArtSource => deviantArtSourceLabel,
   soFurrySource => soFurrySourceLabel,
+  furAffinitySource => furAffinitySourceLabel,
+  wildDreamSource => wildDreamSourceLabel,
+  wattpadSource => wattpadSourceLabel,
   mlpFictionsSource => mlpFictionsSourceLabel,
   furrySearchEngineSource => 'Furry Search Engine',
   'epub' => 'EPUB',
@@ -94,6 +118,8 @@ class FanficSessions {
     this.soFurry,
     this.deviantArtUsername,
     this.soFurryUsername,
+    this.furAffinityHeaders,
+    this.furAffinityUsername,
     this.flush,
   });
 
@@ -101,10 +127,16 @@ class FanficSessions {
   final SoFurrySessionStore? soFurry;
   final String? deviantArtUsername;
   final String? soFurryUsername;
+
+  /// Saved Gallery FurAffinity identity headers (Cookie +
+  /// captured user agent), reused as-is.
+  final Map<String, String>? furAffinityHeaders;
+  final String? furAffinityUsername;
   final Future<void> Function()? flush;
 
   bool get deviantArtSignedIn => deviantArt?.hasSession ?? false;
   bool get soFurrySignedIn => soFurry?.hasSession ?? false;
+  bool get furAffinitySignedIn => hasFurAffinitySession(furAffinityHeaders);
 }
 
 /// One chapter of a remote fanfic. [blocks] carries the real
@@ -472,11 +504,401 @@ String? parseFurrySearchEngineStoryId(String input) {
   return RegExp(r'^[A-Za-z0-9_]+$').hasMatch(id) ? id : null;
 }
 
+/// The FurAffinity submission id in [input] (`/view/<id>/`),
+/// or null.
+String? parseFurAffinitySubmissionId(String input) {
+  final Uri? uri = Uri.tryParse(input.trim());
+  if (uri == null || !uri.hasScheme) return null;
+  final String host = uri.host.toLowerCase();
+  if (host != 'furaffinity.net' && host != 'www.furaffinity.net') {
+    return null;
+  }
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  if (segments.length >= 2 &&
+      segments[0] == 'view' &&
+      RegExp(r'^\d+$').hasMatch(segments[1])) {
+    return segments[1];
+  }
+  return null;
+}
+
+/// FurAffinity submission page HTML → fanfic story plus its
+/// Download URL. [blocks] carries extracted download text
+/// when the caller fetched it. Pure parser.
+({FanficStory story, String? downloadUrl}) furAffinityStoryFromHtml(
+  String html, {
+  required String id,
+  List<JournalBlock> blocks = const [],
+}) {
+  final dom.Document document = html_parser.parse(html);
+  final String url = 'https://www.furaffinity.net/view/$id/';
+  String title =
+      document.querySelector('.submission-title h2')?.text.trim() ?? '';
+  if (title.isEmpty) {
+    title = document.querySelector('title')?.text.trim() ?? 'FurAffinity story';
+    title = title.split(' by ').first.trim();
+  }
+  final dom.Element? authorLink = document.querySelector(
+    '.submission-description-artist a[href^="/user/"]',
+  );
+  final String author =
+      RegExp(
+        r'/user/([^/]+)/',
+      ).firstMatch(authorLink?.attributes['href'] ?? '')?.group(1) ??
+      '';
+  final dom.Element? descriptionNode = document.querySelector(
+    '.submission-description-text',
+  );
+  descriptionNode?.querySelector('div.submission-footer')?.remove();
+  final String description = descriptionNode?.text.trim() ?? '';
+  final String ratingText =
+      document
+          .querySelector('.submission-page-stats div[class*="c-contentRating"]')
+          ?.text
+          .trim() ??
+      '';
+  final String rating = switch (furAffinityRating(ratingText)) {
+    'e' => 'Adult',
+    'q' => 'Mature',
+    _ => 'General',
+  };
+  String? downloadUrl;
+  for (final dom.Element link in document.querySelectorAll('a')) {
+    if (link.text.trim() == 'Download') {
+      final String href = link.attributes['href'] ?? '';
+      if (href.isNotEmpty) {
+        downloadUrl = href.startsWith('//')
+            ? 'https:$href'
+            : href.startsWith('/')
+            ? 'https://www.furaffinity.net$href'
+            : href;
+      }
+      break;
+    }
+  }
+  final dom.Element? img = document.querySelector('img#submissionImg');
+  String? cover = img?.attributes['data-preview-src'] ?? img?.attributes['src'];
+  if (cover != null && cover.startsWith('//')) cover = 'https:$cover';
+  final List<String> tags = normalizeFanficTags(
+    furAffinitySubmissionTagsFromHtml(html),
+  );
+  final int words = blocks
+      .where((block) => block.type == JournalBlockType.text)
+      .fold(0, (sum, block) => sum + block.text.split(RegExp(r'\s+')).length);
+  final FanficStory story = FanficStory(
+    externalId: id,
+    title: title,
+    author: author,
+    authorUrl: author.isEmpty
+        ? null
+        : 'https://www.furaffinity.net/user/$author/',
+    source: furAffinitySource,
+    sourceUrl: url,
+    rating: rating,
+    ratingValue: rating == 'Adult'
+        ? 2
+        : rating == 'Mature'
+        ? 1
+        : 0,
+    synopsis: description,
+    description: description,
+    coverUrl: cover,
+    wordCount: words,
+    tags: tags,
+    chapters: [
+      FanficChapterMeta(
+        externalId: id,
+        title: title,
+        words: words,
+        link: url,
+        blocks: blocks,
+      ),
+    ],
+    contentNote: blocks.isEmpty
+        ? 'FurAffinity did not serve readable story text for '
+              'this submission (PDF or unsupported document); '
+              'it imports as metadata + link.'
+        : null,
+  );
+  return (story: story, downloadUrl: downloadUrl);
+}
+
+/// FurAffinity search page HTML → story/poetry results.
+List<FanficSearchResult> furAffinitySearchResultsFromHtml(String html) {
+  final dom.Document document = html_parser.parse(html);
+  final List<FanficSearchResult> results = [];
+  final Set<String> seen = {};
+  for (final dom.Element figure in document.querySelectorAll(
+    'figure[id^="sid-"]',
+  )) {
+    final String id = (figure.attributes['id'] ?? '').substring(4);
+    if (id.isEmpty || !seen.add(id)) continue;
+    final List<dom.Element> caption = figure.querySelectorAll('figcaption p a');
+    if (caption.length < 2) continue;
+    final String author =
+        RegExp(
+          r'/user/([^/]+)/',
+        ).firstMatch(caption[1].attributes['href'] ?? '')?.group(1) ??
+        '';
+    final String? thumb = figure.querySelector('img')?.attributes['src'];
+    final String rating = switch (furAffinityRating(
+      figure.attributes['class'],
+    )) {
+      'e' => 'Adult',
+      'q' => 'Mature',
+      _ => 'General',
+    };
+    results.add(
+      FanficSearchResult(
+        source: furAffinitySource,
+        externalId: id,
+        url: 'https://www.furaffinity.net/view/$id/',
+        title: caption[0].text.trim(),
+        author: author,
+        coverUrl: thumb == null
+            ? null
+            : thumb.startsWith('//')
+            ? 'https:$thumb'
+            : thumb,
+        rating: rating,
+        nsfw: rating != 'General',
+      ),
+    );
+  }
+  return results;
+}
+
+/// Extracts readable blocks from a FurAffinity story
+/// download (txt/html/rtf/docx). Other documents return [].
+List<JournalBlock> furAffinityDownloadBlocks(
+  List<int> bytes,
+  String downloadUrl,
+) {
+  final String ext = downloadUrl.split('?').first.split('.').last.toLowerCase();
+  try {
+    if (ext == 'docx') {
+      final Archive archive = ZipDecoder().decodeBytes(bytes);
+      final ArchiveFile? file = archive.findFile('word/document.xml');
+      if (file == null) return const [];
+      String xml = utf8.decode(file.content as List<int>);
+      xml = xml
+          .replaceAll(RegExp(r'</w:p>'), '\n\n')
+          .replaceAll(RegExp(r'<w:br[^>]*/>'), '\n')
+          .replaceAll(RegExp(r'<[^>]+>'), '');
+      return fanficBlocksFromText(_decodeEntities(xml));
+    }
+    if (ext == 'txt' || ext == 'html' || ext == 'htm') {
+      return fanficBlocksFromText(
+        utf8.decode(bytes, allowMalformed: true),
+        baseUrl: 'https://www.furaffinity.net',
+      );
+    }
+    if (ext == 'rtf') {
+      String text = utf8.decode(bytes, allowMalformed: true);
+      text = text
+          .replaceAll(RegExp(r'\\par\b'), '\n\n')
+          .replaceAll(RegExp(r'\\[a-z]+-?\d* ?'), '')
+          .replaceAll(RegExp(r'[{}]'), '');
+      return fanficBlocksFromText(text);
+    }
+  } on Object {
+    return const [];
+  }
+  return const [];
+}
+
+String _decodeEntities(String text) => text
+    .replaceAll('&amp;', '&')
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&quot;', '"')
+    .replaceAll('&apos;', "'");
+
+/// The WildDream article/journal id in [input]
+/// (`/journal/view/<id>` on wilddream.net or its mirror).
+String? parseWildDreamArticleId(String input) {
+  final Uri? uri = Uri.tryParse(input.trim());
+  if (uri == null || !uri.hasScheme) return null;
+  final String host = uri.host.toLowerCase();
+  if (host != 'wilddream.net' &&
+      host != 'www.wilddream.net' &&
+      host != 'static.zjuapa.com') {
+    return null;
+  }
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  if (segments.length >= 3 &&
+      segments[0].toLowerCase() == 'journal' &&
+      segments[1].toLowerCase() == 'view' &&
+      RegExp(r'^\d+$').hasMatch(segments[2])) {
+    return segments[2];
+  }
+  return null;
+}
+
+/// WildDream article page HTML → fanfic story. Defensive:
+/// title from heading/title, author from the first /user/
+/// link, body from paragraph text. Pure parser.
+FanficStory wildDreamArticleFromHtml(String html, {required String id}) {
+  final dom.Document document = html_parser.parse(html);
+  final String url = 'https://www.wilddream.net/journal/view/$id';
+  String title = document.querySelector('h1')?.text.trim() ?? '';
+  if (title.isEmpty || title.toLowerCase().contains('wilddream')) {
+    title = document.querySelector('title')?.text.trim() ?? '';
+    title = title.split(RegExp(r'\s[-|]\s')).first.trim();
+  }
+  if (title.isEmpty) title = 'WildDream article';
+  String author = '';
+  for (final dom.Element link in document.querySelectorAll('a[href]')) {
+    final RegExpMatch? match = RegExp(
+      r'/user/([^/?#]+)',
+    ).firstMatch(link.attributes['href'] ?? '');
+    if (match != null) {
+      author = Uri.decodeComponent(match.group(1)!);
+      break;
+    }
+  }
+  final List<String> paragraphs = [
+    for (final dom.Element p in document.querySelectorAll('p'))
+      if (p.text.trim().length >= 20) p.text.trim(),
+  ];
+  final List<JournalBlock> blocks = [
+    for (final String paragraph in paragraphs) JournalBlock.text(paragraph),
+  ];
+  final int words = paragraphs.fold(
+    0,
+    (sum, p) => sum + p.split(RegExp(r'\s+')).length,
+  );
+  return FanficStory(
+    externalId: id,
+    title: title,
+    author: author,
+    authorUrl: author.isEmpty
+        ? null
+        : 'https://www.wilddream.net/user/${Uri.encodeComponent(author)}',
+    source: wildDreamSource,
+    sourceUrl: url,
+    rating: 'General',
+    synopsis: paragraphs.isEmpty ? '' : paragraphs.first,
+    wordCount: words,
+    chapters: [
+      FanficChapterMeta(
+        externalId: id,
+        title: title,
+        words: words,
+        link: url,
+        blocks: blocks,
+      ),
+    ],
+    contentNote: blocks.isEmpty
+        ? 'WildDream did not serve readable article text; '
+              'it imports as metadata + link.'
+        : null,
+  );
+}
+
+/// WildDream article list/search HTML → results (anchors to
+/// /journal/view/<id>).
+List<FanficSearchResult> wildDreamArticleResultsFromHtml(String html) {
+  final dom.Document document = html_parser.parse(html);
+  final Map<String, FanficSearchResult> byId = {};
+  for (final dom.Element anchor in document.querySelectorAll('a[href]')) {
+    final RegExpMatch? match = RegExp(
+      r'/journal/view/(\d+)',
+    ).firstMatch(anchor.attributes['href'] ?? '');
+    if (match == null) continue;
+    final String id = match.group(1)!;
+    final String title = anchor.text.trim();
+    if (title.isEmpty || byId.containsKey(id)) continue;
+    byId[id] = FanficSearchResult(
+      source: wildDreamSource,
+      externalId: id,
+      url: 'https://www.wilddream.net/journal/view/$id',
+      title: title,
+      rating: 'General',
+    );
+  }
+  return byId.values.toList();
+}
+
+/// The Wattpad story id in [input] (`/story/<id>-slug`), or
+/// a part id prefixed `part:` (`/<partId>-slug`).
+String? parseWattpadStoryId(String input) {
+  final Uri? uri = Uri.tryParse(input.trim());
+  if (uri == null || !uri.hasScheme) return null;
+  final String host = uri.host.toLowerCase();
+  if (host != 'wattpad.com' && host != 'www.wattpad.com') return null;
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  if (segments.length >= 2 && segments[0] == 'story') {
+    final String id = segments[1].split('-').first;
+    return RegExp(r'^\d+$').hasMatch(id) ? id : null;
+  }
+  if (segments.length == 1) {
+    final String id = segments[0].split('-').first;
+    if (RegExp(r'^\d+$').hasMatch(id)) return 'part:$id';
+  }
+  return null;
+}
+
+/// Wattpad story JSON (api/v3) → fanfic story. Chapter
+/// blocks are filled by the caller from storytext.
+FanficStory wattpadStoryFromJson(Map<String, dynamic> json) {
+  final Map<String, dynamic> user = json['user'] is Map<String, dynamic>
+      ? json['user'] as Map<String, dynamic>
+      : const {};
+  final String author = user['name'] as String? ?? '';
+  final bool mature = json['mature'] as bool? ?? false;
+  final List<dynamic> parts = json['parts'] is List
+      ? json['parts'] as List<dynamic>
+      : const [];
+  return FanficStory(
+    externalId: '${json['id']}',
+    title: json['title'] as String? ?? 'Wattpad story',
+    author: author,
+    authorUrl: author.isEmpty
+        ? null
+        : 'https://www.wattpad.com/user/${Uri.encodeComponent(author)}',
+    source: wattpadSource,
+    sourceUrl:
+        json['url'] as String? ?? 'https://www.wattpad.com/story/${json['id']}',
+    rating: mature ? 'Mature' : 'Everyone',
+    ratingValue: mature ? 2 : 0,
+    status: (json['completed'] as bool? ?? false) ? 'Complete' : 'Incomplete',
+    synopsis: json['description'] as String? ?? '',
+    description: json['description'] as String? ?? '',
+    coverUrl: json['cover'] as String?,
+    wordCount: (json['length'] as num?)?.toInt() ?? 0,
+    tags: normalizeFanficTags(
+      (json['tags'] is List ? json['tags'] as List<dynamic> : const []).map(
+        (tag) => tag.toString(),
+      ),
+    ),
+    chapters: [
+      for (final dynamic part in parts)
+        if (part is Map<String, dynamic>)
+          FanficChapterMeta(
+            externalId: '${part['id']}',
+            title: part['title'] as String? ?? 'Chapter',
+            words: (part['length'] as num?)?.toInt() ?? 0,
+            link: part['url'] as String? ?? '',
+          ),
+    ],
+  );
+}
+
 /// True when [input] is a fanfic link/ID the importer accepts.
 bool isFanficImportInput(String input) =>
     parseFimfictionStoryId(input) != null ||
     parseDeviantArtDeviationUrl(input) != null ||
     parseSoFurrySubmissionId(input) != null ||
+    parseFurAffinitySubmissionId(input) != null ||
+    parseWildDreamArticleId(input) != null ||
+    parseWattpadStoryId(input) != null ||
     parseMlpFictionsStoryUrl(input) != null ||
     parseFurrySearchEngineStoryId(input) != null;
 
@@ -1056,10 +1478,16 @@ class FanficClient {
     if (deviantArtUrl != null) return _fetchDeviantArt(deviantArtUrl);
     final String? soFurryId = parseSoFurrySubmissionId(input);
     if (soFurryId != null) return _fetchSoFurry(soFurryId);
+    final String? furAffinityId = parseFurAffinitySubmissionId(input);
+    if (furAffinityId != null) return _fetchFurAffinity(furAffinityId);
+    final String? wildDreamId = parseWildDreamArticleId(input);
+    if (wildDreamId != null) return _fetchWildDream(wildDreamId);
+    final String? wattpadId = parseWattpadStoryId(input);
+    if (wattpadId != null) return _fetchWattpad(wattpadId);
     final int? id = parseFimfictionStoryId(input);
     if (id == null) {
       throw const FanficException(
-        'Paste a Fimfiction, DeviantArt, SoFurry, MLP '
+        'Paste a Fimfiction, DeviantArt, SoFurry, FurAffinity, WildDream, Wattpad, MLP '
         'Fictions or Furry Search Engine story URL.',
       );
     }
@@ -1081,8 +1509,177 @@ class FanficClient {
         'This DeviantArt import has no source URL to update from.',
       ),
       soFurrySource => _fetchSoFurry(externalId.split('#').first),
+      furAffinitySource => _fetchFurAffinity(externalId.split('#').first),
+      wildDreamSource => _fetchWildDream(externalId.split('#').first),
+      wattpadSource => _fetchWattpad(externalId.split('#').first),
       _ => fetchStory(externalId),
     };
+  }
+
+  Map<String, String> get _furAffinityHeaders {
+    final Map<String, String>? stored = sessions.furAffinityHeaders;
+    return {
+      if (stored != null)
+        for (final MapEntry<String, String> entry in stored.entries)
+          if (entry.key.toLowerCase() == 'cookie') 'Cookie': entry.value,
+      'User-Agent':
+          stored?[philomenaBrowserUserAgentHeader] ??
+          'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 '
+              '(KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36',
+      'Referer': 'https://www.furaffinity.net/',
+    };
+  }
+
+  /// FurAffinity page through the reused Gallery session,
+  /// paced by the shared FA request gate (one at a time).
+  Future<String?> _fetchFurAffinityHtml(String url) async {
+    final void Function() release = await furAffinityRequestGate();
+    try {
+      final Response<String> response = await _dio.get<String>(
+        url,
+        options: Options(
+          responseType: ResponseType.plain,
+          headers: _furAffinityHeaders,
+          validateStatus: (status) => status != null && status < 500,
+        ),
+      );
+      final String body = response.data ?? '';
+      if ((response.statusCode ?? 200) < 400 &&
+          body.isNotEmpty &&
+          !isFurAffinityChallengeHtml(body)) {
+        return body;
+      }
+    } on DioException {
+      // Fall through to the WebView reader.
+    } finally {
+      release();
+    }
+    return _fetchHtml(url);
+  }
+
+  Future<FanficStory> _fetchFurAffinity(String id) async {
+    final String url = 'https://www.furaffinity.net/view/$id/';
+    final String? html = await _fetchFurAffinityHtml(url);
+    if (html == null) {
+      throw FanficException(
+        sessions.furAffinitySignedIn
+            ? 'FurAffinity did not answer. $furAffinityChallengeHelp'
+            : 'FurAffinity stories need your Gallery session: '
+                  'sign in to FurAffinity in Gallery once, then '
+                  'import again (no second login is asked here).',
+      );
+    }
+    final parsed = furAffinityStoryFromHtml(html, id: id);
+    List<JournalBlock> blocks = const [];
+    final String? downloadUrl = parsed.downloadUrl;
+    if (downloadUrl != null) {
+      try {
+        final Response<List<int>> response = await _dio.get<List<int>>(
+          downloadUrl,
+          options: Options(
+            responseType: ResponseType.bytes,
+            headers: _furAffinityHeaders,
+          ),
+        );
+        blocks = furAffinityDownloadBlocks(
+          response.data ?? const [],
+          downloadUrl,
+        );
+      } on DioException {
+        blocks = const [];
+      }
+    }
+    if (blocks.isEmpty) return parsed.story;
+    return furAffinityStoryFromHtml(html, id: id, blocks: blocks).story;
+  }
+
+  Future<FanficStory> _fetchWildDream(String id) async {
+    try {
+      final String html = await wildDreamHtmlGet(_dio, '/journal/view/$id');
+      return wildDreamArticleFromHtml(html, id: id);
+    } on WildDreamException catch (error) {
+      throw FanficException(error.message);
+    }
+  }
+
+  /// Wattpad link import/update only — deliberately no
+  /// search integration (Okami, 2026-12-08).
+  Future<FanficStory> _fetchWattpad(String idOrPart) async {
+    String id = idOrPart;
+    if (id.startsWith('part:')) {
+      final String partId = id.substring(5);
+      try {
+        final Response<String> partResponse = await _dio.get<String>(
+          'https://api.wattpad.com/v4/parts/$partId',
+          options: Options(responseType: ResponseType.plain),
+        );
+        final Object? decoded = jsonDecode(partResponse.data ?? '');
+        if (decoded is Map<String, dynamic>) {
+          final Object? storyId =
+              decoded['storyId'] ?? decoded['groupId'] ?? decoded['story_id'];
+          if (storyId != null) id = '$storyId';
+        }
+      } on Object {
+        // Fall through with the part id; detail will fail
+        // honestly below if it is not a story id.
+      }
+      if (id.startsWith('part:')) {
+        throw const FanficException(
+          'Could not resolve that Wattpad chapter link to its '
+          'story. Paste the story link instead.',
+        );
+      }
+    }
+    final Response<String> response;
+    try {
+      response = await _dio.get<String>(
+        'https://www.wattpad.com/api/v3/stories/$id',
+        options: Options(responseType: ResponseType.plain),
+      );
+    } on DioException catch (error) {
+      throw FanficException(
+        'Wattpad did not answer '
+        '(${error.response?.statusCode ?? error.type.name}).',
+      );
+    }
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(response.data ?? '');
+    } on FormatException {
+      throw const FanficException('Wattpad did not return story data.');
+    }
+    if (decoded is! Map<String, dynamic>) {
+      throw const FanficException('Wattpad did not return story data.');
+    }
+    FanficStory story = wattpadStoryFromJson(decoded);
+    final List<FanficChapterMeta> chapters = [];
+    bool anyText = false;
+    for (final FanficChapterMeta chapter in story.chapters) {
+      List<JournalBlock> blocks = const [];
+      try {
+        final Response<String> textResponse = await _dio.get<String>(
+          'https://www.wattpad.com/apiv2/storytext',
+          queryParameters: {'id': chapter.externalId},
+          options: Options(responseType: ResponseType.plain),
+        );
+        blocks = fanficBlocksFromHtml(
+          textResponse.data ?? '',
+          baseUrl: 'https://www.wattpad.com',
+        );
+      } on DioException {
+        blocks = const [];
+      }
+      if (blocks.isNotEmpty) anyText = true;
+      chapters.add(chapter.copyWith(blocks: blocks));
+    }
+    story = story.copyWith(
+      chapters: chapters,
+      contentNote: anyText
+          ? null
+          : 'Wattpad did not serve chapter text (paywalled '
+                'or refused); chapters import as metadata + link.',
+    );
+    return story;
   }
 
   Future<FanficStory> _fetchMlpFictions(String url) async {
@@ -1437,6 +2034,8 @@ class FanficClient {
       fimfictionSource,
       deviantArtSource,
       soFurrySource,
+      furAffinitySource,
+      wildDreamSource,
       furrySearchEngineSource,
     },
     int page = 1,
@@ -1467,6 +2066,8 @@ class FanficClient {
     await run(fimfictionSource, () => _searchFimfiction(text, page));
     await run(deviantArtSource, () => _searchDeviantArt(text, page));
     await run(soFurrySource, () => _searchSoFurry(text, page));
+    await run(furAffinitySource, () => _searchFurAffinity(text, page));
+    await run(wildDreamSource, () => _searchWildDream(text, page));
     await run(
       furrySearchEngineSource,
       () => _searchFurrySearchEngine(text, page),
@@ -1557,6 +2158,70 @@ class FanficClient {
     throw const FanficException(
       'Furry Search Engine search did not answer with '
       'results. Import by FSE/SoFurry link still works.',
+    );
+  }
+
+  Future<({List<FanficSearchResult> results, bool hasMore})> _searchFurAffinity(
+    String query,
+    int page,
+  ) async {
+    final Map<String, String> params = furAffinitySearchParams(query)
+      ..removeWhere((key, _) => key.startsWith('type-'))
+      ..['type-story'] = '1'
+      ..['type-poetry'] = '1'
+      ..['page'] = '$page'
+      ..['perpage'] = '72';
+    final String url = Uri.https(
+      'www.furaffinity.net',
+      '/search/',
+      params,
+    ).toString();
+    final String? html = await _fetchFurAffinityHtml(url);
+    if (html == null) {
+      throw FanficException(
+        sessions.furAffinitySignedIn
+            ? 'FurAffinity search did not answer. '
+                  '$furAffinityChallengeHelp'
+            : 'FurAffinity search needs your Gallery session: '
+                  'sign in to FurAffinity in Gallery once.',
+      );
+    }
+    final List<FanficSearchResult> results = furAffinitySearchResultsFromHtml(
+      html,
+    );
+    return (results: results, hasMore: results.length >= 72);
+  }
+
+  Future<({List<FanficSearchResult> results, bool hasMore})> _searchWildDream(
+    String query,
+    int page,
+  ) async {
+    // The articles zone has no verified global search route
+    // from the VM; try the ThinkPHP-shaped candidates in
+    // order and report honestly when none answers.
+    for (final String path in const [
+      '/journal/index/index',
+      '/Journal/index/index',
+      '/journal/search',
+    ]) {
+      try {
+        final String html = await wildDreamHtmlGet(
+          _dio,
+          path,
+          queryParameters: {'keyword': query, if (page > 1) 'p': page},
+        );
+        final List<FanficSearchResult> results =
+            wildDreamArticleResultsFromHtml(html);
+        if (results.isNotEmpty) {
+          return (results: results, hasMore: results.length >= 20);
+        }
+      } on WildDreamException {
+        continue;
+      }
+    }
+    throw const FanficException(
+      'WildDream article search did not answer with results. '
+      'Import by article link still works.',
     );
   }
 
@@ -1696,6 +2361,9 @@ CharacterStory storyFromFanfic(FanficStory fanfic, {CharacterStory? existing}) {
     fimfictionSource,
     deviantArtSource,
     soFurrySource,
+    furAffinitySource,
+    wildDreamSource,
+    wattpadSource,
     'epub',
     'pdf',
     'mlpfictions',

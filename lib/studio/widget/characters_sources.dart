@@ -174,6 +174,20 @@ class _CharactersSourcesSheetState extends State<_CharactersSourcesSheet> {
                   'then Download EPUB in the chapter selector.',
             ),
             _sourceTile(
+              url: 'https://www.wilddream.net',
+              title: 'WildDream',
+              subtitle:
+                  'Guest articles zone — import by article '
+                  'link; search when the site answers.',
+            ),
+            _sourceTile(
+              url: 'https://www.wattpad.com',
+              title: 'Wattpad',
+              subtitle:
+                  'Link import only (not in search); Update '
+                  'refreshes chapters.',
+            ),
+            _sourceTile(
               url: 'https://fse.anthro.fr',
               title: 'Furry Search Engine',
               subtitle:
@@ -199,6 +213,20 @@ class _CharactersSourcesSheetState extends State<_CharactersSourcesSheet> {
                       signedNote:
                           'Signed in — reuses your Gallery session '
                           'for chapter text.',
+                    ),
+                    _identitySource(
+                      identities: identities,
+                      matches: isFurAffinityHost,
+                      signedIn: hasFurAffinitySession,
+                      url: 'https://www.furaffinity.net',
+                      title: 'FurAffinity',
+                      host: 'furaffinity.net',
+                      guestNote:
+                          'Sign in once in Gallery; fanfics reuse '
+                          'that session for stories/search.',
+                      signedNote:
+                          'Signed in — reuses your Gallery session '
+                          'for stories/search.',
                     ),
                     _identitySource(
                       identities: identities,

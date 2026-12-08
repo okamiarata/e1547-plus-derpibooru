@@ -142,7 +142,7 @@ class _FanficImportFormState extends State<FanficImportForm> {
           controller: _controller,
           decoration: const InputDecoration(
             labelText:
-                'Fanfic story URL (Fimfiction, DeviantArt, SoFurry, MLP Fictions, FSE)',
+                'Fanfic story URL (Fimfiction, DeviantArt, SoFurry, FurAffinity, WildDream, Wattpad, MLP Fictions, FSE)',
             hintText: 'https://sofurry.com/s/…',
             border: OutlineInputBorder(),
             prefixIcon: Icon(Icons.link),
@@ -448,7 +448,7 @@ class _FanficsTabState extends State<FanficsTab> {
       children: [
         const Text(
           'Search fanfics by title, or paste a Fimfiction, '
-          'DeviantArt, SoFurry, MLP Fictions or Furry Search '
+          'DeviantArt, SoFurry, FurAffinity, WildDream, Wattpad, MLP Fictions or Furry Search '
           'Engine link. Chapter text and tags '
           'import when the source serves them; DeviantArt and '
           'SoFurry reuse your saved Gallery session.',
@@ -802,6 +802,11 @@ String _sourceForUrl(String url) {
   if (host.contains('mlpfictions')) return mlpFictionsSource;
   if (host.contains('anthro.fr')) return furrySearchEngineSource;
   if (host.contains('sofurry')) return soFurrySource;
+  if (host.contains('furaffinity')) return furAffinitySource;
+  if (host.contains('wattpad')) return wattpadSource;
+  if (host.contains('wilddream') || host.contains('zjuapa')) {
+    return wildDreamSource;
+  }
   if (host.contains('fimfiction')) return fimfictionSource;
   return host;
 }
@@ -897,6 +902,8 @@ class _FanficSearchPanelState extends State<FanficSearchPanel> {
                 fimfictionSource,
                 deviantArtSource,
                 soFurrySource,
+                furAffinitySource,
+                wildDreamSource,
                 furrySearchEngineSource,
               }
             : {_sourceFilter!},
@@ -989,6 +996,8 @@ class _FanficSearchPanelState extends State<FanficSearchPanel> {
                 fimfictionSource,
                 deviantArtSource,
                 soFurrySource,
+                furAffinitySource,
+                wildDreamSource,
                 furrySearchEngineSource,
               ]) ...[
                 const SizedBox(width: 8),
