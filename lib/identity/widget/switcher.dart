@@ -300,7 +300,17 @@ class GlobalContentSwitches extends StatelessWidget {
             onChanged: (value) => settings.hideNsfwPublished.value = !value,
           ),
         ),
-        if (showAi)
+        if (showAi) ...[
+          ValueListenableBuilder<bool>(
+            valueListenable: settings.customHostsEnabled,
+            builder: (context, enabled, _) => SwitchListTile(
+              secondary: const Icon(Icons.language),
+              title: const Text('Enable custom hosts'),
+              subtitle: const Text('Allow adding compatible sites by host'),
+              value: enabled,
+              onChanged: (value) => settings.customHostsEnabled.value = value,
+            ),
+          ),
           ValueListenableBuilder<bool>(
             valueListenable: settings.aiEnabled,
             builder: (context, enabled, _) => SwitchListTile(
@@ -311,6 +321,7 @@ class GlobalContentSwitches extends StatelessWidget {
               onChanged: (value) => settings.aiEnabled.value = value,
             ),
           ),
+        ],
       ],
     );
   }
@@ -346,18 +357,20 @@ Future<void> showAddSourceSheet(BuildContext context) {
               );
             },
           ),
-        const Divider(),
-        SourceMenuTile(
-          leading: const Icon(Icons.language),
-          title: 'Custom host',
-          subtitle: 'Add a compatible site by its host URL',
-          onTap: () {
-            Navigator.of(sheetContext).pop();
-            Navigator.of(context).push(
-              MaterialPageRoute(builder: (context) => const IdentityPage()),
-            );
-          },
-        ),
+        if (context.read<Settings>().customHostsEnabled.value) ...[
+          const Divider(),
+          SourceMenuTile(
+            leading: const Icon(Icons.language),
+            title: 'Custom host',
+            subtitle: 'Add a compatible site by its host URL',
+            onTap: () {
+              Navigator.of(sheetContext).pop();
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (context) => const IdentityPage()),
+              );
+            },
+          ),
+        ],
       ],
     ),
   );

@@ -77,6 +77,9 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
         body: LimitedWidthLayout(child: const DeviantArtCollectionsPage()),
       );
     }
+    if (isTailspaceHost(client.host)) {
+      return const TailspacePoolsPage();
+    }
     if (isSoFurryHost(client.host)) {
       // SoFurry has no pools: the Pools page lists the
       // account's own folders instead (guest sees the honest
@@ -105,9 +108,6 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
         : isRedditHost(client.host)
         ? 'Reddit has no pools. Gallery posts page through '
               'their children in the detail view.'
-        : isTailspaceHost(client.host)
-        ? 'Tailspace has no pools in the app. Comic pages are '
-              'child posts in the gallery.'
         : isFurPicHost(client.host)
         ? 'FurPic has no pools in the app.'
         : isFursuitDbHost(client.host)

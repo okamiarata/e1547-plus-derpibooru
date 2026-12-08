@@ -401,6 +401,23 @@ class _AccountFormState extends State<AccountForm> {
                 if (isFurPicHost(hostController.text)) {
                   return const _FurPicAddInfoCard();
                 }
+                final String? method = customHostSignInMethod(
+                  hostController.text,
+                );
+                if (method != null) {
+                  return Card(
+                    margin: const EdgeInsets.only(top: 12),
+                    child: ListTile(
+                      leading: const Icon(Icons.language),
+                      title: const Text('Custom host detected'),
+                      subtitle: Text(
+                        'Sign-in: $method. Custom hosts are '
+                        'added manually only; no preset or '
+                        'recommendation.',
+                      ),
+                    ),
+                  );
+                }
                 return const SizedBox.shrink();
               },
             ),

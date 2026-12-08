@@ -99,6 +99,12 @@ class Settings extends NotifiedSettings {
   /// True after Skip in initial setup: no source selected, so
   /// source-dependent screens show the shared empty state
   /// instead of the default e926 identity.
+  /// Enable custom hosts switch in Sources (not Dev Tools).
+  late final ValueNotifier<bool> customHostsEnabled = createSetting(
+    key: 'customHostsEnabled',
+    initialValue: true,
+  );
+
   late final ValueNotifier<bool> noSourceSelected = createSetting(
     key: 'noSourceSelected',
     initialValue: false,

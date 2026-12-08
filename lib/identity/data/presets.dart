@@ -193,3 +193,30 @@ bool hasAiTag(Iterable<String> tags) {
       .toSet();
   return aiTagBlacklist.any(normalized.contains);
 }
+
+/// Custom Host-only sources (never presets): detected sign-in
+/// method shown when the user types/pastes the host or link.
+const Map<String, String> customHostSignInMethods = {
+  'tailspace.com': 'Guest (no sign-in)',
+  'furpic.net': 'Guest (no sign-in)',
+  'artistalley.org': 'Website session (optional)',
+  'furych.com': 'Website session (optional)',
+  'ych.art': 'Website session (optional)',
+  'commissions.gg': 'Website session (optional)',
+  'ych.commishes.com': 'Website session (optional)',
+  'commiss.io': 'Website session (optional)',
+  'vgen.co': 'Website session (optional)',
+  'furforge.com': 'Website session (optional)',
+};
+
+String? customHostSignInMethod(String input) {
+  String name = input.trim().toLowerCase();
+  final Uri? uri = Uri.tryParse(name);
+  if (uri != null && uri.host.isNotEmpty) name = uri.host;
+  name = name.split('/').first;
+  if (name.startsWith('www.')) name = name.substring(4);
+  return customHostSignInMethods[name];
+}
+
+bool isCustomHostOnlySource(String input) =>
+    customHostSignInMethod(input) != null;

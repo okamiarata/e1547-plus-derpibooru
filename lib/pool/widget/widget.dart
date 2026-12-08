@@ -11,3 +11,4 @@ export 'query.dart';
 export 'sofurry.dart';
 export 'tile.dart';
 export 'twitter.dart';
+export 'tailspace_pools.dart';
