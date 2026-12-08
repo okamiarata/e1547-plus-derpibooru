@@ -288,6 +288,12 @@ class PostClient {
   /// run.
   final Map<int, Post> _yerfPosts = {};
 
+  /// Front-page work ids already shown in the current home
+  /// scroll: the featured works rotate on every load, so
+  /// infinite scroll re-fetches the front page and appends
+  /// only works not seen yet (Okami 2026-12-07).
+  final Set<int> _yerfFrontSeen = {};
+
   /// The stored Philomena API key for this identity, or `null` when
   /// browsing anonymously. Sent as the `key` query parameter Philomena
   /// reads — never as a header (see [philomenaApiKeyHeader]).
@@ -2632,8 +2638,33 @@ class PostClient {
       slug = body;
     }
     if (slug == null || slug.isEmpty) {
-      if (pageNumber > 1) return [];
-      return _fetchYerfPage('/', cancelToken: cancelToken);
+      if (pageNumber <= 1) {
+        final List<Post> posts = await _fetchYerfPage(
+          '/',
+          cancelToken: cancelToken,
+        );
+        _yerfFrontSeen
+          ..clear()
+          ..addAll(posts.map((post) => post.id));
+        return posts;
+      }
+      // Infinite scroll: the front page rotates its featured
+      // works per load, so fetch it again and append only the
+      // works not already shown above. A few attempts ride
+      // out a rotation that repeats the same set; when nothing
+      // new turns up the scroll ends instead of looping.
+      for (int attempt = 0; attempt < 3; attempt++) {
+        final List<Post> posts = await _fetchYerfPage(
+          '/',
+          cancelToken: cancelToken,
+        );
+        final List<Post> fresh = [
+          for (final Post post in posts)
+            if (_yerfFrontSeen.add(post.id)) post,
+        ];
+        if (fresh.isNotEmpty) return fresh;
+      }
+      return [];
     }
     return _fetchYerfPage('/$slug', page: pageNumber, cancelToken: cancelToken);
   }

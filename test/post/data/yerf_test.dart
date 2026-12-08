@@ -272,7 +272,10 @@ void main() {
       final List<Post> posts = await client.page(query: {'tags': ''});
       expect(posts, hasLength(3));
       expect(posts.first.id, yerfPostId('lumarie', 'psiamese.jpg'));
-      // The front page has no page 2.
+      // Infinite scroll re-fetches the rotating front page and
+      // appends only unseen works: the static fixture repeats
+      // the same set, so page 2 dedupes to empty instead of
+      // duplicating the grid.
       expect(await client.page(page: 2, query: {'tags': ''}), isEmpty);
     });
 
