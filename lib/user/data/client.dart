@@ -566,28 +566,56 @@ class UserClient {
       //
       // Dio throws on a 403 instead of returning the response, so
       // a challenge has to be converted from the thrown error too.
-      final Response response;
-      try {
-        response = await dio.get(
-          '/user/$name/',
-          options: Options(responseType: ResponseType.plain),
-          cancelToken: cancelToken,
-        );
-      } on DioException catch (e) {
-        if (isCloudflareChallenge(e.response)) {
-          throw FurAffinityChallengeException(
-            requestOptions: e.requestOptions,
-            response: e.response,
+      // Same clearance bridge as post reads: when Dio is
+      // challenged (stale cf_clearance), retry once inside the
+      // hidden WebView, whose session/clearance are live.
+      // Profile reads used raw Dio only, so profiles failed
+      // with a browser check while Gallery worked (phone
+      // evidence 2026-12-08, user tokkot).
+      Future<String> viaDio() async {
+        try {
+          final Response response = await dio.get(
+            '/user/$name/',
+            options: Options(responseType: ResponseType.plain),
+            cancelToken: cancelToken,
           );
+          final String html = response.data as String? ?? '';
+          if (isCloudflareChallenge(response) ||
+              isFurAffinityChallengeHtml(html)) {
+            throw FurAffinityChallengeException(
+              requestOptions: response.requestOptions,
+              response: response,
+            );
+          }
+          return html;
+        } on DioException catch (e) {
+          if (e is FurAffinityChallengeException) rethrow;
+          if (isCloudflareChallenge(e.response) ||
+              e.response?.statusCode == 403) {
+            throw FurAffinityChallengeException(
+              requestOptions: e.requestOptions,
+              response: e.response,
+            );
+          }
+          rethrow;
         }
-        rethrow;
       }
-      final String html = response.data as String? ?? '';
-      if (isCloudflareChallenge(response) || isFurAffinityChallengeHtml(html)) {
-        throw FurAffinityChallengeException(
-          requestOptions: response.requestOptions,
-          response: response,
-        );
+
+      String html;
+      try {
+        html = await viaDio();
+      } on FurAffinityChallengeException catch (failure) {
+        try {
+          html = await FurAffinityWebExecutor.readDocument(
+            host: identity.host,
+            url: Uri.parse(
+              normalizeHostUrl(identity.host),
+            ).resolve('/user/$name/').toString(),
+          );
+        } on Object {
+          throw failure;
+        }
+        if (isFurAffinityChallengeHtml(html)) throw failure;
       }
       // A disabled, deleted or pending-deletion user answers with
       // a System Error/Message page, not a user page (Ceylo checks

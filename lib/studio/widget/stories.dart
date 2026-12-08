@@ -27,12 +27,18 @@ enum _StoryStatusFilter { all, finished, unfinished }
 
 enum _StoryRatingFilter { all, sfw, nsfw }
 
+/// Fiction mark views (Okami 2026-12-08): the like / mark as
+/// read / watch later marks live here, not in Feeds. Existing
+/// `story:<id>` marks are read as-is.
+enum _StoryMarkFilter { all, favorites, history, watchLater }
+
 class _StoryTileData {
-  const _StoryTileData(this.story, this.chapters, this.cast);
+  const _StoryTileData(this.story, this.chapters, this.cast, [this.mark]);
 
   final CharacterStory story;
   final int chapters;
   final int cast;
+  final FeedMark? mark;
 }
 
 class _StoriesPageState extends State<StoriesPage> {
@@ -52,7 +58,12 @@ class _StoriesPageState extends State<StoriesPage> {
 
   _StoryRatingFilter _ratingFilter = _StoryRatingFilter.all;
 
+  _StoryMarkFilter _markFilter = _StoryMarkFilter.all;
+
   Future<List<_StoryTileData>> _load() async {
+    final StudioRepository marks = StudioRepository(
+      database: context.read<AppStorage>().sqlite,
+    );
     final List<CharacterStory> stories = await _repository.allStories();
     final List<_StoryTileData> tiles = [];
     for (final CharacterStory story in stories) {
@@ -62,7 +73,16 @@ class _StoriesPageState extends State<StoriesPage> {
       final int cast = story.id == null
           ? 0
           : (await _repository.storyCast(story.id!)).length;
-      tiles.add(_StoryTileData(story, chapters, cast));
+      tiles.add(
+        _StoryTileData(
+          story,
+          chapters,
+          cast,
+          story.id == null
+              ? null
+              : await marks.getFeedMark('story:${story.id}'),
+        ),
+      );
     }
     return tiles;
   }
@@ -303,6 +323,23 @@ class _StoriesPageState extends State<StoriesPage> {
                                   setState(() => _ratingFilter = filter),
                             ),
                           ],
+                          const SizedBox(width: 16),
+                          for (final _StoryMarkFilter filter
+                              in _StoryMarkFilter.values) ...[
+                            if (filter != _StoryMarkFilter.all)
+                              const SizedBox(width: 8),
+                            ChoiceChip(
+                              label: Text(switch (filter) {
+                                _StoryMarkFilter.all => 'All',
+                                _StoryMarkFilter.favorites => 'Favorites',
+                                _StoryMarkFilter.history => 'History',
+                                _StoryMarkFilter.watchLater => 'Watch Later',
+                              }),
+                              selected: _markFilter == filter,
+                              onSelected: (_) =>
+                                  setState(() => _markFilter = filter),
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -333,6 +370,17 @@ class _StoriesPageState extends State<StoriesPage> {
                               snapshot.data ?? const [];
                           final List<_StoryTileData> stories = all
                               .where((tile) => _matches(tile.story, hideNsfw))
+                              .where(
+                                (tile) => switch (_markFilter) {
+                                  _StoryMarkFilter.all => true,
+                                  _StoryMarkFilter.favorites =>
+                                    tile.mark?.favorite ?? false,
+                                  _StoryMarkFilter.history =>
+                                    tile.mark?.read ?? false,
+                                  _StoryMarkFilter.watchLater =>
+                                    tile.mark?.watchLater ?? false,
+                                },
+                              )
                               .toList();
                           if (stories.isEmpty) {
                             return Center(

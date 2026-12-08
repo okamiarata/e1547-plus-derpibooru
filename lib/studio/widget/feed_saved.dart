@@ -198,16 +198,27 @@ class _FeedMarksPageState extends State<_FeedMarksPage> {
     });
   }
 
-  Future<List<FeedMark>> _load() {
+  Future<List<FeedMark>> _load() async {
+    final List<FeedMark> marks;
     if (widget.mode == _FeedMarksMode.history) {
-      return _repository.listReadFeedMarks();
+      marks = await _repository.listReadFeedMarks();
+    } else if (widget.mode == _FeedMarksMode.saved) {
+      marks = await _repository.listSavedFeedMarks();
+    } else {
+      marks = _watchLaterOnly
+          ? await _repository.listWatchLaterFeedMarks()
+          : await _repository.listFavoriteFeedMarks();
     }
-    if (widget.mode == _FeedMarksMode.saved) {
-      return _repository.listSavedFeedMarks();
-    }
-    return _watchLaterOnly
-        ? _repository.listWatchLaterFeedMarks()
-        : _repository.listFavoriteFeedMarks();
+    // Stories/Fanfics/Characters marks belong to Fiction, not
+    // Feeds (Okami 2026-12-08): excluded here without deleting
+    // them; Fiction reads the same marks.
+    return marks
+        .where(
+          (mark) =>
+              !mark.key.startsWith('story:') &&
+              !mark.key.startsWith('character:'),
+        )
+        .toList();
   }
 
   @override

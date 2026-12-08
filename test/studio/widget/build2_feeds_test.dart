@@ -92,44 +92,28 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
   }
 
-  testWidgets('stories and journals merge newest first', (tester) async {
+  testWidgets('stories do not appear in Feeds', (tester) async {
     await pumpPage(tester);
     expect(find.text('New Journal'), findsOneWidget);
-    expect(find.text('Middle Story'), findsOneWidget);
+    expect(find.text('Middle Story'), findsNothing);
     expect(find.text('Old Journal'), findsOneWidget);
-    final double newTop = tester.getTopLeft(find.text('New Journal')).dy;
-    final double storyTop = tester.getTopLeft(find.text('Middle Story')).dy;
-    final double oldTop = tester.getTopLeft(find.text('Old Journal')).dy;
-    expect(newTop, lessThan(storyTop));
-    expect(storyTop, lessThan(oldTop));
   });
 
-  testWidgets('the category chips filter journals and stories', (tester) async {
+  testWidgets('the category chips filter journals', (tester) async {
     await pumpPage(tester);
-    // Music + General are both present, so the chips show.
     await tester.tap(find.widgetWithText(ChoiceChip, 'Music'));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('New Journal'), findsOneWidget);
     expect(find.text('Middle Story'), findsNothing);
     expect(find.text('Old Journal'), findsNothing);
-    await tester.tap(find.widgetWithText(ChoiceChip, 'All'));
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('Middle Story'), findsOneWidget);
-    expect(find.text('Old Journal'), findsOneWidget);
   });
 
-  testWidgets('the Stories source shows only stories', (tester) async {
+  testWidgets('no Stories source in the Feeds selector', (tester) async {
     await pumpPage(tester);
     await tester.tap(find.byIcon(Icons.keyboard_arrow_down).first);
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(find.text('Stories / Fanfics'));
-    await env.settle(tester, animating: true);
-    await tester.pump(const Duration(milliseconds: 500));
-    expect(find.text('Middle Story'), findsOneWidget);
-    expect(find.text('New Journal'), findsNothing);
-    expect(find.text('Old Journal'), findsNothing);
+    expect(find.text('Stories / Fanfics'), findsNothing);
   });
 }

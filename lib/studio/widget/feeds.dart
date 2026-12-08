@@ -36,7 +36,6 @@ class _FeedsData {
     required this.feeds,
     required this.loads,
     this.journals = const [],
-    this.stories = const [],
   });
 
   final List<FeedSubscription> feeds;
@@ -46,10 +45,6 @@ class _FeedsData {
   /// The user's journal entries (notes of type journal only),
   /// newest first by updated date (see [_FeedsPageState._load]).
   final List<StudioNote> journals;
-
-  /// The user's stories and fan fics, newest first by updated
-  /// date (see [_FeedsPageState._load]).
-  final List<CharacterStory> stories;
 }
 
 /// Which feed source the Feeds stream shows: everything, one
@@ -90,7 +85,6 @@ class FeedSourceFilter {
     const FeedSourceFilter.all(),
     for (final FeedSubscription feed in feeds) FeedSourceFilter.feed(feed),
     const FeedSourceFilter.journals(),
-    const FeedSourceFilter.stories(),
   ];
 
   /// Whether a fetched feed belongs in this source: every feed
@@ -293,11 +287,9 @@ class _FeedsPageState extends State<FeedsPage> {
     final List<StudioNote> journals = (await _studioRepository.allNotes())
         .where((note) => note.isJournal)
         .toList();
-    // Stories are one more feed source, like journals: every
-    // story and fan fic joins the merged stream, newest first
-    // by updated date (build 2).
-    final List<CharacterStory> stories = await _characterRepository
-        .allStories();
+    // Stories/Fanfics/Characters do NOT appear in Feeds
+    // (Okami 2026-12-08): they live in Fiction. Their data
+    // and marks are untouched.
     final List<_FeedLoad> loads = await Future.wait(
       feeds.map((feed) async {
         // The FurAffinity feed is not a URL: it loads in-app from
@@ -345,7 +337,6 @@ class _FeedsPageState extends State<FeedsPage> {
       feeds: [...feeds, if (tagLoad != null) tagFeedSubscription()],
       loads: [...loads, if (tagLoad != null) tagLoad],
       journals: journals,
-      stories: stories,
     );
   }
 
@@ -590,14 +581,11 @@ class _FeedsPageState extends State<FeedsPage> {
                         feeds: data.feeds,
                         loads: data.loads,
                         journals: _journalsOverride ?? data.journals,
-                        stories: _storiesOverride ?? data.stories,
                       );
                 // The empty state only shows when there is nothing
                 // at all to read — journals or stories alone are
                 // a stream too, even with no feed subscribed.
-                if (effective.feeds.isEmpty &&
-                    effective.journals.isEmpty &&
-                    effective.stories.isEmpty) {
+                if (effective.feeds.isEmpty && effective.journals.isEmpty) {
                   return _emptyState(context);
                 }
                 final List<_FeedLoad> visible = _visibleLoads(effective);
@@ -613,7 +601,6 @@ class _FeedsPageState extends State<FeedsPage> {
                 final List<FeedCategory> present = {
                   ...effective.feeds.map((feed) => feed.category),
                   ...effective.journals.map((journal) => journal.category),
-                  ...effective.stories.map((story) => story.category),
                 }.toList();
                 // One merged chronological stream (not grouped by
                 // feed): the card carries the feed icon + name, so
@@ -776,15 +763,7 @@ class _FeedsPageState extends State<FeedsPage> {
   /// for the journals source. The category chips apply through
   /// the story's own category (picked when it is created) —
   /// same rule as [_visibleJournals].
-  List<CharacterStory> _visibleStories(_FeedsData data) {
-    if (_source.kind == FeedSourceKind.feed ||
-        _source.kind == FeedSourceKind.journals) {
-      return const [];
-    }
-    return data.stories
-        .where((story) => _filter == null || story.category == _filter)
-        .toList();
-  }
+  List<CharacterStory> _visibleStories(_FeedsData data) => const [];
 
   /// All items of [loads] plus [journals] and [stories] in
   /// one list, newest first — one chronological stream, not
