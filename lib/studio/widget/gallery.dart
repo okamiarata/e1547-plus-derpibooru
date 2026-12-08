@@ -93,7 +93,10 @@ class _CharactersPageState extends State<CharactersPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: const TransparentAppBar(
-        child: DefaultAppBar(title: Text('Characters')),
+        child: DefaultAppBar(
+          title: Text('Characters'),
+          actions: [CharactersSourcesButton()],
+        ),
       ),
       // Sections keep the menu button: the drawer lives on this page.
       drawer: const RouterDrawer(),

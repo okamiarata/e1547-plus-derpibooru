@@ -19,6 +19,30 @@ class _FakeFanficClient extends FanficClient {
   int chapters = 2;
 
   @override
+  Future<FanficSearchPage> search(
+    String query, {
+    Set<String> sources = const {
+      fimfictionSource,
+      deviantArtSource,
+      soFurrySource,
+    },
+    int page = 1,
+  }) async {
+    return const FanficSearchPage(
+      results: [
+        FanficSearchResult(
+          source: fimfictionSource,
+          externalId: '289663',
+          url: 'https://www.fimfiction.net/story/289663/summer-island',
+          title: 'Summer Island',
+          author: 'Bachiavellian',
+        ),
+      ],
+      errors: {soFurrySource: 'SoFurry did not answer.'},
+    );
+  }
+
+  @override
   Future<FanficStory> fetchStory(String input) async {
     if (parseFimfictionStoryId(input) == null) {
       throw const FanficException('Paste a Fimfiction story URL or ID.');
@@ -90,7 +114,11 @@ void main() {
     );
     await env.settle(tester, animating: true);
     expect(find.text('Fanfics'), findsWidgets);
+    await tester.drag(find.byType(ListView).first, const Offset(0, -400));
+    await tester.pumpAndSettle();
     expect(find.text('No imported fanfics yet'), findsOneWidget);
+    await tester.drag(find.byType(ListView).first, const Offset(0, 400));
+    await tester.pumpAndSettle();
 
     await tester.enterText(
       find.widgetWithText(
@@ -175,5 +203,67 @@ void main() {
       'Chapter 2',
       'Chapter 3',
     ]);
+  });
+
+  testWidgets('search panel finds, previews and imports', (tester) async {
+    int? importedId;
+    await tester.pumpWidget(
+      wrap(
+        Scaffold(
+          body: SingleChildScrollView(
+            child: FanficSearchPanel(
+              client: client,
+              onImported: (storyId, result) => importedId = storyId,
+            ),
+          ),
+        ),
+      ),
+    );
+    await env.settle(tester, animating: true);
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Search fanfics by title'),
+      'Summer Island',
+    );
+    await tester.tap(find.text('Search'));
+    await env.settle(tester, animating: true);
+    expect(find.text('Summer Island'), findsWidgets);
+    expect(find.textContaining('SoFurry did not answer'), findsOneWidget);
+    await tester.tap(find.text('Summer Island').last);
+    await env.settle(tester, animating: true);
+    expect(find.textContaining('Import'), findsWidgets);
+    await tester.ensureVisible(find.textContaining('Import').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('Import').last);
+    await env.settle(tester, animating: true);
+    expect(importedId, isNotNull);
+  });
+
+  testWidgets('characters sources sheet lists only its section', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      wrap(
+        Builder(
+          builder: (context) => Scaffold(
+            appBar: const DefaultAppBar(
+              title: Text('Stories'),
+              actions: [CharactersSourcesButton()],
+            ),
+            body: const SizedBox(),
+          ),
+        ),
+      ),
+    );
+    await env.settle(tester, animating: true);
+    await tester.tap(find.byTooltip('Characters sources'));
+    await env.settle(tester, animating: true);
+    expect(find.text('Characters sources'), findsOneWidget);
+    expect(find.text('Fimfiction'), findsOneWidget);
+    expect(find.text('DeviantArt'), findsOneWidget);
+    expect(find.text('SoFurry'), findsOneWidget);
+    expect(find.text('F-List'), findsOneWidget);
+    expect(find.text('Wolfery'), findsOneWidget);
+    expect(find.text('e621'), findsNothing);
+    expect(find.text('Derpibooru'), findsNothing);
   });
 }

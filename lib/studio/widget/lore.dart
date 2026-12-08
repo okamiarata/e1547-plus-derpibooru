@@ -149,7 +149,10 @@ class _LoreWikiPageState extends State<LoreWikiPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: const TransparentAppBar(
-        child: DefaultAppBar(title: Text('Lore / Wiki')),
+        child: DefaultAppBar(
+          title: Text('Lore / Wiki'),
+          actions: [CharactersSourcesButton()],
+        ),
       ),
       // Sections keep the menu button: the drawer lives on this page.
       drawer: const RouterDrawer(),

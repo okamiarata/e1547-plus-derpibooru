@@ -280,8 +280,8 @@ class FanficPreviewCard extends StatelessWidget {
   }
 }
 
-/// The import dialog (Stories page): the same form as the
-/// Feeds tab, returning the imported story id.
+/// The import dialog (Stories page): import by link or
+/// search by title, returning the imported story id.
 Future<int?> showFanficImportDialog(
   BuildContext context, {
   FanficClient? client,
@@ -289,15 +289,67 @@ Future<int?> showFanficImportDialog(
 }) {
   return showDialog<int>(
     context: context,
-    builder: (context) => AlertDialog(
+    builder: (context) =>
+        _FanficImportDialog(client: client, initialInput: initialInput),
+  );
+}
+
+class _FanficImportDialog extends StatefulWidget {
+  const _FanficImportDialog({this.client, this.initialInput = ''});
+
+  final FanficClient? client;
+  final String initialInput;
+
+  @override
+  State<_FanficImportDialog> createState() => _FanficImportDialogState();
+}
+
+class _FanficImportDialogState extends State<_FanficImportDialog> {
+  bool _searchMode = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
       title: const Text('Import fanfic'),
       content: SizedBox(
         width: double.maxFinite,
         child: SingleChildScrollView(
-          child: FanficImportForm(
-            client: client,
-            initialInput: initialInput,
-            onImported: (storyId, result) => Navigator.of(context).pop(storyId),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SegmentedButton<bool>(
+                segments: const [
+                  ButtonSegment(
+                    value: false,
+                    icon: Icon(Icons.link),
+                    label: Text('Link'),
+                  ),
+                  ButtonSegment(
+                    value: true,
+                    icon: Icon(Icons.search),
+                    label: Text('Search'),
+                  ),
+                ],
+                selected: {_searchMode},
+                onSelectionChanged: (value) =>
+                    setState(() => _searchMode = value.single),
+              ),
+              const SizedBox(height: 16),
+              if (_searchMode)
+                FanficSearchPanel(
+                  client: widget.client,
+                  onImported: (storyId, result) =>
+                      Navigator.of(context).pop(storyId),
+                )
+              else
+                FanficImportForm(
+                  client: widget.client,
+                  initialInput: widget.initialInput,
+                  onImported: (storyId, result) =>
+                      Navigator.of(context).pop(storyId),
+                ),
+            ],
           ),
         ),
       ),
@@ -307,8 +359,8 @@ Future<int?> showFanficImportDialog(
           child: const Text('Cancel'),
         ),
       ],
-    ),
-  );
+    );
+  }
 }
 
 /// The Feeds Fanfics tab: import by URL/ID on top, the
@@ -333,6 +385,8 @@ class _FanficsTabState extends State<FanficsTab> {
   );
 
   late Future<List<CharacterStory>> _importedFuture = _loadImported();
+
+  bool _searchMode = false;
 
   @override
   void initState() {
@@ -366,6 +420,21 @@ class _FanficsTabState extends State<FanficsTab> {
     );
   }
 
+  void _onImported(int storyId, FanficImportResult result) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          result.alreadyImported
+              ? 'Fanfic updated: ${result.addedChapters} new '
+                    '${result.addedChapters == 1 ? 'chapter' : 'chapters'}.'
+              : 'Fanfic imported with ${result.addedChapters} '
+                    '${result.addedChapters == 1 ? 'chapter' : 'chapters'}.',
+        ),
+      ),
+    );
+    _openStory(storyId);
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListView(
@@ -374,30 +443,42 @@ class _FanficsTabState extends State<FanficsTab> {
       ).padding.add(defaultActionListPadding),
       children: [
         const Text(
-          'Import a fanfic by Fimfiction, DeviantArt or '
-          'SoFurry link. Chapter text and tags import when the '
-          'source serves them; DeviantArt and SoFurry reuse '
-          'your saved Gallery session.',
+          'Search fanfics by title, or paste a Fimfiction, '
+          'DeviantArt or SoFurry link. Chapter text and tags '
+          'import when the source serves them; DeviantArt and '
+          'SoFurry reuse your saved Gallery session.',
         ),
         const SizedBox(height: 16),
-        FanficImportForm(
-          client: widget.client,
-          initialInput: widget.query,
-          onImported: (storyId, result) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(
-                  result.alreadyImported
-                      ? 'Fanfic updated: ${result.addedChapters} new '
-                            '${result.addedChapters == 1 ? 'chapter' : 'chapters'}.'
-                      : 'Fanfic imported with ${result.addedChapters} '
-                            '${result.addedChapters == 1 ? 'chapter' : 'chapters'}.',
-                ),
-              ),
-            );
-            _openStory(storyId);
-          },
+        SegmentedButton<bool>(
+          segments: const [
+            ButtonSegment(
+              value: false,
+              icon: Icon(Icons.link),
+              label: Text('Link'),
+            ),
+            ButtonSegment(
+              value: true,
+              icon: Icon(Icons.search),
+              label: Text('Search'),
+            ),
+          ],
+          selected: {_searchMode},
+          onSelectionChanged: (value) =>
+              setState(() => _searchMode = value.single),
         ),
+        const SizedBox(height: 16),
+        if (_searchMode && !isFanficImportInput(widget.query))
+          FanficSearchPanel(
+            client: widget.client,
+            initialQuery: widget.query,
+            onImported: _onImported,
+          )
+        else
+          FanficImportForm(
+            client: widget.client,
+            initialInput: widget.query,
+            onImported: _onImported,
+          ),
         const SizedBox(height: 24),
         Text(
           'Imported fanfics',
@@ -648,4 +729,285 @@ String _sourceForUrl(String url) {
   if (host.contains('sofurry')) return soFurrySource;
   if (host.contains('fimfiction')) return fimfictionSource;
   return host;
+}
+
+/// Fanfic search panel: title/text search across Fimfiction
+/// (guest), DeviantArt (guest RSS; saved session for text)
+/// and SoFurry Writing (saved Gallery session). Results are
+/// Cards; tapping one fetches the full preview, then imports
+/// through the same pipeline as link import. Per-source
+/// errors never hide the other sources.
+class FanficSearchPanel extends StatefulWidget {
+  const FanficSearchPanel({
+    super.key,
+    this.client,
+    this.initialQuery = '',
+    required this.onImported,
+  });
+
+  final FanficClient? client;
+  final String initialQuery;
+  final void Function(int storyId, FanficImportResult result) onImported;
+
+  @override
+  State<FanficSearchPanel> createState() => _FanficSearchPanelState();
+}
+
+class _FanficSearchPanelState extends State<FanficSearchPanel> {
+  late final CharacterRepository _repository = CharacterRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+
+  late final Future<FanficClient> _clientFuture = fanficClientForContext(
+    context,
+    override: widget.client,
+  );
+
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initialQuery,
+  );
+
+  String? _sourceFilter;
+
+  bool _busy = false;
+
+  FanficSearchPage? _page;
+
+  FanficStory? _preview;
+
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialQuery.trim().isNotEmpty &&
+        !isFanficImportInput(widget.initialQuery)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_search());
+      });
+    }
+  }
+
+  @override
+  void didUpdateWidget(FanficSearchPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.initialQuery != oldWidget.initialQuery &&
+        widget.initialQuery.trim().isNotEmpty &&
+        !isFanficImportInput(widget.initialQuery)) {
+      _controller.text = widget.initialQuery;
+      unawaited(_search());
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _search() async {
+    final String query = _controller.text.trim();
+    if (query.isEmpty) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+      _preview = null;
+    });
+    try {
+      final FanficClient client = await _clientFuture;
+      final FanficSearchPage page = await client.search(
+        query,
+        sources: _sourceFilter == null
+            ? const {fimfictionSource, deviantArtSource, soFurrySource}
+            : {_sourceFilter!},
+      );
+      if (!mounted) return;
+      setState(() {
+        _page = page;
+        _busy = false;
+      });
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = error.toString();
+        _busy = false;
+      });
+    }
+  }
+
+  Future<void> _openResult(FanficSearchResult result) async {
+    setState(() {
+      _busy = true;
+      _error = null;
+      _preview = null;
+    });
+    try {
+      final FanficClient client = await _clientFuture;
+      final FanficStory fanfic = await client.fetchStory(result.url);
+      if (!mounted) return;
+      setState(() {
+        _preview = fanfic;
+        _busy = false;
+      });
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = error.toString();
+        _busy = false;
+      });
+    }
+  }
+
+  Future<void> _import() async {
+    final FanficStory? fanfic = _preview;
+    if (fanfic == null) return;
+    setState(() => _busy = true);
+    try {
+      final FanficImportResult result = await importFanfic(_repository, fanfic);
+      if (!mounted) return;
+      setState(() => _busy = false);
+      widget.onImported(result.storyId, result);
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'Could not import the fanfic: $error';
+        _busy = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final FanficSearchPage? page = _page;
+    final FanficStory? preview = _preview;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        TextField(
+          controller: _controller,
+          decoration: const InputDecoration(
+            labelText: 'Search fanfics by title',
+            hintText: 'Dragon Pal',
+            border: OutlineInputBorder(),
+            prefixIcon: Icon(Icons.search),
+          ),
+          textInputAction: TextInputAction.search,
+          onSubmitted: (_) => _busy ? null : _search(),
+        ),
+        const SizedBox(height: 8),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              ChoiceChip(
+                label: const Text('All'),
+                selected: _sourceFilter == null,
+                onSelected: (_) => setState(() => _sourceFilter = null),
+              ),
+              for (final String source in const [
+                fimfictionSource,
+                deviantArtSource,
+                soFurrySource,
+              ]) ...[
+                const SizedBox(width: 8),
+                ChoiceChip(
+                  label: Text(fanficSourceLabel(source)),
+                  selected: _sourceFilter == source,
+                  onSelected: (_) => setState(() => _sourceFilter = source),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        FilledButton.tonalIcon(
+          onPressed: _busy ? null : _search,
+          icon: const Icon(Icons.search),
+          label: const Text('Search'),
+        ),
+        if (_busy) ...[
+          const SizedBox(height: 16),
+          const Center(child: HexagonalLoadingIndicator()),
+        ],
+        if (_error != null) ...[
+          const SizedBox(height: 8),
+          Card(
+            color: Theme.of(context).colorScheme.errorContainer,
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Text(_error!),
+            ),
+          ),
+        ],
+        if (page != null) ...[
+          for (final MapEntry<String, String> error in page.errors.entries) ...[
+            const SizedBox(height: 8),
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.warning_amber),
+                title: Text(fanficSourceLabel(error.key)),
+                subtitle: Text(error.value),
+              ),
+            ),
+          ],
+          if (page.results.isEmpty && page.errors.isEmpty) ...[
+            const SizedBox(height: 8),
+            const Card(
+              child: ListTile(
+                title: Text('No fanfics found'),
+                subtitle: Text('Try another title or source.'),
+              ),
+            ),
+          ],
+          for (final FanficSearchResult result in page.results) ...[
+            const SizedBox(height: 8),
+            Card(
+              clipBehavior: Clip.antiAlias,
+              child: ListTile(
+                leading: result.coverUrl == null
+                    ? const Icon(Icons.menu_book)
+                    : SizedBox(
+                        width: 48,
+                        height: 48,
+                        child: CoverImage(
+                          image: NoteImage.url(result.coverUrl!),
+                          interactive: false,
+                        ),
+                      ),
+                title: Text(result.title),
+                subtitle: Text(
+                  [
+                    fanficSourceLabel(result.source),
+                    if (result.author.isNotEmpty) 'by ${result.author}',
+                    if (result.rating.isNotEmpty) result.rating,
+                    if (result.nsfw) 'NSFW',
+                    if (result.tags.isNotEmpty) result.tags.take(4).join(', '),
+                    if (result.synopsis.isNotEmpty) result.synopsis,
+                  ].join(' • '),
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: const Icon(Icons.download),
+                onTap: _busy ? null : () => _openResult(result),
+              ),
+            ),
+          ],
+        ],
+        if (preview != null) ...[
+          const SizedBox(height: 16),
+          FanficPreviewCard(fanfic: preview),
+          const SizedBox(height: 8),
+          FilledButton.icon(
+            onPressed: _busy ? null : _import,
+            icon: const Icon(Icons.download),
+            label: Text(
+              'Import ${preview.chapters.length} '
+              '${preview.chapters.length == 1 ? 'chapter' : 'chapters'}',
+            ),
+          ),
+        ],
+      ],
+    );
+  }
 }

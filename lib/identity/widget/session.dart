@@ -1115,6 +1115,7 @@ Future<DeviantArtSession> connectDeviantArt(
   BuildContext context, {
   Identity? identity,
   List<String> scopes = deviantArtReadScopes,
+  bool activateOnCreate = true,
 }) async {
   final IdentityClient identities = context.read<IdentityClient>();
   final flow = DeviantArtOAuthFlow.instance.start(scopes: scopes);
@@ -1169,7 +1170,7 @@ Future<DeviantArtSession> connectDeviantArt(
         headers: headers,
       ),
     );
-    await identities.activate(created.id);
+    if (activateOnCreate) await identities.activate(created.id);
   }
   return session;
 }
@@ -1317,6 +1318,7 @@ Future<SoFurrySession> connectSoFurry(
   Identity? identity,
   String? clientSecret,
   bool clientSecretProvided = false,
+  bool activateOnCreate = true,
 }) async {
   final IdentityClient identities = context.read<IdentityClient>();
   final flow = SoFurryOAuthFlow.instance.start();
@@ -1373,7 +1375,7 @@ Future<SoFurrySession> connectSoFurry(
         headers: headers,
       ),
     );
-    await identities.activate(created.id);
+    if (activateOnCreate) await identities.activate(created.id);
   }
   return session;
 }

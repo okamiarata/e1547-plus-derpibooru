@@ -153,7 +153,10 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: const TransparentAppBar(
-        child: DefaultAppBar(title: Text('Home')),
+        child: DefaultAppBar(
+          title: Text('Home'),
+          actions: [CharactersSourcesButton()],
+        ),
       ),
       // The drawer is what opens the menu (and the mode switcher
       // lives in it): without it the hamburger button never shows

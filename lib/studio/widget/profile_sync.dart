@@ -10,16 +10,20 @@ import 'package:flutter/material.dart';
 /// first — nothing is applied until the user taps Apply — and
 /// returns the confirmed result, or `null` when cancelled.
 Future<CharacterProfileSyncResult?> showCharacterProfileSyncDialog(
-  BuildContext context,
-) => showDialog<CharacterProfileSyncResult>(
+  BuildContext context, {
+  CharacterProfileSyncSource initialSource = CharacterProfileSyncSource.fList,
+}) => showDialog<CharacterProfileSyncResult>(
   context: context,
-  builder: (context) => const _CharacterProfileSyncDialog(),
+  builder: (context) =>
+      _CharacterProfileSyncDialog(initialSource: initialSource),
 );
 
-enum _ProfileSyncSource { fList, wolfery }
+enum CharacterProfileSyncSource { fList, wolfery }
 
 class _CharacterProfileSyncDialog extends StatefulWidget {
-  const _CharacterProfileSyncDialog();
+  const _CharacterProfileSyncDialog({required this.initialSource});
+
+  final CharacterProfileSyncSource initialSource;
 
   @override
   State<_CharacterProfileSyncDialog> createState() =>
@@ -28,7 +32,7 @@ class _CharacterProfileSyncDialog extends StatefulWidget {
 
 class _CharacterProfileSyncDialogState
     extends State<_CharacterProfileSyncDialog> {
-  _ProfileSyncSource _source = _ProfileSyncSource.fList;
+  late CharacterProfileSyncSource _source = widget.initialSource;
 
   final TextEditingController _linkController = TextEditingController();
   final TextEditingController _loginController = TextEditingController();
@@ -148,28 +152,28 @@ class _CharacterProfileSyncDialogState
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            SegmentedButton<_ProfileSyncSource>(
+            SegmentedButton<CharacterProfileSyncSource>(
               segments: const [
                 ButtonSegment(
-                  value: _ProfileSyncSource.fList,
+                  value: CharacterProfileSyncSource.fList,
                   label: Text('F-List'),
                 ),
                 ButtonSegment(
-                  value: _ProfileSyncSource.wolfery,
+                  value: CharacterProfileSyncSource.wolfery,
                   label: Text('Wolfery'),
                 ),
               ],
               selected: {_source},
               onSelectionChanged: _loading
                   ? null
-                  : (Set<_ProfileSyncSource> value) => setState(() {
+                  : (Set<CharacterProfileSyncSource> value) => setState(() {
                       _source = value.single;
                       _error = null;
                       _preview = null;
                     }),
             ),
             const SizedBox(height: 16),
-            if (_source == _ProfileSyncSource.fList) ...[
+            if (_source == CharacterProfileSyncSource.fList) ...[
               const Text(
                 'Reads the public profile page — no login needed. '
                 'Only safe fields are imported (name, species, '

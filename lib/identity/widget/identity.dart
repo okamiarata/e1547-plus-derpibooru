@@ -4,9 +4,16 @@ import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
 
 class IdentityPage extends StatelessWidget {
-  const IdentityPage({super.key, this.identity});
+  const IdentityPage({
+    super.key,
+    this.identity,
+    this.initialHost,
+    this.activateOnCreate = true,
+  });
 
   final Identity? identity;
+  final String? initialHost;
+  final bool activateOnCreate;
 
   /// After the form is submitted, go back — except when a new
   /// Philomena or FurAffinity account with a username was just
@@ -22,7 +29,7 @@ class IdentityPage extends StatelessWidget {
   /// native browser window instead of the embedded WebView (see
   /// [philomenaDesktopWebView]).
   void _onSubmitted(BuildContext context) {
-    if (identity == null) {
+    if (identity == null && activateOnCreate) {
       final Identity active = context.read<IdentityClient>().identity;
       if (philomenaWebViewSupported && active.username != null) {
         if (isPhilomenaHost(active.host)) {
@@ -110,8 +117,11 @@ class IdentityPage extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(horizontal: 24),
                   child: AccountForm(
                     identity: identity,
-                    initialHost: identity == null ? defaultHost : null,
+                    initialHost: identity == null
+                        ? (initialHost ?? defaultHost)
+                        : null,
                     onSubmitted: () => _onSubmitted(context),
+                    activateOnCreate: activateOnCreate,
                   ),
                 ),
                 if (editedIdentity != null &&

@@ -4,6 +4,7 @@ export 'block_renderer.dart';
 export 'calculator.dart';
 export 'character_tasks.dart';
 export 'characters_home.dart';
+export 'characters_sources.dart';
 export 'characters_search.dart';
 export 'contact_avatar.dart';
 export 'contact_detail.dart';

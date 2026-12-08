@@ -193,7 +193,10 @@ class _StoriesPageState extends State<StoriesPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: const TransparentAppBar(
-        child: DefaultAppBar(title: Text('Stories / Fanfics')),
+        child: DefaultAppBar(
+          title: Text('Stories / Fanfics'),
+          actions: [CharactersSourcesButton()],
+        ),
       ),
       // Sections keep the menu button: the drawer lives on this
       // page.

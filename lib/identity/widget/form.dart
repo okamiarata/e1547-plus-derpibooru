@@ -12,11 +12,17 @@ class AccountForm extends StatefulWidget {
     this.identity,
     this.initialHost,
     this.onSubmitted,
+    this.activateOnCreate = true,
   });
 
   final Identity? identity;
   final String? initialHost;
   final VoidCallback? onSubmitted;
+
+  /// False when adding from Characters sources: the saved
+  /// Gallery identity must not become the active Gallery
+  /// source just because it was added for fanfics.
+  final bool activateOnCreate;
 
   @override
   State<AccountForm> createState() => _AccountFormState();
@@ -246,7 +252,7 @@ class _AccountFormState extends State<AccountForm> {
                     entry.key: entry.value,
               }
             : null,
-        activate: !isEditing,
+        activate: !isEditing && widget.activateOnCreate,
         onError: (value) => setState(() {
           value ??= 'Check your network connection and login details';
           error = 'Failed to log in. \n$value';
@@ -263,6 +269,7 @@ class _AccountFormState extends State<AccountForm> {
       await connectSoFurry(
         context,
         identity: widget.identity,
+        activateOnCreate: widget.activateOnCreate,
         clientSecret:
             entered == OmittedPasswordTextInputFormatter.passwordOmitted
             ? null
@@ -283,7 +290,11 @@ class _AccountFormState extends State<AccountForm> {
   Future<void> _submitDeviantArtOAuth() async {
     setState(() => error = null);
     try {
-      await connectDeviantArt(context, identity: widget.identity);
+      await connectDeviantArt(
+        context,
+        identity: widget.identity,
+        activateOnCreate: widget.activateOnCreate,
+      );
       widget.onSubmitted?.call();
     } on Object catch (e) {
       if (mounted) {
