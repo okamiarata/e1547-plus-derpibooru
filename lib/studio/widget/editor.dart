@@ -43,11 +43,19 @@ const List<String> kMainstreamSourceKinds = [
 /// non-image, non-post URL is refused with a visible error).
 /// Tests inject a fake here instead of hitting the network.
 class CharacterEditorPage extends StatefulWidget {
-  const CharacterEditorPage({super.key, this.character, this.imageUrlResolver});
+  const CharacterEditorPage({
+    super.key,
+    this.character,
+    this.imageUrlResolver,
+    this.initialDescription = '',
+  });
 
   final StudioCharacter? character;
 
   final Future<String> Function(String url)? imageUrlResolver;
+
+  /// Prefilled description (a shared source link).
+  final String initialDescription;
 
   @override
   State<CharacterEditorPage> createState() => _CharacterEditorPageState();

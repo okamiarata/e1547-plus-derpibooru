@@ -995,8 +995,9 @@ class PostClient {
       // into a URL), and the oEmbed response fills in the tags and
       // counts the RSS does not carry.
       final Post? listPost = _deviantArtListPosts[id];
-      final String? canonicalUrl = listPost?.sources.firstOrNull;
-      if (listPost == null || canonicalUrl == null) {
+      final String? canonicalUrl =
+          listPost?.sources.firstOrNull ?? deviantArtCanonicalUrl(id);
+      if (canonicalUrl == null) {
         throw UnsupportedError(
           'That deviation is not loaded yet. Open it from a '
           'gallery or a search first — DeviantArt has no lookup '
@@ -1028,9 +1029,27 @@ class PostClient {
       // the real date, paging until the work is found.
       final Post? cached = _yerfPosts[id];
       if (cached == null) {
+        // Cold deep link: the parser registered slug+file.
+        final ref = yerfWorkRef(id);
+        if (ref == null) {
+          throw UnsupportedError(
+            'That yerf work is not loaded yet. Open it from an '
+            'artist gallery or the front page first.',
+          );
+        }
+        for (int page = 1; page <= 30; page++) {
+          final result = await _fetchYerfPageResult(
+            '/${ref.slug}',
+            page: page,
+            cancelToken: cancelToken,
+          );
+          for (final Post post in result.posts) {
+            if (post.id == id) return post;
+          }
+          if (!result.hasNextPage || result.posts.isEmpty) break;
+        }
         throw UnsupportedError(
-          'That yerf work is not loaded yet. Open it from an '
-          'artist gallery or the front page first.',
+          'That yerf work was not found in the artist gallery.',
         );
       }
       final bool partial =

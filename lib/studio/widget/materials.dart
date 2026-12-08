@@ -746,7 +746,11 @@ Future<StudioMaterial?> showMaterialEditDialog(
   StudioMaterial? material,
   int? initialProviderContactId,
   String? initialProviderName,
+  String? initialLink,
 }) async {
+  material ??= initialLink == null
+      ? null
+      : StudioMaterial(name: '', link: initialLink);
   final StudioRepository repository = StudioRepository(
     database: context.read<AppStorage>().sqlite,
   );

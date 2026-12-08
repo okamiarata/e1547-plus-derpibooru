@@ -258,6 +258,7 @@ class FanficPreviewCard extends StatelessWidget {
 Future<int?> showFanficImportDialog(
   BuildContext context, {
   FanficClient? client,
+  String initialInput = '',
 }) {
   return showDialog<int>(
     context: context,

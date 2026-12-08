@@ -157,4 +157,54 @@ void main() {
       expect(parse('/posts/123/')?.id, 123);
     });
   });
+
+  group('supported-source deep links', () {
+    test('parses each preset source post and profile', () {
+      final cases = <String, (LinkType, Object?)>{
+        'https://www.wilddream.net/Art/view/123': (LinkType.post, 123),
+        'https://derpibooru.org/images/456': (LinkType.post, 456),
+        'https://tantabus.ai/profiles/okamiarata': (
+          LinkType.user,
+          'okamiarata',
+        ),
+        'https://www.furaffinity.net/view/789/': (LinkType.post, 789),
+        'https://www.furaffinity.net/user/creepygamertip/': (
+          LinkType.user,
+          'creepygamertip',
+        ),
+        'https://www.deviantart.com/okamiarata/art/FluffyHoofs-1418831412': (
+          LinkType.post,
+          1418831412,
+        ),
+        'https://www.pixiv.net/artworks/152862793': (
+          LinkType.post,
+          152862793,
+        ),
+        'https://bsky.app/profile/okamiarata.bsky.social': (
+          LinkType.user,
+          'okamiarata.bsky.social',
+        ),
+        'https://anthro.art/p/42/': (LinkType.post, 42),
+        'https://sofurry.com/u/okamiarata': (LinkType.user, 'okamiarata'),
+        'https://yerf.metafur.org/emerjaso': (LinkType.user, 'emerjaso'),
+      };
+      cases.forEach((url, expected) {
+        final link = parse(url);
+        expect(link?.type, expected.$1, reason: url);
+        expect(link?.id, expected.$2, reason: url);
+        expect(link?.host, isNotNull, reason: url);
+      });
+    });
+
+    test('yerf work link registers its ref', () {
+      final link = parse('https://yerf.metafur.org/emerjaso/c01dragn.jpg');
+      expect(link?.type, LinkType.post);
+      expect(link?.host, 'https://yerf.metafur.org');
+    });
+
+    test('e621 paths do not match other hosts', () {
+      expect(parse('https://derpibooru.org/posts/123'), isNull);
+      expect(parse('https://example.com/posts/123'), isNull);
+    });
+  });
 }

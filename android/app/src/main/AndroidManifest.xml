@@ -30,6 +30,9 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- Supported-source links. No android:autoVerify: these
+                 are third-party domains whose assetlinks we do
+                 not control, so Android shows the app chooser. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -38,6 +41,33 @@
                 <data android:scheme="https" />
                 <data android:host="e621.net" />
                 <data android:host="e926.net" />
+                <data android:host="derpibooru.org" />
+                <data android:host="tantabus.ai" />
+                <data android:host="furbooru.org" />
+                <data android:host="blep.art" />
+                <data android:host="furaffinity.net" />
+                <data android:host="www.furaffinity.net" />
+                <data android:host="deviantart.com" />
+                <data android:host="www.deviantart.com" />
+                <data android:host="yerf.metafur.org" />
+                <data android:host="bsky.app" />
+                <data android:host="pixiv.net" />
+                <data android:host="www.pixiv.net" />
+                <data android:host="reddit.com" />
+                <data android:host="www.reddit.com" />
+                <data android:host="old.reddit.com" />
+                <data android:host="anthro.art" />
+                <data android:host="db.fursuit.me" />
+                <data android:host="wilddream.net" />
+                <data android:host="www.wilddream.net" />
+                <data android:host="sofurry.com" />
+                <data android:host="www.sofurry.com" />
+            </intent-filter>
+            <!-- Share target: other apps can share a link to FluffyHoof -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
             </intent-filter>
             <!-- DeviantArt OAuth callback: fluffyhoof://oauth/deviantart -->
             <intent-filter>

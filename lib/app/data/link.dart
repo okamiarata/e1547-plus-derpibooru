@@ -227,7 +227,42 @@ class E621LinkParser extends BranchLinkParser {
     const FurPicLinkParser(),
     const WildDreamLinkParser(),
     const SoFurryLinkParser(),
+    const DeviantArtLinkParser(),
+    const FurAffinityLinkParser(),
+    const PhilomenaLinkParser(),
+    const YerfLinkParser(),
   ];
+
+  /// Host-aware parsers run first; the e621 leaf paths below
+  /// only match danbooru-family hosts (or relative links), so
+  /// a `/posts` path on another source never resolves as e621.
+  @override
+  Link? parse(String link) {
+    final Uri? uri = Uri.tryParse(link.trim());
+    final String host = uri?.host.toLowerCase() ?? '';
+    final bool danbooruFamily =
+        host.isEmpty ||
+        host == 'e621.net' ||
+        host == 'e926.net' ||
+        host == 'blep.art';
+    for (final LinkParser parser in parsers) {
+      final bool isLeaf = parser is LeafLinkParser;
+      if (isLeaf && !danbooruFamily) continue;
+      final Link? result = parser.parse(link);
+      if (result != null) {
+        if (isLeaf && host.isNotEmpty) {
+          return Link(
+            type: result.type,
+            id: result.id,
+            query: result.query,
+            host: 'https://$host',
+          );
+        }
+        return result;
+      }
+    }
+    return null;
+  }
 }
 
 /// Twitter / X links, parsed with [parseTwitterLink] (hosts
@@ -586,5 +621,125 @@ extension LinkOnTapExtension on LinkParser {
     } on Object catch (_) {
       return false;
     }
+  }
+}
+
+/// DeviantArt links: deviation to post (canonical URL
+/// registered for the cold oEmbed detail), gallery to user.
+class DeviantArtLinkParser extends LinkParser {
+  const DeviantArtLinkParser();
+
+  @override
+  Link? parse(String link) {
+    final DeviantArtLink? parsed = parseDeviantArtLink(link);
+    if (parsed == null) return null;
+    if (parsed.kind == 'deviation' && parsed.deviationId != null) {
+      registerDeviantArtCanonicalUrl(parsed.deviationId!, link.trim());
+      return Link(
+        type: LinkType.post,
+        id: parsed.deviationId,
+        host: 'https://deviantart.com',
+      );
+    }
+    if (parsed.username != null) {
+      return Link(
+        type: LinkType.user,
+        id: parsed.username,
+        host: 'https://deviantart.com',
+      );
+    }
+    return null;
+  }
+}
+
+/// FurAffinity links (`/view/<id>/`, `/user/<name>/`,
+/// `/gallery/<name>/`).
+class FurAffinityLinkParser extends LinkParser {
+  const FurAffinityLinkParser();
+
+  @override
+  Link? parse(String link) {
+    final Uri? uri = Uri.tryParse(link.trim());
+    if (uri == null || !isFurAffinityHost(uri.host)) return null;
+    final List<String> seg = uri.pathSegments
+        .where((e) => e.isNotEmpty)
+        .toList();
+    if (seg.length >= 2 && seg[0] == 'view') {
+      final int? id = int.tryParse(seg[1]);
+      if (id != null) {
+        return Link(
+          type: LinkType.post,
+          id: id,
+          host: 'https://furaffinity.net',
+        );
+      }
+    }
+    if (seg.length >= 2 &&
+        (seg[0] == 'user' || seg[0] == 'gallery' || seg[0] == 'favorites')) {
+      return Link(
+        type: LinkType.user,
+        id: seg[1],
+        host: 'https://furaffinity.net',
+      );
+    }
+    return null;
+  }
+}
+
+/// Philomena links (Derpibooru/Tantabus/Furbooru):
+/// `/images/<id>`, `/profiles/<name|id>`, `/search?q=`.
+class PhilomenaLinkParser extends LinkParser {
+  const PhilomenaLinkParser();
+
+  @override
+  Link? parse(String link) {
+    final Uri? uri = Uri.tryParse(link.trim());
+    if (uri == null || !isPhilomenaHost(uri.host)) return null;
+    final String host = 'https://${uri.host.toLowerCase()}';
+    final List<String> seg = uri.pathSegments
+        .where((e) => e.isNotEmpty)
+        .toList();
+    if (seg.length >= 2 && seg[0] == 'images') {
+      final int? id = int.tryParse(seg[1]);
+      if (id != null) return Link(type: LinkType.post, id: id, host: host);
+    }
+    if (seg.length >= 2 && seg[0] == 'profiles') {
+      return Link(
+        type: LinkType.user,
+        id: int.tryParse(seg[1]) ?? seg[1],
+        host: host,
+      );
+    }
+    if (seg.isNotEmpty && seg[0] == 'search') {
+      final String? q = uri.queryParameters['q'];
+      if (q != null && q.isNotEmpty) {
+        return Link(type: LinkType.post, query: {'tags': q}, host: host);
+      }
+    }
+    return null;
+  }
+}
+
+/// Yerf links: work to post (ref registered for the cold
+/// detail), gallery to the artist user page.
+class YerfLinkParser extends LinkParser {
+  const YerfLinkParser();
+
+  @override
+  Link? parse(String link) {
+    final YerfLink? parsed = parseYerfLink(link);
+    if (parsed == null || parsed.slug == null) return null;
+    if (parsed.kind == 'work' && parsed.file != null) {
+      return Link(
+        type: LinkType.post,
+        id: registerYerfWorkRef(parsed.slug!, parsed.file!),
+        host: 'https://yerf.metafur.org',
+      );
+    }
+    return Link(
+      type: LinkType.user,
+      id: parsed.slug,
+      host: 'https://yerf.metafur.org',
+    );
   }
 }

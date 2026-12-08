@@ -263,3 +263,14 @@ DateTime? deviantArtParseDate(String? text) {
   }
   return local;
 }
+
+/// Deep-link canonical URLs by deviation id: a deviation opened
+/// from an external link has no cached list post, so the parser
+/// registers its canonical URL for the oEmbed detail fetch.
+final Map<int, String> _deviantArtCanonicalUrls = {};
+
+void registerDeviantArtCanonicalUrl(int id, String url) {
+  _deviantArtCanonicalUrls[id] = url;
+}
+
+String? deviantArtCanonicalUrl(int id) => _deviantArtCanonicalUrls[id];

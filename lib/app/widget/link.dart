@@ -2,8 +2,11 @@ import 'dart:async';
 
 import 'package:app_links/app_links.dart';
 import 'package:e1547/app/app.dart';
+import 'package:e1547/identity/identity.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/studio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 class AppLinkHandler extends StatefulWidget {
   const AppLinkHandler({
@@ -22,7 +25,47 @@ class AppLinkHandler extends StatefulWidget {
 class _AppLinkHandlerState extends State<AppLinkHandler> {
   late AppLinks appLinks;
   StreamSubscription<Uri>? linkListener;
+  static const MethodChannel _shareChannel = MethodChannel('fluffyhoof/share');
   bool initialLinkHandled = false;
+
+  /// A supported-source link opened from outside must resolve
+  /// in-app even when another source is active: switch to a
+  /// saved identity for that host, or create the preset guest
+  /// identity. Returns false when no preset matches (the link
+  /// then opens in the browser).
+  Future<bool> _ensureIdentityFor(Uri url) async {
+    final Link? parsed = const E621LinkParser().parse(url.toString());
+    final String? host = parsed?.host;
+    if (host == null) return true;
+    final BuildContext? context = widget.navigatorKey.currentContext;
+    if (context == null) return false;
+    final IdentityClient? identities = context.read<IdentityClient?>();
+    if (identities == null) return false;
+    try {
+      if (normalizeHostUrl(identities.identity.host) ==
+          normalizeHostUrl(host)) {
+        return true;
+      }
+    } on Object catch (_) {
+      return false;
+    }
+    final List<Identity> all = await identities.page(page: 1, limit: 9999);
+    for (final Identity identity in all) {
+      if (normalizeHostUrl(identity.host) == normalizeHostUrl(host)) {
+        await identities.activate(identity.id);
+        await WidgetsBinding.instance.endOfFrame;
+        return true;
+      }
+    }
+    final SourcePreset? preset = sourcePresetForHost(host);
+    if (preset == null) return false;
+    final Identity created = await identities.add(
+      IdentityRequest(host: preset.host),
+    );
+    await identities.activate(created.id);
+    await WidgetsBinding.instance.endOfFrame;
+    return true;
+  }
 
   Future<void> onInitialLink(Uri? url) async {
     if (url != null && DeviantArtOAuthFlow.instance.handleCallback(url)) {
@@ -35,6 +78,7 @@ class _AppLinkHandlerState extends State<AppLinkHandler> {
       return;
     }
     if (url != null) {
+      await _ensureIdentityFor(url);
       VoidCallback? action = const E621LinkParser().parseOnTap(
         widget.navigatorKey.currentContext!,
         url.toString(),
@@ -56,6 +100,7 @@ class _AppLinkHandlerState extends State<AppLinkHandler> {
       return;
     }
     if (url != null) {
+      await _ensureIdentityFor(url);
       if (!const E621LinkParser().open(
         widget.navigatorKey.currentContext!,
         url.toString(),
@@ -68,6 +113,17 @@ class _AppLinkHandlerState extends State<AppLinkHandler> {
   @override
   void initState() {
     super.initState();
+    _shareChannel.setMethodCallHandler((call) async {
+      if (call.method == 'sharedText' && call.arguments is String) {
+        await _onSharedText(call.arguments as String);
+      }
+    });
+    _shareChannel
+        .invokeMethod<String>('getInitialSharedText')
+        .then((text) {
+          if (text != null) _onSharedText(text);
+        })
+        .catchError((_) {});
     if (PlatformCapabilities.hasDeepLinks) {
       appLinks = AppLinks();
       final Future<Uri?> initialLink = appLinks.getInitialLink();
@@ -79,6 +135,17 @@ class _AppLinkHandlerState extends State<AppLinkHandler> {
         return onLink(url);
       });
     }
+  }
+
+  Future<void> _onSharedText(String text) async {
+    final RegExpMatch? match = RegExp(r'https?://[^\s]+').firstMatch(text);
+    final BuildContext? context = widget.navigatorKey.currentContext;
+    if (context == null) return;
+    await showSharedLinkOptions(
+      context,
+      url: match?.group(0) ?? text.trim(),
+      ensureIdentity: _ensureIdentityFor,
+    );
   }
 
   @override

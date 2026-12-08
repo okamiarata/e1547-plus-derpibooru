@@ -120,3 +120,16 @@ String yerfWorkUrl(String slug, String file) => '$yerfBaseUrl/$slug/$file';
 
 /// The canonical yerf URL of an artist's gallery.
 String yerfGalleryUrl(String slug) => '$yerfBaseUrl/$slug';
+
+/// Deep-link refs: a work opened from an external link has no
+/// cached list post, so the parser registers slug+file by id
+/// and the detail fetch resolves it from the artist gallery.
+final Map<int, ({String slug, String file})> _yerfWorkRefs = {};
+
+int registerYerfWorkRef(String slug, String file) {
+  final int id = yerfPostId(slug, file);
+  _yerfWorkRefs[id] = (slug: slug, file: file);
+  return id;
+}
+
+({String slug, String file})? yerfWorkRef(int id) => _yerfWorkRefs[id];

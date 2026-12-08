@@ -1780,7 +1780,11 @@ class FeedsManagePage extends StatefulWidget {
     this.client,
     this.furAffinitySignedIn,
     this.onFurAffinitySignIn,
+    this.initialUrl = '',
   });
+
+  /// A shared link to prefill in the add-feed dialog.
+  final String initialUrl;
 
   /// Test seam, like [FeedsPage.client].
   final FeedClient? client;
@@ -1813,6 +1817,11 @@ class _FeedsManagePageState extends State<FeedsManagePage> {
   void initState() {
     super.initState();
     FeedRepository.version.addListener(_refresh);
+    if (widget.initialUrl.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _showAddDialog();
+      });
+    }
   }
 
   @override
@@ -1951,6 +1960,7 @@ class _FeedsManagePageState extends State<FeedsManagePage> {
       builder: (context) => _AddFeedDialog(
         repository: _repository,
         client: _client,
+        initialUrl: widget.initialUrl,
         furAffinitySignedIn: widget.furAffinitySignedIn,
         onFurAffinitySignIn: widget.onFurAffinitySignIn,
       ),
@@ -1972,6 +1982,7 @@ class _AddFeedDialog extends StatefulWidget {
   const _AddFeedDialog({
     required this.repository,
     required this.client,
+    this.initialUrl = '',
     this.furAffinitySignedIn,
     this.onFurAffinitySignIn,
   });
@@ -1979,6 +1990,8 @@ class _AddFeedDialog extends StatefulWidget {
   final FeedRepository repository;
 
   final FeedClient client;
+
+  final String initialUrl;
 
   /// Test seam: whether the FurAffinity card counts as signed in.
   /// Null (production) means the dialog checks the stored
@@ -1996,7 +2009,9 @@ class _AddFeedDialog extends StatefulWidget {
 }
 
 class _AddFeedDialogState extends State<_AddFeedDialog> {
-  final TextEditingController _urlController = TextEditingController();
+  late final TextEditingController _urlController = TextEditingController(
+    text: widget.initialUrl,
+  );
 
   final TextEditingController _resolverController = TextEditingController();
 

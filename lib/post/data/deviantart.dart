@@ -201,13 +201,13 @@ XmlElement? deviantArtFirstRssItem(String xml) {
 /// the RSS item had no `media:content`.
 Post deviantArtPostFromOEmbed(
   Map<String, dynamic> json, {
-  required Post listPost,
+  required Post? listPost,
   required String canonicalUrl,
 }) {
-  final String title = json['title']?.toString() ?? listPost.description;
+  final String title = json['title']?.toString() ?? listPost?.description ?? '';
   final String? url = json['url']?.toString();
-  final int width = _intOf(json['width']) ?? listPost.width;
-  final int height = _intOf(json['height']) ?? listPost.height;
+  final int width = _intOf(json['width']) ?? listPost?.width ?? 0;
+  final int height = _intOf(json['height']) ?? listPost?.height ?? 0;
   final String? thumbnailUrl = json['thumbnail_url']?.toString();
 
   final List<String> tags = _oEmbedTags(json['tags']?.toString());
@@ -220,14 +220,14 @@ Post deviantArtPostFromOEmbed(
   final int favorites = _intOf(attributes['favorites']) ?? 0;
   final int comments = _intOf(attributes['comments']) ?? 0;
 
-  final String file = listPost.file ?? url ?? '';
+  final String file = listPost?.file ?? url ?? '';
   final String ratingValue = deviantArtRating(json['safety']?.toString());
 
   return Post(
-    id: listPost.id,
+    id: listPost?.id ?? parseDeviantArtLink(canonicalUrl)?.deviationId ?? 0,
     file: file.isEmpty ? null : file,
     sample: file.isEmpty ? null : file,
-    preview: thumbnailUrl ?? listPost.preview,
+    preview: thumbnailUrl ?? listPost?.preview,
     width: width,
     height: height,
     ext: _extensionOf(file),
@@ -235,10 +235,11 @@ Post deviantArtPostFromOEmbed(
     variants: null,
     tags: {'general': tags},
     uploaderId: 0,
-    uploaderName: json['author_name']?.toString() ?? listPost.uploaderName,
+    uploaderName: json['author_name']?.toString() ?? listPost?.uploaderName,
     createdAt:
         DateTime.tryParse(json['pubdate']?.toString() ?? '') ??
-        listPost.createdAt,
+        listPost?.createdAt ??
+        DateTime.fromMillisecondsSinceEpoch(0),
     updatedAt: null,
     // No score on DeviantArt: the favorites count stands in.
     score: favorites,
@@ -248,7 +249,7 @@ Post deviantArtPostFromOEmbed(
     favCount: favorites,
     isFavorited: false,
     commentCount: comments,
-    description: title.isEmpty ? listPost.description : title,
+    description: title.isEmpty ? listPost?.description ?? '' : title,
     sources: [canonicalUrl],
     pools: const [],
     relationships: const Relationships(
