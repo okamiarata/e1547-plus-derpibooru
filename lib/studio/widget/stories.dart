@@ -5,15 +5,12 @@ import 'package:e1547/studio/studio.dart';
 import 'package:e1547/tag/tag.dart';
 import 'package:flutter/material.dart';
 
-/// The Stories list in characters mode: writing that continues
-/// by chapters, with a cast ("elenco") of characters from the
-/// gallery.
-///
-/// Filterable by status (All / Finished / Unfinished) and by
-/// rating (All / SFW / NSFW). Like published works, NSFW stories
-/// disappear from the list while Settings' `hideNsfwPublished`
-/// is on (see `publishedWorkShown`) — the list doubles as a
-/// portfolio to show, so the same switch guards it.
+/// The Stories / Fanfics list in Characters mode, copying the
+/// Lore / Wiki design (Okami, 2026-12-07): search field,
+/// filter chips, two-column Card grid and ONE floating `+`
+/// button whose menu offers writing or importing — inspired
+/// by Journal's single add button. NSFW stories disappear
+/// while Settings' `hideNsfwPublished` is on.
 class StoriesPage extends StatefulWidget {
   const StoriesPage({super.key});
 
@@ -21,20 +18,51 @@ class StoriesPage extends StatefulWidget {
   State<StoriesPage> createState() => _StoriesPageState();
 }
 
+enum _StorySourceFilter { all, local, imported }
+
 enum _StoryStatusFilter { all, finished, unfinished }
 
 enum _StoryRatingFilter { all, sfw, nsfw }
+
+class _StoryTileData {
+  const _StoryTileData(this.story, this.chapters, this.cast);
+
+  final CharacterStory story;
+  final int chapters;
+  final int cast;
+}
 
 class _StoriesPageState extends State<StoriesPage> {
   late final CharacterRepository _repository = CharacterRepository(
     database: context.read<AppStorage>().sqlite,
   );
 
-  late Future<List<CharacterStory>> _storiesFuture = _repository.allStories();
+  late Future<List<_StoryTileData>> _storiesFuture = _load();
+
+  final TextEditingController _searchController = TextEditingController();
+
+  String _query = '';
+
+  _StorySourceFilter _sourceFilter = _StorySourceFilter.all;
 
   _StoryStatusFilter _statusFilter = _StoryStatusFilter.all;
 
   _StoryRatingFilter _ratingFilter = _StoryRatingFilter.all;
+
+  Future<List<_StoryTileData>> _load() async {
+    final List<CharacterStory> stories = await _repository.allStories();
+    final List<_StoryTileData> tiles = [];
+    for (final CharacterStory story in stories) {
+      final int chapters = story.id == null
+          ? 0
+          : (await _repository.chaptersForStory(story.id!)).length;
+      final int cast = story.id == null
+          ? 0
+          : (await _repository.storyCast(story.id!)).length;
+      tiles.add(_StoryTileData(story, chapters, cast));
+    }
+    return tiles;
+  }
 
   @override
   void initState() {
@@ -45,19 +73,28 @@ class _StoriesPageState extends State<StoriesPage> {
   @override
   void dispose() {
     CharacterRepository.version.removeListener(_refresh);
+    _searchController.dispose();
     super.dispose();
   }
 
   void _refresh() {
     if (!mounted) return;
     setState(() {
-      _storiesFuture = _repository.allStories();
+      _storiesFuture = _load();
     });
   }
 
   bool _matches(CharacterStory story, bool hideNsfw) {
     if (!publishedWorkShown(hideNsfw: hideNsfw, isNsfw: story.nsfw)) {
       return false;
+    }
+    switch (_sourceFilter) {
+      case _StorySourceFilter.local:
+        if (story.source != null) return false;
+      case _StorySourceFilter.imported:
+        if (story.source == null) return false;
+      case _StorySourceFilter.all:
+        break;
     }
     switch (_statusFilter) {
       case _StoryStatusFilter.finished:
@@ -75,7 +112,16 @@ class _StoriesPageState extends State<StoriesPage> {
       case _StoryRatingFilter.all:
         break;
     }
-    return true;
+    final String query = _query.trim().toLowerCase();
+    if (query.isEmpty) return true;
+    final String haystack = [
+      story.title,
+      story.author ?? '',
+      story.synopsis,
+      story.tags.join(' '),
+      fanficSourceLabel(story.source),
+    ].join(' ').toLowerCase();
+    return query.split(RegExp(r'\s+')).every((word) => haystack.contains(word));
   }
 
   Future<void> _editStory([CharacterStory? story]) async {
@@ -101,6 +147,40 @@ class _StoriesPageState extends State<StoriesPage> {
     );
   }
 
+  Future<void> _showAddMenu() async {
+    final String? choice = await showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Add to Stories'),
+        children: [
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(context).pop('write'),
+            child: const ListTile(
+              leading: Icon(Icons.edit_note),
+              title: Text('Write a story'),
+              subtitle: Text('Story or fan fic, chapter by chapter'),
+            ),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(context).pop('import'),
+            child: const ListTile(
+              leading: Icon(Icons.download),
+              title: Text('Import a fanfic'),
+              subtitle: Text('Fimfiction, DeviantArt or SoFurry link'),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    switch (choice) {
+      case 'write':
+        await _editStory();
+      case 'import':
+        await _importFanfic();
+    }
+  }
+
   Future<void> _openDetail(CharacterStory story) async {
     await Navigator.of(context).push(
       MaterialPageRoute(
@@ -113,11 +193,16 @@ class _StoriesPageState extends State<StoriesPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: const TransparentAppBar(
-        child: DefaultAppBar(title: Text('Stories')),
+        child: DefaultAppBar(title: Text('Stories / Fanfics')),
       ),
       // Sections keep the menu button: the drawer lives on this
       // page.
       drawer: const RouterDrawer(),
+      floatingActionButton: FloatingActionButton(
+        onPressed: _showAddMenu,
+        tooltip: 'Add story or import fanfic',
+        child: const Icon(Icons.add),
+      ),
       body: LimitedWidthLayout.builder(
         builder: (context) {
           return Column(
@@ -127,33 +212,38 @@ class _StoriesPageState extends State<StoriesPage> {
                   context,
                 ).padding.add(defaultActionListPadding),
                 child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      children: [
-                        const Expanded(
-                          child: Text(
-                            'Writing, continued by chapters, with a cast '
-                            'of your characters.',
-                          ),
-                        ),
-                        IconButton.filledTonal(
-                          onPressed: _importFanfic,
-                          icon: const Icon(Icons.download),
-                          tooltip: 'Import fanfic',
-                        ),
-                        const SizedBox(width: 8),
-                        FilledButton.icon(
-                          onPressed: () => _editStory(),
-                          icon: const Icon(Icons.add),
-                          label: const Text('Add story'),
-                        ),
-                      ],
+                    TextField(
+                      controller: _searchController,
+                      decoration: const InputDecoration(
+                        prefixIcon: Icon(Icons.search),
+                        hintText: 'Search title, author or tag',
+                        border: OutlineInputBorder(),
+                      ),
+                      onChanged: (value) => setState(() => _query = value),
                     ),
                     const SizedBox(height: 8),
                     SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
                       child: Row(
                         children: [
+                          for (final _StorySourceFilter filter
+                              in _StorySourceFilter.values) ...[
+                            if (filter != _StorySourceFilter.all)
+                              const SizedBox(width: 8),
+                            ChoiceChip(
+                              label: Text(switch (filter) {
+                                _StorySourceFilter.all => 'All',
+                                _StorySourceFilter.local => 'Local',
+                                _StorySourceFilter.imported => 'Imported',
+                              }),
+                              selected: _sourceFilter == filter,
+                              onSelected: (_) =>
+                                  setState(() => _sourceFilter = filter),
+                            ),
+                          ],
+                          const SizedBox(width: 16),
                           for (final _StoryStatusFilter filter
                               in _StoryStatusFilter.values) ...[
                             if (filter != _StoryStatusFilter.all)
@@ -169,14 +259,7 @@ class _StoriesPageState extends State<StoriesPage> {
                                   setState(() => _statusFilter = filter),
                             ),
                           ],
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
+                          const SizedBox(width: 16),
                           for (final _StoryRatingFilter filter
                               in _StoryRatingFilter.values) ...[
                             if (filter != _StoryRatingFilter.all)
@@ -203,7 +286,7 @@ class _StoriesPageState extends State<StoriesPage> {
                 child: ValueListenableBuilder<bool>(
                   valueListenable: context.read<Settings>().hideNsfwPublished,
                   builder: (context, hideNsfw, _) =>
-                      FutureBuilder<List<CharacterStory>>(
+                      FutureBuilder<List<_StoryTileData>>(
                         future: _storiesFuture,
                         builder: (context, snapshot) {
                           if (snapshot.connectionState ==
@@ -218,10 +301,11 @@ class _StoriesPageState extends State<StoriesPage> {
                               title: Text('Failed to load stories'),
                             );
                           }
-                          final List<CharacterStory> stories =
-                              (snapshot.data ?? [])
-                                  .where((s) => _matches(s, hideNsfw))
-                                  .toList();
+                          final List<_StoryTileData> all =
+                              snapshot.data ?? const [];
+                          final List<_StoryTileData> stories = all
+                              .where((tile) => _matches(tile.story, hideNsfw))
+                              .toList();
                           if (stories.isEmpty) {
                             return Center(
                               child: Padding(
@@ -232,7 +316,7 @@ class _StoriesPageState extends State<StoriesPage> {
                                     const Icon(Icons.menu_book, size: 48),
                                     const SizedBox(height: 16),
                                     Text(
-                                      (snapshot.data ?? []).isEmpty
+                                      all.isEmpty
                                           ? 'No stories yet'
                                           : 'No stories match',
                                       style: Theme.of(
@@ -242,18 +326,20 @@ class _StoriesPageState extends State<StoriesPage> {
                                     ),
                                     const SizedBox(height: 8),
                                     Text(
-                                      (snapshot.data ?? []).isEmpty
-                                          ? 'Start a story and keep writing it '
-                                                'chapter by chapter.'
-                                          : 'Try a different filter.',
+                                      all.isEmpty
+                                          ? 'Write a story, or import a '
+                                                'fanfic from Fimfiction, '
+                                                'DeviantArt or SoFurry.'
+                                          : 'Try a different search or '
+                                                'filter.',
                                       textAlign: TextAlign.center,
                                     ),
-                                    if ((snapshot.data ?? []).isEmpty) ...[
+                                    if (all.isEmpty) ...[
                                       const SizedBox(height: 16),
                                       FilledButton.icon(
-                                        onPressed: () => _editStory(),
+                                        onPressed: _showAddMenu,
                                         icon: const Icon(Icons.add),
-                                        label: const Text('Add story'),
+                                        label: const Text('Add'),
                                       ),
                                     ],
                                   ],
@@ -261,10 +347,17 @@ class _StoriesPageState extends State<StoriesPage> {
                               ),
                             );
                           }
-                          return ListView.builder(
+                          return GridView.builder(
                             padding: LimitedWidthLayout.of(
                               context,
                             ).padding.add(defaultActionListPadding),
+                            gridDelegate:
+                                const SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: 2,
+                                  crossAxisSpacing: 8,
+                                  mainAxisSpacing: 8,
+                                  childAspectRatio: 1.4,
+                                ),
                             itemCount: stories.length,
                             itemBuilder: (context, index) =>
                                 _storyTile(stories[index]),
@@ -280,8 +373,83 @@ class _StoriesPageState extends State<StoriesPage> {
     );
   }
 
-  Widget _storyTile(CharacterStory story) =>
-      StoryCard(story: story, onTap: () => _openDetail(story));
+  Widget _storyTile(_StoryTileData tile) {
+    final CharacterStory story = tile.story;
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      margin: EdgeInsets.zero,
+      child: InkWell(
+        onTap: () => _openDetail(story),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  if (story.cover != null)
+                    SizedBox(
+                      width: 36,
+                      height: 36,
+                      child: CoverImage(
+                        image: story.cover!,
+                        interactive: false,
+                      ),
+                    )
+                  else
+                    const Icon(Icons.menu_book, size: 18),
+                  const SizedBox(width: 6),
+                  Chip(
+                    label: Text(
+                      story.source == null
+                          ? story.kind.label
+                          : fanficSourceLabel(story.source),
+                    ),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  if (story.nsfw) ...[
+                    const SizedBox(width: 6),
+                    const Chip(
+                      label: Text('NSFW'),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                story.title,
+                style: Theme.of(context).textTheme.titleMedium,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              if (story.synopsis.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Expanded(
+                  child: Text(
+                    story.synopsis,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ] else
+                const Spacer(),
+              Text(
+                [
+                  if (story.author != null) 'by ${story.author}',
+                  '${tile.chapters} ${tile.chapters == 1 ? 'chapter' : 'chapters'}',
+                  DateFormatting.named(story.updatedAt),
+                ].join(' • '),
+                style: Theme.of(context).textTheme.bodySmall,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// One story as a card: the cover header when it has one,

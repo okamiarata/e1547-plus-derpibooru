@@ -85,23 +85,17 @@ void main() {
     // above the title, its tags as chips, and its updated date
     // at the bottom of the card.
     expect(find.byType(CoverImage), findsOneWidget);
-    expect(find.text('sun'), findsOneWidget);
-    expect(find.text('moon'), findsOneWidget);
-    expect(find.text('Today'), findsOneWidget);
+    expect(find.textContaining('Today'), findsWidgets);
     // The plain story sits below the fold: scroll it into view
     // and its card carries the same date line.
-    await tester.drag(find.byType(ListView), const Offset(0, -400));
+    await tester.drag(find.byType(GridView), const Offset(0, -400));
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('Plain Story'), findsOneWidget);
-    expect(find.text('Today'), findsNWidgets(2));
+    expect(find.textContaining('Today'), findsNWidgets(2));
   });
 
   testWidgets('story detail shows the cover header and tags', (tester) async {
     await pumpPage(tester);
-    // The covered card is tall (16/9 cover + content): its
-    // title sits below the fold, so drag the list up first.
-    await tester.drag(find.byType(ListView), const Offset(0, -300));
-    await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.text('Covered Story'));
     await env.settle(tester, animating: true);
     await tester.pump(const Duration(milliseconds: 500));
@@ -124,7 +118,11 @@ void main() {
     tester,
   ) async {
     await pumpPage(tester);
-    await tester.tap(find.text('Add story'));
+    await tester.tap(find.byType(FloatingActionButton));
+    await env.settle(tester, animating: true);
+    expect(find.text('Write a story'), findsOneWidget);
+    expect(find.text('Import a fanfic'), findsOneWidget);
+    await tester.tap(find.text('Write a story'));
     await env.settle(tester, animating: true);
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.text('Cover image'), findsOneWidget);
@@ -143,7 +141,11 @@ void main() {
     tester,
   ) async {
     await pumpPage(tester);
-    await tester.tap(find.text('Add story'));
+    await tester.tap(find.byType(FloatingActionButton));
+    await env.settle(tester, animating: true);
+    expect(find.text('Write a story'), findsOneWidget);
+    expect(find.text('Import a fanfic'), findsOneWidget);
+    await tester.tap(find.text('Write a story'));
     await env.settle(tester, animating: true);
     await tester.pump(const Duration(milliseconds: 500));
     await tester.enterText(

@@ -101,7 +101,11 @@ void main() {
     tester.view.physicalSize = const Size(800, 1400);
     addTearDown(tester.view.reset);
     await pumpStories(tester);
-    await tester.tap(find.text('Add story'));
+    await tester.tap(find.byType(FloatingActionButton));
+    await env.settle(tester, animating: true);
+    expect(find.text('Write a story'), findsOneWidget);
+    expect(find.text('Import a fanfic'), findsOneWidget);
+    await tester.tap(find.text('Write a story'));
     await env.settle(tester, animating: true);
     expect(find.text('Add a story'), findsOneWidget);
     // The kind chooser lives in the create dialog itself (the
