@@ -331,7 +331,7 @@ void main() {
     test('stored PHPSESSID yields session and numeric user id', () {
       expect(hasPixivSession(signedHeaders), isTrue);
       expect(pixivUserIdFromSession(signedHeaders), 4242);
-      expect(hasPixivSession(const {'cookie': 'PHPSESSID=guest'}), isTrue);
+      expect(hasPixivSession(const {'cookie': 'PHPSESSID=guest'}), isFalse);
       expect(
         pixivUserIdFromSession(const {'Cookie': 'PHPSESSID=guest'}),
         isNull,

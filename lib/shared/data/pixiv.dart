@@ -82,9 +82,15 @@ String? pixivSessionCookie(Map<String, String>? headers) {
   return value == null || value.isEmpty ? null : value;
 }
 
-/// Whether [headers] carry a Pixiv website session.
-bool hasPixivSession(Map<String, String>? headers) =>
-    pixivSessionCookie(headers) != null;
+/// Whether [headers] carry a signed-in Pixiv website session:
+/// a `PHPSESSID` in the signed `<userId>_<token>` shape. Pixiv
+/// mints a guest `PHPSESSID` too; counting it showed a guest
+/// capture as connected and sent R18/bookmark reads out with a
+/// session that proves nothing.
+bool hasPixivSession(Map<String, String>? headers) {
+  final String? value = pixivSessionCookie(headers);
+  return value != null && RegExp(r'^\d+_').hasMatch(value);
+}
 
 /// The numeric Pixiv user id embedded in a signed-in
 /// `PHPSESSID` (`<userId>_<token>`), or null for a guest/foreign
@@ -186,7 +192,13 @@ bool pixivCaptureSessionReady({
   required Map<String, String> cookies,
   required String pageHtml,
 }) {
-  if (pageHtml.contains('signup-form')) return false;
+  final String lower = pageHtml.toLowerCase();
+  if (lower.contains('signup-form') ||
+      lower.contains('login-form') ||
+      lower.contains('type="password"') ||
+      lower.contains("type='password'")) {
+    return false;
+  }
   if (isPixivChallengeHtml(pageHtml)) return false;
   final String? session = cookies['PHPSESSID'];
   if (session == null) return false;
@@ -194,31 +206,18 @@ bool pixivCaptureSessionReady({
   if (split <= 0) return false;
   final String sessionUserId = session.substring(0, split);
   if (int.tryParse(sessionUserId) == null) return false;
-  // cf_clearance is NOT required: Pixiv does not always issue
-  // one, and requiring it left the check dark on a signed-in
-  // account page (phone evidence 2026-12-07). The signed
-  // `<userId>_<token>` cookie plus a page proving the login is
-  // the proof: either __NEXT_DATA__ names the same user, or
-  // the account page shows signed-in markers (it carries no
-  // __NEXT_DATA__ self user).
+  // The signed `<userId>_<token>` cookie is itself the login
+  // proof: Pixiv only mints that shape for a signed-in user,
+  // while guests get an opaque mint. Requiring page markers on
+  // top kept the check dark on signed-in pages whose language
+  // or SPA shape carried none of them (phone evidence
+  // 2026-12-07/08: guest works, sign-in never lights). The page
+  // still vetoes: a login/signup form, a bot check, or a page
+  // naming a DIFFERENT user keeps the check dark. Saving stays
+  // manual — this only lights the button.
   final String? userId = pixivLoggedInUserId(pageHtml);
   if (userId != null) return userId == sessionUserId;
-  final String lower = pageHtml.toLowerCase();
-  // Signed-in mobile home markers (phone evidence 2026-12-07:
-  // "Latest works for you", mail/bell/search header, no
-  // logout/mypage text and no __NEXT_DATA__ self user).
-  return lower.contains('logout') ||
-      lower.contains('/users/$sessionUserId') ||
-      lower.contains('mypage') ||
-      lower.contains('latest works for you') ||
-      RegExp(
-        r'"pixivId"\s*:\s*"?'
-        '$sessionUserId'
-        r'\b',
-        caseSensitive: false,
-      ).hasMatch(pageHtml) ||
-      RegExp(r'"isLoggedIn"\s*:\s*true').hasMatch(pageHtml) ||
-      lower.contains('/bookmark') && lower.contains('following');
+  return true;
 }
 
 /// The CSRF token (`api.token` in `#__NEXT_DATA__`) a Pixiv page

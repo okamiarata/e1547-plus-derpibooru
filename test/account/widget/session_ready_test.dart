@@ -130,6 +130,28 @@ void main() {
       );
     });
 
+    test('signed cookie lights it without page markers', () {
+      // Phone 2026-12-08: guest works, sign-in check never
+      // lit. The signed cookie is the proof; markers vary by
+      // language/SPA shape. Login form still vetoes.
+      expect(
+        pixivCaptureSessionReady(
+          cookies: const {'PHPSESSID': '4242_token'},
+          pageHtml: '<html><body>Inicio Ilustraciones Manga</body></html>',
+        ),
+        isTrue,
+      );
+      expect(
+        pixivCaptureSessionReady(
+          cookies: const {'PHPSESSID': '4242_token'},
+          pageHtml:
+              '<html><body><form id="login-form">'
+              '<input type="password"></form></body></html>',
+        ),
+        isFalse,
+      );
+    });
+
     test('guest mint or stale user stays dark', () {
       // The phone evidence: the capture saved and closed before
       // confirmation settled, then failed with an expired browser
