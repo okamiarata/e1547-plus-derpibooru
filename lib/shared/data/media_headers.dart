@@ -26,12 +26,25 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
     // left black tiles until the post was opened (the detail
     // preview is a different `@600` URL that had not failed).
     fallback = 'https://www.furaffinity.net/';
+  } else if (host == 'preview.redd.it' ||
+      host == 'i.redd.it' ||
+      host == 'external-preview.redd.it' ||
+      host.endsWith('.redditmedia.com')) {
+    // Reddit media CDNs stall or 403 bare app requests in a
+    // grid burst (black tiles waiting forever on device).
+    fallback = 'https://www.reddit.com/';
   }
   if (fallback == null) return null;
   final String value = referer != null && referer.trim().isNotEmpty
       ? referer.trim()
       : fallback;
-  return {'Referer': value};
+  return {
+    'Referer': value,
+    if (fallback == 'https://www.reddit.com/')
+      'User-Agent':
+          'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 '
+          '(KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36',
+  };
 }
 
 /// The Referer value for [url], or null when none is required.

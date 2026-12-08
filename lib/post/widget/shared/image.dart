@@ -161,6 +161,23 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
   int _attempt = 0;
   String? _retryUrl;
   Timer? _retryTimer;
+  Timer? _timeoutTimer;
+  bool _loaded = false;
+  bool _timedOut = false;
+
+  /// A tile must never wait forever: if the CDN has not
+  /// delivered in time, show the error and retry (evicting
+  /// the hung cache entry) instead of a black tile.
+  void _armTimeout() {
+    _timeoutTimer?.cancel();
+    _loaded = false;
+    _timedOut = false;
+    _timeoutTimer = Timer(const Duration(seconds: 15), () {
+      if (!mounted || _loaded) return;
+      setState(() => _timedOut = true);
+      _scheduleRetry();
+    });
+  }
 
   static const int _maxRetries = 3;
 
@@ -196,6 +213,7 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       _stream = null;
       _held = null;
       setState(() => _attempt++);
+      _armTimeout();
     });
   }
 
@@ -237,6 +255,7 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     _hold();
+    if (_timeoutTimer == null) _armTimeout();
   }
 
   @override
@@ -247,6 +266,7 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       _retryUrl = null;
       _retryTimer?.cancel();
       _retryTimer = null;
+      _armTimeout();
     }
     _hold();
   }
@@ -254,6 +274,7 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
   @override
   void dispose() {
     _retryTimer?.cancel();
+    _timeoutTimer?.cancel();
     _stream?.removeListener(_listener);
     super.dispose();
   }
@@ -263,6 +284,9 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
     final ImageLoadController? load = widget.load;
     final String? url = _url;
     if (url == null) return const SizedBox.shrink();
+    if (_timedOut && !_loaded) {
+      return const Center(child: Icon(Icons.warning_amber_outlined));
+    }
     final Duration fades = widget.stacked
         ? Duration.zero
         : const Duration(milliseconds: 500);
@@ -312,12 +336,12 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
               );
             }
           : null,
-      imageBuilder: load != null
-          ? (context, image) {
-              load.report(url, const ImageLoaded());
-              return Image(image: image, fit: widget.fit);
-            }
-          : null,
+      imageBuilder: (context, image) {
+        _loaded = true;
+        _timeoutTimer?.cancel();
+        load?.report(url, const ImageLoaded());
+        return Image(image: image, fit: widget.fit);
+      },
       memCacheWidth: _wide ? null : widget.cacheSize,
       memCacheHeight: _wide ? widget.cacheSize : null,
     );
