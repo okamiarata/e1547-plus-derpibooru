@@ -160,7 +160,8 @@ String buildFeedReaderHtml({
   html.write('</style></head><body>');
   html.write('<h1>${_escapeText(item.title)}</h1>');
   html.write(
-    '<p class="meta">${_escapeText(item.feedTitle)} • ${item.kind.label}$date</p>',
+    '<p class="meta">${_escapeText(item.feedTitle)} • ${item.kind.label}'
+    '${item.nsfw ? ' • NSFW' : ''}$date</p>',
   );
   html.write(feedReaderMediaBlock(item));
   if (item.hasContent) {

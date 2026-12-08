@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show immutable;
 
 /// Reddit Gallery support.
 ///
@@ -23,6 +25,13 @@ const String redditBaseUrl = 'https://old.reddit.com';
 const String redditCanonicalBaseUrl = 'https://www.reddit.com';
 const String redditDefaultSubreddit = 'furry';
 const String redditSubredditHeader = 'X-Reddit-Subreddit';
+
+/// Saved subreddits (JSON list of `{"name": ..., "nsfw": ...}`),
+/// per-identity config in the headers map like
+/// [redditSubredditHeader] — never sent as an HTTP header (see
+/// `createDefaultDio`). The selected/home subreddit stays in
+/// [redditSubredditHeader] so every existing read keeps working.
+const String redditSubredditsHeader = 'X-Reddit-Subreddits';
 const String redditUserAgent = 'android:net.e1547.fluffyhoof:21.2.1';
 
 /// Browser agent for Reddit JSON reads. The phone browser loads
@@ -114,6 +123,188 @@ String? normalizeRedditSubreddit(String? value) {
 String redditConfiguredSubreddit(Map<String, String>? headers) =>
     normalizeRedditSubreddit(headers?[redditSubredditHeader]) ??
     redditDefaultSubreddit;
+
+/// One saved subreddit in the second (subreddit) dropdown: its
+/// bare name and whether the user marked it NSFW when adding it.
+/// The mark is the user's own label — Reddit's per-post
+/// `over_18` flag still drives the rating, and a marked
+/// subreddit's posts are additionally read as explicit (see
+/// `_searchReddit`), never the other way round.
+@immutable
+class RedditSavedSubreddit {
+  const RedditSavedSubreddit({required this.name, this.nsfw = false});
+
+  final String name;
+  final bool nsfw;
+
+  Map<String, dynamic> toJson() => {'name': name, 'nsfw': nsfw};
+
+  @override
+  bool operator ==(Object other) =>
+      other is RedditSavedSubreddit &&
+      other.name.toLowerCase() == name.toLowerCase() &&
+      other.nsfw == nsfw;
+
+  @override
+  int get hashCode => Object.hash(name.toLowerCase(), nsfw);
+
+  @override
+  String toString() => 'r/$name${nsfw ? ' (NSFW)' : ''}';
+}
+
+/// The saved subreddits stored in [headers], in saved order,
+/// deduped case-insensitively with invalid names dropped. An
+/// identity saved before this list existed (only the home
+/// subreddit header) reads as that one subreddit, unmarked —
+/// no subreddit is invented beyond the existing home default.
+List<RedditSavedSubreddit> redditSavedSubreddits(Map<String, String>? headers) {
+  final List<RedditSavedSubreddit> saved = [];
+  final Set<String> seen = {};
+  void add(String? rawName, bool nsfw) {
+    final String? name = normalizeRedditSubreddit(rawName);
+    if (name == null || !seen.add(name.toLowerCase())) return;
+    saved.add(RedditSavedSubreddit(name: name, nsfw: nsfw));
+  }
+
+  final String? encoded = headers?[redditSubredditsHeader];
+  if (encoded != null && encoded.trim().isNotEmpty) {
+    try {
+      final Object? decoded = jsonDecode(encoded);
+      if (decoded is List) {
+        for (final Object? entry in decoded) {
+          if (entry is Map) {
+            add(entry['name']?.toString(), entry['nsfw'] == true);
+          } else if (entry is String) {
+            add(entry, false);
+          }
+        }
+      }
+    } on FormatException {
+      // A corrupt stored list falls through to the home
+      // subreddit below instead of breaking the source.
+    }
+  }
+  if (saved.isEmpty) {
+    add(redditConfiguredSubreddit(headers), false);
+  } else {
+    // The selected home subreddit is always in the list, even
+    // if a hand-edited store left it out.
+    add(redditConfiguredSubreddit(headers), false);
+  }
+  return saved;
+}
+
+String redditEncodeSavedSubreddits(List<RedditSavedSubreddit> saved) =>
+    jsonEncode([
+      for (final RedditSavedSubreddit entry in saved) entry.toJson(),
+    ]);
+
+/// Whether [subreddit] is saved with the NSFW mark in [headers].
+bool redditSubredditIsNsfw(Map<String, String>? headers, String? subreddit) {
+  final String? name = normalizeRedditSubreddit(subreddit);
+  if (name == null) return false;
+  return redditSavedSubreddits(headers).any(
+    (entry) => entry.nsfw && entry.name.toLowerCase() == name.toLowerCase(),
+  );
+}
+
+/// [headers] with [name] added to the saved subreddits (or its
+/// NSFW mark updated when already saved) and selected as the
+/// home subreddit. Throws [FormatException] with the exact
+/// reason when the name is not a usable subreddit name.
+Map<String, String> redditAddSavedSubreddit(
+  Map<String, String>? headers, {
+  required String name,
+  bool nsfw = false,
+}) {
+  final String? normalized = normalizeRedditSubreddit(name);
+  if (normalized == null) {
+    throw const FormatException(
+      'Enter a subreddit name (2-21 letters, numbers or underscores), '
+      'e.g. furry.',
+    );
+  }
+  final List<RedditSavedSubreddit> saved = [
+    for (final RedditSavedSubreddit entry in redditSavedSubreddits(headers))
+      if (entry.name.toLowerCase() == normalized.toLowerCase())
+        RedditSavedSubreddit(name: entry.name, nsfw: nsfw)
+      else
+        entry,
+  ];
+  if (!saved.any(
+    (entry) => entry.name.toLowerCase() == normalized.toLowerCase(),
+  )) {
+    saved.add(RedditSavedSubreddit(name: normalized, nsfw: nsfw));
+  }
+  return {
+    ...?headers,
+    redditSubredditHeader: normalized,
+    redditSubredditsHeader: redditEncodeSavedSubreddits(saved),
+  };
+}
+
+/// [headers] with [name] selected as the home subreddit. The
+/// name must already be saved (the dropdown only offers saved
+/// subreddits); anything else is a [FormatException].
+Map<String, String> redditSelectSavedSubreddit(
+  Map<String, String>? headers,
+  String name,
+) {
+  final String? normalized = normalizeRedditSubreddit(name);
+  final List<RedditSavedSubreddit> saved = redditSavedSubreddits(headers);
+  RedditSavedSubreddit? match;
+  for (final RedditSavedSubreddit entry in saved) {
+    if (normalized != null &&
+        entry.name.toLowerCase() == normalized.toLowerCase()) {
+      match = entry;
+      break;
+    }
+  }
+  if (match == null) {
+    throw FormatException('r/$name is not a saved subreddit.');
+  }
+  return {
+    ...?headers,
+    redditSubredditHeader: match.name,
+    redditSubredditsHeader: redditEncodeSavedSubreddits(saved),
+  };
+}
+
+/// [headers] with [name] removed from the saved subreddits.
+/// Removing the selected one selects the first remaining; the
+/// last saved subreddit cannot be removed (the source needs a
+/// home subreddit) and throws a [FormatException] saying so.
+Map<String, String> redditRemoveSavedSubreddit(
+  Map<String, String>? headers,
+  String name,
+) {
+  final String? normalized = normalizeRedditSubreddit(name);
+  final List<RedditSavedSubreddit> saved = redditSavedSubreddits(headers);
+  final List<RedditSavedSubreddit> remaining = saved
+      .where(
+        (entry) =>
+            normalized == null ||
+            entry.name.toLowerCase() != normalized.toLowerCase(),
+      )
+      .toList();
+  if (remaining.length == saved.length) {
+    throw FormatException('r/$name is not a saved subreddit.');
+  }
+  if (remaining.isEmpty) {
+    throw const FormatException(
+      'Keep at least one saved subreddit — Reddit needs a home '
+      'subreddit. Add another one first, then remove this one.',
+    );
+  }
+  final String selected = redditConfiguredSubreddit(headers);
+  final bool selectedRemoved =
+      normalized != null && selected.toLowerCase() == normalized.toLowerCase();
+  return {
+    ...?headers,
+    redditSubredditHeader: selectedRemoved ? remaining.first.name : selected,
+    redditSubredditsHeader: redditEncodeSavedSubreddits(remaining),
+  };
+}
 
 Map<String, String> _parseRedditCookieHeader(String? header) {
   final Map<String, String> result = {};

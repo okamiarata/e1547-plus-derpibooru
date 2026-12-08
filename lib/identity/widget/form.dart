@@ -58,6 +58,13 @@ class _AccountFormState extends State<AccountForm> {
         redditDefaultSubreddit,
   );
 
+  /// Whether the home subreddit is marked NSFW (the optional
+  /// checkbox under the field, starting from its saved mark).
+  late bool subredditNsfw = redditSubredditIsNsfw(
+    widget.identity?.headers,
+    subredditController.text,
+  );
+
   late bool? withAuth = isEditing ? widget.identity!.username != null : null;
   String? error;
 
@@ -188,9 +195,23 @@ class _AccountFormState extends State<AccountForm> {
               }
             : reddit
             ? {
-                redditSubredditHeader:
-                    normalizeRedditSubreddit(subredditController.text) ??
-                    redditDefaultSubreddit,
+                // Saving the form keeps every saved subreddit:
+                // the home one is added/updated (with its NSFW
+                // mark) and selected, the rest survive the edit.
+                // Only the two config keys ride along — spreading
+                // the whole headers map would resurrect a session
+                // cookie the guest save just cleared.
+                for (final MapEntry<String, String> entry
+                    in redditAddSavedSubreddit(
+                      widget.identity?.headers,
+                      name:
+                          normalizeRedditSubreddit(subredditController.text) ??
+                          redditDefaultSubreddit,
+                      nsfw: subredditNsfw,
+                    ).entries)
+                  if (entry.key == redditSubredditHeader ||
+                      entry.key == redditSubredditsHeader)
+                    entry.key: entry.value,
               }
             : null,
         activate: !isEditing,
@@ -336,19 +357,37 @@ class _AccountFormState extends State<AccountForm> {
               }
               return Padding(
                 padding: const EdgeInsets.only(top: 12),
-                child: TextFormField(
-                  controller: subredditController,
-                  decoration: const InputDecoration(
-                    labelText: 'Home subreddit',
-                    border: OutlineInputBorder(),
-                    prefixText: 'r/',
-                    helperText:
-                        'Shown on the home grid. Search r/<name> '
-                        'to open another subreddit.',
-                  ),
-                  validator: (value) => normalizeRedditSubreddit(value) == null
-                      ? 'Enter a subreddit name, e.g. furry'
-                      : null,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TextFormField(
+                      controller: subredditController,
+                      decoration: const InputDecoration(
+                        labelText: 'Home subreddit',
+                        border: OutlineInputBorder(),
+                        prefixText: 'r/',
+                        helperText:
+                            'Shown on the home grid. Saved subreddits '
+                            'live in the second dropdown next to the '
+                            'source switcher.',
+                      ),
+                      validator: (value) =>
+                          normalizeRedditSubreddit(value) == null
+                          ? 'Enter a subreddit name, e.g. furry'
+                          : null,
+                    ),
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      title: const Text('NSFW'),
+                      subtitle: const Text(
+                        'Mark this subreddit as adult content.',
+                      ),
+                      value: subredditNsfw,
+                      onChanged: (value) =>
+                          setState(() => subredditNsfw = value ?? false),
+                    ),
+                  ],
                 ),
               );
             },

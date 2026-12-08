@@ -3962,7 +3962,19 @@ class PostClient {
       final ({List<Post> posts, String? after}) listing =
           redditPostsFromListing(json);
       if (listing.after != null) pages[p + 1] = listing.after;
+      // A subreddit the user marked NSFW when saving it reads
+      // as explicit even when a post's own over_18 flag is
+      // false — the mark only ever raises the rating, and the
+      // rating filter below then applies to the raised value.
+      final bool markedNsfw =
+          translated.kind != RedditQueryKind.author &&
+          redditSubredditIsNsfw(identity.headers, translated.subreddit);
       final List<Post> filtered = listing.posts
+          .map(
+            (post) => markedNsfw && post.rating != Rating.e
+                ? post.copyWith(rating: Rating.e)
+                : post,
+          )
           // Gallery is media-only: text/link posts belong to the
           // Timeline, never the grid (no placeholder image). The
           // cursor above already advanced, so filtering here

@@ -110,3 +110,18 @@ why availability can show amber even though the source is
 configured correctly. OpenRSS Reddit is only a possible
 future fallback; its feed was frozen and is not the transport
 used here.
+
+## Saved subreddits
+
+Reddit is not a single source: a second dropdown next to the
+source switcher lists the saved subreddits. Pick one to read
+it (it becomes the home subreddit), delete one with its trash
+button, or add another — with an optional NSFW checkbox at add
+time. The list is per-identity config (`X-Reddit-Subreddits`,
+JSON, never sent as an HTTP header); the selected home stays
+in `X-Reddit-Subreddit`, so an identity saved before the list
+existed reads as its one home subreddit. The last saved
+subreddit cannot be deleted (the source needs a home) — the
+sheet says so instead of failing silently. A subreddit marked
+NSFW reads as explicit even when a post's own `over_18` flag
+is false; the mark only raises the rating.

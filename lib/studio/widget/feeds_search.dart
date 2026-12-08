@@ -213,8 +213,17 @@ class _FeedItemsTabState extends State<_FeedItemsTab> {
       final List<List<FeedItem>> fetched = await Future.wait(
         feeds.map((feed) async {
           try {
-            final FeedParseResult result = await _client.fetchFeed(feed.url);
-            return result.items;
+            final FeedParseResult result = await _client.fetchFeed(
+              feed.url,
+              nsfw: feed.nsfw,
+            );
+            return [
+              for (final FeedItem item in result.items)
+                if (item.nsfw == feed.nsfw)
+                  item
+                else
+                  item.copyWith(nsfw: feed.nsfw),
+            ];
           } on FeedParseException {
             // A dead feed contributes nothing to this search; the
             // Feeds page itself is where its error is shown.

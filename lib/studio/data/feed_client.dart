@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/studio/data/feed.dart';
 import 'package:e1547/studio/data/feed_parser.dart';
+import 'package:e1547/studio/data/telegram_feed.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 
@@ -19,7 +21,9 @@ import 'package:html/parser.dart' as html_parser;
 /// [FeedParseException] with a message the UI shows as-is (see
 /// [parseFeedXml]).
 class FeedClient {
-  FeedClient({Dio? dio}) : _dio = dio ?? _defaultDio();
+  FeedClient({Dio? dio, Future<void> Function(Duration)? telegramDelay})
+    : _dio = dio ?? _defaultDio(),
+      _telegramDelay = telegramDelay ?? Future.delayed;
 
   static Dio _defaultDio() => Dio(
     BaseOptions(
@@ -32,7 +36,21 @@ class FeedClient {
 
   final Dio _dio;
 
-  Future<FeedParseResult> fetchFeed(String url) async {
+  /// Pacing wait between Telegram preview requests (test seam).
+  final Future<void> Function(Duration) _telegramDelay;
+
+  /// Telegram preview requests are human-paced: one at a time,
+  /// starts at least a second apart, however many channels are
+  /// subscribed — the Feeds page loads feeds in parallel, so
+  /// the gate lives here, in the one client it shares.
+  Future<void> _telegramGate = Future.value();
+  DateTime? _telegramLastStart;
+
+  Future<FeedParseResult> fetchFeed(String url, {bool nsfw = false}) async {
+    final String? telegramChannel = telegramChannelFromFeedUrl(url);
+    if (telegramChannel != null) {
+      return _fetchTelegram(url, telegramChannel, nsfw: nsfw);
+    }
     final Response<String> response;
     try {
       response = await _dio.get<String>(url);
@@ -51,6 +69,94 @@ class FeedClient {
       throw FeedParseException('The feed at $url came back empty.');
     }
     return parseFeed(body, feedUrl: url);
+  }
+
+  Future<FeedParseResult> _fetchTelegram(
+    String url,
+    String channel, {
+    required bool nsfw,
+  }) {
+    final Completer<FeedParseResult> completer = Completer();
+    _telegramGate = _telegramGate.then((_) async {
+      try {
+        final DateTime? last = _telegramLastStart;
+        if (last != null) {
+          final Duration wait =
+              const Duration(seconds: 1) - DateTime.now().difference(last);
+          if (wait > Duration.zero) await _telegramDelay(wait);
+        }
+        _telegramLastStart = DateTime.now();
+        completer.complete(await _fetchTelegramNow(url, channel, nsfw: nsfw));
+      } on Object catch (error, stack) {
+        completer.completeError(error, stack);
+      }
+    });
+    return completer.future;
+  }
+
+  Future<FeedParseResult> _fetchTelegramNow(
+    String url,
+    String channel, {
+    required bool nsfw,
+  }) async {
+    final Response<String> response;
+    try {
+      response = await _dio.get<String>(
+        url,
+        options: Options(
+          // A channel with no public preview redirects away
+          // from /s/ to the t.me landing page: never follow it
+          // and read the landing page as a feed.
+          followRedirects: false,
+          validateStatus: (status) => status != null && status < 500,
+        ),
+      );
+    } on DioException catch (error) {
+      final int? status = error.response?.statusCode;
+      if (status == 429) {
+        throw FeedParseException(
+          'Telegram rate-limited the preview for @$channel (HTTP 429) '
+          '— wait a bit and refresh again.',
+        );
+      }
+      if (status != null) {
+        throw FeedParseException(
+          'Telegram preview for @$channel answered with HTTP $status.',
+        );
+      }
+      throw FeedParseException(_readableError(url, error));
+    }
+    final int? status = response.statusCode;
+    if (status != null && status >= 300 && status < 400) {
+      throw FeedParseException(
+        'Telegram channel @$channel has no public preview — it may '
+        'be private, restricted or nonexistent. Guest reading '
+        'needs a public channel with a t.me/s/$channel preview.',
+      );
+    }
+    if (status == 429) {
+      throw FeedParseException(
+        'Telegram rate-limited the preview for @$channel (HTTP 429) '
+        '— wait a bit and refresh again.',
+      );
+    }
+    if (status != null && (status < 200 || status >= 300)) {
+      throw FeedParseException(
+        'Telegram preview for @$channel answered with HTTP $status.',
+      );
+    }
+    final String body = response.data ?? '';
+    if (body.trim().isEmpty) {
+      throw FeedParseException(
+        'Telegram preview for @$channel came back empty.',
+      );
+    }
+    return parseTelegramPreview(
+      body,
+      channel: channel,
+      feedUrl: url,
+      nsfw: nsfw,
+    );
   }
 
   /// Fetches and extracts the full article body for an excerpt

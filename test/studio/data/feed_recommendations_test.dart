@@ -100,6 +100,7 @@ void main() {
   group('feedResolverRecommendations — the resolver cards', () {
     test('all seven resolvers are present', () {
       expect(feedResolverRecommendations.map((resolver) => resolver.kind), [
+        FeedResolverKind.telegram,
         FeedResolverKind.youTube,
         FeedResolverKind.instagram,
         FeedResolverKind.tumblr,

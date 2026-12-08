@@ -44,12 +44,13 @@ class FeedRepository {
     final DateTime now = DateTime.now();
     final FeedSubscription stored = feed.copyWith(createdAt: now);
     await database.customStatement(
-      'INSERT INTO feeds (url, title, category, created_at) '
-      'VALUES (?, ?, ?, ?)',
+      'INSERT INTO feeds (url, title, category, nsfw, created_at) '
+      'VALUES (?, ?, ?, ?, ?)',
       [
         stored.url,
         stored.title,
         stored.category.name,
+        if (stored.nsfw) 1 else 0,
         stored.createdAt.toIso8601String(),
       ],
     );
@@ -66,8 +67,9 @@ class FeedRepository {
       throw ArgumentError('Cannot update a feed without an id.');
     }
     await database.customStatement(
-      'UPDATE feeds SET url = ?, title = ?, category = ? WHERE id = ?',
-      [feed.url, feed.title, feed.category.name, id],
+      'UPDATE feeds SET url = ?, title = ?, category = ?, nsfw = ? '
+      'WHERE id = ?',
+      [feed.url, feed.title, feed.category.name, if (feed.nsfw) 1 else 0, id],
     );
     version.value++;
   }

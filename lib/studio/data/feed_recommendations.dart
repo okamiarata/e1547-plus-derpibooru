@@ -1,6 +1,7 @@
 import 'package:e1547/studio/data/feed.dart';
 import 'package:e1547/studio/data/feed_client.dart';
 import 'package:e1547/studio/data/furaffinity_feed.dart';
+import 'package:e1547/studio/data/telegram_feed.dart';
 
 /// A feed the app recommends in the add-feed dialog: one tap
 /// subscribes with the preset category, no URL to type. All
@@ -122,6 +123,7 @@ const List<FeedRecommendation> recommendedFeeds = [
 /// What kind of input a resolver card asks for, and how the
 /// answer becomes a feed URL.
 enum FeedResolverKind {
+  telegram,
   youTube,
   instagram,
   tumblr,
@@ -175,6 +177,8 @@ class FeedResolverRecommendation {
   /// URL from the input alone and never touch the network.
   Future<String?> resolve(FeedClient client, String input) {
     switch (kind) {
+      case FeedResolverKind.telegram:
+        return Future.value(telegramFeedUrlFrom(input));
       case FeedResolverKind.youTube:
         return client.youTubeFeedUrl(input);
       case FeedResolverKind.instagram:
@@ -195,6 +199,20 @@ class FeedResolverRecommendation {
 
 /// The resolver cards, in card order.
 const List<FeedResolverRecommendation> feedResolverRecommendations = [
+  // Telegram is guest-only through the public t.me/s preview.
+  // No channel is preloaded: the user adds each one, with the
+  // optional NSFW checkbox the dialog shows for this resolver.
+  FeedResolverRecommendation(
+    kind: FeedResolverKind.telegram,
+    name: 'Telegram channel',
+    category: FeedCategory.general,
+    description:
+        'A public channel, read as guest from its t.me/s preview — '
+        'no account needed.',
+    inputLabel: 'Channel name or t.me link',
+    inputHint: '@channelname',
+    note: 'Public channels only. Photos are preview-sized; videos play.',
+  ),
   FeedResolverRecommendation(
     kind: FeedResolverKind.youTube,
     name: 'YouTube channel',

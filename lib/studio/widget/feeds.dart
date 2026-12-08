@@ -307,7 +307,10 @@ class _FeedsPageState extends State<FeedsPage> {
           return _loadFurAffinityFeed(feed);
         }
         try {
-          final FeedParseResult result = await _client.fetchFeed(feed.url);
+          final FeedParseResult result = await _client.fetchFeed(
+            feed.url,
+            nsfw: feed.nsfw,
+          );
           // Keep the stored title in sync with the feed's own
           // title: a feed that renames itself renames its card
           // header and source-sheet row, without touching the
@@ -318,7 +321,16 @@ class _FeedsPageState extends State<FeedsPage> {
               fetchedTitle != feed.title) {
             await _repository.update(feed.copyWith(title: fetchedTitle));
           }
-          return _FeedLoad(feed: feed, items: result.items);
+          return _FeedLoad(
+            feed: feed,
+            items: [
+              for (final FeedItem item in result.items)
+                if (item.nsfw == feed.nsfw)
+                  item
+                else
+                  item.copyWith(nsfw: feed.nsfw),
+            ],
+          );
         } on FeedParseException catch (error) {
           return _FeedLoad(feed: feed, error: error.message);
         }
@@ -521,6 +533,7 @@ class _FeedsPageState extends State<FeedsPage> {
           title: const Text('Feeds'),
           actions: [
             _sourceButton(),
+            _telegramButton(),
             IconButton(
               icon: const Icon(Icons.refresh),
               tooltip: 'Refresh feeds',
@@ -928,6 +941,46 @@ class _FeedsPageState extends State<FeedsPage> {
     }
   }
 
+  /// The Telegram dropdown button, second next to the feed
+  /// source selector: Telegram is not a single source either —
+  /// which channel it reads varies — so its saved channels get
+  /// their own menu (pick to filter the stream, delete per
+  /// channel, add with the optional NSFW mark). No channel is
+  /// preloaded; the sheet starts empty until the user adds one.
+  Widget _telegramButton() {
+    return InkWell(
+      borderRadius: const BorderRadius.all(Radius.circular(4)),
+      onTap: _showTelegramSheet,
+      child: const Padding(
+        padding: EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.telegram, size: 26),
+            SizedBox(width: 2),
+            Dimmed(child: Icon(Icons.keyboard_arrow_down, size: 18)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showTelegramSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => _TelegramChannelsSheet(
+        repository: _repository,
+        client: _client,
+        onPick: (feed) {
+          if (mounted) {
+            setState(() => _source = FeedSourceFilter.feed(feed));
+          }
+        },
+      ),
+    );
+  }
+
   Widget _emptyState(BuildContext context) {
     return Center(
       child: Padding(
@@ -1331,12 +1384,19 @@ class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
                             overflow: TextOverflow.ellipsis,
                           ),
                         ],
-                        if (item.tags.isNotEmpty || manualTags.isNotEmpty) ...[
+                        if (item.nsfw ||
+                            item.tags.isNotEmpty ||
+                            manualTags.isNotEmpty) ...[
                           const SizedBox(height: 8),
                           Wrap(
                             spacing: 6,
                             runSpacing: 6,
                             children: [
+                              if (item.nsfw)
+                                const Chip(
+                                  label: Text('NSFW'),
+                                  visualDensity: VisualDensity.compact,
+                                ),
                               for (final String tag in item.tags)
                                 Chip(
                                   label: Text(tag),
@@ -1848,10 +1908,15 @@ class _FeedsManagePageState extends State<FeedsManagePage> {
                   for (final FeedSubscription feed in feeds)
                     Card(
                       child: ListTile(
-                        leading: const Icon(Icons.rss_feed),
+                        leading: Icon(
+                          isTelegramFeedUrl(feed.url)
+                              ? Icons.telegram
+                              : Icons.rss_feed,
+                        ),
                         title: Text(feed.displayTitle),
                         subtitle: Text(
-                          '${feed.category.label} • ${feed.url}',
+                          '${feed.category.label}'
+                          '${feed.nsfw ? ' • NSFW' : ''} • ${feed.url}',
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -1950,6 +2015,10 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
 
   bool _busy = false;
 
+  /// The optional NSFW mark, shown for the Telegram resolver
+  /// and for a pasted t.me link in the manual form.
+  bool _nsfw = false;
+
   @override
   void initState() {
     super.initState();
@@ -1977,6 +2046,12 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
     if (!url.startsWith('http://') && !url.startsWith('https://')) {
       url = 'https://$url';
     }
+    // A t.me channel link becomes its guest preview feed URL.
+    final String? telegramUrl = telegramFeedUrlFrom(url);
+    if (telegramUrl != null) {
+      await _subscribe(telegramUrl, _category, nsfw: _nsfw);
+      return;
+    }
     // A YouTube channel or playlist page URL becomes its
     // feed URL — @handle pages resolve by reading the page;
     // anything else is used as-is.
@@ -1988,7 +2063,11 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
   /// with [category] — shared by the manual form, the fixed
   /// recommendations and the resolvers. A URL that is already
   /// subscribed shows the error instead of fetching.
-  Future<void> _subscribe(String url, FeedCategory category) async {
+  Future<void> _subscribe(
+    String url,
+    FeedCategory category, {
+    bool nsfw = false,
+  }) async {
     setState(() {
       _error = null;
       _busy = true;
@@ -2001,13 +2080,17 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
       return;
     }
     try {
-      final FeedParseResult result = await widget.client.fetchFeed(url);
+      final FeedParseResult result = await widget.client.fetchFeed(
+        url,
+        nsfw: nsfw,
+      );
       final String? title = result.title?.trim();
       await widget.repository.insert(
         FeedSubscription(
           url: url,
           title: title != null && title.isNotEmpty ? title : null,
           category: category,
+          nsfw: nsfw,
         ),
       );
       if (mounted) {
@@ -2100,13 +2183,20 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
     if (url == null) {
       setState(() {
         _busy = false;
-        _error =
-            'Could not resolve that ${resolver.inputLabel.toLowerCase()} '
-            'to a feed.';
+        _error = resolver.kind == FeedResolverKind.telegram
+            ? 'Enter a public channel name or t.me link, e.g. '
+                  '@channelname (5-32 letters, numbers or underscores, '
+                  'starting with a letter).'
+            : 'Could not resolve that ${resolver.inputLabel.toLowerCase()} '
+                  'to a feed.';
       });
       return;
     }
-    await _subscribe(url, resolver.category);
+    await _subscribe(
+      url,
+      resolver.category,
+      nsfw: resolver.kind == FeedResolverKind.telegram && _nsfw,
+    );
   }
 
   @override
@@ -2197,6 +2287,15 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
                 ),
               ],
             ),
+            if (_selectedResolver!.kind == FeedResolverKind.telegram)
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                title: const Text('NSFW'),
+                subtitle: const Text('Mark this channel as adult content.'),
+                value: _nsfw,
+                onChanged: (value) => setState(() => _nsfw = value ?? false),
+              ),
             const SizedBox(height: 4),
             Text(
               'Subscribes as ${_selectedResolver!.category.label}.',
@@ -2216,7 +2315,19 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
               border: OutlineInputBorder(),
             ),
             keyboardType: TextInputType.url,
+            onChanged: (_) => setState(() {}),
           ),
+          if (telegramFeedUrlFrom(_urlController.text.trim()) != null ||
+              telegramFeedUrlFrom('https://${_urlController.text.trim()}') !=
+                  null)
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+              title: const Text('NSFW'),
+              subtitle: const Text('Mark this channel as adult content.'),
+              value: _nsfw,
+              onChanged: (value) => setState(() => _nsfw = value ?? false),
+            ),
           const SizedBox(height: 12),
           DropdownButtonFormField<FeedCategory>(
             initialValue: _category,
@@ -2275,6 +2386,7 @@ IconData _feedCategoryIcon(FeedCategory category) => switch (category) {
 
 /// The icon for a resolver card, by what it resolves.
 IconData _resolverIcon(FeedResolverKind kind) => switch (kind) {
+  FeedResolverKind.telegram => Icons.telegram,
   FeedResolverKind.youTube => Icons.ondemand_video,
   FeedResolverKind.instagram => Icons.camera_alt_outlined,
   FeedResolverKind.tumblr => Icons.text_fields,
@@ -2331,6 +2443,263 @@ class _RecommendationCard extends StatelessWidget {
         trailing: selected ? const Icon(Icons.check) : const Icon(Icons.add),
         onTap: onTap,
       ),
+    );
+  }
+}
+
+/// The saved Telegram channels sheet: each channel with its
+/// NSFW mark and a delete button, tap to filter the Feeds
+/// stream to it, plus Add channel. Starts empty — no channel
+/// is invented or preloaded.
+class _TelegramChannelsSheet extends StatefulWidget {
+  const _TelegramChannelsSheet({
+    required this.repository,
+    required this.client,
+    required this.onPick,
+  });
+
+  final FeedRepository repository;
+  final FeedClient client;
+  final void Function(FeedSubscription feed) onPick;
+
+  @override
+  State<_TelegramChannelsSheet> createState() => _TelegramChannelsSheetState();
+}
+
+class _TelegramChannelsSheetState extends State<_TelegramChannelsSheet> {
+  List<FeedSubscription> _channels = const [];
+  bool _loading = true;
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _reload();
+  }
+
+  Future<void> _reload() async {
+    try {
+      final List<FeedSubscription> feeds = await widget.repository.all();
+      if (!mounted) return;
+      setState(() {
+        _channels = feeds.where((feed) => isTelegramFeedUrl(feed.url)).toList();
+        _loading = false;
+      });
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = 'Could not load the saved channels: $error';
+      });
+    }
+  }
+
+  Future<void> _remove(FeedSubscription feed) async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await widget.repository.delete(feed.id!);
+      await _reload();
+    } on Object catch (error) {
+      if (mounted) {
+        setState(() => _error = 'Could not remove the channel: $error');
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _add() async {
+    final ({String channel, bool nsfw})? added =
+        await showDialog<({String channel, bool nsfw})>(
+          context: context,
+          builder: (context) => const _AddTelegramChannelDialog(),
+        );
+    if (added == null || !mounted) return;
+    final String url = 'https://t.me/s/${added.channel}';
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      if (await widget.repository.hasUrl(url)) {
+        setState(
+          () => _error = 'Telegram channel @${added.channel} is already saved.',
+        );
+        return;
+      }
+      // Fetch the guest preview first: a private/restricted/
+      // nonexistent channel shows its exact error here instead
+      // of being saved as a dead feed.
+      final FeedParseResult result = await widget.client.fetchFeed(
+        url,
+        nsfw: added.nsfw,
+      );
+      final String? title = result.title?.trim();
+      await widget.repository.insert(
+        FeedSubscription(
+          url: url,
+          title: title != null && title.isNotEmpty
+              ? title
+              : '@${added.channel}',
+          nsfw: added.nsfw,
+        ),
+      );
+      await _reload();
+    } on FeedParseException catch (error) {
+      if (mounted) setState(() => _error = error.message);
+    } on Object catch (error) {
+      if (mounted) {
+        setState(() => _error = 'Could not add the channel: $error');
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      shrinkWrap: true,
+      padding: defaultActionListPadding,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+          child: Text(
+            'Telegram channels',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+        ),
+        if (_loading)
+          const Center(child: HexagonalLoadingIndicator())
+        else if (_channels.isEmpty)
+          const ListTile(
+            leading: Icon(Icons.telegram),
+            title: Text('No Telegram channels yet'),
+            subtitle: Text(
+              'Add a public channel to read it here as guest — '
+              'no account needed.',
+            ),
+          )
+        else
+          for (final FeedSubscription feed in _channels)
+            ListTile(
+              leading: const Icon(Icons.telegram),
+              title: Text(feed.displayTitle),
+              subtitle: Text(
+                '@${telegramChannelFromFeedUrl(feed.url)}'
+                '${feed.nsfw ? ' • NSFW' : ''}',
+              ),
+              trailing: IconButton(
+                icon: const Icon(Icons.delete),
+                tooltip: 'Remove @${telegramChannelFromFeedUrl(feed.url)}',
+                onPressed: _busy ? null : () => _remove(feed),
+              ),
+              onTap: _busy
+                  ? null
+                  : () {
+                      widget.onPick(feed);
+                      Navigator.of(context).pop();
+                    },
+            ),
+        if (_error != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            child: Text(
+              _error!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ),
+        if (_busy) const LinearProgressIndicator(),
+        const Divider(),
+        ListTile(
+          leading: const Icon(Icons.add),
+          title: const Text('Add Telegram channel'),
+          onTap: _busy ? null : _add,
+        ),
+      ],
+    );
+  }
+}
+
+/// Add-a-Telegram-channel dialog: channel name/link plus the
+/// optional NSFW checkbox, with exact validation in-dialog.
+class _AddTelegramChannelDialog extends StatefulWidget {
+  const _AddTelegramChannelDialog();
+
+  @override
+  State<_AddTelegramChannelDialog> createState() =>
+      _AddTelegramChannelDialogState();
+}
+
+class _AddTelegramChannelDialogState extends State<_AddTelegramChannelDialog> {
+  final TextEditingController _controller = TextEditingController();
+  bool _nsfw = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final String? channel = normalizeTelegramChannel(_controller.text);
+    if (channel == null) {
+      setState(
+        () => _error =
+            'Enter a public channel name or t.me link, e.g. '
+            '@channelname (5-32 letters, numbers or underscores, '
+            'starting with a letter).',
+      );
+      return;
+    }
+    Navigator.of(context).pop((channel: channel, nsfw: _nsfw));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Add Telegram channel'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            controller: _controller,
+            autofocus: true,
+            decoration: const InputDecoration(
+              labelText: 'Channel name or t.me link',
+              hintText: '@channelname',
+              border: OutlineInputBorder(),
+            ),
+            onSubmitted: (_) => _submit(),
+          ),
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            title: const Text('NSFW'),
+            subtitle: const Text('Mark this channel as adult content.'),
+            value: _nsfw,
+            onChanged: (value) => setState(() => _nsfw = value ?? false),
+          ),
+          if (_error != null)
+            Text(
+              _error!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(onPressed: _submit, child: const Text('Add')),
+      ],
     );
   }
 }

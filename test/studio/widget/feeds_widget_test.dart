@@ -389,7 +389,7 @@ void main() {
 
     // The chevron button opens the source sheet (All + each
     // feed); picking the music feed filters the stream.
-    await tester.tap(find.byIcon(Icons.keyboard_arrow_down));
+    await tester.tap(find.byIcon(Icons.keyboard_arrow_down).first);
     await tester.pumpAndSettle();
     expect(find.text('All feeds'), findsOneWidget);
     expect(find.text('Music feed'), findsOneWidget);
@@ -421,7 +421,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byIcon(Icons.keyboard_arrow_down));
+    await tester.tap(find.byIcon(Icons.keyboard_arrow_down).first);
     await tester.pumpAndSettle();
 
     expect(find.text('All feeds'), findsOneWidget);
@@ -496,7 +496,7 @@ void main() {
     expect(find.text('News item'), findsOneWidget);
     expect(find.text('Journal entry one'), findsOneWidget);
 
-    await tester.tap(find.byIcon(Icons.keyboard_arrow_down));
+    await tester.tap(find.byIcon(Icons.keyboard_arrow_down).first);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Journals'));
     await tester.pumpAndSettle();
@@ -537,7 +537,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byIcon(Icons.keyboard_arrow_down));
+    await tester.tap(find.byIcon(Icons.keyboard_arrow_down).first);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Music feed'));
     await tester.pumpAndSettle();

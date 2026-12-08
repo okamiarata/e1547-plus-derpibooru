@@ -40,6 +40,7 @@ export 'source_character.dart';
 export 'studio_repository.dart';
 export 'studio_task.dart';
 export 'tag_sync.dart';
+export 'telegram_feed.dart';
 export 'template.dart';
 export 'urban_dictionary.dart';
 export 'useful_page.dart';

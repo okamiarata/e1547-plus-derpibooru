@@ -652,6 +652,18 @@ CREATE INDEX IF NOT EXISTS character_stories_source_external
   ON character_stories_table (source, external_id);
 ''';
 
+/// Telegram channels in Feeds additions (schema v27): the
+/// user's optional NSFW mark on a feed subscription (`feeds.nsfw`,
+/// see `FeedSubscription.nsfw`). Telegram carries no rating
+/// signal, so the checkbox at add time is the only mark.
+/// Default 0 = unmarked, so every existing feed reads unmarked.
+///
+/// Run after `studioTablesV26Sql` on fresh installs and under
+/// `if (from < 27)` on upgrade.
+const String feedsNsfwV27Sql = '''
+ALTER TABLE feeds ADD COLUMN nsfw INTEGER NOT NULL DEFAULT 0;
+''';
+
 @DriftDatabase(
   tables: [
     IdentitiesTable,
@@ -670,7 +682,7 @@ class AppDatabase extends $AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 26;
+  int get schemaVersion => 27;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -694,6 +706,7 @@ class AppDatabase extends $AppDatabase {
         await customStatement(studioTablesV24Sql);
         await customStatement(studioTablesV25Sql);
         await customStatement(studioTablesV26Sql);
+        await customStatement(feedsNsfwV27Sql);
         await customStatement('''
               CREATE TRIGGER delete_identity_follows
               AFTER DELETE ON identities_table
@@ -842,6 +855,28 @@ class AppDatabase extends $AppDatabase {
       }
       if (from < 26) {
         await customStatement(studioTablesV26Sql);
+      }
+      if (from < 27) {
+        // Guarded: a database that somehow has no feeds table
+        // (partial fixtures, a hand-trimmed store) gets the
+        // table with the column instead of a failed ALTER.
+        final List<QueryRow> columns = await customSelect(
+          'PRAGMA table_info(feeds)',
+        ).get();
+        if (columns.isEmpty) {
+          await customStatement('''
+CREATE TABLE IF NOT EXISTS feeds (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  url TEXT NOT NULL UNIQUE,
+  title TEXT,
+  category TEXT NOT NULL DEFAULT 'general',
+  nsfw INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+''');
+        } else if (!columns.any((row) => row.read<String>('name') == 'nsfw')) {
+          await customStatement(feedsNsfwV27Sql);
+        }
       }
     },
     beforeOpen: (details) => customStatement('PRAGMA foreign_keys = ON'),

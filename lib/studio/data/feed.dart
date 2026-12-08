@@ -79,6 +79,7 @@ class FeedSubscription {
     required this.url,
     this.title,
     this.category = FeedCategory.general,
+    this.nsfw = false,
     DateTime? createdAt,
   }) : createdAt = createdAt ?? _epoch;
 
@@ -88,6 +89,7 @@ class FeedSubscription {
         url: row['url'] as String? ?? '',
         title: row['title'] as String?,
         category: FeedCategory.fromName(row['category'] as String?),
+        nsfw: row['nsfw'] == 1 || row['nsfw'] == true,
         createdAt: DateTime.tryParse(row['created_at'] as String? ?? ''),
       );
 
@@ -101,6 +103,12 @@ class FeedSubscription {
 
   final FeedCategory category;
 
+  /// The user's own NSFW mark from when the feed was added
+  /// (schema v27). Telegram channels carry no rating signal,
+  /// so the optional checkbox at add time is the only mark;
+  /// other feeds default to false.
+  final bool nsfw;
+
   final DateTime createdAt;
 
   /// Display name: the feed title when known, else the URL.
@@ -112,12 +120,14 @@ class FeedSubscription {
     String? url,
     String? title,
     FeedCategory? category,
+    bool? nsfw,
     DateTime? createdAt,
   }) => FeedSubscription(
     id: id ?? this.id,
     url: url ?? this.url,
     title: title ?? this.title,
     category: category ?? this.category,
+    nsfw: nsfw ?? this.nsfw,
     createdAt: createdAt ?? this.createdAt,
   );
 
@@ -126,6 +136,7 @@ class FeedSubscription {
     'url': url,
     'title': title,
     'category': category.name,
+    'nsfw': nsfw,
     'created_at': createdAt.toIso8601String(),
   };
 }
@@ -163,6 +174,7 @@ class FeedItem {
     this.kind = FeedItemKind.article,
     this.tags = const [],
     this.isExcerpt = false,
+    this.nsfw = false,
     required this.feedTitle,
     required this.feedUrl,
   });
@@ -196,6 +208,11 @@ class FeedItem {
   /// rendering the excerpt as if it were complete.
   final bool isExcerpt;
 
+  /// Whether the subscription was marked NSFW when added (see
+  /// [FeedSubscription.nsfw]). Shown as a mark on the card and
+  /// in the reader; it never hides the item by itself.
+  final bool nsfw;
+
   /// Title of the feed this item came from (for grouping).
   final String feedTitle;
 
@@ -217,6 +234,7 @@ class FeedItem {
     FeedItemKind? kind,
     List<String>? tags,
     bool? isExcerpt,
+    bool? nsfw,
     String? feedTitle,
     String? feedUrl,
   }) => FeedItem(
@@ -232,6 +250,7 @@ class FeedItem {
     kind: kind ?? this.kind,
     tags: tags ?? this.tags,
     isExcerpt: isExcerpt ?? this.isExcerpt,
+    nsfw: nsfw ?? this.nsfw,
     feedTitle: feedTitle ?? this.feedTitle,
     feedUrl: feedUrl ?? this.feedUrl,
   );

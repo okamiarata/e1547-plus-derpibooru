@@ -55,6 +55,7 @@ Dio createDefaultDio(
     headers.remove(HttpHeaders.cookieHeader);
   }
   headers.remove(redditSubredditHeader);
+  headers.remove(redditSubredditsHeader);
   for (final String key in blueskySessionHeaders) {
     headers.remove(key);
   }

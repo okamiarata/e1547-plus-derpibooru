@@ -209,23 +209,34 @@ class IdentitySwitcherButton extends StatelessWidget {
       identity = null;
     }
     if (identity == null) return const SizedBox.shrink();
-    return InkWell(
-      borderRadius: const BorderRadius.all(Radius.circular(4)),
-      onTap: () => showIdentitySwitcherSheet(context),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            IdentityStatusBadgeForIdentity(
-              identity: identity,
-              child: SiteFavicon(url: identity.host, size: 26),
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        InkWell(
+          borderRadius: const BorderRadius.all(Radius.circular(4)),
+          onTap: () => showIdentitySwitcherSheet(context),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IdentityStatusBadgeForIdentity(
+                  identity: identity,
+                  child: SiteFavicon(url: identity.host, size: 26),
+                ),
+                const SizedBox(width: 2),
+                const Dimmed(child: Icon(Icons.keyboard_arrow_down, size: 18)),
+              ],
             ),
-            const SizedBox(width: 2),
-            const Dimmed(child: Icon(Icons.keyboard_arrow_down, size: 18)),
-          ],
+          ),
         ),
-      ),
+        // Reddit is not a single source: which subreddit it
+        // reads varies, so a second dropdown next to the source
+        // switcher picks among the saved subreddits (add with an
+        // optional NSFW mark, delete per entry).
+        if (isRedditHost(identity.host))
+          RedditSubredditSwitcherButton(identity: identity),
+      ],
     );
   }
 }
@@ -370,6 +381,267 @@ class IdentitySwitcherSheet extends StatelessWidget {
         context.read<IdentityClient>().activate(identity.id);
         Navigator.of(context).pop();
       },
+    );
+  }
+}
+
+/// The second dropdown for a Reddit identity: the selected
+/// saved subreddit (`r/<name>`), opening
+/// [showRedditSubredditSheet]. Shown next to the source
+/// switcher wherever that appears.
+class RedditSubredditSwitcherButton extends StatelessWidget {
+  const RedditSubredditSwitcherButton({super.key, required this.identity});
+
+  final Identity identity;
+
+  @override
+  Widget build(BuildContext context) {
+    final String selected = redditConfiguredSubreddit(identity.headers);
+    return InkWell(
+      borderRadius: const BorderRadius.all(Radius.circular(4)),
+      onTap: () => showRedditSubredditSheet(context, identity),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 110),
+              child: Text(
+                'r/$selected',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            const SizedBox(width: 2),
+            const Dimmed(child: Icon(Icons.keyboard_arrow_down, size: 18)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Opens the saved-subreddits sheet for [identity]: pick one to
+/// read, delete one, or add another (with the optional NSFW
+/// mark). Every change writes the identity headers through
+/// [IdentityClient.replace], so the live client rebuilds on the
+/// new home subreddit.
+Future<void> showRedditSubredditSheet(BuildContext context, Identity identity) {
+  return showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    builder: (sheetContext) =>
+        _RedditSubredditSheet(parentContext: context, identity: identity),
+  );
+}
+
+class _RedditSubredditSheet extends StatefulWidget {
+  const _RedditSubredditSheet({
+    required this.parentContext,
+    required this.identity,
+  });
+
+  final BuildContext parentContext;
+  final Identity identity;
+
+  @override
+  State<_RedditSubredditSheet> createState() => _RedditSubredditSheetState();
+}
+
+class _RedditSubredditSheetState extends State<_RedditSubredditSheet> {
+  late Identity _identity = widget.identity;
+  String? _error;
+  bool _busy = false;
+
+  Future<void> _apply(Map<String, String> headers) async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final Identity updated = _identity.copyWith(headers: headers);
+      await widget.parentContext.read<IdentityClient>().replace(updated);
+      if (!mounted) return;
+      setState(() {
+        _identity = updated;
+        _busy = false;
+      });
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = 'Could not save the subreddit change: $error';
+      });
+    }
+  }
+
+  Future<void> _select(RedditSavedSubreddit entry) async {
+    try {
+      await _apply(redditSelectSavedSubreddit(_identity.headers, entry.name));
+      if (mounted) Navigator.of(context).pop();
+    } on FormatException catch (error) {
+      setState(() => _error = error.message);
+    }
+  }
+
+  Future<void> _remove(RedditSavedSubreddit entry) async {
+    try {
+      await _apply(redditRemoveSavedSubreddit(_identity.headers, entry.name));
+    } on FormatException catch (error) {
+      // Exact guard message (e.g. removing the last saved
+      // subreddit) — shown in the sheet, never silent.
+      setState(() => _error = error.message);
+    }
+  }
+
+  Future<void> _add() async {
+    final ({String name, bool nsfw})? added =
+        await showDialog<({String name, bool nsfw})>(
+          context: context,
+          builder: (context) => const _AddSubredditDialog(),
+        );
+    if (added == null || !mounted) return;
+    try {
+      await _apply(
+        redditAddSavedSubreddit(
+          _identity.headers,
+          name: added.name,
+          nsfw: added.nsfw,
+        ),
+      );
+      if (mounted) Navigator.of(context).pop();
+    } on FormatException catch (error) {
+      setState(() => _error = error.message);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final List<RedditSavedSubreddit> saved = redditSavedSubreddits(
+      _identity.headers,
+    );
+    final String selected = redditConfiguredSubreddit(_identity.headers);
+    return ListView(
+      shrinkWrap: true,
+      padding: defaultActionListPadding,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+          child: Text(
+            'Subreddits',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+        ),
+        for (final RedditSavedSubreddit entry in saved)
+          ListTile(
+            leading: Icon(
+              entry.name.toLowerCase() == selected.toLowerCase()
+                  ? Icons.check_circle
+                  : Icons.circle_outlined,
+            ),
+            title: Text('r/${entry.name}'),
+            subtitle: entry.nsfw ? const Text('NSFW') : null,
+            trailing: IconButton(
+              icon: const Icon(Icons.delete),
+              tooltip: 'Remove r/${entry.name}',
+              onPressed: _busy ? null : () => _remove(entry),
+            ),
+            onTap: _busy ? null : () => _select(entry),
+          ),
+        if (_error != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            child: Text(
+              _error!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ),
+        const Divider(),
+        ListTile(
+          leading: const Icon(Icons.add),
+          title: const Text('Add subreddit'),
+          onTap: _busy ? null : _add,
+        ),
+      ],
+    );
+  }
+}
+
+/// Add-a-subreddit dialog: the name plus the optional NSFW
+/// checkbox. Validation is exact and shown in the dialog; the
+/// caller stores the result.
+class _AddSubredditDialog extends StatefulWidget {
+  const _AddSubredditDialog();
+
+  @override
+  State<_AddSubredditDialog> createState() => _AddSubredditDialogState();
+}
+
+class _AddSubredditDialogState extends State<_AddSubredditDialog> {
+  final TextEditingController _controller = TextEditingController();
+  bool _nsfw = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final String? name = normalizeRedditSubreddit(_controller.text);
+    if (name == null) {
+      setState(
+        () => _error =
+            'Enter a subreddit name (2-21 letters, numbers or '
+            'underscores), e.g. furry.',
+      );
+      return;
+    }
+    Navigator.of(context).pop((name: name, nsfw: _nsfw));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Add subreddit'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            controller: _controller,
+            autofocus: true,
+            decoration: const InputDecoration(
+              labelText: 'Subreddit',
+              prefixText: 'r/',
+              border: OutlineInputBorder(),
+            ),
+            onSubmitted: (_) => _submit(),
+          ),
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            title: const Text('NSFW'),
+            subtitle: const Text('Mark this subreddit as adult content.'),
+            value: _nsfw,
+            onChanged: (value) => setState(() => _nsfw = value ?? false),
+          ),
+          if (_error != null)
+            Text(
+              _error!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(onPressed: _submit, child: const Text('Add')),
+      ],
     );
   }
 }

@@ -122,7 +122,7 @@ void main() {
 
   testWidgets('the Stories source shows only stories', (tester) async {
     await pumpPage(tester);
-    await tester.tap(find.byIcon(Icons.keyboard_arrow_down));
+    await tester.tap(find.byIcon(Icons.keyboard_arrow_down).first);
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.text('Stories'));

@@ -165,6 +165,11 @@ and takes the channel ID from its canonical link (no API key,
 verified live 2026-12-05 on `youtube.com/@okamiarata`).
 Thumbnails are shown as the card header image.
 
+Telegram channels are a guest Feeds source through the
+public `t.me/s/<channel>` preview — saved channels in the
+second dropdown, optional NSFW mark at add time, no channel
+preloaded. See TELEGRAM.md.
+
 ## RSS-Bridge
 
 [RSS-Bridge](https://github.com/RSS-Bridge/rss-bridge) is a PHP app
