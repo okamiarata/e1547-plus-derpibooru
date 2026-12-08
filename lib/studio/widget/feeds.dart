@@ -2067,6 +2067,12 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
       await _subscribe(telegramUrl, _category, nsfw: _nsfw);
       return;
     }
+    // A reddit.com subreddit link becomes its native Atom feed.
+    final String? redditUrl = redditFeedUrl(url);
+    if (redditUrl != null) {
+      await _subscribe(redditUrl, _category, nsfw: _nsfw);
+      return;
+    }
     // A YouTube channel or playlist page URL becomes its
     // feed URL — @handle pages resolve by reading the page;
     // anything else is used as-is.
@@ -2210,7 +2216,10 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
     await _subscribe(
       url,
       resolver.category,
-      nsfw: resolver.kind == FeedResolverKind.telegram && _nsfw,
+      nsfw:
+          (resolver.kind == FeedResolverKind.telegram ||
+              resolver.kind == FeedResolverKind.reddit) &&
+          _nsfw,
     );
   }
 
@@ -2302,12 +2311,13 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
                 ),
               ],
             ),
-            if (_selectedResolver!.kind == FeedResolverKind.telegram)
+            if (_selectedResolver!.kind == FeedResolverKind.telegram ||
+                _selectedResolver!.kind == FeedResolverKind.reddit)
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
                 controlAffinity: ListTileControlAffinity.leading,
                 title: const Text('NSFW'),
-                subtitle: const Text('Mark this channel as adult content.'),
+                subtitle: const Text('Mark this feed as adult content.'),
                 value: _nsfw,
                 onChanged: (value) => setState(() => _nsfw = value ?? false),
               ),
@@ -2334,12 +2344,14 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
           ),
           if (telegramFeedUrlFrom(_urlController.text.trim()) != null ||
               telegramFeedUrlFrom('https://${_urlController.text.trim()}') !=
-                  null)
+                  null ||
+              redditFeedUrl(_urlController.text.trim()) != null ||
+              redditFeedUrl('https://${_urlController.text.trim()}') != null)
             CheckboxListTile(
               contentPadding: EdgeInsets.zero,
               controlAffinity: ListTileControlAffinity.leading,
               title: const Text('NSFW'),
-              subtitle: const Text('Mark this channel as adult content.'),
+              subtitle: const Text('Mark this feed as adult content.'),
               value: _nsfw,
               onChanged: (value) => setState(() => _nsfw = value ?? false),
             ),
@@ -2409,6 +2421,7 @@ IconData _resolverIcon(FeedResolverKind kind) => switch (kind) {
   FeedResolverKind.internetArchive => Icons.archive_outlined,
   FeedResolverKind.spotify => Icons.podcasts_outlined,
   FeedResolverKind.soundCloud => Icons.audiotrack,
+  FeedResolverKind.reddit => Icons.forum_outlined,
 };
 
 /// One recommendation card in the add-feed dialog: icon, name,
@@ -2697,7 +2710,7 @@ class _AddTelegramChannelDialogState extends State<_AddTelegramChannelDialog> {
             contentPadding: EdgeInsets.zero,
             controlAffinity: ListTileControlAffinity.leading,
             title: const Text('NSFW'),
-            subtitle: const Text('Mark this channel as adult content.'),
+            subtitle: const Text('Mark this feed as adult content.'),
             value: _nsfw,
             onChanged: (value) => setState(() => _nsfw = value ?? false),
           ),

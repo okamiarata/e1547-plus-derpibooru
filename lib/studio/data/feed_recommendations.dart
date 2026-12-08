@@ -1,3 +1,4 @@
+import 'package:e1547/shared/data/reddit.dart';
 import 'package:e1547/studio/data/feed.dart';
 import 'package:e1547/studio/data/feed_client.dart';
 import 'package:e1547/studio/data/furaffinity_feed.dart';
@@ -131,6 +132,7 @@ enum FeedResolverKind {
   internetArchive,
   spotify,
   soundCloud,
+  reddit,
 }
 
 /// A recommendation that needs one input before subscribing:
@@ -193,6 +195,8 @@ class FeedResolverRecommendation {
         return Future.value(spotifyFeedUrl(input));
       case FeedResolverKind.soundCloud:
         return client.resolveSoundCloudFeed(input);
+      case FeedResolverKind.reddit:
+        return Future.value(redditFeedUrl(input));
     }
   }
 }
@@ -212,6 +216,19 @@ const List<FeedResolverRecommendation> feedResolverRecommendations = [
     inputLabel: 'Channel name or t.me link',
     inputHint: '@channelname',
     note: 'Public channels only. Photos are preview-sized; videos play.',
+  ),
+  FeedResolverRecommendation(
+    kind: FeedResolverKind.reddit,
+    name: 'Reddit subreddit',
+    category: FeedCategory.general,
+    description:
+        'Newest posts from a public subreddit, via Reddit\'s '
+        'native Atom feed — no account needed.',
+    inputLabel: 'Subreddit name or reddit.com/r/ link',
+    inputHint: 'r/furry',
+    note:
+        'Read-only latest 25 posts; Reddit rate-limits feed '
+        'fetches, so refreshes may need a wait.',
   ),
   FeedResolverRecommendation(
     kind: FeedResolverKind.youTube,
@@ -409,3 +426,31 @@ String? spotifyFeedUrl(String input) {
 // (recheck runs Sun 6 Dec ~09:25); Reddit via OpenRSS —
 // frozen at 12 Nov 2026, fallback only if OpenRSS restores
 // Reddit fetching.
+
+/// A public subreddit's native Atom feed URL, from a bare name,
+/// `r/<name>`, or a reddit.com subreddit link (any sort), or
+/// null when the input is not a subreddit. Reddit serves
+/// `www.reddit.com/r/<name>/new/.rss` guest-readable (Atom,
+/// latest 25, no pagination) — the Feeds fallback for Reddit
+/// when the Gallery JSON/session route is walled off. An
+/// already-`.rss` Reddit URL passes through on www (old.
+/// redirects to a login page). OpenRSS's Reddit route is NOT
+/// used: it froze at 12 Nov 2026.
+String? redditFeedUrl(String input) {
+  final String trimmed = input.trim();
+  if (trimmed.isEmpty) return null;
+  final Uri? uri = Uri.tryParse(trimmed);
+  if (uri != null && uri.hasScheme && uri.host.isNotEmpty) {
+    if (!isRedditHost(uri.host)) return null;
+    if (uri.path.toLowerCase().endsWith('.rss')) {
+      return 'https://www.reddit.com${uri.path}'
+          '${uri.hasQuery ? '?${uri.query}' : ''}';
+    }
+    final String? name = normalizeRedditSubreddit(trimmed);
+    if (name == null) return null;
+    return 'https://www.reddit.com/r/$name/new/.rss?limit=25';
+  }
+  final String? name = normalizeRedditSubreddit(trimmed);
+  if (name == null) return null;
+  return 'https://www.reddit.com/r/$name/new/.rss?limit=25';
+}

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:e1547/settings/settings.dart';
+import 'package:e1547/shared/data/reddit.dart';
 import 'package:e1547/studio/data/feed.dart';
 import 'package:e1547/studio/data/feed_parser.dart';
 import 'package:e1547/studio/data/telegram_feed.dart';
@@ -53,8 +54,26 @@ class FeedClient {
     }
     final Response<String> response;
     try {
-      response = await _dio.get<String>(url);
+      // Reddit's native Atom feeds wall off app/bot agents and
+      // rate-limit per address: present a browser agent, like
+      // the Gallery JSON reads.
+      final bool reddit = isRedditHost(Uri.tryParse(url)?.host ?? '');
+      response = await _dio.get<String>(
+        url,
+        options: reddit
+            ? Options(
+                headers: {HttpHeaders.userAgentHeader: redditBrowserUserAgent},
+              )
+            : null,
+      );
     } on DioException catch (error) {
+      if (error.response?.statusCode == 429 &&
+          isRedditHost(Uri.tryParse(url)?.host ?? '')) {
+        throw const FeedParseException(
+          'Reddit rate-limited the feed fetch (HTTP 429) — '
+          'wait a bit and refresh again.',
+        );
+      }
       throw FeedParseException(_readableError(url, error));
     }
     // A stubbed or misbehaving client can resolve a non-2xx

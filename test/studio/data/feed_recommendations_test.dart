@@ -98,9 +98,10 @@ void main() {
   });
 
   group('feedResolverRecommendations — the resolver cards', () {
-    test('all seven resolvers are present', () {
+    test('all resolvers are present', () {
       expect(feedResolverRecommendations.map((resolver) => resolver.kind), [
         FeedResolverKind.telegram,
+        FeedResolverKind.reddit,
         FeedResolverKind.youTube,
         FeedResolverKind.instagram,
         FeedResolverKind.tumblr,
@@ -203,6 +204,27 @@ void main() {
         'https://openrss.org/archive.org/details/@chrisfreeland27',
       );
       expect(internetArchiveFeedUrl('https://example.com/x'), isNull);
+    });
+
+    test('redditFeedUrl takes a name, r/name or subreddit link', () {
+      expect(
+        redditFeedUrl('furry'),
+        'https://www.reddit.com/r/furry/new/.rss?limit=25',
+      );
+      expect(
+        redditFeedUrl('r/Undertale'),
+        'https://www.reddit.com/r/Undertale/new/.rss?limit=25',
+      );
+      expect(
+        redditFeedUrl('https://old.reddit.com/r/furry/hot/'),
+        'https://www.reddit.com/r/furry/new/.rss?limit=25',
+      );
+      expect(
+        redditFeedUrl('https://old.reddit.com/r/furry/.rss'),
+        'https://www.reddit.com/r/furry/.rss',
+      );
+      expect(redditFeedUrl('https://example.com/r/furry'), isNull);
+      expect(redditFeedUrl(''), isNull);
     });
 
     test('spotifyFeedUrl takes a show URL or a bare show ID', () {
