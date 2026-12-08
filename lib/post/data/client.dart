@@ -161,9 +161,9 @@ class PostClient {
   bool get _isWildDream => isWildDreamHost(identity.host);
 
   /// Whether this client talks to SoFurry instead of an
-  /// e621/Danbooru host. Guest author/likes/folder/detail JSON;
-  /// optional PAT/OAuth sign-in; no verified browse/search
-  /// endpoint (see `sofurry.dart`).
+  /// e621/Danbooru host. Author/likes/folder/detail JSON plus
+  /// global browse/search; optional PAT/OAuth sign-in sent
+  /// first on detail/browse (see `sofurry.dart`).
   bool get _isSoFurry => isSoFurryHost(identity.host);
 
   /// db.fursuit.me posts by id (suits and child photos),
@@ -3168,16 +3168,41 @@ class PostClient {
         'its sofurry.com link.',
       );
     }
-    final Object? payload = await soFurryJsonGet(
+    // Detail must see what the account sees: the PAT/OAuth
+    // Bearer goes first (phone evidence 2026-12-07: a post
+    // from a PAT-loaded author grid opened as guest and was
+    // reported unavailable). A 200 payload without the
+    // submission (Adult/private placeholder) retries as guest
+    // before giving up, and the error then names the account
+    // instead of asking for a PAT that is already there.
+    Object? payload = await soFurryJsonGet(
       dio,
       '$soFurryBaseUrl/s/${ref.submissionId}.data',
       session: soFurrySession.session,
       cancelToken: cancelToken,
+      preferSession: true,
     );
+    if (soFurrySession.session != null &&
+        soFurrySubmissionFromPayload(payload, submissionId: ref.submissionId) ==
+            null) {
+      final Object? guestPayload = await soFurryJsonGet(
+        dio,
+        '$soFurryBaseUrl/s/${ref.submissionId}.data',
+        cancelToken: cancelToken,
+      );
+      if (soFurrySubmissionFromPayload(
+            guestPayload,
+            submissionId: ref.submissionId,
+          ) !=
+          null) {
+        payload = guestPayload;
+      }
+    }
     final List<Post> posts = soFurryPostsFromDetail(
       payload,
       submissionId: ref.submissionId,
       listPost: _soFurryPosts[soFurryPostId(ref.submissionId)],
+      signedIn: soFurrySession.session != null,
     );
     for (final Post post in posts) {
       _soFurryPosts[post.id] = post;
@@ -3191,12 +3216,12 @@ class PostClient {
     );
   }
 
-  /// SoFurry search: author gallery, likes and folder through
-  /// `/api/profile`, one submission through `id:`, and home as
-  /// the signed-in user's own gallery. Plain words throw the
-  /// honest no-browse message (no verified search endpoint).
-  /// Pagination is the site's 0-based `page=`, deduped across
-  /// the walk.
+  /// SoFurry search: empty query is the global home and plain
+  /// words are global text search (browse/search JSON, PAT
+  /// Bearer first when signed in); author gallery, likes and
+  /// folder go through `/api/profile`, one submission through
+  /// `id:`. Pagination is the site's 0-based `page=`, deduped
+  /// across the walk.
   Future<List<Post>> _searchSoFurry({
     int? page,
     int? limit,
@@ -3225,11 +3250,32 @@ class PostClient {
         );
       }
     }
-    if (translated.kind == SoFurryQueryKind.home) {
-      handle = soFurrySession.session?.username ?? identity.username;
-      if (handle == null) {
-        throw const SoFurryException(soFurryNoBrowseHelp);
+    if (translated.kind == SoFurryQueryKind.home ||
+        translated.kind == SoFurryQueryKind.search) {
+      final String key =
+          'browse|${translated.text}|${translated.rating}|'
+          '${translated.writingOnly}';
+      final Set<int> seen = _soFurrySeenIds.putIfAbsent(key, () => {});
+      if (pageNumber <= 1) seen.clear();
+      final parsed = await soFurryBrowsePage(
+        dio,
+        text: translated.text,
+        page: pageNumber,
+        session: soFurrySession.session,
+        cancelToken: cancelToken,
+      );
+      for (final Post post in parsed.posts) {
+        _soFurryPosts[post.id] = post;
       }
+      return parsed.posts
+          .where(
+            (post) =>
+                translated.rating == null ||
+                post.rating.name == translated.rating,
+          )
+          .where((post) => !translated.writingOnly || post.ext == 'txt')
+          .where((post) => seen.add(post.id))
+          .toList();
     }
     final String tab = switch (translated.kind) {
       SoFurryQueryKind.likes => 'likes',
@@ -3254,8 +3300,7 @@ class PostClient {
       session: soFurrySession.session,
       cancelToken: cancelToken,
     );
-    final ({List<Post> posts, bool hasNextPage}) parsed =
-        soFurryListPageFromJson(payload);
+    final parsed = soFurryListPageFromJson(payload);
     for (final Post post in parsed.posts) {
       _soFurryPosts[post.id] = post;
     }

@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:e1547/account/account.dart';
-import 'package:e1547/app/app.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/shared/shared.dart';
@@ -1102,8 +1101,9 @@ class BlueskySessionWarning extends StatelessWidget {
 }
 
 /// Runs the DeviantArt OAuth sign-in: opens the authorize page
-/// in the system browser (public client + PKCE, no secret, no
-/// password inside the app), waits for the
+/// in the in-app WebView (public client + PKCE, no secret; the
+/// password is typed on DeviantArt's page and never read by
+/// the app), intercepts the
 /// `fluffyhoof://oauth/deviantart` callback, exchanges the code
 /// and stores the session on [identity] — or creates and
 /// activates a new DeviantArt identity when [identity] is null
@@ -1118,7 +1118,23 @@ Future<DeviantArtSession> connectDeviantArt(
 }) async {
   final IdentityClient identities = context.read<IdentityClient>();
   final flow = DeviantArtOAuthFlow.instance.start(scopes: scopes);
-  await launch(flow.authorizeUri.toString());
+  final Uri? callbackUri = await showOAuthWebView(
+    context,
+    title: 'Sign in with DeviantArt',
+    authorizeUri: flow.authorizeUri,
+    isCallback: isDeviantArtOAuthCallback,
+  );
+  if (callbackUri == null) {
+    DeviantArtOAuthFlow.instance.cancel();
+    try {
+      await flow.callback;
+    } on Object {
+      // The cancellation error is replaced by the readable
+      // one below; awaiting it here only keeps it handled.
+    }
+    throw const DeviantArtException('DeviantArt sign-in was cancelled.');
+  }
+  DeviantArtOAuthFlow.instance.handleCallback(callbackUri);
   final callback = await flow.callback;
   final DeviantArtSessionStore store = DeviantArtSessionStore(
     headers: identity?.headers,
@@ -1245,9 +1261,9 @@ class _DeviantArtSessionSectionState extends State<DeviantArtSessionSection> {
         ),
         const SizedBox(height: 8),
         Text(
-          'Sign-in opens DeviantArt in your browser (OAuth, no '
-          'password in the app). To disconnect, switch the form '
-          'above to Guest and save.',
+          'Sign-in opens DeviantArt inside the app (OAuth; '
+          'your password stays on DeviantArt\'s page). To '
+          'disconnect, switch the form above to Guest and save.',
           style: Theme.of(context).textTheme.bodySmall,
         ),
         if (_error != null) ...[
@@ -1287,21 +1303,43 @@ class _DeviantArtSessionSectionState extends State<DeviantArtSessionSection> {
 }
 
 /// Runs the SoFurry OAuth sign-in attempt: opens the authorize
-/// page in the system browser (public app id + PKCE S256, no
-/// secret, no password inside the app), waits for the
+/// page in the in-app WebView (public app id + PKCE S256, no
+/// secret; the password is typed on SoFurry's page and never
+/// read by the app), intercepts the
 /// `fluffyhoof://oauth/sofurry` callback and exchanges the
 /// code. Discovery lists only secret token-endpoint auth, so
 /// the exchange may fail with [soFurrySecretBlockHelp] — the
 /// PAT sign-in in the form is the functional path. Stores the
 /// session on [identity], or creates/activates a new SoFurry
-/// identity when [identity] is null.
+/// identity when [identity] is null. Phone evidence
+/// 2026-12-07: authorize + callback worked and the token
+/// endpoint then demanded the missing client secret (generic
+/// invalid_request), so until SoFurry allows public PKCE
+/// clients this ends in [soFurrySecretBlockHelp] and the PAT
+/// remains the functional sign-in.
 Future<SoFurrySession> connectSoFurry(
   BuildContext context, {
   Identity? identity,
 }) async {
   final IdentityClient identities = context.read<IdentityClient>();
   final flow = SoFurryOAuthFlow.instance.start();
-  await launch(flow.authorizeUri.toString());
+  final Uri? callbackUri = await showOAuthWebView(
+    context,
+    title: 'Sign in with SoFurry',
+    authorizeUri: flow.authorizeUri,
+    isCallback: isSoFurryOAuthCallback,
+  );
+  if (callbackUri == null) {
+    SoFurryOAuthFlow.instance.cancel();
+    try {
+      await flow.callback;
+    } on Object {
+      // The cancellation error is replaced by the readable
+      // one below; awaiting it here only keeps it handled.
+    }
+    throw const SoFurryException('SoFurry sign-in was cancelled.');
+  }
+  SoFurryOAuthFlow.instance.handleCallback(callbackUri);
   final callback = await flow.callback;
   final SoFurrySessionStore store = SoFurrySessionStore(
     headers: identity?.headers,
@@ -1381,8 +1419,9 @@ class _SoFurrySessionSectionState extends State<SoFurrySessionSection> {
     final SoFurrySession? session = soFurrySessionFromHeaders(shown.headers);
     final bool guest = shown.username == null;
     final String status = guest
-        ? 'Guest — authors, likes, folders and submissions. '
-              'Sign in for your own gallery, likes and folders.'
+        ? 'Guest — global home, text search, authors, likes, '
+              'folders and submissions. Sign in for your own '
+              'gallery, likes and folders.'
         : session != null
         ? 'Signed in as ${session.username} '
               '(${session.method == 'pat' ? 'Personal Access Token' : 'OAuth'})'
@@ -1417,7 +1456,7 @@ class _SoFurrySessionSectionState extends State<SoFurrySessionSection> {
         const SizedBox(height: 8),
         Text(
           'The Personal Access Token above is the reliable '
-          'sign-in. OAuth opens SoFurry in your browser (PKCE, '
+          'sign-in. OAuth opens SoFurry inside the app (PKCE, '
           'no secret in the app); SoFurry may still demand a '
           'client secret, in which case use the token. To '
           'disconnect, switch the form above to Guest and save.',

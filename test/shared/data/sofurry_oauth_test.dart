@@ -115,6 +115,40 @@ void main() {
         ),
       );
     });
+    test('generic invalid_request names the secret block', () async {
+      // Phone evidence 2026-12-07: authorize + callback
+      // succeeded, then the token endpoint answered this
+      // generic description. The missing parameter is the
+      // client secret discovery requires; the app must say
+      // so and point at the PAT instead of echoing it.
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) => options.uri.path == '/oauth/token',
+          (_) => _json({
+            'error': 'invalid_request',
+            'error_description':
+                'The request is missing a required parameter, '
+                'includes an invalid parameter value, includes '
+                'a parameter more than once, or is otherwise '
+                'malformed.',
+          }, status: 400),
+        ),
+      ]);
+      await expectLater(
+        SoFurryApiClient(dio: _dio(adapter)).exchangeCode(
+          code: 'code-1',
+          verifier: 'verifier-1',
+          scopes: soFurryOAuthScopes,
+        ),
+        throwsA(
+          isA<SoFurryException>().having(
+            (e) => e.message,
+            'message',
+            allOf(contains('client secret'), contains('Personal Access Token')),
+          ),
+        ),
+      );
+    });
   });
 
   group('PAT', () {

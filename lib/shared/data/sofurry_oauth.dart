@@ -39,7 +39,7 @@ const String soFurryClientId = '01a250e1-7680-738c-89d3-bb26415ad5fc';
 /// The exact redirect URI for the application.
 const String soFurryRedirectUri = 'fluffyhoof://oauth/sofurry';
 
-/// The authorize endpoint (system browser), from discovery.
+/// The authorize endpoint (in-app WebView), from discovery.
 const String soFurryAuthorizeUrl =
     'https://developer.sofurry.com/oauth/authorize';
 
@@ -83,7 +83,7 @@ String soFurryOAuthState([Random? random]) {
   ).replaceAll('=', '');
 }
 
-/// The authorize URL to open in the system browser.
+/// The authorize URL to open in the in-app WebView.
 Uri soFurryAuthorizeUri({
   required List<String> scopes,
   required String state,
@@ -505,6 +505,16 @@ class SoFurryApiClient {
     final String haystack = '${error ?? ''} ${description ?? ''}'.toLowerCase();
     if (tokenEndpoint &&
         (error == 'invalid_client' ||
+            // Phone evidence 2026-12-07: authorize + callback
+            // succeeded and the token endpoint answered a
+            // generic invalid_request ("missing a required
+            // parameter..."). Every public-client parameter
+            // was sent (grant, client id, code, redirect,
+            // verifier); the one parameter discovery requires
+            // and this app must not carry is the client
+            // secret, so name that block instead of echoing
+            // the generic description.
+            error == 'invalid_request' ||
             haystack.contains('client_secret') ||
             haystack.contains('client secret') ||
             status == 401)) {

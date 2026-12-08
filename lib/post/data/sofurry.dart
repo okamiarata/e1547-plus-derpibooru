@@ -226,26 +226,84 @@ Map<String, dynamic>? soFurrySubmissionFromPayload(
   return best;
 }
 
-/// One parsed profile list page: the posts on it and whether a
-/// next page exists.
-({List<Post> posts, bool hasNextPage}) soFurryListPageFromJson(Object? data) {
-  final Map<String, dynamic> root = _map(soFurryUnpack(data));
-  final Map<String, dynamic> submissions = _map(root['submissions']);
-  final List<Object?> items = submissions.isNotEmpty
-      ? _list(submissions['data'])
-      : root['data'] is List
-      ? _list(root['data'])
-      : data is List
-      ? data
-      : const [];
-  final bool hasNextPage =
-      submissions['hasNextPage'] == true || root['hasNextPage'] == true;
+bool _isSubmissionItem(Map<String, dynamic> item) {
+  final String? id = item['id']?.toString().trim();
+  if (id == null || id.isEmpty) return false;
+  return item.containsKey('title') ||
+      item.containsKey('thumbUrl') ||
+      item.containsKey('coverUrl') ||
+      item.containsKey('author') ||
+      item.containsKey('content');
+}
+
+/// The largest list of submission-shaped maps anywhere inside
+/// [value] (browse/search payloads nest the list under route
+/// data), or `null` when there is none. An explicitly empty
+/// `submissions.data` list still counts as found, so a search
+/// with no results reads as empty instead of failing.
+List<Object?>? _findSubmissionList(Object? value, int depth) {
+  if (depth > 10) return null;
+  if (value is Map) {
+    final Map<String, dynamic> map = _map(value);
+    final Map<String, dynamic> submissions = _map(map['submissions']);
+    if (submissions['data'] is List) return _list(submissions['data']);
+    List<Object?>? best;
+    for (final Object? item in map.values) {
+      final List<Object?>? found = _findSubmissionList(item, depth + 1);
+      if (found != null && (best == null || found.length > best.length)) {
+        best = found;
+      }
+    }
+    return best;
+  }
+  if (value is List) {
+    final int shaped = value
+        .where((item) => item is Map && _isSubmissionItem(_map(item)))
+        .length;
+    if (shaped > 0 && shaped >= value.length ~/ 2) return value;
+    List<Object?>? best;
+    for (final Object? item in value) {
+      final List<Object?>? found = _findSubmissionList(item, depth + 1);
+      if (found != null && (best == null || found.length > best.length)) {
+        best = found;
+      }
+    }
+    return best;
+  }
+  return null;
+}
+
+bool _anyHasNextPage(Object? value, int depth) {
+  if (depth > 10) return false;
+  if (value is Map) {
+    if (value['hasNextPage'] == true) return true;
+    return value.values.any((item) => _anyHasNextPage(item, depth + 1));
+  }
+  if (value is List) {
+    return value.any((item) => _anyHasNextPage(item, depth + 1));
+  }
+  return false;
+}
+
+/// One parsed list page: the posts on it, whether a next page
+/// exists, and whether a submission list was found at all
+/// (`foundList` false means the payload was not a list page,
+/// e.g. a login or error payload with HTTP 200).
+({List<Post> posts, bool hasNextPage, bool foundList}) soFurryListPageFromJson(
+  Object? data,
+) {
+  final Object? unpacked = soFurryUnpack(data);
+  final List<Object?>? items = _findSubmissionList(unpacked, 0);
   final List<Post> posts = [];
-  for (final Object? item in items) {
+  for (final Object? item in items ?? const []) {
     final Post? post = soFurryPostFromItem(_map(item));
     if (post != null) posts.add(post);
   }
-  return (posts: posts, hasNextPage: hasNextPage);
+  return (
+    posts: posts,
+    hasNextPage: _anyHasNextPage(unpacked, 0) || posts.length >= 24,
+    foundList: items != null,
+  );
 }
 
 /// Whether [post] is a list partial (detail not fetched yet):
@@ -331,23 +389,34 @@ List<Post> soFurryPostsFromDetail(
   Object? payload, {
   String? submissionId,
   Post? listPost,
+  bool signedIn = false,
 }) {
   final Map<String, dynamic>? submission = soFurrySubmissionFromPayload(
     payload,
     submissionId: submissionId,
   );
   if (submission == null) {
-    throw const SoFurryException(
-      'That SoFurry submission is unavailable (deleted, private, '
-      'or Adult content hidden from guests). Sign in with a '
-      'Personal Access Token and check the submission on SoFurry.',
+    throw SoFurryException(
+      signedIn
+          ? 'That SoFurry submission is unavailable (deleted, '
+                'private, or Adult content this account cannot '
+                'see). Your Personal Access Token was sent; '
+                'check the submission on SoFurry.'
+          : 'That SoFurry submission is unavailable (deleted, '
+                'private, or Adult content hidden from guests). '
+                'Sign in with a Personal Access Token and check '
+                'the submission on SoFurry.',
     );
   }
   final String id = submission['id']?.toString().trim() ?? submissionId ?? '';
   if (id.isEmpty) {
-    throw const SoFurryException(
-      'That SoFurry submission is unavailable (deleted, private, '
-      'or Adult content hidden from guests).',
+    throw SoFurryException(
+      signedIn
+          ? 'That SoFurry submission is unavailable (deleted, '
+                'private, or Adult content this account cannot '
+                'see).'
+          : 'That SoFurry submission is unavailable (deleted, '
+                'private, or Adult content hidden from guests).',
     );
   }
   final Map<String, dynamic> author = _map(submission['author']);
@@ -522,17 +591,19 @@ User? soFurryUserFromPayload(Object? payload, {required String handle}) {
   );
 }
 
-/// One guest JSON GET against sofurry.com, with readable
-/// errors. When [session] exists and the guest read is refused
-/// (401/403/404 — Adult/private hiding), the read is retried
-/// once with the PAT/OAuth Bearer; whether that unlocks the
-/// content is SoFurry's call, never promised.
+/// One JSON GET against sofurry.com, with readable errors.
+/// Guest-first by default, retrying once with the PAT/OAuth
+/// Bearer when refused (401/403/404 — Adult/private hiding);
+/// with [preferSession] the Bearer goes first and a refusal
+/// retries as guest. Whether the Bearer unlocks the content
+/// is SoFurry's call, never promised.
 Future<Object?> soFurryJsonGet(
   Dio dio,
   String url, {
   Map<String, dynamic>? queryParameters,
   SoFurrySession? session,
   CancelToken? cancelToken,
+  bool preferSession = false,
 }) async {
   Future<Object?> attempt(String? bearerToken) async {
     final Response response = await dio.get(
@@ -548,22 +619,31 @@ Future<Object?> soFurryJsonGet(
       ),
     );
     final int status = response.statusCode ?? 200;
-    if (status >= 400) throw _soFurryStatusError(status);
+    if (status >= 400) {
+      throw _soFurryStatusError(status, signedIn: bearerToken != null);
+    }
     return response.data;
   }
 
+  final String? bearer = session?.bearerToken;
   try {
-    return await attempt(null);
+    // Signed-in reads that must see what the account sees
+    // (detail, browse/search) send the PAT/OAuth Bearer first;
+    // ordinary public reads stay guest-first and only retry
+    // with the Bearer when refused.
+    return await attempt(preferSession ? bearer : null);
   } on SoFurryException catch (e) {
-    final String? bearer = session?.bearerToken;
-    if (bearer != null &&
+    final String? retry = preferSession ? null : bearer;
+    if ((preferSession || bearer != null) &&
         (e.statusCode == 401 || e.statusCode == 403 || e.statusCode == 404)) {
-      return attempt(bearer);
+      return attempt(retry);
     }
     rethrow;
   } on DioException catch (e) {
     final int? status = e.response?.statusCode;
-    if (status != null) throw _soFurryStatusError(status);
+    if (status != null) {
+      throw _soFurryStatusError(status, signedIn: bearer != null);
+    }
     throw SoFurryException(
       'Could not reach SoFurry: ${e.message ?? e.type.name}. '
       '$soFurryUnavailableHelp',
@@ -571,28 +651,101 @@ Future<Object?> soFurryJsonGet(
   }
 }
 
-SoFurryException _soFurryStatusError(int status) => switch (status) {
-  404 => const SoFurryException(
-    'SoFurry could not find that submission or user (404). '
-    'Adult and private content is hidden from guests.',
-    statusCode: 404,
-  ),
-  401 || 403 => SoFurryException(
-    'SoFurry refused this guest request (HTTP $status). '
-    'Adult content needs a signed-in account on SoFurry; '
-    'sign in with a Personal Access Token and try again.',
-    statusCode: status,
-  ),
-  429 => const SoFurryException(
-    'SoFurry rate-limited the request (HTTP 429). '
-    'Wait a bit and try again.',
-    statusCode: 429,
-  ),
-  _ => SoFurryException(
-    'SoFurry answered with HTTP $status. $soFurryUnavailableHelp',
-    statusCode: status,
-  ),
-};
+SoFurryException _soFurryStatusError(int status, {bool signedIn = false}) =>
+    switch (status) {
+      404 => SoFurryException(
+        signedIn
+            ? 'SoFurry could not find that submission or user '
+                  '(404). Adult and private content may be '
+                  'hidden from this account.'
+            : 'SoFurry could not find that submission or user '
+                  '(404). Adult and private content is hidden '
+                  'from guests.',
+        statusCode: 404,
+      ),
+      401 || 403 => SoFurryException(
+        signedIn
+            ? 'SoFurry refused this request (HTTP $status) even '
+                  'with your Personal Access Token. Check the '
+                  'token in Edit account and try again.'
+            : 'SoFurry refused this guest request (HTTP $status). '
+                  'Adult content needs a signed-in account on '
+                  'SoFurry; sign in with a Personal Access Token '
+                  'and try again.',
+        statusCode: status,
+      ),
+      429 => const SoFurryException(
+        'SoFurry rate-limited the request (HTTP 429). '
+        'Wait a bit and try again.',
+        statusCode: 429,
+      ),
+      _ => SoFurryException(
+        'SoFurry answered with HTTP $status. $soFurryUnavailableHelp',
+        statusCode: status,
+      ),
+    };
+
+/// One global browse/search page: empty [text] is the home
+/// grid, otherwise plain-word text search. The site's JSON
+/// browse/search routes are tried in order (`/api/browse`,
+/// `/browse.data`, `/api/search`, `/search.data`,
+/// `/api/submissions` — the `/api/…` resource-route pattern of
+/// `/api/profile` and the Remix `.data` pattern of
+/// `/s/<id>.data`); the first route answering with a
+/// submission list wins. Signed in, the PAT/OAuth Bearer is
+/// sent first so home/search see what the account sees
+/// (phone evidence 2026-12-07: with a PAT, author grids
+/// loaded but home/search had no route at all). Throws
+/// [soFurryBrowseFailedHelp] when no route answers with a
+/// list — never a bare failure for an empty query.
+Future<({List<Post> posts, bool hasNextPage, bool foundList})>
+soFurryBrowsePage(
+  Dio dio, {
+  String text = '',
+  int page = 1,
+  SoFurrySession? session,
+  CancelToken? cancelToken,
+}) async {
+  final Map<String, dynamic> params = {
+    'page': page - 1,
+    'per_page': 24,
+    if (text.isNotEmpty) ...{'q': text, 'search': text, 's-q': text},
+  };
+  final List<String> routes = text.isEmpty
+      ? const [
+          '/api/browse',
+          '/browse.data',
+          '/api/submissions',
+          '/api/search',
+          '/search.data',
+        ]
+      : const [
+          '/api/search',
+          '/search.data',
+          '/api/browse',
+          '/browse.data',
+          '/api/submissions',
+        ];
+  for (final String route in routes) {
+    try {
+      final Object? payload = await soFurryJsonGet(
+        dio,
+        '$soFurryBaseUrl$route',
+        queryParameters: params,
+        session: session,
+        cancelToken: cancelToken,
+        preferSession: true,
+      );
+      final parsed = soFurryListPageFromJson(payload);
+      if (parsed.foundList) return parsed;
+    } on SoFurryException {
+      // Try the next route; the last failure is reported
+      // below as one readable browse/search error.
+      continue;
+    }
+  }
+  throw const SoFurryException(soFurryBrowseFailedHelp);
+}
 
 /// Fetches the submission a SoFurry link points at as guest,
 /// for the shared References/tag-sync/template paths (the

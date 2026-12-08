@@ -14,10 +14,11 @@ import 'package:e1547/shared/data/sha256.dart';
 /// (S256) plus the exact redirect [deviantArtRedirectUri]. The
 /// client id is a public identifier, safe to embed.
 ///
-/// Flow: the authorize page opens in the system browser (never
-/// a WebView with the password inside the app), DeviantArt
-/// redirects to `fluffyhoof://oauth/deviantart?code=...&state=...`,
-/// the app link handler hands the callback to
+/// Flow: the authorize page opens in the in-app WebView (the
+/// password is typed on DeviantArt's page; the app never reads
+/// or stores it), DeviantArt redirects to
+/// `fluffyhoof://oauth/deviantart?code=...&state=...`, the
+/// WebView intercepts that callback and hands it to
 /// [DeviantArtOAuthFlow.handleCallback], and the code is
 /// exchanged at the token endpoint with the PKCE verifier. The
 /// access/refresh tokens are kept in the identity headers map
@@ -50,7 +51,7 @@ const String deviantArtClientId = '85988';
 /// The exact redirect URI whitelisted for the application.
 const String deviantArtRedirectUri = 'fluffyhoof://oauth/deviantart';
 
-/// The authorize endpoint (system browser).
+/// The authorize endpoint (in-app WebView).
 const String deviantArtAuthorizeUrl =
     'https://www.deviantart.com/oauth2/authorize';
 
@@ -313,7 +314,7 @@ String deviantArtOAuthState([Random? random]) {
   ).replaceAll('=', '');
 }
 
-/// The authorize URL to open in the system browser.
+/// The authorize URL to open in the in-app WebView.
 Uri deviantArtAuthorizeUri({
   required List<String> scopes,
   required String state,
@@ -337,7 +338,7 @@ bool isDeviantArtOAuthCallback(Uri uri) =>
     uri.path == '/deviantart';
 
 /// One pending authorization: the verifier/state pair created
-/// when the browser was opened, completed by the callback.
+/// when the WebView was opened, completed by the callback.
 class DeviantArtOAuthFlow {
   DeviantArtOAuthFlow._();
 
@@ -351,7 +352,7 @@ class DeviantArtOAuthFlow {
   bool get pending => _completer != null && !_completer!.isCompleted;
 
   /// Starts a flow and returns the authorize URL to open in the
-  /// system browser plus the future the callback completes.
+  /// in-app WebView plus the future the callback completes.
   /// Starting a new flow abandons any previous pending one.
   ({
     Uri authorizeUri,

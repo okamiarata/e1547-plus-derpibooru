@@ -35,9 +35,11 @@ anywhere, and a PAT is always the user's own.
   public PKCE clients. The secret is never embedded or asked for
   in chat.
 
-Signed in, home is your own gallery, favourites are your likes,
-and the Pools page lists your own folders
-(`GET /v1/folders`).
+Home is the global browse grid and plain words are global
+text search, guest or signed in (the PAT/OAuth Bearer is sent
+first when signed in, so home/search/detail see what the
+account sees). Favourites are your likes, and the Pools page
+lists your own folders (`GET /v1/folders`).
 
 ## Gallery reads (guest JSON)
 
@@ -46,21 +48,23 @@ and the Pools page lists your own folders
 | Author gallery | `GET /api/profile?handle=<handle>&tab=gallery&page=<0-based>&per_page=24` |
 | Likes | `GET /api/profile?handle=<handle>&tab=likes&page=…` |
 | Folder | `GET /api/profile?handle=<handle>&tab=folder&folder_id=<id>&page=…` |
-| Detail | `GET /s/<submission-id>.data` (Remix/devalue-packed, unpacked in-app) |
+| Detail | `GET /s/<submission-id>.data` (Remix/devalue-packed, unpacked in-app; Bearer first when signed in) |
+| Browse/search | site browse/search JSON routes tried in order: `/api/browse`, `/browse.data`, `/api/search`, `/search.data`, `/api/submissions` (`page` 0-based, `per_page=24`, text as `q`/`search`/`s-q`) |
 | Profile | `GET /u/<handle>/gallery.data?_routes=profile` |
 
-Search translation: `user:`/`uploader:`/`artist:` author gallery,
-`fav:`/`likes:` likes (`fav:me` = signed-in user),
-`folder:<handle>/<folder-id>` one folder, `id:<submission-id>` one
-submission, `rating:s|q|e` and `type:writing` client-side filters.
-Empty query (home) is the signed-in user's gallery.
+Search translation: empty query is the global home, plain
+words are global text search, `user:`/`uploader:`/`artist:`
+author gallery, `fav:`/`likes:` likes (`fav:me` = signed-in
+user), `folder:<handle>/<folder-id>` one folder,
+`id:<submission-id>` one submission, `rating:s|q|e` and
+`type:writing` client-side filters.
 
 ## Honest limits
 
-- **No browse/search**: no global browse or text/tag search
-  endpoint is verified, so plain-word search and guest home show
-  that message instead of inventing a search. Open authors,
-  likes, folders, submissions by id, or paste a sofurry.com link.
+- **Browse/search routes**: the exact browse/search JSON
+  route is not documented by SoFurry, so the app tries the
+  site's candidate JSON routes in order and uses the first
+  answering with a submission list (phone proof pending).
 - **Adult**: hidden from guests by the site (404). A refused read
   is retried once with the PAT/OAuth Bearer, but whether that
   unlocks Adult is unverified and never promised. Rating maps

@@ -11,13 +11,13 @@
 /// app or repo, ever) and reports honestly if SoFurry demands
 /// one; the PAT sign-in is the functional path either way.
 ///
-/// Guest reads use the site's public JSON (the routes gallery-dl
-/// uses): author gallery / likes / folder through
-/// `/api/profile?handle=…&tab=…`, and the submission detail
-/// through `/s/<id>.data`. No browse/search endpoint is
-/// verified, so there is no global home/search: the home grid
-/// shows the signed-in user's own gallery, and search accepts
-/// `user:`/`fav:`/`folder:`/`id:` (see [soFurrySearchQuery]).
+/// Reads use the site's JSON: author gallery / likes / folder
+/// through `/api/profile?handle=…&tab=…`, the submission detail
+/// through `/s/<id>.data`, and global browse/search through
+/// the site's browse/search JSON routes (see
+/// `soFurryBrowsePage` in `post/data/sofurry.dart`; the empty
+/// query is the global home and plain words are text search,
+/// with the PAT/OAuth Bearer sent first when signed in).
 /// Adult content is hidden from guests by the site; a PAT/OAuth
 /// token is retried as Bearer on a refused read, but whether
 /// that unlocks Adult is unverified and never promised.
@@ -34,14 +34,14 @@ const String soFurryPatCreateUrl =
 const String soFurryUnavailableHelp =
     'SoFurry did not answer. Check your connection and try again.';
 
-/// The honest browse/search limit, shown wherever a global
-/// browse or text search is attempted.
-const String soFurryNoBrowseHelp =
-    'SoFurry has no verified browse/search endpoint for the app '
-    'yet, so there is no global home or text search. Open an '
-    'author with user:<handle>, their likes with fav:<handle>, '
-    'a folder with folder:<handle>/<folder-id>, one submission '
-    'with id:<submission-id>, or paste a sofurry.com link.';
+/// Shown when every SoFurry browse/search route fails to
+/// answer with a submission list.
+const String soFurryBrowseFailedHelp =
+    'SoFurry browse/search did not answer. Check your '
+    'connection and try again, or open an author with '
+    'user:<handle>, their likes with fav:<handle>, a folder '
+    'with folder:<handle>/<folder-id>, or one submission '
+    'with id:<submission-id>.';
 
 class SoFurryException implements Exception {
   const SoFurryException(this.message, {this.statusCode, this.error});
@@ -209,7 +209,7 @@ bool soFurryIsWriting(Object? type, [Object? category]) {
   return matches(type) || matches(category);
 }
 
-enum SoFurryQueryKind { home, user, likes, folder, post }
+enum SoFurryQueryKind { home, search, user, likes, folder, post }
 
 class SoFurrySearchQuery {
   const SoFurrySearchQuery({
@@ -219,6 +219,7 @@ class SoFurrySearchQuery {
     this.submissionId,
     this.rating,
     this.writingOnly = false,
+    this.text = '',
   });
 
   final SoFurryQueryKind kind;
@@ -231,12 +232,15 @@ class SoFurrySearchQuery {
 
   /// `type:writing` — keep only Writing submissions.
   final bool writingOnly;
+
+  /// Plain-word text for [SoFurryQueryKind.search].
+  final String text;
 }
 
 /// Translates the Gallery tag box to SoFurry reads.
 ///
-/// - empty: home (the signed-in user's own gallery; guests get
-///   the honest no-browse message from the client)
+/// - empty: global home (browse, newest first)
+/// - plain words: global text search
 /// - `user:<handle>` / `uploader:` / `artist:`: author gallery
 /// - `fav:<handle>` / `likes:<handle>`: that user's likes
 ///   (`fav:me` is resolved by the client to the signed-in user)
@@ -244,8 +248,6 @@ class SoFurrySearchQuery {
 ///   together with `user:<handle>`): one folder
 /// - `id:<submission-id>`: one submission detail
 /// - `rating:s|q|e`, `type:writing`: client-side filters
-/// - plain words: no verified search endpoint, so this throws
-///   [soFurryNoBrowseHelp] instead of inventing a search
 SoFurrySearchQuery soFurrySearchQuery(String tags) {
   String? handle;
   String? likesHandle;
@@ -299,9 +301,6 @@ SoFurrySearchQuery soFurrySearchQuery(String tags) {
     }
   }
 
-  if (words.isNotEmpty) {
-    throw const SoFurryException(soFurryNoBrowseHelp);
-  }
   if (submissionId != null) {
     return SoFurrySearchQuery(
       kind: SoFurryQueryKind.post,
@@ -339,6 +338,14 @@ SoFurrySearchQuery soFurrySearchQuery(String tags) {
       handle: handle,
       rating: rating,
       writingOnly: writingOnly,
+    );
+  }
+  if (words.isNotEmpty) {
+    return SoFurrySearchQuery(
+      kind: SoFurryQueryKind.search,
+      rating: rating,
+      writingOnly: writingOnly,
+      text: words.join(' '),
     );
   }
   return SoFurrySearchQuery(

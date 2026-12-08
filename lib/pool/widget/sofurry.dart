@@ -83,7 +83,8 @@ class _SoFurryFoldersPageState extends State<SoFurryFoldersPage> {
             'SoFurry has no pools in the app. Your folders need '
             'SoFurry sign-in (Personal Access Token or OAuth) — '
             'connect your account in Edit account. As a guest '
-            'you can still open any author with user:<handle>, '
+            'you can still browse/search and open any author '
+            'with user:<handle>, '
             'their likes with fav:<handle> and a folder with '
             'folder:<handle>/<folder-id>.',
             textAlign: TextAlign.center,

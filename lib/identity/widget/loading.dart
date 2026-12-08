@@ -119,7 +119,7 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
           }
         }
       } else if (isDeviantArtHost(host)) {
-        // DeviantArt sign-in is OAuth in the system browser,
+        // DeviantArt sign-in is OAuth in the in-app WebView,
         // run by the form itself (see AccountForm) — this dialog
         // only saves the guest mode (sign-out: revoke + clear)
         // or an unchanged signed-in identity.

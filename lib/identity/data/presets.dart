@@ -75,9 +75,9 @@ class SourcePreset {
   /// fall back from www to the static mirror host).
   bool get isWildDream => isWildDreamHost(host);
 
-  /// Whether the site is SoFurry (official preset: guest
-  /// author/likes/folder/detail JSON, optional PAT or OAuth
-  /// PKCE sign-in; no verified browse/search endpoint).
+  /// Whether the site is SoFurry (official preset:
+  /// browse/search/author/likes/folder/detail JSON, optional
+  /// PAT or OAuth PKCE sign-in).
   bool get isSoFurry => isSoFurryHost(host);
 }
 
@@ -151,13 +151,12 @@ const List<SourcePreset> sourcePresets = [
   // static.zjuapa.com mirror (www walls some networks). See
   // WILDDREAM.md.
   SourcePreset(name: 'WildDream Art', host: 'https://www.wilddream.net'),
-  // SoFurry is an official preset: guest reads use the site's
-  // public JSON (author gallery, likes, folders, submission
-  // detail incl. Writing), and sign-in is the user's own
-  // Personal Access Token or OAuth PKCE (public app id, no
-  // secret embedded). No browse/search endpoint is verified,
-  // so home is the signed-in user's gallery and search is
-  // user:/fav:/folder:/id:. See SOFURRY.md.
+  // SoFurry is an official preset: reads use the site's JSON
+  // (global browse/search home, author gallery, likes,
+  // folders, submission detail incl. Writing), and sign-in is
+  // the user's own Personal Access Token or OAuth PKCE
+  // (public app id, no secret embedded), sent first on
+  // detail/browse. See SOFURRY.md.
   SourcePreset(name: 'SoFurry', host: 'https://sofurry.com'),
 ];
 

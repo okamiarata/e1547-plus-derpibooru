@@ -148,7 +148,7 @@ class _AccountFormState extends State<AccountForm> {
   void submit() {
     if (!formKey.currentState!.validate()) return;
     if (withAuth == null) return;
-    // DeviantArt sign-in is OAuth in the system browser, run
+    // DeviantArt sign-in is OAuth in the in-app WebView, run
     // here instead of the loading dialog: a new source or an
     // expired session connects; an already-connected identity
     // just saves through the dialog below (session kept).
@@ -818,10 +818,10 @@ class _DeviantArtAddInfoCard extends StatelessWidget {
 }
 
 /// Tells the user what SoFurry guest vs sign-in means:
-/// guest reads authors/likes/folders/details (incl. Writing),
-/// sign-in is a Personal Access Token (or OAuth PKCE) for
-/// your own folders/likes. No global browse/search endpoint
-/// is verified, and Adult is hidden from guests.
+/// guest browses/searches and reads authors/likes/folders/
+/// details (incl. Writing), sign-in is a Personal Access
+/// Token (or OAuth PKCE) for your own folders/likes. Adult
+/// is hidden from guests.
 class _SoFurryAddInfoCard extends StatelessWidget {
   const _SoFurryAddInfoCard();
 
@@ -846,10 +846,10 @@ class _SoFurryAddInfoCard extends StatelessWidget {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'As guest you can open authors '
+                    'As guest you can browse the global home, '
+                    'search by text, and open authors '
                     '(user:<handle>), their likes (fav:<handle>), '
                     'folders and submissions, including Writing. '
-                    'There is no global browse or text search yet. '
                     'Signing in with a Personal Access Token '
                     '(SoFurry Settings → Personal Access Tokens, '
                     'never your main password) adds your own '

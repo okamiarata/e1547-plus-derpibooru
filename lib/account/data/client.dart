@@ -638,9 +638,8 @@ class AccountClient with Disposable {
         await SoFurryApiClient(dio: dio, store: soFurrySession).ownFolders();
         return;
       }
-      // Guest: no browse endpoint exists to probe, and probing
-      // a random author would be noise. The preset is complete
-      // as guest; author/likes/folder reads prove themselves.
+      // Guest: no probe — browse/search and author reads
+      // prove themselves on first load.
       return;
     }
     if (isTailspaceHost(identity.host)) {

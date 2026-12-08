@@ -11,7 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 /// SoFurry Gallery tests: query translation, list/detail
 /// parsing (incl. Writing and multi-file children), Remix
-/// unpacking, client endpoints and honest browse limits.
+/// unpacking, browse/search and PAT-first detail.
 /// Payload shapes follow the gallery-dl-verified fields; live
 /// SoFurry can only be proven on the phone/account.
 void main() {
@@ -53,17 +53,11 @@ void main() {
       expect(soFurrySearchQuery('').kind, SoFurryQueryKind.home);
     });
 
-    test('plain words throw the honest no-browse message', () {
-      expect(
-        () => soFurrySearchQuery('wolf'),
-        throwsA(
-          isA<SoFurryException>().having(
-            (e) => e.message,
-            'message',
-            contains('no verified browse/search endpoint'),
-          ),
-        ),
-      );
+    test('plain words are global text search', () {
+      final query = soFurrySearchQuery('blue wolf');
+      expect(query.kind, SoFurryQueryKind.search);
+      expect(query.text, 'blue wolf');
+      expect(soFurrySearchQuery('user:Takkin').kind, SoFurryQueryKind.user);
     });
 
     test('links parse post and user', () {
@@ -180,7 +174,27 @@ void main() {
     test('missing submission throws readable error', () {
       expect(
         () => soFurryPostsFromDetail({'nope': true}),
-        throwsA(isA<SoFurryException>()),
+        throwsA(
+          isA<SoFurryException>().having(
+            (e) => e.message,
+            'message',
+            contains('Sign in with a Personal Access Token'),
+          ),
+        ),
+      );
+      // Already signed in: never ask for a PAT again.
+      expect(
+        () => soFurryPostsFromDetail({'nope': true}, signedIn: true),
+        throwsA(
+          isA<SoFurryException>().having(
+            (e) => e.message,
+            'message',
+            allOf(
+              contains('Your Personal Access Token was sent'),
+              isNot(contains('Sign in with')),
+            ),
+          ),
+        ),
       );
     });
   });
@@ -244,16 +258,47 @@ void main() {
       expect(adapter.requests.last.uri.queryParameters['folder_id'], 'fold1');
     });
 
-    test('guest home and plain search are honest errors', () async {
+    test('guest home and plain search hit browse/search JSON', () async {
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) =>
+              options.uri.path == '/api/browse' ||
+              options.uri.path == '/api/search',
+          (_) => _json({
+            'routeData': {
+              'submissions': {
+                'data': [item('aaa111')],
+                'hasNextPage': false,
+              },
+            },
+          }),
+        ),
+      ]);
+      final PostClient posts = client(adapter);
+      final List<Post> home = await posts.page();
+      expect(home.single.uploaderName, 'somewolf');
+      expect(adapter.requests.last.uri.path, '/api/browse');
+      final List<Post> found = await posts.page(query: {'tags': 'wolf'});
+      expect(found.single.id, home.single.id);
+      expect(adapter.requests.last.uri.path, '/api/search');
+      expect(adapter.requests.last.uri.queryParameters['q'], 'wolf');
+    });
+
+    test('browse with no answering route is one readable error', () async {
       final PostClient posts = client(_FakeAdapter([]));
-      await expectLater(posts.page(), throwsA(isA<SoFurryException>()));
       await expectLater(
-        posts.page(query: {'tags': 'wolf'}),
-        throwsA(isA<SoFurryException>()),
+        posts.page(),
+        throwsA(
+          isA<SoFurryException>().having(
+            (e) => e.message,
+            'message',
+            contains('browse/search did not answer'),
+          ),
+        ),
       );
     });
 
-    test('signed-in home is own gallery; detail fetches .data', () async {
+    test('PAT home browses with Bearer; detail sends Bearer first', () async {
       const Identity signedIn = Identity(
         id: 2,
         host: 'https://sofurry.com',
@@ -266,7 +311,7 @@ void main() {
       );
       final _FakeAdapter adapter = _FakeAdapter([
         (
-          (options) => options.uri.path == '/api/profile',
+          (options) => options.uri.path == '/api/browse',
           (_) => _json({
             'submissions': {
               'data': [item('aaa111')],
@@ -293,8 +338,14 @@ void main() {
       ]);
       final PostClient posts = client(adapter, identity: signedIn);
       final List<Post> home = await posts.page();
-      expect(adapter.requests.first.uri.queryParameters['handle'], 'somewolf');
+      expect(adapter.requests.first.uri.path, '/api/browse');
+      expect(
+        adapter.requests.first.headers['Authorization'],
+        'Bearer test-pat',
+      );
       final Post detail = await posts.get(id: home.single.id);
+      expect(adapter.requests.last.uri.path, '/s/aaa111.data');
+      expect(adapter.requests.last.headers['Authorization'], 'Bearer test-pat');
       expect(detail.description, contains('Full body'));
       expect(isSoFurryPartialPost(detail), isFalse);
     });
