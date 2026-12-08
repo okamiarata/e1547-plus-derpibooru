@@ -129,6 +129,15 @@ class _AvailabilityCheckState extends State<AvailabilityCheck> {
     bool userInitiated = false,
   }) async {
     bool? offerResolve;
+
+    // Website-session sources open their sign-in window
+    // automatically when the session is missing/expired
+    // (Okami 2026-12-07), instead of sending the user back to
+    // Manage Accounts. Direct capture page, dismissible, at
+    // most once per identity+host per app run (see
+    // [AvailabilityResolveGuard.shouldPushAuto]); saving stays
+    // manual on the capture page.
+    bool autoSession = false;
     final client = context.read<Client>();
     final identities = context.read<IdentityClient>();
     final Logger scope = logger.child({'host': client.host});
@@ -136,6 +145,15 @@ class _AvailabilityCheckState extends State<AvailabilityCheck> {
       await client.accounts.available();
       _lastSuccess[client.host] = DateTime.now();
       scope.info('Client is available');
+      final Identity identity = identities.identity;
+      if (identity.username != null &&
+          isPhilomenaHost(client.host) &&
+          !hasPhilomenaWebSession(identity.headers)) {
+        // Likes/votes need the website session; API reads
+        // succeeding must not hide that it is missing.
+        autoSession = true;
+        offerResolve = true;
+      }
     } on TwitterNitterUnavailableException catch (e) {
       // The Nitter instances are down, but the source itself is
       // not: trends and profiles may still load through FxTwitter,
@@ -152,15 +170,21 @@ class _AvailabilityCheckState extends State<AvailabilityCheck> {
     } on BlueskyException catch (_) {
       scope.warn('Bluesky API did not answer the availability check');
     } on PixivSessionExpiredException catch (_) {
-      scope.warn('Pixiv session expired, guest mode still works');
+      scope.warn('Pixiv session expired, opening sign-in');
+      autoSession = true;
+      offerResolve = true;
     } on PixivException catch (_) {
       scope.warn('Pixiv did not answer the availability check');
     } on RedditSessionExpiredException catch (_) {
-      // Guest fallback may still read: no blocking Resolve page,
-      // the amber dot and drawer warning carry this.
-      scope.warn('Reddit session expired or missing, guest may still work');
+      scope.warn('Reddit session expired or missing, opening sign-in');
+      autoSession = true;
+      offerResolve = true;
     } on RedditChallengeException catch (_) {
       scope.warn('Reddit answered with a bot check');
+      if (identities.identity.username != null) {
+        autoSession = true;
+        offerResolve = true;
+      }
     } on RedditRateLimitException catch (_) {
       scope.warn('Reddit rate-limited the availability check');
     } on RedditException catch (_) {
@@ -190,6 +214,7 @@ class _AvailabilityCheckState extends State<AvailabilityCheck> {
       scope.warn('FurAffinity session expired, resolving', {
         'username': e.username,
       });
+      autoSession = true;
       offerResolve = true;
     } on FurAffinityChallengeException catch (_) {
       // FurAffinity answered with a Cloudflare challenge. Offer
@@ -200,6 +225,7 @@ class _AvailabilityCheckState extends State<AvailabilityCheck> {
       // WebView may still refresh, and deleting it only made the
       // next load ask for sign-in again.
       scope.warn('FurAffinity behind a Cloudflare challenge, resolving');
+      autoSession = true;
       offerResolve = true;
     } on ClientException catch (e, stacktrace) {
       if (CancelToken.isCancel(e)) {
@@ -251,6 +277,13 @@ class _AvailabilityCheckState extends State<AvailabilityCheck> {
 
     if (offerResolve case final bool offerResolve) {
       final String host = client.host;
+      if (autoSession &&
+          !AvailabilityResolveGuard.shouldPushAuto(
+            '${identities.identity.id}@$host',
+            userInitiated: userInitiated,
+          )) {
+        return;
+      }
       if (!AvailabilityResolveGuard.shouldPush(
         host,
         userInitiated: userInitiated,
@@ -259,11 +292,13 @@ class _AvailabilityCheckState extends State<AvailabilityCheck> {
       }
       final Future<Object?>? pushed = widget.navigatorKey.currentState?.push(
         MaterialPageRoute(
-          builder: (context) => HostUnavailablePage(
-            offerResolve: offerResolve,
-            resolvePage: (context) =>
-                hostSessionCapturePage(context, identities.identity),
-          ),
+          builder: (context) => autoSession
+              ? hostSessionCapturePage(context, identities.identity)
+              : HostUnavailablePage(
+                  offerResolve: offerResolve,
+                  resolvePage: (context) =>
+                      hostSessionCapturePage(context, identities.identity),
+                ),
         ),
       );
       if (pushed == null) return;
@@ -305,10 +340,22 @@ class AvailabilityResolveGuard {
   static String? _openHost;
   static final Map<String, DateTime> _lastPush = {};
 
+  /// Identity+host keys whose automatic sign-in window was
+  /// already offered this app run: dismissing it must not
+  /// reopen it on the next remount/probe (no loops). Manual
+  /// paths (drawer warning, Edit account, Resolve) stay.
+  static final Set<String> _autoAttempted = {};
+
   @visibleForTesting
   static void reset() {
     _openHost = null;
     _lastPush.clear();
+    _autoAttempted.clear();
+  }
+
+  static bool shouldPushAuto(String key, {bool userInitiated = false}) {
+    if (userInitiated) return true;
+    return _autoAttempted.add(key);
   }
 
   static bool shouldPush(String host, {bool userInitiated = false}) {

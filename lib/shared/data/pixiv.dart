@@ -114,23 +114,22 @@ String? pixivLoggedInUserId(String html) {
     r'<script[^>]*id="__NEXT_DATA__"[^>]*>(.*?)</script>',
     dotAll: true,
   ).firstMatch(html);
-  if (match == null) return null;
   try {
-    final Object? decoded = jsonDecode(match.group(1)!);
-    if (decoded is! Map) return null;
+    final Object? decoded = match == null ? null : jsonDecode(match.group(1)!);
+    if (decoded is! Map) throw const FormatException('no self user');
     final Object? props = decoded['props'];
-    if (props is! Map) return null;
+    if (props is! Map) throw const FormatException('no self user');
     final Object? pageProps = props['pageProps'];
-    if (pageProps is! Map) return null;
+    if (pageProps is! Map) throw const FormatException('no self user');
     final Object? serialized = pageProps['serverSerializedPreloadedState'];
     final Object? state = serialized is String
         ? jsonDecode(serialized)
         : serialized;
-    if (state is! Map) return null;
+    if (state is! Map) throw const FormatException('no self user');
     final Object? userData = state['userData'];
-    if (userData is! Map) return null;
+    if (userData is! Map) throw const FormatException('no self user');
     final Object? self = userData['self'];
-    if (self is! Map) return null;
+    if (self is! Map) throw const FormatException('no self user');
     final Object? pixivId = self['pixivId'];
     if (pixivId is String && pixivId.trim().isNotEmpty) {
       return pixivId.trim();
@@ -140,7 +139,21 @@ String? pixivLoggedInUserId(String html) {
     if (id is String && id.trim().isNotEmpty) return id.trim();
     if (id is num) return id.toInt().toString();
   } on FormatException {
-    return null;
+    // Fall through to the marker scan below.
+  }
+  // Phone evidence 2026-12-07: the signed-in mobile home
+  // carries no userData.self the strict walk finds, so the
+  // check stayed dark. Scan for a self/current-user object
+  // naming its id (spacing varies; author pixivIds elsewhere
+  // in the page must not count).
+  for (final RegExp pattern in [
+    RegExp(r'"self"\s*:\s*\{[^}]*"pixivId"\s*:\s*"?(\d+)'),
+    RegExp(r'"self"\s*:\s*\{[^}]*"id"\s*:\s*"?(\d+)'),
+    RegExp(r'"currentUser"\s*:\s*\{[^}]*"id"\s*:\s*"?(\d+)'),
+    RegExp(r'"userData"\s*:\s*\{[^}]*"pixivId"\s*:\s*"?(\d+)'),
+  ]) {
+    final String? id = pattern.firstMatch(html)?.group(1);
+    if (id != null && id.isNotEmpty) return id;
   }
   return null;
 }
@@ -191,11 +204,21 @@ bool pixivCaptureSessionReady({
   final String? userId = pixivLoggedInUserId(pageHtml);
   if (userId != null) return userId == sessionUserId;
   final String lower = pageHtml.toLowerCase();
+  // Signed-in mobile home markers (phone evidence 2026-12-07:
+  // "Latest works for you", mail/bell/search header, no
+  // logout/mypage text and no __NEXT_DATA__ self user).
   return lower.contains('logout') ||
       lower.contains('/users/$sessionUserId') ||
       lower.contains('mypage') ||
-      lower.contains('"pixivId":"$sessionUserId"'.toLowerCase()) ||
-      lower.contains('"pixivId":$sessionUserId'.toLowerCase());
+      lower.contains('latest works for you') ||
+      RegExp(
+        r'"pixivId"\s*:\s*"?'
+        '$sessionUserId'
+        r'\b',
+        caseSensitive: false,
+      ).hasMatch(pageHtml) ||
+      RegExp(r'"isLoggedIn"\s*:\s*true').hasMatch(pageHtml) ||
+      lower.contains('/bookmark') && lower.contains('following');
 }
 
 /// The CSRF token (`api.token` in `#__NEXT_DATA__`) a Pixiv page
@@ -205,9 +228,8 @@ String? pixivCsrfToken(String html) {
     r'<script[^>]*id="__NEXT_DATA__"[^>]*>(.*?)</script>',
     dotAll: true,
   ).firstMatch(html);
-  if (match == null) return null;
   try {
-    final Object? decoded = jsonDecode(match.group(1)!);
+    final Object? decoded = match == null ? null : jsonDecode(match.group(1)!);
     if (decoded is! Map) return null;
     final Object? props = decoded['props'];
     if (props is! Map) return null;

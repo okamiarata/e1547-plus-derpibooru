@@ -110,6 +110,26 @@ void main() {
       );
     });
 
+    test('signed-in mobile home lights it (phone 2026-12-07)', () {
+      // Home logueado sin __NEXT_DATA__ self ni logout/mypage:
+      // "Latest works for you" + signed PHPSESSID.
+      expect(
+        pixivCaptureSessionReady(
+          cookies: const {'PHPSESSID': '4242_token'},
+          pageHtml:
+              '<html><body><nav>Home Illustrations Manga</nav> '
+              '<h2>Latest works for you</h2></body></html>',
+        ),
+        isTrue,
+      );
+      expect(
+        pixivLoggedInUserId(
+          '<script>{"userData":{"self": {"pixivId": "4242"}}}</script>',
+        ),
+        '4242',
+      );
+    });
+
     test('guest mint or stale user stays dark', () {
       // The phone evidence: the capture saved and closed before
       // confirmation settled, then failed with an expired browser
@@ -143,6 +163,32 @@ void main() {
           cookies: const {'reddit_session': 'abc', 'token_v2': 'tok'},
           pageHtml: signedIn,
           pageUrl: 'https://old.reddit.com/',
+        ),
+        isTrue,
+      );
+    });
+
+    test('shreddit signed-in home lights it / detours to old', () {
+      // Phone evidence 2026-12-07: modern home signed in
+      // (notifications + avatar), check stayed dark.
+      const String shreddit =
+          '<html><body><shreddit-app user-logged-in> '
+          '<a aria-label="Open inbox notifications"></a> '
+          '<a href="/user/tester/"><img alt="u/tester avatar"></a> '
+          '</shreddit-app></body></html>';
+      expect(
+        redditCaptureSessionReady(
+          cookies: const {'reddit_session': 'abc', 'token_v2': 'tok'},
+          pageHtml: shreddit,
+          pageUrl: 'https://www.reddit.com/',
+        ),
+        isTrue,
+      );
+      expect(
+        redditCaptureNeedsOldReddit(
+          presentCookieNames: const ['token_v2'],
+          pageHtml: shreddit,
+          pageUrl: 'https://www.reddit.com/',
         ),
         isTrue,
       );

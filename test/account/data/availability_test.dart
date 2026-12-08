@@ -862,6 +862,21 @@ void main() {
       expect(AvailabilityResolveGuard.shouldPush('https://e621.net'), isTrue);
     });
 
+    test('automatic sign-in opens once per identity+host', () {
+      const String key = '7@https://www.pixiv.net';
+      expect(AvailabilityResolveGuard.shouldPushAuto(key), isTrue);
+      // Dismissed: remounts/probes never reopen it (no loop).
+      expect(AvailabilityResolveGuard.shouldPushAuto(key), isFalse);
+      expect(
+        AvailabilityResolveGuard.shouldPushAuto(key, userInitiated: true),
+        isTrue,
+      );
+      expect(
+        AvailabilityResolveGuard.shouldPushAuto('8@https://www.pixiv.net'),
+        isTrue,
+      );
+    });
+
     test('the cooldown expires and the next check may push again', () {
       const String host = 'https://furaffinity.net';
       AvailabilityResolveGuard.markPushed(host);
@@ -1034,29 +1049,32 @@ void main() {
 
       await tester.pumpWidget(tree(const ValueKey(1)));
       // The probe is deferred behind the first post page.
-      await tester.pump(const Duration(seconds: 3));
-      await tester.pumpAndSettle();
-      expect(find.byType(HostUnavailablePage), findsOneWidget);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Sign in on furaffinity.net'), findsOneWidget);
 
       // A remount re-runs the check: no second page stacks.
       await tester.pumpWidget(tree(const ValueKey(2)));
-      await tester.pump(const Duration(seconds: 3));
-      await tester.pumpAndSettle();
-      expect(find.byType(HostUnavailablePage), findsOneWidget);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Sign in on furaffinity.net'), findsOneWidget);
 
       // The user closes the page; an immediate re-check stays quiet.
       await tester.tap(find.byType(CloseButton));
-      await tester.pumpAndSettle();
-      expect(find.byType(HostUnavailablePage), findsNothing);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Sign in on furaffinity.net'), findsNothing);
       await tester.pumpWidget(tree(const ValueKey(3)));
-      await tester.pump(const Duration(seconds: 3));
-      await tester.pumpAndSettle();
-      expect(find.byType(HostUnavailablePage), findsNothing);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Sign in on furaffinity.net'), findsNothing);
 
-      // Past the cooldown, the next re-check pushes again —
-      // exactly once. The cooldown runs on real time, so the test
-      // expires it through the guard's test hook instead of
-      // pumping: a fake pump never advances `DateTime.now()`.
+      // Past the cooldown the automatic sign-in still does not
+      // reopen: it opens once per identity+host per app run
+      // (Okami 2026-12-07, no loops after dismissing).
       AvailabilityResolveGuard.debugExpireCooldown(faClient.host);
       await tester.pumpWidget(tree(const ValueKey(4)));
       // The re-check probe is paced (up to 1s between FurAffinity
@@ -1064,8 +1082,9 @@ void main() {
       // before settling, or the probe is still pending at the
       // expect below.
       await tester.pump(const Duration(seconds: 4));
-      await tester.pumpAndSettle();
-      expect(find.byType(HostUnavailablePage), findsOneWidget);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Sign in on furaffinity.net'), findsNothing);
 
       await tester.pumpWidget(const SizedBox.shrink());
     });

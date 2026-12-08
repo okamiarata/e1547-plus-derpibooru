@@ -472,6 +472,17 @@ String? _validRedditUsername(String? value) {
 /// affordance on the page), the old-Reddit config blob
 /// (`"logged": true` / a non-empty `"modhash"` next to
 /// `"user": "<name>"`), and the current website's bootstrap
+/// Whether a modern shreddit page carries logged-in markers
+/// (app element / notifications header) even when it never
+/// names the user in a shape [redditLoggedInUsername] reads.
+bool redditShredditLoggedIn(String html) =>
+    RegExp(r'user-logged-in|is-logged-in\s*=\s*"true"').hasMatch(html) ||
+    (html.contains('shreddit-app') &&
+        RegExp(
+          r'aria-label="[^"]*(notifications|inbox)',
+          caseSensitive: false,
+        ).hasMatch(html));
+
 /// (`"isLoggedIn": true` with a current-user username).
 String? redditLoggedInUsername(String html) {
   if (html.isEmpty || isRedditChallengeHtml(html)) return null;
@@ -495,6 +506,27 @@ String? redditLoggedInUsername(String html) {
     ).firstMatch(html);
     final String? name = _validRedditUsername(user?.group(1));
     if (name != null) return name;
+  }
+
+  // Modern shreddit home (phone evidence 2026-12-07: signed
+  // in with notifications/avatar, check stayed dark): the app
+  // element and header carry logged-in markers instead of the
+  // old config JSON.
+  if (redditShredditLoggedIn(html)) {
+    for (final RegExp pattern in [
+      RegExp(
+        r'href="[^"]*/user/([^"/]+)/?"[^>]*>\s*<img',
+        caseSensitive: false,
+      ),
+      RegExp(r'alt="u/([A-Za-z0-9_-]+)(?: avatar)?"', caseSensitive: false),
+      RegExp(r'"username"\s*:\s*"([^"]+)"'),
+      RegExp(r'/user/([A-Za-z0-9_-]+)/submitted'),
+    ]) {
+      final String? name = _validRedditUsername(
+        pattern.firstMatch(html)?.group(1),
+      );
+      if (name != null) return name;
+    }
   }
 
   if (RegExp(r'"isLoggedIn"\s*:\s*true').hasMatch(html)) {
@@ -532,7 +564,8 @@ bool redditCaptureProof({
   if (isRedditChallengeHtml(pageHtml) || isRedditLoginHtml(pageHtml)) {
     return false;
   }
-  return redditLoggedInUsername(pageHtml) != null;
+  return redditLoggedInUsername(pageHtml) != null ||
+      redditShredditLoggedIn(pageHtml);
 }
 
 /// Whether a Reddit capture is complete enough to enable the
@@ -586,6 +619,7 @@ bool redditCaptureNeedsOldReddit({
     return false;
   }
   return redditLoggedInUsername(pageHtml) != null ||
+      redditShredditLoggedIn(pageHtml) ||
       RegExp(r'"isLoggedIn"\s*:\s*true').hasMatch(pageHtml);
 }
 
@@ -597,7 +631,9 @@ bool redditCaptureNeedsOldReddit({
 /// `reddit_session` on it that must never overwrite the stored
 /// session.
 bool redditResponseProvesSession({required String path, Object? data}) {
-  if (data is String) return redditLoggedInUsername(data) != null;
+  if (data is String) {
+    return redditLoggedInUsername(data) != null || redditShredditLoggedIn(data);
+  }
   if (path.contains('/api/me')) {
     if (data is Map) {
       final Object? inner = data['data'];

@@ -487,6 +487,17 @@ bool isCloudflareCookie(String name) {
 List<String> captureUrlsForHost(String host, {String? currentUrl}) {
   final String origin = normalizeHostUrl(host);
   final List<String> urls = [origin];
+  if (isPixivHost(host)) {
+    // Login lives on accounts.pixiv.net, the session is read
+    // on www.pixiv.net; harvest both or a signed-in capture
+    // can still miss PHPSESSID.
+    for (final String url in const [
+      'https://www.pixiv.net',
+      'https://accounts.pixiv.net',
+    ]) {
+      if (!urls.contains(url)) urls.add(url);
+    }
+  }
   if (isRedditHost(host)) {
     // The session is minted on www.reddit.com but read on
     // old.reddit.com; cookies set host-only for either one are
@@ -500,6 +511,7 @@ List<String> captureUrlsForHost(String host, {String? currentUrl}) {
   }
   final Uri? uri = Uri.tryParse(origin);
   if (!isRedditHost(host) &&
+      !isPixivHost(host) &&
       uri != null &&
       uri.host.isNotEmpty &&
       !uri.host.startsWith('www.')) {
