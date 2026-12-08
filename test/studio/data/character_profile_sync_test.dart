@@ -129,7 +129,57 @@ void main() {
       );
     });
 
-    test('never touches kinks: a page full of them parses the same', () {
+    test('full profile: BBCode blocks, images, columns, kinks', () {
+      const String html = '''
+<html><head><title>F-list - Never</title></head><body>
+<span class="taglabel">Gender</span>: Male-Herm<br/>
+<span class="taglabel">Species</span>: Goetia<br/>
+<span class="taglabel">Apparent Age:</span> 38<br/>
+<span class="taglabel">Build:</span> Thin<br/>
+<span class="taglabel">Desired RP length:</span> No preference<br/>
+<span class="taglabel">Dom/Sub Role:</span> Usually submissive<br/>
+<span class="taglabel">Position:</span> Usually Bottom<br/>
+<div id="tabs-1"><div class='FormattedBlock'>[center][b][color=blue]Stolas[/color][/b][/center]<br/>[img=4704888]StolasBel[/img]<br/>[collapse=Headcanons]General Facts<br/>- Loyal.[/collapse]</div></div>
+<img src="https://static.f-list.net/images/avatar/never.png" width="100" height="100"/>
+<img src="https://static.f-list.net/images/charimage/4704888.jpg"/>
+<img src="https://static.f-list.net/images/charimage/111.jpg"/>
+<div><div>Fave</div><ul><li>Drama</li><li>Rock Bottom</li></ul></div>
+<div><div>Yes</div><ul><li>Hugs</li></ul></div>
+<div><div>Maybe</div><ul><li>Rain</li></ul></div>
+<div><div>No</div><ul><li>Disgrace</li></ul></div>
+</body></html>''';
+      final CharacterProfileSyncResult result = parseFListCharacterHtml(
+        html,
+        'never the problem',
+      );
+      expect(result.description, isNot(contains('[color')));
+      expect(result.description, contains('Stolas'));
+      expect(result.images.length, 3);
+      expect(
+        result.infoBlocks.any(
+          (b) => b.type == JournalBlockType.heading && b.text == 'Headcanons',
+        ),
+        isTrue,
+      );
+      expect(
+        result.infoBlocks.any((b) => b.type == JournalBlockType.image),
+        isTrue,
+      );
+      expect(result.appearance, contains('Build: Thin'));
+      expect(result.isRoleplay, isTrue);
+      expect(result.roleplayBlocks, isNotEmpty);
+      expect(result.isNsfw, isTrue);
+      expect(result.nsfwFetishes, contains('Fave: Drama, Rock Bottom'));
+      expect(result.nsfwAllowed, contains('Hugs'));
+      expect(result.nsfwNotAllowed, 'Disgrace');
+      final StudioCharacter applied = result.applyTo(
+        StudioCharacter(name: 'x'),
+      );
+      expect(applied.infoBlocks, isNotEmpty);
+      expect(applied.isNsfw, isTrue);
+    });
+
+    test('kink text outside Fave/Yes/Maybe/No stays out', () {
       final CharacterProfileSyncResult result = parseFListCharacterHtml(
         _fListProfileHtml.replaceFirst(
           '</body>',

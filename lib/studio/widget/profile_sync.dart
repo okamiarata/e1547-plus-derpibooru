@@ -313,6 +313,22 @@ class _PreviewCard extends StatelessWidget {
       ('Description', result.description),
       ('Lore (Wolfery about)', result.lore),
       ('Avatar', result.images.isEmpty ? '' : result.images.first.path),
+      (
+        'Images',
+        result.images.length > 1 ? '${result.images.length} images' : '',
+      ),
+      ('Appearance', result.appearance),
+      (
+        'Overview blocks',
+        result.infoBlocks.isEmpty
+            ? ''
+            : '${result.infoBlocks.length} wiki-style blocks',
+      ),
+      (
+        'Roleplay preferences',
+        result.roleplayBlocks.isEmpty ? '' : 'Imported to Roleplay column',
+      ),
+      ('Kinks (Fave/Yes/Maybe/No)', result.nsfwFetishes),
       ('Roleplay tags (preview only, not applied)', result.tags.join(', ')),
     ].where((row) => row.$2.isNotEmpty).toList();
     return Card(

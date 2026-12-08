@@ -518,6 +518,28 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
         // Wolfery (see `CharacterSource.of`). The tags are
         // untouched: this is the profile origin, not the tag
         // origin.
+        if (result.appearance.isNotEmpty) {
+          _appearanceController.text = result.appearance;
+        }
+        if (result.nsfwFetishes.isNotEmpty) {
+          _nsfwFetishesController.text = result.nsfwFetishes;
+        }
+        if (result.nsfwGenitals.isNotEmpty) {
+          _nsfwGenitalsController.text = result.nsfwGenitals;
+        }
+        if (result.nsfwAllowed.isNotEmpty) {
+          _nsfwAllowedController.text = result.nsfwAllowed;
+        }
+        if (result.nsfwNotAllowed.isNotEmpty) {
+          _nsfwNotAllowedController.text = result.nsfwNotAllowed;
+        }
+        if (result.infoBlocks.isNotEmpty) _infoBlocks = result.infoBlocks;
+        if (result.roleplayBlocks.isNotEmpty) {
+          _roleplayBlocks = result.roleplayBlocks;
+        }
+        if (result.nsfwBlocks.isNotEmpty) _nsfwBlocks = result.nsfwBlocks;
+        if (result.isRoleplay) _isRoleplay = true;
+        if (result.isNsfw) _isNsfw = true;
         _profileSource = result.source;
         _profileSyncMessage =
             'Profile synced from ${result.source} — review the fields '

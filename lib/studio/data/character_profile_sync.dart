@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:e1547/shared/data/sha256.dart';
 import 'package:e1547/studio/data/character.dart';
+import 'package:e1547/studio/data/journal_block.dart';
+import 'package:e1547/studio/data/wiki_article.dart';
 import 'package:html/dom.dart';
 import 'package:html/parser.dart' show parse, parseFragment;
 
@@ -18,12 +20,15 @@ import 'package:html/parser.dart' show parse, parseFragment;
 /// `CharacterProfileSyncResult.applyTo` and the sync dialog).
 /// Credentials are passed per call and never stored anywhere.
 ///
-/// What is imported — only safe profile fields: name, species,
-/// gender, sexuality, pronouns, description, lore (Wolfery
-/// "about") and the avatar image URL. Explicit/NSFW content is
-/// excluded by construction: the parsers never read f-list kinks
-/// or custom kinks, and Wolfery tags are shown in the preview
-/// but never written to the character's tags.
+/// What is imported: name, species, gender, sexuality,
+/// pronouns, description, lore (Wolfery "about"), images, and
+/// for F-List the full profile mapped to the character columns
+/// (Okami 2026-12-08): overview as wiki-style Journal blocks
+/// (BBCode rendered, inline images kept), general details to
+/// Appearance, RPing preferences to the Roleplay column, and
+/// sexual details + kinks (Fave/Yes/Maybe/No) to the NSFW
+/// column. Wolfery tags are shown in the preview but never
+/// written to the character's tags.
 ///
 /// ## f-list.net — VERIFIED live 2026-12-03 (curl)
 /// - The public profile page `https://www.f-list.net/c/<name>`
@@ -39,9 +44,10 @@ import 'package:html/parser.dart' show parse, parseFragment;
 ///   `.php`). The eribo function names the research inferred
 ///   those paths from do not map to real routes, so the JSON API
 ///   path is NOT implemented — do not invent endpoints.
-/// - Profile images beyond the avatar load through JavaScript
-///   (`Character_displayImages()`), so v1 imports the avatar
-///   only (`<img width="100" height="100">`).
+/// - Profile images: avatar (`<img width="100" height="100">`),
+///   inline description images, and every static.f-list.net
+///   image in the page (Images tab) are imported; related
+///   characters' avatars are excluded.
 ///
 /// ## wolfery.com — PARTIALLY verified 2026-12-03
 /// - `wss://api.wolfery.com` answers `101 Switching Protocols`
@@ -88,6 +94,16 @@ class CharacterProfileSyncResult {
     this.pronouns = '',
     this.lore = '',
     this.images = const [],
+    this.infoBlocks = const [],
+    this.roleplayBlocks = const [],
+    this.nsfwBlocks = const [],
+    this.appearance = '',
+    this.nsfwFetishes = '',
+    this.nsfwGenitals = '',
+    this.nsfwAllowed = '',
+    this.nsfwNotAllowed = '',
+    this.isRoleplay = false,
+    this.isNsfw = false,
     this.tags = const [],
     this.imageRid,
     required this.source,
@@ -112,6 +128,18 @@ class CharacterProfileSyncResult {
   /// Avatar / image URLs (only values that are real http URLs).
   final List<CharacterImage> images;
 
+  /// Wiki-style overview blocks (F-List description rendered).
+  final List<JournalBlock> infoBlocks;
+  final List<JournalBlock> roleplayBlocks;
+  final List<JournalBlock> nsfwBlocks;
+  final String appearance;
+  final String nsfwFetishes;
+  final String nsfwGenitals;
+  final String nsfwAllowed;
+  final String nsfwNotAllowed;
+  final bool isRoleplay;
+  final bool isNsfw;
+
   /// Roleplay tags from the source (preview only, never applied).
   final List<String> tags;
 
@@ -135,7 +163,9 @@ class CharacterProfileSyncResult {
       sexuality.isNotEmpty ||
       pronouns.isNotEmpty ||
       lore.isNotEmpty ||
-      images.isNotEmpty;
+      images.isNotEmpty ||
+      infoBlocks.isNotEmpty ||
+      nsfwFetishes.isNotEmpty;
 
   /// Returns [existing] with the imported fields applied: a field
   /// is only overwritten when the result carries a non-empty
@@ -159,6 +189,16 @@ class CharacterProfileSyncResult {
       pronouns: pronouns.isNotEmpty ? pronouns : null,
       lore: lore.isNotEmpty ? lore : null,
       images: images,
+      infoBlocks: infoBlocks.isNotEmpty ? infoBlocks : null,
+      roleplayBlocks: roleplayBlocks.isNotEmpty ? roleplayBlocks : null,
+      nsfwBlocks: nsfwBlocks.isNotEmpty ? nsfwBlocks : null,
+      appearance: appearance.isNotEmpty ? appearance : null,
+      nsfwFetishes: nsfwFetishes.isNotEmpty ? nsfwFetishes : null,
+      nsfwGenitals: nsfwGenitals.isNotEmpty ? nsfwGenitals : null,
+      nsfwAllowed: nsfwAllowed.isNotEmpty ? nsfwAllowed : null,
+      nsfwNotAllowed: nsfwNotAllowed.isNotEmpty ? nsfwNotAllowed : null,
+      isRoleplay: isRoleplay ? true : null,
+      isNsfw: isNsfw ? true : null,
       profileSource: source,
     );
   }
@@ -196,7 +236,6 @@ String fListProfileUrl(String name) =>
 /// the description in `#tabs-1 .FormattedBlock`, and the avatar
 /// as the 100×100 image under `/images/avatar/`.
 ///
-/// Kinks are never read: no selector here touches them.
 ///
 /// Throws [CharacterProfileSyncException] when the page is the
 /// 18+ warning interstitial, a 404 page, or carries no safe
@@ -216,80 +255,283 @@ CharacterProfileSyncResult parseFListCharacterHtml(String html, String name) {
       'No character named "$name" on F-List.',
     );
   }
-  String species = '';
-  String genderIdentity = '';
-  String sexuality = '';
-  String pronouns = '';
-  // The same infotags appear twice on the page (sidebar statbox
-  // and the Info tab): the first non-empty value per label wins.
+  // Every infotag on the page (sidebar + Info tab), first
+  // non-empty value per label: general details, RPing
+  // preferences and sexual details all map below.
+  final Map<String, String> info = {};
   for (final Element label in doc.querySelectorAll('span.taglabel')) {
     final String key = label.text
         .trim()
         .replaceAll(RegExp(r':\s*$'), '')
         .toLowerCase();
     final String value = _infotagValue(label);
-    if (value.isEmpty) continue;
-    switch (key) {
-      case 'species':
-        species = species.isEmpty ? value : species;
-      case 'gender':
-        genderIdentity = genderIdentity.isEmpty ? value : genderIdentity;
-      case 'orientation':
-        sexuality = sexuality.isEmpty ? value : sexuality;
-      case 'pronouns':
-        pronouns = pronouns.isEmpty ? value : pronouns;
-    }
+    if (value.isNotEmpty) info.putIfAbsent(key, () => value);
   }
-  String description = '';
+  String lines(List<String> keys) => [
+    for (final String key in keys)
+      if ((info[key] ?? '').isNotEmpty)
+        '${key[0].toUpperCase()}${key.substring(1)}: ${info[key]}',
+  ].join('\n');
+
   final Element? block =
       doc.querySelector('#tabs-1 .FormattedBlock') ??
       doc.querySelector('.FormattedBlock');
-  if (block != null) {
-    // `<br>` is the paragraph separator in the rendered
-    // description; turn it into a newline before taking the
-    // text, which also decodes the HTML entities.
-    final String withBreaks = block.innerHtml.replaceAll(
-      RegExp(r'<br\s*/?>', caseSensitive: false),
-      '\n',
-    );
-    description = parseFragment(withBreaks).text ?? '';
-    description = description
-        .split('\n')
-        .map((line) => line.trim())
-        .join('\n')
-        .replaceAll(RegExp(r'\n{3,}'), '\n\n')
-        .trim();
-  }
+  final String rawDescription = block == null
+      ? ''
+      : (parseFragment(
+                  block.innerHtml.replaceAll(
+                    RegExp(r'<br\s*/?>', caseSensitive: false),
+                    '\n',
+                  ),
+                ).text ??
+                '')
+            .split('\n')
+            .map((line) => line.trim())
+            .join('\n')
+            .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+            .trim();
+
+  // Images: avatar first, then inline + Images-tab images.
+  // Related characters' avatars (not 100x100) are excluded.
   final List<CharacterImage> images = [];
+  final Set<String> seenImages = {};
+  void addImage(String src) {
+    final String url = src.startsWith('//') ? 'https:$src' : src;
+    if (!url.startsWith('http') || !seenImages.add(url)) return;
+    images.add(CharacterImage.url(url));
+  }
+
   for (final Element img in doc.querySelectorAll('img')) {
     final String src = img.attributes['src'] ?? '';
-    if (!src.startsWith('https://static.f-list.net/images/avatar/')) {
-      continue;
-    }
-    // The profile avatar is the 100×100 image; the other avatar
-    // images on the page are related characters or templates.
-    if (img.attributes['width'] == '100' && img.attributes['height'] == '100') {
-      images.add(CharacterImage.url(src));
+    if (src.contains('/images/avatar/') &&
+        img.attributes['width'] == '100' &&
+        img.attributes['height'] == '100') {
+      addImage(src);
       break;
     }
   }
+  for (final Element img in doc.querySelectorAll('img')) {
+    final String src = img.attributes['src'] ?? '';
+    if (!src.contains('static.f-list.net')) continue;
+    if (src.contains('/images/avatar/')) continue;
+    addImage(src);
+  }
+  // Image URLs embedded in scripts (Images tab data).
+  for (final RegExpMatch match in RegExp(
+    r'https://static\.f-list\.net/images/[^\s"'
+    r"'\\<>]+",
+  ).allMatches(html)) {
+    final String url = match.group(0)!;
+    if (url.contains('/images/avatar/')) continue;
+    addImage(url);
+  }
+
+  // Overview as wiki-style blocks: rendered HTML when the page
+  // carries it, BBCode converted when it carries raw BBCode
+  // (phone evidence 2026-12-08: description imported as raw
+  // [center][color=...] text with [img=id] placeholders).
+  List<JournalBlock> infoBlocks = const [];
+  String description = rawDescription;
+  if (block != null &&
+      block.querySelector('img, a, b, i, blockquote') != null) {
+    infoBlocks =
+        wikiArticleBlocksFromHtml(
+              block.innerHtml,
+              baseUrl: 'https://www.f-list.net',
+            )
+            .where(
+              (b) =>
+                  b.type != JournalBlockType.text || b.text.trim().isNotEmpty,
+            )
+            .toList();
+  }
+  if (RegExp(
+    r'\[(?:b|i|center|color|quote|collapse|img)[=\]]',
+  ).hasMatch(rawDescription)) {
+    infoBlocks = fListBbCodeBlocks(
+      rawDescription,
+      images: images,
+      profileUrl: fListProfileUrl(name),
+    );
+    description = fListBbCodePlainText(rawDescription);
+  }
+  if (infoBlocks.isEmpty && description.isNotEmpty) {
+    infoBlocks = [
+      for (final String para in description.split(RegExp(r'\n\s*\n')))
+        if (para.trim().isNotEmpty) JournalBlock.text(para.trim()),
+    ];
+  }
+  // Gallery grid at the end of the overview, wiki style.
+  final List<JournalBlock> gallery = [
+    for (final CharacterImage image in images.skip(1))
+      JournalBlock.image(kind: 'url', value: image.path),
+  ];
+  if (gallery.length > 1) {
+    infoBlocks = [
+      ...infoBlocks,
+      JournalBlock.heading('Images'),
+      JournalBlock.grid(gallery),
+    ];
+  }
+
+  final Map<String, List<String>> kinks = _fListKinks(doc);
+  String kinkLine(String key) =>
+      (kinks[key] ?? const []).isEmpty ? '' : '$key: ${kinks[key]!.join(', ')}';
+  final String fetishes = [
+    kinkLine('Fave'),
+    kinkLine('Yes'),
+    kinkLine('Maybe'),
+    kinkLine('No'),
+  ].where((line) => line.isNotEmpty).join('\n');
+  final String sexual = lines(['dom/sub role', 'position']);
+  final String rp = lines([
+    'desired post length',
+    'desired rp length',
+    'desired rp method',
+    'grammar competence',
+    'language preference',
+    'post perspective',
+  ]);
+
   final CharacterProfileSyncResult result = CharacterProfileSyncResult(
     name: name,
-    species: species,
+    species: info['species'] ?? '',
     description: description,
-    genderIdentity: genderIdentity,
-    sexuality: sexuality,
-    pronouns: pronouns,
+    genderIdentity: info['gender'] ?? '',
+    sexuality: info['orientation'] ?? '',
+    pronouns: info['pronouns'] ?? '',
     images: images,
+    infoBlocks: infoBlocks,
+    roleplayBlocks: rp.isEmpty
+        ? const []
+        : [JournalBlock.heading('RPing preferences'), JournalBlock.text(rp)],
+    nsfwBlocks: sexual.isEmpty
+        ? const []
+        : [JournalBlock.heading('Sexual details'), JournalBlock.text(sexual)],
+    appearance: lines(['apparent age', 'build', 'height/length']),
+    nsfwFetishes: fetishes,
+    nsfwGenitals: info['genitals'] ?? '',
+    nsfwAllowed: [
+      ...(kinks['Fave'] ?? const []),
+      ...(kinks['Yes'] ?? const []),
+    ].join(', '),
+    nsfwNotAllowed: (kinks['No'] ?? const []).join(', '),
+    isRoleplay: rp.isNotEmpty,
+    isNsfw: fetishes.isNotEmpty || sexual.isNotEmpty,
     source: 'f-list.net',
     link: fListProfileUrl(name),
   );
   if (!result.hasImportableFields) {
     throw CharacterProfileSyncException(
-      'The F-List profile of "$name" has no safe fields to import.',
+      'The F-List profile of "$name" has no fields to import.',
     );
   }
   return result;
+}
+
+/// Kink lists by Fave / Yes / Maybe / No, read defensively:
+/// a heading element with that exact text, kinks in its
+/// container's list items / links.
+Map<String, List<String>> _fListKinks(Document doc) {
+  final Map<String, List<String>> result = {};
+  for (final String key in const ['Fave', 'Yes', 'Maybe', 'No']) {
+    for (final Element el in doc.querySelectorAll('div, td, th, span, b')) {
+      if (el.text.trim() != key) continue;
+      final Element? container = el.parent;
+      if (container == null) continue;
+      final List<String> items = [];
+      for (final Element item in container.querySelectorAll('li, a')) {
+        final String text = item.text.trim().replaceFirst(RegExp(r'^\*'), '');
+        if (text.isNotEmpty && text != key && !items.contains(text)) {
+          items.add(text);
+        }
+      }
+      if (items.isNotEmpty) {
+        result[key] = items;
+        break;
+      }
+    }
+  }
+  return result;
+}
+
+/// Plain text of F-List BBCode: formatting tags dropped,
+/// collapse titles kept as headings lines, inline images as
+/// their label.
+String fListBbCodePlainText(String bbcode) {
+  String text = bbcode
+      .replaceAllMapped(
+        RegExp(r'\[collapse=([^\]]+)\]', caseSensitive: false),
+        (m) => '\n\n${m.group(1)}\n',
+      )
+      .replaceAll(RegExp(r'\[hr\]', caseSensitive: false), '\n\n')
+      .replaceAllMapped(
+        RegExp(r'\[img=\d+\]([^\[]*)\[/img\]', caseSensitive: false),
+        (m) => '',
+      )
+      .replaceAll(RegExp(r'\[[^\]]+\]'), '');
+  return text
+      .split('\n')
+      .map((line) => line.trim())
+      .join('\n')
+      .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+      .trim();
+}
+
+/// F-List BBCode as wiki-style Journal blocks: collapse titles
+/// become headings, quotes text, [img=id]label[/img] the
+/// matching gallery image when its URL carries the id, else a
+/// link card to the profile (never a guessed image URL).
+List<JournalBlock> fListBbCodeBlocks(
+  String bbcode, {
+  List<CharacterImage> images = const [],
+  String profileUrl = '',
+}) {
+  final List<JournalBlock> blocks = [];
+  final RegExp token = RegExp(
+    r'\[collapse=([^\]]+)\]|\[img=(\d+)\]([^\[]*)\[/img\]|\[hr\]',
+    caseSensitive: false,
+  );
+  int cursor = 0;
+  void addText(String raw) {
+    final String text = fListBbCodePlainText(raw);
+    for (final String para in text.split(RegExp(r'\n\s*\n'))) {
+      if (para.trim().isNotEmpty) blocks.add(JournalBlock.text(para.trim()));
+    }
+  }
+
+  for (final RegExpMatch match in token.allMatches(bbcode)) {
+    addText(bbcode.substring(cursor, match.start));
+    cursor = match.end;
+    if (match.group(1) != null) {
+      blocks.add(JournalBlock.heading(match.group(1)!.trim()));
+    } else if (match.group(2) != null) {
+      final String id = match.group(2)!;
+      final String label = (match.group(3) ?? '').trim();
+      CharacterImage? found;
+      for (final CharacterImage image in images) {
+        if (image.path.contains(id)) found = image;
+      }
+      if (found != null) {
+        blocks.add(
+          JournalBlock.image(
+            kind: 'url',
+            value: found.path,
+            caption: label.isEmpty ? null : label,
+          ),
+        );
+      } else if (profileUrl.isNotEmpty) {
+        blocks.add(
+          JournalBlock.link(
+            url: profileUrl,
+            title: label.isEmpty ? 'F-List image' : label,
+          ),
+        );
+      }
+    }
+  }
+  addText(bbcode.substring(cursor));
+  return blocks;
 }
 
 /// The value after an infotag label: the text node following the
