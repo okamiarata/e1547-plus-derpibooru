@@ -61,7 +61,8 @@ enum JournalBlockType {
   reference('Reference'),
   context('Context'),
   link('Link'),
-  video('Video');
+  video('Video'),
+  file('File');
 
   const JournalBlockType(this.label);
 
@@ -308,6 +309,17 @@ class JournalBlock {
     },
   );
 
+  /// An attached file stored in the app (studio_books/),
+  /// opened in an external viewer. [title] is the user's
+  /// label; [storedName] is the stored file name.
+  factory JournalBlock.file({
+    required String title,
+    required String storedName,
+  }) => JournalBlock(
+    type: JournalBlockType.file,
+    data: {'title': title, 'stored_name': storedName},
+  );
+
   factory JournalBlock.fromJson(Map<String, dynamic> json) => JournalBlock(
     type: JournalBlockType.fromName(json['type'] as String?),
     data: json['data'] is Map<String, dynamic>
@@ -423,6 +435,9 @@ class JournalBlock {
         .map((entry) => JournalBlock(type: JournalBlockType.image, data: entry))
         .toList();
   }
+
+  String get fileTitle => data['title'] as String? ?? 'File';
+  String get fileStoredName => data['stored_name'] as String? ?? '';
 
   String? get videoUrl => data['url'] as String?;
   String? get videoPoster => data['poster'] as String?;

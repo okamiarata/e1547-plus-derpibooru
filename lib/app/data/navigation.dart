@@ -348,11 +348,40 @@ final List<RouterDrawerDestination> rootDestintations = [
     group: _drawerCreatorGroup,
     visible: _visibleInCreator,
   ),
+  // Characters section replaced by one section per type
+  // (Okami, 2026-12-07); existing data keeps its types.
   NamedRouterDrawerDestination(
-    path: '/characters',
-    name: 'Characters',
+    path: '/characters/fursona-ponysona',
+    name: 'Fursona / Ponysona',
     icon: const Icon(Icons.pets),
-    builder: (context) => const CharactersPage(),
+    builder: (context) =>
+        const CharactersPage(section: CharacterSection.fursonaPonysona),
+    group: _drawerCharactersGroup,
+    visible: _visibleInCharacters,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/characters/original',
+    name: 'Original Characters',
+    icon: const Icon(Icons.person),
+    builder: (context) =>
+        const CharactersPage(section: CharacterSection.original),
+    group: _drawerCharactersGroup,
+    visible: _visibleInCharacters,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/characters/roleplay',
+    name: 'Roleplay Characters',
+    icon: const Icon(Icons.theater_comedy),
+    builder: (context) =>
+        const CharactersPage(section: CharacterSection.roleplay),
+    group: _drawerCharactersGroup,
+    visible: _visibleInCharacters,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/characters/media',
+    name: 'Media Characters',
+    icon: const Icon(Icons.movie),
+    builder: (context) => const CharactersPage(section: CharacterSection.media),
     group: _drawerCharactersGroup,
     visible: _visibleInCharacters,
   ),

@@ -483,6 +483,15 @@ class _BlockDisplay extends StatelessWidget {
         block: block,
         linkResolver: linkResolver,
       ),
+      JournalBlockType.file => Card(
+        child: ListTile(
+          leading: const Icon(Icons.attach_file),
+          title: Text(block.fileTitle),
+          subtitle: const Text('Attached file — opens externally'),
+          trailing: const Icon(Icons.open_in_new),
+          onTap: () => openStoredBook(context, block.fileStoredName),
+        ),
+      ),
       JournalBlockType.link => _LinkBlockCard(
         block: block,
         linkResolver: linkResolver,

@@ -1159,6 +1159,7 @@ class _StoryDetailPageState extends State<StoryDetailPage> {
 Future<CharacterStory?> showStoryEditDialog(
   BuildContext context, {
   CharacterStory? story,
+  CharacterStoryKind? initialKind,
 }) async {
   final TextEditingController titleController = TextEditingController(
     text: story?.title ?? '',
@@ -1171,7 +1172,8 @@ Future<CharacterStory?> showStoryEditDialog(
   );
   bool finished = story?.finished ?? false;
   bool nsfw = story?.nsfw ?? false;
-  CharacterStoryKind kind = story?.kind ?? CharacterStoryKind.story;
+  CharacterStoryKind kind =
+      story?.kind ?? initialKind ?? CharacterStoryKind.story;
   NoteImage? cover = story?.cover;
   FeedCategory category = story?.category ?? FeedCategory.general;
   final CharacterStory? saved = await showDialog<CharacterStory>(

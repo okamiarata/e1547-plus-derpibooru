@@ -125,7 +125,7 @@ void main() {
     // past the right edge, so bring it into view before tapping.
     final Finder mainstreamChip = find.widgetWithText(
       ChoiceChip,
-      'Mainstream Character',
+      'Media Character',
     );
     await tester.ensureVisible(mainstreamChip);
     await tester.pump();
@@ -135,7 +135,7 @@ void main() {
     expect(find.text('Haru'), findsOneWidget);
     expect(find.text('Luna'), findsNothing);
     // The tile shows the franchise under the name.
-    expect(find.text('Mainstream Character • Beastars'), findsWidgets);
+    expect(find.text('Media Character • Beastars'), findsWidgets);
   });
 
   testWidgets('editor shows franchise fields only for mainstream', (
@@ -147,7 +147,7 @@ void main() {
     await env.settle(tester, animating: true);
     expect(find.text('Franchise'), findsNothing);
     expect(find.text('Source kind'), findsNothing);
-    await tester.tap(find.text('Mainstream Character'));
+    await tester.tap(find.text('Media Character'));
     await tester.pump();
     expect(find.text('Franchise'), findsOneWidget);
     expect(find.text('Source kind'), findsOneWidget);
@@ -177,7 +177,7 @@ void main() {
     await tester.pumpWidget(wrap(const CharacterEditorPage()));
     await env.settle(tester, animating: true);
     await tester.enterText(fieldWithLabel('Name *'), 'Juno');
-    await tester.tap(find.text('Mainstream Character'));
+    await tester.tap(find.text('Media Character'));
     await tester.pump();
     await tester.enterText(fieldWithLabel('Franchise'), 'Beastars');
     await tester.tap(find.text('anime'));

@@ -677,6 +677,19 @@ const String characterBooksV29Sql = '''
 ALTER TABLE characters_table ADD COLUMN book_attachments TEXT NOT NULL DEFAULT '[]';
 ''';
 
+/// Character nicknames, reference sheet and Adopt / Fandom
+/// Species fields (schema v30, Okami 2026-12-07).
+const String characterExtrasV30Sql = '''
+ALTER TABLE characters_table ADD COLUMN nicknames TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE characters_table ADD COLUMN reference_sheet TEXT;
+ALTER TABLE characters_table ADD COLUMN is_adopt_or_fandom_species INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE characters_table ADD COLUMN creator_artist TEXT NOT NULL DEFAULT '';
+ALTER TABLE characters_table ADD COLUMN creator_artist_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE characters_table ADD COLUMN species_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE characters_table ADD COLUMN adopt_terms TEXT NOT NULL DEFAULT '';
+ALTER TABLE characters_table ADD COLUMN extra_fields TEXT NOT NULL DEFAULT '[]';
+''';
+
 @DriftDatabase(
   tables: [
     IdentitiesTable,
@@ -695,7 +708,7 @@ class AppDatabase extends $AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 29;
+  int get schemaVersion => 30;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -722,6 +735,7 @@ class AppDatabase extends $AppDatabase {
         await customStatement(feedsNsfwV27Sql);
         await customStatement(referenceThumbnailV28Sql);
         await customStatement(characterBooksV29Sql);
+        await customStatement(characterExtrasV30Sql);
         await customStatement('''
               CREATE TRIGGER delete_identity_follows
               AFTER DELETE ON identities_table
@@ -891,6 +905,15 @@ CREATE TABLE IF NOT EXISTS feeds (
 ''');
         } else if (!columns.any((row) => row.read<String>('name') == 'nsfw')) {
           await customStatement(feedsNsfwV27Sql);
+        }
+      }
+      if (from < 30) {
+        final List<QueryRow> columns = await customSelect(
+          'PRAGMA table_info(characters_table)',
+        ).get();
+        if (columns.isNotEmpty &&
+            !columns.any((row) => row.read<String>('name') == 'nicknames')) {
+          await customStatement(characterExtrasV30Sql);
         }
       }
       if (from < 29) {

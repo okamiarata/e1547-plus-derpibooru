@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:e1547/studio/data/journal_block.dart';
 import 'package:flutter/foundation.dart';
 
 /// What kind of character this is: an original character, a fursona
@@ -14,7 +15,7 @@ enum CharacterType {
   fursona('Fursona'),
   ponysona('Ponysona'),
   roleplay('Roleplay Character'),
-  mainstream('Mainstream Character');
+  mainstream('Media Character');
 
   const CharacterType(this.label);
 
@@ -22,6 +23,42 @@ enum CharacterType {
 
   static CharacterType fromName(String? name) => CharacterType.values
       .firstWhere((type) => type.name == name, orElse: () => CharacterType.oc);
+}
+
+/// One Characters-mode section per type (Okami, 2026-12-07):
+/// the old single Characters section is replaced by these
+/// four. Existing rows keep their [CharacterType] values, so
+/// no data moves or is lost.
+enum CharacterSection {
+  fursonaPonysona('Fursona / Ponysona', [
+    CharacterType.fursona,
+    CharacterType.ponysona,
+  ], CharacterType.fursona),
+  original('Original Characters', [CharacterType.oc], CharacterType.oc),
+  roleplay('Roleplay Characters', [
+    CharacterType.roleplay,
+  ], CharacterType.roleplay),
+  media('Media Characters', [
+    CharacterType.mainstream,
+  ], CharacterType.mainstream);
+
+  const CharacterSection(this.title, this.types, this.defaultType);
+
+  final String title;
+  final List<CharacterType> types;
+  final CharacterType defaultType;
+
+  bool contains(StudioCharacter character) => types.contains(character.type);
+
+  /// Media characters carry Fanfics; the other sections
+  /// carry Stories (Okami, 2026-12-07).
+  bool get isMedia => this == CharacterSection.media;
+
+  static CharacterSection of(StudioCharacter character) =>
+      CharacterSection.values.firstWhere(
+        (section) => section.contains(character),
+        orElse: () => CharacterSection.original,
+      );
 }
 
 /// Common roleplay systems offered as suggestions for a roleplay
@@ -88,6 +125,7 @@ bool characterMatchesQuery(StudioCharacter character, String query) {
     character.species,
     character.franchise ?? '',
     character.sourceKind ?? '',
+    ...character.nicknames,
     ...character.tags,
   ].join(' ').toLowerCase();
   return trimmed.split(RegExp(r'\s+')).every((word) => haystack.contains(word));
@@ -267,6 +305,14 @@ class StudioCharacter {
     this.tagUpdated,
     this.profileSource,
     this.bookAttachments = const [],
+    this.nicknames = const [],
+    this.referenceSheet,
+    this.isAdoptOrFandomSpecies = false,
+    this.creatorArtist = '',
+    this.creatorArtistUrl = '',
+    this.speciesUrl = '',
+    this.adoptTerms = '',
+    this.infoBlocks = const [],
     DateTime? createdAt,
     DateTime? updatedAt,
   }) : createdAt = createdAt ?? _epoch,
@@ -324,6 +370,45 @@ class StudioCharacter {
         bookAttachments = [];
       }
     }
+    List<String> nicknames = [];
+    final Object? rawNicknames = row['nicknames'];
+    if (rawNicknames is String && rawNicknames.isNotEmpty) {
+      try {
+        final Object? decoded = jsonDecode(rawNicknames);
+        if (decoded is List) {
+          nicknames = decoded.map((name) => name.toString()).toList();
+        }
+      } on FormatException {
+        nicknames = [];
+      }
+    }
+    CharacterImage? referenceSheet;
+    final Object? rawReference = row['reference_sheet'];
+    if (rawReference is String && rawReference.isNotEmpty) {
+      try {
+        final Object? decoded = jsonDecode(rawReference);
+        if (decoded is Map<String, dynamic>) {
+          referenceSheet = CharacterImage.fromJson(decoded);
+        }
+      } on FormatException {
+        referenceSheet = null;
+      }
+    }
+    List<JournalBlock> infoBlocks = [];
+    final Object? rawExtra = row['extra_fields'];
+    if (rawExtra is String && rawExtra.isNotEmpty) {
+      try {
+        final Object? decoded = jsonDecode(rawExtra);
+        if (decoded is List) {
+          infoBlocks = decoded
+              .whereType<Map<String, dynamic>>()
+              .map(JournalBlock.fromJson)
+              .toList();
+        }
+      } on FormatException {
+        infoBlocks = [];
+      }
+    }
     return StudioCharacter(
       id: row['id'] as int?,
       name: row['name'] as String? ?? '',
@@ -348,6 +433,15 @@ class StudioCharacter {
       tagUpdated: _parseDateOrNull(row['tag_updated']),
       profileSource: row['profile_source'] as String?,
       bookAttachments: bookAttachments,
+      nicknames: nicknames,
+      referenceSheet: referenceSheet,
+      isAdoptOrFandomSpecies:
+          (row['is_adopt_or_fandom_species'] as int? ?? 0) != 0,
+      creatorArtist: row['creator_artist'] as String? ?? '',
+      creatorArtistUrl: row['creator_artist_url'] as String? ?? '',
+      speciesUrl: row['species_url'] as String? ?? '',
+      adoptTerms: row['adopt_terms'] as String? ?? '',
+      infoBlocks: infoBlocks,
       createdAt: parseDate(row['created_at']),
       updatedAt: parseDate(row['updated_at']),
     );
@@ -436,6 +530,26 @@ class StudioCharacter {
   /// EPUB/PDF books attached to this character (schema v29).
   final List<CharacterBookAttachment> bookAttachments;
 
+  /// Nicknames / apodos for this character (schema v30).
+  final List<String> nicknames;
+
+  /// The character's reference sheet image, if chosen.
+  final CharacterImage? referenceSheet;
+
+  /// Adopt / Fandom Species: bought adopt or closed/open
+  /// species fursona. When true, creator/species/terms
+  /// fields below apply.
+  final bool isAdoptOrFandomSpecies;
+  final String creatorArtist;
+  final String creatorArtistUrl;
+  final String speciesUrl;
+  final String adoptTerms;
+
+  /// Extra information as the same addable Journal blocks
+  /// (text, heading, image, grid, table, file, link…),
+  /// reorderable, in user order (Okami, 2026-12-07).
+  final List<JournalBlock> infoBlocks;
+
   final DateTime createdAt;
 
   final DateTime updatedAt;
@@ -468,6 +582,18 @@ class StudioCharacter {
     'book_attachments': jsonEncode(
       bookAttachments.map((book) => book.toJson()).toList(),
     ),
+    'nicknames': jsonEncode(nicknames),
+    'reference_sheet': referenceSheet == null
+        ? null
+        : jsonEncode(referenceSheet!.toJson()),
+    'is_adopt_or_fandom_species': isAdoptOrFandomSpecies ? 1 : 0,
+    'creator_artist': creatorArtist,
+    'creator_artist_url': creatorArtistUrl,
+    'species_url': speciesUrl,
+    'adopt_terms': adoptTerms,
+    'extra_fields': jsonEncode(
+      infoBlocks.map((block) => block.toJson()).toList(),
+    ),
     'created_at': createdAt.toIso8601String(),
     'updated_at': updatedAt.toIso8601String(),
   };
@@ -496,6 +622,15 @@ class StudioCharacter {
     DateTime? tagUpdated,
     String? profileSource,
     List<CharacterBookAttachment>? bookAttachments,
+    List<String>? nicknames,
+    CharacterImage? referenceSheet,
+    bool? isAdoptOrFandomSpecies,
+    String? creatorArtist,
+    String? creatorArtistUrl,
+    String? speciesUrl,
+    String? adoptTerms,
+    List<JournalBlock>? infoBlocks,
+    bool clearReferenceSheet = false,
     DateTime? createdAt,
     DateTime? updatedAt,
 
@@ -529,6 +664,17 @@ class StudioCharacter {
     tagUpdated: tagUpdated ?? this.tagUpdated,
     profileSource: profileSource ?? this.profileSource,
     bookAttachments: bookAttachments ?? this.bookAttachments,
+    nicknames: nicknames ?? this.nicknames,
+    referenceSheet: clearReferenceSheet
+        ? null
+        : (referenceSheet ?? this.referenceSheet),
+    isAdoptOrFandomSpecies:
+        isAdoptOrFandomSpecies ?? this.isAdoptOrFandomSpecies,
+    creatorArtist: creatorArtist ?? this.creatorArtist,
+    creatorArtistUrl: creatorArtistUrl ?? this.creatorArtistUrl,
+    speciesUrl: speciesUrl ?? this.speciesUrl,
+    adoptTerms: adoptTerms ?? this.adoptTerms,
+    infoBlocks: infoBlocks ?? this.infoBlocks,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
   );

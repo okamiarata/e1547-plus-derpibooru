@@ -11,7 +11,7 @@ import '../../_support/harness.dart';
 
 /// The characters-mode Home, round 25: Recently updated is a
 /// 2-column mosaic grid (never a list), the type chips include
-/// Mainstream, and the new Mainstream Characters, Stories
+/// Mainstream, and the new Media Characters, Stories
 /// (Story / Fan Fic) and Lore / Wiki sections render in grid/card
 /// form.
 ///
@@ -107,14 +107,14 @@ void main() {
   testWidgets('type chips include mainstream with its count', (tester) async {
     await pumpHome(tester);
 
-    expect(find.text('Mainstream Character • 2'), findsOneWidget);
+    expect(find.text('Media Character • 2'), findsOneWidget);
     expect(find.text('OC • 1'), findsOneWidget);
   });
 
   testWidgets('mainstream, stories and lore sections show', (tester) async {
     await pumpHome(tester);
 
-    expect(find.text('Mainstream Characters'), findsOneWidget);
+    expect(find.text('Media Characters'), findsOneWidget);
     expect(find.text('Stories'), findsOneWidget);
     expect(find.text('Beastars fic'), findsOneWidget);
     expect(find.text('Fan Fic'), findsOneWidget);

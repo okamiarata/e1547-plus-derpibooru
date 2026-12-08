@@ -276,14 +276,16 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
                       children: [
                         Expanded(
                           child: Text(
-                            'Mainstream Characters',
+                            'Media Characters',
                             style: Theme.of(context).textTheme.titleMedium,
                           ),
                         ),
                         TextButton(
                           onPressed: () => Navigator.of(context).push(
                             MaterialPageRoute(
-                              builder: (context) => const CharactersPage(),
+                              builder: (context) => const CharactersPage(
+                                section: CharacterSection.media,
+                              ),
                             ),
                           ),
                           child: const Text('See all'),

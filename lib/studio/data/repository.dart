@@ -59,6 +59,14 @@ class CharacterRepository {
     'tag_updated',
     'profile_source',
     'book_attachments',
+    'nicknames',
+    'reference_sheet',
+    'is_adopt_or_fandom_species',
+    'creator_artist',
+    'creator_artist_url',
+    'species_url',
+    'adopt_terms',
+    'extra_fields',
     'roleplay_system',
     'franchise',
     'source_kind',
@@ -86,6 +94,16 @@ class CharacterRepository {
     character.tagUpdated?.toIso8601String(),
     character.profileSource,
     jsonEncode(character.bookAttachments.map((book) => book.toJson()).toList()),
+    jsonEncode(character.nicknames),
+    character.referenceSheet == null
+        ? null
+        : jsonEncode(character.referenceSheet!.toJson()),
+    character.isAdoptOrFandomSpecies ? 1 : 0,
+    character.creatorArtist,
+    character.creatorArtistUrl,
+    character.speciesUrl,
+    character.adoptTerms,
+    jsonEncode(character.infoBlocks.map((block) => block.toJson()).toList()),
     character.roleplaySystem,
     character.franchise,
     character.sourceKind,
@@ -799,6 +817,24 @@ class CharacterRepository {
       if (character != null) cast.add(character);
     }
     return cast;
+  }
+
+  /// Stories/fanfics whose cast includes [characterId].
+  Future<List<CharacterStory>> storiesForCharacter(int characterId) async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT story_id FROM character_story_cast_table '
+          'WHERE character_id = ?',
+          variables: [Variable.withInt(characterId)],
+        )
+        .get();
+    final List<CharacterStory> stories = [];
+    for (final QueryRow row in rows) {
+      final CharacterStory? story = await getStory(row.read<int>('story_id'));
+      if (story != null) stories.add(story);
+    }
+    stories.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    return stories;
   }
 
   /// Adds [characterId] to [storyId]'s cast. A no-op when it is

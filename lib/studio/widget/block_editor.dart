@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/app/app.dart';
@@ -136,6 +137,9 @@ class _BlockEditorState extends State<BlockEditor> {
       case JournalBlockType.link:
         final JournalBlock? block = await _showAddLinkDialog(context);
         if (block != null) _addBlock(block);
+      case JournalBlockType.file:
+        final JournalBlock? block = await _pickFileBlock(context);
+        if (block != null) _addBlock(block);
     }
   }
 
@@ -263,6 +267,7 @@ IconData _blockIcon(JournalBlockType type) => switch (type) {
   JournalBlockType.context => Icons.menu_book,
   JournalBlockType.video => Icons.videocam,
   JournalBlockType.link => Icons.link,
+  JournalBlockType.file => Icons.attach_file,
 };
 
 /// One block plus the TextField controller of its text, so a
@@ -463,6 +468,13 @@ class _BlockRow extends StatelessWidget {
           block: block,
           enabled: enabled,
           onChanged: onBlockChanged,
+        );
+      case JournalBlockType.file:
+        return ListTile(
+          leading: const Icon(Icons.attach_file),
+          title: Text(block.fileTitle),
+          subtitle: const Text('Attached file'),
+          contentPadding: EdgeInsets.zero,
         );
       case JournalBlockType.link:
         return _LinkBlockEditor(
@@ -2267,5 +2279,46 @@ class _AddLinkDialogState extends State<_AddLinkDialog> {
         ),
       ],
     );
+  }
+}
+
+/// Picks any file, copies it into app storage and returns a
+/// file block. Picker/storage failures are shown, never
+/// silent. Never FileType.image (broken on Okami's phone).
+Future<JournalBlock?> _pickFileBlock(BuildContext context) async {
+  final FilePickerResult? result;
+  try {
+    result = await FilePicker.platform.pickFiles(
+      dialogTitle: 'Pick a file to attach',
+      type: FileType.any,
+      withData: true,
+    );
+  } on Object catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Could not pick a file: $e')));
+    }
+    return null;
+  }
+  final PlatformFile? picked = result?.files.firstOrNull;
+  if (picked == null) return null;
+  try {
+    final List<int>? bytes =
+        picked.bytes ??
+        (picked.path == null ? null : await File(picked.path!).readAsBytes());
+    if (bytes == null) throw Exception('the picked file has no readable data');
+    final String stored = await storeBookFile(
+      Uint8List.fromList(bytes),
+      picked.name,
+    );
+    return JournalBlock.file(title: picked.name, storedName: stored);
+  } on Object catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Could not attach file: $e')));
+    }
+    return null;
   }
 }

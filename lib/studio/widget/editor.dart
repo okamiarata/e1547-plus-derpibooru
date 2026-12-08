@@ -48,7 +48,11 @@ class CharacterEditorPage extends StatefulWidget {
     this.character,
     this.imageUrlResolver,
     this.initialDescription = '',
+    this.initialType,
   });
+
+  /// Type a new character starts as (section default).
+  final CharacterType? initialType;
 
   final StudioCharacter? character;
 
@@ -127,7 +131,27 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
   late final TextEditingController _sourceKindController =
       TextEditingController(text: widget.character?.sourceKind ?? '');
 
-  late CharacterType _type = widget.character?.type ?? CharacterType.oc;
+  late CharacterType _type =
+      widget.character?.type ?? widget.initialType ?? CharacterType.oc;
+
+  late final TextEditingController _nicknamesController = TextEditingController(
+    text: (widget.character?.nicknames ?? []).join(', '),
+  );
+  late CharacterImage? _referenceSheet = widget.character?.referenceSheet;
+  late bool _isAdopt = widget.character?.isAdoptOrFandomSpecies ?? false;
+  late final TextEditingController _creatorArtistController =
+      TextEditingController(text: widget.character?.creatorArtist ?? '');
+  late final TextEditingController _creatorArtistUrlController =
+      TextEditingController(text: widget.character?.creatorArtistUrl ?? '');
+  late final TextEditingController _speciesUrlController =
+      TextEditingController(text: widget.character?.speciesUrl ?? '');
+  late final TextEditingController _adoptTermsController =
+      TextEditingController(text: widget.character?.adoptTerms ?? '');
+
+  /// Extra information: the same addable Journal blocks.
+  late List<JournalBlock> _infoBlocks = List.of(
+    widget.character?.infoBlocks ?? const [],
+  );
   late final List<CharacterImage> _images = List.of(
     widget.character?.images ?? [],
   );
@@ -523,6 +547,21 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
             ? null
             : (_syncedAt ?? widget.character?.tagUpdated),
         profileSource: _profileSource,
+        bookAttachments: widget.character?.bookAttachments ?? const [],
+        nicknames: _nicknamesController.text
+            .split(',')
+            .map((name) => name.trim())
+            .where((name) => name.isNotEmpty)
+            .toList(),
+        referenceSheet: _referenceSheet,
+        isAdoptOrFandomSpecies: _isAdopt,
+        creatorArtist: _isAdopt ? _creatorArtistController.text.trim() : '',
+        creatorArtistUrl: _isAdopt
+            ? _creatorArtistUrlController.text.trim()
+            : '',
+        speciesUrl: _isAdopt ? _speciesUrlController.text.trim() : '',
+        adoptTerms: _isAdopt ? _adoptTermsController.text.trim() : '',
+        infoBlocks: _infoBlocks,
         roleplaySystem: _type == CharacterType.roleplay
             ? _roleplaySystemController.text.trim()
             : '',
@@ -596,6 +635,63 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
               enabled: !_saving,
             ),
             const SizedBox(height: 16),
+            TextField(
+              controller: _nicknamesController,
+              decoration: const InputDecoration(
+                labelText: 'Nicknames (apodos)',
+                hintText: 'Separate nicknames with commas',
+                border: OutlineInputBorder(),
+              ),
+              enabled: !_saving,
+            ),
+            const SizedBox(height: 16),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Adopt / Fandom Species'),
+              subtitle: const Text(
+                'Bought adopt, or fursona of a closed/open species',
+              ),
+              value: _isAdopt,
+              onChanged: _saving
+                  ? null
+                  : (value) => setState(() => _isAdopt = value ?? false),
+            ),
+            if (_isAdopt) ...[
+              TextField(
+                controller: _creatorArtistController,
+                decoration: const InputDecoration(
+                  labelText: 'Creator artist name',
+                  border: OutlineInputBorder(),
+                ),
+                enabled: !_saving,
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _creatorArtistUrlController,
+                decoration: const InputDecoration(
+                  labelText: 'Creator artist link',
+                  hintText: 'https://…',
+                  border: OutlineInputBorder(),
+                ),
+                enabled: !_saving,
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _speciesUrlController,
+                decoration: const InputDecoration(
+                  labelText: 'Species link',
+                  hintText: 'https://…',
+                  border: OutlineInputBorder(),
+                ),
+                enabled: !_saving,
+              ),
+              const SizedBox(height: 16),
+              _multilineField(
+                controller: _adoptTermsController,
+                label: 'Adopt / species terms of use',
+              ),
+              const SizedBox(height: 16),
+            ],
             const Text('Type', style: TextStyle(fontWeight: FontWeight.bold)),
             const SizedBox(height: 8),
             SegmentedButton<CharacterType>(
@@ -816,6 +912,59 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
               const SizedBox(height: 4),
               const Text('Resolving the link…'),
             ],
+            const SizedBox(height: 16),
+            const Text(
+              'Reference Sheet',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+            const Padding(
+              padding: EdgeInsets.only(top: 4),
+              child: Text(
+                'Choose which character image is the reference '
+                'sheet, or none.',
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                ChoiceChip(
+                  label: const Text('None'),
+                  selected: _referenceSheet == null,
+                  onSelected: _saving
+                      ? null
+                      : (_) => setState(() => _referenceSheet = null),
+                ),
+                for (int i = 0; i < _images.length; i++)
+                  ChoiceChip(
+                    label: Text('Image ${i + 1}'),
+                    selected: _referenceSheet == _images[i],
+                    onSelected: _saving
+                        ? null
+                        : (_) => setState(() => _referenceSheet = _images[i]),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            const Divider(),
+            const Text(
+              'Extra information',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+            const Padding(
+              padding: EdgeInsets.only(top: 4),
+              child: Text(
+                'The same addable blocks as Journals: text, headings, '
+                'images, tables, files and more. Drag to reorder.',
+              ),
+            ),
+            const SizedBox(height: 8),
+            BlockEditor(
+              initialBlocks: _infoBlocks,
+              onChanged: (blocks) => _infoBlocks = blocks,
+              enabled: !_saving,
+            ),
             const SizedBox(height: 16),
             const Divider(),
             const Text(

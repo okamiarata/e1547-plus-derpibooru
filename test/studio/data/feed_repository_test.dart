@@ -208,7 +208,7 @@ void main() {
     test('a fresh in-memory database has the description column', () async {
       final AppDatabase sqlite = AppDatabase(NativeDatabase.memory());
       addTearDown(sqlite.close);
-      expect(sqlite.schemaVersion, 29);
+      expect(sqlite.schemaVersion, 30);
       final List<QueryRow> columns = await sqlite
           .customSelect('PRAGMA table_info(useful_pages)')
           .get();

@@ -28,6 +28,9 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
   late Future<List<(StudioCharacter, String)>> _relationshipsFuture =
       _repository.relatedCharacters(widget.characterId);
 
+  late Future<List<CharacterStory>> _storiesFuture = _repository
+      .storiesForCharacter(widget.characterId);
+
   int _imagePage = 0;
 
   bool _syncing = false;
@@ -51,6 +54,7 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
     setState(() {
       _characterFuture = _repository.get(widget.characterId);
       _relationshipsFuture = _repository.relatedCharacters(widget.characterId);
+      _storiesFuture = _repository.storiesForCharacter(widget.characterId);
     });
   }
 
@@ -304,6 +308,83 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
                 Chip(label: Text('System: ${character.roleplaySystem}')),
             ],
           ),
+          if (character.nicknames.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final String nickname in character.nicknames)
+                  Chip(
+                    avatar: const Icon(Icons.alternate_email, size: 16),
+                    label: Text(nickname),
+                  ),
+              ],
+            ),
+          ],
+          if (character.isAdoptOrFandomSpecies) ...[
+            const SizedBox(height: 16),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      'Adopt / Fandom Species',
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    if (character.creatorArtist.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Text('Creator artist: ${character.creatorArtist}'),
+                    ],
+                    if (character.creatorArtistUrl.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        onPressed: () => launch(character.creatorArtistUrl),
+                        icon: const Icon(Icons.open_in_new),
+                        label: const Text('Creator artist link'),
+                      ),
+                    ],
+                    if (character.speciesUrl.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        onPressed: () => launch(character.speciesUrl),
+                        icon: const Icon(Icons.open_in_new),
+                        label: const Text('Species link'),
+                      ),
+                    ],
+                    if (character.adoptTerms.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      const Text(
+                        'Terms of use',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(character.adoptTerms),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ],
+          if (character.referenceSheet != null) ...[
+            const SizedBox(height: 16),
+            const Text(
+              'Reference Sheet',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 8),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: CharacterImageView(
+                repository: _repository,
+                image: character.referenceSheet!,
+                interactive: true,
+              ),
+            ),
+          ],
           const SizedBox(height: 16),
           if (character.images.isNotEmpty) ...[
             SizedBox(
@@ -497,6 +578,16 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
             ),
           ],
           const SizedBox(height: 16),
+          _characterStoriesSection(character),
+          if (character.infoBlocks.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            const Text(
+              'Extra information',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+            BlockListView(blocks: character.infoBlocks, shrinkWrap: true),
+          ],
+          const SizedBox(height: 16),
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
@@ -587,6 +678,86 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
           const SizedBox(height: 16),
         ],
       ),
+    );
+  }
+
+  /// Stories for the first three categories, Fanfics for
+  /// Media Characters (Okami, 2026-12-07): stories whose
+  /// cast includes this character, filtered by kind.
+  Widget _characterStoriesSection(StudioCharacter character) {
+    final bool media = CharacterSection.of(character).isMedia;
+    final CharacterStoryKind kind = media
+        ? CharacterStoryKind.fanfic
+        : CharacterStoryKind.story;
+    final String title = media ? 'Fanfics' : 'Stories';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                title,
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
+            ),
+            FilledButton.tonalIcon(
+              onPressed: () async {
+                final CharacterStory? saved = await showStoryEditDialog(
+                  context,
+                  initialKind: kind,
+                );
+                if (saved == null || !mounted) return;
+                final int storyId = await _repository.insertStory(saved);
+                await _repository.addToCast(storyId, character.id!);
+                _refresh();
+              },
+              icon: const Icon(Icons.add),
+              label: Text(media ? 'Add fanfic' : 'Add story'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        FutureBuilder<List<CharacterStory>>(
+          future: _storiesFuture,
+          builder: (context, snapshot) {
+            final List<CharacterStory> stories = (snapshot.data ?? const [])
+                .where((story) => story.kind == kind)
+                .toList();
+            if (stories.isEmpty) {
+              return Text(
+                media
+                    ? 'No fanfics with this character yet.'
+                    : 'No stories with this character yet.',
+              );
+            }
+            return Column(
+              children: [
+                for (final CharacterStory story in stories)
+                  Card(
+                    child: ListTile(
+                      leading: const Icon(Icons.menu_book),
+                      title: Text(story.title),
+                      subtitle: Text(
+                        story.synopsis.isEmpty
+                            ? story.kind.label
+                            : story.synopsis,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (context) =>
+                              StoryDetailPage(storyId: story.id!),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
+      ],
     );
   }
 

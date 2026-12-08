@@ -16,7 +16,12 @@ import 'package:flutter/material.dart';
 /// and searchable by name, species or tags. Tap a character to
 /// open its detail page; the + button adds a new one.
 class CharactersPage extends StatefulWidget {
-  const CharactersPage({super.key});
+  const CharactersPage({super.key, this.section});
+
+  /// When set, only this section's characters show and new
+  /// characters default to its type. Null keeps the legacy
+  /// all-characters gallery (deep links/tests).
+  final CharacterSection? section;
 
   @override
   State<CharactersPage> createState() => _CharactersPageState();
@@ -62,6 +67,9 @@ class _CharactersPageState extends State<CharactersPage> {
 
   List<StudioCharacter> _filtered(List<StudioCharacter> characters) {
     return characters.where((character) {
+      if (widget.section != null && !widget.section!.contains(character)) {
+        return false;
+      }
       if (_typeFilter != null && character.type != _typeFilter) {
         return false;
       }
@@ -76,7 +84,10 @@ class _CharactersPageState extends State<CharactersPage> {
   Future<void> _openEditor([StudioCharacter? character]) async {
     await Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (context) => CharacterEditorPage(character: character),
+        builder: (context) => CharacterEditorPage(
+          character: character,
+          initialType: widget.section?.defaultType,
+        ),
       ),
     );
   }
@@ -113,7 +124,10 @@ class _CharactersPageState extends State<CharactersPage> {
       case 'write':
         await _openEditor();
       case 'book':
-        final int? id = await importBookToCharacters(context);
+        final int? id = await importBookToCharacters(
+          context,
+          type: widget.section?.defaultType ?? CharacterType.oc,
+        );
         if (id != null && mounted) {
           await Navigator.of(context).push(
             MaterialPageRoute(
@@ -135,10 +149,10 @@ class _CharactersPageState extends State<CharactersPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: const TransparentAppBar(
+      appBar: TransparentAppBar(
         child: DefaultAppBar(
-          title: Text('Characters'),
-          actions: [CharactersSourcesButton()],
+          title: Text(widget.section?.title ?? 'Characters'),
+          actions: const [CharactersSourcesButton()],
         ),
       ),
       // Sections keep the menu button: the drawer lives on this page.
@@ -162,7 +176,7 @@ class _CharactersPageState extends State<CharactersPage> {
                       controller: _searchController,
                       decoration: const InputDecoration(
                         prefixIcon: Icon(Icons.search),
-                        hintText: 'Search name, species or tags',
+                        hintText: 'Search name, nickname, species or tags',
                         border: OutlineInputBorder(),
                       ),
                       onChanged: (value) => setState(() => _query = value),

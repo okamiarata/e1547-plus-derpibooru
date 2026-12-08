@@ -261,8 +261,8 @@ void main() {
 
     tearDown(() => sqlite.close());
 
-    test('schemaVersion is 29 and import stores every field', () async {
-      expect(sqlite.schemaVersion, 29);
+    test('schemaVersion is 30 and import stores every field', () async {
+      expect(sqlite.schemaVersion, 30);
       final FanficStory fanfic = parseFimfictionStoryJson(
         _payload(chapters: 2),
       );

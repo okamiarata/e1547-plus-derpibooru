@@ -409,7 +409,7 @@ void main() {
     test('a fresh in-memory database has the medium columns', () async {
       final AppDatabase sqlite = AppDatabase(NativeDatabase.memory());
       addTearDown(sqlite.close);
-      expect(sqlite.schemaVersion, 29);
+      expect(sqlite.schemaVersion, 30);
       for (final String table in [
         'studio_published_table',
         'studio_manual_published_table',
