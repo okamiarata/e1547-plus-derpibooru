@@ -226,6 +226,18 @@ void main() {
             request.response.write(loadHtml('front.html'));
           case '/mincmary':
             request.response.write(loadHtml('artist-mincmary.html'));
+          case '/lumarie':
+            request.response.write(
+              '<title>Marie Lu - Yerf Historical Archive</title>'
+              '<ul class="thumbs gallery"><li>'
+              '<a href=/lumarie/psiamese.jpg>'
+              '<img src=/thumb/138/180/lumarie/psiamese.jpg '
+              'width=138 height=180 '
+              'alt="psiamese.jpg by Marie Lu"></a>'
+              'A Siamese cat study.'
+              '<div class=info>psiamese.jpg - '
+              '<a href=/date/1998-01-02>1998-01-02</a></div></ul>',
+            );
           case '/yerfartists':
             request.response.write(loadHtml('artists.html'));
           default:
@@ -325,6 +337,15 @@ void main() {
           ),
         ),
       );
+    });
+
+    test('enriches a front-page partial from the artist gallery', () async {
+      final List<Post> posts = await client.page(query: {'tags': ''});
+      expect(posts.first.description, isEmpty);
+      final Post detail = await client.get(id: posts.first.id);
+      expect(detail.description, contains('Siamese cat'));
+      expect(detail.createdAt, DateTime.utc(1998, 1, 2));
+      expect(detail.uploaderName, contains('Marie Lu'));
     });
 
     test('lists the artist index', () async {

@@ -18,6 +18,10 @@ class ArtistDisplay extends StatelessWidget {
     // navigation must not go through the name.
     final String host = context.read<Client>().host;
     final bool isPixiv = isPixivHost(host);
+    final bool isYerf = isYerfHost(host);
+    final String? yerfSlug = isYerf && post.sources.isNotEmpty
+        ? parseYerfLink(post.sources.first)?.slug
+        : null;
     final bool byHandle =
         isFurAffinityHost(host) ||
         isTwitterHost(host) ||
@@ -62,7 +66,11 @@ class ArtistDisplay extends StatelessWidget {
                   borderRadius: BorderRadius.circular(4),
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute(
-                      builder: (context) => byHandle
+                      builder: (context) => yerfSlug != null
+                          ? PostsPage(
+                              params: PostParams(tags: 'user:$yerfSlug'),
+                            )
+                          : byHandle
                           ? UserLoadingPage.name(post.uploaderName ?? '')
                           : UserLoadingPage(post.uploaderId),
                     ),
@@ -75,9 +83,10 @@ class ArtistDisplay extends StatelessWidget {
                         const Icon(Icons.person, size: 14),
                         const SizedBox(width: 4),
                         Text(
-                          byHandle || isPixiv
-                              ? post.uploaderName ?? ''
-                              : post.uploaderId.toString(),
+                          yerfSlug ??
+                              (byHandle || isPixiv
+                                  ? post.uploaderName ?? ''
+                                  : post.uploaderId.toString()),
                         ),
                       ],
                     ),
@@ -107,10 +116,46 @@ class ArtistName extends StatelessWidget {
     // — not a tag gesture, since tapping it would search for the
     // name as a keyword.
     final String host = context.read<Client>().host;
+    if (isYerfHost(host)) {
+      // Yerf artist: tappable to their gallery (user:<slug>),
+      // slug recovered from the gallery source URL.
+      final String? slug = post.sources.isEmpty
+          ? null
+          : parseYerfLink(post.sources.first)?.slug;
+      final Widget row = Padding(
+        padding: const EdgeInsets.all(4),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Padding(
+              padding: EdgeInsets.only(right: 8),
+              child: Icon(Icons.account_circle),
+            ),
+            Flexible(
+              child: Text(
+                post.uploaderName ?? slug ?? '',
+                overflow: TextOverflow.fade,
+                style: const TextStyle(fontSize: 14),
+              ),
+            ),
+          ],
+        ),
+      );
+      if (slug == null) return row;
+      return InkWell(
+        borderRadius: BorderRadius.circular(4),
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (context) =>
+                PostsPage(params: PostParams(tags: 'user:$slug')),
+          ),
+        ),
+        child: row,
+      );
+    }
     if (isFurAffinityHost(host) ||
         isTwitterHost(host) ||
         isDeviantArtHost(host) ||
-        isYerfHost(host) ||
         isBlueskyHost(host) ||
         isPixivHost(host) ||
         isRedditHost(host) ||

@@ -1021,8 +1021,11 @@ class PostClient {
     }
     if (_isYerf) {
       // The id is a hash of `<slug>/<file>` and cannot be turned
-      // back into a URL: the detail page serves the cached listed
-      // post (which already carries the full image).
+      // back into a URL, so the detail starts from the cached
+      // listed post. A front-page card is partial (no
+      // description, epoch date): enrich it from the artist
+      // gallery, whose items carry description, filename and
+      // the real date, paging until the work is found.
       final Post? cached = _yerfPosts[id];
       if (cached == null) {
         throw UnsupportedError(
@@ -1030,7 +1033,26 @@ class PostClient {
           'artist gallery or the front page first.',
         );
       }
-      return cached;
+      final bool partial =
+          cached.description.trim().isEmpty ||
+          cached.createdAt.millisecondsSinceEpoch == 0;
+      if (!partial) return cached;
+      final String? slug = cached.sources.isEmpty
+          ? null
+          : parseYerfLink(cached.sources.first)?.slug;
+      if (slug == null || slug.isEmpty) return cached;
+      for (int page = 1; page <= 30; page++) {
+        final result = await _fetchYerfPageResult(
+          '/$slug',
+          page: page,
+          cancelToken: cancelToken,
+        );
+        for (final Post post in result.posts) {
+          if (post.id == id) return post;
+        }
+        if (!result.hasNextPage || result.posts.isEmpty) break;
+      }
+      return _yerfPosts[id] ?? cached;
     }
     if (_isTwitter) {
       // A single tweet, via FxTwitter v2, with one retry for the
@@ -2677,6 +2699,16 @@ class PostClient {
     String path, {
     int page = 1,
     CancelToken? cancelToken,
+  }) async => (await _fetchYerfPageResult(
+    path,
+    page: page,
+    cancelToken: cancelToken,
+  )).posts;
+
+  Future<({List<Post> posts, bool hasNextPage})> _fetchYerfPageResult(
+    String path, {
+    int page = 1,
+    CancelToken? cancelToken,
   }) async {
     try {
       final Response response = await dio.get(
@@ -2686,17 +2718,21 @@ class PostClient {
         cancelToken: cancelToken,
       );
       final String html = response.data as String? ?? '';
-      final List<Post> posts = yerfListPageFromHtml(
-        html,
-        baseUrl: yerfBaseUrl,
-      ).posts;
-      for (final Post post in posts) {
-        _yerfPosts[post.id] = post;
+      final result = yerfListPageFromHtml(html, baseUrl: yerfBaseUrl);
+      for (final Post post in result.posts) {
+        // Never let a partial front-page card overwrite the
+        // richer artist-gallery version of the same work.
+        final Post? existing = _yerfPosts[post.id];
+        final bool existingRicher =
+            existing != null &&
+            existing.description.trim().isNotEmpty &&
+            post.description.trim().isEmpty;
+        if (!existingRicher) _yerfPosts[post.id] = post;
       }
-      return posts;
+      return result;
     } on DioException catch (e) {
       final int? status = e.response?.statusCode;
-      if (status == 404) return [];
+      if (status == 404) return (posts: <Post>[], hasNextPage: false);
       if (status != null) {
         throw UnsupportedError(
           'Yerf answered with HTTP $status. $yerfUnavailableHelp',
