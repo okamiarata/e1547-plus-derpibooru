@@ -25,49 +25,66 @@ class PostsPage extends StatelessWidget {
         child: ChangeNotifierProvider(
           create: (_) => PostParamsController(initial: params),
           child: ChangeNotifierProvider(
-            create: (_) => PostDisplayController(),
-            child: PostPageHistoryConnector(
-              child: FollowSeenConnector(
-                child: PostPageQueryBuilder(
-                  builder: (context, state, query) => SelectionLayout<Post>(
-                    items: state.data?.pages.expand((p) => p).toList(),
-                    keyOf: (post) => post.id,
-                    child: AdaptiveScaffold(
-                      appBar: const PostSelectionAppBar(
-                        child: PostPageAppBar(),
-                      ),
-                      floatingActionButton:
-                          context.watch<PostParamsController>().canSearch
-                          ? const PostsPageFab()
-                          : null,
-                      drawer: const RouterDrawer(),
-                      endDrawer: ContextDrawer(
-                        title: const Text('Posts'),
-                        children: [
-                          ...drawerActions,
-                          if (drawerActions.isNotEmpty) const Divider(),
-                          if (context
-                                  .watch<PostParamsController>()
-                                  .value
-                                  .poolId !=
-                              null) ...[
-                            const PoolReaderSwitch(),
-                            const PoolOrderSwitch(),
+            create: (_) => GalleryContentTypeController(),
+            child: ChangeNotifierProvider(
+              create: (_) => PostDisplayController(),
+              child: PostPageHistoryConnector(
+                child: FollowSeenConnector(
+                  child: PostPageQueryBuilder(
+                    builder: (context, state, query) => SelectionLayout<Post>(
+                      items: state.data?.pages.expand((p) => p).toList(),
+                      keyOf: (post) => post.id,
+                      child: AdaptiveScaffold(
+                        appBar: const PostSelectionAppBar(
+                          child: PostPageAppBar(),
+                        ),
+                        floatingActionButton:
+                            context.watch<PostParamsController>().canSearch
+                            ? const PostsPageFab()
+                            : null,
+                        drawer: const RouterDrawer(),
+                        endDrawer: ContextDrawer(
+                          title: const Text('Posts'),
+                          children: [
+                            ...drawerActions,
+                            if (drawerActions.isNotEmpty) const Divider(),
+                            if (context
+                                    .watch<PostParamsController>()
+                                    .value
+                                    .poolId !=
+                                null) ...[
+                              const PoolReaderSwitch(),
+                              const PoolOrderSwitch(),
+                            ],
+                            const DrawerDenySwitch(),
+                            DrawerTagCounter(
+                              posts: state.data?.pages
+                                  .expand((p) => p)
+                                  .toList(),
+                              error: state.error,
+                            ),
                           ],
-                          const DrawerDenySwitch(),
-                          DrawerTagCounter(
-                            posts: state.data?.pages.expand((p) => p).toList(),
-                            error: state.error,
-                          ),
-                        ],
-                      ),
-                      body: LimitedWidthLayout(
-                        child: ListenableBuilder(
-                          listenable: context.watch<Settings>().tileSize,
-                          builder: (context, child) => TileLayout(
-                            tileSize: context.watch<Settings>().tileSize.value,
-                            child: const PostList(),
-                          ),
+                        ),
+                        body: Column(
+                          children: [
+                            const _GalleryContentTypeBar(),
+                            Expanded(
+                              child: LimitedWidthLayout(
+                                child: ListenableBuilder(
+                                  listenable: context
+                                      .watch<Settings>()
+                                      .tileSize,
+                                  builder: (context, child) => TileLayout(
+                                    tileSize: context
+                                        .watch<Settings>()
+                                        .tileSize
+                                        .value,
+                                    child: const PostList(),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
@@ -77,6 +94,44 @@ class PostsPage extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Content-type buttons below the Gallery top bar (Okami,
+/// 2026-12-08): All (default), image, video, music, reading
+/// and web content, with the agreed corner icons.
+class _GalleryContentTypeBar extends StatelessWidget {
+  const _GalleryContentTypeBar();
+
+  @override
+  Widget build(BuildContext context) {
+    final GalleryContentTypeController controller = context
+        .watch<GalleryContentTypeController>();
+    const List<(GalleryContentType, IconData, String)> options = [
+      (GalleryContentType.all, Icons.apps, 'All'),
+      (GalleryContentType.image, Icons.image, 'Image'),
+      (GalleryContentType.video, Icons.play_arrow, 'Video'),
+      (GalleryContentType.music, Icons.music_note, 'Music'),
+      (GalleryContentType.reading, Icons.menu_book, 'Reading'),
+      (GalleryContentType.web, Icons.public, 'Web content'),
+    ];
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: Row(
+        children: [
+          for (final (type, icon, label) in options) ...[
+            ChoiceChip(
+              avatar: Icon(icon, size: 18),
+              label: Text(label),
+              selected: controller.value == type,
+              onSelected: (_) => controller.value = type,
+            ),
+            const SizedBox(width: 8),
+          ],
+        ],
       ),
     );
   }

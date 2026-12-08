@@ -206,6 +206,25 @@ extension PostTyping on PostSummary {
   }
 }
 
+/// Gallery content-type filter (Okami, 2026-12-08): All,
+/// image, video, music, reading, web content.
+enum GalleryContentType { all, image, video, music, reading, web }
+
+extension PostContentType on PostSummary {
+  GalleryContentType get contentType {
+    if (ext == 'txt') return GalleryContentType.reading;
+    return switch (type) {
+      PostType.image => GalleryContentType.image,
+      PostType.video => GalleryContentType.video,
+      PostType.audio => GalleryContentType.music,
+      PostType.unsupported => GalleryContentType.web,
+    };
+  }
+
+  bool matchesContentType(GalleryContentType filter) =>
+      filter == GalleryContentType.all || contentType == filter;
+}
+
 extension PostVideoPlaying on Post {
   VideoPlayer? getVideo(BuildContext context) {
     if ((type == PostType.video || type == PostType.audio) && file != null) {

@@ -282,21 +282,41 @@ class SliverPostList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => PostPageQueryBuilder(
-    builder: (context, state, query) => switch (displayType ??
-        context.watch<PostDisplayController?>()?.value ??
-        PostDisplayType.grid) {
-      PostDisplayType.grid => PostGridSliver(
-        state: state.paging,
-        fetchNextPage: query.getNextPage,
-      ),
-      PostDisplayType.comic => PostComicSliver(
-        state: state.paging,
-        fetchNextPage: query.getNextPage,
-      ),
-      PostDisplayType.timeline => PostTimelineSliver(
-        state: state.paging,
-        fetchNextPage: query.getNextPage,
-      ),
+    builder: (context, state, query) {
+      final GalleryContentType filter =
+          context.watch<GalleryContentTypeController?>()?.value ??
+          GalleryContentType.all;
+      final PagingState<int, Post> paging = filter == GalleryContentType.all
+          ? state.paging
+          : PagingState(
+              pages: state.paging.pages
+                  ?.map(
+                    (page) => page
+                        .where((post) => post.matchesContentType(filter))
+                        .toList(),
+                  )
+                  .toList(),
+              keys: state.paging.keys,
+              error: state.paging.error,
+              isLoading: state.paging.isLoading,
+              hasNextPage: state.paging.hasNextPage,
+            );
+      return switch (displayType ??
+          context.watch<PostDisplayController?>()?.value ??
+          PostDisplayType.grid) {
+        PostDisplayType.grid => PostGridSliver(
+          state: paging,
+          fetchNextPage: query.getNextPage,
+        ),
+        PostDisplayType.comic => PostComicSliver(
+          state: paging,
+          fetchNextPage: query.getNextPage,
+        ),
+        PostDisplayType.timeline => PostTimelineSliver(
+          state: paging,
+          fetchNextPage: query.getNextPage,
+        ),
+      };
     },
   );
 }

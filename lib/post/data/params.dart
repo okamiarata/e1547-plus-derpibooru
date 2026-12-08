@@ -149,6 +149,10 @@ abstract class PostParams with _$PostParams {
 
 enum PostDisplayType { grid, comic, timeline }
 
+class GalleryContentTypeController extends ValueNotifier<GalleryContentType> {
+  GalleryContentTypeController() : super(GalleryContentType.all);
+}
+
 class PostDisplayController extends ValueNotifier<PostDisplayType> {
   PostDisplayController([PostDisplayType? initial])
     : super(initial ?? PostDisplayType.grid);
