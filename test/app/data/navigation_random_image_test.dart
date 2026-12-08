@@ -13,10 +13,9 @@ import '../../_support/environment.dart';
 import '../../_support/harness.dart';
 import '../../_support/images.dart';
 
-/// Drawer gating for the FurryAPI Random Image entry: it is a
-/// section of the Fursuit Database source, so it shows only in
-/// viewer mode while the db.fursuit.me identity is active —
-/// never for another source, never in another mode.
+/// Drawer gating for the FurryAPI Random Fursuit entry: plan B for the
+/// discarded Fursuit Database, it shows in feeds mode below
+/// New Submissions — never in viewer/creator mode.
 void main() {
   late TestEnvironment env;
   late AppStorage storage;
@@ -87,26 +86,24 @@ void main() {
     await tester.pumpWidget(wrapDrawerOnly());
     await tester.pumpAndSettle();
     await openDrawer(tester);
-    expect(find.text('Random Image'), findsNothing);
+    expect(find.text('Random Fursuit'), findsNothing);
   });
 
-  testWidgets('shown while the Fursuit Database is active', (tester) async {
-    env.settings.drawerMode.value = DrawerMode.viewer;
+  testWidgets('shown in feeds mode', (tester) async {
+    env.settings.drawerMode.value = DrawerMode.feeds;
     await tester.runAsync(() => identities.activate(fursuitIdentity.id));
     await tester.pumpWidget(wrapDrawerOnly());
     await tester.pumpAndSettle();
     await openDrawer(tester);
-    expect(find.text('Random Image'), findsOneWidget);
+    expect(find.text('Random Fursuit'), findsOneWidget);
   });
 
-  testWidgets('hidden outside viewer mode even on Fursuit Database', (
-    tester,
-  ) async {
+  testWidgets('hidden outside feeds mode', (tester) async {
     env.settings.drawerMode.value = DrawerMode.creator;
     await tester.runAsync(() => identities.activate(fursuitIdentity.id));
     await tester.pumpWidget(wrapDrawerOnly());
     await tester.pumpAndSettle();
     await openDrawer(tester);
-    expect(find.text('Random Image'), findsNothing);
+    expect(find.text('Random Fursuit'), findsNothing);
   });
 }

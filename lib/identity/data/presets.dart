@@ -140,10 +140,9 @@ const List<SourcePreset> sourcePresets = [
   // server-side for guests, and there is no sign-in. See
   // ANTHRO_ART.md.
   SourcePreset(name: 'anthro.art', host: 'https://anthro.art'),
-  // db.fursuit.me is read-only and guest-only: browse/search/
-  // detail are plain HTML, suits are multi-photo parent +
-  // children, and there is no sign-in. See FURSUIT_ME.md.
-  SourcePreset(name: 'Fursuit Database', host: 'https://db.fursuit.me'),
+  // Fursuit Database temporarily discarded 2026-12-07 (HTTP
+  // 403 on device): no preset/recommendation, existing
+  // identities and data are kept.
   // WildDream Art is read-only and guest-only: the art index,
   // keyword/tag search, artist galleries and artwork details
   // are plain HTML, the site is all-ages, and there is no

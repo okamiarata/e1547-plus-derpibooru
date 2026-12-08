@@ -29,7 +29,7 @@ class RandomImagePage extends StatelessWidget {
     return RouterDrawerEntry<RandomImagePage>(
       child: AdaptiveScaffold(
         appBar: const DefaultAppBar(
-          title: Text('Random Image'),
+          title: Text('Random Fursuit'),
           actions: [ContextDrawerButton()],
         ),
         drawer: const RouterDrawer(),
@@ -121,7 +121,7 @@ class _RandomImageBodyState extends State<RandomImageBody> {
         context,
         imageUrl: image.url,
         caption: '$furryIstCredit — $furryIstThankUrl',
-        title: 'Random Image',
+        title: 'Random Fursuit',
       );
     }
   }
