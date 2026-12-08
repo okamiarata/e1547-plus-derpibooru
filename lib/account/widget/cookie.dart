@@ -190,8 +190,15 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
         'document.documentElement.outerHTML',
       );
       final String? html = _decodeJavaScriptString(result);
-      if (html == null || html.isEmpty) return null;
-      return html;
+      if (html != null && html.isNotEmpty) return html;
+      // outerHTML can be too large to bridge on heavy SPA
+      // homes: fall back to visible text + link hrefs, which
+      // carry the signed-in markers readiness checks for.
+      final Object probe = await controller.runJavaScriptReturningResult(
+        'document.body.innerText + " " + '
+        'Array.from(document.querySelectorAll("a")).map(a=>a.href).join(" ")',
+      );
+      return _decodeJavaScriptString(probe);
     } on Object catch (e, stacktrace) {
       logger.warn('Failed to read capture page HTML', null, e, stacktrace);
       return null;
@@ -272,9 +279,22 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
       final String host = context.read<Client>().host;
       final List<Cookie> cookies = await _readCaptureCookies();
       if (!mounted) return;
-      final Map<String, String> byName = {
-        for (final Cookie cookie in cookies) cookie.name: cookie.value,
-      };
+      final Map<String, String> byName = {};
+      for (final Cookie cookie in cookies) {
+        final String? existing = byName[cookie.name];
+        // Pixiv harvests www + accounts: a guest PHPSESSID mint
+        // from one host must not overwrite the signed-in
+        // `<userId>_<token>` value from the other (phone
+        // evidence 2026-12-07: signed-in home, check stayed
+        // opaque despite the Latest-works marker).
+        if (cookie.name == 'PHPSESSID' &&
+            existing != null &&
+            RegExp(r'^\d+_').hasMatch(existing) &&
+            !RegExp(r'^\d+_').hasMatch(cookie.value)) {
+          continue;
+        }
+        byName[cookie.name] = cookie.value;
+      }
       String? url = finishedUrl;
       if (url == null) {
         try {
@@ -563,6 +583,13 @@ String? mergeCapturedCookies({
   }
   for (final Cookie cookie in captured) {
     if (keep(cookie.name) && cookie.value.isNotEmpty) {
+      final String? existing = jar[cookie.name];
+      if (cookie.name == 'PHPSESSID' &&
+          existing != null &&
+          RegExp(r'^\d+_').hasMatch(existing) &&
+          !RegExp(r'^\d+_').hasMatch(cookie.value)) {
+        continue;
+      }
       jar[cookie.name] = cookie.value;
     }
   }
