@@ -23,6 +23,10 @@ void main() {
         ),
         'Furry Times': ('https://furrytimes.net/feed/', FeedCategory.news),
         'InFurNation': ('https://www.infurnation.com/feed/', FeedCategory.news),
+        'Global Furry Television': (
+          'https://globalfurrytv.news.blog/feed/',
+          FeedCategory.news,
+        ),
         'Flayrah': ('https://www.flayrah.com/rss.xml', FeedCategory.news),
         'Canterlot Comics': (
           'https://www.canterlotcomics.com/news/rss',
@@ -80,6 +84,14 @@ void main() {
       expect(herald.note, contains('May 2026'));
       expect(herald.note, contains('hiatus'));
       expect(herald.note, contains('YouTube'));
+    });
+
+    test('Global Furry Television carries its recency note', () {
+      final FeedRecommendation gftv = recommendedFeeds.singleWhere(
+        (recommendation) => recommendation.name == 'Global Furry Television',
+      );
+      expect(gftv.note, contains('WordPress RSS'));
+      expect(gftv.note, contains('Aug 2026'));
     });
 
     test('Canterlot Comics says its items are text-only', () {

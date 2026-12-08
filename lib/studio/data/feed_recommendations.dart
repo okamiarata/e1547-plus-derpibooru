@@ -6,7 +6,8 @@ import 'package:e1547/studio/data/telegram_feed.dart';
 
 /// A feed the app recommends in the add-feed dialog: one tap
 /// subscribes with the preset category, no URL to type. All
-/// ten were verified live 2026-12-05 (see
+/// were verified live (2026-12-05, Global Furry Television
+/// 2026-12-08; see
 /// `hidden_files/feed-recommendations-blacklist.md`); a `note`
 /// carries the recency or format caveat the card shows under
 /// the description, so Okami sees it before subscribing.
@@ -82,6 +83,13 @@ const List<FeedRecommendation> recommendedFeeds = [
     url: 'https://www.infurnation.com/feed/',
     category: FeedCategory.news,
     description: 'Furry news and the Good Furry Awards.',
+  ),
+  FeedRecommendation(
+    name: 'Global Furry Television',
+    url: 'https://globalfurrytv.news.blog/feed/',
+    category: FeedCategory.news,
+    description: 'International furry news and community stories.',
+    note: 'WordPress RSS; last post Aug 2026.',
   ),
   FeedRecommendation(
     name: 'Flayrah',
