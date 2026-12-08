@@ -18,7 +18,7 @@ Future<CharacterProfileSyncResult?> showCharacterProfileSyncDialog(
       _CharacterProfileSyncDialog(initialSource: initialSource),
 );
 
-enum CharacterProfileSyncSource { fList, wolfery }
+enum CharacterProfileSyncSource { fList, wolfery, dndBeyond }
 
 class _CharacterProfileSyncDialog extends StatefulWidget {
   const _CharacterProfileSyncDialog({required this.initialSource});
@@ -57,10 +57,10 @@ class _CharacterProfileSyncDialogState
     super.dispose();
   }
 
-  Future<void> _fetchFList() async {
+  Future<void> _fetchLink() async {
     final String link = _linkController.text.trim();
     if (link.isEmpty) {
-      setState(() => _error = 'Paste an F-List profile link first.');
+      setState(() => _error = 'Paste a profile link first.');
       return;
     }
     setState(() {
@@ -70,7 +70,9 @@ class _CharacterProfileSyncDialogState
     });
     try {
       final CharacterProfileSyncResult result =
-          await syncFListCharacterFromLink(link);
+          _source == CharacterProfileSyncSource.dndBeyond
+          ? await syncDndBeyondCharacterFromLink(link)
+          : await syncFListCharacterFromLink(link);
       if (!mounted) return;
       setState(() => _preview = result);
     } on CharacterProfileSyncException catch (e) {
@@ -162,6 +164,10 @@ class _CharacterProfileSyncDialogState
                   value: CharacterProfileSyncSource.wolfery,
                   label: Text('Wolfery'),
                 ),
+                ButtonSegment(
+                  value: CharacterProfileSyncSource.dndBeyond,
+                  label: Text('D&D Beyond'),
+                ),
               ],
               selected: {_source},
               onSelectionChanged: _loading
@@ -173,25 +179,34 @@ class _CharacterProfileSyncDialogState
                     }),
             ),
             const SizedBox(height: 16),
-            if (_source == CharacterProfileSyncSource.fList) ...[
-              const Text(
-                'Reads the public profile page — no login needed. '
-                'Only safe fields are imported (name, species, '
-                'gender, description, avatar); kinks are never read.',
+            if (_source != CharacterProfileSyncSource.wolfery) ...[
+              Text(
+                _source == CharacterProfileSyncSource.dndBeyond
+                    ? 'Reads a public character sheet by link — no '
+                          'login needed. The character privacy must '
+                          'be Public; private sheets cannot be read.'
+                    : 'Reads the public profile page — no login '
+                          'needed. Only safe fields are imported '
+                          '(name, species, gender, description, '
+                          'avatar); kinks are never read.',
               ),
               const SizedBox(height: 12),
               TextField(
                 controller: _linkController,
-                decoration: const InputDecoration(
-                  labelText: 'F-List profile link',
-                  hintText: 'https://www.f-list.net/c/character name',
-                  border: OutlineInputBorder(),
+                decoration: InputDecoration(
+                  labelText: _source == CharacterProfileSyncSource.dndBeyond
+                      ? 'D&D Beyond character link'
+                      : 'F-List profile link',
+                  hintText: _source == CharacterProfileSyncSource.dndBeyond
+                      ? 'https://www.dndbeyond.com/characters/<id>'
+                      : 'https://www.f-list.net/c/character name',
+                  border: const OutlineInputBorder(),
                 ),
                 enabled: !_loading,
               ),
               const SizedBox(height: 12),
               FilledButton.tonalIcon(
-                onPressed: _loading ? null : _fetchFList,
+                onPressed: _loading ? null : _fetchLink,
                 icon: const Icon(Icons.sync),
                 label: Text(_loading ? 'Fetching…' : 'Fetch profile'),
               ),
@@ -330,6 +345,16 @@ class _PreviewCard extends StatelessWidget {
       ),
       ('Kinks (Fave/Yes/Maybe/No)', result.nsfwFetishes),
       ('Roleplay tags (preview only, not applied)', result.tags.join(', ')),
+      ('Roleplay system', result.roleplaySystem),
+      (
+        'Roleplay skills',
+        result.roleplaySkills.map((skill) => skill.name).join(', '),
+      ),
+      ('Currency', result.roleplayCurrency),
+      ('Allies', result.roleplayAllies),
+      ('Enemies', result.roleplayEnemies),
+      ('Personality', result.personality),
+      ('Inventory', result.inventory),
     ].where((row) => row.$2.isNotEmpty).toList();
     return Card(
       child: Padding(

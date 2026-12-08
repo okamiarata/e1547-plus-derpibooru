@@ -264,6 +264,20 @@ class _CharactersSourcesSheetState extends State<_CharactersSourcesSheet> {
               ),
             ),
             _sourceTile(
+              url: 'https://www.dndbeyond.com',
+              title: 'D&D Beyond',
+              subtitle:
+                  'Public character sheet by link — privacy '
+                  'must be Public, no login needed.',
+              trailing: TextButton(
+                onPressed: () => showCharacterProfileSyncDialog(
+                  context,
+                  initialSource: CharacterProfileSyncSource.dndBeyond,
+                ),
+                child: const Text('Sync'),
+              ),
+            ),
+            _sourceTile(
               url: 'https://wolfery.com',
               title: 'Wolfery',
               subtitle:

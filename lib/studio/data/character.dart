@@ -187,7 +187,8 @@ bool characterMatchesQuery(StudioCharacter character, String query) {
 enum CharacterSource {
   local('Local'),
   fList('F-List'),
-  wolfery('Wolfery');
+  wolfery('Wolfery'),
+  dndBeyond('D&D Beyond');
 
   const CharacterSource(this.label);
 
@@ -202,6 +203,7 @@ enum CharacterSource {
       switch (character.profileSource) {
         'f-list.net' => CharacterSource.fList,
         'wolfery.com' => CharacterSource.wolfery,
+        'dndbeyond.com' => CharacterSource.dndBeyond,
         _ => CharacterSource.local,
       };
 }

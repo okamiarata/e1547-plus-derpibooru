@@ -496,4 +496,126 @@ void main() {
       );
     });
   });
+
+  group('D&D Beyond', () {
+    test('parses links and bare ids, rejects other hosts', () {
+      expect(
+        parseDndBeyondCharacterLink(
+          'https://www.dndbeyond.com/characters/99611858',
+        ),
+        '99611858',
+      );
+      expect(
+        parseDndBeyondCharacterLink('https://dndbeyond.com/characters/123/abc'),
+        '123',
+      );
+      expect(parseDndBeyondCharacterLink('456'), '456');
+      expect(
+        parseDndBeyondCharacterLink('https://example.com/characters/1'),
+        isNull,
+      );
+    });
+
+    test('maps a public sheet to the character columns', () {
+      final CharacterProfileSyncResult result = parseDndBeyondCharacterJson(
+        <String, dynamic>{
+          'id': 99611858,
+          'name': 'Test Hero',
+          'gender': 'Female',
+          'age': 30,
+          'alignmentId': 1,
+          'race': {'fullName': 'Variant Human', 'baseName': 'Human'},
+          'classes': [
+            {
+              'level': 5,
+              'definition': {'name': 'Druid'},
+              'subclassDefinition': {'name': 'Circle of the Moon'},
+            },
+          ],
+          'background': {
+            'definition': {'name': 'Sage'},
+          },
+          'stats': [
+            {'id': 1, 'value': 8},
+            {'id': 5, 'value': 15},
+          ],
+          'bonusStats': [
+            {'id': 5, 'value': 1},
+          ],
+          'modifiers': {
+            'class': [
+              {'type': 'proficiency', 'subType': 'perception'},
+              {'type': 'expertise', 'subType': 'nature'},
+              {'type': 'proficiency', 'subType': 'light-armor'},
+            ],
+          },
+          'currencies': {'gp': 326, 'sp': 0},
+          'inventory': [
+            {
+              'quantity': 2,
+              'definition': {'name': 'Spell Scroll'},
+            },
+          ],
+          'feats': [
+            {
+              'definition': {'name': 'War Caster'},
+            },
+          ],
+          'classSpells': [
+            {
+              'spells': [
+                {
+                  'definition': {'name': 'Guidance', 'level': 0},
+                },
+              ],
+            },
+          ],
+          'traits': {'personalityTraits': 'Calm', 'ideals': 'Balance'},
+          'notes': {
+            'backstory': 'Born in the woods.',
+            'allies': 'The circle',
+            'enemies': 'The blight',
+          },
+          'decorations': {'avatarUrl': 'https://example.com/a.jpg'},
+          'baseHitPoints': 40,
+          'removedHitPoints': 5,
+        },
+      );
+      expect(result.name, 'Test Hero');
+      expect(result.species, 'Variant Human');
+      expect(result.source, 'dndbeyond.com');
+      expect(result.isRoleplay, isTrue);
+      expect(result.roleplaySystem, 'D&D 5e');
+      expect(result.roleplayCurrency, '326 gp');
+      expect(result.roleplayAllies, 'The circle');
+      expect(result.roleplayEnemies, 'The blight');
+      expect(result.lore, 'Born in the woods.');
+      expect(result.inventory, 'Spell Scroll ×2');
+      expect(result.roleplaySkills.map((skill) => skill.name), [
+        'Nature',
+        'Perception',
+      ]);
+      expect(result.roleplaySkills.first.dice, 'd20');
+      final String blocks = result.roleplayBlocks
+          .map((block) => block.data['text'] ?? '')
+          .join('\n');
+      expect(blocks, contains('Druid 5 (Circle of the Moon)'));
+      expect(blocks, contains('Wisdom 16'));
+      expect(blocks, contains('War Caster'));
+      expect(blocks, contains('Cantrip: Guidance'));
+      final StudioCharacter applied = result.applyTo(
+        StudioCharacter(name: 'Old'),
+      );
+      expect(applied.roleplaySystem, 'D&D 5e');
+      expect(applied.profileSource, 'dndbeyond.com');
+      expect(CharacterSource.of(applied), CharacterSource.dndBeyond);
+    });
+
+    test('private sheet data throws a readable error', () {
+      expect(
+        () => parseDndBeyondCharacterJson(const {}),
+        throwsA(isA<CharacterProfileSyncException>()),
+      );
+    });
+  });
 }

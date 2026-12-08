@@ -104,6 +104,13 @@ class CharacterProfileSyncResult {
     this.nsfwNotAllowed = '',
     this.isRoleplay = false,
     this.isNsfw = false,
+    this.roleplaySystem = '',
+    this.roleplaySkills = const [],
+    this.roleplayCurrency = '',
+    this.roleplayEnemies = '',
+    this.roleplayAllies = '',
+    this.personality = '',
+    this.inventory = '',
     this.tags = const [],
     this.imageRid,
     required this.source,
@@ -140,6 +147,15 @@ class CharacterProfileSyncResult {
   final bool isRoleplay;
   final bool isNsfw;
 
+  /// Roleplay column fields (D&D Beyond / Kiln imports).
+  final String roleplaySystem;
+  final List<RoleplaySkill> roleplaySkills;
+  final String roleplayCurrency;
+  final String roleplayEnemies;
+  final String roleplayAllies;
+  final String personality;
+  final String inventory;
+
   /// Roleplay tags from the source (preview only, never applied).
   final List<String> tags;
 
@@ -147,7 +163,8 @@ class CharacterProfileSyncResult {
   /// profile has an image whose URL could not be resolved.
   final String? imageRid;
 
-  /// `'f-list.net'` or `'wolfery.com'`.
+  /// Source host, e.g. `'f-list.net'`, `'wolfery.com'`,
+  /// `'dndbeyond.com'` or `'kilnrpg.com'`.
   final String source;
 
   /// Canonical profile URL, or `''` for Wolfery (no public URL).
@@ -199,6 +216,13 @@ class CharacterProfileSyncResult {
       nsfwNotAllowed: nsfwNotAllowed.isNotEmpty ? nsfwNotAllowed : null,
       isRoleplay: isRoleplay ? true : null,
       isNsfw: isNsfw ? true : null,
+      roleplaySystem: roleplaySystem.isNotEmpty ? roleplaySystem : null,
+      roleplaySkills: roleplaySkills.isNotEmpty ? roleplaySkills : null,
+      roleplayCurrency: roleplayCurrency.isNotEmpty ? roleplayCurrency : null,
+      roleplayEnemies: roleplayEnemies.isNotEmpty ? roleplayEnemies : null,
+      roleplayAllies: roleplayAllies.isNotEmpty ? roleplayAllies : null,
+      personality: personality.isNotEmpty ? personality : null,
+      inventory: inventory.isNotEmpty ? inventory : null,
       profileSource: source,
     );
   }
@@ -621,6 +645,375 @@ String _dioErrorMessage(DioException e, String name) {
 const String _browserUserAgent =
     'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 '
     '(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+
+// ---------------------------------------------------------------------------
+// dndbeyond.com
+// ---------------------------------------------------------------------------
+
+/// Parses a D&D Beyond character link
+/// (`https://www.dndbeyond.com/characters/<id>[/<slug>]`) or a
+/// bare numeric id into the character id, or `null`.
+String? parseDndBeyondCharacterLink(String link) {
+  final String text = link.trim();
+  if (RegExp(r'^\d+$').hasMatch(text)) return text;
+  final Uri? uri = Uri.tryParse(text);
+  if (uri == null) return null;
+  final String host = uri.host.toLowerCase();
+  if (host != 'dndbeyond.com' && host != 'www.dndbeyond.com') return null;
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  if (segments.length < 2 || segments[0] != 'characters') return null;
+  return RegExp(r'^\d+$').hasMatch(segments[1]) ? segments[1] : null;
+}
+
+const List<String> _dndAlignments = [
+  '',
+  'Lawful Good',
+  'Neutral Good',
+  'Chaotic Good',
+  'Lawful Neutral',
+  'Neutral',
+  'Chaotic Neutral',
+  'Lawful Evil',
+  'Neutral Evil',
+  'Chaotic Evil',
+];
+
+const List<String> _dndAbilities = [
+  '',
+  'Strength',
+  'Dexterity',
+  'Constitution',
+  'Intelligence',
+  'Wisdom',
+  'Charisma',
+];
+
+const Set<String> _dndSkills = {
+  'acrobatics',
+  'animal-handling',
+  'arcana',
+  'athletics',
+  'deception',
+  'history',
+  'insight',
+  'intimidation',
+  'investigation',
+  'medicine',
+  'nature',
+  'perception',
+  'performance',
+  'persuasion',
+  'religion',
+  'sleight-of-hand',
+  'stealth',
+  'survival',
+};
+
+String _titleCase(String slug) => slug
+    .split('-')
+    .map((w) => w.isEmpty ? w : '${w[0].toUpperCase()}${w.substring(1)}')
+    .join(' ');
+
+String _str(Object? value) => value is String ? value.trim() : '';
+
+Map<String, dynamic> _map(Object? value) =>
+    value is Map ? value.cast<String, dynamic>() : const {};
+
+List<dynamic> _list(Object? value) => value is List ? value : const [];
+
+/// Parses the public D&D Beyond character-service JSON
+/// (`data` object) into a sync result, mapped to the character
+/// columns: race/background/classes and ability scores, feats
+/// and spells as Roleplay blocks, proficient skills as
+/// [RoleplaySkill]s (d20), currencies, allies/enemies and
+/// backstory from the notes, traits to Personality, inventory
+/// names to Inventory, avatar/backdrop as images.
+///
+/// The endpoint is unofficial and undocumented: it only answers
+/// for characters whose privacy is Public, and it can change
+/// or break without warning. Read-only; nothing is written
+/// back. Throws when [data] carries no character.
+CharacterProfileSyncResult parseDndBeyondCharacterJson(
+  Map<String, dynamic> data,
+) {
+  final String name = _str(data['name']);
+  if (name.isEmpty) {
+    throw const CharacterProfileSyncException(
+      'D&D Beyond did not return a public character. Set the '
+      'character privacy to Public and try again.',
+    );
+  }
+  final Map<String, dynamic> race = _map(data['race']);
+  final String species = _str(race['fullName']).isNotEmpty
+      ? _str(race['fullName'])
+      : _str(race['baseName']);
+  final List<String> classLines = [];
+  int totalLevel = 0;
+  for (final Object? raw in _list(data['classes'])) {
+    final Map<String, dynamic> entry = _map(raw);
+    final int level = (entry['level'] as num?)?.toInt() ?? 0;
+    totalLevel += level;
+    final String className = _str(_map(entry['definition'])['name']);
+    final String subclass = _str(_map(entry['subclassDefinition'])['name']);
+    if (className.isNotEmpty) {
+      classLines.add(
+        '$className $level${subclass.isEmpty ? '' : ' ($subclass)'}',
+      );
+    }
+  }
+  final String background = _str(
+    _map(_map(data['background'])['definition'])['name'],
+  );
+  final int alignmentId = (data['alignmentId'] as num?)?.toInt() ?? 0;
+  final String alignment = alignmentId >= 1 && alignmentId <= 9
+      ? _dndAlignments[alignmentId]
+      : '';
+
+  final Map<String, dynamic> notes = _map(data['notes']);
+  final Map<String, dynamic> traits = _map(data['traits']);
+  final String personality = [
+    if (_str(traits['personalityTraits']).isNotEmpty)
+      _str(traits['personalityTraits']),
+    if (_str(traits['ideals']).isNotEmpty) 'Ideals: ${_str(traits['ideals'])}',
+    if (_str(traits['bonds']).isNotEmpty) 'Bonds: ${_str(traits['bonds'])}',
+    if (_str(traits['flaws']).isNotEmpty) 'Flaws: ${_str(traits['flaws'])}',
+  ].join('\n');
+  final String appearance = [
+    if (_str(traits['appearance']).isNotEmpty) _str(traits['appearance']),
+    [
+      if (data['age'] != null) 'Age ${data['age']}',
+      if (_str(data['hair']).isNotEmpty) 'Hair ${_str(data['hair'])}',
+      if (_str(data['eyes']).isNotEmpty) 'Eyes ${_str(data['eyes'])}',
+      if (_str(data['skin']).isNotEmpty) 'Skin ${_str(data['skin'])}',
+      if (_str(data['height']).isNotEmpty) 'Height ${_str(data['height'])}',
+      if (data['weight'] != null) 'Weight ${data['weight']}',
+      if (_str(data['faith']).isNotEmpty) 'Faith ${_str(data['faith'])}',
+    ].join(' · '),
+  ].where((line) => line.isNotEmpty).join('\n');
+
+  // Ability scores: base + bonus, or the override when set.
+  // Modifier bonuses from feats/items are not folded in, so the
+  // sheet block labels these as base scores.
+  final Map<int, int> bonus = {
+    for (final Object? raw in _list(data['bonusStats']))
+      if (_map(raw)['id'] is num)
+        (_map(raw)['id'] as num).toInt():
+            (_map(raw)['value'] as num?)?.toInt() ?? 0,
+  };
+  final Map<int, int?> override = {
+    for (final Object? raw in _list(data['overrideStats']))
+      if (_map(raw)['id'] is num)
+        (_map(raw)['id'] as num).toInt(): (_map(raw)['value'] as num?)?.toInt(),
+  };
+  final List<String> abilityLines = [];
+  for (final Object? raw in _list(data['stats'])) {
+    final Map<String, dynamic> stat = _map(raw);
+    final int id = (stat['id'] as num?)?.toInt() ?? 0;
+    if (id < 1 || id > 6) continue;
+    final int value =
+        override[id] ??
+        (((stat['value'] as num?)?.toInt() ?? 0) + (bonus[id] ?? 0));
+    abilityLines.add('${_dndAbilities[id]} $value');
+  }
+
+  final List<RoleplaySkill> skills = [];
+  final Set<String> seenSkills = {};
+  final Map<String, dynamic> modifiers = _map(data['modifiers']);
+  for (final Object? group in modifiers.values) {
+    for (final Object? raw in _list(group)) {
+      final Map<String, dynamic> modifier = _map(raw);
+      final String subType = _str(modifier['subType']);
+      final String type = _str(modifier['type']);
+      if (!_dndSkills.contains(subType) || !seenSkills.add(subType)) {
+        continue;
+      }
+      skills.add(
+        RoleplaySkill(
+          name: _titleCase(subType),
+          description: type == 'expertise' ? 'Expertise' : 'Proficient',
+          dice: 'd20',
+        ),
+      );
+    }
+  }
+  skills.sort((a, b) => a.name.compareTo(b.name));
+
+  final Map<String, dynamic> currencies = _map(data['currencies']);
+  final String currency = [
+    for (final String coin in ['pp', 'gp', 'ep', 'sp', 'cp'])
+      if (((currencies[coin] as num?)?.toInt() ?? 0) != 0)
+        '${currencies[coin]} $coin',
+  ].join(', ');
+
+  final List<String> inventoryLines = [];
+  for (final Object? raw in _list(data['inventory'])) {
+    final Map<String, dynamic> item = _map(raw);
+    final String itemName = _str(_map(item['definition'])['name']);
+    if (itemName.isEmpty) continue;
+    final int quantity = (item['quantity'] as num?)?.toInt() ?? 1;
+    inventoryLines.add(quantity > 1 ? '$itemName ×$quantity' : itemName);
+  }
+
+  final List<String> featNames = [];
+  for (final Object? raw in _list(data['feats'])) {
+    final String featName = _str(_map(_map(raw)['definition'])['name']);
+    if (featName.isNotEmpty && !featNames.contains(featName)) {
+      featNames.add(featName);
+    }
+  }
+
+  final List<String> spellLines = [];
+  void addSpells(Object? rawSpells) {
+    for (final Object? raw in _list(rawSpells)) {
+      final Map<String, dynamic> spell = _map(raw);
+      final Map<String, dynamic> definition = _map(spell['definition']);
+      final String spellName = _str(definition['name']);
+      if (spellName.isEmpty) continue;
+      final int level = (definition['level'] as num?)?.toInt() ?? 0;
+      final String line =
+          '${level == 0 ? 'Cantrip' : 'Level $level'}: $spellName';
+      if (!spellLines.contains(line)) spellLines.add(line);
+    }
+  }
+
+  for (final Object? raw in _list(data['classSpells'])) {
+    addSpells(_map(raw)['spells']);
+  }
+  for (final Object? group in _map(data['spells']).values) {
+    addSpells(group);
+  }
+  spellLines.sort();
+
+  final int hitPoints =
+      ((data['overrideHitPoints'] as num?)?.toInt() ??
+          (((data['baseHitPoints'] as num?)?.toInt() ?? 0) +
+              ((data['bonusHitPoints'] as num?)?.toInt() ?? 0))) -
+      ((data['removedHitPoints'] as num?)?.toInt() ?? 0);
+  final List<JournalBlock> roleplayBlocks = [
+    JournalBlock.heading('D&D Beyond sheet'),
+    JournalBlock.text(
+      [
+        if (classLines.isNotEmpty) classLines.join(', '),
+        if (background.isNotEmpty) 'Background: $background',
+        if (alignment.isNotEmpty) 'Alignment: $alignment',
+        if (totalLevel > 0) 'Level $totalLevel',
+        if (hitPoints > 0) 'Hit points: $hitPoints',
+        if (((data['currentXp'] as num?)?.toInt() ?? 0) > 0)
+          'XP: ${data['currentXp']}',
+        if (abilityLines.isNotEmpty)
+          'Ability scores (base): ${abilityLines.join(', ')}',
+      ].join('\n'),
+    ),
+    if (featNames.isNotEmpty) ...[
+      JournalBlock.heading('Feats'),
+      JournalBlock.text(featNames.join('\n')),
+    ],
+    if (spellLines.isNotEmpty) ...[
+      JournalBlock.heading('Spells'),
+      JournalBlock.text(spellLines.join('\n')),
+    ],
+    if (_str(notes['organizations']).isNotEmpty) ...[
+      JournalBlock.heading('Organizations'),
+      JournalBlock.text(_str(notes['organizations'])),
+    ],
+    if (_str(notes['otherNotes']).isNotEmpty) ...[
+      JournalBlock.heading('Other notes'),
+      JournalBlock.text(_str(notes['otherNotes'])),
+    ],
+  ];
+
+  final Map<String, dynamic> decorations = _map(data['decorations']);
+  final List<CharacterImage> images = [
+    for (final String key in ['avatarUrl', 'backdropAvatarUrl'])
+      if (_str(decorations[key]).startsWith('http'))
+        CharacterImage.url(_str(decorations[key])),
+  ];
+
+  final String id = '${data['id'] ?? ''}';
+  return CharacterProfileSyncResult(
+    name: name,
+    species: species,
+    description: [
+      if (species.isNotEmpty) species,
+      if (classLines.isNotEmpty) classLines.join(', '),
+      if (background.isNotEmpty) background,
+    ].join(' · '),
+    genderIdentity: _str(data['gender']),
+    lore: _str(notes['backstory']),
+    images: images,
+    roleplayBlocks: roleplayBlocks,
+    appearance: appearance,
+    isRoleplay: true,
+    roleplaySystem: 'D&D 5e',
+    roleplaySkills: skills,
+    roleplayCurrency: currency,
+    roleplayEnemies: _str(notes['enemies']),
+    roleplayAllies: _str(notes['allies']),
+    personality: personality,
+    inventory: inventoryLines.join('\n'),
+    source: 'dndbeyond.com',
+    link: id.isEmpty ? '' : 'https://www.dndbeyond.com/characters/$id',
+  );
+}
+
+/// Fetches a public D&D Beyond character by link or id through
+/// the unofficial character-service JSON (verified live
+/// 2026-12-08 with a public character). Private characters
+/// answer without data and surface as a readable error; no
+/// login or session cookie is used or stored.
+///
+/// Pass a [dio] only to inject a fake transport in tests.
+Future<CharacterProfileSyncResult> syncDndBeyondCharacterFromLink(
+  String link, {
+  Dio? dio,
+}) async {
+  final String? id = parseDndBeyondCharacterLink(link);
+  if (id == null) {
+    throw const CharacterProfileSyncException(
+      'That is not a D&D Beyond character link '
+      '(https://www.dndbeyond.com/characters/<id>).',
+    );
+  }
+  final Dio client =
+      dio ??
+      Dio(
+        BaseOptions(
+          headers: {HttpHeaders.userAgentHeader: _browserUserAgent},
+          connectTimeout: const Duration(seconds: 30),
+          sendTimeout: const Duration(seconds: 30),
+          receiveTimeout: const Duration(seconds: 30),
+        ),
+      );
+  try {
+    final Response<dynamic> response = await client.get<dynamic>(
+      'https://character-service.dndbeyond.com/character/v5/'
+      'character/$id?includeCustomItems=true',
+    );
+    final Map<String, dynamic> body = _map(response.data);
+    final Map<String, dynamic> data = _map(body['data']);
+    if (body['success'] != true || data.isEmpty) {
+      throw const CharacterProfileSyncException(
+        'D&D Beyond did not return a public character. Set the '
+        'character privacy to Public and try again.',
+      );
+    }
+    return parseDndBeyondCharacterJson(data);
+  } on CharacterProfileSyncException {
+    rethrow;
+  } on DioException catch (e) {
+    final int? status = e.response?.statusCode;
+    throw CharacterProfileSyncException(
+      status == 403 || status == 429
+          ? 'D&D Beyond blocked this request (HTTP $status). '
+                'Try again later.'
+          : 'Could not reach D&D Beyond'
+                '${status == null ? '' : ' (HTTP $status)'}. '
+                'Check the link and your connection.',
+    );
+  }
+}
 
 // ---------------------------------------------------------------------------
 // wolfery.com
