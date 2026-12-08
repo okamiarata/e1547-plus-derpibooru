@@ -130,6 +130,84 @@ String? pixivSessionCookie(Map<String, String>? headers) {
 bool hasPixivSession(Map<String, String>? headers) =>
     isSignedPixivSessionCookieValue(pixivSessionCookie(headers));
 
+/// Cloudflare transport cookies a Pixiv capture may carry. They
+/// are bound to the exact host that minted them (and to the
+/// browser agent/IP that solved the check): a `cf_clearance`
+/// minted on accounts.pixiv.net presented to www.pixiv.net is
+/// not a clearance at all, and Cloudflare answers the replay
+/// with a fresh bot check — while a guest request carrying no
+/// clearance passes (phone evidence 2026-12-08: guest loads,
+/// signed-in fails immediately after "Website session saved";
+/// Pixiv's www had issued no clearance of its own, so the saved
+/// one could only have come from the accounts harvest).
+const Set<String> pixivTransportCookieNames = {'cf_clearance', '__cf_bm'};
+
+/// [header] without the Cloudflare transport cookies, or null
+/// when it carries none (nothing to strip). The session cookie
+/// and every other cookie stay exactly as stored.
+String? cookieHeaderWithoutPixivTransport(String? header) {
+  final Map<String, String> cookies = _parseCookieHeader(header);
+  if (!pixivTransportCookieNames.any(cookies.containsKey)) return null;
+  cookies.removeWhere(
+    (name, value) => pixivTransportCookieNames.contains(name),
+  );
+  if (cookies.isEmpty) return '';
+  return cookies.entries
+      .map((entry) => '${entry.key}=${entry.value}')
+      .join('; ');
+}
+
+/// Merges the `Set-Cookie` values of a Pixiv response into the
+/// stored `Cookie` header, keeping only the session and
+/// transport cookies. Returns the new header, or null when
+/// nothing refreshable changed.
+///
+/// Only refreshes a session the app already holds: without a
+/// signed-in `PHPSESSID` stored, an incoming one is a guest
+/// mint, not a rotation. A rotated `PHPSESSID` must stay the
+/// same user's signed value — a guest mint or another user's
+/// session never overwrites the stored one.
+String? refreshPixivSessionCookies(
+  String? currentCookieHeader,
+  List<String>? setCookieValues,
+) {
+  if (setCookieValues == null || setCookieValues.isEmpty) return null;
+  final Map<String, String> cookies = _parseCookieHeader(currentCookieHeader);
+  final String? currentSession = cookies['PHPSESSID'];
+  if (!isSignedPixivSessionCookieValue(currentSession)) return null;
+  final String currentUserId = normalizePixivSessionCookieValue(
+    currentSession!,
+  ).split('_').first;
+  bool changed = false;
+  for (final String raw in setCookieValues) {
+    final int split = raw.indexOf('=');
+    if (split <= 0) continue;
+    final String name = raw.substring(0, split).trim();
+    if (name != 'PHPSESSID' && !pixivTransportCookieNames.contains(name)) {
+      continue;
+    }
+    final String rest = raw.substring(split + 1);
+    final int end = rest.indexOf(';');
+    String value = (end < 0 ? rest : rest.substring(0, end)).trim();
+    if (value.isEmpty) continue;
+    if (name == 'PHPSESSID') {
+      value = normalizePixivSessionCookieValue(value);
+      if (!isSignedPixivSessionCookieValue(value) ||
+          value.split('_').first != currentUserId) {
+        continue;
+      }
+    }
+    if (cookies[name] != value) {
+      cookies[name] = value;
+      changed = true;
+    }
+  }
+  if (!changed) return null;
+  return cookies.entries
+      .map((entry) => '${entry.key}=${entry.value}')
+      .join('; ');
+}
+
 /// The numeric Pixiv user id embedded in a signed-in
 /// `PHPSESSID` (`<userId>_<token>`), or null for a guest/foreign
 /// value. Bookmarks need the id; the identity username is the
@@ -337,9 +415,23 @@ class PixivException implements Exception {
 }
 
 /// Pixiv answered a Cloudflare/bot challenge instead of JSON.
+///
+/// [kind] is a safe diagnostic label (`bot-check`,
+/// `challenge-page`, `http-403`) for the banner and the log: it
+/// carries the HTTP status and block type only, never cookie
+/// names or values, so a screenshot/log Okami sends back says
+/// what Pixiv actually answered.
 class PixivChallengeException extends PixivException {
-  const PixivChallengeException([super.message = pixivChallengeHelp])
-    : super(statusCode: 403);
+  const PixivChallengeException([
+    super.message = pixivChallengeHelp,
+    this.kind = 'bot-check',
+    int? statusCode,
+  ]) : super(statusCode: statusCode ?? 403);
+
+  final String kind;
+
+  /// `HTTP 403 · bot-check` style label, safe to show/log.
+  String get diagnostic => 'HTTP ${statusCode ?? 403} · $kind';
 }
 
 /// The stored session no longer proves a login. Guest browsing

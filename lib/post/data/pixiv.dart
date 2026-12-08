@@ -456,7 +456,9 @@ Future<Map<String, dynamic>> pixivAjaxGet(
     );
   } on DioException catch (e) {
     final int? status = e.response?.statusCode;
-    if (status == 403) throw const PixivChallengeException();
+    if (status == 403) {
+      throw const PixivChallengeException(pixivChallengeHelp, 'http-403', 403);
+    }
     throw PixivException(
       'Could not reach Pixiv${status != null ? ' (HTTP $status)' : ''}. '
       'Check your connection and try again.',
@@ -466,7 +468,11 @@ Future<Map<String, dynamic>> pixivAjaxGet(
   final Object? data = response.data;
   if (data is String) {
     if (isPixivChallengeHtml(data) || response.statusCode == 403) {
-      throw const PixivChallengeException();
+      throw PixivChallengeException(
+        pixivChallengeHelp,
+        isPixivChallengeHtml(data) ? 'challenge-page' : 'http-403',
+        response.statusCode,
+      );
     }
     throw PixivException(
       'Pixiv answered with a page instead of data '

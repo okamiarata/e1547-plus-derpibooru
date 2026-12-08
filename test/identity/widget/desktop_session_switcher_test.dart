@@ -73,4 +73,17 @@ void main() {
       'Pixiv · 4242',
     );
   });
+
+  test('desktop Pixiv selection drops a sibling-only clearance', () {
+    // Only accounts minted a clearance; saving it for www
+    // poisoned signed-in reads (phone 2026-12-08).
+    final Map<String, String> selected = selectDesktopSessionCookies([
+      cookie('PHPSESSID', '4242_token', 'www.pixiv.net'),
+      cookie('cf_clearance', 'accounts-clearance', 'accounts.pixiv.net'),
+      cookie('__cf_bm', 'accounts-bm', 'accounts.pixiv.net'),
+    ], identityHost: 'https://www.pixiv.net');
+    expect(selected['PHPSESSID'], '4242_token');
+    expect(selected.containsKey('cf_clearance'), isFalse);
+    expect(selected.containsKey('__cf_bm'), isFalse);
+  });
 }

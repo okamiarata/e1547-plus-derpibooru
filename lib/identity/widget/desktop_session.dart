@@ -594,6 +594,18 @@ Map<String, String> selectDesktopSessionCookies(
     final String domain = cookie.domain.startsWith('.')
         ? cookie.domain.substring(1).toLowerCase()
         : cookie.domain.toLowerCase();
+    // Cloudflare transport cookies are bound to the exact host
+    // that minted them: a sibling subdomain's clearance
+    // (accounts.pixiv.net) replayed to the identity host
+    // (www.pixiv.net) fails validation and earns a fresh bot
+    // check, while no clearance at all passes as guest. Only
+    // exact-host or parent-domain transport cookies may save
+    // (mobile twin: scopeCaptureHarvest).
+    if (isCloudflareCookie(cookie.name) &&
+        domain != exactHost &&
+        !exactHost.endsWith('.$domain')) {
+      continue;
+    }
     int score = 0;
     if (domain == exactHost) {
       score += 30;

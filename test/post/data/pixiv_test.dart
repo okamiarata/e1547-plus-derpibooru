@@ -897,6 +897,60 @@ void main() {
       expect(adapter.requests, isEmpty);
     });
   });
+
+  group('pixiv transport cookies', () {
+    test('strip keeps the session, drops clearance and bm', () {
+      expect(
+        cookieHeaderWithoutPixivTransport(
+          'PHPSESSID=4242_token; cf_clearance=accounts; __cf_bm=bm; '
+          'p_ab_id=1',
+        ),
+        'PHPSESSID=4242_token; p_ab_id=1',
+      );
+      expect(cookieHeaderWithoutPixivTransport('PHPSESSID=4242_token'), isNull);
+      expect(cookieHeaderWithoutPixivTransport(null), isNull);
+    });
+
+    test('fold rotates session/clearance, rejects guest mint', () {
+      expect(
+        refreshPixivSessionCookies('PHPSESSID=4242_old; cf_clearance=old', [
+          'PHPSESSID=4242_new; Path=/; Secure',
+          'cf_clearance=fresh; Path=/',
+          'other=ignored; Path=/',
+        ]),
+        'PHPSESSID=4242_new; cf_clearance=fresh',
+      );
+      // A guest mint or another user never overwrites the session.
+      expect(
+        refreshPixivSessionCookies('PHPSESSID=4242_old', [
+          'PHPSESSID=guestmint; Path=/',
+        ]),
+        isNull,
+      );
+      expect(
+        refreshPixivSessionCookies('PHPSESSID=4242_old', [
+          'PHPSESSID=9999_token; Path=/',
+        ]),
+        isNull,
+      );
+      // No stored signed session: nothing refreshes.
+      expect(
+        refreshPixivSessionCookies('cf_clearance=old', [
+          'PHPSESSID=4242_token; Path=/',
+        ]),
+        isNull,
+      );
+    });
+
+    test('challenge diagnostic carries status and kind only', () {
+      const PixivChallengeException e = PixivChallengeException(
+        pixivChallengeHelp,
+        'challenge-page',
+        403,
+      );
+      expect(e.diagnostic, 'HTTP 403 · challenge-page');
+    });
+  });
 }
 
 Dio _dio(_FakeAdapter adapter) {

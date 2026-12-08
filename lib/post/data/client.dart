@@ -4594,7 +4594,11 @@ class PostClient {
       _pixivBookmarkIds.remove(illustId);
     } on DioException catch (e) {
       if (e.response?.statusCode == 403) {
-        throw const PixivChallengeException();
+        throw const PixivChallengeException(
+          pixivChallengeHelp,
+          'http-403',
+          403,
+        );
       }
       throw PixivException(
         'Pixiv bookmark failed (HTTP ${e.response?.statusCode}). '
@@ -4607,7 +4611,11 @@ class PostClient {
   void _pixivThrowOnAjaxError(Response response) {
     final Object? data = response.data;
     if (data is String && isPixivChallengeHtml(data)) {
-      throw const PixivChallengeException();
+      throw PixivChallengeException(
+        pixivChallengeHelp,
+        'challenge-page',
+        response.statusCode,
+      );
     }
     if (data is Map && data['error'] == true) {
       throw PixivException(
@@ -4617,7 +4625,11 @@ class PostClient {
     }
     if ((response.statusCode ?? 200) >= 400) {
       if (response.statusCode == 403) {
-        throw const PixivChallengeException();
+        throw const PixivChallengeException(
+          pixivChallengeHelp,
+          'http-403',
+          403,
+        );
       }
       throw PixivException(
         'Pixiv answered HTTP ${response.statusCode}. Try again later.',
@@ -4639,7 +4651,11 @@ class PostClient {
       );
     } on DioException catch (e) {
       if (e.response?.statusCode == 403) {
-        throw const PixivChallengeException();
+        throw const PixivChallengeException(
+          pixivChallengeHelp,
+          'http-403',
+          403,
+        );
       }
       throw const PixivException(
         'Could not reach Pixiv to bookmark. Try again later.',

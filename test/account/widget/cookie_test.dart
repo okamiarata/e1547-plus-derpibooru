@@ -200,4 +200,78 @@ void main() {
       );
     });
   });
+
+  group('scopeCaptureHarvest', () {
+    test('Pixiv: accounts contributes only the session cookie', () {
+      // Phone 2026-12-08: www issued no clearance, the saved
+      // accounts clearance poisoned every signed-in read.
+      final List<Cookie> scoped = scopeCaptureHarvest([
+        (
+          origin: 'https://accounts.pixiv.net',
+          cookies: [
+            Cookie('PHPSESSID', '4242_token'),
+            Cookie('cf_clearance', 'accounts-clearance'),
+            Cookie('__cf_bm', 'accounts-bm'),
+            Cookie('device_token', 'accounts-device'),
+          ],
+        ),
+        (
+          origin: 'https://www.pixiv.net',
+          cookies: [Cookie('p_ab_id', 'www-ab')],
+        ),
+      ]);
+      expect(scoped.map((c) => '${c.name}=${c.value}'), [
+        'PHPSESSID=4242_token',
+        'p_ab_id=www-ab',
+      ]);
+    });
+
+    test('Pixiv: www clearance survives, accounts one does not', () {
+      final List<Cookie> scoped = scopeCaptureHarvest([
+        (
+          origin: 'https://accounts.pixiv.net',
+          cookies: [Cookie('cf_clearance', 'accounts-clearance')],
+        ),
+        (
+          origin: 'https://www.pixiv.net',
+          cookies: [
+            Cookie('PHPSESSID', '4242_token'),
+            Cookie('cf_clearance', 'www-clearance'),
+          ],
+        ),
+      ]);
+      expect(scoped.map((c) => c.value), ['4242_token', 'www-clearance']);
+    });
+
+    test('Reddit: www transport cookies never reach old Reddit', () {
+      final List<Cookie> scoped = scopeCaptureHarvest([
+        (
+          origin: 'https://www.reddit.com',
+          cookies: [
+            Cookie('reddit_session', 'session'),
+            Cookie('cf_clearance', 'www-clearance'),
+          ],
+        ),
+        (
+          origin: 'https://old.reddit.com',
+          cookies: [Cookie('loid', 'old-loid')],
+        ),
+      ]);
+      expect(scoped.map((c) => c.name), ['reddit_session', 'loid']);
+    });
+
+    test('single origin keeps everything', () {
+      final List<Cookie> scoped = scopeCaptureHarvest([
+        (
+          origin: 'https://www.furaffinity.net',
+          cookies: [
+            Cookie('a', '1'),
+            Cookie('b', '2'),
+            Cookie('cf_clearance', 'fresh'),
+          ],
+        ),
+      ]);
+      expect(scoped.length, 3);
+    });
+  });
 }

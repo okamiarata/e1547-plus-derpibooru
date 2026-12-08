@@ -174,17 +174,20 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
     } on Object catch (_) {
       currentUrl = null;
     }
-    final List<Cookie> cookies = [];
+    final List<({String origin, List<Cookie> cookies})> harvests = [];
     for (final String url
         in widget.captureUrls ??
             captureUrlsForHost(client.identity.host, currentUrl: currentUrl)) {
       try {
-        cookies.addAll(await cookieManager.getCookies(url));
+        harvests.add((
+          origin: url,
+          cookies: await cookieManager.getCookies(url),
+        ));
       } on Object catch (_) {
         // A failed read just skips this URL.
       }
     }
-    return cookies;
+    return scopeCaptureHarvest(harvests);
   }
 
   /// The HTML of the page the capture WebView currently shows, or
@@ -272,8 +275,11 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
   /// check button when it is. Never saves and never closes: the
   /// user taps the check to save (see [_saveFromCheckButton]).
   ///
-  /// FurAffinity and Pixiv need the session values, a captured
-  /// `cf_clearance`, and a page proving the login; Reddit needs
+  /// FurAffinity needs the session values, a captured
+  /// `cf_clearance`, and a page proving the login; Pixiv needs
+  /// the signed session value and page proof (its www may issue
+  /// no clearance at all — one harvested from the accounts host
+  /// must never be saved, see [scopeCaptureHarvest]); Reddit needs
   /// `reddit_session` plus its page proof (detouring once to
   /// old.reddit.com to mint it when only `token_v2` exists);
   /// Philomena needs a session cookie off the sign-in form with
@@ -571,6 +577,46 @@ List<String> captureUrlsForHost(String host, {String? currentUrl}) {
     }
   }
   return urls;
+}
+
+/// Scopes a multi-origin cookie harvest to what Dio may send to
+/// the target host (the last origin in [harvests], see
+/// [captureUrlsForHost]).
+///
+/// Cloudflare transport cookies (`cf_clearance`, `__cf_bm`, ...)
+/// are bound to the exact host that minted them: one harvested
+/// from a sibling subdomain (accounts.pixiv.net, www.reddit.com)
+/// and replayed to the target (www.pixiv.net, old.reddit.com)
+/// fails validation and Cloudflare answers with a fresh bot
+/// check, while a guest request with no clearance passes. Only
+/// the target origin's transport cookies survive. For Pixiv the
+/// accounts origin contributes only the session cookie itself —
+/// everything else it set belongs to the login host, not to the
+/// www reads Dio makes. Other origins keep their non-transport
+/// cookies (a session minted on the apex or a sibling still
+/// counts).
+List<Cookie> scopeCaptureHarvest(
+  List<({String origin, List<Cookie> cookies})> harvests,
+) {
+  if (harvests.isEmpty) return const [];
+  final String targetHost =
+      Uri.tryParse(harvests.last.origin)?.host.toLowerCase() ?? '';
+  final List<Cookie> scoped = [];
+  for (final ({String origin, List<Cookie> cookies}) harvest in harvests) {
+    final String originHost =
+        Uri.tryParse(harvest.origin)?.host.toLowerCase() ?? '';
+    final bool isTarget = originHost == targetHost;
+    for (final Cookie cookie in harvest.cookies) {
+      if (!isTarget && isCloudflareCookie(cookie.name)) continue;
+      if (!isTarget &&
+          targetHost == 'www.pixiv.net' &&
+          cookie.name != 'PHPSESSID') {
+        continue;
+      }
+      scoped.add(cookie);
+    }
+  }
+  return scoped;
 }
 
 /// Merges WebView [captured] cookies into the stored `Cookie`

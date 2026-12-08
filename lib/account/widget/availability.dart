@@ -173,8 +173,17 @@ class _AvailabilityCheckState extends State<AvailabilityCheck> {
       scope.warn('Pixiv session expired, opening sign-in');
       autoSession = true;
       offerResolve = true;
-    } on PixivException catch (_) {
-      scope.warn('Pixiv did not answer the availability check');
+    } on PixivChallengeException catch (e) {
+      // Safe diagnostic only: HTTP status + block type, never
+      // cookie names/values (phone log 2026-12-08 carried no
+      // status at all, so the block type was unknowable).
+      scope.warn('Pixiv answered with a bot check', {
+        'diagnostic': e.diagnostic,
+      });
+    } on PixivException catch (e) {
+      scope.warn('Pixiv did not answer the availability check', {
+        if (e.statusCode != null) 'status': e.statusCode,
+      });
     } on RedditSessionExpiredException catch (_) {
       scope.warn('Reddit session expired or missing, opening sign-in');
       autoSession = true;

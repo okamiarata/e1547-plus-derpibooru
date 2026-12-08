@@ -51,6 +51,9 @@ class PostList extends StatelessWidget {
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
                 child: _FurAffinityChallengeBanner(
                   pixiv: state.error is PixivChallengeException,
+                  diagnostic: state.error is PixivChallengeException
+                      ? (state.error! as PixivChallengeException).diagnostic
+                      : null,
                   onSignedIn: () => query.invalidate(),
                 ),
               ),
@@ -156,9 +159,15 @@ class _FurAffinityChallengeBanner extends StatelessWidget {
   const _FurAffinityChallengeBanner({
     required this.onSignedIn,
     this.pixiv = false,
+    this.diagnostic,
   });
 
   final bool pixiv;
+
+  /// Safe block diagnostic (`HTTP 403 · challenge-page`), shown
+  /// so a screenshot carries the status/block type. Never
+  /// contains cookie names or values.
+  final String? diagnostic;
 
   final Future<void> Function() onSignedIn;
 
@@ -182,6 +191,10 @@ class _FurAffinityChallengeBanner extends StatelessWidget {
               'came with expired. Sign in on the website again to '
               'refresh it.',
             ),
+            if (diagnostic != null) ...[
+              const SizedBox(height: 8),
+              Text(diagnostic!, style: Theme.of(context).textTheme.bodySmall),
+            ],
             const SizedBox(height: 12),
             FilledButton(
               onPressed: () async {

@@ -304,7 +304,18 @@ class AccountClient with Disposable {
           );
           final Object? data = response.data;
           if (data is String && isPixivChallengeHtml(data)) {
-            throw const PixivChallengeException();
+            throw PixivChallengeException(
+              pixivChallengeHelp,
+              'challenge-page',
+              response.statusCode,
+            );
+          }
+          if (response.statusCode == 403) {
+            throw const PixivChallengeException(
+              pixivChallengeHelp,
+              'http-403',
+              403,
+            );
           }
           // Same proof the capture check lights on: the page
           // naming this session's user OR signed-in home

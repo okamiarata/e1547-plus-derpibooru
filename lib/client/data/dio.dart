@@ -360,6 +360,145 @@ Dio createDefaultDio(
       ),
     );
   }
+  if (isPixivHost(identity.host)) {
+    // Pixiv rotates `PHPSESSID` and its Cloudflare transport
+    // cookies via `Set-Cookie`; fold rotations in like
+    // FurAffinity's (see [refreshPixivSessionCookies]), persisting
+    // only session/clearance changes, never a `__cf_bm`-only
+    // rotation.
+    //
+    // A stored clearance can also be actively harmful: one
+    // minted for accounts.pixiv.net (harvested next to the
+    // session before captures were scoped by host) replayed to
+    // www.pixiv.net fails Cloudflare validation and every
+    // signed-in read is answered with a bot check, while guest
+    // reads carrying no clearance pass (phone 2026-12-08). So a
+    // challenged Pixiv request that carried transport cookies
+    // retries once without them; only when that retry succeeds
+    // is the stripped header kept and persisted — a clearance is
+    // never dropped on one failed check alone, only on proof
+    // that requests pass without it. The session cookie itself
+    // is never stripped.
+    void persistPixivCookie(String cookie) {
+      final Map<String, String> persisted = Map.of(identity.headers ?? {});
+      persisted[HttpHeaders.cookieHeader] = cookie;
+      onHeadersChanged?.call(persisted);
+    }
+
+    void foldPixivSetCookies(Response? response) {
+      if (response == null) return;
+      if (!isPixivHost(response.requestOptions.uri.host)) return;
+      final String? current =
+          dio.options.headers[HttpHeaders.cookieHeader] as String?;
+      final String? refreshed = refreshPixivSessionCookies(
+        current,
+        response.headers[HttpHeaders.setCookieHeader],
+      );
+      if (refreshed == null) return;
+      dio.options.headers[HttpHeaders.cookieHeader] = refreshed;
+      final Map<String, String> before = parseCookieHeader(current);
+      final Map<String, String> after = parseCookieHeader(refreshed);
+      if (before['PHPSESSID'] != after['PHPSESSID'] ||
+          before['cf_clearance'] != after['cf_clearance']) {
+        persistPixivCookie(refreshed);
+      }
+    }
+
+    bool pixivResponseChallenged(Response? response) {
+      if (response == null) return false;
+      if (response.statusCode == 403) return true;
+      final Object? data = response.data;
+      return data is String && isPixivChallengeHtml(data);
+    }
+
+    Future<Response?> retryPixivWithoutTransport(RequestOptions options) async {
+      if (options.extra['pixivTransportRetry'] == true) return null;
+      if (!isPixivHost(options.uri.host)) return null;
+      final String? sent = options.headers[HttpHeaders.cookieHeader] as String?;
+      final String? stripped = cookieHeaderWithoutPixivTransport(
+        sent ?? dio.options.headers[HttpHeaders.cookieHeader] as String?,
+      );
+      if (stripped == null) return null;
+      final RequestOptions retryOptions = options.copyWith(
+        headers: {...options.headers, HttpHeaders.cookieHeader: stripped},
+        extra: {...options.extra, 'pixivTransportRetry': true},
+      );
+      final Response response;
+      try {
+        response = await dio.fetch(retryOptions);
+      } on DioException catch (e) {
+        // Surface the original challenge, not the retry's
+        // failure, when the retry could not prove anything.
+        if (e.response == null || pixivResponseChallenged(e.response)) {
+          return null;
+        }
+        return e.response;
+      }
+      final int status = response.statusCode ?? 0;
+      if (status < 200 || status >= 400 || pixivResponseChallenged(response)) {
+        return null;
+      }
+      // Proof: Pixiv answers without the transport cookies.
+      // Keep the stripped header live and persisted; the fold
+      // below may immediately add back a fresh www-minted
+      // clearance from this very response.
+      dio.options.headers[HttpHeaders.cookieHeader] = stripped;
+      persistPixivCookie(stripped);
+      foldPixivSetCookies(response);
+      return response;
+    }
+
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          if (isPixivHost(options.uri.host)) {
+            // Browser-shaped headers, like the FurAffinity gate:
+            // the ajax endpoints are XHR from the site's own
+            // pages, page reads are navigations. No sec-ch-ua*
+            // hints — they must agree with the UA or Cloudflare
+            // reads the contradiction as a bot signal.
+            final bool ajax = options.uri.path.startsWith('/ajax/');
+            options.headers.putIfAbsent('Referer', () => '$pixivBaseUrl/');
+            options.headers.addAll({
+              'Accept-Language': 'en-US,en;q=0.9',
+              if (ajax) 'Accept': 'application/json',
+              'sec-fetch-dest': ajax ? 'empty' : 'document',
+              'sec-fetch-mode': ajax ? 'cors' : 'navigate',
+              'sec-fetch-site': ajax ? 'same-origin' : 'none',
+              if (!ajax) 'Upgrade-Insecure-Requests': '1',
+            });
+          }
+          handler.next(options);
+        },
+        onResponse: (response, handler) async {
+          if (pixivResponseChallenged(response)) {
+            final Response? retried = await retryPixivWithoutTransport(
+              response.requestOptions,
+            );
+            if (retried != null) {
+              handler.resolve(retried);
+              return;
+            }
+          }
+          foldPixivSetCookies(response);
+          handler.next(response);
+        },
+        onError: (error, handler) async {
+          if (pixivResponseChallenged(error.response)) {
+            final Response? retried = await retryPixivWithoutTransport(
+              error.requestOptions,
+            );
+            if (retried != null) {
+              handler.resolve(retried);
+              return;
+            }
+          }
+          foldPixivSetCookies(error.response);
+          handler.next(error);
+        },
+      ),
+    );
+  }
   if (isRedditHost(identity.host)) {
     // Reddit rotates `reddit_session` / `token_v2` via
     // `Set-Cookie`; fold a rotation in only from a response that
