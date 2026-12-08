@@ -29,7 +29,16 @@ class _OnboardingPagerState extends State<_OnboardingPager> {
   int page = 0;
   static const int pages = 3;
 
-  void complete() => context.read<Settings>().onboardingSeen.value = true;
+  void complete() {
+    context.read<Settings>().noSourceSelected.value = false;
+    context.read<Settings>().onboardingSeen.value = true;
+  }
+
+  void skip() {
+    // Skip leaves no source selected (no default e926).
+    context.read<Settings>().noSourceSelected.value = true;
+    context.read<Settings>().onboardingSeen.value = true;
+  }
 
   void next() => controller.nextPage(
     duration: defaultAnimationDuration,
@@ -64,7 +73,7 @@ class _OnboardingPagerState extends State<_OnboardingPager> {
                       child: Padding(
                         padding: const EdgeInsets.all(8),
                         child: TextButton(
-                          onPressed: complete,
+                          onPressed: skip,
                           child: const Text('Skip'),
                         ),
                       ),

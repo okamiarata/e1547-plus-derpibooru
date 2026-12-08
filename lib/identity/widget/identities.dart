@@ -135,11 +135,7 @@ class IdentitiesPage extends StatelessWidget {
             floatingActionButton: identities != null
                 ? FloatingActionButton(
                     child: const Icon(Icons.add),
-                    onPressed: () => Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (context) => const IdentityPage(),
-                      ),
-                    ),
+                    onPressed: () => showAddSourceSheet(context),
                   )
                 : null,
             body: LimitedWidthLayout.builder(

@@ -293,7 +293,12 @@ class AccountClient with Disposable {
             '$pixivBaseUrl/',
             options: Options(
               responseType: ResponseType.plain,
-              headers: const {'Referer': '$pixivBaseUrl/'},
+              headers: const {
+                'Referer': '$pixivBaseUrl/',
+                // Stable signed-in markers ("Latest works for
+                // you") regardless of account/device language.
+                'Accept-Language': 'en-US,en;q=0.9',
+              },
               validateStatus: (status) => status != null && status < 500,
             ),
           );
@@ -301,7 +306,17 @@ class AccountClient with Disposable {
           if (data is String && isPixivChallengeHtml(data)) {
             throw const PixivChallengeException();
           }
-          if (data is! String || pixivLoggedInUserId(data) == null) {
+          // Same proof the capture check lights on: the page
+          // naming this session's user OR signed-in home
+          // markers. Requiring the embedded id alone rejected
+          // valid saved sessions whose SPA home carries none
+          // (phone 2026-12-08: check lit, save, then "sign in
+          // again").
+          if (data is! String ||
+              !pixivHomeProvesSession(
+                data,
+                sessionUserId: pixivUserIdFromSession(identity.headers),
+              )) {
             pixivAvailable.value = false;
             pixivSessionExpired.value = true;
             throw const PixivSessionExpiredException();

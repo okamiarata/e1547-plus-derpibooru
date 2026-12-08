@@ -11,17 +11,42 @@ class UserDrawerHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Consumer<Client>(
-      builder: (context, client, child) => const Column(
+      builder: (context, client, child) => Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          DrawerHeader(child: Center(child: CurrentIdentityTile())),
-          DrawerModeSwitcher(),
-          PhilomenaWebSessionWarning(),
-          FurAffinityWebSessionWarning(),
-          TwitterNitterInstanceWarning(),
-          BlueskySessionWarning(),
-          PixivSessionWarning(),
-          RedditAvailabilityWarning(),
+          DrawerHeader(
+            child: Center(
+              child: ValueListenableBuilder<bool>(
+                valueListenable: context.read<Settings>().noSourceSelected,
+                builder: (context, noSource, _) => noSource
+                    ? Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const CircleAvatar(
+                            radius: 32,
+                            child: Icon(Icons.person, size: 32),
+                          ),
+                          const SizedBox(height: 8),
+                          const Text('Anonymous'),
+                          TextButton.icon(
+                            onPressed: () => showAddSourceSheet(context),
+                            icon: const Icon(Icons.add),
+                            label: const Text('Add account / source'),
+                          ),
+                        ],
+                      )
+                    : const CurrentIdentityTile(),
+              ),
+            ),
+          ),
+          const GlobalContentSwitches(showAi: false),
+          const DrawerModeSwitcher(),
+          const PhilomenaWebSessionWarning(),
+          const FurAffinityWebSessionWarning(),
+          const TwitterNitterInstanceWarning(),
+          const BlueskySessionWarning(),
+          const PixivSessionWarning(),
+          const RedditAvailabilityWarning(),
         ],
       ),
     );

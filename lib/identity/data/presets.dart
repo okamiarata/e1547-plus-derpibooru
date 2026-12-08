@@ -170,3 +170,26 @@ SourcePreset? sourcePresetForHost(String host) {
   }
   return null;
 }
+
+/// AI sources hidden when the global AI switch is off.
+bool isAiSourceHost(String host) {
+  final String h = host.toLowerCase();
+  return h.contains('blep.art') || h.contains('tantabus.ai');
+}
+
+/// AI tag blacklist applied when the global AI switch is off.
+const List<String> aiTagBlacklist = [
+  'ai_generated',
+  'ai-generated',
+  'ai_art',
+  'ai-art',
+  'generated_by_ai',
+  'ai',
+];
+
+bool hasAiTag(Iterable<String> tags) {
+  final Set<String> normalized = tags
+      .map((t) => t.toLowerCase().trim().replaceAll(' ', '_'))
+      .toSet();
+  return aiTagBlacklist.any(normalized.contains);
+}

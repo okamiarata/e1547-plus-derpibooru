@@ -13,18 +13,29 @@ import 'package:flutter/material.dart';
 Future<CharacterProfileSyncResult?> showCharacterProfileSyncDialog(
   BuildContext context, {
   CharacterProfileSyncSource initialSource = CharacterProfileSyncSource.fList,
+  String? initialLink,
+  bool autoFetch = false,
 }) => showDialog<CharacterProfileSyncResult>(
   context: context,
-  builder: (context) =>
-      _CharacterProfileSyncDialog(initialSource: initialSource),
+  builder: (context) => _CharacterProfileSyncDialog(
+    initialSource: initialSource,
+    initialLink: initialLink,
+    autoFetch: autoFetch,
+  ),
 );
 
 enum CharacterProfileSyncSource { fList, dndBeyond, kiln }
 
 class _CharacterProfileSyncDialog extends StatefulWidget {
-  const _CharacterProfileSyncDialog({required this.initialSource});
+  const _CharacterProfileSyncDialog({
+    required this.initialSource,
+    this.initialLink,
+    this.autoFetch = false,
+  });
 
   final CharacterProfileSyncSource initialSource;
+  final String? initialLink;
+  final bool autoFetch;
 
   @override
   State<_CharacterProfileSyncDialog> createState() =>
@@ -42,6 +53,17 @@ class _CharacterProfileSyncDialogState
   bool _loading = false;
 
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialLink != null) {
+      _linkController.text = widget.initialLink!;
+    }
+    if (widget.autoFetch) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _fetchLink());
+    }
+  }
 
   @override
   void dispose() {

@@ -96,6 +96,57 @@ void main() {
       expect(parsed.posts.last.ext, 'txt');
     });
 
+    test('browse HTML sibling thumbnails map like author grid', () {
+      // Desktop PAT 2026-12-08: user:takkin thumbnails loaded
+      // (absolute thumbUrl JSON), Home cards were hide-image
+      // icons because browse HTML keeps the image as a sibling
+      // of the /s/ link, often relative/protocol-relative.
+      final parsed = soFurryListPageFromHtml('''
+<html><body>
+<article class="card">
+  <img src="/thumbs/aaa111.webp" alt="First">
+  <a href="/s/aaa111">First</a>
+</article>
+<article class="card">
+  <picture><source srcset="//sofurryfiles.com/thumb/bbb222.webp 1x, //sofurryfiles.com/cover/bbb222.webp 2x"></picture>
+  <a href="https://www.sofurry.com/s/bbb222">Second</a>
+</article>
+<article class="card story">
+  <a href="/s/ccc333">A story</a>
+</article>
+</body></html>''');
+      expect(parsed.posts, hasLength(3));
+      expect(parsed.posts[0].preview, 'https://sofurry.com/thumbs/aaa111.webp');
+      expect(parsed.posts[0].file, parsed.posts[0].preview);
+      expect(
+        parsed.posts[1].preview,
+        'https://sofurryfiles.com/cover/bbb222.webp',
+      );
+      expect(parsed.posts[2].ext, 'txt');
+      expect(parsed.posts[2].preview, isNull);
+    });
+
+    test('browse JSON aliases and relative media normalize', () {
+      final parsed = soFurryListPageFromJson({
+        'submissions': {
+          'data': [
+            {
+              'id': 'rel1',
+              'title': 'Relative',
+              'thumbnail_url': '//sofurryfiles.com/thumb/rel1.webp',
+              'image': {'url': '/cover/rel1.webp'},
+            },
+          ],
+        },
+      });
+      expect(
+        parsed.posts.single.preview,
+        'https://sofurryfiles.com/thumb/rel1.webp',
+      );
+      expect(parsed.posts.single.sample, 'https://sofurry.com/cover/rel1.webp');
+      expect(soFurryMediaUrl('data:image/png;base64,AAAA'), isNull);
+    });
+
     test('music item is audio with avatar cover fallback', () {
       final parsed = soFurryListPageFromJson({
         'submissions': {

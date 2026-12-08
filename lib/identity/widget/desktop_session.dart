@@ -32,7 +32,7 @@ typedef DesktopSessionSaver =
 /// and the app reads the window's cookies and saves them into the
 /// active identity's headers, exactly like the mobile capture does.
 ///
-/// Saving is always manual, exactly like mobile: the Save button
+/// Saving is always manual, exactly like mobile: the Confirm button
 /// stays disabled until the capture is complete (session values,
 /// clearance where the site issues one, and a page proving the
 /// login), and only tapping it saves, after re-verifying. The
@@ -42,17 +42,27 @@ class DesktopSessionCapturePage extends StatefulWidget {
   const DesktopSessionCapturePage({
     super.key,
     required this.identity,
-    required this.signInPath,
+    this.signInPath,
+    this.signInUrl,
     required this.sessionCookieNames,
     required this.instructions,
     required this.notSignedInMessage,
     required this.saveSession,
-  });
+  }) : assert(
+         (signInPath == null) != (signInUrl == null),
+         'Give exactly one of signInPath / signInUrl',
+       );
 
   final Identity identity;
 
-  /// Path of the sign-in page on the site (e.g. `/sessions/new`).
-  final String signInPath;
+  /// Path of the sign-in page on the identity's own host (e.g.
+  /// `/sessions/new`). Null when [signInUrl] is given.
+  final String? signInPath;
+
+  /// Absolute sign-in URL, for sites whose login lives on a
+  /// different host than the identity (Pixiv: accounts.pixiv.net;
+  /// appending `/login` to www.pixiv.net is a 404).
+  final String? signInUrl;
 
   /// Cookie names that prove a session exists (e.g. the Philomena
   /// session cookies, or FurAffinity's `a` + `b`).
@@ -84,11 +94,11 @@ class PhilomenaDesktopSessionCapturePage extends DesktopSessionCapturePage {
             'Sign in with your email and password in the '
             'browser window that just opened (solve the bot '
             'check if it appears) and tick "Remember me" so '
-            'the session lasts. When the Save button lights up, '
+            'the session lasts. When the Confirm button lights up, '
             'tap it to save the session.',
         notSignedInMessage:
             'No website session found yet — sign in on the website '
-            'first (tick "Remember me"), then tap Save.',
+            'first (tick "Remember me"), then tap Confirm.',
         saveSession: savePhilomenaDesktopWebSession,
       );
 }
@@ -107,30 +117,33 @@ class FurAffinityDesktopSessionCapturePage extends DesktopSessionCapturePage {
              'Sign in with your username and password in the '
              'browser window that just opened (solve the bot '
              'check if it appears) and tick "Remember me" so '
-             'the session lasts. When the Save button lights up, '
+             'the session lasts. When the Confirm button lights up, '
              'tap it to save the session.',
          notSignedInMessage:
              'No website session found yet — sign in on the website '
-             'first (tick "Remember me"), then tap Save.',
+             'first (tick "Remember me"), then tap Confirm.',
          saveSession: saveFurAffinityDesktopWebSession,
        );
 }
 
 /// The desktop capture page for Pixiv: sign-in on the website,
 /// session is the PHPSESSID cookie. Guest browsing needs none.
+/// The login page lives on accounts.pixiv.net (same URL mobile
+/// opens); `www.pixiv.net/login` is a 404 (desktop evidence
+/// 2026-12-08).
 class PixivDesktopSessionCapturePage extends DesktopSessionCapturePage {
   const PixivDesktopSessionCapturePage({super.key, required super.identity})
     : super(
-        signInPath: '/login',
+        signInUrl: pixivLoginUrl,
         sessionCookieNames: pixivSessionCookieNames,
         instructions:
             'Sign in with your Pixiv account in the browser '
             'window that just opened (solve the bot check if it '
-            'appears). When the Save button lights up, tap it '
+            'appears). When the Confirm button lights up, tap it '
             'to save the session.',
         notSignedInMessage:
             'No website session found yet — sign in on the '
-            'website first, then tap Save.',
+            'website first, then tap Confirm.',
         saveSession: savePixivDesktopWebSession,
       );
 }
@@ -146,11 +159,11 @@ class RedditDesktopSessionCapturePage extends DesktopSessionCapturePage {
         instructions:
             'Sign in with your Reddit account in the browser '
             'window that just opened (solve the bot check if it '
-            'appears). When the Save button lights up, tap it '
+            'appears). When the Confirm button lights up, tap it '
             'to save the session.',
         notSignedInMessage:
             'No website session found yet — sign in on the '
-            'website first, then tap Save.',
+            'website first, then tap Confirm.',
         saveSession: saveRedditDesktopWebSession,
       );
 }
@@ -179,6 +192,7 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
   String get _host => linkToDisplay(widget.identity.host);
 
   String get _signInUrl =>
+      widget.signInUrl ??
       '${normalizeHostUrl(widget.identity.host)}${widget.signInPath}';
 
   /// Whether the polled capture is complete enough to enable
@@ -279,13 +293,11 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
     final Webview? webview = _webview;
     if (webview == null || _done) return;
     try {
-      final String host = _normalizedHost(widget.identity.host);
       final List<WebviewCookie> all = await webview.getAllCookies();
-      final Map<String, String> cookies = {
-        for (final WebviewCookie cookie in all)
-          if (_cookieBelongsToHost(cookie.domain, host))
-            cookie.name: cookie.value,
-      };
+      final Map<String, String> cookies = selectDesktopSessionCookies(
+        all,
+        identityHost: widget.identity.host,
+      );
       String? agent = _userAgent;
       agent ??= await _readUserAgent(webview);
       final String? pageHtml = await _readPageHtml(webview) ?? _pageHtml;
@@ -361,12 +373,23 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
       return;
     }
     final IdentityClient client = context.read<IdentityClient>();
-    await widget.saveSession(
-      client: client,
-      identity: widget.identity,
-      cookies: _cookies,
-      userAgent: _userAgent,
-    );
+    try {
+      await widget.saveSession(
+        client: client,
+        identity: widget.identity,
+        cookies: _cookies,
+        userAgent: _userAgent,
+      );
+    } on Object catch (e) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not save the session: ${redactError(e)}'),
+        ),
+      );
+      return;
+    }
     _done = true;
     await _closeBrowser();
     if (!mounted) return;
@@ -459,7 +482,7 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
                       Flexible(
                         child: Text(
                           _signedIn
-                              ? 'Signed in — tap Save to keep the session'
+                              ? 'Signed in — tap Confirm to keep the session'
                               : 'Not signed in yet',
                           style: Theme.of(context).textTheme.bodyMedium,
                         ),
@@ -471,7 +494,7 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
                     Text(
                       'The browser window was closed without '
                       'saving. Reopen it, finish signing in, and '
-                      'tap Save when it lights up.',
+                      'tap Confirm when it lights up.',
                       style: Theme.of(context).textTheme.bodyMedium,
                     ),
                     const SizedBox(height: 12),
@@ -483,11 +506,16 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
                     ),
                     const SizedBox(height: 8),
                   ],
+                  // Confirm indicator, same contract as the
+                  // mobile check button: opaque/disabled while
+                  // no valid session is detected, lit when it
+                  // is ready, and only the user's tap saves.
                   Opacity(
                     opacity: _signedIn && !_saving ? 1 : 0.35,
-                    child: FilledButton(
+                    child: FilledButton.icon(
                       onPressed: _signedIn && !_saving ? _save : null,
-                      child: Text(_saving ? 'Saving…' : 'Save session'),
+                      icon: const Icon(Icons.check),
+                      label: Text(_saving ? 'Saving…' : 'Confirm session'),
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -500,6 +528,60 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
       ),
     );
   }
+}
+
+/// Picks one value per cookie name from a desktop browser
+/// window's whole jar for [identityHost].
+///
+/// The jar holds duplicates across domains/paths (Pixiv:
+/// accounts.pixiv.net mints its own guest `PHPSESSID` and
+/// `cf_clearance` next to the www ones Dio will send). Letting
+/// jar order decide saved whichever came last. Prefer, in
+/// order: a signed Pixiv session over a guest mint, then the
+/// cookie scoped to the identity's exact host, then a parent
+/// domain cookie, then another subdomain's; ties keep the
+/// later entry. `PHPSESSID` values are normalized (encoded
+/// separator only, see [normalizePixivSessionCookieValue]).
+Map<String, String> selectDesktopSessionCookies(
+  Iterable<WebviewCookie> cookies, {
+  required String identityHost,
+}) {
+  final String host = _normalizedHost(identityHost);
+  final String exactHost = _exactHostName(identityHost);
+  final Map<String, String> selected = {};
+  final Map<String, int> scores = {};
+  for (final WebviewCookie cookie in cookies) {
+    if (!_cookieBelongsToHost(cookie.domain, host)) continue;
+    if (cookie.value.isEmpty) continue;
+    final String value = cookie.name == 'PHPSESSID'
+        ? normalizePixivSessionCookieValue(cookie.value)
+        : cookie.value;
+    final String domain = cookie.domain.startsWith('.')
+        ? cookie.domain.substring(1).toLowerCase()
+        : cookie.domain.toLowerCase();
+    int score = 0;
+    if (domain == exactHost) {
+      score += 30;
+    } else if (exactHost.endsWith('.$domain')) {
+      score += 20;
+    } else if (domain.endsWith('.$host')) {
+      score += 10;
+    }
+    if (cookie.name == 'PHPSESSID' && isSignedPixivSessionCookieValue(value)) {
+      score += 100;
+    }
+    if (score >= (scores[cookie.name] ?? -1)) {
+      scores[cookie.name] = score;
+      selected[cookie.name] = value;
+    }
+  }
+  return selected;
+}
+
+String _exactHostName(String host) {
+  final Uri? uri = Uri.tryParse(host.trim().toLowerCase());
+  if (uri != null && uri.host.isNotEmpty) return uri.host;
+  return host.trim().toLowerCase().split('/').first;
 }
 
 /// Saves cookies captured from a desktop browser window into the
@@ -530,7 +612,10 @@ Future<bool> saveDesktopWebSession({
       );
   jar.addAll({
     for (final MapEntry<String, String> entry in cookies.entries)
-      if (entry.value.isNotEmpty) entry.key: entry.value,
+      if (entry.value.isNotEmpty)
+        entry.key: entry.key == 'PHPSESSID'
+            ? normalizePixivSessionCookieValue(entry.value)
+            : entry.value,
   });
   if (jar.isEmpty) return false;
   if (userAgent != null && userAgent.isNotEmpty) {
@@ -548,10 +633,7 @@ Future<bool> saveDesktopWebSession({
     return furAffinityCaptureHasSession(cookies.keys);
   }
   if (isPixivHost(identity.host)) {
-    final String? value = cookies['PHPSESSID'];
-    if (value == null) return false;
-    final int split = value.indexOf('_');
-    return split > 0 && int.tryParse(value.substring(0, split)) != null;
+    return isSignedPixivSessionCookieValue(cookies['PHPSESSID']);
   }
   if (isRedditHost(identity.host)) {
     return redditCaptureHasSession(cookies.keys);

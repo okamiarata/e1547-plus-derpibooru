@@ -23,6 +23,8 @@
 /// `allowDownloads`.
 library;
 
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 import 'package:e1547/logs/logs.dart';
 import 'package:e1547/post/post.dart';
@@ -52,6 +54,82 @@ Map<String, dynamic> _map(Object? value) {
 }
 
 List<Object?> _list(Object? value) => value is List ? value : const [];
+
+/// Normalizes a SoFurry media URL from JSON or HTML. The
+/// author route returns absolute `sofurryfiles.com` URLs,
+/// while browse HTML may carry root-relative,
+/// protocol-relative or srcset URLs; all become the same
+/// absolute form the working author grid uses. Placeholder
+/// data/blob URLs are not media.
+String? soFurryMediaUrl(Object? value) {
+  final String? raw = value is Map
+      ? _string(value['url']) ?? _string(value['src']) ?? _string(value['href'])
+      : _string(value);
+  if (raw == null) return null;
+  final String cleaned = raw.replaceAll('&amp;', '&').trim();
+  final String lower = cleaned.toLowerCase();
+  if (lower.startsWith('data:') ||
+      lower.startsWith('blob:') ||
+      lower.startsWith('javascript:') ||
+      lower.startsWith('about:')) {
+    return null;
+  }
+  final Uri? uri = Uri.tryParse(cleaned);
+  if (uri == null) return null;
+  if (uri.hasScheme) {
+    if (uri.scheme != 'http' && uri.scheme != 'https') return null;
+    if (uri.scheme == 'http' &&
+        (isSoFurryHost(uri.host) || uri.host.endsWith('sofurryfiles.com'))) {
+      return uri.replace(scheme: 'https').toString();
+    }
+    return cleaned;
+  }
+  return Uri.parse(soFurryBaseUrl).resolve(cleaned).toString();
+}
+
+String? _firstMediaUrl(Map<String, dynamic> item, List<String> keys) {
+  for (final String key in keys) {
+    final String? url = soFurryMediaUrl(item[key]);
+    if (url != null) return url;
+  }
+  return null;
+}
+
+const List<String> _thumbKeys = [
+  'thumbUrl',
+  'thumbnailUrl',
+  'thumb_url',
+  'thumbnail_url',
+  'previewUrl',
+  'preview_url',
+  'thumb',
+  'thumbnail',
+  'preview',
+];
+const List<String> _coverKeys = [
+  'coverUrl',
+  'cover_url',
+  'cover',
+  'imageUrl',
+  'image_url',
+  'image',
+];
+const List<String> _displayKeys = [
+  'displayUrl',
+  'display_url',
+  'fileUrl',
+  'file_url',
+  'mediaUrl',
+  'media_url',
+  'url',
+];
+const List<String> _avatarKeys = [
+  'avatarUrl',
+  'avatar_url',
+  'avatar',
+  'iconUrl',
+  'icon_url',
+];
 
 String _extensionOf(String? url, String fallback) {
   if (url == null) return fallback;
@@ -316,25 +394,134 @@ bool _anyHasNextPage(Object? value, int depth) {
   String html,
 ) {
   final document = parse(html);
+  for (final script in document.querySelectorAll('script')) {
+    final String text = script.text.trim();
+    if (!text.startsWith('{') && !text.startsWith('[')) continue;
+    try {
+      final parsed = soFurryListPageFromJson(jsonDecode(text));
+      if (parsed.foundList && parsed.posts.isNotEmpty) return parsed;
+    } on Object {
+      continue;
+    }
+  }
+  String? srcsetUrl(String? srcset) {
+    if (srcset == null || srcset.trim().isEmpty) return null;
+    String? best;
+    double bestScore = -1;
+    for (final String candidate in srcset.split(',')) {
+      final List<String> parts = candidate.trim().split(RegExp(r'\s+'));
+      if (parts.isEmpty || parts.first.isEmpty) continue;
+      double score = 1;
+      if (parts.length > 1) {
+        final String descriptor = parts[1].toLowerCase();
+        score =
+            double.tryParse(descriptor.replaceAll(RegExp(r'[^0-9.]'), '')) ?? 1;
+        if (descriptor.endsWith('x')) score *= 1000;
+      }
+      final String? url = soFurryMediaUrl(parts.first);
+      if (url != null && score >= bestScore) {
+        best = url;
+        bestScore = score;
+      }
+    }
+    return best;
+  }
+
+  String? elementMediaUrl(dynamic element) {
+    final Map<Object, String> attrs = element.attributes;
+    for (final String key in const [
+      'src',
+      'data-src',
+      'data-original',
+      'data-lazy-src',
+      'data-url',
+    ]) {
+      final String? url = soFurryMediaUrl(attrs[key]);
+      if (url != null) return url;
+    }
+    for (final String key in const ['srcset', 'data-srcset']) {
+      final String? url = srcsetUrl(attrs[key]);
+      if (url != null) return url;
+    }
+    final String? style = attrs['style'];
+    if (style != null) {
+      final RegExpMatch? match = RegExp(r'url\(([^)]+)\)').firstMatch(style);
+      if (match != null) {
+        return soFurryMediaUrl(
+          match.group(1)!.replaceAll('"', '').replaceAll("'", '').trim(),
+        );
+      }
+    }
+    return null;
+  }
+
+  Set<String> submissionIdsIn(dynamic element) {
+    final Set<String> ids = {};
+    for (final anchor in element.querySelectorAll('a[href]')) {
+      final String href = anchor.attributes['href'] ?? '';
+      final RegExpMatch? match = RegExp(
+        r'/s/([A-Za-z0-9_-]+)',
+      ).firstMatch(href);
+      if (match != null) ids.add(match.group(1)!);
+    }
+    return ids;
+  }
+
   final Set<String> seen = {};
   final List<Post> posts = [];
   for (final anchor in document.querySelectorAll('a[href]')) {
     final String href = anchor.attributes['href'] ?? '';
+    final Uri? hrefUri = Uri.tryParse(href);
+    if (hrefUri != null &&
+        hrefUri.hasScheme &&
+        hrefUri.host.isNotEmpty &&
+        !isSoFurryHost(hrefUri.host)) {
+      continue;
+    }
     final RegExpMatch? match = RegExp(r'/s/([A-Za-z0-9_-]+)').firstMatch(href);
     if (match == null) continue;
     final String id = match.group(1)!;
     if (!seen.add(id)) continue;
-    final img = anchor.querySelector('img');
-    String? thumb = img?.attributes['src'] ?? img?.attributes['data-src'];
-    final String? srcset = img?.attributes['srcset'];
-    if ((thumb == null || thumb.isEmpty) && srcset != null) {
-      thumb = srcset.split(',').first.trim().split(' ').first;
+    dynamic card = anchor;
+    dynamic parent = anchor.parent;
+    for (int depth = 0; depth < 6 && parent != null; depth++) {
+      final Set<String> ids = submissionIdsIn(parent);
+      if (ids.length != 1 || !ids.contains(id)) break;
+      card = parent;
+      parent = parent.parent;
     }
-    final String? title = img?.attributes['alt'] ?? anchor.attributes['title'];
+    String? thumb = elementMediaUrl(anchor);
+    String? title;
+    if (thumb == null) {
+      for (final element in card.querySelectorAll(
+        'img, picture source, [style*="background"]',
+      )) {
+        thumb = elementMediaUrl(element);
+        title ??= element.attributes['alt'];
+        if (thumb != null) break;
+      }
+    }
+    title ??=
+        anchor.attributes['title'] ??
+        card.querySelector('h1, h2, h3, h4')?.text.trim();
+    final String hints = [
+      card.attributes['class'] ?? '',
+      card.attributes['data-type'] ?? '',
+      card.attributes['aria-label'] ?? '',
+      anchor.attributes['class'] ?? '',
+      anchor.attributes['aria-label'] ?? '',
+    ].join(' ').toLowerCase();
+    final String? type =
+        RegExp(r'\b(story|stories|book|writing|text)\b').hasMatch(hints)
+        ? 'Writing'
+        : RegExp(r'\b(music|audio|song)\b').hasMatch(hints)
+        ? 'Music'
+        : null;
     final Post? post = soFurryPostFromItem({
       'id': id,
       if (title != null && title.trim().isNotEmpty) 'title': title.trim(),
-      if (thumb != null && thumb.isNotEmpty) 'thumbUrl': thumb,
+      if (thumb != null) 'thumbUrl': thumb,
+      if (type != null) 'type': type,
     });
     if (post != null) posts.add(post);
   }
@@ -364,16 +551,17 @@ Post? soFurryPostFromItem(Map<String, dynamic> item) {
         ? const {}
         : _map(content.first);
     final String? display =
-        _string(first['displayUrl']) ?? _string(item['displayUrl']);
-    final String? cover = _string(item['coverUrl']);
+        _firstMediaUrl(first, _displayKeys) ??
+        _firstMediaUrl(item, _displayKeys);
+    final String? cover = _firstMediaUrl(item, _coverKeys);
     final bool music = soFurryIsMusic(item['type'], item['category']);
     final bool writing = soFurryIsWriting(item['type'], item['category']);
     // Audio cover chain: song thumbnail/cover, else the
     // author's avatar; the tile falls back to the source icon.
     final String? thumb =
-        _string(item['thumbUrl']) ??
+        _firstMediaUrl(item, _thumbKeys) ??
         cover ??
-        (music ? _string(author['avatarUrl']) : display);
+        (music ? _firstMediaUrl(author, _avatarKeys) : display);
     final Map<String, dynamic> meta = _map(first['meta']);
     registerSoFurryPostRef(SoFurryPostRef(submissionId: submissionId));
     return Post(
@@ -501,12 +689,12 @@ List<Post> soFurryPostsFromDetail(
   for (int index = 0; index < fileCount; index++) {
     final Map<String, dynamic> file = files.isEmpty ? const {} : files[index];
     final Map<String, dynamic> meta = _map(file['meta']);
-    final String? display = _string(file['displayUrl']);
-    final String? cover = _string(submission['coverUrl']);
+    final String? display = _firstMediaUrl(file, _displayKeys);
+    final String? cover = _firstMediaUrl(submission, _coverKeys);
     final String? thumb =
-        _string(submission['thumbUrl']) ??
+        _firstMediaUrl(submission, _thumbKeys) ??
         cover ??
-        (music ? _string(author['avatarUrl']) : null);
+        (music ? _firstMediaUrl(author, _avatarKeys) : null);
     final String text = writing ? writingText(file) : '';
     final int? wordCount = _intOrNull(meta['wordCount']);
     final String fileTitle = _string(file['title']) ?? '';
@@ -614,7 +802,7 @@ User? soFurryUserFromPayload(Object? payload, {required String handle}) {
     id: soFurryUserId(handle),
     name: handle,
     avatarId: null,
-    avatarUrl: _string(profile['avatarUrl']),
+    avatarUrl: _firstMediaUrl(profile, _avatarKeys),
     about: UserAbout(
       bio: _htmlToText(_string(profile['bio'] ?? profile['description'])),
       comission: profile['commissionsOpen'] == true ? 'open' : null,

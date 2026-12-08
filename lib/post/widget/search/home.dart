@@ -14,6 +14,21 @@ class HomePage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (context.watch<Settings>().noSourceSelected.value) {
+      return Scaffold(
+        appBar: const DefaultAppBar(title: Text('Gallery')),
+        drawer: const RouterDrawer(),
+        body: SourceEmptyState(
+          icon: Icons.source,
+          title: 'No source selected',
+          message:
+              'Add a source to browse posts here. '
+              'Nothing is selected until you choose one.',
+          buttonLabel: 'Add account / source',
+          onPressed: () => showAddSourceSheet(context),
+        ),
+      );
+    }
     final client = context.watch<Client>();
     // Twitter has no home feed and no "everything" search: the
     // home page is the trends list (tapping one searches it).

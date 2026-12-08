@@ -895,42 +895,32 @@ class _FeedsPageState extends State<FeedsPage> {
         await showModalBottomSheet<FeedSourceFilter>(
           context: context,
           showDragHandle: true,
-          builder: (sheetContext) => ListView(
-            shrinkWrap: true,
-            padding: defaultActionListPadding,
+          builder: (sheetContext) => SourceMenuSheet(
+            title: 'Feed source',
             children: [
-              const Padding(
-                padding: EdgeInsets.fromLTRB(16, 8, 16, 8),
-                child: Text(
-                  'Feed source',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                ),
-              ),
               for (final FeedSourceFilter source
                   in FeedSourceFilter.availableSources(feeds))
-                ListTile(
+                SourceMenuTile(
                   leading: source.kind == FeedSourceKind.journals
-                      ? const Icon(Icons.book, size: 26)
+                      ? const Icon(Icons.book, size: 32)
                       : source.kind == FeedSourceKind.stories
-                      ? const Icon(Icons.menu_book, size: 26)
-                      : FeedSourceIcon(feedUrl: source.feed?.url, size: 26),
-                  title: Text(
-                    source.isAll
-                        ? 'All feeds'
-                        : source.kind == FeedSourceKind.journals
-                        ? 'Journals'
-                        : source.kind == FeedSourceKind.stories
-                        ? 'Stories / Fanfics'
-                        : source.feed?.displayTitle ?? source.feed?.url ?? '',
-                  ),
+                      ? const Icon(Icons.menu_book, size: 32)
+                      : FeedSourceIcon(feedUrl: source.feed?.url, size: 32),
+                  title: source.isAll
+                      ? 'All feeds'
+                      : source.kind == FeedSourceKind.journals
+                      ? 'Journals'
+                      : source.kind == FeedSourceKind.stories
+                      ? 'Stories / Fanfics'
+                      : source.feed?.displayTitle ?? source.feed?.url ?? '',
                   subtitle: source.isAll
                       ? null
                       : source.kind == FeedSourceKind.journals
-                      ? const Text('Your journal entries')
+                      ? 'Your journal entries'
                       : source.kind == FeedSourceKind.stories
-                      ? const Text('Your stories and fan fics')
-                      : Text(source.feed?.category.label ?? ''),
-                  trailing: source == _source ? const Icon(Icons.check) : null,
+                      ? 'Your stories and fan fics'
+                      : source.feed?.category.label ?? '',
+                  selected: source == _source,
                   onTap: () => Navigator.of(sheetContext).pop(source),
                 ),
             ],
@@ -1847,6 +1837,7 @@ class _FeedsManagePageState extends State<FeedsManagePage> {
     return Scaffold(
       appBar: TransparentAppBar(
         child: DefaultAppBar(
+          leading: const PageCloseButton(),
           title: const Text('Manage feeds'),
           actions: [
             IconButton(
@@ -2227,7 +2218,16 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     return AlertDialog(
-      title: const Text('Add a feed'),
+      title: Row(
+        children: [
+          const Expanded(child: Text('Add a feed')),
+          IconButton(
+            icon: const Icon(Icons.close),
+            tooltip: 'Close',
+            onPressed: () => Navigator.of(context).maybePop(),
+          ),
+        ],
+      ),
       // Scrollable, not shrink-wrapped: 17 recommendation
       // cards plus the manual form do not fit a phone screen,
       // and a GridView inside an AlertDialog throws
@@ -2590,17 +2590,9 @@ class _TelegramChannelsSheetState extends State<_TelegramChannelsSheet> {
 
   @override
   Widget build(BuildContext context) {
-    return ListView(
-      shrinkWrap: true,
-      padding: defaultActionListPadding,
+    return SourceMenuSheet(
+      title: 'Telegram channels',
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-          child: Text(
-            'Telegram channels',
-            style: Theme.of(context).textTheme.titleLarge,
-          ),
-        ),
         if (_loading)
           const Center(child: HexagonalLoadingIndicator())
         else if (_channels.isEmpty)

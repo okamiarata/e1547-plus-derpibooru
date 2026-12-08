@@ -27,11 +27,15 @@ class CharactersSourcesButton extends StatelessWidget {
   }
 }
 
+/// Administration pattern (Okami 2026-12-08): managing/adding
+/// sources is a full-screen page with a close (X), while quick
+/// selection of active sources is the compact sheet.
 Future<void> showCharactersSourcesSheet(BuildContext context) {
-  return showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    builder: (context) => const _CharactersSourcesSheet(),
+  return Navigator.of(context).push<void>(
+    MaterialPageRoute(
+      fullscreenDialog: true,
+      builder: (context) => const _CharactersSourcesSheet(),
+    ),
   );
 }
 
@@ -84,10 +88,10 @@ class _CharactersSourcesSheetState extends State<_CharactersSourcesSheet> {
     required String subtitle,
     Widget? trailing,
   }) {
-    return ListTile(
-      leading: SiteFavicon(url: url, size: 28),
-      title: Text(title),
-      subtitle: Text(subtitle),
+    return SourceMenuTile(
+      leading: SiteFavicon(url: url, size: 32),
+      title: title,
+      subtitle: subtitle,
       trailing: trailing,
     );
   }
@@ -136,162 +140,153 @@ class _CharactersSourcesSheetState extends State<_CharactersSourcesSheet> {
 
   @override
   Widget build(BuildContext context) {
-    return SafeArea(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(vertical: 16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Text(
-                'Characters sources',
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Text(
-                'Fanfics',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-            ),
-            _sourceTile(
-              url: 'https://www.fimfiction.net',
-              title: 'Fimfiction',
-              subtitle:
-                  'Guest — metadata, tags, chapter text and '
-                  'search by public pages. No session needed.',
-            ),
-            _sourceTile(
-              url: 'https://mlpfictions.com',
-              title: 'MLP Fictions',
-              subtitle:
-                  'Guest static archive — import by link, '
-                  'then Download EPUB in the chapter selector.',
-            ),
-            _sourceTile(
-              url: 'https://www.wilddream.net',
-              title: 'WildDream',
-              subtitle:
-                  'Guest articles zone — import by article '
-                  'link; search when the site answers.',
-            ),
-            _sourceTile(
-              url: 'https://www.wattpad.com',
-              title: 'Wattpad',
-              subtitle:
-                  'Link import only (not in search); Update '
-                  'refreshes chapters.',
-            ),
-            _sourceTile(
-              url: 'https://fse.anthro.fr',
-              title: 'Furry Search Engine',
-              subtitle:
-                  'Guest full-text search over SoFurry '
-                  'stories; imports reuse your SoFurry session.',
-            ),
-            FutureBuilder<List<Identity>>(
-              future: _identitiesFuture,
-              builder: (context, snapshot) {
-                final List<Identity> identities = snapshot.data ?? const [];
-                return Column(
-                  children: [
-                    _identitySource(
-                      identities: identities,
-                      matches: isDeviantArtHost,
-                      signedIn: hasDeviantArtSession,
-                      url: 'https://www.deviantart.com',
-                      title: 'DeviantArt',
-                      host: 'deviantart.com',
-                      guestNote:
-                          'Guest search/import metadata; sign in '
-                          'once in Gallery for chapter text.',
-                      signedNote:
-                          'Signed in — reuses your Gallery session '
-                          'for chapter text.',
-                    ),
-                    _identitySource(
-                      identities: identities,
-                      matches: isFurAffinityHost,
-                      signedIn: hasFurAffinitySession,
-                      url: 'https://www.furaffinity.net',
-                      title: 'FurAffinity',
-                      host: 'furaffinity.net',
-                      guestNote:
-                          'Sign in once in Gallery; fanfics reuse '
-                          'that session for stories/search.',
-                      signedNote:
-                          'Signed in — reuses your Gallery session '
-                          'for stories/search.',
-                    ),
-                    _identitySource(
-                      identities: identities,
-                      matches: isSoFurryHost,
-                      signedIn: hasSoFurrySession,
-                      url: 'https://sofurry.com',
-                      title: 'SoFurry',
-                      host: 'sofurry.com',
-                      guestNote:
-                          'Guest — Clean Writing only. Sign in '
-                          'once in Gallery for Adult.',
-                      signedNote:
-                          'Signed in — reuses your Gallery session '
-                          '(PAT/OAuth).',
-                    ),
-                  ],
-                );
-              },
-            ),
-            const SizedBox(height: 8),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Text(
-                'Character profiles',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-            ),
-            _sourceTile(
-              url: 'https://www.f-list.net',
-              title: 'F-List',
-              subtitle: 'Public profile by link — no login needed.',
-              trailing: TextButton(
-                onPressed: () => showCharacterProfileSyncDialog(context),
-                child: const Text('Sync'),
-              ),
-            ),
-            _sourceTile(
-              url: 'https://www.dndbeyond.com',
-              title: 'D&D Beyond',
-              subtitle:
-                  'Public character sheet by link — privacy '
-                  'must be Public, no login needed.',
-              trailing: TextButton(
-                onPressed: () => showCharacterProfileSyncDialog(
-                  context,
-                  initialSource: CharacterProfileSyncSource.dndBeyond,
-                ),
-                child: const Text('Sync'),
-              ),
-            ),
-            _sourceTile(
-              url: 'https://kilnrpg.com',
-              title: 'Kiln',
-              subtitle:
-                  'Shared/public sheet by link — private '
-                  'characters need sharing first.',
-              trailing: TextButton(
-                onPressed: () => showCharacterProfileSyncDialog(
-                  context,
-                  initialSource: CharacterProfileSyncSource.kiln,
-                ),
-                child: const Text('Sync'),
-              ),
-            ),
-          ],
+    return Scaffold(
+      appBar: const TransparentAppBar(
+        child: DefaultAppBar(
+          leading: PageCloseButton(),
+          title: Text('Characters sources'),
+          showIdentitySwitcher: false,
         ),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        children: [
+          const SourceMenuSection('Fanfics'),
+          _sourceTile(
+            url: 'https://www.fimfiction.net',
+            title: 'Fimfiction',
+            subtitle:
+                'Guest — metadata, tags, chapter text and '
+                'search by public pages. No session needed.',
+          ),
+          _sourceTile(
+            url: 'https://mlpfictions.com',
+            title: 'MLP Fictions',
+            subtitle:
+                'Guest static archive — import by link, '
+                'then Download EPUB in the chapter selector.',
+          ),
+          _sourceTile(
+            url: 'https://www.wilddream.net',
+            title: 'WildDream',
+            subtitle:
+                'Guest articles zone — import by article '
+                'link; search when the site answers.',
+          ),
+          _sourceTile(
+            url: 'https://www.wattpad.com',
+            title: 'Wattpad',
+            subtitle:
+                'Link import only (not in search); Update '
+                'refreshes chapters.',
+          ),
+          _sourceTile(
+            url: 'https://fse.anthro.fr',
+            title: 'Furry Search Engine',
+            subtitle:
+                'Guest full-text search over SoFurry '
+                'stories; imports reuse your SoFurry session.',
+          ),
+          FutureBuilder<List<Identity>>(
+            future: _identitiesFuture,
+            builder: (context, snapshot) {
+              final List<Identity> identities = snapshot.data ?? const [];
+              return Column(
+                children: [
+                  _identitySource(
+                    identities: identities,
+                    matches: isDeviantArtHost,
+                    signedIn: hasDeviantArtSession,
+                    url: 'https://www.deviantart.com',
+                    title: 'DeviantArt',
+                    host: 'deviantart.com',
+                    guestNote:
+                        'Guest search/import metadata; sign in '
+                        'once in Gallery for chapter text.',
+                    signedNote:
+                        'Signed in — reuses your Gallery session '
+                        'for chapter text.',
+                  ),
+                  _identitySource(
+                    identities: identities,
+                    matches: isFurAffinityHost,
+                    signedIn: hasFurAffinitySession,
+                    url: 'https://www.furaffinity.net',
+                    title: 'FurAffinity',
+                    host: 'furaffinity.net',
+                    guestNote:
+                        'Sign in once in Gallery; fanfics reuse '
+                        'that session for stories/search.',
+                    signedNote:
+                        'Signed in — reuses your Gallery session '
+                        'for stories/search.',
+                  ),
+                  _identitySource(
+                    identities: identities,
+                    matches: isSoFurryHost,
+                    signedIn: hasSoFurrySession,
+                    url: 'https://sofurry.com',
+                    title: 'SoFurry',
+                    host: 'sofurry.com',
+                    guestNote:
+                        'Guest — Clean Writing only. Sign in '
+                        'once in Gallery for Adult.',
+                    signedNote:
+                        'Signed in — reuses your Gallery session '
+                        '(PAT/OAuth).',
+                  ),
+                ],
+              );
+            },
+          ),
+          const SourceMenuSection('Character profiles'),
+          _sourceTile(
+            url: 'https://www.f-list.net',
+            title: 'F-List',
+            subtitle:
+                'Search characters or import a public profile by link — no login needed.',
+            trailing: Wrap(
+              children: [
+                TextButton(
+                  onPressed: () => showFListSearchPage(context),
+                  child: const Text('Search'),
+                ),
+                TextButton(
+                  onPressed: () => showCharacterProfileSyncDialog(context),
+                  child: const Text('Sync'),
+                ),
+              ],
+            ),
+          ),
+          _sourceTile(
+            url: 'https://www.dndbeyond.com',
+            title: 'D&D Beyond',
+            subtitle:
+                'Public character sheet by link — privacy '
+                'must be Public, no login needed.',
+            trailing: TextButton(
+              onPressed: () => showCharacterProfileSyncDialog(
+                context,
+                initialSource: CharacterProfileSyncSource.dndBeyond,
+              ),
+              child: const Text('Sync'),
+            ),
+          ),
+          _sourceTile(
+            url: 'https://kilnrpg.com',
+            title: 'Kiln',
+            subtitle:
+                'Shared/public sheet by link — private '
+                'characters need sharing first.',
+            trailing: TextButton(
+              onPressed: () => showCharacterProfileSyncDialog(
+                context,
+                initialSource: CharacterProfileSyncSource.kiln,
+              ),
+              child: const Text('Sync'),
+            ),
+          ),
+        ],
       ),
     );
   }

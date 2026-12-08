@@ -660,6 +660,52 @@ void main() {
     });
   });
 
+  group('Pixiv availability', () {
+    Identity pixivIdentity() => const Identity(
+      id: 3,
+      host: 'https://www.pixiv.net',
+      username: '4242',
+      headers: {HttpHeaders.cookieHeader: 'PHPSESSID=4242_token; other=value'},
+    );
+
+    test('signed-in home markers prove the session without an id', () async {
+      // Phone 2026-12-08: capture check lit on the signed-in
+      // home, session saved, then availability demanded the
+      // embedded user id that home does not carry and asked
+      // for sign-in again.
+      final Dio dio = stubDio(
+        (options) async =>
+            ok(options, '<html><body><h2>Latest works for you</h2></body>'),
+        [],
+      );
+      final AccountClient client = accountClient(dio, pixivIdentity());
+      await client.available();
+      expect(client.pixivAvailable.value, isTrue);
+      expect(client.pixivSessionExpired.value, isFalse);
+      client.dispose();
+      dio.close();
+    });
+
+    test('guest home still reports the session expired', () async {
+      final Dio dio = stubDio(
+        (options) async => ok(
+          options,
+          '<html><body><form id="login-form"> '
+          '<input type="password"></form></body></html>',
+        ),
+        [],
+      );
+      final AccountClient client = accountClient(dio, pixivIdentity());
+      await expectLater(
+        client.available,
+        throwsA(isA<PixivSessionExpiredException>()),
+      );
+      expect(client.pixivSessionExpired.value, isTrue);
+      client.dispose();
+      dio.close();
+    });
+  });
+
   group('availabilityFailureNeedsResolve', () {
     DioException dioError(int status, {Map<String, List<String>>? headers}) =>
         DioException(

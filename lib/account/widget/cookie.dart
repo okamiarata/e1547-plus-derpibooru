@@ -247,7 +247,10 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
     }
 
     headers[HttpHeaders.cookieHeader] = merged;
-    client.replace(client.identity.copyWith(headers: headers));
+    // Await the write: returning (and closing the capture page)
+    // before the identity row lands let the availability probe
+    // race the save and judge the old headers.
+    await client.replace(client.identity.copyWith(headers: headers));
     return true;
   }
 
@@ -281,19 +284,23 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
       if (!mounted) return;
       final Map<String, String> byName = {};
       for (final Cookie cookie in cookies) {
+        final String value = cookie.name == 'PHPSESSID'
+            ? normalizePixivSessionCookieValue(cookie.value)
+            : cookie.value;
         final String? existing = byName[cookie.name];
         // Pixiv harvests www + accounts: a guest PHPSESSID mint
         // from one host must not overwrite the signed-in
         // `<userId>_<token>` value from the other (phone
         // evidence 2026-12-07: signed-in home, check stayed
-        // opaque despite the Latest-works marker).
+        // opaque despite the Latest-works marker). Judge the
+        // normalized value: an encoded separator
+        // (`4242%5Ftoken`) is signed too.
         if (cookie.name == 'PHPSESSID' &&
-            existing != null &&
-            RegExp(r'^\d+_').hasMatch(existing) &&
-            !RegExp(r'^\d+_').hasMatch(cookie.value)) {
+            isSignedPixivSessionCookieValue(existing) &&
+            !isSignedPixivSessionCookieValue(value)) {
           continue;
         }
-        byName[cookie.name] = cookie.value;
+        byName[cookie.name] = value;
       }
       String? url = finishedUrl;
       if (url == null) {
@@ -506,18 +513,17 @@ bool isCloudflareCookie(String name) {
 /// without its `cf_clearance`).
 List<String> captureUrlsForHost(String host, {String? currentUrl}) {
   final String origin = normalizeHostUrl(host);
-  final List<String> urls = [origin];
   if (isPixivHost(host)) {
     // Login lives on accounts.pixiv.net, the session is read
     // on www.pixiv.net; harvest both or a signed-in capture
-    // can still miss PHPSESSID.
-    for (final String url in const [
-      'https://www.pixiv.net',
-      'https://accounts.pixiv.net',
-    ]) {
-      if (!urls.contains(url)) urls.add(url);
-    }
+    // can still miss PHPSESSID. Order matters (later entries
+    // win on name clash): accounts first, www last, so a
+    // duplicate cookie minted for the login host (guest
+    // PHPSESSID, its own cf_clearance) never overwrites the
+    // www value Dio will actually send to www.pixiv.net.
+    return const ['https://accounts.pixiv.net', 'https://www.pixiv.net'];
   }
+  final List<String> urls = [origin];
   if (isRedditHost(host)) {
     // The session is minted on www.reddit.com but read on
     // old.reddit.com; cookies set host-only for either one are
@@ -570,32 +576,30 @@ String? mergeCapturedCookies({
 }) {
   bool keep(String name) => captureAllCookies || isCloudflareCookie(name);
   final Map<String, String> jar = {};
-  if (existing != null) {
-    for (final String pair in existing.split('; ')) {
-      final int split = pair.indexOf('=');
-      if (split <= 0) continue;
-      final String name = pair.substring(0, split);
-      if (isCloudflareCookie(name) || replaceNames.contains(name)) {
-        continue;
-      }
-      if (keep(name)) jar[name] = pair.substring(split + 1);
+  // Parse with the shared parser (any ';' spacing): splitting
+  // only on '; ' let a stored session cookie survive the
+  // authoritative replace when the old header used ';' alone,
+  // leaving a duplicate PHPSESSID ahead of the fresh one.
+  for (final MapEntry<String, String> entry in parseCookieHeader(
+    existing,
+  ).entries) {
+    if (isCloudflareCookie(entry.key) || replaceNames.contains(entry.key)) {
+      continue;
     }
+    if (keep(entry.key)) jar[entry.key] = entry.value;
   }
   for (final Cookie cookie in captured) {
     if (keep(cookie.name) && cookie.value.isNotEmpty) {
       final String? existing = jar[cookie.name];
-      String value = cookie.value;
-      if (cookie.name == 'PHPSESSID') {
-        try {
-          value = Uri.decodeComponent(value);
-        } on Object {
-          // Keep raw; shape checks judge it.
-        }
-      }
+      // Normalize only the encoded separator of a signed
+      // PHPSESSID; percent-decoding the whole value could
+      // corrupt a token containing %XX sequences.
+      final String value = cookie.name == 'PHPSESSID'
+          ? normalizePixivSessionCookieValue(cookie.value)
+          : cookie.value;
       if (cookie.name == 'PHPSESSID' &&
-          existing != null &&
-          RegExp(r'^\d+_').hasMatch(existing) &&
-          !RegExp(r'^\d+_').hasMatch(value)) {
+          isSignedPixivSessionCookieValue(existing) &&
+          !isSignedPixivSessionCookieValue(value)) {
         continue;
       }
       jar[cookie.name] = value;

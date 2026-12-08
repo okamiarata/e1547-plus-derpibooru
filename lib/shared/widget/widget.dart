@@ -38,6 +38,7 @@ export 'scroll.dart';
 export 'selection.dart';
 export 'skeletons.dart';
 export 'snackbar.dart';
+export 'source_menu.dart';
 export 'style.dart';
 export 'text_editor.dart';
 export 'tiles.dart';

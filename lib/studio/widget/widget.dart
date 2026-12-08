@@ -24,6 +24,7 @@ export 'feed_reader.dart';
 export 'feed_saved.dart';
 export 'feeds.dart';
 export 'feeds_search.dart';
+export 'flist_search.dart';
 export 'finished.dart';
 export 'gallery.dart';
 export 'history.dart';

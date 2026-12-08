@@ -191,6 +191,19 @@ class IdentityStatusBadge extends StatelessWidget {
   }
 }
 
+/// Label shown next to the source favicon on desktop/wide
+/// layouts: source name (preset name, or the host for a custom
+/// source) and username, `Anonymous` when there is none.
+String identitySwitcherLabel(Identity identity) {
+  final String source =
+      sourcePresetForHost(identity.host)?.name ?? linkToDisplay(identity.host);
+  final String? username = identity.username?.trim();
+  final String user = username == null || username.isEmpty
+      ? 'Anonymous'
+      : username;
+  return '$source · $user';
+}
+
 /// The source switcher button: the current source's favicon with its
 /// status dot and a chevron. Opens the [IdentitySwitcherSheet].
 ///
@@ -209,24 +222,47 @@ class IdentitySwitcherButton extends StatelessWidget {
       identity = null;
     }
     if (identity == null) return const SizedBox.shrink();
+    // Desktop/wide: name the source and user next to the icon
+    // (Okami 2026-12-08); narrow/mobile keeps icon-only so the
+    // app bar does not saturate. The label ellipsizes instead
+    // of overflowing the actions row.
+    final bool showLabel =
+        Theme.of(context).isDesktop || MediaQuery.sizeOf(context).width >= 600;
+    final String label = identitySwitcherLabel(identity);
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        InkWell(
-          borderRadius: const BorderRadius.all(Radius.circular(4)),
-          onTap: () => showIdentitySwitcherSheet(context),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                IdentityStatusBadgeForIdentity(
-                  identity: identity,
-                  child: SiteFavicon(url: identity.host, size: 26),
-                ),
-                const SizedBox(width: 2),
-                const Dimmed(child: Icon(Icons.keyboard_arrow_down, size: 18)),
-              ],
+        Tooltip(
+          message: label,
+          child: InkWell(
+            borderRadius: const BorderRadius.all(Radius.circular(4)),
+            onTap: () => showIdentitySwitcherSheet(context),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IdentityStatusBadgeForIdentity(
+                    identity: identity,
+                    child: SiteFavicon(url: identity.host, size: 26),
+                  ),
+                  if (showLabel) ...[
+                    const SizedBox(width: 8),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 240),
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(width: 2),
+                  const Dimmed(
+                    child: Icon(Icons.keyboard_arrow_down, size: 18),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -239,6 +275,92 @@ class IdentitySwitcherButton extends StatelessWidget {
       ],
     );
   }
+}
+
+/// Global NSFW + AI switches shared by Sources sheet and the
+/// user menu; both write the same Settings values.
+class GlobalContentSwitches extends StatelessWidget {
+  const GlobalContentSwitches({super.key, this.showAi = true});
+
+  final bool showAi;
+
+  @override
+  Widget build(BuildContext context) {
+    final Settings settings = context.watch<Settings>();
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ValueListenableBuilder<bool>(
+          valueListenable: settings.hideNsfwPublished,
+          builder: (context, hide, _) => SwitchListTile(
+            secondary: const Icon(Icons.explicit),
+            title: const Text('NSFW'),
+            subtitle: const Text('Show adult content'),
+            value: !hide,
+            onChanged: (value) => settings.hideNsfwPublished.value = !value,
+          ),
+        ),
+        if (showAi)
+          ValueListenableBuilder<bool>(
+            valueListenable: settings.aiEnabled,
+            builder: (context, enabled, _) => SwitchListTile(
+              secondary: const Icon(Icons.smart_toy),
+              title: const Text('AI sources and tags'),
+              subtitle: const Text('Allow AI sources and AI-tagged content'),
+              value: enabled,
+              onChanged: (value) => settings.aiEnabled.value = value,
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// Add-source selector (Okami 2026-12-08): the + / Add source
+/// action first opens this Gallery-style source window; picking
+/// a source continues to its add/sign-in/guest form. Custom
+/// Host stays manual (no preset/recommendation).
+Future<void> showAddSourceSheet(BuildContext context) {
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (sheetContext) => SourceMenuSheet(
+      title: 'Add source',
+      children: [
+        for (final SourcePreset preset in sourcePresets.where(
+          (preset) =>
+              context.read<Settings>().aiEnabled.value ||
+              !isAiSourceHost(preset.host),
+        ))
+          SourceMenuTile(
+            leading: SiteFavicon(url: preset.host, size: 32),
+            title: preset.name,
+            subtitle: linkToDisplay(preset.host),
+            onTap: () {
+              Navigator.of(sheetContext).pop();
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (context) => IdentityPage(initialHost: preset.host),
+                ),
+              );
+            },
+          ),
+        const Divider(),
+        SourceMenuTile(
+          leading: const Icon(Icons.language),
+          title: 'Custom host',
+          subtitle: 'Add a compatible site by its host URL',
+          onTap: () {
+            Navigator.of(sheetContext).pop();
+            Navigator.of(context).push(
+              MaterialPageRoute(builder: (context) => const IdentityPage()),
+            );
+          },
+        ),
+      ],
+    ),
+  );
 }
 
 /// Opens the source switcher sheet for [context].
@@ -282,17 +404,11 @@ class IdentitySwitcherSheet extends StatelessWidget {
       create: () => context.watch<IdentityClient>().all().stream,
       builder: (context, snapshot) {
         final List<Identity>? identities = snapshot.data;
-        return ListView(
-          shrinkWrap: true,
-          padding: defaultActionListPadding,
+        return SourceMenuSheet(
+          title: 'Sources',
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-              child: Text(
-                'Sources',
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-            ),
+            const GlobalContentSwitches(),
+            const Divider(),
             if (identities == null)
               const Center(child: HexagonalLoadingIndicator())
             else if (snapshot.hasError)
@@ -302,23 +418,27 @@ class IdentitySwitcherSheet extends StatelessWidget {
               )
             else
               ..._sorted(
-                identities,
+                identities
+                    .where(
+                      (identity) =>
+                          settings.aiEnabled.value ||
+                          !isAiSourceHost(identity.host),
+                    )
+                    .toList(),
                 pins,
               ).map((identity) => _tile(context, settings, pins, identity)),
             const Divider(),
-            ListTile(
+            SourceMenuTile(
               leading: const Icon(Icons.add),
-              title: const Text('Add source'),
+              title: 'Add source',
               onTap: () {
                 Navigator.of(context).pop();
-                Navigator.of(parentContext).push(
-                  MaterialPageRoute(builder: (context) => const IdentityPage()),
-                );
+                showAddSourceSheet(parentContext);
               },
             ),
-            ListTile(
+            SourceMenuTile(
               leading: const Icon(Icons.manage_accounts),
-              title: const Text('Manage accounts'),
+              title: 'Manage accounts',
               onTap: () {
                 Navigator.of(context).pop();
                 Navigator.of(parentContext).push(
@@ -358,24 +478,18 @@ class IdentitySwitcherSheet extends StatelessWidget {
   ) {
     final bool selected = context.watch<IdentityClient>().identity == identity;
     final bool pinned = pins.contains(identity.id.toString());
-    return ListTile(
+    return SourceMenuTile(
       leading: IdentityStatusBadgeForIdentity(
         identity: identity,
         child: SiteFavicon(url: identity.host, size: 32),
       ),
-      title: Text(identity.usernameOrAnon),
-      subtitle: Text(linkToDisplay(identity.host)),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (selected)
-            Icon(Icons.check, color: Theme.of(context).colorScheme.primary),
-          IconButton(
-            icon: Icon(pinned ? Icons.push_pin : Icons.push_pin_outlined),
-            tooltip: pinned ? 'Unpin source' : 'Pin source',
-            onPressed: () => _togglePin(settings, identity.id),
-          ),
-        ],
+      title: identitySwitcherLabel(identity),
+      subtitle: linkToDisplay(identity.host),
+      selected: selected,
+      trailing: IconButton(
+        icon: Icon(pinned ? Icons.push_pin : Icons.push_pin_outlined),
+        tooltip: pinned ? 'Unpin source' : 'Pin source',
+        onPressed: () => _togglePin(settings, identity.id),
       ),
       onTap: () {
         context.read<IdentityClient>().activate(identity.id);
@@ -522,17 +636,9 @@ class _RedditSubredditSheetState extends State<_RedditSubredditSheet> {
       _identity.headers,
     );
     final String selected = redditConfiguredSubreddit(_identity.headers);
-    return ListView(
-      shrinkWrap: true,
-      padding: defaultActionListPadding,
+    return SourceMenuSheet(
+      title: 'Subreddits',
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-          child: Text(
-            'Subreddits',
-            style: Theme.of(context).textTheme.titleLarge,
-          ),
-        ),
         for (final RedditSavedSubreddit entry in saved)
           ListTile(
             leading: Icon(

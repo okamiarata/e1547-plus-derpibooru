@@ -88,6 +88,22 @@ class Settings extends NotifiedSettings {
     initialValue: false,
   );
 
+  /// Global AI sources/tags switch (Okami 2026-12-08): off
+  /// hides AI sources (blep.art/Tantabus) and applies the AI
+  /// tag blacklist; accounts/data are kept.
+  late final ValueNotifier<bool> aiEnabled = createSetting(
+    key: 'aiEnabled',
+    initialValue: true,
+  );
+
+  /// True after Skip in initial setup: no source selected, so
+  /// source-dependent screens show the shared empty state
+  /// instead of the default e926 identity.
+  late final ValueNotifier<bool> noSourceSelected = createSetting(
+    key: 'noSourceSelected',
+    initialValue: false,
+  );
+
   late final ValueNotifier<bool> filterUnseenFollows = createSetting(
     key: 'filterUnseenFollows',
     initialValue: false,

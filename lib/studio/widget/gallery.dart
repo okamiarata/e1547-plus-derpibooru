@@ -45,6 +45,14 @@ Future<void> showAddCharacterMenu(
           ),
         ),
         SimpleDialogOption(
+          onPressed: () => Navigator.of(context).pop('flist-search'),
+          child: const ListTile(
+            leading: Icon(Icons.search),
+            title: Text('Search F-List'),
+            subtitle: Text('Find a character, then import its profile'),
+          ),
+        ),
+        SimpleDialogOption(
           onPressed: () => Navigator.of(context).pop('book'),
           child: const ListTile(
             leading: Icon(Icons.book),
@@ -70,6 +78,32 @@ Future<void> showAddCharacterMenu(
     case 'import':
       final CharacterProfileSyncResult? result =
           await showCharacterProfileSyncDialog(context);
+      if (result == null || !context.mounted) return;
+      final CharacterRepository repository = CharacterRepository(
+        database: context.read<AppStorage>().sqlite,
+      );
+      final StudioCharacter character = result.applyTo(
+        StudioCharacter(
+          name: result.name,
+          type: section?.defaultType ?? CharacterType.oc,
+        ),
+      );
+      final int id = await repository.insert(character);
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Imported ${result.name} from ${result.source}.'),
+        ),
+      );
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (context) => CharacterDetailPage(characterId: id),
+        ),
+      );
+    case 'flist-search':
+      final CharacterProfileSyncResult? result = await showFListSearchPage(
+        context,
+      );
       if (result == null || !context.mounted) return;
       final CharacterRepository repository = CharacterRepository(
         database: context.read<AppStorage>().sqlite,

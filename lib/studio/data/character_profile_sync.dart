@@ -703,6 +703,267 @@ Future<CharacterProfileSyncResult> syncFListCharacterFromLink(
   }
 }
 
+/// One F-List character-search result (contact-style row).
+class FListSearchResult {
+  const FListSearchResult({required this.name, this.avatarUrl, this.subtitle});
+
+  final String name;
+  final String? avatarUrl;
+  final String? subtitle;
+
+  String get link => fListProfileUrl(name);
+}
+
+/// One page of F-List search results. [nextUrl] is the site's
+/// own next-page link when the results page carries one.
+class FListSearchResultsPage {
+  const FListSearchResultsPage({required this.results, this.nextUrl});
+
+  final List<FListSearchResult> results;
+  final String? nextUrl;
+}
+
+/// Parses F-List search-results HTML: character links
+/// (`/c/<name>`) with the avatar image from the same result
+/// container. Header/footer chrome and duplicate links are
+/// dropped; only `/images/avatar/` images count as avatars.
+FListSearchResultsPage parseFListSearchHtml(String html, {String? baseUrl}) {
+  final Document doc = parse(html);
+  final Uri base = Uri.parse(baseUrl ?? 'https://www.f-list.net/');
+  final Map<String, FListSearchResult> byName = {};
+  for (final Element anchor in doc.querySelectorAll('a[href]')) {
+    final String href = anchor.attributes['href'] ?? '';
+    final Uri? uri = Uri.tryParse(href);
+    if (uri == null) continue;
+    final Uri resolved = base.resolveUri(uri);
+    if (resolved.host != 'f-list.net' && resolved.host != 'www.f-list.net') {
+      continue;
+    }
+    final String? name = parseFListProfileLink(resolved.toString());
+    if (name == null) continue;
+    Element? ancestor = anchor.parent;
+    bool chrome = false;
+    while (ancestor != null) {
+      if (const {'header', 'footer', 'nav'}.contains(ancestor.localName)) {
+        chrome = true;
+        break;
+      }
+      ancestor = ancestor.parent;
+    }
+    if (chrome) continue;
+    final String key = name.toLowerCase();
+    if (byName.containsKey(key)) continue;
+    // Avatar: inside the link, or a sibling in the smallest
+    // ancestor that mentions only this character.
+    String? avatar;
+    Element? container = anchor;
+    for (int depth = 0; depth < 5 && container != null; depth++) {
+      final Set<String> names = {
+        for (final Element a in container.querySelectorAll('a[href]'))
+          ?parseFListProfileLink(
+            base.resolveUri(Uri.parse(a.attributes['href'] ?? '')).toString(),
+          )?.toLowerCase(),
+      };
+      if (names.length > 1) break;
+      for (final Element img in container.querySelectorAll('img')) {
+        final String src = img.attributes['src'] ?? '';
+        if (src.contains('/images/avatar/')) {
+          avatar = base.resolve(src).toString();
+          break;
+        }
+      }
+      if (avatar != null) break;
+      container = container.parent;
+    }
+    avatar ??=
+        'https://static.f-list.net/images/avatar/'
+        '${Uri.encodeComponent(name.toLowerCase())}.png';
+    final String text = anchor.text.trim();
+    byName[key] = FListSearchResult(
+      name: name,
+      avatarUrl: avatar,
+      subtitle: text.isNotEmpty && text.toLowerCase() != key ? text : null,
+    );
+  }
+  String? nextUrl;
+  for (final Element anchor in doc.querySelectorAll('a[href]')) {
+    final String label = anchor.text.trim().toLowerCase();
+    final String href = anchor.attributes['href'] ?? '';
+    if ((label == 'next' || label.startsWith('next ')) &&
+        href.isNotEmpty &&
+        !href.startsWith('#')) {
+      nextUrl = base.resolve(href).toString();
+      break;
+    }
+  }
+  return FListSearchResultsPage(
+    results: byName.values.toList(),
+    nextUrl: nextUrl,
+  );
+}
+
+/// Finds the site's own character-search form in [html]:
+/// returns its action URL, method and query field name, or
+/// null when the page carries no search form (e.g. a login
+/// page). The route is discovered from the served page, never
+/// guessed.
+({String action, String method, String field})? fListSearchForm(
+  String html, {
+  String? baseUrl,
+}) {
+  final Document doc = parse(html);
+  final Uri base = Uri.parse(baseUrl ?? 'https://www.f-list.net/');
+  for (final Element form in doc.querySelectorAll('form')) {
+    final String action = form.attributes['action'] ?? '';
+    final String haystack =
+        '$action ${form.attributes['id'] ?? ''} '
+                '${form.attributes['class'] ?? ''}'
+            .toLowerCase();
+    Element? field;
+    for (final Element input in form.querySelectorAll('input')) {
+      final String name = (input.attributes['name'] ?? '').toLowerCase();
+      final String type = (input.attributes['type'] ?? 'text').toLowerCase();
+      if (type == 'password' || type == 'hidden' || type == 'submit') {
+        continue;
+      }
+      if (const {
+        'search',
+        'q',
+        'query',
+        'keywords',
+        'keyword',
+        'name',
+        'character',
+      }.contains(name)) {
+        field = input;
+        break;
+      }
+    }
+    if (field == null) continue;
+    if (!haystack.contains('search') &&
+        !const {
+          'search',
+          'q',
+          'query',
+        }.contains((field.attributes['name'] ?? '').toLowerCase())) {
+      continue;
+    }
+    return (
+      action: base.resolve(action.isEmpty ? base.path : action).toString(),
+      method: (form.attributes['method'] ?? 'get').toLowerCase(),
+      field: field.attributes['name']!,
+    );
+  }
+  return null;
+}
+
+/// Searches F-List characters with the site's own search,
+/// passing [query] through unchanged so the syntax from
+/// https://wiki.f-list.net/F-list_Search_Reference (fields,
+/// operators, filters) reaches the site exactly as typed.
+///
+/// The search route is discovered from the public homepage's
+/// navigation/form at runtime — no endpoint is invented and
+/// no credentials are requested. When the public pages do
+/// not expose a search form (login wall), this throws a
+/// readable error instead of pretending to search; exact
+/// profile import by name/link keeps working regardless.
+Future<FListSearchResultsPage> searchFListCharacters(
+  String query, {
+  Dio? dio,
+  String? nextUrl,
+}) async {
+  final Dio client =
+      dio ??
+      Dio(
+        BaseOptions(
+          headers: {
+            HttpHeaders.userAgentHeader: _browserUserAgent,
+            HttpHeaders.cookieHeader: 'warning=1',
+          },
+          connectTimeout: const Duration(seconds: 30),
+          sendTimeout: const Duration(seconds: 30),
+          receiveTimeout: const Duration(seconds: 30),
+        ),
+      );
+  Future<String> get(String url) async {
+    final Response<String> response = await client.get<String>(
+      url,
+      options: Options(responseType: ResponseType.plain),
+    );
+    return response.data ?? '';
+  }
+
+  try {
+    if (nextUrl != null) {
+      return parseFListSearchHtml(await get(nextUrl), baseUrl: nextUrl);
+    }
+    final String home = await get('https://www.f-list.net/');
+    var form = fListSearchForm(home);
+    String formBase = 'https://www.f-list.net/';
+    if (form == null) {
+      // Follow the homepage's own search navigation link.
+      final Document doc = parse(home);
+      for (final Element anchor in doc.querySelectorAll('a[href]')) {
+        final String href = anchor.attributes['href'] ?? '';
+        final String label = anchor.text.trim().toLowerCase();
+        if (!href.toLowerCase().contains('search') &&
+            !label.contains('search')) {
+          continue;
+        }
+        final String url = Uri.parse(
+          'https://www.f-list.net/',
+        ).resolve(href).toString();
+        final String page = await get(url);
+        form = fListSearchForm(page, baseUrl: url);
+        if (form != null) {
+          formBase = url;
+          break;
+        }
+        final FListSearchResultsPage direct = parseFListSearchHtml(
+          page,
+          baseUrl: url,
+        );
+        if (direct.results.isNotEmpty) return direct;
+      }
+    }
+    if (form == null) {
+      throw const CharacterProfileSyncException(
+        'F-List did not expose a public character search '
+        '(it may require signing in on the site). No '
+        'credentials are requested here; import by exact '
+        'profile link still works.',
+      );
+    }
+    final String html;
+    if (form.method == 'post') {
+      final Response<String> response = await client.post<String>(
+        form.action,
+        data: {form.field: query},
+        options: Options(
+          responseType: ResponseType.plain,
+          contentType: Headers.formUrlEncodedContentType,
+        ),
+      );
+      html = response.data ?? '';
+    } else {
+      final Uri action = Uri.parse(form.action);
+      html = await get(
+        action
+            .replace(
+              queryParameters: {...action.queryParameters, form.field: query},
+            )
+            .toString(),
+      );
+    }
+    return parseFListSearchHtml(html, baseUrl: formBase);
+  } on CharacterProfileSyncException {
+    rethrow;
+  } on DioException catch (e) {
+    throw CharacterProfileSyncException(_dioErrorMessage(e, query));
+  }
+}
+
 /// Resolves inline `[img=<id>]` BBCode images whose URLs are
 /// not in the served HTML (the Images tab data is not always
 /// embedded): the static host serves them as

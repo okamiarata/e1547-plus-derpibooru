@@ -29,6 +29,20 @@ void main() {
       ]);
     });
 
+    test('Pixiv harvests accounts first so www cookies win', () {
+      expect(captureUrlsForHost('https://www.pixiv.net'), [
+        'https://accounts.pixiv.net',
+        'https://www.pixiv.net',
+      ]);
+      expect(
+        captureUrlsForHost(
+          'https://pixiv.net',
+          currentUrl: 'https://accounts.pixiv.net/login',
+        ),
+        ['https://accounts.pixiv.net', 'https://www.pixiv.net'],
+      );
+    });
+
     test('the WebView current URL is added when it differs', () {
       expect(
         captureUrlsForHost(
@@ -103,6 +117,31 @@ void main() {
           captureAllCookies: true,
         ),
         'a=1; b=2',
+      );
+    });
+
+    test('Pixiv signed session wins and only its separator decodes', () {
+      expect(
+        mergeCapturedCookies(
+          existing: 'PHPSESSID=guest;other=keep',
+          captured: [
+            Cookie('PHPSESSID', '4242%5Ftok%2Fen'),
+            Cookie('PHPSESSID', 'guest-mint'),
+          ],
+          captureAllCookies: true,
+          replaceNames: const {'PHPSESSID'},
+        ),
+        'other=keep; PHPSESSID=4242_tok%2Fen',
+      );
+      // Double-encoded is not decoded twice into a session.
+      expect(
+        mergeCapturedCookies(
+          existing: null,
+          captured: [Cookie('PHPSESSID', '4242%255Ftoken')],
+          captureAllCookies: true,
+          replaceNames: const {'PHPSESSID'},
+        ),
+        'PHPSESSID=4242%255Ftoken',
       );
     });
 

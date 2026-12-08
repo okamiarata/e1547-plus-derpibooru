@@ -41,6 +41,49 @@ void main() {
     );
   });
 
+  test('desktop navigation captures callback before it can be lost', () {
+    expect(
+      oauthDesktopNavigationDecision(
+        Uri.parse('fluffyhoof://oauth/sofurry?code=x&state=y'),
+        isCallback: isSoFurryOAuthCallback,
+      ),
+      OAuthDesktopNavigation.captureCallback,
+    );
+    expect(
+      oauthDesktopNavigationDecision(
+        Uri.parse('fluffyhoof://oauth/deviantart?code=x&state=y'),
+        isCallback: isDeviantArtOAuthCallback,
+      ),
+      OAuthDesktopNavigation.captureCallback,
+    );
+    expect(
+      oauthDesktopNavigationDecision(
+        Uri.parse('https://sofurry.com/explore'),
+        isCallback: isSoFurryOAuthCallback,
+      ),
+      OAuthDesktopNavigation.load,
+    );
+    expect(
+      oauthDesktopNavigationDecision(
+        Uri.parse('intent://scan'),
+        isCallback: isSoFurryOAuthCallback,
+      ),
+      OAuthDesktopNavigation.refuse,
+    );
+  });
+
+  test('OS scheme callback routes to the desktop Confirm page', () {
+    oauthDesktopCallback.value = null;
+    final Uri callback = Uri.parse('fluffyhoof://oauth/sofurry?code=x');
+    expect(notifyDesktopOAuthCallback(callback), isTrue);
+    expect(oauthDesktopCallback.value, callback);
+    expect(
+      notifyDesktopOAuthCallback(Uri.parse('https://sofurry.com/explore')),
+      isFalse,
+    );
+    oauthDesktopCallback.value = null;
+  });
+
   test('callbacks are recognized for interception', () {
     expect(
       isSoFurryOAuthCallback(Uri.parse('fluffyhoof://oauth/sofurry?code=x')),

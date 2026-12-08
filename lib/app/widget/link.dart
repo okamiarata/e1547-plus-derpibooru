@@ -68,6 +68,13 @@ class _AppLinkHandlerState extends State<AppLinkHandler> {
   }
 
   Future<void> onInitialLink(Uri? url) async {
+    if (url != null &&
+        philomenaDesktopWebView &&
+        notifyDesktopOAuthCallback(url)) {
+      // Desktop: the open sign-in page lights its Confirm
+      // button; nothing completes until the user taps it.
+      return;
+    }
     if (url != null && DeviantArtOAuthFlow.instance.handleCallback(url)) {
       // DeviantArt OAuth callback: consumed by the pending
       // sign-in flow, never navigated or launched.
@@ -93,6 +100,11 @@ class _AppLinkHandlerState extends State<AppLinkHandler> {
   }
 
   Future<void> onLink(Uri? url) async {
+    if (url != null &&
+        philomenaDesktopWebView &&
+        notifyDesktopOAuthCallback(url)) {
+      return;
+    }
     if (url != null && DeviantArtOAuthFlow.instance.handleCallback(url)) {
       return;
     }

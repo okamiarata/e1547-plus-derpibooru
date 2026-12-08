@@ -165,6 +165,40 @@ void main() {
       );
     });
 
+    test('home proof accepts markers, rejects other user/guest', () {
+      expect(
+        pixivHomeProvesSession(
+          '<html><body><h2>Latest works for you</h2></body></html>',
+          sessionUserId: 4242,
+        ),
+        isTrue,
+      );
+      expect(
+        pixivHomeProvesSession(pixivPage('9999'), sessionUserId: 4242),
+        isFalse,
+      );
+      expect(
+        pixivHomeProvesSession(
+          '<html><body><form id="login-form"> '
+          '<input type="password"></form></body></html>',
+          sessionUserId: 4242,
+        ),
+        isFalse,
+      );
+      // Double-encoded separator is not a signed session.
+      expect(
+        pixivCaptureSessionReady(
+          cookies: const {'PHPSESSID': '4242%255Ftoken'},
+          pageHtml: '<html><body>Latest works for you</body></html>',
+        ),
+        isFalse,
+      );
+      expect(
+        normalizePixivSessionCookieValue('4242_tok%2Fen'),
+        '4242_tok%2Fen',
+      );
+    });
+
     test('guest mint or stale user stays dark', () {
       // The phone evidence: the capture saved and closed before
       // confirmation settled, then failed with an expired browser

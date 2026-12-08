@@ -26,6 +26,10 @@ import 'dart:convert';
 
 const String pixivBaseUrl = 'https://www.pixiv.net';
 
+/// Pixiv's sign-in page. It lives on the accounts subdomain on
+/// every platform; `www.pixiv.net/login` is a 404.
+const String pixivLoginUrl = 'https://accounts.pixiv.net/login';
+
 /// Cookie names that carry a Pixiv website session.
 const Set<String> pixivSessionCookieNames = {'PHPSESSID'};
 
@@ -74,12 +78,48 @@ String? _storedCookieHeader(Map<String, String>? headers) {
   return null;
 }
 
+/// Normalizes a captured `PHPSESSID` value without corrupting it.
+///
+/// Some WebView cookie jars hand the signed value back with its
+/// separator percent-encoded (`4242%5Ftoken`). Decode exactly
+/// that one separator so the signed `<userId>_<token>` shape is
+/// recognizable and storable. Do not percent-decode the whole
+/// value: a token may legitimately contain `%XX` sequences, and
+/// decoding them (or decoding a double-encoded value twice)
+/// would store a different cookie from the one Pixiv issued.
+/// Surrounding quotes a jar may add are not part of the value.
+String normalizePixivSessionCookieValue(String value) {
+  String normalized = value.trim();
+  if (normalized.length >= 2 &&
+      normalized.startsWith('"') &&
+      normalized.endsWith('"')) {
+    normalized = normalized.substring(1, normalized.length - 1).trim();
+  }
+  final RegExpMatch? encoded = RegExp(
+    r'^(\d+)%5f(.+)$',
+    caseSensitive: false,
+  ).firstMatch(normalized);
+  if (encoded != null) {
+    return '${encoded.group(1)}_${encoded.group(2)}';
+  }
+  return normalized;
+}
+
+/// Whether [value] is a signed-in `PHPSESSID`
+/// (`<userId>_<token>`), after [normalizePixivSessionCookieValue].
+bool isSignedPixivSessionCookieValue(String? value) {
+  if (value == null) return false;
+  return RegExp(r'^\d+_.+').hasMatch(normalizePixivSessionCookieValue(value));
+}
+
 /// The stored `PHPSESSID` value, or null.
 String? pixivSessionCookie(Map<String, String>? headers) {
   final String? value = _parseCookieHeader(
     _storedCookieHeader(headers),
   )['PHPSESSID'];
-  return value == null || value.isEmpty ? null : value;
+  if (value == null || value.isEmpty) return null;
+  final String normalized = normalizePixivSessionCookieValue(value);
+  return normalized.isEmpty ? null : normalized;
 }
 
 /// Whether [headers] carry a signed-in Pixiv website session:
@@ -87,10 +127,8 @@ String? pixivSessionCookie(Map<String, String>? headers) {
 /// mints a guest `PHPSESSID` too; counting it showed a guest
 /// capture as connected and sent R18/bookmark reads out with a
 /// session that proves nothing.
-bool hasPixivSession(Map<String, String>? headers) {
-  final String? value = pixivSessionCookie(headers);
-  return value != null && RegExp(r'^\d+_').hasMatch(value);
-}
+bool hasPixivSession(Map<String, String>? headers) =>
+    isSignedPixivSessionCookieValue(pixivSessionCookie(headers));
 
 /// The numeric Pixiv user id embedded in a signed-in
 /// `PHPSESSID` (`<userId>_<token>`), or null for a guest/foreign
@@ -164,6 +202,32 @@ String? pixivLoggedInUserId(String html) {
   return null;
 }
 
+/// Whether a Pixiv home page proves the stored session is signed
+/// in. The page naming the same user is the strongest proof, but
+/// the signed-in mobile/SPA home does not always carry a
+/// `userData.self` id the strict walk can find (phone evidence
+/// 2026-12-08: the capture check lit on "Latest works for you",
+/// then availability rejected the saved session for naming no
+/// id and asked for sign-in again). Signed-in markers therefore
+/// prove it too; a page naming a different user, a login/signup
+/// form, or a bot check never does.
+bool pixivHomeProvesSession(String html, {int? sessionUserId}) {
+  if (isPixivChallengeHtml(html)) return false;
+  final String? pageUserId = pixivLoggedInUserId(html);
+  if (pageUserId != null) {
+    return sessionUserId == null || pageUserId == sessionUserId.toString();
+  }
+  final String lower = html.toLowerCase();
+  // Signed-in markers win over hidden login-form markup the SPA
+  // payload can carry while showing the signed-in home.
+  if (lower.contains('latest works for you') ||
+      lower.contains('/logout') ||
+      lower.contains('mypage')) {
+    return true;
+  }
+  return false;
+}
+
 /// Whether a capture page proves a fresh Pixiv login: the session
 /// cookie is present AND the loaded page names the signed-in user
 /// (and is not the signup/login form). Without that proof the
@@ -194,17 +258,12 @@ bool pixivCaptureSessionReady({
 }) {
   final String lower = pageHtml.toLowerCase();
   if (isPixivChallengeHtml(pageHtml)) return false;
-  String? session = cookies['PHPSESSID'];
-  if (session != null) {
-    // The WebView jar may hand the value back URL-encoded
-    // (`4242%5Ftoken`): decode before judging its shape.
-    try {
-      session = Uri.decodeComponent(session);
-    } on Object {
-      // Keep the raw value; the shape check below judges it.
-    }
-  }
-  if (session == null) return false;
+  final String? rawSession = cookies['PHPSESSID'];
+  if (rawSession == null) return false;
+  // The WebView jar may hand the value back with only its
+  // separator encoded (`4242%5Ftoken`): normalize that one
+  // separator before judging its shape, never the whole token.
+  final String session = normalizePixivSessionCookieValue(rawSession);
   final int split = session.indexOf('_');
   if (split <= 0) return false;
   final String sessionUserId = session.substring(0, split);

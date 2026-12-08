@@ -1,5 +1,6 @@
 import 'package:e1547/client/client.dart';
 import 'package:e1547/identity/identity.dart';
+import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
 
@@ -29,6 +30,7 @@ class IdentityPage extends StatelessWidget {
   /// native browser window instead of the embedded WebView (see
   /// [philomenaDesktopWebView]).
   void _onSubmitted(BuildContext context) {
+    context.read<Settings>().noSourceSelected.value = false;
     if (identity == null && activateOnCreate) {
       final Identity active = context.read<IdentityClient>().identity;
       if (philomenaWebViewSupported && active.username != null) {

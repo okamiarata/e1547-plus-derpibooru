@@ -199,7 +199,7 @@ CookieCapturePage pixivWebSessionCapturePage(
   final String host = linkToDisplay(identity.host);
   return CookieCapturePage(
     title: Text('Sign in on $host'),
-    initialUrl: 'https://accounts.pixiv.net/login',
+    initialUrl: pixivLoginUrl,
     captureAllCookies: true,
     useDefaultUserAgent: true,
     sessionCookieNames: pixivSessionCookieNames,

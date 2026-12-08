@@ -60,6 +60,51 @@ void main() {
     });
   });
 
+  group('F-List search', () {
+    test('parses contact results, avatars and next page', () {
+      final page = parseFListSearchHtml('''
+<html><body>
+<header><a href="/c/header%20chrome">chrome</a></header>
+<div class="result">
+  <img src="https://static.f-list.net/images/avatar/taiji.png">
+  <a href="/c/taiji">taiji</a>
+</div>
+<div class="result">
+  <a href="https://www.f-list.net/c/sabrina%20lunus">Sabrina Lunus</a>
+</div>
+<a href="/search?page=2">Next</a>
+</body></html>''');
+      expect(page.results.map((r) => r.name), ['taiji', 'sabrina lunus']);
+      expect(
+        page.results[0].avatarUrl,
+        'https://static.f-list.net/images/avatar/taiji.png',
+      );
+      expect(page.results[1].link, 'https://www.f-list.net/c/sabrina%20lunus');
+      expect(page.nextUrl, 'https://www.f-list.net/search?page=2');
+    });
+
+    test('discovers the site search form without guessing', () {
+      final form = fListSearchForm('''
+<html><body>
+<form action="/find" method="post" id="character-search">
+  <input type="text" name="search">
+  <input type="submit" value="Search">
+</form>
+<form action="/login" method="post">
+  <input type="text" name="name">
+  <input type="password" name="password">
+</form>
+</body></html>''');
+      expect(form?.action, 'https://www.f-list.net/find');
+      expect(form?.method, 'post');
+      expect(form?.field, 'search');
+      expect(
+        fListSearchForm('<form action="/login"><input name="name"></form>'),
+        isNull,
+      );
+    });
+  });
+
   group('parseFListCharacterHtml', () {
     test('reads infotags, description and avatar', () {
       final CharacterProfileSyncResult result = parseFListCharacterHtml(
