@@ -154,6 +154,15 @@ class PostClient {
   /// added Custom Host; it is not a preset. Guest JSON reads.
   bool get _isFurPic => isFurPicHost(identity.host);
 
+  /// The nine newer Custom Host galleries (Artist Alley,
+  /// FurYCH, YCH.art, Commissions.gg, YCH.Commishes,
+  /// Commiss.io, VGen, FurForge, FurTrack). Manually added
+  /// only; never presets.
+  CustomHostSource? get _customHostSource =>
+      customHostGallerySourceForHost(identity.host);
+
+  bool get _isCustomHostGallery => _customHostSource != null;
+
   /// Whether this client talks to WildDream Art instead of an
   /// e621/Danbooru host. WildDream has no API: guest HTML
   /// index/search/gallery/detail reads, www first with the
@@ -194,6 +203,9 @@ class PostClient {
 
   final Map<int, Post> _furPicPosts = {};
   final Map<String, Set<int>> _furPicSeenIds = {};
+
+  final Map<int, Post> _customHostPosts = {};
+  final Map<String, Set<int>> _customHostSeenIds = {};
   final Map<String, int> _furPicCounts = {};
   final Map<String, String?> _furPicResolvedIds = {};
 
@@ -402,6 +414,16 @@ class PostClient {
       throw UnsupportedError(
         '$action is not supported on FurPic: this Custom '
         'Host source is guest-only and read-only.',
+      );
+    }
+  }
+
+  void _throwIfCustomHostGallery(String action) {
+    final CustomHostSource? source = _customHostSource;
+    if (source != null) {
+      throw UnsupportedError(
+        '$action is not supported on ${source.name}: this '
+        'Custom Host source is read-only in the app.',
       );
     }
   }
@@ -949,6 +971,9 @@ class PostClient {
     if (_isFurPic) {
       return _getFurPic(id, cancelToken: cancelToken);
     }
+    if (_isCustomHostGallery) {
+      return _getCustomHost(id, cancelToken: cancelToken);
+    }
     if (_isWildDream) {
       return _getWildDream(id, cancelToken: cancelToken);
     }
@@ -1147,6 +1172,7 @@ class PostClient {
         _isFursuitDb ||
         _isTailspace ||
         _isFurPic ||
+        _isCustomHostGallery ||
         _isWildDream ||
         _isSoFurry) {
       // Text-only tweets/posts have no file (the tile shows the
@@ -1221,6 +1247,14 @@ class PostClient {
     }
     if (_isFurPic) {
       return _searchFurPic(
+        page: page,
+        limit: limit,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isCustomHostGallery) {
+      return _searchCustomHost(
         page: page,
         limit: limit,
         query: query,
@@ -1516,6 +1550,7 @@ class PostClient {
         _isFursuitDb ||
         _isTailspace ||
         _isFurPic ||
+        _isCustomHostGallery ||
         _isWildDream ||
         _isSoFurry) {
       // Neither source has a bulk lookup: one detail fetch per
@@ -1603,6 +1638,7 @@ class PostClient {
     _throwIfFursuitDb('Artist recommendations');
     _throwIfTailspace('Artist recommendations');
     _throwIfFurPic('Artist recommendations');
+    _throwIfCustomHostGallery('Artist recommendations');
     _throwIfWildDream('Artist recommendations');
     _throwIfSoFurry('Artist recommendations');
     return dio
@@ -1849,6 +1885,32 @@ class PostClient {
       // from this source instead of a fake unfiltered list.
       return [];
     }
+    if (_isCustomHostGallery) {
+      // Subscribed tags are searched one at a time (FurTrack
+      // maps them to canonical /index/ routes; the commission
+      // hosts filter their one fetched page locally), merged
+      // and deduped. Sequential, like every Custom Host read.
+      final List<String> subscribed = tags
+          .map((tag) => tag.trim())
+          .where((tag) => tag.isNotEmpty && !tag.contains(':'))
+          .take(40)
+          .toList();
+      if (subscribed.isEmpty) return [];
+      final Set<int> seen = {};
+      final List<Post> merged = [];
+      for (final String tag in subscribed) {
+        final List<Post> posts = await this.page(
+          page: page,
+          query: {'tags': tag},
+          limit: limit,
+          cancelToken: cancelToken,
+        );
+        for (final Post post in posts) {
+          if (seen.add(post.id)) merged.add(post);
+        }
+      }
+      return merged;
+    }
     if (_isWildDream) {
       // Subscribed tags are keyword searches, one at a time
       // (multi-tag behaviour on the site is unverified, and
@@ -1913,6 +1975,7 @@ class PostClient {
     _throwIfFursuitDb('Editing posts');
     _throwIfTailspace('Editing posts');
     _throwIfFurPic('Editing posts');
+    _throwIfCustomHostGallery('Editing posts');
     _throwIfWildDream('Editing posts');
     _throwIfSoFurry('Editing posts');
     return dio.put('/posts/$id.json', data: FormData.fromMap(data));
@@ -1936,6 +1999,7 @@ class PostClient {
     _throwIfFursuitDb('Voting');
     _throwIfTailspace('Voting');
     _throwIfFurPic('Voting');
+    _throwIfCustomHostGallery('Voting');
     _throwIfWildDream('Voting');
     _throwIfSoFurry('Voting');
     if (_isPhilomena) {
@@ -2015,6 +2079,7 @@ class PostClient {
     _throwIfFursuitDb('Server-side favorites');
     _throwIfTailspace('Server-side favorites');
     _throwIfFurPic('Server-side favorites');
+    _throwIfCustomHostGallery('Server-side favorites');
     _throwIfWildDream('Server-side favorites');
     if (_isPixiv) {
       final int? selfId = _pixivSelfId();
@@ -2101,6 +2166,7 @@ class PostClient {
     _throwIfFursuitDb('Adding server-side favorites');
     _throwIfTailspace('Adding server-side favorites');
     _throwIfFurPic('Adding server-side favorites');
+    _throwIfCustomHostGallery('Adding server-side favorites');
     _throwIfWildDream('Adding server-side favorites');
     _throwIfSoFurry('Adding server-side favorites');
     if (_isPhilomena) {
@@ -2131,6 +2197,7 @@ class PostClient {
     _throwIfFursuitDb('Removing server-side favorites');
     _throwIfTailspace('Removing server-side favorites');
     _throwIfFurPic('Removing server-side favorites');
+    _throwIfCustomHostGallery('Removing server-side favorites');
     _throwIfWildDream('Removing server-side favorites');
     _throwIfSoFurry('Removing server-side favorites');
     if (_isPhilomena) {
@@ -3899,6 +3966,128 @@ class PostClient {
       _furPicPosts[post.id] = post;
     }
     return parsed.posts.where((post) => seen.add(post.id)).toList();
+  }
+
+  // ----------------------------------------------------------------
+  // Custom Host galleries (Artist Alley, FurYCH, YCH.art,
+  // Commissions.gg, YCH.Commishes, Commiss.io, VGen, FurForge,
+  // FurTrack; manually added only, never presets)
+  // ----------------------------------------------------------------
+
+  Future<Post> _getCustomHost(int id, {CancelToken? cancelToken}) async {
+    final CustomHostSource source = _customHostSource!;
+    final String? url =
+        customHostPostUrlForId(id) ?? _customHostPosts[id]?.sources.firstOrNull;
+    if (url == null) {
+      throw CustomHostException(
+        'That ${source.name} post is not loaded yet. Open it '
+        'from a gallery, a search or its link first.',
+      );
+    }
+    final String html = await customHostHtmlGet(
+      dio,
+      source,
+      url,
+      identityHeaders: identity.headers,
+      cancelToken: cancelToken,
+    );
+    final Post? post = customHostPostFromDetailHtml(
+      source,
+      html,
+      url: url,
+      listPost: _customHostPosts[id],
+    );
+    if (post == null) {
+      throw CustomHostException(
+        '${source.name} answered, but that post carried no '
+        'readable media. It may need the website session '
+        '(Edit account) or have been removed.',
+      );
+    }
+    _customHostPosts[post.id] = post;
+    return post;
+  }
+
+  /// One honest page per search: pagination parameters are
+  /// not verified for these hosts, so page 2+ is empty
+  /// instead of a duplicate loop. Plain words without a
+  /// verified site search filter the fetched page locally.
+  Future<List<Post>> _searchCustomHost({
+    int? page,
+    int? limit,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final CustomHostSource source = _customHostSource!;
+    final int pageNumber = page ?? 1;
+    if (pageNumber > 1) return [];
+    final CustomHostSearchPlan plan = customHostSearchPlan(
+      source,
+      query?['tags'] ?? '',
+      fallbackUsername: identity.username,
+    );
+    if (plan.detailUrl != null) {
+      final int id = registerCustomHostPostUrl(source, plan.detailUrl!);
+      return [await _getCustomHost(id, cancelToken: cancelToken)];
+    }
+    final String html = await customHostHtmlGet(
+      dio,
+      source,
+      plan.url,
+      identityHeaders: identity.headers,
+      cancelToken: cancelToken,
+    );
+    final List<Post> parsed = customHostListPageFromHtml(
+      source,
+      html,
+      pageUrl: plan.url,
+      artistHint: plan.artist,
+    );
+    for (final Post post in parsed) {
+      _customHostPosts[post.id] = post;
+    }
+    if (parsed.isEmpty &&
+        plan.localTerms.isEmpty &&
+        plan.artist == null &&
+        plan.rating == null) {
+      throw CustomHostException(
+        '${source.name} answered, but no readable listings '
+        'were found on that page. Guest reading may be '
+        'walled here; reconnect the website session from '
+        'Edit account or try again later.',
+      );
+    }
+    bool matches(Post post) {
+      if (plan.rating != null && post.rating.name != plan.rating) {
+        return false;
+      }
+      final String haystack = [
+        post.description,
+        post.uploaderName ?? '',
+        ...post.allTags,
+      ].join(' ').toLowerCase().replaceAll('_', ' ');
+      for (final String term in plan.localTerms) {
+        final String needle = term.toLowerCase().replaceAll('_', ' ').trim();
+        if (needle.isNotEmpty && !haystack.contains(needle)) return false;
+      }
+      return true;
+    }
+
+    final List<Post> filtered = parsed.where(matches).toList();
+    if (plan.sort == 'old' || plan.sort == 'created_asc') {
+      filtered.sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    } else if (plan.sort == 'score' || plan.sort == 'likes') {
+      filtered.sort((a, b) => b.score.compareTo(a.score));
+    }
+    final String key =
+        '${plan.url}|${plan.localTerms.join(' ')}|'
+        '${plan.rating}|${plan.sort}';
+    final Set<int> seen = _customHostSeenIds.putIfAbsent(key, () => {});
+    seen.clear();
+    return filtered
+        .where((post) => seen.add(post.id))
+        .take(limit ?? 64)
+        .toList();
   }
 
   // ----------------------------------------------------------------

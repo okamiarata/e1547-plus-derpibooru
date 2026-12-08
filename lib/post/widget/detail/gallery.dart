@@ -84,6 +84,10 @@ class _PostDetailGalleryState extends State<PostDetailGallery>
                       isFursuitDbPartialPost(post)) ||
                   (isTailspaceHost(context.read<Client>().identity.host) &&
                       isTailspacePartialPost(post)) ||
+                  (isCustomHostGalleryHost(
+                        context.read<Client>().identity.host,
+                      ) &&
+                      isCustomHostPartialPost(post)) ||
                   (isWildDreamHost(context.read<Client>().identity.host) &&
                       isWildDreamPartialPost(post)) ||
                   (isSoFurryHost(context.read<Client>().identity.host) &&
@@ -134,6 +138,10 @@ class _PostDetailGalleryState extends State<PostDetailGallery>
                               context.read<Client>().identity.host,
                             ) &&
                             isTailspacePartialPost(item)) ||
+                        (isCustomHostGalleryHost(
+                              context.read<Client>().identity.host,
+                            ) &&
+                            isCustomHostPartialPost(item)) ||
                         (isWildDreamHost(
                               context.read<Client>().identity.host,
                             ) &&

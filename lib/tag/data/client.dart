@@ -96,6 +96,13 @@ class TagClient {
         'user:, character: or fursuit: instead.',
       );
     }
+    if (isCustomHostGalleryHost(dio.options.baseUrl)) {
+      throw UnsupportedError(
+        'Tag lists are not available on '
+        '${customHostDisplayName(dio.options.baseUrl)}: search '
+        'by user: or words instead.',
+      );
+    }
     if (isFursuitDbHost(dio.options.baseUrl)) {
       throw UnsupportedError(
         'Tag lists are not available on db.fursuit.me: search '
@@ -159,6 +166,12 @@ class TagClient {
     if (isFurPicHost(dio.options.baseUrl)) {
       throw UnsupportedError('Tag previews are not available on FurPic.');
     }
+    if (isCustomHostGalleryHost(dio.options.baseUrl)) {
+      throw UnsupportedError(
+        'Tag previews are not available on '
+        '${customHostDisplayName(dio.options.baseUrl)}.',
+      );
+    }
     return dio
         .post(
           '/tags/preview.json',
@@ -203,8 +216,7 @@ class TagClient {
         isRedditHost(dio.options.baseUrl) ||
         isAnthroArtHost(dio.options.baseUrl) ||
         isFursuitDbHost(dio.options.baseUrl) ||
-        isTailspaceHost(dio.options.baseUrl) ||
-        isFurPicHost(dio.options.baseUrl) ||
+        isReadOnlyCustomHostGalleryHost(dio.options.baseUrl) ||
         isWildDreamHost(dio.options.baseUrl) ||
         isSoFurryHost(dio.options.baseUrl)) {
       return [];
@@ -312,6 +324,12 @@ class TagClient {
     }
     if (isFurPicHost(dio.options.baseUrl)) {
       throw UnsupportedError('Tag aliases are not available on FurPic.');
+    }
+    if (isCustomHostGalleryHost(dio.options.baseUrl)) {
+      throw UnsupportedError(
+        'Tag aliases are not available on '
+        '${customHostDisplayName(dio.options.baseUrl)}.',
+      );
     }
     return dio
         .get(

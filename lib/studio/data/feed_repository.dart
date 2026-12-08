@@ -360,6 +360,10 @@ String tagPostUrl(String host, int id) {
         ? 'https://furpic.net/drawings'
         : furPicPictureUrl(snowflake);
   }
+  final CustomHostSource? customHost = customHostGallerySourceForHost(host);
+  if (customHost != null) {
+    return customHostPostUrlForId(id) ?? customHostBrowseUrl(customHost);
+  }
   if (isWildDreamHost(host)) {
     return wildDreamPostUrl(id);
   }

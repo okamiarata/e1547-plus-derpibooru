@@ -26,11 +26,11 @@ class WikiClient {
     if (isAnthroArtHost(dio.options.baseUrl)) {
       throw UnsupportedError('anthro.art has no wiki in the app.');
     }
-    if (isTailspaceHost(dio.options.baseUrl)) {
-      throw UnsupportedError('Tailspace has no wiki in the app.');
-    }
-    if (isFurPicHost(dio.options.baseUrl)) {
-      throw UnsupportedError('FurPic has no wiki in the app.');
+    if (isReadOnlyCustomHostGalleryHost(dio.options.baseUrl)) {
+      throw UnsupportedError(
+        '${customHostDisplayName(dio.options.baseUrl)} has no '
+        'wiki in the app.',
+      );
     }
     if (isWildDreamHost(dio.options.baseUrl)) {
       throw UnsupportedError('WildDream has no wiki in the app.');

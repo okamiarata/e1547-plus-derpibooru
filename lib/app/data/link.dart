@@ -225,6 +225,7 @@ class E621LinkParser extends BranchLinkParser {
     const FursuitDbLinkParser(),
     const TailspaceLinkParser(),
     const FurPicLinkParser(),
+    const CustomHostLinkParser(),
     const WildDreamLinkParser(),
     const SoFurryLinkParser(),
     const DeviantArtLinkParser(),
@@ -494,6 +495,39 @@ class FurPicLinkParser extends LinkParser {
   }
 }
 
+/// Custom Host gallery links (Artist Alley, FurYCH, YCH.art,
+/// Commissions.gg, YCH.Commishes, Commiss.io, VGen, FurForge,
+/// FurTrack): detail to post, profile to user, FurTrack index
+/// to search. Host-aware: only resolves in-app on its own
+/// manually added source.
+class CustomHostLinkParser extends LinkParser {
+  const CustomHostLinkParser();
+
+  @override
+  Link? parse(String link) {
+    final CustomHostLink? parsed = parseCustomHostLink(link);
+    if (parsed == null) return null;
+    return switch (parsed.kind) {
+      'post' => Link(
+        type: LinkType.post,
+        id: parsed.postId,
+        host: parsed.source.baseUrl,
+      ),
+      'user' when parsed.username != null => Link(
+        type: LinkType.user,
+        id: parsed.username,
+        host: parsed.source.baseUrl,
+      ),
+      'search' when parsed.searchTags != null => Link(
+        type: LinkType.post,
+        query: {'tags': parsed.searchTags!},
+        host: parsed.source.baseUrl,
+      ),
+      _ => null,
+    };
+  }
+}
+
 /// SoFurry links (`sofurry.com/s/<id>`, `/u/<handle>`): a
 /// submission resolves to the post (registering its ref), a
 /// user to the profile. Host-aware like anthro.art.
@@ -617,7 +651,8 @@ extension LinkOnTapExtension on LinkParser {
       final IdentityClient? identities = context.read<IdentityClient?>();
       final String? current = identities?.identity.host;
       if (current == null) return false;
-      return normalizeHostUrl(current) == normalizeHostUrl(host);
+      return bareCustomHostName(current) == bareCustomHostName(host) ||
+          normalizeHostUrl(current) == normalizeHostUrl(host);
     } on Object catch (_) {
       return false;
     }

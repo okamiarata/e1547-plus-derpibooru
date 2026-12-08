@@ -155,8 +155,7 @@ class _WikiTagsPageState extends State<WikiTagsPage> {
                           isRedditHost(host) ||
                           isAnthroArtHost(host) ||
                           isFursuitDbHost(host) ||
-                          isTailspaceHost(host) ||
-                          isFurPicHost(host) ||
+                          isReadOnlyCustomHostGalleryHost(host) ||
                           isWildDreamHost(host) ||
                           isSoFurryHost(host)
                       ? 'Search WikiFur / Wikipedia by tag'
@@ -194,8 +193,7 @@ class _WikiTagsPageState extends State<WikiTagsPage> {
                               isRedditHost(host) ||
                               isAnthroArtHost(host) ||
                               isFursuitDbHost(host) ||
-                              isTailspaceHost(host) ||
-                              isFurPicHost(host) ||
+                              isReadOnlyCustomHostGalleryHost(host) ||
                               isWildDreamHost(host) ||
                               isSoFurryHost(host)
                           ? '${isRedditHost(host)
@@ -210,6 +208,8 @@ class _WikiTagsPageState extends State<WikiTagsPage> {
                                     ? 'Tailspace'
                                     : isFurPicHost(host)
                                     ? 'FurPic'
+                                    : isCustomHostGalleryHost(host)
+                                    ? customHostDisplayName(host)
                                     : isFursuitDbHost(host)
                                     ? 'db.fursuit.me'
                                     : isPixivHost(host)

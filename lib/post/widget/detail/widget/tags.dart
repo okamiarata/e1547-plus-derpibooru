@@ -38,6 +38,9 @@ class TagDisplay extends StatelessWidget {
       context.read<Client>().identity.host,
     );
     final bool isFurPic = isFurPicHost(context.read<Client>().identity.host);
+    final bool isCustomHost = isCustomHostGalleryHost(
+      context.read<Client>().identity.host,
+    );
     Widget tagCategory(String category) {
       return Wrap(
         children: [
@@ -52,6 +55,8 @@ class TagDisplay extends StatelessWidget {
                   ? tag
                   : isFurPic
                   ? furPicTagSearchTag(category, tag)
+                  : isCustomHost
+                  ? customHostTagSearchTag(category, tag)
                   : null,
               category: category,
               icon: denylist.contains(tag)

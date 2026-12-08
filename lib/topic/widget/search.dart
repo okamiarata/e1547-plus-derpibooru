@@ -22,8 +22,7 @@ class TopicsPage extends StatelessWidget {
         isRedditHost(context.watch<Client>().host) ||
         isAnthroArtHost(context.watch<Client>().host) ||
         isFursuitDbHost(context.watch<Client>().host) ||
-        isTailspaceHost(context.watch<Client>().host) ||
-        isFurPicHost(context.watch<Client>().host) ||
+        isReadOnlyCustomHostGalleryHost(context.watch<Client>().host) ||
         isWildDreamHost(context.watch<Client>().host) ||
         isSoFurryHost(context.watch<Client>().host)) {
       // Bluesky has no forum.
@@ -50,6 +49,9 @@ class TopicsPage extends StatelessWidget {
                     ? 'Tailspace has no forum in the app.'
                     : isFurPicHost(context.watch<Client>().host)
                     ? 'FurPic has no forum in the app.'
+                    : isCustomHostGalleryHost(context.watch<Client>().host)
+                    ? '${customHostDisplayName(context.watch<Client>().host)} '
+                          'has no forum in the app.'
                     : isFursuitDbHost(context.watch<Client>().host)
                     ? 'db.fursuit.me has no forum in the app.'
                     : isPixivHost(context.watch<Client>().host)

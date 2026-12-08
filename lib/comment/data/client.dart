@@ -43,6 +43,8 @@ class CommentClient {
 
   bool get _isFurPic => isFurPicHost(identity.host);
 
+  bool get _isCustomHost => isCustomHostGalleryHost(identity.host);
+
   bool get _isWildDream => isWildDreamHost(identity.host);
 
   bool get _isSoFurry => isSoFurryHost(identity.host);
@@ -101,6 +103,12 @@ class CommentClient {
     if (_isFurPic) {
       throw UnsupportedError(
         'Comments are not available in the app for FurPic.',
+      );
+    }
+    if (_isCustomHost) {
+      throw UnsupportedError(
+        'Comments are not available in the app for '
+        '${customHostDisplayName(identity.host)}.',
       );
     }
   }

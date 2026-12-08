@@ -27,11 +27,10 @@ class TopicClient {
     if (isAnthroArtHost(identity.host)) {
       throw UnsupportedError('Forums are not available on anthro.art.');
     }
-    if (isTailspaceHost(identity.host)) {
-      throw UnsupportedError('Forums are not available on Tailspace.');
-    }
-    if (isFurPicHost(identity.host)) {
-      throw UnsupportedError('Forums are not available on FurPic.');
+    if (isReadOnlyCustomHostGalleryHost(identity.host)) {
+      throw UnsupportedError(
+        'Forums are not available on ${customHostDisplayName(identity.host)}.',
+      );
     }
     if (isWildDreamHost(identity.host)) {
       throw UnsupportedError('Forums are not available on WildDream.');

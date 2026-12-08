@@ -30,8 +30,7 @@ class LikeDisplay extends StatelessWidget {
         !isRedditHost(host) &&
         !isAnthroArtHost(host) &&
         !isFursuitDbHost(host) &&
-        !isTailspaceHost(host) &&
-        !isFurPicHost(host) &&
+        !isReadOnlyCustomHostGalleryHost(host) &&
         !isWildDreamHost(host) &&
         !isSoFurryHost(host);
 
@@ -160,8 +159,7 @@ class FavoriteButton extends StatelessWidget {
               }
               if (isAnthroArtHost(client.identity.host) ||
                   isFursuitDbHost(client.identity.host) ||
-                  isTailspaceHost(client.identity.host) ||
-                  isFurPicHost(client.identity.host) ||
+                  isReadOnlyCustomHostGalleryHost(client.identity.host) ||
                   isWildDreamHost(client.identity.host) ||
                   isSoFurryHost(client.identity.host)) {
                 messenger.showSnackBar(
@@ -174,6 +172,10 @@ class FavoriteButton extends StatelessWidget {
                           : isFurPicHost(client.identity.host)
                           ? 'FurPic favorites need an account; '
                                 'this guest source is read-only.'
+                          : isCustomHostGalleryHost(client.identity.host)
+                          ? '${customHostDisplayName(client.identity.host)} '
+                                'is read-only in the app; favorites '
+                                'stay on the website.'
                           : isFursuitDbHost(client.identity.host)
                           ? 'db.fursuit.me has no favorites; this '
                                 'guest source is read-only.'
@@ -229,8 +231,7 @@ class FavoriteButton extends StatelessWidget {
                   !isRedditHost(client.identity.host) &&
                   !isAnthroArtHost(client.identity.host) &&
                   !isFursuitDbHost(client.identity.host) &&
-                  !isTailspaceHost(client.identity.host) &&
-                  !isFurPicHost(client.identity.host) &&
+                  !isReadOnlyCustomHostGalleryHost(client.identity.host) &&
                   !isWildDreamHost(client.identity.host) &&
                   !isSoFurryHost(client.identity.host)) {
                 // upvote is best-effort once the favorite succeeded

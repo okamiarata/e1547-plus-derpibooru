@@ -110,6 +110,9 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
               'their children in the detail view.'
         : isFurPicHost(client.host)
         ? 'FurPic has no pools in the app.'
+        : isCustomHostGalleryHost(client.host)
+        ? '${customHostDisplayName(client.host)} has no pools '
+              'in the app.'
         : isFursuitDbHost(client.host)
         ? 'db.fursuit.me has no pools in the app. Extra suit '
               'photos are child posts in the gallery.'

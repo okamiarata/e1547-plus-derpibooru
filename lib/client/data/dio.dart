@@ -77,8 +77,7 @@ Dio createDefaultDio(
       isRedditHost(identity.host) ||
       isAnthroArtHost(identity.host) ||
       isFursuitDbHost(identity.host) ||
-      isTailspaceHost(identity.host) ||
-      isFurPicHost(identity.host) ||
+      isReadOnlyCustomHostGalleryHost(identity.host) ||
       isWildDreamHost(identity.host) ||
       isSoFurryHost(identity.host)) {
     // A Bluesky identity never carries a Basic Authorization
@@ -105,7 +104,8 @@ Dio createDefaultDio(
                   redditBrowserUserAgent)
             : isPhilomenaHost(identity.host) ||
                   isFurAffinityHost(identity.host) ||
-                  isPixivHost(identity.host)
+                  isPixivHost(identity.host) ||
+                  isCustomHostWebsiteSessionHost(identity.host)
             ? philomenaBrowserUserAgent(identity.headers) ??
                   AppInfo.instance.userAgent
             : AppInfo.instance.userAgent,
@@ -144,6 +144,7 @@ Dio createDefaultDio(
       isFurAffinityHost(identity.host) ||
       isPixivHost(identity.host) ||
       isRedditHost(identity.host) ||
+      isCustomHostGalleryHost(identity.host) ||
       isFursuitDbHost(identity.host)) {
     dio.httpClientAdapter = IOHttpClientAdapter();
   } else {
@@ -170,6 +171,26 @@ Dio createDefaultDio(
             onHeadersChanged?.call(persisted);
           }
           handler.next(response);
+        },
+      ),
+    );
+  }
+  final CustomHostSource? customHost = customHostGallerySourceForHost(
+    identity.host,
+  );
+  if (customHost != null) {
+    // A manually added Custom Host session belongs to that host
+    // alone: never let base Cookie/Authorization headers ride
+    // along to a CDN, portfolio subdomain, or any other host a
+    // page links to.
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          options.headers.remove(HttpHeaders.authorizationHeader);
+          if (!customHostCookieAllowed(customHost, options.uri)) {
+            options.headers.remove(HttpHeaders.cookieHeader);
+          }
+          handler.next(options);
         },
       ),
     );

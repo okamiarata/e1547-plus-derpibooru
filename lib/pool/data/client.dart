@@ -71,6 +71,8 @@ class PoolClient {
 
   bool get _isFurPic => isFurPicHost(identity.host);
 
+  bool get _isCustomHost => isCustomHostGalleryHost(identity.host);
+
   bool get _isWildDream => isWildDreamHost(identity.host);
 
   bool get _isSoFurry => isSoFurryHost(identity.host);
@@ -127,6 +129,12 @@ class PoolClient {
     }
     if (_isFurPic) {
       throw UnsupportedError('Pools are not available on FurPic.');
+    }
+    if (_isCustomHost) {
+      throw UnsupportedError(
+        'Pools are not available on '
+        '${customHostDisplayName(identity.host)}.',
+      );
     }
     if (_isWildDream) {
       throw UnsupportedError('Pools are not available on WildDream.');
@@ -185,6 +193,12 @@ class PoolClient {
     }
     if (_isFurPic) {
       throw UnsupportedError('Pools are not available on FurPic.');
+    }
+    if (_isCustomHost) {
+      throw UnsupportedError(
+        'Pools are not available on '
+        '${customHostDisplayName(identity.host)}.',
+      );
     }
     if (_isWildDream) {
       throw UnsupportedError('Pools are not available on WildDream.');

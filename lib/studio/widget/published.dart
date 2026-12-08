@@ -91,8 +91,7 @@ bool isPublishedWorksHost(String host) =>
     isRedditHost(host) ||
     isAnthroArtHost(host) ||
     isFursuitDbHost(host) ||
-    isTailspaceHost(host) ||
-    isFurPicHost(host) ||
+    isReadOnlyCustomHostGalleryHost(host) ||
     isWildDreamHost(host) ||
     isSoFurryHost(host);
 

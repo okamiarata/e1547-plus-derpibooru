@@ -70,6 +70,11 @@ class SourcePreset {
   /// Deliberately has no preset entry below.
   bool get isFurPic => isFurPicHost(host);
 
+  /// Custom Host gallery compatibility (Artist Alley, FurYCH,
+  /// YCH.art, Commissions.gg, YCH.Commishes, Commiss.io, VGen,
+  /// FurForge, FurTrack). Deliberately no preset entries below.
+  bool get isCustomHostGallery => isCustomHostGalleryHost(host);
+
   /// Whether the site is WildDream Art (read-only, guest-only:
   /// HTML art index/search/galleries/details, all-ages; reads
   /// fall back from www to the static mirror host).
@@ -207,6 +212,7 @@ const Map<String, String> customHostSignInMethods = {
   'commiss.io': 'Website session (optional)',
   'vgen.co': 'Website session (optional)',
   'furforge.com': 'Website session (optional)',
+  'furtrack.com': 'Guest (no sign-in)',
 };
 
 String? customHostSignInMethod(String input) {

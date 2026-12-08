@@ -23,6 +23,7 @@ class CookieCapturePage extends StatefulWidget {
     this.sessionCookieNames,
     this.instructions,
     this.captureUrls,
+    this.expectedUsername,
   });
 
   final Widget? title;
@@ -69,6 +70,11 @@ class CookieCapturePage extends StatefulWidget {
   /// Nitter challenge resolver captures an instance's cookies,
   /// not the Twitter identity host's).
   final List<String>? captureUrls;
+
+  /// Username the signed-in page should name (Custom Host
+  /// website sessions, whose cookie names are not known in
+  /// advance). Part of the manual-save proof.
+  final String? expectedUsername;
 
   @override
   State<CookieCapturePage> createState() => _CookieCapturePageState();
@@ -352,6 +358,13 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
             pageHtml: html,
             pageUrl: url,
           );
+        } else if (isCustomHostWebsiteSessionHost(host)) {
+          ready = customHostCaptureSessionReady(
+            cookies: byName,
+            pageHtml: html,
+            pageUrl: url,
+            expectedUsername: widget.expectedUsername,
+          );
         } else if (widget.captureUrls != null) {
           // Nitter challenge resolver: results loaded (no bot
           // check page) and the instance set cookies to keep.
@@ -543,6 +556,12 @@ List<String> captureUrlsForHost(String host, {String? currentUrl}) {
       !uri.host.startsWith('www.')) {
     final String www = '${uri.scheme}://www.${uri.host}';
     if (!urls.contains(www)) urls.add(www);
+  }
+  if (isCustomHostGalleryHost(host)) {
+    // Cookies only ever come from the source's own host (and
+    // its www. variant): an OAuth detour to Google/Discord or
+    // a portfolio subdomain must not be harvested.
+    return urls;
   }
   if (currentUrl != null) {
     final Uri? current = Uri.tryParse(currentUrl);

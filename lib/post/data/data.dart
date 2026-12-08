@@ -2,6 +2,7 @@ export 'actions.dart';
 export 'anthroart.dart';
 export 'bluesky.dart';
 export 'client.dart';
+export 'custom_hosts.dart';
 export 'deviantart.dart';
 export 'editing.dart';
 export 'filter.dart';

@@ -73,6 +73,9 @@ class UserClient {
 
   bool get _isFurPic => isFurPicHost(identity.host);
 
+  CustomHostSource? get _customHostSource =>
+      customHostGallerySourceForHost(identity.host);
+
   bool get _isWildDream => isWildDreamHost(identity.host);
 
   bool get _isSoFurry => isSoFurryHost(identity.host);
@@ -101,6 +104,12 @@ class UserClient {
       throw UnsupportedError(
         'FurPic artists cannot be looked up by numeric id. '
         'Use the username instead.',
+      );
+    }
+    if (_customHostSource != null) {
+      throw UnsupportedError(
+        '${_customHostSource!.name} artists cannot be looked '
+        'up by numeric id. Use the username instead.',
       );
     }
     if (_isWildDream) {
@@ -287,6 +296,38 @@ class UserClient {
         'Could not load user $name on SoFurry: the account '
         'does not exist or has no public works.',
       );
+    }
+    if (_customHostSource != null) {
+      final CustomHostSource source = _customHostSource!;
+      final String username = name.trim().replaceFirst('@', '');
+      final String url = customHostProfileUrl(source, username);
+      final String html = await customHostHtmlGet(
+        dio,
+        source,
+        url,
+        identityHeaders: identity.headers,
+        cancelToken: cancelToken,
+      );
+      final int postCount = customHostListPageFromHtml(
+        source,
+        html,
+        pageUrl: url,
+        artistHint: username,
+      ).length;
+      final User? user = customHostUserFromProfileHtml(
+        source,
+        html,
+        username: username,
+        url: url,
+        postCount: postCount,
+      );
+      if (user == null) {
+        throw UnsupportedError(
+          'Could not load artist $name on ${source.name}: the '
+          'account does not exist.',
+        );
+      }
+      return user;
     }
     if (_isFurPic) {
       final String username = name.trim().replaceFirst('@', '');
@@ -744,6 +785,13 @@ class UserClient {
       throw UnsupportedError(
         'User lists are not available on FurPic: search '
         'pictures by user: instead.',
+      );
+    }
+    if (_customHostSource != null) {
+      throw UnsupportedError(
+        'User lists are not available on '
+        '${_customHostSource!.name}: open an artist with '
+        'user:<handle> instead.',
       );
     }
     if (_isWildDream) {

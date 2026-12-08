@@ -48,6 +48,7 @@ class DesktopSessionCapturePage extends StatefulWidget {
     required this.instructions,
     required this.notSignedInMessage,
     required this.saveSession,
+    this.expectedUsername,
   }) : assert(
          (signInPath == null) != (signInUrl == null),
          'Give exactly one of signInPath / signInUrl',
@@ -76,6 +77,10 @@ class DesktopSessionCapturePage extends StatefulWidget {
 
   /// Saves the captured cookies into the identity's headers.
   final DesktopSessionSaver saveSession;
+
+  /// Username the signed-in page should name (Custom Host
+  /// website sessions).
+  final String? expectedUsername;
 
   @override
   State<DesktopSessionCapturePage> createState() =>
@@ -168,6 +173,28 @@ class RedditDesktopSessionCapturePage extends DesktopSessionCapturePage {
       );
 }
 
+/// The desktop capture page for a manually added Custom Host
+/// with an optional website session. Sign-in starts on the
+/// site's home page (login paths are not guessed); the user
+/// taps the site's own sign-in there.
+class CustomHostDesktopSessionCapturePage extends DesktopSessionCapturePage {
+  CustomHostDesktopSessionCapturePage({super.key, required super.identity})
+    : super(
+        signInPath: '/',
+        sessionCookieNames: const {},
+        instructions:
+            'Sign in on the website in the browser window that '
+            'just opened (solve the bot check if it appears). '
+            'When the Confirm button lights up, tap it to save '
+            'the session. Nothing is saved automatically.',
+        notSignedInMessage:
+            'No website session found yet — sign in on the '
+            'website first, then tap Confirm.',
+        saveSession: saveCustomHostDesktopWebSession,
+        expectedUsername: identity.username,
+      );
+}
+
 class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
   Webview? _webview;
   Timer? _poll;
@@ -221,6 +248,14 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
         cookies: _cookies,
         pageHtml: html,
         pageUrl: _pageUrl,
+      );
+    }
+    if (isCustomHostWebsiteSessionHost(widget.identity.host)) {
+      return customHostCaptureSessionReady(
+        cookies: _cookies,
+        pageHtml: html,
+        pageUrl: _pageUrl,
+        expectedUsername: widget.expectedUsername,
       );
     }
     return widget.sessionCookieNames.any(
@@ -638,6 +673,9 @@ Future<bool> saveDesktopWebSession({
   if (isRedditHost(identity.host)) {
     return redditCaptureHasSession(cookies.keys);
   }
+  if (isCustomHostWebsiteSessionHost(identity.host)) {
+    return cookies.isNotEmpty;
+  }
   return sessionCookieNames.any(cookies.containsKey);
 }
 
@@ -699,6 +737,22 @@ Future<bool> saveRedditDesktopWebSession({
   identity: identity,
   cookies: cookies,
   sessionCookieNames: redditSessionCookieNames,
+  userAgent: userAgent,
+);
+
+/// Saves a Custom Host website session captured from a
+/// desktop browser window. Cookie names are not known in
+/// advance, so the whole own-host jar merges in.
+Future<bool> saveCustomHostDesktopWebSession({
+  required IdentityClient client,
+  required Identity identity,
+  required Map<String, String> cookies,
+  String? userAgent,
+}) => saveDesktopWebSession(
+  client: client,
+  identity: identity,
+  cookies: cookies,
+  sessionCookieNames: const {},
   userAgent: userAgent,
 );
 

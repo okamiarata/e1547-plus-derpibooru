@@ -76,12 +76,27 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
           isFursuitDbHost(host) ||
           isTailspaceHost(host) ||
           isFurPicHost(host) ||
+          isFurTrackHost(host) ||
           isWildDreamHost(host)) {
         // Guest-only sources: no username, no API key, and no
         // stale auth header carried over from another source.
         username = null;
         headers.remove(HttpHeaders.authorizationHeader);
         headers.remove(philomenaApiKeyHeader);
+        if (isFurTrackHost(host)) {
+          headers.remove(HttpHeaders.cookieHeader);
+        }
+      } else if (isCustomHostWebsiteSessionHost(host)) {
+        // Optional website session: keep stored cookies while
+        // signed in, drop stale auth/API-key headers, and let
+        // Guest act as logout by clearing the session cookies.
+        headers.remove(HttpHeaders.authorizationHeader);
+        headers.remove(philomenaApiKeyHeader);
+        if (username == null) {
+          headers.remove(HttpHeaders.cookieHeader);
+        } else {
+          username = username.trim().replaceFirst('@', '');
+        }
       } else if (isRedditHost(host)) {
         // Reddit sign-in is the website session (reddit_session
         // from the WebView capture), not an API key: keep any

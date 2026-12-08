@@ -25,11 +25,10 @@ class FlagClient {
     if (isAnthroArtHost(dio.options.baseUrl)) {
       throw UnsupportedError('Flags are not available on anthro.art.');
     }
-    if (isTailspaceHost(dio.options.baseUrl)) {
-      throw UnsupportedError('Flags are not available on Tailspace.');
-    }
-    if (isFurPicHost(dio.options.baseUrl)) {
-      throw UnsupportedError('Flags are not available on FurPic.');
+    if (isReadOnlyCustomHostGalleryHost(dio.options.baseUrl)) {
+      throw UnsupportedError(
+        'Flags are not available on ${customHostDisplayName(dio.options.baseUrl)}.',
+      );
     }
     if (isWildDreamHost(dio.options.baseUrl)) {
       throw UnsupportedError('Flags are not available on WildDream.');
@@ -67,11 +66,10 @@ class FlagClient {
     if (isAnthroArtHost(dio.options.baseUrl)) {
       throw UnsupportedError('Flags are not available on anthro.art.');
     }
-    if (isTailspaceHost(dio.options.baseUrl)) {
-      throw UnsupportedError('Flags are not available on Tailspace.');
-    }
-    if (isFurPicHost(dio.options.baseUrl)) {
-      throw UnsupportedError('Flags are not available on FurPic.');
+    if (isReadOnlyCustomHostGalleryHost(dio.options.baseUrl)) {
+      throw UnsupportedError(
+        'Flags are not available on ${customHostDisplayName(dio.options.baseUrl)}.',
+      );
     }
     if (isWildDreamHost(dio.options.baseUrl)) {
       throw UnsupportedError('Flags are not available on WildDream.');

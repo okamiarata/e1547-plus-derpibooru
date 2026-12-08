@@ -1,6 +1,7 @@
 import 'package:e1547/post/data/post.dart';
 import 'package:e1547/shared/data/anthroart.dart';
 import 'package:e1547/shared/data/bluesky.dart';
+import 'package:e1547/shared/data/custom_hosts.dart';
 import 'package:e1547/shared/data/danbooru.dart';
 import 'package:e1547/shared/data/deviantart.dart';
 import 'package:e1547/shared/data/furpic.dart';
@@ -55,6 +56,7 @@ String uploaderSearchTag(String host, String username) =>
         isFursuitDbHost(host) ||
         isTailspaceHost(host) ||
         isFurPicHost(host) ||
+        isCustomHostGalleryHost(host) ||
         isWildDreamHost(host) ||
         isSoFurryHost(host) ||
         isDeviantArtHost(host)
@@ -139,6 +141,14 @@ String uploaderSearchTag(String host, String username) =>
   if (furPic != null) {
     registerFurPicPicture(furPic.snowflake);
     return (host: 'furpic.net', postId: furPic.postId, url: furPic.url);
+  }
+  final CustomHostLink? customHost = parseCustomHostLink(url);
+  if (customHost != null && customHost.kind == 'post') {
+    return (
+      host: customHost.source.host,
+      postId: customHost.postId,
+      url: customHost.url,
+    );
   }
   final Uri? uri = Uri.tryParse(url.trim());
   if (uri == null || uri.host.isEmpty) return null;
@@ -278,6 +288,10 @@ String manualPublishedUrl({required String host, required int postId}) {
         ? 'https://furpic.net/drawings'
         : furPicPictureUrl(snowflake);
   }
+  final CustomHostSource? customHost = customHostGallerySourceForHost(bare);
+  if (customHost != null) {
+    return customHostPostUrlForId(postId) ?? customHostBrowseUrl(customHost);
+  }
   if (bare == 'tailspace.com') {
     // Comic URLs carry the title, not the id: only a URL seen
     // this run can be rebuilt.
@@ -330,6 +344,13 @@ String postPageUrl({required Post post, required String host}) {
   if (isFurPicHost(host)) {
     for (final String source in post.sources) {
       if (parseFurPicLink(source) != null) return source;
+    }
+    return manualPublishedUrl(host: host, postId: post.id);
+  }
+  if (isCustomHostGalleryHost(host)) {
+    for (final String source in post.sources) {
+      final CustomHostLink? link = parseCustomHostLink(source);
+      if (link != null && link.kind == 'post') return source;
     }
     return manualPublishedUrl(host: host, postId: post.id);
   }

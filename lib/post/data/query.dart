@@ -86,6 +86,7 @@ extension PostQuerying on PostClient {
       isPixivHost(identity.host) ||
       isAnthroArtHost(identity.host) ||
       isFurPicHost(identity.host) ||
+      isCustomHostGalleryHost(identity.host) ||
       isDeviantArtHost(identity.host) ||
       isYerfHost(identity.host) ||
       isRedditHost(identity.host);

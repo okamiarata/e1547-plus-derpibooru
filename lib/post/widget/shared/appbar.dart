@@ -50,8 +50,7 @@ List<PopupMenuItem<VoidCallback>> postMenuUserActions(
       isRedditHost(host) ||
       isAnthroArtHost(host) ||
       isFursuitDbHost(host) ||
-      isTailspaceHost(host) ||
-      isFurPicHost(host) ||
+      isReadOnlyCustomHostGalleryHost(host) ||
       isWildDreamHost(host) ||
       isSoFurryHost(host) ||
       isTwitterHost(host) ||

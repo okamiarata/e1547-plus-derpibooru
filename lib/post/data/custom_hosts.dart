@@ -1,0 +1,964 @@
+/// HTML/embedded-JSON parsing for the nine Custom Host
+/// gallery sources (see `shared/data/custom_hosts.dart`).
+///
+/// These sites publish no documented reader API/RSS for this
+/// use, so the adapter reads the same public pages a guest
+/// (or the user's own website session) can open, one page at
+/// a time at human pace. It never posts, bids, messages,
+/// orders or pays. Cookies are sent only to the source's own
+/// host; artist/credit attribution stays visible and
+/// selectable through tags and description credit lines.
+library;
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:dio/dio.dart';
+import 'package:e1547/post/post.dart';
+import 'package:e1547/shared/shared.dart';
+import 'package:e1547/user/user.dart';
+import 'package:html/dom.dart';
+import 'package:html/parser.dart' show parse;
+
+const Duration customHostRequestPace = Duration(milliseconds: 350);
+
+Future<void> _customHostQueue = Future<void>.value();
+DateTime? _customHostLastRequestAt;
+
+/// List cards carry no reliable date; detail fetches enrich
+/// them instead of serving the card as a finished detail.
+bool isCustomHostPartialPost(Post post) =>
+    post.createdAt.millisecondsSinceEpoch == 0;
+
+String _clean(Object? text) =>
+    (text?.toString() ?? '').replaceAll(RegExp(r'\s+'), ' ').trim();
+
+String _extensionOf(String? url) {
+  final String path = Uri.tryParse(url ?? '')?.path.toLowerCase() ?? '';
+  final int dot = path.lastIndexOf('.');
+  if (dot < 0) return 'jpg';
+  final String ext = path.substring(dot + 1);
+  return RegExp(r'^[a-z0-9]{2,5}$').hasMatch(ext) ? ext : 'jpg';
+}
+
+bool _isMediaUrl(String url) {
+  final String path = Uri.tryParse(url)?.path.toLowerCase() ?? '';
+  return RegExp(
+    r'\.(jpe?g|png|gif|webp|avif|bmp|mp4|webm|mov)$',
+  ).hasMatch(path);
+}
+
+bool _isChromeImage(String url, {String alt = ''}) {
+  final String text = '${url.toLowerCase()} ${alt.toLowerCase()}';
+  return text.contains('logo') ||
+      text.contains('icon') ||
+      text.contains('avatar') ||
+      text.contains('banner') ||
+      text.contains('badge') ||
+      text.contains('button') ||
+      text.contains('sprite') ||
+      text.contains('loading') ||
+      text.contains('placeholder') ||
+      text.contains('favicon') ||
+      text.endsWith('.svg');
+}
+
+String? _absolutize(String? value, String pageUrl) {
+  final String text = _clean(value);
+  if (text.isEmpty || text.startsWith('data:')) return null;
+  final Uri? uri = Uri.tryParse(text);
+  if (uri == null) return null;
+  if (uri.hasScheme) return uri.toString();
+  return Uri.parse(pageUrl).resolveUri(uri).toString();
+}
+
+String? _srcsetBest(String? srcset, String pageUrl) {
+  if (srcset == null || srcset.trim().isEmpty) return null;
+  String? best;
+  int bestWidth = -1;
+  for (final String part in srcset.split(',')) {
+    final List<String> pieces = part.trim().split(RegExp(r'\s+'));
+    if (pieces.isEmpty) continue;
+    int width = 0;
+    if (pieces.length > 1) {
+      width = int.tryParse(pieces[1].replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
+    }
+    if (width >= bestWidth) {
+      bestWidth = width;
+      best = pieces.first;
+    }
+  }
+  return _absolutize(best, pageUrl);
+}
+
+String? _elementMedia(Element element, String pageUrl) {
+  // srcset carries the largest rendition; plain src is often
+  // the small grid thumb.
+  for (final String attr in const ['srcset', 'data-srcset']) {
+    final String? url = _srcsetBest(element.attributes[attr], pageUrl);
+    if (url != null && _isMediaUrl(url) && !_isChromeImage(url)) {
+      return url;
+    }
+  }
+  for (final String attr in const [
+    'src',
+    'data-src',
+    'data-original',
+    'data-lazy-src',
+    'poster',
+  ]) {
+    final String? url = _absolutize(element.attributes[attr], pageUrl);
+    if (url != null &&
+        _isMediaUrl(url) &&
+        !_isChromeImage(url, alt: element.attributes['alt'] ?? '')) {
+      return url;
+    }
+  }
+  return null;
+}
+
+List<String> _mediaIn(Element root, String pageUrl) {
+  final List<String> media = [];
+  final Set<String> seen = {};
+  for (final Element element in root.querySelectorAll('img, video, source')) {
+    final String? url = _elementMedia(element, pageUrl);
+    if (url != null && seen.add(url)) media.add(url);
+  }
+  return media;
+}
+
+Rating _ratingFor(CustomHostSource source, String text) {
+  final String lower = text.toLowerCase();
+  if (lower.contains('no nsfw') ||
+      lower.contains('sfw only') ||
+      lower.contains('safe for work')) {
+    return Rating.s;
+  }
+  if (RegExp(
+    r'\b(explicit|adult 18\+|18\+|nsfw|sexual nudity|porn)\b',
+  ).hasMatch(lower)) {
+    return Rating.e;
+  }
+  if (RegExp(
+    r'\b(suggestive|questionable|mature|sensitive|revealing|artistic nudity|sexually suggestive)\b',
+  ).hasMatch(lower)) {
+    return Rating.q;
+  }
+  if (RegExp(r'\b(safe|general audience|all ages)\b').hasMatch(lower)) {
+    return Rating.s;
+  }
+  return source.defaultRating == 's' ? Rating.s : Rating.q;
+}
+
+Rating _maxRating(Rating a, Rating b) => a.index >= b.index ? a : b;
+
+Map<String, List<String>> _tagMap(Map<String, Iterable<String>> values) {
+  final Map<String, List<String>> result = {};
+  for (final MapEntry<String, Iterable<String>> entry in values.entries) {
+    final List<String> tags = [];
+    final Set<String> seen = {};
+    for (final String value in entry.value) {
+      final String tag = customHostNormalizeTag(value);
+      if (tag.isNotEmpty && seen.add(tag)) tags.add(tag);
+    }
+    if (tags.isNotEmpty) result[entry.key] = tags;
+  }
+  if (!result.containsKey('general')) result['general'] = const [];
+  return result;
+}
+
+Post _post({
+  required CustomHostSource source,
+  required String url,
+  required String? file,
+  required String? preview,
+  required Map<String, List<String>> tags,
+  required String? uploaderName,
+  required DateTime createdAt,
+  required Rating rating,
+  required String description,
+  int width = 640,
+  int height = 640,
+  int score = 0,
+  int commentCount = 0,
+}) => Post(
+  id: registerCustomHostPostUrl(source, url),
+  file: file,
+  sample: file,
+  preview: preview ?? file,
+  width: width > 0 ? width : 640,
+  height: height > 0 ? height : 640,
+  ext: _extensionOf(file),
+  size: 0,
+  variants: null,
+  tags: tags,
+  uploaderId: 0,
+  uploaderName: uploaderName,
+  createdAt: createdAt,
+  updatedAt: null,
+  score: score,
+  vote: null,
+  isDeleted: false,
+  rating: rating,
+  favCount: 0,
+  isFavorited: false,
+  commentCount: commentCount,
+  description: description,
+  sources: [url],
+  pools: const [],
+  relationships: const Relationships(
+    parentId: null,
+    hasChildren: false,
+    hasActiveChildren: false,
+    children: [],
+  ),
+);
+
+DateTime _dateOf(Object? value) =>
+    DateTime.tryParse(_clean(value)) ??
+    DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+
+String _priceStatusText(String text) {
+  final List<String> parts = [];
+  final RegExpMatch? price = RegExp(
+    r'(NT\$|US\$|\$|€|£)\s?[\d,]+(?:\.\d{2})?\+?',
+  ).firstMatch(text);
+  if (price != null) parts.add(price.group(0)!);
+  for (final String pattern in const [
+    r'\d+\s+slots?\s+(?:left|available|open)',
+    r'unlimited\s+slots?',
+    r'\b(open|closed|waitlist|coming soon|sold out)\b',
+    r'\d+\s*(?:h|hours?|days?|weeks?)\s+(?:left|remaining)',
+    r'\d+\s+bids?',
+  ]) {
+    final RegExpMatch? match = RegExp(
+      pattern,
+      caseSensitive: false,
+    ).firstMatch(text);
+    if (match != null && !parts.contains(match.group(0))) {
+      parts.add(_clean(match.group(0)));
+    }
+  }
+  return parts.join(' · ');
+}
+
+List<String> _hashtags(String text) => [
+  for (final RegExpMatch match in RegExp(r'#([A-Za-z0-9_]+)').allMatches(text))
+    match.group(1)!,
+];
+
+Map<String, List<String>> _creditsFromText(String text) {
+  final Map<String, List<String>> credits = {};
+  for (final String label in const [
+    'Character',
+    'Maker',
+    'Photographer',
+    'Fursuiter',
+    'Event',
+    'Species',
+    'Artist',
+  ]) {
+    final RegExpMatch? match = RegExp(
+      '$label\\s*:\\s*([^\\n·|]+)',
+      caseSensitive: false,
+    ).firstMatch(text);
+    if (match != null) {
+      final String value = _clean(match.group(1));
+      if (value.isNotEmpty && value.length <= 80) {
+        credits[label.toLowerCase()] = [value];
+      }
+    }
+  }
+  return credits;
+}
+
+String _description({
+  required String title,
+  String? priceStatus,
+  String? body,
+  Map<String, List<String>> credits = const {},
+}) {
+  final List<String> lines = [
+    if (title.isNotEmpty) title,
+    if (priceStatus != null && priceStatus.isNotEmpty) priceStatus,
+    for (final MapEntry<String, List<String>> entry in credits.entries)
+      for (final String value in entry.value)
+        '${entry.key[0].toUpperCase()}${entry.key.substring(1)}: $value',
+    if (body != null && body.isNotEmpty && body != title) body,
+  ];
+  return lines.join('\n');
+}
+
+Map<String, dynamic>? _mapOf(Object? value) =>
+    value is Map ? value.cast<String, dynamic>() : null;
+
+List<Map<String, dynamic>> _embeddedJsonMaps(Document doc) {
+  final List<Map<String, dynamic>> maps = [];
+  void collect(Object? value, int depth) {
+    if (depth > 12 || maps.length > 5000) return;
+    if (value is Map) {
+      final Map<String, dynamic> map = value.cast<String, dynamic>();
+      maps.add(map);
+      for (final Object? child in map.values) {
+        collect(child, depth + 1);
+      }
+    } else if (value is List) {
+      for (final Object? child in value) {
+        collect(child, depth + 1);
+      }
+    }
+  }
+
+  for (final Element script in doc.querySelectorAll('script')) {
+    final String type = (script.attributes['type'] ?? '').toLowerCase();
+    final String id = script.attributes['id'] ?? '';
+    if (!type.contains('json') && id != '__NEXT_DATA__') continue;
+    try {
+      collect(jsonDecode(script.text), 0);
+    } on Object catch (_) {
+      // A malformed embedded blob never breaks the HTML cards.
+    }
+  }
+  return maps;
+}
+
+String? _stringField(Map<String, dynamic> map, List<String> keys) {
+  for (final String key in keys) {
+    final Object? value = map[key];
+    if (value is String && _clean(value).isNotEmpty) return _clean(value);
+    if (value is num) return value.toString();
+    final Map<String, dynamic>? nested = _mapOf(value);
+    if (nested != null) {
+      final String? nestedValue = _stringField(nested, const [
+        'url',
+        'src',
+        'name',
+        'username',
+        'handle',
+        'title',
+      ]);
+      if (nestedValue != null) return nestedValue;
+    }
+    if (value is List) {
+      for (final Object? item in value) {
+        if (item is String && _clean(item).isNotEmpty) return _clean(item);
+        final Map<String, dynamic>? itemMap = _mapOf(item);
+        if (itemMap != null) {
+          final String? nestedValue = _stringField(itemMap, const [
+            'url',
+            'src',
+            'name',
+            'username',
+            'handle',
+            'title',
+          ]);
+          if (nestedValue != null) return nestedValue;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+List<String> _stringListField(Map<String, dynamic> map, List<String> keys) {
+  final List<String> values = [];
+  for (final String key in keys) {
+    final Object? value = map[key];
+    if (value is String) values.addAll(value.split(','));
+    if (value is List) {
+      for (final Object? item in value) {
+        if (item is String) values.add(item);
+        final Map<String, dynamic>? itemMap = _mapOf(item);
+        if (itemMap != null) {
+          final String? name = _stringField(itemMap, const [
+            'name',
+            'title',
+            'slug',
+          ]);
+          if (name != null) values.add(name);
+        }
+      }
+    }
+  }
+  return values.map(_clean).where((value) => value.isNotEmpty).toList();
+}
+
+Post? _postFromEmbeddedMap(
+  CustomHostSource source,
+  Map<String, dynamic> map,
+  String pageUrl, {
+  String? artistHint,
+}) {
+  String? detail = _stringField(map, const [
+    'url',
+    'link',
+    'href',
+    'permalink',
+    'canonicalUrl',
+    'canonical_url',
+  ]);
+  detail = _absolutize(detail, pageUrl);
+  if (detail == null && source.id == CustomHostSourceId.commissionsGg) {
+    final String? detailId = _stringField(map, const ['detailId', 'id']);
+    final String? username = _stringField(map, const [
+      'username',
+      'handle',
+      'creatorUsername',
+    ]);
+    if (detailId != null && RegExp(r'^[a-f0-9]{16,}$').hasMatch(detailId)) {
+      detail = username == null
+          ? '${source.baseUrl}/?detailId=$detailId'
+          : '${source.baseUrl}/$username?detailId=$detailId';
+    }
+  }
+  if (detail == null) return null;
+  final CustomHostLink? link = parseCustomHostLink(detail);
+  if (link == null || link.kind != 'post' || link.source.id != source.id) {
+    return null;
+  }
+  String? image = _absolutize(
+    _stringField(map, const [
+      'image',
+      'thumbnail',
+      'thumbnailUrl',
+      'thumbnail_url',
+      'cover',
+      'coverImage',
+      'preview',
+      'previewImage',
+      'media',
+      'file',
+      'src',
+    ]),
+    pageUrl,
+  );
+  if (image == null || !_isMediaUrl(image) || _isChromeImage(image)) {
+    return null;
+  }
+  final String title =
+      _stringField(map, const ['title', 'name', 'headline']) ?? '';
+  final String? artist =
+      _stringField(map, const [
+        'artist',
+        'creator',
+        'seller',
+        'author',
+        'username',
+        'handle',
+      ]) ??
+      link.username ??
+      artistHint;
+  final String body =
+      _stringField(map, const ['description', 'summary', 'about']) ?? '';
+  final String price =
+      _stringField(map, const ['price', 'amount', 'startingPrice']) ?? '';
+  final String status =
+      _stringField(map, const ['status', 'state', 'availability']) ?? '';
+  final List<String> tags = _stringListField(map, const [
+    'tags',
+    'categories',
+    'category',
+    'keywords',
+  ]);
+  final String ratingText = [
+    title,
+    body,
+    status,
+    _stringField(map, const ['rating', 'maturity', 'contentRating']) ?? '',
+    if (map['isNsfw'] == true || map['nsfw'] == true || map['adult'] == true)
+      'nsfw',
+  ].join(' ');
+  return _post(
+    source: source,
+    url: link.url,
+    file: image,
+    preview: image,
+    tags: _tagMap({
+      'general': tags,
+      if (artist != null) 'artist': [artist],
+    }),
+    uploaderName: artist,
+    createdAt: _dateOf(
+      _stringField(map, const [
+        'datePublished',
+        'createdAt',
+        'created_at',
+        'publishedAt',
+      ]),
+    ),
+    rating: _ratingFor(source, ratingText),
+    description: _description(
+      title: title,
+      priceStatus: [price, status].where((v) => v.isNotEmpty).join(' · '),
+      body: body,
+    ),
+  );
+}
+
+Element? _cardRoot(Element anchor, CustomHostSource source, String pageUrl) {
+  Element? current = anchor.parent;
+  Element? best;
+  for (int depth = 0; depth < 8 && current != null; depth++) {
+    final Set<String> detailUrls = {};
+    for (final Element a in current.querySelectorAll('a[href]')) {
+      final String? href = _absolutize(a.attributes['href'], pageUrl);
+      if (href == null) continue;
+      final CustomHostLink? link = parseCustomHostLink(href);
+      if (link != null && link.kind == 'post' && link.source.id == source.id) {
+        detailUrls.add(link.url);
+      }
+    }
+    if (detailUrls.length > 1) break;
+    if (detailUrls.length == 1) best = current;
+    current = current.parent;
+  }
+  return best;
+}
+
+/// One browse/search/profile page as grid posts. Cards with
+/// no usable media are skipped instead of becoming black
+/// tiles; embedded JSON cards and HTML cards are merged and
+/// deduped by canonical detail URL.
+List<Post> customHostListPageFromHtml(
+  CustomHostSource source,
+  String html, {
+  required String pageUrl,
+  String? artistHint,
+}) {
+  final Document doc = parse(html);
+  final Map<String, Post> byUrl = {};
+
+  for (final Map<String, dynamic> map in _embeddedJsonMaps(doc)) {
+    final Post? post = _postFromEmbeddedMap(
+      source,
+      map,
+      pageUrl,
+      artistHint: artistHint,
+    );
+    if (post != null) byUrl.putIfAbsent(post.sources.first, () => post);
+  }
+
+  for (final Element anchor in doc.querySelectorAll('a[href]')) {
+    final String? href = _absolutize(anchor.attributes['href'], pageUrl);
+    if (href == null) continue;
+    final CustomHostLink? link = parseCustomHostLink(href);
+    if (link == null || link.kind != 'post' || link.source.id != source.id) {
+      continue;
+    }
+    if (byUrl.containsKey(link.url)) continue;
+    final Element root = _cardRoot(anchor, source, pageUrl) ?? anchor;
+    final List<String> media = _mediaIn(root, pageUrl);
+    if (media.isEmpty) continue;
+
+    String title = _clean(anchor.attributes['aria-label']);
+    if (title.isEmpty) title = _clean(anchor.attributes['title']);
+    if (title.isEmpty) {
+      title = _clean(anchor.querySelector('img')?.attributes['alt']);
+    }
+    if (title.isEmpty) {
+      title = _clean(root.querySelector('h1, h2, h3, h4')?.text);
+    }
+    if (title.isEmpty) title = _clean(anchor.text);
+    if (title.length > 160) title = title.substring(0, 160).trim();
+
+    String? artist = link.username ?? artistHint;
+    final List<String> general = [..._hashtags(_clean(root.text))];
+    for (final Element a in root.querySelectorAll('a[href]')) {
+      final String? other = _absolutize(a.attributes['href'], pageUrl);
+      if (other == null) continue;
+      final CustomHostLink? otherLink = parseCustomHostLink(other);
+      if (otherLink != null &&
+          otherLink.kind == 'user' &&
+          otherLink.source.id == source.id &&
+          otherLink.username != null) {
+        artist ??= otherLink.username;
+      }
+      final String path = Uri.tryParse(other)?.path.toLowerCase() ?? '';
+      if (path.contains('/tag') || path.contains('/category')) {
+        final String text = _clean(a.text);
+        if (text.isNotEmpty && text.length <= 60) general.add(text);
+      }
+    }
+    final String rootText = _clean(root.text);
+    final Element? img = root.querySelector('img');
+    final int width = int.tryParse(img?.attributes['width'] ?? '') ?? 640;
+    final int height = int.tryParse(img?.attributes['height'] ?? '') ?? 640;
+    byUrl[link.url] = _post(
+      source: source,
+      url: link.url,
+      file: media.first,
+      preview: media.first,
+      tags: _tagMap({
+        'general': general,
+        if (artist != null) 'artist': [artist],
+      }),
+      uploaderName: artist,
+      createdAt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+      rating: _ratingFor(source, '$title $rootText'),
+      description: _description(
+        title: title,
+        priceStatus: _priceStatusText(rootText),
+      ),
+      width: width,
+      height: height,
+    );
+  }
+  return byUrl.values.toList();
+}
+
+String? _metaContent(Document doc, List<String> names) {
+  for (final Element meta in doc.querySelectorAll('meta')) {
+    final String key =
+        (meta.attributes['property'] ?? meta.attributes['name'] ?? '')
+            .toLowerCase();
+    if (names.contains(key)) {
+      final String value = _clean(meta.attributes['content']);
+      if (value.isNotEmpty) return value;
+    }
+  }
+  return null;
+}
+
+/// One detail page merged onto its list card when there is
+/// one. Returns null when the page carries no usable media
+/// and the list card cannot supply it either.
+Post? customHostPostFromDetailHtml(
+  CustomHostSource source,
+  String html, {
+  required String url,
+  Post? listPost,
+}) {
+  final Document doc = parse(html);
+  final CustomHostLink? link = parseCustomHostLink(url);
+  final String canonical = link?.url ?? url;
+
+  String title =
+      _metaContent(doc, const ['og:title', 'twitter:title']) ??
+      _clean(doc.querySelector('h1')?.text);
+  if (title.isEmpty) title = _clean(doc.querySelector('title')?.text);
+  for (final String suffix in [
+    ' | ${source.name}',
+    ' - ${source.name}',
+    ' · ${source.name}',
+  ]) {
+    if (title.endsWith(suffix)) {
+      title = title.substring(0, title.length - suffix.length).trim();
+    }
+  }
+
+  final Element scope =
+      doc.querySelector('main') ?? doc.querySelector('article') ?? doc.body!;
+  final List<String> media = [];
+  final Set<String> seenMedia = {};
+  for (final String? candidate in [
+    _absolutize(
+      _metaContent(doc, const ['og:image', 'twitter:image']),
+      canonical,
+    ),
+    ..._mediaIn(scope, canonical),
+  ]) {
+    if (candidate != null &&
+        _isMediaUrl(candidate) &&
+        !_isChromeImage(candidate) &&
+        seenMedia.add(candidate)) {
+      media.add(candidate);
+    }
+  }
+  // Embedded JSON may carry the full-size media the rendered
+  // detail hides behind a carousel.
+  for (final Map<String, dynamic> map in _embeddedJsonMaps(doc)) {
+    final Post? embedded = _postFromEmbeddedMap(source, map, canonical);
+    if (embedded != null &&
+        embedded.sources.first == canonical &&
+        embedded.file != null &&
+        seenMedia.add(embedded.file!)) {
+      media.insert(0, embedded.file!);
+    }
+  }
+
+  final String? file = media.firstOrNull ?? listPost?.file;
+  if (file == null) return null;
+  final String preview = media.firstOrNull ?? listPost?.preview ?? file;
+
+  String? artist = link?.username ?? listPost?.uploaderName;
+  final Map<String, List<String>> credits = {};
+  final List<String> general = [..._hashtags(_clean(scope.text))];
+  for (final Element a in scope.querySelectorAll('a[href]')) {
+    final String? href = _absolutize(a.attributes['href'], canonical);
+    if (href == null) continue;
+    final CustomHostLink? other = parseCustomHostLink(href);
+    if (other != null && other.source.id == source.id) {
+      if (other.kind == 'user' && other.username != null) {
+        artist ??= other.username;
+      }
+      if (other.kind == 'search' && other.searchTags != null) {
+        for (final String tag in other.searchTags!.split(' ')) {
+          final int colon = tag.indexOf(':');
+          if (colon > 0) {
+            final String category = tag.substring(0, colon);
+            final String value = _clean(a.text).isNotEmpty
+                ? _clean(a.text)
+                : tag.substring(colon + 1).replaceAll('_', ' ');
+            credits.putIfAbsent(category, () => []).add(value);
+          } else if (tag.isNotEmpty) {
+            general.add(tag);
+          }
+        }
+      }
+    }
+    final String path = Uri.tryParse(href)?.path.toLowerCase() ?? '';
+    if (path.contains('/tag') || path.contains('/category')) {
+      final String text = _clean(a.text);
+      if (text.isNotEmpty && text.length <= 60) general.add(text);
+    }
+  }
+  final String scopeText = _clean(scope.text);
+  for (final MapEntry<String, List<String>> entry in _creditsFromText(
+    scopeText,
+  ).entries) {
+    credits.putIfAbsent(entry.key, () => []).addAll(entry.value);
+  }
+  if (artist != null) {
+    credits.putIfAbsent('artist', () => []).add(artist);
+  }
+
+  String body =
+      _metaContent(doc, const ['og:description', 'description']) ?? '';
+  if (body.length < 40) {
+    final String text = _clean(
+      scope.querySelector('article')?.text ?? scope.text,
+    );
+    if (text.length > body.length) {
+      body = text.length > 4000 ? text.substring(0, 4000).trim() : text;
+    }
+  }
+
+  DateTime createdAt = _dateOf(
+    _metaContent(doc, const ['article:published_time']) ??
+        scope.querySelector('time[datetime]')?.attributes['datetime'],
+  );
+  if (createdAt.millisecondsSinceEpoch == 0 &&
+      listPost != null &&
+      listPost.createdAt.millisecondsSinceEpoch != 0) {
+    createdAt = listPost.createdAt;
+  }
+
+  final Map<String, List<String>> tags = _tagMap({
+    'general': [...general, ...?listPost?.tags['general']],
+    for (final MapEntry<String, List<String>> entry in credits.entries)
+      entry.key: entry.value,
+    for (final MapEntry<String, List<String>> entry
+        in (listPost?.tags ?? const <String, List<String>>{}).entries)
+      if (!credits.containsKey(entry.key)) entry.key: entry.value,
+  });
+
+  return _post(
+    source: source,
+    url: canonical,
+    file: file,
+    preview: preview,
+    tags: tags,
+    uploaderName: artist,
+    createdAt: createdAt,
+    rating: _maxRating(
+      _ratingFor(source, '$title $body $scopeText'),
+      listPost?.rating ?? Rating.s,
+    ),
+    description: _description(
+      title: title,
+      priceStatus: _priceStatusText(scopeText),
+      body: body,
+      credits: {
+        for (final MapEntry<String, List<String>> entry in credits.entries)
+          if (entry.key != 'artist') entry.key: entry.value,
+      },
+    ),
+    width: listPost?.width ?? 640,
+    height: listPost?.height ?? 640,
+    score: listPost?.score ?? 0,
+    commentCount: listPost?.commentCount ?? 0,
+  );
+}
+
+/// A creator profile page as a [User]. The uploads themselves
+/// are read through the post search (`user:<handle>`), which
+/// is where the selectable artist name leads.
+User? customHostUserFromProfileHtml(
+  CustomHostSource source,
+  String html, {
+  required String username,
+  required String url,
+  int? postCount,
+}) {
+  final Document doc = parse(html);
+  final String lower = html.toLowerCase();
+  if (lower.contains('page not found') ||
+      lower.contains('user not found') ||
+      lower.contains('profile not found')) {
+    return null;
+  }
+  String name = _clean(doc.querySelector('h1')?.text);
+  if (name.isEmpty) {
+    name = _metaContent(doc, const ['og:title']) ?? username;
+  }
+  for (final String suffix in [
+    ' | ${source.name}',
+    ' - ${source.name}',
+    ' · ${source.name}',
+    ' (@$username)',
+  ]) {
+    if (name.endsWith(suffix)) {
+      name = name.substring(0, name.length - suffix.length).trim();
+    }
+  }
+  if (name.isEmpty) name = username;
+  String? avatar = _absolutize(
+    _metaContent(doc, const ['og:image', 'twitter:image']),
+    url,
+  );
+  if (avatar != null &&
+      _isChromeImage(avatar.replaceAll('avatar', 'profile'))) {
+    avatar = null;
+  }
+  final String bio =
+      _metaContent(doc, const ['og:description', 'description']) ?? '';
+  return User(
+    id: customHostPostId(source, 'user:$username'),
+    name: username,
+    avatarId: null,
+    about: UserAbout(bio: bio.isEmpty ? name : bio, comission: null),
+    stats: UserStats(
+      createdAt: null,
+      levelString: source.name,
+      favoriteCount: null,
+      postUpdateCount: null,
+      postUploadCount: postCount,
+      forumPostCount: null,
+      commentCount: null,
+      poolUpdateCount: null,
+      artistUpdateCount: null,
+      wikiUpdateCount: null,
+      noteUpdateCount: null,
+      uploadKarma: null,
+      uploadSlots: null,
+      positiveFeedbackCount: null,
+      neutralFeedbackCount: null,
+      negativeFeedbackCount: null,
+    ),
+    avatarUrl: avatar,
+  );
+}
+
+CustomHostException _customHostStatusError(
+  CustomHostSource source,
+  int status,
+) => switch (status) {
+  404 => CustomHostException(
+    '${source.name} could not find that post or artist (404).',
+    statusCode: 404,
+  ),
+  401 || 403 => CustomHostException(
+    '${source.name} blocked this request (HTTP $status). '
+    'Guest reading may be walled here; reconnect the website '
+    'session from Edit account or try again later.',
+    statusCode: status,
+  ),
+  429 => CustomHostException(
+    '${source.name} rate-limited the request (HTTP 429). '
+    'Wait a bit and try again.',
+    statusCode: 429,
+  ),
+  _ => CustomHostException(
+    '${source.name} answered with HTTP $status. Try again later.',
+    statusCode: status,
+  ),
+};
+
+/// One sequential, human-paced page read. Only the source's
+/// own host (plus YCH.Commishes' portfolio subdomain, without
+/// cookies) may be read; stored cookies are sent only to the
+/// source's own host and never appear in errors or logs.
+Future<String> customHostHtmlGet(
+  Dio dio,
+  CustomHostSource source,
+  String url, {
+  Map<String, String>? identityHeaders,
+  CancelToken? cancelToken,
+  Future<void> Function(Duration)? delay,
+}) {
+  final Uri? uri = Uri.tryParse(url);
+  final String host = uri?.host.toLowerCase() ?? '';
+  final bool allowed =
+      uri != null &&
+      (customHostCookieAllowed(source, uri) ||
+          (source.id == CustomHostSourceId.ychCommishes &&
+              host == 'portfolio.commishes.com'));
+  if (!allowed) {
+    throw CustomHostException(
+      '${source.name} reads stay on ${source.host}; that link '
+      'points elsewhere and was not fetched.',
+    );
+  }
+  final Future<String> run = _customHostQueue.then((_) async {
+    final DateTime now = DateTime.now();
+    final DateTime? last = _customHostLastRequestAt;
+    if (last != null) {
+      final Duration wait = customHostRequestPace - now.difference(last);
+      if (wait > Duration.zero) {
+        await (delay ?? Future<void>.delayed)(wait);
+      }
+    }
+    _customHostLastRequestAt = DateTime.now();
+
+    String? cookie;
+    String? userAgent;
+    if (identityHeaders != null) {
+      for (final MapEntry<String, String> entry in identityHeaders.entries) {
+        if (entry.key.toLowerCase() == 'cookie') cookie = entry.value;
+      }
+      userAgent = philomenaBrowserUserAgent(identityHeaders);
+    }
+    final bool sendCookie =
+        cookie != null &&
+        cookie.isNotEmpty &&
+        customHostCookieAllowed(source, uri);
+    final Response response;
+    try {
+      response = await dio.get(
+        url,
+        cancelToken: cancelToken,
+        options: Options(
+          responseType: ResponseType.plain,
+          validateStatus: (status) => status != null && status < 500,
+          headers: {
+            'Accept': 'text/html,application/xhtml+xml',
+            if (userAgent != null && userAgent.isNotEmpty)
+              HttpHeaders.userAgentHeader: userAgent,
+            // Explicitly override any inherited base header:
+            // the session only ever goes to its own host.
+            HttpHeaders.cookieHeader: sendCookie ? cookie : '',
+            HttpHeaders.authorizationHeader: '',
+          },
+        ),
+      );
+    } on DioException catch (e) {
+      final int? status = e.response?.statusCode;
+      if (status != null) throw _customHostStatusError(source, status);
+      throw CustomHostException(
+        'Could not reach ${source.name}. Check your connection '
+        'and try again.',
+      );
+    }
+    final int status = response.statusCode ?? 200;
+    if (status >= 400) throw _customHostStatusError(source, status);
+    final Object? data = response.data;
+    if (data is String && data.isNotEmpty) return data;
+    throw CustomHostException(
+      '${source.name} answered with a page the app could not '
+      'read. Try again later.',
+    );
+  });
+  _customHostQueue = run.then<void>((_) {}, onError: (Object _) {});
+  return run;
+}

@@ -686,6 +686,34 @@ class AccountClient with Disposable {
       }
       return;
     }
+    final CustomHostSource? customHost = customHostGallerySourceForHost(
+      identity.host,
+    );
+    if (customHost != null) {
+      // Custom Host only: the browse/profile page proves the
+      // site answers. Commiss.io has no verified global
+      // browse, so a guest identity probes its home page and
+      // a named identity its own profile.
+      final String url =
+          customHost.id == CustomHostSourceId.commissIo &&
+              identity.username == null
+          ? '${customHost.baseUrl}/'
+          : customHost.id == CustomHostSourceId.commissIo
+          ? customHostProfileUrl(customHost, identity.username!)
+          : customHostBrowseUrl(customHost);
+      final String html = await customHostHtmlGet(
+        dio,
+        customHost,
+        url,
+        identityHeaders: identity.headers,
+      );
+      if (!html.toLowerCase().contains(customHost.host.split('.').first)) {
+        throw CustomHostException(
+          '${customHost.name} answered with an unreadable page.',
+        );
+      }
+      return;
+    }
     await dio.head('/posts.json', queryParameters: {'limit': 1});
   }
 
@@ -821,6 +849,7 @@ class AccountClient with Disposable {
     if (isFursuitDbHost(identity.host)) return;
     if (isTailspaceHost(identity.host)) return;
     if (isFurPicHost(identity.host)) return;
+    if (isCustomHostGalleryHost(identity.host)) return;
     if (isWildDreamHost(identity.host)) return;
     if (isSoFurryHost(identity.host)) return;
     try {
@@ -853,6 +882,7 @@ class AccountClient with Disposable {
         isFursuitDbHost(identity.host) ||
         isTailspaceHost(identity.host) ||
         isFurPicHost(identity.host) ||
+        isCustomHostGalleryHost(identity.host) ||
         isWildDreamHost(identity.host) ||
         isSoFurryHost(identity.host)) {
       return null;

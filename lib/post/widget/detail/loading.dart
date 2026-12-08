@@ -29,6 +29,8 @@ class PostLoadingPage extends StatelessWidget {
                     isFursuitDbPartialPost(data)) ||
                 (isTailspaceHost(client.identity.host) &&
                     isTailspacePartialPost(data)) ||
+                (isCustomHostGalleryHost(client.identity.host) &&
+                    isCustomHostPartialPost(data)) ||
                 (isWildDreamHost(client.identity.host) &&
                     isWildDreamPartialPost(data)) ||
                 (isSoFurryHost(client.identity.host) &&

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/identity/identity.dart';
+import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
 
@@ -122,7 +123,8 @@ class _AccountFormState extends State<AccountForm> {
         }
         if (isFurAffinityHost(hostController.text) ||
             isPixivHost(hostController.text) ||
-            isRedditHost(hostController.text)) {
+            isRedditHost(hostController.text) ||
+            isCustomHostWebsiteSessionHost(hostController.text)) {
           return usernameController.text.trim().isNotEmpty;
         }
         return usernameController.text.trim().isNotEmpty &&
@@ -158,6 +160,7 @@ class _AccountFormState extends State<AccountForm> {
             isFursuitDbHost(hostController.text) ||
             isTailspaceHost(hostController.text) ||
             isFurPicHost(hostController.text) ||
+            isFurTrackHost(hostController.text) ||
             isWildDreamHost(hostController.text)) &&
         withAuth != false) {
       setState(() => withAuth = false);
@@ -179,6 +182,22 @@ class _AccountFormState extends State<AccountForm> {
   void submit() {
     if (!formKey.currentState!.validate()) return;
     if (withAuth == null) return;
+    if (!isEditing && isCustomHostOnlySource(hostController.text)) {
+      bool enabled = true;
+      try {
+        enabled = context.read<Settings>().customHostsEnabled.value;
+      } on Object catch (_) {
+        enabled = true;
+      }
+      if (!enabled) {
+        setState(
+          () => error =
+              'Enable custom hosts in Sources before adding '
+              'this manually added host.',
+        );
+        return;
+      }
+    }
     // DeviantArt sign-in is OAuth in the in-app WebView, run
     // here instead of the loading dialog: a new source or an
     // expired session connects; an already-connected identity
@@ -203,6 +222,7 @@ class _AccountFormState extends State<AccountForm> {
     final bool furAffinity = isFurAffinityHost(hostController.text);
     final bool pixiv = isPixivHost(hostController.text);
     final bool redditHost = isRedditHost(hostController.text);
+    final bool customHost = isCustomHostGalleryHost(hostController.text);
     // An existing Twitter identity keeps its stored Nitter
     // instance (per-identity config in the headers map, never sent
     // as a header) through this edit unchanged; there is no field
@@ -222,7 +242,7 @@ class _AccountFormState extends State<AccountForm> {
                     )?.username
                   : usernameController.text)
             : null,
-        apikey: withAuth! && !furAffinity && !pixiv && !reddit
+        apikey: withAuth! && !furAffinity && !pixiv && !reddit && !customHost
             ? apikeyController.text
             : null,
         extraHeaders: twitter
@@ -413,7 +433,8 @@ class _AccountFormState extends State<AccountForm> {
                       subtitle: Text(
                         'Sign-in: $method. Custom hosts are '
                         'added manually only; no preset or '
-                        'recommendation.',
+                        'recommendation.'
+                        '${method.contains('Website session') ? ' Guest reads public content; sign-in connects the website session after adding (no password or API key in the app).' : ''}',
                       ),
                     ),
                   );
@@ -489,6 +510,7 @@ class _AccountFormState extends State<AccountForm> {
                         !isFursuitDbHost(hostController.text) &&
                         !isTailspaceHost(hostController.text) &&
                         !isFurPicHost(hostController.text) &&
+                        !isFurTrackHost(hostController.text) &&
                         !isWildDreamHost(hostController.text),
                     onChanged: (value) => setState(() {
                       withAuth = value;
@@ -556,6 +578,13 @@ class _AccountFormState extends State<AccountForm> {
                                       '(pixiv.net/users/<id>).'
                                 : isRedditHost(hostController.text)
                                 ? 'Your Reddit username, without u/.'
+                                : isCustomHostWebsiteSessionHost(
+                                    hostController.text,
+                                  )
+                                ? 'Your username/handle on that site. '
+                                      'The website session is connected '
+                                      'after adding; no password or '
+                                      'API key is entered here.'
                                 : null,
                           );
                         },
@@ -570,6 +599,7 @@ class _AccountFormState extends State<AccountForm> {
                               isPixivHost(hostController.text) ||
                               isDeviantArtHost(hostController.text) ||
                               isRedditHost(hostController.text) ||
+                              isCustomHostGalleryHost(hostController.text) ||
                               (isSoFurryHost(hostController.text) &&
                                   soFurryMode != _SoFurryAuthMode.pat)) {
                             return const SizedBox.shrink();

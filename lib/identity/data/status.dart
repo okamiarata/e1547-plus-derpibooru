@@ -107,11 +107,20 @@ IdentityStatus identityStatus(Identity identity) {
         ? IdentityStatus.ok
         : IdentityStatus.warning;
   }
+  if (isCustomHostWebsiteSessionHost(identity.host)) {
+    // Guest is a complete setup; a named identity is complete
+    // while its website session is stored, otherwise warning.
+    if (identity.username == null) return IdentityStatus.ok;
+    return hasCustomHostSession(identity.headers)
+        ? IdentityStatus.ok
+        : IdentityStatus.warning;
+  }
   if (isYerfHost(identity.host) ||
       isAnthroArtHost(identity.host) ||
       isFursuitDbHost(identity.host) ||
       isTailspaceHost(identity.host) ||
       isFurPicHost(identity.host) ||
+      isFurTrackHost(identity.host) ||
       isWildDreamHost(identity.host)) {
     // Yerf, anthro.art, db.fursuit.me and WildDream are
     // guest-only too: there is no sign-in, so a guest identity

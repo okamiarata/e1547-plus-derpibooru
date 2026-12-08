@@ -1,0 +1,436 @@
+import 'package:e1547/app/data/link.dart' as app_link;
+import 'package:e1547/identity/identity.dart';
+import 'package:e1547/post/post.dart';
+import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/data/links.dart';
+import 'package:e1547/user/user.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../../_support/harness.dart';
+
+/// Custom Host gallery sources added manually by the user:
+/// Artist Alley, FurYCH, YCH.art, Commissions.gg,
+/// YCH.Commishes, Commiss.io, VGen, FurForge and FurTrack.
+/// None is a preset or recommendation.
+void main() {
+  setUpAll(initializeTestApp);
+
+  CustomHostSource source(CustomHostSourceId id) =>
+      customHostGallerySources.firstWhere((s) => s.id == id);
+
+  group('registry and sign-in detection', () {
+    test('all nine are detected, none is a preset', () {
+      expect(customHostGallerySources, hasLength(9));
+      for (final CustomHostSource s in customHostGallerySources) {
+        expect(customHostSignInMethod(s.host), s.signInMethod);
+        expect(
+          customHostSignInMethod('https://www.${s.host}/x'),
+          s.signInMethod,
+        );
+        expect(isCustomHostOnlySource(s.baseUrl), isTrue);
+        expect(
+          sourcePresets.any(
+            (preset) => bareCustomHostName(preset.host) == s.host,
+          ),
+          isFalse,
+          reason: '${s.name} must stay Custom Host only',
+        );
+      }
+      expect(
+        source(CustomHostSourceId.furTrack).signInMethod,
+        'Guest (no sign-in)',
+      );
+      expect(source(CustomHostSourceId.furTrack).websiteSession, isFalse);
+      for (final CustomHostSource s in customHostGallerySources.where(
+        (s) => s.id != CustomHostSourceId.furTrack,
+      )) {
+        expect(s.websiteSession, isTrue, reason: s.name);
+      }
+    });
+
+    test('identity status: guest ok, named needs session', () {
+      Identity identity(String host, String? username, [String? cookie]) =>
+          Identity(
+            id: 1,
+            host: host,
+            username: username,
+            headers: cookie == null ? null : {'cookie': cookie},
+          );
+      expect(
+        identityStatus(identity('https://vgen.co', null)),
+        IdentityStatus.ok,
+      );
+      expect(
+        identityStatus(identity('https://vgen.co', 'artist')),
+        IdentityStatus.warning,
+      );
+      expect(
+        identityStatus(identity('https://vgen.co', 'artist', 'session_id=abc')),
+        IdentityStatus.ok,
+      );
+      expect(
+        identityStatus(identity('https://www.furtrack.com', null)),
+        IdentityStatus.ok,
+      );
+    });
+
+    test('capture readiness needs cookie plus login proof', () {
+      expect(
+        customHostCaptureSessionReady(
+          cookies: {'theme': 'dark', '_ga': 'x'},
+          pageHtml: '<a>Log out</a>',
+        ),
+        isFalse,
+      );
+      expect(
+        customHostCaptureSessionReady(
+          cookies: {'session_id': 'abc'},
+          pageHtml: '<form><input type="password"></form>',
+          pageUrl: 'https://vgen.co/login',
+          expectedUsername: 'artist',
+        ),
+        isFalse,
+      );
+      expect(
+        customHostCaptureSessionReady(
+          cookies: {'session_id': 'abc'},
+          pageHtml: '<a href="/logout">Log out</a>',
+        ),
+        isTrue,
+      );
+      expect(
+        customHostCaptureSessionReady(
+          cookies: {'auth_token': 'abc'},
+          pageHtml: '<p>Welcome artist</p>',
+          pageUrl: 'https://vgen.co/',
+          expectedUsername: 'artist',
+        ),
+        isTrue,
+      );
+      expect(
+        customHostCaptureSessionReady(
+          cookies: {'session_id': 'abc'},
+          pageHtml: 'Just a moment... Log out',
+        ),
+        isFalse,
+      );
+    });
+
+    test('cookies only go to own host', () {
+      final CustomHostSource commishes = source(
+        CustomHostSourceId.ychCommishes,
+      );
+      expect(
+        customHostCookieAllowed(
+          commishes,
+          Uri.parse('https://ych.commishes.com/'),
+        ),
+        isTrue,
+      );
+      expect(
+        customHostCookieAllowed(
+          commishes,
+          Uri.parse('https://www.ych.commishes.com/'),
+        ),
+        isTrue,
+      );
+      expect(
+        customHostCookieAllowed(
+          commishes,
+          Uri.parse('https://portfolio.commishes.com/user/x/'),
+        ),
+        isFalse,
+      );
+      expect(
+        customHostCookieAllowed(
+          source(CustomHostSourceId.vgen),
+          Uri.parse('https://storage.vgen.co/uploads/x.webp'),
+        ),
+        isFalse,
+      );
+    });
+  });
+
+  group('link parsing', () {
+    final Map<String, String> posts = {
+      'https://artistalley.org/@the-help-studio/adoptable-auction-hulken':
+          'post',
+      'https://furych.com/en/listings/8f3fca2d-5011-4547-929a-d8edab0d983e':
+          'post',
+      'https://ych.art/auction/248485': 'post',
+      'https://www.commissions.gg/edeneclipsevt?tab=portfolio&detailId=0123456789abcdef01234567':
+          'post',
+      'https://ych.commishes.com/auction/show/5RS8E/close-view-ych/': 'post',
+      'https://portfolio.commishes.com/upload/show/123/': 'post',
+      'https://commiss.io/listings/Z1bZ': 'post',
+      'https://vgen.co/artist/service/ych/01234567-89ab-cdef-0123-456789abcdef':
+          'post',
+      'https://furforge.com/listing/jay-naylor-bw-print-set-1/339/': 'post',
+      'https://www.furtrack.com/p/2414373': 'post',
+    };
+    test('detail links parse as posts and register URL', () {
+      for (final String url in posts.keys) {
+        final CustomHostLink? link = parseCustomHostLink(url);
+        expect(link, isNotNull, reason: url);
+        expect(link!.kind, 'post', reason: url);
+        expect(customHostPostUrlForId(link.postId), url);
+        final app_link.Link? appLink = const app_link.CustomHostLinkParser()
+            .parse(url);
+        expect(appLink?.type, app_link.LinkType.post, reason: url);
+        expect(appLink?.host, link.source.baseUrl, reason: url);
+      }
+    });
+
+    test('profile links parse as users', () {
+      final Map<String, String> users = {
+        'https://artistalley.org/@the-help-studio': 'the-help-studio',
+        'https://ych.art/user/zilverlight/auctions': 'zilverlight',
+        'https://www.commissions.gg/edeneclipsevt': 'edeneclipsevt',
+        'https://ych.commishes.com/user/some_artist/': 'some_artist',
+        'https://commiss.io/za-owl': 'za-owl',
+        'https://vgen.co/someartist': 'someartist',
+        'https://furforge.com/store/some-shop': 'some-shop',
+        'https://www.furtrack.com/user/Summer_Rine/photography': 'Summer_Rine',
+      };
+      users.forEach((url, username) {
+        final CustomHostLink? link = parseCustomHostLink(url);
+        expect(link?.kind, 'user', reason: url);
+        expect(link?.username, username, reason: url);
+      });
+    });
+
+    test('FurTrack index link becomes search tags', () {
+      final CustomHostLink? link = parseCustomHostLink(
+        'https://www.furtrack.com/index/fox+maker:topdogstudios',
+      );
+      expect(link?.kind, 'search');
+      expect(link?.searchTags, 'fox maker:topdogstudios');
+    });
+  });
+
+  group('search plans', () {
+    test('FurTrack canonical credit routes and AND', () {
+      final CustomHostSource furtrack = source(CustomHostSourceId.furTrack);
+      expect(
+        customHostSearchPlan(furtrack, 'fox canine').url,
+        'https://www.furtrack.com/index/fox+canine',
+      );
+      expect(
+        customHostSearchPlan(
+          furtrack,
+          'maker:topdogstudios photographer:summer_rine '
+          'character:cajun_awd event:furvine_2026-12 species:canine',
+        ).url,
+        'https://www.furtrack.com/index/maker:topdogstudios+'
+        'photographer:summer_rine+character:cajun_awd+'
+        'event:furvine_2026-12+species:canine',
+      );
+      expect(
+        customHostSearchPlan(furtrack, 'fursuiter:cajun_awd').url,
+        'https://www.furtrack.com/index/character:cajun_awd',
+      );
+      expect(
+        customHostSearchPlan(furtrack, 'user:Summer_Rine').url,
+        'https://www.furtrack.com/user/Summer_Rine/photography',
+      );
+      expect(
+        () => customHostSearchPlan(furtrack, 'rating:e'),
+        throwsA(isA<CustomHostException>()),
+      );
+    });
+
+    test('artist search goes to uploads/profile route', () {
+      expect(
+        customHostSearchPlan(
+          source(CustomHostSourceId.artistAlley),
+          'user:the-help-studio',
+        ).url,
+        'https://artistalley.org/@the-help-studio',
+      );
+      expect(
+        customHostSearchPlan(
+          source(CustomHostSourceId.ychCommishes),
+          'user:some_artist',
+        ).url,
+        'https://portfolio.commishes.com/user/some_artist/',
+      );
+      expect(
+        customHostSearchPlan(
+          source(CustomHostSourceId.furForge),
+          'user:some-shop',
+        ).url,
+        'https://furforge.com/store/some-shop',
+      );
+    });
+
+    test('Commiss.io needs user, NSFW only explicit opt-in', () {
+      final CustomHostSource commiss = source(CustomHostSourceId.commissIo);
+      expect(
+        () => customHostSearchPlan(commiss, ''),
+        throwsA(isA<CustomHostException>()),
+      );
+      expect(
+        customHostSearchPlan(commiss, 'user:za-owl').url,
+        'https://commiss.io/za-owl',
+      );
+      expect(
+        customHostSearchPlan(commiss, 'user:za-owl').url,
+        isNot(contains('view_nsfw')),
+      );
+      expect(
+        customHostSearchPlan(commiss, 'user:za-owl rating:e').url,
+        contains('view_nsfw=true'),
+      );
+    });
+
+    test('FurForge adult gate only explicit opt-in', () {
+      final CustomHostSource forge = source(CustomHostSourceId.furForge);
+      expect(customHostSearchPlan(forge, '').url, isNot(contains('agree')));
+      expect(
+        customHostSearchPlan(forge, 'rating:e').url,
+        contains('agree_adult=1'),
+      );
+    });
+
+    test('SFW-only sources reject rating:e, favorites read-only', () {
+      expect(
+        () => customHostSearchPlan(
+          source(CustomHostSourceId.artistAlley),
+          'rating:e',
+        ),
+        throwsA(isA<CustomHostException>()),
+      );
+      expect(
+        () => customHostSearchPlan(source(CustomHostSourceId.vgen), 'fav:x'),
+        throwsA(isA<CustomHostException>()),
+      );
+    });
+
+    test('tag chips map to artist and credit searches', () {
+      expect(customHostTagSearchTag('artist', 'someone'), 'user:someone');
+      expect(customHostTagSearchTag('maker', 'topdog'), 'maker:topdog');
+      expect(
+        customHostTagSearchTag('photographer', 'summer'),
+        'photographer:summer',
+      );
+      expect(customHostTagSearchTag('general', 'fox'), 'fox');
+      expect(uploaderSearchTag('https://vgen.co', 'someone'), 'user:someone');
+      expect(
+        uploaderSearchTag('https://www.furtrack.com', 'Summer_Rine'),
+        'user:Summer_Rine',
+      );
+    });
+  });
+
+  group('HTML mapping', () {
+    test('Artist Alley cards map title price artist media', () {
+      final CustomHostSource alley = source(CustomHostSourceId.artistAlley);
+      const String html = r'''
+<html><body>
+<a href="/@the-help-studio/adoptable-auction-hulken">
+  <img src="https://cdn.artistalley.org/x/320w.webp"
+       srcset="https://cdn.artistalley.org/x/640w.webp 640w">
+  <h3>Hulken adoptable</h3><span>\$120 · 7 days</span>
+</a>
+</body></html>''';
+      final List<Post> posts = customHostListPageFromHtml(
+        alley,
+        html,
+        pageUrl: 'https://artistalley.org/browse/commissions',
+      );
+      expect(posts, hasLength(1));
+      expect(posts.first.uploaderName, 'the-help-studio');
+      expect(posts.first.file, contains('640w.webp'));
+      expect(posts.first.description, contains('Hulken'));
+      expect(posts.first.description, contains(r'$120'));
+      expect(posts.first.rating, Rating.s);
+      expect(isCustomHostPartialPost(posts.first), isTrue);
+    });
+
+    test('FurTrack detail keeps role credits selectable', () {
+      final CustomHostSource furtrack = source(CustomHostSourceId.furTrack);
+      const String html = '''
+<html><head>
+<meta property="og:title" content="Cajun awd">
+<meta property="og:image" content="https://www.furtrack.com/img/1.jpg">
+</head><body><main>
+<p>Added by Summer_Rine</p>
+<a href="/index/character:cajun_awd">cajun_awd</a>
+<a href="/index/maker:topdogstudios">topdogstudios</a>
+<a href="/index/photographer:summer_rine">summer_rine</a>
+<a href="/index/event:furvine_2026-12">furvine</a>
+<a href="/index/species:canine">canine</a>
+</main></body></html>''';
+      final Post? post = customHostPostFromDetailHtml(
+        furtrack,
+        html,
+        url: 'https://www.furtrack.com/p/2414373',
+      );
+      expect(post, isNotNull);
+      expect(post!.rating, Rating.s);
+      expect(post.tags['character'], contains('cajun_awd'));
+      expect(post.tags['maker'], contains('topdogstudios'));
+      expect(post.tags['photographer'], contains('summer_rine'));
+      expect(post.description, contains('Maker: topdogstudios'));
+      expect(post.description, contains('Photographer: summer_rine'));
+    });
+
+    test('embedded JSON detail candidate maps when link is real', () {
+      final CustomHostSource vgen = source(CustomHostSourceId.vgen);
+      const String html = '''
+<html><head><script type="application/ld+json">
+{"name":"YCH slot","url":"https://vgen.co/artist/service/ych/abc",
+ "image":"https://storage.vgen.co/uploads/ych.webp",
+ "author":{"name":"artist"},"offers":{"price":"50","priceCurrency":"USD"}}
+</script></head><body></body></html>''';
+      final List<Post> posts = customHostListPageFromHtml(
+        vgen,
+        html,
+        pageUrl: 'https://vgen.co/artist',
+      );
+      expect(posts, hasLength(1));
+      expect(posts.first.uploaderName, 'artist');
+      expect(posts.first.file, contains('storage.vgen.co'));
+    });
+
+    test('profile HTML builds user, missing profile is null', () {
+      final CustomHostSource commiss = source(CustomHostSourceId.commissIo);
+      final User? user = customHostUserFromProfileHtml(
+        commiss,
+        '<html><head><meta property="og:image" '
+        'content="https://images.commiss.io/avatar.png">'
+        '<meta name="description" content="Artist bio"></head></html>',
+        username: 'za-owl',
+        url: 'https://commiss.io/za-owl',
+        postCount: 3,
+      );
+      expect(user?.name, 'za-owl');
+      expect(user?.avatarUrl, contains('avatar.png'));
+      expect(
+        customHostUserFromProfileHtml(
+          commiss,
+          '<html><body>Profile not found</body></html>',
+          username: 'nope',
+          url: 'https://commiss.io/nope',
+        ),
+        isNull,
+      );
+    });
+  });
+
+  group('studio links', () {
+    test('published URL parse/manual round trip', () {
+      const String url = 'https://www.furtrack.com/p/2414373';
+      final parsed = parsePublishedPostUrl(url);
+      expect(parsed?.host, 'furtrack.com');
+      expect(parsed?.url, url);
+      expect(
+        manualPublishedUrl(
+          host: 'https://www.furtrack.com',
+          postId: parsed!.postId!,
+        ),
+        url,
+      );
+    });
+  });
+}

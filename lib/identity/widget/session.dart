@@ -655,6 +655,9 @@ Widget hostSessionCapturePage(BuildContext context, Identity identity) {
     if (isRedditHost(identity.host)) {
       return RedditDesktopSessionCapturePage(identity: identity);
     }
+    if (isCustomHostWebsiteSessionHost(identity.host)) {
+      return CustomHostDesktopSessionCapturePage(identity: identity);
+    }
   }
   if (isFurAffinityHost(identity.host)) {
     return furAffinityWebSessionCapturePage(context, identity);
@@ -667,6 +670,9 @@ Widget hostSessionCapturePage(BuildContext context, Identity identity) {
   }
   if (isRedditHost(identity.host)) {
     return redditWebSessionCapturePage(context, identity);
+  }
+  if (isCustomHostWebsiteSessionHost(identity.host)) {
+    return customHostWebSessionCapturePage(context, identity);
   }
   return const CookieCapturePage();
 }
@@ -969,6 +975,135 @@ class PhilomenaWebSessionWarning extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// The WebView page that captures a manually added Custom
+/// Host website session. Sign-in starts on the site's home
+/// page (login paths are not guessed); the user signs in on
+/// the site itself and taps the lit check to save. Nothing
+/// auto-saves or auto-closes, and no password is entered in
+/// the app.
+CookieCapturePage customHostWebSessionCapturePage(
+  BuildContext context,
+  Identity identity,
+) {
+  final CustomHostSource source = customHostGallerySourceForHost(
+    identity.host,
+  )!;
+  return CookieCapturePage(
+    title: Text('Sign in on ${source.name}'),
+    initialUrl: '${source.baseUrl}/',
+    captureAllCookies: true,
+    useDefaultUserAgent: true,
+    sessionCookieNames: const {},
+    expectedUsername: identity.username,
+    instructions: Text(
+      'Sign in on ${source.name} itself (solve the bot check '
+      'if it appears). When the check button lights up, tap '
+      'it to save the session. Guest browsing keeps working '
+      'without it.',
+      style: Theme.of(context).textTheme.bodySmall,
+    ),
+  );
+}
+
+/// Website session for a manually added Custom Host identity,
+/// shown on its Edit account page. Guest is a complete setup;
+/// the session only unlocks account/mature content the site
+/// itself gates behind sign-in.
+class CustomHostWebSessionSection extends StatelessWidget {
+  const CustomHostWebSessionSection({super.key, required this.identity});
+
+  final Identity identity;
+
+  Future<void> disconnect(BuildContext context) async {
+    final IdentityClient client = context.read<IdentityClient>();
+    final Map<String, String> headers = Map.of(identity.headers ?? {});
+    headers.remove(HttpHeaders.cookieHeader);
+    await client.replace(identity.copyWith(headers: headers));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Identity active = context.watch<IdentityClient>().identity;
+    final bool isActive = active.id == identity.id;
+    final Identity shown = isActive ? active : identity;
+    final bool connected = hasCustomHostSession(shown.headers);
+    final bool guest = shown.username == null;
+    final String name = customHostDisplayName(identity.host);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 24),
+        Text('Website session', style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 8),
+        Text(
+          guest
+              ? 'Guest browsing reads public content on $name. '
+                    'Sign in above first, then connect the '
+                    'website session for account/mature content '
+                    'the site gates behind sign-in.'
+              : '$name has no API key in the app: account and '
+                    'mature content need a website session. '
+                    'Sign in on the website and the app saves '
+                    'the session; reading stays read-only.',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Icon(
+              connected || guest ? Icons.check_circle : Icons.warning_amber,
+              size: 18,
+              color: connected || guest
+                  ? Theme.of(context).colorScheme.primary
+                  : Theme.of(context).colorScheme.error,
+            ),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                connected
+                    ? 'Website session connected'
+                    : guest
+                    ? 'Guest — public content only'
+                    : 'No website session connected',
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        if (isActive && !guest) ...[
+          OutlinedButton(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (context) => philomenaDesktopWebView
+                    ? CustomHostDesktopSessionCapturePage(identity: identity)
+                    : customHostWebSessionCapturePage(context, identity),
+              ),
+            ),
+            child: Text(
+              connected
+                  ? 'Reconnect website session'
+                  : 'Sign in on the website',
+            ),
+          ),
+          if (connected) ...[
+            const SizedBox(height: 8),
+            OutlinedButton(
+              onPressed: () => disconnect(context),
+              child: const Text('Disconnect website session'),
+            ),
+          ],
+        ] else if (!guest)
+          Text(
+            'Activate this account first, then come back here to '
+            'connect its website session.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+      ],
     );
   }
 }

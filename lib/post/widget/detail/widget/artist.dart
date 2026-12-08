@@ -30,8 +30,7 @@ class ArtistDisplay extends StatelessWidget {
         isRedditHost(host) ||
         isAnthroArtHost(host) ||
         isFursuitDbHost(host) ||
-        isTailspaceHost(host) ||
-        isFurPicHost(host) ||
+        isReadOnlyCustomHostGalleryHost(host) ||
         isWildDreamHost(host) ||
         isSoFurryHost(host);
     return Column(
@@ -96,18 +95,28 @@ class ArtistDisplay extends StatelessWidget {
             ),
           ],
         ),
-        if (isFurPicHost(host))
+        if (isReadOnlyCustomHostGalleryHost(host))
           for (final String line in post.description.split('\n'))
             if (line.startsWith('Fursuiter: ') ||
-                line.startsWith('Photographer: '))
+                line.startsWith('Photographer: ') ||
+                line.startsWith('Character: ') ||
+                line.startsWith('Maker: ') ||
+                line.startsWith('Event: ') ||
+                line.startsWith('Species: '))
               InkWell(
                 onTap: () => Navigator.of(context).push(
                   MaterialPageRoute(
                     builder: (context) => PostsPage(
                       params: PostParams(
                         tags: line.startsWith('Fursuiter: ')
-                            ? 'fursuit:${line.substring(11).trim()}'
-                            : 'user:${line.substring(14).trim()}',
+                            ? isFurPicHost(host)
+                                  ? 'fursuit:${line.substring(11).trim()}'
+                                  : 'fursuiter:${line.substring(11).trim()}'
+                            : line.startsWith('Photographer: ')
+                            ? isFurPicHost(host)
+                                  ? 'user:${line.substring(14).trim()}'
+                                  : 'photographer:${line.substring(14).trim()}'
+                            : '${line.split(':').first.toLowerCase()}:${line.split(':').skip(1).join(':').trim()}',
                       ),
                     ),
                   ),
@@ -187,8 +196,7 @@ class ArtistName extends StatelessWidget {
         isPixivHost(host) ||
         isRedditHost(host) ||
         isAnthroArtHost(host) ||
-        isTailspaceHost(host) ||
-        isFurPicHost(host) ||
+        isReadOnlyCustomHostGalleryHost(host) ||
         isWildDreamHost(host) ||
         isSoFurryHost(host)) {
       // Big artist name is tappable too (Okami 2026-12-08):
