@@ -788,10 +788,14 @@ class WolferyResgateClient {
     required String name,
     required String password,
   }) async {
-    await _request('auth', {
-      'rid': 'auth',
-      'method': 'login',
-      'params': {'name': name, 'pass': wolferyPasswordHash(password)},
+    // Resgate wire format: method is
+    // `<type>.<resourceID>.<resourceMethod>` and params are
+    // the method's own — nesting rid/method/params inside
+    // params is what the server rejected as "Invalid request"
+    // (phone evidence 2026-12-08).
+    await _request('auth.auth.login', {
+      'name': name,
+      'pass': wolferyPasswordHash(password),
     });
   }
 
@@ -799,11 +803,7 @@ class WolferyResgateClient {
   /// accounts only). Prefer the password login: the token only
   /// works when the account has the supporter feature.
   Future<void> authenticateWithBotToken(String token) async {
-    await _request('auth', {
-      'rid': 'auth',
-      'method': 'authenticate',
-      'params': {'token': token},
-    });
+    await _request('auth.auth.authenticate', {'token': token});
   }
 
   /// The account's own characters (`player.chars`), as
@@ -893,7 +893,7 @@ class WolferyResgateClient {
   /// protocol error or a 30 s timeout.
   Future<Map<String, dynamic>> _request(
     String method,
-    Map<String, dynamic> params,
+    Map<String, dynamic>? params,
   ) async {
     final WebSocket? socket = _socket;
     if (socket == null) {
@@ -902,7 +902,13 @@ class WolferyResgateClient {
     final int id = _nextId++;
     final Completer<Map<String, dynamic>> completer = Completer();
     _pending[id] = completer;
-    socket.add(jsonEncode({'id': id, 'method': method, 'params': params}));
+    socket.add(
+      jsonEncode({
+        'id': id,
+        'method': method,
+        if (params != null) 'params': params,
+      }),
+    );
     final Map<String, dynamic> response = await completer.future.timeout(
       const Duration(seconds: 30),
       onTimeout: () {
@@ -923,11 +929,10 @@ class WolferyResgateClient {
   /// `result.rid` (falling back to a `result` that already looks
   /// like a model).
   Future<String> _callResource(String rid, String method) async {
-    final Map<String, dynamic> response = await _request('call', {
-      'rid': rid,
-      'method': method,
-      'params': <String, dynamic>{},
-    });
+    final Map<String, dynamic> response = await _request(
+      'call.$rid.$method',
+      <String, dynamic>{},
+    );
     final Object? result = response['result'];
     if (result is Map<String, dynamic>) {
       final String resourceId = result['rid']?.toString() ?? '';
@@ -951,7 +956,7 @@ class WolferyResgateClient {
   Future<Map<String, dynamic>> _getResource(String rid) async {
     final Map<String, dynamic>? direct = _directModels.remove(rid);
     if (direct != null) return direct;
-    final Map<String, dynamic> response = await _request('get', {'rid': rid});
+    final Map<String, dynamic> response = await _request('get.$rid', null);
     final Object? result = response['result'];
     if (result is Map<String, dynamic>) {
       final Object? models = result['models'];

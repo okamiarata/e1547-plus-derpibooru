@@ -391,12 +391,10 @@ void main() {
           final int id = message['id'] as int;
           final String method = message['method'] as String;
           final Map<String, dynamic> params =
-              message['params'] as Map<String, dynamic>;
+              (message['params'] as Map<String, dynamic>?) ?? {};
           Map<String, dynamic> reply;
-          if (method == 'auth') {
-            final Map<String, dynamic> authParams =
-                params['params'] as Map<String, dynamic>;
-            if (authParams['pass'] == wolferyPasswordHash('correct')) {
+          if (method == 'auth.auth.login') {
+            if (params['pass'] == wolferyPasswordHash('correct')) {
               reply = {'id': id, 'result': <String, dynamic>{}};
             } else {
               reply = {
@@ -407,13 +405,13 @@ void main() {
                 },
               };
             }
-          } else if (method == 'call') {
+          } else if (method == 'call.core.getPlayer') {
             reply = {
               'id': id,
               'result': {'rid': 'player.test1'},
             };
           } else {
-            final String rid = params['rid'] as String;
+            final String rid = method.substring('get.'.length);
             if (rid == 'player.test1') {
               reply = {
                 'id': id,
