@@ -690,6 +690,18 @@ ALTER TABLE characters_table ADD COLUMN adopt_terms TEXT NOT NULL DEFAULT '';
 ALTER TABLE characters_table ADD COLUMN extra_fields TEXT NOT NULL DEFAULT '[]';
 ''';
 
+/// Roleplay checkbox and role fields (schema v31, Okami
+/// 2026-12-08).
+const String characterRoleplayV31Sql = '''
+ALTER TABLE characters_table ADD COLUMN is_roleplay INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE characters_table ADD COLUMN roleplay_skills TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE characters_table ADD COLUMN roleplay_currency TEXT NOT NULL DEFAULT '';
+ALTER TABLE characters_table ADD COLUMN roleplay_enemies TEXT NOT NULL DEFAULT '';
+ALTER TABLE characters_table ADD COLUMN roleplay_allies TEXT NOT NULL DEFAULT '';
+ALTER TABLE characters_table ADD COLUMN roleplay_missions TEXT NOT NULL DEFAULT '';
+ALTER TABLE characters_table ADD COLUMN roleplay_blocks TEXT NOT NULL DEFAULT '[]';
+''';
+
 @DriftDatabase(
   tables: [
     IdentitiesTable,
@@ -708,7 +720,7 @@ class AppDatabase extends $AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 30;
+  int get schemaVersion => 31;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -736,6 +748,7 @@ class AppDatabase extends $AppDatabase {
         await customStatement(referenceThumbnailV28Sql);
         await customStatement(characterBooksV29Sql);
         await customStatement(characterExtrasV30Sql);
+        await customStatement(characterRoleplayV31Sql);
         await customStatement('''
               CREATE TRIGGER delete_identity_follows
               AFTER DELETE ON identities_table
@@ -905,6 +918,15 @@ CREATE TABLE IF NOT EXISTS feeds (
 ''');
         } else if (!columns.any((row) => row.read<String>('name') == 'nsfw')) {
           await customStatement(feedsNsfwV27Sql);
+        }
+      }
+      if (from < 31) {
+        final List<QueryRow> columns = await customSelect(
+          'PRAGMA table_info(characters_table)',
+        ).get();
+        if (columns.isNotEmpty &&
+            !columns.any((row) => row.read<String>('name') == 'is_roleplay')) {
+          await customStatement(characterRoleplayV31Sql);
         }
       }
       if (from < 30) {

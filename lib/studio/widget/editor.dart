@@ -148,6 +148,24 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
   late final TextEditingController _adoptTermsController =
       TextEditingController(text: widget.character?.adoptTerms ?? '');
 
+  late bool _isRoleplay = widget.character?.isRoleplay ?? false;
+  late final List<RoleplaySkill> _roleplaySkills = List.of(
+    widget.character?.roleplaySkills ?? const [],
+  );
+  late final TextEditingController _roleplayCurrencyController =
+      TextEditingController(text: widget.character?.roleplayCurrency ?? '');
+  late final TextEditingController _roleplayEnemiesController =
+      TextEditingController(text: widget.character?.roleplayEnemies ?? '');
+  late final TextEditingController _roleplayAlliesController =
+      TextEditingController(text: widget.character?.roleplayAllies ?? '');
+  late final TextEditingController _roleplayMissionsController =
+      TextEditingController(text: widget.character?.roleplayMissions ?? '');
+  late List<JournalBlock> _roleplayBlocks = List.of(
+    widget.character?.roleplayBlocks ?? const [],
+  );
+
+  bool get _roleplayEnabled => _type == CharacterType.roleplay || _isRoleplay;
+
   /// Extra information: the same addable Journal blocks.
   late List<JournalBlock> _infoBlocks = List.of(
     widget.character?.infoBlocks ?? const [],
@@ -282,6 +300,10 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
     _linkController.dispose();
     _imageUrlController.dispose();
     _roleplaySystemController.dispose();
+    _roleplayCurrencyController.dispose();
+    _roleplayEnemiesController.dispose();
+    _roleplayAlliesController.dispose();
+    _roleplayMissionsController.dispose();
     _franchiseController.dispose();
     _sourceKindController.dispose();
     super.dispose();
@@ -562,7 +584,26 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
         speciesUrl: _isAdopt ? _speciesUrlController.text.trim() : '',
         adoptTerms: _isAdopt ? _adoptTermsController.text.trim() : '',
         infoBlocks: _infoBlocks,
-        roleplaySystem: _type == CharacterType.roleplay
+        isRoleplay: _roleplayEnabled,
+        roleplaySkills: _roleplayEnabled
+            ? _roleplaySkills
+                  .where((skill) => skill.name.trim().isNotEmpty)
+                  .toList()
+            : const [],
+        roleplayCurrency: _roleplayEnabled
+            ? _roleplayCurrencyController.text.trim()
+            : '',
+        roleplayEnemies: _roleplayEnabled
+            ? _roleplayEnemiesController.text.trim()
+            : '',
+        roleplayAllies: _roleplayEnabled
+            ? _roleplayAlliesController.text.trim()
+            : '',
+        roleplayMissions: _roleplayEnabled
+            ? _roleplayMissionsController.text.trim()
+            : '',
+        roleplayBlocks: _roleplayEnabled ? _roleplayBlocks : const [],
+        roleplaySystem: _roleplayEnabled
             ? _roleplaySystemController.text.trim()
             : '',
         createdAt: widget.character?.createdAt,
@@ -705,8 +746,27 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
                   : (Set<CharacterType> value) =>
                         setState(() => _type = value.single),
             ),
-            if (_type == CharacterType.roleplay) ...[
+            if (_type != CharacterType.mainstream) ...[
+              const SizedBox(height: 8),
+              CheckboxListTile(
+                title: const Text('Roleplay'),
+                subtitle: const Text(
+                  'Also appears in Roleplay Characters and enables '
+                  'the role fields.',
+                ),
+                value: _roleplayEnabled,
+                onChanged: _saving || _type == CharacterType.roleplay
+                    ? null
+                    : (value) => setState(() => _isRoleplay = value ?? false),
+              ),
+            ],
+            if (_roleplayEnabled) ...[
               const SizedBox(height: 16),
+              const Text(
+                'Roleplay',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 8),
               TextField(
                 controller: _roleplaySystemController,
                 decoration: const InputDecoration(
@@ -732,12 +792,150 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
                     ),
                 ],
               ),
-              const Padding(
-                padding: EdgeInsets.only(top: 8),
-                child: Text(
-                  'Leave it empty for no system; Freeform is for '
-                  'system-less or custom play.',
+              const SizedBox(height: 16),
+              const Text(
+                'Skills',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              for (int i = 0; i < _roleplaySkills.length; i++) ...[
+                const SizedBox(height: 8),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextFormField(
+                                initialValue: _roleplaySkills[i].name,
+                                decoration: const InputDecoration(
+                                  labelText: 'Skill name',
+                                  border: OutlineInputBorder(),
+                                ),
+                                onChanged: (value) => _roleplaySkills[i] =
+                                    _roleplaySkills[i].copyWith(name: value),
+                              ),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.delete),
+                              tooltip: 'Remove skill',
+                              onPressed: _saving
+                                  ? null
+                                  : () => setState(
+                                      () => _roleplaySkills.removeAt(i),
+                                    ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        TextFormField(
+                          initialValue: _roleplaySkills[i].description,
+                          decoration: const InputDecoration(
+                            labelText: 'Description',
+                            border: OutlineInputBorder(),
+                          ),
+                          maxLines: 2,
+                          onChanged: (value) => _roleplaySkills[i] =
+                              _roleplaySkills[i].copyWith(description: value),
+                        ),
+                        const SizedBox(height: 8),
+                        TextFormField(
+                          initialValue: _roleplaySkills[i].use,
+                          decoration: const InputDecoration(
+                            labelText: 'How it is used',
+                            border: OutlineInputBorder(),
+                          ),
+                          maxLines: 2,
+                          onChanged: (value) => _roleplaySkills[i] =
+                              _roleplaySkills[i].copyWith(use: value),
+                        ),
+                        const SizedBox(height: 8),
+                        TextFormField(
+                          initialValue: _roleplaySkills[i].dice,
+                          decoration: const InputDecoration(
+                            labelText: 'Dice type',
+                            hintText: 'd20, 2d6…',
+                            border: OutlineInputBorder(),
+                          ),
+                          onChanged: (value) => _roleplaySkills[i] =
+                              _roleplaySkills[i].copyWith(dice: value),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
+              ],
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: FilledButton.tonalIcon(
+                  onPressed: _saving
+                      ? null
+                      : () => setState(
+                          () => _roleplaySkills.add(const RoleplaySkill()),
+                        ),
+                  icon: const Icon(Icons.add),
+                  label: const Text('Add skill'),
+                ),
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _roleplayCurrencyController,
+                decoration: const InputDecoration(
+                  labelText: 'Currency / money',
+                  border: OutlineInputBorder(),
+                ),
+                enabled: !_saving,
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _roleplayEnemiesController,
+                decoration: const InputDecoration(
+                  labelText: 'Enemies',
+                  border: OutlineInputBorder(),
+                ),
+                maxLines: 3,
+                enabled: !_saving,
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _roleplayAlliesController,
+                decoration: const InputDecoration(
+                  labelText: 'Allies',
+                  border: OutlineInputBorder(),
+                ),
+                maxLines: 3,
+                enabled: !_saving,
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _roleplayMissionsController,
+                decoration: const InputDecoration(
+                  labelText: 'Missions',
+                  border: OutlineInputBorder(),
+                ),
+                maxLines: 3,
+                enabled: !_saving,
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'System-specific sections',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              const Padding(
+                padding: EdgeInsets.only(top: 4),
+                child: Text(
+                  'Configurable Journal blocks for this system. '
+                  'Drag to reorder.',
+                ),
+              ),
+              const SizedBox(height: 8),
+              BlockEditor(
+                initialBlocks: _roleplayBlocks,
+                onChanged: (blocks) => _roleplayBlocks = blocks,
+                enabled: !_saving,
               ),
             ],
             if (_type == CharacterType.mainstream) ...[

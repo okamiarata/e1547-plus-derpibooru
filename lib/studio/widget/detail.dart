@@ -579,6 +579,82 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
           ],
           const SizedBox(height: 16),
           _characterStoriesSection(character),
+          if (character.roleplayEnabled) ...[
+            const SizedBox(height: 16),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      'Roleplay',
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    if (character.roleplaySystem.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Text('System: ${character.roleplaySystem}'),
+                    ],
+                    if (character.roleplayCurrency.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Text('Currency / money: ${character.roleplayCurrency}'),
+                    ],
+                    if (character.roleplaySkills.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      const Text(
+                        'Skills',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      for (final RoleplaySkill skill
+                          in character.roleplaySkills) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          skill.dice.isEmpty
+                              ? skill.name
+                              : '${skill.name} (${skill.dice})',
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        if (skill.description.isNotEmpty)
+                          Text(skill.description),
+                        if (skill.use.isNotEmpty) Text('Use: ${skill.use}'),
+                      ],
+                    ],
+                    if (character.roleplayEnemies.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      const Text(
+                        'Enemies',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      Text(character.roleplayEnemies),
+                    ],
+                    if (character.roleplayAllies.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      const Text(
+                        'Allies',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      Text(character.roleplayAllies),
+                    ],
+                    if (character.roleplayMissions.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      const Text(
+                        'Missions',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      Text(character.roleplayMissions),
+                    ],
+                    if (character.roleplayBlocks.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      BlockListView(
+                        blocks: character.roleplayBlocks,
+                        shrinkWrap: true,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ],
           if (character.infoBlocks.isNotEmpty) ...[
             const SizedBox(height: 16),
             const Text(

@@ -35,7 +35,7 @@ void main() {
     tearDown(() => sqlite.close());
 
     test('schemaVersion is 30 and every new table exists', () async {
-      expect(sqlite.schemaVersion, 30);
+      expect(sqlite.schemaVersion, 31);
       // Touch the database so onCreate runs, then ask sqlite.
       await studio.allNotes();
       final List<QueryRow> rows = await sqlite
@@ -760,7 +760,7 @@ void main() {
 
       // Reopen with the app database: the 21 -> 22 upgrade runs.
       final AppDatabase sqlite = AppDatabase(NativeDatabase(file));
-      expect(sqlite.schemaVersion, 30);
+      expect(sqlite.schemaVersion, 31);
       final StudioRepository studio = StudioRepository(database: sqlite);
       final CharacterRepository characters = CharacterRepository(
         database: sqlite,

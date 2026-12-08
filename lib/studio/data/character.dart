@@ -48,7 +48,9 @@ enum CharacterSection {
   final List<CharacterType> types;
   final CharacterType defaultType;
 
-  bool contains(StudioCharacter character) => types.contains(character.type);
+  bool contains(StudioCharacter character) =>
+      types.contains(character.type) ||
+      (this == CharacterSection.roleplay && character.isRoleplay);
 
   /// Media characters carry Fanfics; the other sections
   /// carry Stories (Okami, 2026-12-07).
@@ -56,7 +58,7 @@ enum CharacterSection {
 
   static CharacterSection of(StudioCharacter character) =>
       CharacterSection.values.firstWhere(
-        (section) => section.contains(character),
+        (section) => section.types.contains(character.type),
         orElse: () => CharacterSection.original,
       );
 }
@@ -73,6 +75,49 @@ const List<String> kRoleplaySystems = [
   'Vampire: The Masquerade',
   'Freeform',
 ];
+
+/// One manual roleplay skill: name, description, how it is
+/// used and its dice type (Okami, 2026-12-08).
+@immutable
+class RoleplaySkill {
+  const RoleplaySkill({
+    this.name = '',
+    this.description = '',
+    this.use = '',
+    this.dice = '',
+  });
+
+  factory RoleplaySkill.fromJson(Map<String, dynamic> json) => RoleplaySkill(
+    name: json['name'] as String? ?? '',
+    description: json['description'] as String? ?? '',
+    use: json['use'] as String? ?? '',
+    dice: json['dice'] as String? ?? '',
+  );
+
+  final String name;
+  final String description;
+  final String use;
+  final String dice;
+
+  RoleplaySkill copyWith({
+    String? name,
+    String? description,
+    String? use,
+    String? dice,
+  }) => RoleplaySkill(
+    name: name ?? this.name,
+    description: description ?? this.description,
+    use: use ?? this.use,
+    dice: dice ?? this.dice,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'name': name,
+    'description': description,
+    'use': use,
+    'dice': dice,
+  };
+}
 
 /// One image attached to a character.
 ///
@@ -313,6 +358,13 @@ class StudioCharacter {
     this.speciesUrl = '',
     this.adoptTerms = '',
     this.infoBlocks = const [],
+    this.isRoleplay = false,
+    this.roleplaySkills = const [],
+    this.roleplayCurrency = '',
+    this.roleplayEnemies = '',
+    this.roleplayAllies = '',
+    this.roleplayMissions = '',
+    this.roleplayBlocks = const [],
     DateTime? createdAt,
     DateTime? updatedAt,
   }) : createdAt = createdAt ?? _epoch,
@@ -409,6 +461,36 @@ class StudioCharacter {
         infoBlocks = [];
       }
     }
+    List<RoleplaySkill> roleplaySkills = [];
+    final Object? rawSkills = row['roleplay_skills'];
+    if (rawSkills is String && rawSkills.isNotEmpty) {
+      try {
+        final Object? decoded = jsonDecode(rawSkills);
+        if (decoded is List) {
+          roleplaySkills = decoded
+              .whereType<Map<String, dynamic>>()
+              .map(RoleplaySkill.fromJson)
+              .toList();
+        }
+      } on FormatException {
+        roleplaySkills = [];
+      }
+    }
+    List<JournalBlock> roleplayBlocks = [];
+    final Object? rawRoleplayBlocks = row['roleplay_blocks'];
+    if (rawRoleplayBlocks is String && rawRoleplayBlocks.isNotEmpty) {
+      try {
+        final Object? decoded = jsonDecode(rawRoleplayBlocks);
+        if (decoded is List) {
+          roleplayBlocks = decoded
+              .whereType<Map<String, dynamic>>()
+              .map(JournalBlock.fromJson)
+              .toList();
+        }
+      } on FormatException {
+        roleplayBlocks = [];
+      }
+    }
     return StudioCharacter(
       id: row['id'] as int?,
       name: row['name'] as String? ?? '',
@@ -442,6 +524,16 @@ class StudioCharacter {
       speciesUrl: row['species_url'] as String? ?? '',
       adoptTerms: row['adopt_terms'] as String? ?? '',
       infoBlocks: infoBlocks,
+      isRoleplay:
+          (row['is_roleplay'] as int? ?? 0) != 0 ||
+          CharacterType.fromName(row['type'] as String?) ==
+              CharacterType.roleplay,
+      roleplaySkills: roleplaySkills,
+      roleplayCurrency: row['roleplay_currency'] as String? ?? '',
+      roleplayEnemies: row['roleplay_enemies'] as String? ?? '',
+      roleplayAllies: row['roleplay_allies'] as String? ?? '',
+      roleplayMissions: row['roleplay_missions'] as String? ?? '',
+      roleplayBlocks: roleplayBlocks,
       createdAt: parseDate(row['created_at']),
       updatedAt: parseDate(row['updated_at']),
     );
@@ -550,6 +642,21 @@ class StudioCharacter {
   /// reorderable, in user order (Okami, 2026-12-07).
   final List<JournalBlock> infoBlocks;
 
+  /// Roleplay checkbox for Fursona/Ponysona/OC: also appears
+  /// in Roleplay Characters and enables the role fields.
+  /// Roleplay-type characters always count as roleplay.
+  final bool isRoleplay;
+  final List<RoleplaySkill> roleplaySkills;
+  final String roleplayCurrency;
+  final String roleplayEnemies;
+  final String roleplayAllies;
+  final String roleplayMissions;
+
+  /// System-specific sections as configurable Journal blocks.
+  final List<JournalBlock> roleplayBlocks;
+
+  bool get roleplayEnabled => isRoleplay || type == CharacterType.roleplay;
+
   final DateTime createdAt;
 
   final DateTime updatedAt;
@@ -594,6 +701,17 @@ class StudioCharacter {
     'extra_fields': jsonEncode(
       infoBlocks.map((block) => block.toJson()).toList(),
     ),
+    'is_roleplay': isRoleplay ? 1 : 0,
+    'roleplay_skills': jsonEncode(
+      roleplaySkills.map((skill) => skill.toJson()).toList(),
+    ),
+    'roleplay_currency': roleplayCurrency,
+    'roleplay_enemies': roleplayEnemies,
+    'roleplay_allies': roleplayAllies,
+    'roleplay_missions': roleplayMissions,
+    'roleplay_blocks': jsonEncode(
+      roleplayBlocks.map((block) => block.toJson()).toList(),
+    ),
     'created_at': createdAt.toIso8601String(),
     'updated_at': updatedAt.toIso8601String(),
   };
@@ -630,6 +748,13 @@ class StudioCharacter {
     String? speciesUrl,
     String? adoptTerms,
     List<JournalBlock>? infoBlocks,
+    bool? isRoleplay,
+    List<RoleplaySkill>? roleplaySkills,
+    String? roleplayCurrency,
+    String? roleplayEnemies,
+    String? roleplayAllies,
+    String? roleplayMissions,
+    List<JournalBlock>? roleplayBlocks,
     bool clearReferenceSheet = false,
     DateTime? createdAt,
     DateTime? updatedAt,
@@ -675,6 +800,13 @@ class StudioCharacter {
     speciesUrl: speciesUrl ?? this.speciesUrl,
     adoptTerms: adoptTerms ?? this.adoptTerms,
     infoBlocks: infoBlocks ?? this.infoBlocks,
+    isRoleplay: isRoleplay ?? this.isRoleplay,
+    roleplaySkills: roleplaySkills ?? this.roleplaySkills,
+    roleplayCurrency: roleplayCurrency ?? this.roleplayCurrency,
+    roleplayEnemies: roleplayEnemies ?? this.roleplayEnemies,
+    roleplayAllies: roleplayAllies ?? this.roleplayAllies,
+    roleplayMissions: roleplayMissions ?? this.roleplayMissions,
+    roleplayBlocks: roleplayBlocks ?? this.roleplayBlocks,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
   );
