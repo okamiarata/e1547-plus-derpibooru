@@ -149,6 +149,7 @@ void main() {
       expect(post.isFavorited, isTrue);
       expect(post.sources, ['https://www.pixiv.net/artworks/123456789']);
       expect(post.relationships.hasChildren, isTrue);
+      expect(isPixivPartialPost(post), isTrue);
       expect(post.relationships.children, [
         pixivPagePostId(123456789, 1),
         pixivPagePostId(123456789, 2),
@@ -188,6 +189,8 @@ void main() {
       expect(post.commentCount, 6);
       expect(post.description, contains('First line\nSecond line'));
       expect(post.relationships.children, hasLength(2));
+      expect(isPixivPartialPost(post), isFalse);
+      expect(post.createdAt.year, greaterThan(2000));
     });
 
     test('detail page is a synthetic child with its own image', () {

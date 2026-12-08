@@ -51,6 +51,17 @@ extension PostQuerying on PostClient {
               isSoFurryPartialPost(incoming) && !isSoFurryPartialPost(existing)
               ? existing
               : incoming
+        : isPixivHost(identity.host)
+        ? (existing, incoming) =>
+              isPixivPartialPost(incoming) && !isPixivPartialPost(existing)
+              ? existing
+              : incoming
+        : isAnthroArtHost(identity.host)
+        ? (existing, incoming) =>
+              isAnthroArtPartialPost(incoming) &&
+                  !isAnthroArtPartialPost(existing)
+              ? existing
+              : incoming
         : null,
   );
 
@@ -67,7 +78,17 @@ extension PostQuerying on PostClient {
       isFursuitDbHost(identity.host) ||
       isTailspaceHost(identity.host) ||
       isWildDreamHost(identity.host) ||
-      isSoFurryHost(identity.host);
+      isSoFurryHost(identity.host) ||
+      // List/ranking cards are partials on these too: opening
+      // the detail must fetch the full post, never serve the
+      // seeded card from the stale window (Pixiv phone
+      // evidence 2026-12-07: 0/0, epoch, no tags).
+      isPixivHost(identity.host) ||
+      isAnthroArtHost(identity.host) ||
+      isFurPicHost(identity.host) ||
+      isDeviantArtHost(identity.host) ||
+      isYerfHost(identity.host) ||
+      isRedditHost(identity.host);
 
   Query<Post> useGet({required int id, bool? vendored}) => Query(
     cache: queryCache,

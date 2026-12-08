@@ -99,6 +99,14 @@ List<String> _detailTags(Object? value) {
   return tags;
 }
 
+/// Whether [post] is only a Pixiv list/ranking card, not the
+/// full detail: cards carry no stats/date/tags (ranking) or
+/// truncated description, marked by null pools; the detail
+/// mapper sets an empty pool list. Phone evidence
+/// 2026-12-07: ranking card showed as detail with 0/0, epoch
+/// date, 0 B and no tags/description body.
+bool isPixivPartialPost(Post post) => post.pools == null;
+
 List<int> _childrenOf(int illustId, int pageCount) => [
   for (int page = 1; page < pageCount; page++) pixivPagePostId(illustId, page),
 ];
@@ -286,7 +294,27 @@ Post? pixivPostFromDetail(
   // the plain-text detail view.
   description = description
       .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n')
+      // Keep link targets visible: Pixiv descriptions carry
+      // shop/event URLs the plain-text view must not drop.
+      .replaceAllMapped(
+        RegExp(r'<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>', caseSensitive: false),
+        (match) {
+          final String href = match.group(1) ?? '';
+          final String text = (match.group(2) ?? '').replaceAll(
+            RegExp(r'<[^>]+>'),
+            '',
+          );
+          return text.trim().isEmpty || text.trim() == href
+              ? href
+              : '$text ($href)';
+        },
+      )
       .replaceAll(RegExp(r'<[^>]+>'), '')
+      .replaceAll('&amp;', '&')
+      .replaceAll('&lt;', '<')
+      .replaceAll('&gt;', '>')
+      .replaceAll('&quot;', '"')
+      .replaceAll('&#39;', "'")
       .trim();
   final ({bool bookmarked, int? bookmarkId}) bookmark = pixivBookmarkState(
     body,
@@ -320,7 +348,7 @@ Post? pixivPostFromDetail(
       if (page > 0) 'Page ${page + 1} of $pageCount.',
     ].where((s) => s.isNotEmpty).join('\n\n'),
     sources: [pixivArtworkUrl(id)],
-    pools: null,
+    pools: const [],
     relationships: Relationships(
       parentId: page > 0 ? id : null,
       hasChildren: page == 0 && pageCount > 1,

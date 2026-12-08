@@ -32,7 +32,11 @@ class PostLoadingPage extends StatelessWidget {
                 (isWildDreamHost(client.identity.host) &&
                     isWildDreamPartialPost(data)) ||
                 (isSoFurryHost(client.identity.host) &&
-                    isSoFurryPartialPost(data)));
+                    isSoFurryPartialPost(data)) ||
+                (isPixivHost(client.identity.host) &&
+                    isPixivPartialPost(data)) ||
+                (isAnthroArtHost(client.identity.host) &&
+                    isAnthroArtPartialPost(data)));
         final Object? error = state.error;
         return LoadingPage(
           isLoading:

@@ -321,6 +321,11 @@ Post? anthroArtPostFromItem(
   }
 }
 
+/// Whether [post] is only an anthro.art list card (epoch
+/// date, no author), not the full detail.
+bool isAnthroArtPartialPost(Post post) =>
+    post.createdAt.millisecondsSinceEpoch == 0 && post.uploaderName == null;
+
 /// Parses an anthro.art date (`Sep 24th, 2026 @ 3:45AM`), or
 /// `null` when it does not match that shape.
 DateTime? anthroArtParseDate(String text) {

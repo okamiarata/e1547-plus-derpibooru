@@ -104,6 +104,9 @@ const Set<String> faviconHosts = {
   'web.archive.org',
   'wordpress.com',
   'wikimedia.org',
+  'anthro.art',
+  'wilddream.net',
+  'db.fursuit.me',
 };
 
 const Map<String, String> faviconAliases = {
