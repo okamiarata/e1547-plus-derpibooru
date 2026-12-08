@@ -27,6 +27,7 @@ void main() {
           'https://globalfurrytv.news.blog/feed/',
           FeedCategory.news,
         ),
+        'Dogpatch Press': ('https://dogpatch.press/feed/', FeedCategory.news),
         'Flayrah': ('https://www.flayrah.com/rss.xml', FeedCategory.news),
         'Canterlot Comics': (
           'https://www.canterlotcomics.com/news/rss',
@@ -92,6 +93,14 @@ void main() {
       );
       expect(gftv.note, contains('WordPress RSS'));
       expect(gftv.note, contains('Aug 2026'));
+    });
+
+    test('Dogpatch Press carries its recency note', () {
+      final FeedRecommendation dogpatch = recommendedFeeds.singleWhere(
+        (recommendation) => recommendation.name == 'Dogpatch Press',
+      );
+      expect(dogpatch.note, contains('WordPress RSS'));
+      expect(dogpatch.note, contains('Sep 2026'));
     });
 
     test('Canterlot Comics says its items are text-only', () {
