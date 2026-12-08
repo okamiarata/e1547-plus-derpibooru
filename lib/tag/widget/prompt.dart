@@ -55,6 +55,10 @@ Future<void> showTagSearchPrompt({
             children: [
               if (canSearch) TagSearchActions(tag: tag),
               TagListActions(tag: tag),
+              ContentMarkButtons(
+                host: context.read<Client>().identity.host,
+                tag: tag,
+              ),
             ],
           ),
         ),
@@ -117,6 +121,10 @@ class TagSearchInfoChild extends StatelessWidget {
           children: [
             if (canSearch) TagSearchActions(tag: tag),
             TagListActions(tag: tag),
+            ContentMarkButtons(
+              host: context.read<Client>().identity.host,
+              tag: tag,
+            ),
           ],
         ),
       );

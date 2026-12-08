@@ -355,6 +355,15 @@ class UserInfo extends StatelessWidget {
         builder: (context) => Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            // Local NSFW/AI marks for this artist on this
+            // source (never written to the account).
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: ContentMarkButtons(
+                host: client.identity.host,
+                artist: user.name,
+              ),
+            ),
             if (user.about?.bio case final bio? when bio.isNotEmpty)
               Card(
                 child: ExpandablePanel(

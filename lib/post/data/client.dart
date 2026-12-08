@@ -3378,12 +3378,37 @@ class PostClient {
         payload = guestPayload;
       }
     }
-    final List<Post> posts = soFurryPostsFromDetail(
-      payload,
-      submissionId: ref.submissionId,
-      listPost: _soFurryPosts[soFurryPostId(ref.submissionId)],
-      signedIn: soFurrySession.session != null,
-    );
+    final Post? listPost = _soFurryPosts[soFurryPostId(ref.submissionId)];
+    List<Post> posts;
+    if (soFurrySubmissionFromPayload(payload, submissionId: ref.submissionId) !=
+        null) {
+      posts = soFurryPostsFromDetail(
+        payload,
+        submissionId: ref.submissionId,
+        listPost: listPost,
+        signedIn: soFurrySession.session != null,
+      );
+    } else {
+      // The .data payload carried no submission even though
+      // the grid showed it (phone evidence 2026-12-08): read
+      // the submission page itself with the same PAT/OAuth
+      // Bearer <redacted> (never mixed, never exposed) and parse its
+      // embedded payload / OpenGraph merge. Its error
+      // distinguishes Adult-gated from deleted/private.
+      final Object? html = await soFurryJsonGet(
+        dio,
+        '$soFurryBaseUrl/s/${ref.submissionId}',
+        session: soFurrySession.session,
+        cancelToken: cancelToken,
+        preferSession: true,
+      );
+      posts = soFurryPostsFromDetailHtml(
+        html?.toString() ?? '',
+        submissionId: ref.submissionId,
+        listPost: listPost,
+        signedIn: soFurrySession.session != null,
+      );
+    }
     for (final Post post in posts) {
       _soFurryPosts[post.id] = post;
     }

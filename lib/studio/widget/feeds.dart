@@ -557,163 +557,170 @@ class _FeedsPageState extends State<FeedsPage> {
       // on this first route and the menu is unreachable.
       drawer: const RouterDrawer(),
       body: LimitedWidthLayout.builder(
-        builder: (context) => ValueListenableBuilder<int>(
-          valueListenable: FeedRepository.version,
-          builder: (context, _, _) => FutureBuilder<_FeedsData>(
-            future: _dataFuture,
-            builder: (context, snapshot) {
-              if (snapshot.connectionState == ConnectionState.waiting) {
-                return const Center(child: HexagonalLoadingIndicator());
-              }
-              if (snapshot.hasError) {
-                return const IconMessage(
-                  icon: Icon(Icons.warning_amber),
-                  title: Text('Failed to load the feeds'),
+        builder: (context) => ListenableBuilder(
+          listenable: Listenable.merge([
+            nsfwHiddenSwitch,
+            aiHiddenSwitch,
+            ContentMarks.instance.version,
+          ]),
+          builder: (context, _) => ValueListenableBuilder<int>(
+            valueListenable: FeedRepository.version,
+            builder: (context, _, _) => FutureBuilder<_FeedsData>(
+              future: _dataFuture,
+              builder: (context, snapshot) {
+                if (snapshot.connectionState == ConnectionState.waiting) {
+                  return const Center(child: HexagonalLoadingIndicator());
+                }
+                if (snapshot.hasError) {
+                  return const IconMessage(
+                    icon: Icon(Icons.warning_amber),
+                    title: Text('Failed to load the feeds'),
+                  );
+                }
+                final _FeedsData data =
+                    snapshot.data ?? const _FeedsData(feeds: [], loads: []);
+                // A journal or story edit since the last full load
+                // replaces only the journals/stories of the
+                // stream (see [_refreshJournals] and
+                // [_refreshStories]) — the feeds are untouched.
+                final _FeedsData effective =
+                    _journalsOverride == null && _storiesOverride == null
+                    ? data
+                    : _FeedsData(
+                        feeds: data.feeds,
+                        loads: data.loads,
+                        journals: _journalsOverride ?? data.journals,
+                        stories: _storiesOverride ?? data.stories,
+                      );
+                // The empty state only shows when there is nothing
+                // at all to read — journals or stories alone are
+                // a stream too, even with no feed subscribed.
+                if (effective.feeds.isEmpty &&
+                    effective.journals.isEmpty &&
+                    effective.stories.isEmpty) {
+                  return _emptyState(context);
+                }
+                final List<_FeedLoad> visible = _visibleLoads(effective);
+                final List<StudioNote> visibleJournals = _visibleJournals(
+                  effective,
                 );
-              }
-              final _FeedsData data =
-                  snapshot.data ?? const _FeedsData(feeds: [], loads: []);
-              // A journal or story edit since the last full load
-              // replaces only the journals/stories of the
-              // stream (see [_refreshJournals] and
-              // [_refreshStories]) — the feeds are untouched.
-              final _FeedsData effective =
-                  _journalsOverride == null && _storiesOverride == null
-                  ? data
-                  : _FeedsData(
-                      feeds: data.feeds,
-                      loads: data.loads,
-                      journals: _journalsOverride ?? data.journals,
-                      stories: _storiesOverride ?? data.stories,
-                    );
-              // The empty state only shows when there is nothing
-              // at all to read — journals or stories alone are
-              // a stream too, even with no feed subscribed.
-              if (effective.feeds.isEmpty &&
-                  effective.journals.isEmpty &&
-                  effective.stories.isEmpty) {
-                return _emptyState(context);
-              }
-              final List<_FeedLoad> visible = _visibleLoads(effective);
-              final List<StudioNote> visibleJournals = _visibleJournals(
-                effective,
-              );
-              final List<CharacterStory> visibleStories = _visibleStories(
-                effective,
-              );
-              // The category chips cover every kind in the
-              // stream: a feed's category, a journal's and a
-              // story's (both picked at creation).
-              final List<FeedCategory> present = {
-                ...effective.feeds.map((feed) => feed.category),
-                ...effective.journals.map((journal) => journal.category),
-                ...effective.stories.map((story) => story.category),
-              }.toList();
-              // One merged chronological stream (not grouped by
-              // feed): the card carries the feed icon + name, so
-              // the group headers are redundant. Failed feeds
-              // still get their error card, above the stream —
-              // one dead feed must not hide the others.
-              final List<_StreamRow> merged = _mergedItems(
-                visible,
-                visibleJournals,
-                visibleStories,
-              );
-              final List<_FeedLoad> failed = visible
-                  .where((load) => load.error != null)
-                  .toList();
-              return ListView(
-                padding: LimitedWidthLayout.of(
-                  context,
-                ).padding.add(defaultActionListPadding),
-                children: [
-                  // Shortcuts to the saved sections (the same
-                  // pages the drawer entries open): three small
-                  // buttons above the stream, no clutter.
-                  Row(
-                    children: [
-                      OutlinedButton.icon(
-                        onPressed: () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (context) => const FeedFavoritesPage(),
+                final List<CharacterStory> visibleStories = _visibleStories(
+                  effective,
+                );
+                // The category chips cover every kind in the
+                // stream: a feed's category, a journal's and a
+                // story's (both picked at creation).
+                final List<FeedCategory> present = {
+                  ...effective.feeds.map((feed) => feed.category),
+                  ...effective.journals.map((journal) => journal.category),
+                  ...effective.stories.map((story) => story.category),
+                }.toList();
+                // One merged chronological stream (not grouped by
+                // feed): the card carries the feed icon + name, so
+                // the group headers are redundant. Failed feeds
+                // still get their error card, above the stream —
+                // one dead feed must not hide the others.
+                final List<_StreamRow> merged = _mergedItems(
+                  visible,
+                  visibleJournals,
+                  visibleStories,
+                );
+                final List<_FeedLoad> failed = visible
+                    .where((load) => load.error != null)
+                    .toList();
+                return ListView(
+                  padding: LimitedWidthLayout.of(
+                    context,
+                  ).padding.add(defaultActionListPadding),
+                  children: [
+                    // Shortcuts to the saved sections (the same
+                    // pages the drawer entries open): three small
+                    // buttons above the stream, no clutter.
+                    Row(
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (context) => const FeedFavoritesPage(),
+                            ),
                           ),
+                          icon: const Icon(Icons.favorite, size: 18),
+                          label: const Text('Favorites'),
                         ),
-                        icon: const Icon(Icons.favorite, size: 18),
-                        label: const Text('Favorites'),
-                      ),
-                      const SizedBox(width: 8),
-                      OutlinedButton.icon(
-                        onPressed: () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (context) => const FeedHistoryPage(),
+                        const SizedBox(width: 8),
+                        OutlinedButton.icon(
+                          onPressed: () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (context) => const FeedHistoryPage(),
+                            ),
                           ),
+                          icon: const Icon(Icons.history, size: 18),
+                          label: const Text('History'),
                         ),
-                        icon: const Icon(Icons.history, size: 18),
-                        label: const Text('History'),
-                      ),
-                      const SizedBox(width: 8),
-                      OutlinedButton.icon(
-                        onPressed: () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (context) => const FeedSavedPage(),
+                        const SizedBox(width: 8),
+                        OutlinedButton.icon(
+                          onPressed: () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (context) => const FeedSavedPage(),
+                            ),
                           ),
+                          icon: const Icon(Icons.download, size: 18),
+                          label: const Text('Saved'),
                         ),
-                        icon: const Icon(Icons.download, size: 18),
-                        label: const Text('Saved'),
-                      ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    // The Saved chip is always present (it is a
+                    // view, not a category): the chips row shows
+                    // even with a single category.
+                    _filterChips(present),
+                    if (_savedOnly)
+                      _savedStream()
+                    else ...[
+                      for (final _FeedLoad load in failed) _errorCard(load),
+                      if (merged.isEmpty && failed.isEmpty)
+                        const Card(
+                          child: ListTile(
+                            leading: Icon(Icons.inbox),
+                            title: Text('No items yet'),
+                            subtitle: Text(
+                              'These feeds published nothing the app could read.',
+                            ),
+                          ),
+                        )
+                      else
+                        for (final _StreamRow row in merged)
+                          if (row.journal != null)
+                            // A journal row renders with its journal
+                            // card — the same card the Journal page
+                            // and the Favorites page use, with its
+                            // own like heart and "+" quick-save.
+                            // Tapping it opens the journal detail
+                            // (the card's default tap).
+                            JournalEntryCard(
+                              key: ValueKey('journal:${row.journal!.id}'),
+                              note: row.journal!,
+                            )
+                          else if (row.story != null)
+                            // A story row renders with its story
+                            // card — the same card the Stories list
+                            // uses. Tapping it opens the story
+                            // detail (the card's default tap).
+                            StoryCard(
+                              key: ValueKey('story:${row.story!.id}'),
+                              story: row.story!,
+                            )
+                          else
+                            FeedItemCard(
+                              key: ValueKey(row.item!.link),
+                              item: row.item!,
+                              readerContentBuilder: widget.readerContentBuilder,
+                            ),
                     ],
-                  ),
-                  const SizedBox(height: 8),
-                  // The Saved chip is always present (it is a
-                  // view, not a category): the chips row shows
-                  // even with a single category.
-                  _filterChips(present),
-                  if (_savedOnly)
-                    _savedStream()
-                  else ...[
-                    for (final _FeedLoad load in failed) _errorCard(load),
-                    if (merged.isEmpty && failed.isEmpty)
-                      const Card(
-                        child: ListTile(
-                          leading: Icon(Icons.inbox),
-                          title: Text('No items yet'),
-                          subtitle: Text(
-                            'These feeds published nothing the app could read.',
-                          ),
-                        ),
-                      )
-                    else
-                      for (final _StreamRow row in merged)
-                        if (row.journal != null)
-                          // A journal row renders with its journal
-                          // card — the same card the Journal page
-                          // and the Favorites page use, with its
-                          // own like heart and "+" quick-save.
-                          // Tapping it opens the journal detail
-                          // (the card's default tap).
-                          JournalEntryCard(
-                            key: ValueKey('journal:${row.journal!.id}'),
-                            note: row.journal!,
-                          )
-                        else if (row.story != null)
-                          // A story row renders with its story
-                          // card — the same card the Stories list
-                          // uses. Tapping it opens the story
-                          // detail (the card's default tap).
-                          StoryCard(
-                            key: ValueKey('story:${row.story!.id}'),
-                            story: row.story!,
-                          )
-                        else
-                          FeedItemCard(
-                            key: ValueKey(row.item!.link),
-                            item: row.item!,
-                            readerContentBuilder: widget.readerContentBuilder,
-                          ),
                   ],
-                ],
-              );
-            },
+                );
+              },
+            ),
           ),
         ),
       ),
@@ -808,7 +815,25 @@ class _FeedsPageState extends State<FeedsPage> {
     final List<_StreamRow> merged = [
       for (final _FeedLoad load in loads)
         for (final FeedItem item in load.items)
-          (item: item, feed: load.feed, journal: null, story: null),
+          // Temporary NSFW-off filter: NSFW-flagged feed items
+          // leave the stream while the switch is off and come
+          // back when it is on; subscriptions are untouched.
+          if (!(nsfwHiddenSwitch.value &&
+                  (item.nsfw ||
+                      ContentMarks.instance.postMarked(
+                        host: Uri.tryParse(item.link)?.host ?? '',
+                        tags: item.tags,
+                        artist: null,
+                        ai: false,
+                      ))) &&
+              !(aiHiddenSwitch.value &&
+                  ContentMarks.instance.postMarked(
+                    host: Uri.tryParse(item.link)?.host ?? '',
+                    tags: item.tags,
+                    artist: null,
+                    ai: true,
+                  )))
+            (item: item, feed: load.feed, journal: null, story: null),
       for (final StudioNote journal in journals)
         (item: null, feed: null, journal: journal, story: null),
       for (final CharacterStory story in stories)

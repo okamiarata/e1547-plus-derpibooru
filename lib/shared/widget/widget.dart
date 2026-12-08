@@ -7,6 +7,7 @@ export 'bubble.dart';
 export 'button.dart';
 export 'card.dart';
 export 'checkbox.dart';
+export 'content_marks.dart';
 export 'date.dart';
 export 'dimmed.dart';
 export 'dismiss.dart';

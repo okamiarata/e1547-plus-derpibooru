@@ -1,0 +1,130 @@
+import 'package:flutter/foundation.dart';
+import 'package:notified_preferences/notified_preferences.dart';
+
+/// User marks on tags and artists (Okami 2026-12-08): a tag or
+/// artist can be marked NSFW or AI content. While the matching
+/// global switch is off (NSFW off / AI off) marked content
+/// joins the temporary blacklist; with the switch on it shows
+/// again. Marks persist locally, are keyed per source host so
+/// a homonym on another source is not blocked, and are NOT
+/// the permanent denylist — subscriptions and data stay.
+class ContentMarks {
+  ContentMarks._();
+
+  static final ContentMarks instance = ContentMarks._();
+
+  /// Bumps on every mark/unmark/load so filters rebuild.
+  final ValueNotifier<int> version = ValueNotifier<int>(0);
+
+  final Set<String> _nsfwTags = {};
+  final Set<String> _aiTags = {};
+  final Set<String> _nsfwArtists = {};
+  final Set<String> _aiArtists = {};
+
+  bool _loaded = false;
+
+  static String _hostKey(String host) {
+    String name = host.trim().toLowerCase();
+    final Uri? uri = Uri.tryParse(name);
+    if (uri != null && uri.host.isNotEmpty) {
+      name = uri.host;
+    } else {
+      name = name.split('/').first;
+    }
+    if (name.startsWith('www.')) name = name.substring(4);
+    return name;
+  }
+
+  static String normalizeName(String name) =>
+      name.trim().toLowerCase().replaceAll(RegExp(r'[\s-]+'), '_');
+
+  static String _key(String host, String name) =>
+      '${_hostKey(host)}|${normalizeName(name)}';
+
+  Future<void> load() async {
+    if (_loaded) return;
+    _loaded = true;
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      _nsfwTags.addAll(prefs.getStringList('marks.nsfwTags') ?? const []);
+      _aiTags.addAll(prefs.getStringList('marks.aiTags') ?? const []);
+      _nsfwArtists.addAll(prefs.getStringList('marks.nsfwArtists') ?? const []);
+      _aiArtists.addAll(prefs.getStringList('marks.aiArtists') ?? const []);
+      version.value++;
+    } on Object {
+      // Marks are a local convenience; never block startup.
+    }
+  }
+
+  Future<void> _save() async {
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList('marks.nsfwTags', _nsfwTags.toList());
+      await prefs.setStringList('marks.aiTags', _aiTags.toList());
+      await prefs.setStringList('marks.nsfwArtists', _nsfwArtists.toList());
+      await prefs.setStringList('marks.aiArtists', _aiArtists.toList());
+    } on Object {
+      // In-memory marks still apply this run.
+    }
+  }
+
+  bool isTagMarked({
+    required String host,
+    required String tag,
+    required bool ai,
+  }) => (ai ? _aiTags : _nsfwTags).contains(_key(host, tag));
+
+  bool isArtistMarked({
+    required String host,
+    required String artist,
+    required bool ai,
+  }) => (ai ? _aiArtists : _nsfwArtists).contains(_key(host, artist));
+
+  Future<void> toggleTag({
+    required String host,
+    required String tag,
+    required bool ai,
+  }) async {
+    final Set<String> set = ai ? _aiTags : _nsfwTags;
+    final String key = _key(host, tag);
+    if (!set.remove(key)) set.add(key);
+    version.value++;
+    await _save();
+  }
+
+  Future<void> toggleArtist({
+    required String host,
+    required String artist,
+    required bool ai,
+  }) async {
+    final Set<String> set = ai ? _aiArtists : _nsfwArtists;
+    final String key = _key(host, artist);
+    if (!set.remove(key)) set.add(key);
+    version.value++;
+    await _save();
+  }
+
+  /// Marked entries as `host|name` keys, sorted, for the
+  /// Settings → Blacklist local sections.
+  List<String> markedTags({required bool ai}) =>
+      (ai ? _aiTags : _nsfwTags).toList()..sort();
+
+  List<String> markedArtists({required bool ai}) =>
+      (ai ? _aiArtists : _nsfwArtists).toList()..sort();
+
+  /// Whether a post's tags/artist carry a mark of [ai] kind on
+  /// [host].
+  bool postMarked({
+    required String host,
+    required Iterable<String> tags,
+    required String? artist,
+    required bool ai,
+  }) {
+    if (tags.any((tag) => isTagMarked(host: host, tag: tag, ai: ai))) {
+      return true;
+    }
+    return artist != null &&
+        artist.isNotEmpty &&
+        isArtistMarked(host: host, artist: artist, ai: ai);
+  }
+}

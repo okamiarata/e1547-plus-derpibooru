@@ -6,7 +6,19 @@ import 'package:flutter/foundation.dart';
 import 'package:notified_preferences/notified_preferences.dart';
 
 class Settings extends NotifiedSettings {
-  Settings(super.preferences);
+  Settings(super.preferences) {
+    // Mirror the NSFW switch for code without widget-tree
+    // access to Settings (post filter, feed stream): the
+    // temporary NSFW-off blacklist follows it live, and cached
+    // lists invalidate on toggle.
+    void syncNsfwSwitch() => nsfwHiddenSwitch.value = hideNsfwPublished.value;
+    hideNsfwPublished.addListener(syncNsfwSwitch);
+    syncNsfwSwitch();
+    void syncAiSwitch() => aiHiddenSwitch.value = !aiEnabled.value;
+    aiEnabled.addListener(syncAiSwitch);
+    syncAiSwitch();
+    ContentMarks.instance.load();
+  }
 
   static Future<Settings> getInstance() async =>
       Settings(await SharedPreferences.getInstance());

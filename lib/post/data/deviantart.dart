@@ -133,8 +133,9 @@ Post? deviantArtPostFromRssItem(XmlElement item) {
       ext: file == null ? 'txt' : _extensionOf(file),
       size: 0,
       variants: null,
-      // Tags are not in the RSS: the detail fetch fills them.
-      tags: const {'general': []},
+      // Tags ride in media:keywords when the feed carries
+      // them (often empty); the detail fetch fills the rest.
+      tags: {'general': _oEmbedTags(_childText(item, 'media:keywords'))},
       uploaderId: 0,
       uploaderName: author.isEmpty ? null : author,
       createdAt: createdAt,
@@ -210,7 +211,7 @@ Post deviantArtPostFromOEmbed(
   final int height = _intOf(json['height']) ?? listPost?.height ?? 0;
   final String? thumbnailUrl = json['thumbnail_url']?.toString();
 
-  final List<String> tags = _oEmbedTags(json['tags']?.toString());
+  final List<String> tags = _deviantArtTags(json['tags']);
   final Map<String, dynamic> statistics =
       (json['community'] as Map<String, dynamic>?)?['statistics']
           as Map<String, dynamic>? ??
@@ -263,16 +264,42 @@ Post deviantArtPostFromOEmbed(
 
 /// The oEmbed `tags` string (`"fanart, digitalpainting, ..."`)
 /// as a de-duplicated list, in first-seen order.
-List<String> _oEmbedTags(String? tags) {
+List<String> _oEmbedTags(String? tags) => _deviantArtTags(tags);
+
+/// DeviantArt tags in every shape the adapters receive: the
+/// oEmbed comma string, a list of strings, or a list of
+/// `{tag_name: ...}` maps (OAuth metadata). De-duplicated,
+/// first-seen order; empty when absent.
+List<String> _deviantArtTags(Object? raw) {
   final List<String> result = [];
   final Set<String> seen = {};
-  if (tags == null) return result;
-  for (final String tag in tags.split(',')) {
-    final String trimmed = tag.trim();
-    if (trimmed.isNotEmpty && seen.add(trimmed)) result.add(trimmed);
+  void add(String? value) {
+    if (value == null) return;
+    for (final String part in value.split(',')) {
+      final String trimmed = part.trim();
+      if (trimmed.isNotEmpty && seen.add(trimmed)) result.add(trimmed);
+    }
+  }
+
+  if (raw is String) {
+    add(raw);
+  } else if (raw is List) {
+    for (final Object? tag in raw) {
+      if (tag is Map) {
+        add(tag['tag_name']?.toString() ?? tag['name']?.toString());
+      } else {
+        add(tag?.toString());
+      }
+    }
   }
   return result;
 }
+
+/// A DeviantArt list partial: RSS/API list items carry no tags
+/// (or only feed keywords); the detail fetch (oEmbed guest /
+/// deviation+metadata OAuth) fills them. Used to keep a list
+/// seed from overwriting a fetched detail in the post cache.
+bool isDeviantArtPartialPost(Post post) => post.allTags.isEmpty;
 
 XmlElement? _child(XmlElement element, String qualifiedName) {
   for (final XmlNode child in element.children) {
@@ -436,17 +463,7 @@ List<Post> deviantArtPostsFromApiPage(List<Map<String, dynamic>> results) =>
 /// Merges `deviation/metadata` onto an API list post: tags
 /// (all `general`), the real description and fresh stats.
 Post deviantArtPostWithMetadata(Post post, Map<String, dynamic> metadata) {
-  final List<String> tags = [];
-  final Set<String> seen = {};
-  final Object? rawTags = metadata['tags'];
-  if (rawTags is List) {
-    for (final Object? tag in rawTags) {
-      final String? name = tag is Map
-          ? _nonEmpty(tag['tag_name'])
-          : _nonEmpty(tag);
-      if (name != null && seen.add(name)) tags.add(name);
-    }
-  }
+  final List<String> tags = _deviantArtTags(metadata['tags']);
   final Map<String, dynamic> stats =
       metadata['stats'] as Map<String, dynamic>? ?? const {};
   final int favourites = _intOf(stats['favourites']) ?? post.favCount;

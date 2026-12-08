@@ -91,7 +91,11 @@ class _PostDetailGalleryState extends State<PostDetailGallery>
                   (isWildDreamHost(context.read<Client>().identity.host) &&
                       isWildDreamPartialPost(post)) ||
                   (isSoFurryHost(context.read<Client>().identity.host) &&
-                      isSoFurryPartialPost(post))) {
+                      isSoFurryPartialPost(post)) ||
+                  // DeviantArt list items carry no tags: the
+                  // detail fetch (oEmbed/metadata) fills them,
+                  // so never render the seeded list post.
+                  isDeviantArtHost(context.read<Client>().identity.host)) {
                 return PostLoadingPage(id);
               }
               return PostDetail(post: post);
@@ -147,7 +151,8 @@ class _PostDetailGalleryState extends State<PostDetailGallery>
                             ) &&
                             isWildDreamPartialPost(item)) ||
                         (isSoFurryHost(context.read<Client>().identity.host) &&
-                            isSoFurryPartialPost(item))
+                            isSoFurryPartialPost(item)) ||
+                        isDeviantArtHost(context.read<Client>().identity.host)
                     ? PostLoadingPage(item.id)
                     : SubScrollController(
                         builder: (context, scrollController) =>

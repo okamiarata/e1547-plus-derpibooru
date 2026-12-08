@@ -62,6 +62,12 @@ extension PostQuerying on PostClient {
                   !isAnthroArtPartialPost(existing)
               ? existing
               : incoming
+        : isDeviantArtHost(identity.host)
+        ? (existing, incoming) =>
+              isDeviantArtPartialPost(incoming) &&
+                  !isDeviantArtPartialPost(existing)
+              ? existing
+              : incoming
         : null,
   );
 

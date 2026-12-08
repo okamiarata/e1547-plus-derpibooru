@@ -4,6 +4,134 @@ import 'package:e1547/tag/tag.dart';
 import 'package:e1547/traits/traits.dart';
 import 'package:flutter/material.dart';
 
+/// Local NSFW / AI Content mark sections (Settings →
+/// Blacklist): tags and artists marked in FluffyHoof only.
+/// Editing here never writes to the source account or its
+/// real blacklist; entries sync with the tag/artist About
+/// mark buttons through [ContentMarks].
+class LocalMarksSections extends StatelessWidget {
+  const LocalMarksSections({super.key, required this.host});
+
+  final String host;
+
+  @override
+  Widget build(BuildContext context) {
+    final ContentMarks marks = ContentMarks.instance;
+    return ValueListenableBuilder<int>(
+      valueListenable: marks.version,
+      builder: (context, _, _) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final bool ai in const [false, true]) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
+              child: Text(
+                ai ? 'AI Content' : 'NSFW',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 16),
+              child: Text(
+                'Local to FluffyHoof only — never saved to '
+                'your account.',
+              ),
+            ),
+            for (final String entry in marks.markedTags(ai: ai))
+              ListTile(
+                leading: const Icon(Icons.label_outline),
+                title: Text(entry.split('|').last),
+                subtitle: Text('Tag · ${entry.split('|').first}'),
+                trailing: IconButton(
+                  icon: const Icon(Icons.delete_outline),
+                  onPressed: () => marks.toggleTag(
+                    host: entry.split('|').first,
+                    tag: entry.split('|').last,
+                    ai: ai,
+                  ),
+                ),
+              ),
+            for (final String entry in marks.markedArtists(ai: ai))
+              ListTile(
+                leading: const Icon(Icons.person_outline),
+                title: Text(entry.split('|').last),
+                subtitle: Text('Artist · ${entry.split('|').first}'),
+                trailing: IconButton(
+                  icon: const Icon(Icons.delete_outline),
+                  onPressed: () => marks.toggleArtist(
+                    host: entry.split('|').first,
+                    artist: entry.split('|').last,
+                    ai: ai,
+                  ),
+                ),
+              ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                children: [
+                  TextButton.icon(
+                    icon: const Icon(Icons.add),
+                    label: const Text('Add tag'),
+                    onPressed: () => _add(context, ai: ai, artist: false),
+                  ),
+                  TextButton.icon(
+                    icon: const Icon(Icons.person_add_alt),
+                    label: const Text('Add artist'),
+                    onPressed: () => _add(context, ai: ai, artist: true),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Future<void> _add(
+    BuildContext context, {
+    required bool ai,
+    required bool artist,
+  }) async {
+    final TextEditingController controller = TextEditingController();
+    final String? value = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(
+          'Mark ${artist ? 'artist' : 'tag'} as ${ai ? 'AI' : 'NSFW'}',
+        ),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: InputDecoration(
+            labelText: artist ? 'Artist name' : 'Tag',
+            helperText: 'On $host, local to FluffyHoof only',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(controller.text.trim()),
+            child: const Text('Mark'),
+          ),
+        ],
+      ),
+    );
+    if (value == null || value.isEmpty) return;
+    final ContentMarks marks = ContentMarks.instance;
+    if (artist) {
+      if (!marks.isArtistMarked(host: host, artist: value, ai: ai)) {
+        await marks.toggleArtist(host: host, artist: value, ai: ai);
+      }
+    } else if (!marks.isTagMarked(host: host, tag: value, ai: ai)) {
+      await marks.toggleTag(host: host, tag: value, ai: ai);
+    }
+  }
+}
+
 class DenyListPage extends StatelessWidget {
   const DenyListPage({super.key});
 
@@ -77,63 +205,67 @@ class DenyListPage extends StatelessWidget {
                   onRefresh: () async {
                     await client.accounts.pull();
                   },
-                  child: denylist.isEmpty
-                      ? const Center(
+                  child: ListView(
+                    primary: true,
+                    padding: defaultActionListPadding.add(
+                      LimitedWidthLayout.of(context).padding,
+                    ),
+                    children: [
+                      if (denylist.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.all(24),
                           child: IconMessage(
                             icon: Icon(Icons.check),
                             title: Text('Your blacklist is empty'),
                           ),
-                        )
-                      : ListView.builder(
-                          primary: true,
-                          padding: defaultActionListPadding.add(
-                            LimitedWidthLayout.of(context).padding,
-                          ),
-                          itemCount: denylist.length,
-                          itemBuilder: (context, index) => DenylistTile(
-                            tag: denylist[index],
-                            onEdit: () {
-                              String tag = denylist[index];
-                              PromptActions.of(context).show(
+                        ),
+                      for (int index = 0; index < denylist.length; index++)
+                        DenylistTile(
+                          tag: denylist[index],
+                          onEdit: () {
+                            String tag = denylist[index];
+                            PromptActions.of(context).show(
+                              context,
+                              buildEditTextField(
                                 context,
-                                buildEditTextField(
-                                  context,
-                                  value: tag,
-                                  title: 'Edit tag',
-                                  submit: (value) async {
-                                    value = value.trim();
-                                    try {
-                                      if (value.isEmpty) {
-                                        await client.accounts.push(
-                                          traits: traits.copyWith(
-                                            denylist: List.of(denylist)
-                                              ..remove(tag),
-                                          ),
-                                        );
-                                      } else {
-                                        await client.accounts.push(
-                                          traits: traits.copyWith(
-                                            denylist: List.of(denylist)
-                                              ..[denylist.indexOf(tag)] = value,
-                                          ),
-                                        );
-                                      }
-                                    } on ClientException {
-                                      throw const ActionControllerException(
-                                        message: 'Failed to update blacklist!',
+                                value: tag,
+                                title: 'Edit tag',
+                                submit: (value) async {
+                                  value = value.trim();
+                                  try {
+                                    if (value.isEmpty) {
+                                      await client.accounts.push(
+                                        traits: traits.copyWith(
+                                          denylist: List.of(denylist)
+                                            ..remove(tag),
+                                        ),
+                                      );
+                                    } else {
+                                      await client.accounts.push(
+                                        traits: traits.copyWith(
+                                          denylist: List.of(denylist)
+                                            ..[denylist.indexOf(tag)] = value,
+                                        ),
                                       );
                                     }
-                                  },
-                                ),
-                              );
-                            },
-                            onDelete: () => client.accounts.push(
-                              traits: traits.copyWith(
-                                denylist: denylist..remove(denylist[index]),
+                                  } on ClientException {
+                                    throw const ActionControllerException(
+                                      message: 'Failed to update blacklist!',
+                                    );
+                                  }
+                                },
                               ),
+                            );
+                          },
+                          onDelete: () => client.accounts.push(
+                            traits: traits.copyWith(
+                              denylist: denylist..remove(denylist[index]),
                             ),
                           ),
                         ),
+                      LocalMarksSections(host: client.identity.host),
+                    ],
+                  ),
                 ),
               );
             },

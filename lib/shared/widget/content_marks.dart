@@ -1,0 +1,53 @@
+import 'package:e1547/shared/shared.dart';
+import 'package:flutter/material.dart';
+
+/// Mark/unmark buttons for a tag or artist as NSFW or AI
+/// content (local FluffyHoof marks only — never written to
+/// the source account). Shown in the tag info prompt and the
+/// artist About/Info.
+class ContentMarkButtons extends StatelessWidget {
+  const ContentMarkButtons({
+    super.key,
+    required this.host,
+    this.tag,
+    this.artist,
+  });
+
+  final String host;
+  final String? tag;
+  final String? artist;
+
+  @override
+  Widget build(BuildContext context) {
+    final ContentMarks marks = ContentMarks.instance;
+    return ValueListenableBuilder<int>(
+      valueListenable: marks.version,
+      builder: (context, _, _) {
+        Widget button({required bool ai, required String label}) {
+          final bool marked = tag != null
+              ? marks.isTagMarked(host: host, tag: tag!, ai: ai)
+              : marks.isArtistMarked(host: host, artist: artist ?? '', ai: ai);
+          return ActionButton(
+            icon: Icon(marked ? Icons.check_circle : Icons.circle_outlined),
+            label: Text(marked ? 'Marked $label' : 'Mark $label'),
+            onTap: () {
+              if (tag != null) {
+                marks.toggleTag(host: host, tag: tag!, ai: ai);
+              } else if (artist != null) {
+                marks.toggleArtist(host: host, artist: artist!, ai: ai);
+              }
+            },
+          );
+        }
+
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            button(ai: false, label: 'NSFW'),
+            button(ai: true, label: 'AI'),
+          ],
+        );
+      },
+    );
+  }
+}

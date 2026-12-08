@@ -280,6 +280,50 @@ void main() {
         ),
       );
     });
+    test('detail HTML fallback: embedded payload and OG merge', () {
+      final String html =
+          '<html><head><meta property="og:title" content="OG work">'
+          '<meta property="og:image" '
+          'content="https://sofurryfiles.com/og1.png"></head>'
+          '<body></body></html>';
+      final Post listPost = soFurryPostFromItem(item('og1'))!;
+      final List<Post> posts = soFurryPostsFromDetailHtml(
+        html,
+        submissionId: 'og1',
+        listPost: listPost,
+        signedIn: true,
+      );
+      expect(posts.single.file, 'https://sofurryfiles.com/og1.png');
+      // Adult-gated page distinguishes from deleted/private.
+      expect(
+        () => soFurryPostsFromDetailHtml(
+          '<html><body>Adult content</body></html>',
+          submissionId: 'og1',
+          signedIn: true,
+        ),
+        throwsA(
+          isA<SoFurryException>().having(
+            (e) => e.message,
+            'message',
+            contains('Adult content this account cannot see'),
+          ),
+        ),
+      );
+      expect(
+        () => soFurryPostsFromDetailHtml(
+          '<html><body>gone</body></html>',
+          submissionId: 'og1',
+          signedIn: true,
+        ),
+        throwsA(
+          isA<SoFurryException>().having(
+            (e) => e.message,
+            'message',
+            contains('deleted or private'),
+          ),
+        ),
+      );
+    });
   });
 
   group('client', () {

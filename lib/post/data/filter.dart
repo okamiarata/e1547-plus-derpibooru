@@ -1,6 +1,7 @@
 import 'package:e1547/client/client.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/query/query.dart';
+import 'package:e1547/shared/shared.dart';
 import 'package:flutter/foundation.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 
@@ -11,6 +12,13 @@ class PostFilter extends FilterController<Post>
   PostFilter(this.client, [PostFilterValue? value])
     : _value = value ?? const PostFilterValue() {
     client.traits.addListener(_updateDenyList);
+    // The temporary NSFW-off blacklist follows the global
+    // switch live: toggling it clears cached verdicts and
+    // rebuilds lists, so previously loaded NSFW results do
+    // not linger (and come back when NSFW is re-enabled).
+    nsfwHiddenSwitch.addListener(_updateDenyList);
+    aiHiddenSwitch.addListener(_updateDenyList);
+    ContentMarks.instance.version.addListener(_updateDenyList);
   }
 
   final Client client;
@@ -143,7 +151,30 @@ class PostFilter extends FilterController<Post>
     return entriesFor(post).any((entry) => !allowedEntries.contains(entry));
   }
 
+  /// Hidden by the temporary NSFW-off blacklist (per-source
+  /// policy), independent of the permanent denylist.
+  bool nsfwHidden(PostSummary post) =>
+      nsfwHiddenSwitch.value &&
+      (postHiddenWhenNsfwOff(host: client.identity.host, post: post) ||
+          ContentMarks.instance.postMarked(
+            host: client.identity.host,
+            tags: post.allTags,
+            artist: post.uploaderName,
+            ai: false,
+          ));
+
+  /// Hidden by a user AI mark while the AI switch is off.
+  bool aiHidden(PostSummary post) =>
+      aiHiddenSwitch.value &&
+      ContentMarks.instance.postMarked(
+        host: client.identity.host,
+        tags: post.allTags,
+        artist: post.uploaderName,
+        ai: true,
+      );
+
   bool denies(PostSummary post) {
+    if (nsfwHidden(post) || aiHidden(post)) return true;
     if (allowedPosts.contains(post.id)) return false;
     return blocks(post);
   }
@@ -151,6 +182,9 @@ class PostFilter extends FilterController<Post>
   @override
   void dispose() {
     client.traits.removeListener(_updateDenyList);
+    nsfwHiddenSwitch.removeListener(_updateDenyList);
+    aiHiddenSwitch.removeListener(_updateDenyList);
+    ContentMarks.instance.version.removeListener(_updateDenyList);
     super.dispose();
   }
 }
@@ -160,6 +194,7 @@ class FavoritePostFilter extends PostFilter {
 
   @override
   bool allows(PostSummary post) {
+    if (nsfwHidden(post) || aiHidden(post)) return false;
     if (post.isFavorited) return true;
     return super.allows(post);
   }

@@ -300,8 +300,105 @@ Map<String, dynamic>? soFurrySubmissionFromPayload(
     }
   }
 
-  visit(soFurryUnpack(payload), 0);
+  Object? root = payload;
+  if (root is String) {
+    // The .data route sometimes answers a JSON-encoded string
+    // or the full HTML page instead of the packed payload
+    // (phone evidence 2026-12-08: Home images loaded but
+    // opening failed as unavailable). Decode/extract before
+    // giving up.
+    final String text = root.trim();
+    if (text.startsWith('{') || text.startsWith('[')) {
+      try {
+        root = jsonDecode(text);
+      } on Object {
+        root = null;
+      }
+    } else if (text.contains('<')) {
+      root = _soFurryEmbeddedJson(text);
+    }
+  }
+  visit(soFurryUnpack(root), 0);
   return best;
+}
+
+/// Embedded JSON/devalue payloads inside a SoFurry HTML page
+/// (script tags), as one list for the submission search.
+List<Object?> _soFurryEmbeddedJson(String html) {
+  final List<Object?> found = [];
+  final document = parse(html);
+  for (final script in document.querySelectorAll('script')) {
+    final String text = script.text.trim();
+    if (!text.startsWith('{') && !text.startsWith('[')) continue;
+    try {
+      found.add(jsonDecode(text));
+    } on Object {
+      continue;
+    }
+  }
+  return found;
+}
+
+/// Detail fallback from the submission HTML page itself, for
+/// when `/s/<id>.data` answers without the submission even
+/// though the account can see it in the grid: embedded payload
+/// first, then OpenGraph title/image merged onto the cached
+/// list post. Throws a distinguished [SoFurryException] when
+/// the page itself says Adult/login-gated vs not found.
+List<Post> soFurryPostsFromDetailHtml(
+  String html, {
+  required String submissionId,
+  Post? listPost,
+  bool signedIn = false,
+}) {
+  final Map<String, dynamic>? submission = soFurrySubmissionFromPayload(
+    html,
+    submissionId: submissionId,
+  );
+  if (submission != null) {
+    return soFurryPostsFromDetail(
+      [submission],
+      submissionId: submissionId,
+      listPost: listPost,
+      signedIn: signedIn,
+    );
+  }
+  final document = parse(html);
+  String? meta(String property) => document
+      .querySelector('meta[property="$property"]')
+      ?.attributes['content']
+      ?.trim();
+  final String? image = meta('og:image');
+  final String? title = meta('og:title');
+  if (listPost != null && image != null && image.isNotEmpty) {
+    return [
+      listPost.copyWith(
+        file: image,
+        sample: image,
+        preview: listPost.preview ?? image,
+        description: listPost.description.isNotEmpty
+            ? listPost.description
+            : (title ?? ''),
+      ),
+    ];
+  }
+  final String lower = html.toLowerCase();
+  final bool adultGated =
+      lower.contains('adult content') ||
+      lower.contains('sign in to view') ||
+      lower.contains('log in to view');
+  throw SoFurryException(
+    adultGated
+        ? (signedIn
+              ? 'That SoFurry submission is Adult content this '
+                    'account cannot see. Check the submission '
+                    'and your account rating settings on SoFurry.'
+              : 'That SoFurry submission is Adult content '
+                    'hidden from guests. Sign in with a '
+                    'Personal Access Token and try again.')
+        : 'That SoFurry submission is unavailable (deleted or '
+              'private). Check the submission on SoFurry.',
+  );
 }
 
 bool _isSubmissionItem(Map<String, dynamic> item) {

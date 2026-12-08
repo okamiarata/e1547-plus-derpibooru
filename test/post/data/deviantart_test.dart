@@ -200,6 +200,28 @@ void main() {
       expect(post.tags, {'general': <String>[]});
       expect(post.rating, Rating.q);
     });
+    test('tags in list/map shapes and RSS keywords populate', () {
+      final Post listPost = deviantArtRssFeed(loadXml('rss-gallery.xml')).first;
+      final Post fromList = deviantArtPostFromOEmbed(
+        {
+          'title': 'T',
+          'tags': ['nude', 'anthro'],
+          'safety': 'adult',
+        },
+        listPost: listPost,
+        canonicalUrl: listPost.sources.first,
+      );
+      expect(fromList.tags['general'], ['nude', 'anthro']);
+      expect(isDeviantArtPartialPost(listPost), isTrue);
+      expect(isDeviantArtPartialPost(fromList), isFalse);
+      final Post withMeta = deviantArtPostWithMetadata(listPost, {
+        'tags': [
+          {'tag_name': 'nude'},
+          {'tag_name': 'anthro'},
+        ],
+      });
+      expect(withMeta.tags['general'], ['nude', 'anthro']);
+    });
   });
 
   group('dates, ratings and links', () {
