@@ -1177,7 +1177,7 @@ Future<DeviantArtSession> connectDeviantArt(
 /// DeviantArt OAuth session status on the Edit account page:
 /// guest, connected as a username (with or without the upload
 /// scope), or expired waiting for re-login. Sign-in/reconnect
-/// runs the browser OAuth flow; disconnect is the form's
+/// runs the in-app OAuth flow; disconnect is the form's
 /// Guest + Save (the logout pattern).
 class DeviantArtSessionSection extends StatefulWidget {
   const DeviantArtSessionSection({super.key, required this.identity});
@@ -1302,24 +1302,21 @@ class _DeviantArtSessionSectionState extends State<DeviantArtSessionSection> {
   }
 }
 
-/// Runs the SoFurry OAuth sign-in attempt: opens the authorize
-/// page in the in-app WebView (public app id + PKCE S256, no
-/// secret; the password is typed on SoFurry's page and never
-/// read by the app), intercepts the
-/// `fluffyhoof://oauth/sofurry` callback and exchanges the
-/// code. Discovery lists only secret token-endpoint auth, so
-/// the exchange may fail with [soFurrySecretBlockHelp] — the
-/// PAT sign-in in the form is the functional path. Stores the
-/// session on [identity], or creates/activates a new SoFurry
-/// identity when [identity] is null. Phone evidence
-/// 2026-12-07: authorize + callback worked and the token
-/// endpoint then demanded the missing client secret (generic
-/// invalid_request), so until SoFurry allows public PKCE
-/// clients this ends in [soFurrySecretBlockHelp] and the PAT
-/// remains the functional sign-in.
+/// Runs the SoFurry OAuth mode: opens the authorize page in
+/// the in-app WebView (public app id + PKCE S256; the password
+/// is typed on SoFurry's page and never read by the app),
+/// intercepts the `fluffyhoof://oauth/sofurry` callback and
+/// exchanges the code with the optional locally entered
+/// [clientSecret] (`client_secret_post`). When
+/// [clientSecretProvided] is false the stored secret is kept;
+/// a provided blank clears it. No PAT is used or kept in this
+/// mode. Stores the session on [identity], or creates and
+/// activates a new SoFurry identity when [identity] is null.
 Future<SoFurrySession> connectSoFurry(
   BuildContext context, {
   Identity? identity,
+  String? clientSecret,
+  bool clientSecretProvided = false,
 }) async {
   final IdentityClient identities = context.read<IdentityClient>();
   final flow = SoFurryOAuthFlow.instance.start();
@@ -1344,6 +1341,7 @@ Future<SoFurrySession> connectSoFurry(
   final SoFurrySessionStore store = SoFurrySessionStore(
     headers: identity?.headers,
   );
+  if (clientSecretProvided) store.setClientSecret(clientSecret);
   final SoFurryApiClient api = SoFurryApiClient(
     dio: Dio(
       BaseOptions(
@@ -1358,6 +1356,7 @@ Future<SoFurrySession> connectSoFurry(
     code: callback.code,
     verifier: callback.verifier,
     scopes: callback.scopes,
+    clientSecret: store.clientSecret,
   );
   final Map<String, String> headers = clearSoFurrySessionHeaders(
     identity?.headers,
@@ -1379,43 +1378,19 @@ Future<SoFurrySession> connectSoFurry(
   return session;
 }
 
-/// SoFurry session status on the Edit account page: guest,
-/// signed in by PAT/OAuth, or username without a stored
-/// credential. OAuth reconnect runs the browser flow; PAT is
-/// entered in the form above; disconnect is Guest + Save.
-class SoFurrySessionSection extends StatefulWidget {
+/// SoFurry session status on the Edit account page. The form
+/// above owns the exclusive PAT / OAuth / Guest selector;
+/// this section only reports the stored mode. Disconnect is
+/// Guest + Save, which clears every credential.
+class SoFurrySessionSection extends StatelessWidget {
   const SoFurrySessionSection({super.key, required this.identity});
 
   final Identity identity;
 
   @override
-  State<SoFurrySessionSection> createState() => _SoFurrySessionSectionState();
-}
-
-class _SoFurrySessionSectionState extends State<SoFurrySessionSection> {
-  bool _connecting = false;
-  String? _error;
-
-  Future<void> _connect() async {
-    setState(() {
-      _connecting = true;
-      _error = null;
-    });
-    try {
-      await connectSoFurry(context, identity: widget.identity);
-    } on Object catch (e) {
-      if (mounted) setState(() => _error = e.toString());
-    } finally {
-      if (mounted) setState(() => _connecting = false);
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
     final Identity active = context.watch<IdentityClient>().identity;
-    final Identity shown = active.id == widget.identity.id
-        ? active
-        : widget.identity;
+    final Identity shown = active.id == identity.id ? active : identity;
     final SoFurrySession? session = soFurrySessionFromHeaders(shown.headers);
     final bool guest = shown.username == null;
     final String status = guest
@@ -1455,26 +1430,12 @@ class _SoFurrySessionSectionState extends State<SoFurrySessionSection> {
         ),
         const SizedBox(height: 8),
         Text(
-          'The Personal Access Token above is the reliable '
-          'sign-in. OAuth opens SoFurry inside the app (PKCE, '
-          'no secret in the app); SoFurry may still demand a '
-          'client secret, in which case use the token. To '
-          'disconnect, switch the form above to Guest and save.',
+          'Choose one mode above: PAT, OAuth or Guest. '
+          'Credentials never mix between modes. OAuth opens '
+          'SoFurry inside the app and may use your own local '
+          'client secret, stored only on this device. To '
+          'disconnect, switch to Guest and save.',
           style: Theme.of(context).textTheme.bodySmall,
-        ),
-        if (_error != null) ...[
-          const SizedBox(height: 8),
-          Text(
-            _error!,
-            style: TextStyle(color: Theme.of(context).colorScheme.error),
-          ),
-        ],
-        const SizedBox(height: 12),
-        OutlinedButton(
-          onPressed: _connecting ? null : _connect,
-          child: Text(
-            _connecting ? 'Waiting for SoFurry…' : 'Sign in with SoFurry OAuth',
-          ),
         ),
       ],
     );

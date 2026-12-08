@@ -9,24 +9,26 @@ import 'package:e1547/shared/data/sofurry.dart';
 /// SoFurry OAuth2 + official API support.
 ///
 /// The registered application id [soFurryClientId] is a public
-/// identifier (confirmed by Okami), safe to embed. There is no
-/// `client_secret` anywhere — not in the APK, not in the repo —
-/// and none is ever asked for in chat.
+/// identifier (confirmed by Okami), safe to embed. No
+/// `client_secret` is embedded in the APK or repo, and none is
+/// ever asked for in chat: OAuth mode offers an optional
+/// masked field for the user's own application secret, stored
+/// only on their device with the session.
 ///
 /// Discovery (`developer.sofurry.com/.well-known/
 /// openid-configuration`, checked 2026-12-07) lists the
 /// authorize/token endpoints below, PKCE `plain`/`S256`, scopes
 /// `openid`/`profile`/`email`/`stafftools`, and token-endpoint
 /// auth methods `client_secret_basic`/`client_secret_post` only
-/// — no public-client `none`. The flow therefore *attempts* a
-/// PKCE-only public-client exchange (S256, exact redirect
-/// [soFurryRedirectUri], least-privilege scopes — `stafftools`
-/// is not requested). If SoFurry's token endpoint demands the
-/// secret, the exchange fails with a readable message naming
-/// that block and pointing at the PAT sign-in, which is the
-/// functional path: a Personal Access Token the user creates
-/// in their own account, validated against
-/// `GET api.sofurry.com/v1/user/me` and sent as Bearer.
+/// — no public-client `none`. The flow keeps PKCE (S256, exact
+/// redirect [soFurryRedirectUri], least-privilege scopes —
+/// `stafftools` is not requested) and sends the locally
+/// entered secret with `client_secret_post` when the user
+/// provided one. Without it the exchange fails with a readable
+/// message pointing at the local secret field or the PAT mode:
+/// a Personal Access Token the user creates in their own
+/// account, validated against `GET api.sofurry.com/v1/user/me`
+/// and sent as Bearer. PAT, OAuth and Guest are exclusive.
 ///
 /// Tokens/PAT are kept in the identity headers map (see
 /// `sofurry.dart`), stripped from ordinary HTTP headers, and
@@ -55,11 +57,11 @@ const List<String> soFurryOAuthScopes = ['openid', 'profile', 'email'];
 /// Message shown when the token endpoint demands a client
 /// secret this public app does not (and must not) carry.
 const String soFurrySecretBlockHelp =
-    'SoFurry OAuth asked for a client secret. FluffyHoof is a '
-    'public app and embeds no secret, so OAuth cannot finish '
-    'until SoFurry allows public PKCE clients. Sign in with a '
-    'Personal Access Token instead (SoFurry Settings → '
-    'Personal Access Tokens); guest browsing still works.';
+    'SoFurry OAuth asked for a client secret. Enter your own '
+    'application client secret in the OAuth mode field (stored '
+    'only on this device), or sign in with a Personal Access '
+    'Token instead (SoFurry Settings → Personal Access '
+    'Tokens); guest browsing still works.';
 
 /// PKCE code verifier (RFC 7636 unreserved set, secure random).
 String soFurryCodeVerifier([Random? random]) {
@@ -212,7 +214,8 @@ class SoFurryFolder {
 }
 
 /// SoFurry official API client: PAT validation, OAuth code
-/// exchange/refresh (PKCE, no secret), own folders.
+/// exchange/refresh (PKCE plus the locally entered client
+/// secret when provided), own folders.
 class SoFurryApiClient {
   SoFurryApiClient({
     required this.dio,
@@ -273,17 +276,23 @@ class SoFurryApiClient {
   }
 
   /// Exchanges an authorization [code] (PKCE [verifier]) for
-  /// tokens — no client secret is sent — then reads
-  /// `/v1/user/me` for the handle. If the token endpoint
-  /// demands a secret, this throws [soFurrySecretBlockHelp].
+  /// tokens, sending the locally entered [clientSecret] with
+  /// `client_secret_post` when provided (otherwise the stored
+  /// one), then reads `/v1/user/me` for the handle. If the
+  /// token endpoint demands a secret, this throws
+  /// [soFurrySecretBlockHelp].
   Future<SoFurrySession> exchangeCode({
     required String code,
     required String verifier,
     required List<String> scopes,
+    String? clientSecret,
   }) async {
+    final String? secret = _string(clientSecret) ?? store.clientSecret;
+    store.setClientSecret(secret);
     final Map<String, dynamic> token = await _tokenRequest({
       'grant_type': 'authorization_code',
       'client_id': soFurryClientId,
+      if (secret != null) 'client_secret': secret,
       'code': code,
       'redirect_uri': soFurryRedirectUri,
       'code_verifier': verifier,
@@ -292,6 +301,7 @@ class SoFurryApiClient {
       token,
       username: '',
       fallbackScopes: scopes,
+      clientSecret: secret,
     );
     store.update(provisional);
     try {
@@ -316,6 +326,7 @@ class SoFurryApiClient {
         refreshToken: provisional.refreshToken,
         expiresAt: provisional.expiresAt,
         scopes: provisional.scopes,
+        clientSecret: secret,
       );
       store.update(session);
       return session;
@@ -325,8 +336,9 @@ class SoFurryApiClient {
     }
   }
 
-  /// Refreshes an expired OAuth access token (PKCE public
-  /// client, no secret). PAT sessions never expire here.
+  /// Refreshes an expired OAuth access token, sending the
+  /// locally stored client secret when one was entered. PAT
+  /// sessions never expire here.
   Future<SoFurrySession> ensureFreshSession() async {
     final SoFurrySession? current = store.session;
     if (current == null) {
@@ -345,9 +357,11 @@ class SoFurryApiClient {
         'use a Personal Access Token; guest browsing still works.',
       );
     }
+    final String? secret = current.clientSecret ?? store.clientSecret;
     final Map<String, dynamic> token = await _tokenRequest({
       'grant_type': 'refresh_token',
       'client_id': soFurryClientId,
+      if (secret != null) 'client_secret': secret,
       'refresh_token': refreshToken,
     });
     final SoFurrySession refreshed = _sessionFromToken(
@@ -355,6 +369,7 @@ class SoFurryApiClient {
       username: current.username,
       fallbackScopes: current.scopes,
       fallbackRefreshToken: refreshToken,
+      clientSecret: secret,
     );
     store.update(refreshed);
     return refreshed;
@@ -400,6 +415,7 @@ class SoFurryApiClient {
     required String username,
     required List<String> fallbackScopes,
     String? fallbackRefreshToken,
+    String? clientSecret,
   }) {
     final String? accessToken = _string(token['access_token']);
     if (accessToken == null) {
@@ -420,6 +436,7 @@ class SoFurryApiClient {
       scopes: scope == null
           ? fallbackScopes
           : scope.split(RegExp(r'\s+')).where((s) => s.isNotEmpty).toList(),
+      clientSecret: clientSecret,
     );
   }
 
@@ -511,7 +528,7 @@ class SoFurryApiClient {
             // parameter..."). Every public-client parameter
             // was sent (grant, client id, code, redirect,
             // verifier); the one parameter discovery requires
-            // and this app must not carry is the client
+            // and this app does not embed is the client
             // secret, so name that block instead of echoing
             // the generic description.
             error == 'invalid_request' ||

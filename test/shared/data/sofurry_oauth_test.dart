@@ -8,9 +8,12 @@ import 'package:flutter_test/flutter_test.dart';
 /// against a fake adapter: real SoFurry can only be proven on
 /// the phone/account. Pinned here: PKCE vector, authorize URL
 /// (public app id, exact redirect, least-privilege scopes, no
-/// secret), callback state handling, that no `client_secret`
-/// is ever sent, the secret-demand error, and PAT validation
-/// against `/v1/user/me`.
+/// secret in the authorize URL), callback state handling,
+/// that a locally entered `client_secret` is sent only to the
+/// token endpoint (exchange + refresh) and stored only with
+/// the OAuth session, that PAT/OAuth/Guest never mix, the
+/// secret-demand error, and PAT validation against
+/// `/v1/user/me`.
 void main() {
   group('PKCE', () {
     test('S256 challenge matches the RFC 7636 test vector', () {
@@ -88,6 +91,74 @@ void main() {
       expect(form['code_verifier'], 'verifier-1');
       expect(form.containsKey('client_secret'), isFalse);
       expect(store.session?.username, 'somewolf');
+    });
+
+    test('local secret rides exchange and refresh only', () async {
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) => options.uri.path == '/oauth/token',
+          (options) {
+            final Map<dynamic, dynamic> form = options.data as Map;
+            return _json({
+              'access_token': form['grant_type'] == 'refresh_token'
+                  ? 'access-2'
+                  : 'access-1',
+              'refresh_token': 'refresh-2',
+              'expires_in': 3600,
+              'scope': 'openid profile email',
+            });
+          },
+        ),
+        (
+          (options) => options.uri.path == '/v1/user/me',
+          (_) => _json({'handle': 'somewolf'}),
+        ),
+      ]);
+      final SoFurrySessionStore store = SoFurrySessionStore();
+      final SoFurryApiClient api = SoFurryApiClient(
+        dio: _dio(adapter),
+        store: store,
+      );
+      final SoFurrySession session = await api.exchangeCode(
+        code: 'code-1',
+        verifier: 'verifier-1',
+        scopes: soFurryOAuthScopes,
+        clientSecret: 'local-secret',
+      );
+      Map<dynamic, dynamic> form = adapter.requests.first.data as Map;
+      expect(form['client_secret'], 'local-secret');
+      expect(form['code_verifier'], 'verifier-1');
+      expect(session.clientSecret, 'local-secret');
+      expect(session.pat, isNull);
+      expect(session.toHeaders()[soFurryClientSecretHeader], 'local-secret');
+      // Expire it: refresh sends the stored secret too.
+      store.update(
+        session.copyWith(
+          expiresAt: DateTime.now().subtract(const Duration(minutes: 1)),
+        ),
+      );
+      final refreshed = await api.ensureFreshSession();
+      expect(refreshed?.accessToken, 'access-2');
+      form = adapter.requests.last.data as Map;
+      expect(form['grant_type'], 'refresh_token');
+      expect(form['client_secret'], 'local-secret');
+      // PAT mode never carries the OAuth secret.
+      store.update(
+        const SoFurrySession(
+          username: 'somewolf',
+          method: 'pat',
+          pat: 'user-pat',
+        ),
+      );
+      expect(store.clientSecret, isNull);
+      expect(
+        store.session!.toHeaders().containsKey(soFurryClientSecretHeader),
+        isFalse,
+      );
+      // Guest/disconnect clears everything.
+      store.clear();
+      expect(store.session, isNull);
+      expect(store.clientSecret, isNull);
     });
 
     test('secret demand reports the block and points at PAT', () async {

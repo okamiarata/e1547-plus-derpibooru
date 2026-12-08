@@ -35,7 +35,7 @@ class _AccountFormState extends State<AccountForm> {
         widget.identity?.headers?[HttpHeaders.authorizationHeader] != null ||
             widget.identity?.headers?[philomenaApiKeyHeader] != null ||
             hasBlueskySession(widget.identity?.headers) ||
-            hasSoFurrySession(widget.identity?.headers)
+            soFurrySessionFromHeaders(widget.identity?.headers)?.method == 'pat'
         ? OmittedPasswordTextInputFormatter.passwordOmitted
         : null,
   );
@@ -66,6 +66,26 @@ class _AccountFormState extends State<AccountForm> {
   );
 
   late bool? withAuth = isEditing ? widget.identity!.username != null : null;
+
+  /// SoFurry has exactly three exclusive sign-in modes. The
+  /// selector starts from the stored session when editing.
+  late _SoFurryAuthMode? soFurryMode = isEditing
+      ? (widget.identity!.username == null
+            ? _SoFurryAuthMode.guest
+            : soFurrySessionFromHeaders(widget.identity?.headers)?.method ==
+                  'oauth'
+            ? _SoFurryAuthMode.oauth
+            : _SoFurryAuthMode.pat)
+      : null;
+
+  late final TextEditingController soFurryClientSecretController =
+      TextEditingController(
+        text:
+            soFurrySessionFromHeaders(widget.identity?.headers)?.clientSecret !=
+                null
+            ? OmittedPasswordTextInputFormatter.passwordOmitted
+            : null,
+      );
   String? error;
 
   /// Bumped when a preset is picked, so the host field (which keeps
@@ -86,8 +106,12 @@ class _AccountFormState extends State<AccountForm> {
         // FurAffinity has no API key: the username alone is enough
         // (the website session is connected right after adding).
         // Pixiv and Reddit are the same. DeviantArt sign-in is
-        // OAuth in the browser: no fields at all.
-        if (isDeviantArtHost(hostController.text)) {
+        // OAuth in the in-app WebView: no fields at all.
+        // SoFurry OAuth needs no field either (the client
+        // secret is optional and local).
+        if (isDeviantArtHost(hostController.text) ||
+            (isSoFurryHost(hostController.text) &&
+                soFurryMode == _SoFurryAuthMode.oauth)) {
           return true;
         }
         if (isFurAffinityHost(hostController.text) ||
@@ -140,6 +164,7 @@ class _AccountFormState extends State<AccountForm> {
     hostController.dispose();
     usernameController.dispose();
     apikeyController.dispose();
+    soFurryClientSecretController.dispose();
     nitterController.dispose();
     subredditController.dispose();
     super.dispose();
@@ -156,6 +181,13 @@ class _AccountFormState extends State<AccountForm> {
         withAuth == true &&
         !hasDeviantArtSession(widget.identity?.headers)) {
       _submitDeviantArtOAuth();
+      return;
+    }
+    // SoFurry OAuth is its own exclusive mode: no handle or
+    // PAT rides along, only the optional local client secret.
+    if (isSoFurryHost(hostController.text) &&
+        soFurryMode == _SoFurryAuthMode.oauth) {
+      _submitSoFurryOAuth();
       return;
     }
     // FurAffinity has no API key: pass null, so no Authorization
@@ -226,8 +258,20 @@ class _AccountFormState extends State<AccountForm> {
 
   Future<void> _submitSoFurryOAuth() async {
     setState(() => error = null);
+    final String entered = soFurryClientSecretController.text.trim();
     try {
-      await connectSoFurry(context, identity: widget.identity);
+      await connectSoFurry(
+        context,
+        identity: widget.identity,
+        clientSecret:
+            entered == OmittedPasswordTextInputFormatter.passwordOmitted
+            ? null
+            : entered.isEmpty
+            ? null
+            : entered,
+        clientSecretProvided:
+            entered != OmittedPasswordTextInputFormatter.passwordOmitted,
+      );
       widget.onSubmitted?.call();
     } on Object catch (e) {
       if (mounted) {
@@ -395,25 +439,34 @@ class _AccountFormState extends State<AccountForm> {
           const SizedBox(height: 16),
           ListenableBuilder(
             listenable: hostController,
-            builder: (context, _) => _AuthModeSelector(
-              withAuth: withAuth,
-              // FurAffinity is login-only: there is no guest mode.
-              showGuest: !isFurAffinityHost(hostController.text),
-              // Twitter and yerf are guest-only: there is no
-              // sign-in. DeviantArt sign-in is OAuth.
-              showSignIn:
-                  !isTwitterHost(hostController.text) &&
-                  !isYerfHost(hostController.text) &&
-                  !isAnthroArtHost(hostController.text) &&
-                  !isFursuitDbHost(hostController.text) &&
-                  !isTailspaceHost(hostController.text) &&
-                  !isFurPicHost(hostController.text) &&
-                  !isWildDreamHost(hostController.text),
-              onChanged: (value) => setState(() {
-                withAuth = value;
-                error = null;
-              }),
-            ),
+            builder: (context, _) => isSoFurryHost(hostController.text)
+                ? _SoFurryAuthModeSelector(
+                    mode: soFurryMode,
+                    onChanged: (mode) => setState(() {
+                      soFurryMode = mode;
+                      withAuth = mode != _SoFurryAuthMode.guest;
+                      error = null;
+                    }),
+                  )
+                : _AuthModeSelector(
+                    withAuth: withAuth,
+                    // FurAffinity is login-only: no guest mode.
+                    showGuest: !isFurAffinityHost(hostController.text),
+                    // Twitter and yerf are guest-only: no sign-in.
+                    // DeviantArt sign-in is OAuth.
+                    showSignIn:
+                        !isTwitterHost(hostController.text) &&
+                        !isYerfHost(hostController.text) &&
+                        !isAnthroArtHost(hostController.text) &&
+                        !isFursuitDbHost(hostController.text) &&
+                        !isTailspaceHost(hostController.text) &&
+                        !isFurPicHost(hostController.text) &&
+                        !isWildDreamHost(hostController.text),
+                    onChanged: (value) => setState(() {
+                      withAuth = value;
+                      error = null;
+                    }),
+                  ),
           ),
           AnimatedSize(
             duration: defaultAnimationDuration,
@@ -430,10 +483,30 @@ class _AccountFormState extends State<AccountForm> {
                             return const Padding(
                               padding: EdgeInsets.symmetric(horizontal: 12),
                               child: Text(
-                                'Sign-in opens DeviantArt in your '
-                                'browser (OAuth). No password is '
+                                'Sign-in opens DeviantArt inside '
+                                'the app (OAuth). No password is '
                                 'entered in the app.',
                               ),
+                            );
+                          }
+                          if (isSoFurryHost(hostController.text) &&
+                              soFurryMode == _SoFurryAuthMode.oauth) {
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                const Padding(
+                                  padding: EdgeInsets.symmetric(horizontal: 12),
+                                  child: Text(
+                                    'OAuth opens SoFurry inside the '
+                                    'app. No handle or Personal '
+                                    'Access Token is used in this mode.',
+                                  ),
+                                ),
+                                SoFurryClientSecretFormField(
+                                  controller: soFurryClientSecretController,
+                                  canOmit: isEditing,
+                                ),
+                              ],
                             );
                           }
                           return UsernameFormField(
@@ -468,7 +541,9 @@ class _AccountFormState extends State<AccountForm> {
                           if (isFurAffinityHost(hostController.text) ||
                               isPixivHost(hostController.text) ||
                               isDeviantArtHost(hostController.text) ||
-                              isRedditHost(hostController.text)) {
+                              isRedditHost(hostController.text) ||
+                              (isSoFurryHost(hostController.text) &&
+                                  soFurryMode != _SoFurryAuthMode.pat)) {
                             return const SizedBox.shrink();
                           }
                           return ApikeyFormField(
@@ -481,23 +556,6 @@ class _AccountFormState extends State<AccountForm> {
                         },
                       ),
                       apiKeyLink(),
-                      ListenableBuilder(
-                        listenable: hostController,
-                        builder: (context, _) {
-                          if (!isSoFurryHost(hostController.text)) {
-                            return const SizedBox.shrink();
-                          }
-                          return Padding(
-                            padding: const EdgeInsets.only(top: 4),
-                            child: OutlinedButton(
-                              onPressed: _submitSoFurryOAuth,
-                              child: const Text(
-                                'Sign in with SoFurry OAuth instead',
-                              ),
-                            ),
-                          );
-                        },
-                      ),
                     ],
                   )
                 : const SizedBox(width: double.infinity),
@@ -769,7 +827,7 @@ class _BlueskyAddInfoCard extends StatelessWidget {
 
 /// Tells the user what DeviantArt guest vs sign-in means before
 /// submitting: guest reads galleries and text search through
-/// RSS, sign-in (OAuth in the browser, no password in the app)
+/// RSS, sign-in (OAuth in the in-app WebView, no password)
 /// unlocks galleries/collections/favourites through the API,
 /// the watched feed, faving and mature content as the account
 /// allows. Text search stays on RSS either way.
@@ -798,8 +856,8 @@ class _DeviantArtAddInfoCard extends StatelessWidget {
                   const SizedBox(height: 4),
                   Text(
                     'As guest you can browse galleries and search '
-                    '(RSS). Signing in opens DeviantArt in your '
-                    'browser (OAuth, no password in the app) and '
+                    '(RSS). Signing in opens DeviantArt inside '
+                    'the app (OAuth, no password in the app) and '
                     'unlocks your collections and favourites, '
                     'your watched feed, faving, and mature '
                     'content as your account allows. Uploading '
@@ -817,11 +875,11 @@ class _DeviantArtAddInfoCard extends StatelessWidget {
   }
 }
 
-/// Tells the user what SoFurry guest vs sign-in means:
-/// guest browses/searches and reads authors/likes/folders/
-/// details (incl. Writing), sign-in is a Personal Access
-/// Token (or OAuth PKCE) for your own folders/likes. Adult
-/// is hidden from guests.
+/// Tells the user SoFurry has three exclusive modes: PAT,
+/// OAuth or Guest. Guest browses/searches and reads
+/// authors/likes/folders/details (incl. Writing); PAT and
+/// OAuth add your own folders/likes. Adult is hidden from
+/// guests.
 class _SoFurryAddInfoCard extends StatelessWidget {
   const _SoFurryAddInfoCard();
 
@@ -846,15 +904,16 @@ class _SoFurryAddInfoCard extends StatelessWidget {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'As guest you can browse the global home, '
-                    'search by text, and open authors '
-                    '(user:<handle>), their likes (fav:<handle>), '
-                    'folders and submissions, including Writing. '
-                    'Signing in with a Personal Access Token '
+                    'Choose one mode: PAT, OAuth or Guest. '
+                    'Guest browses the global home, searches by '
+                    'text, and opens authors (user:<handle>), '
+                    'their likes (fav:<handle>), folders and '
+                    'submissions, including Writing. PAT '
                     '(SoFurry Settings → Personal Access Tokens, '
-                    'never your main password) adds your own '
-                    'gallery, likes and folders. Adult content '
-                    'is hidden from guests.',
+                    'never your main password) and OAuth (inside '
+                    'the app, optional local client secret) add '
+                    'your own gallery, likes and folders. Adult '
+                    'content is hidden from guests.',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ],
@@ -906,6 +965,65 @@ class _PixivAddInfoCard extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+enum _SoFurryAuthMode { pat, oauth, guest }
+
+/// SoFurry's clear three-mode selector: PAT, OAuth or Guest.
+/// Credentials from one mode are never used in another.
+class _SoFurryAuthModeSelector extends StatelessWidget {
+  const _SoFurryAuthModeSelector({required this.mode, required this.onChanged});
+
+  final _SoFurryAuthMode? mode;
+  final ValueChanged<_SoFurryAuthMode> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    ColorScheme scheme = Theme.of(context).colorScheme;
+    ButtonStyle? themeStyle = TextButtonTheme.of(context).style;
+    Widget segment(String label, _SoFurryAuthMode value) {
+      final bool selected = mode == value;
+      return Expanded(
+        child: TextButton(
+          onPressed: () => onChanged(value),
+          style: TextButton.styleFrom(
+            foregroundColor: scheme.onSurface,
+            backgroundColor: selected
+                ? scheme.primary.withValues(alpha: 0.08)
+                : null,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(4),
+              side: BorderSide(
+                color: selected ? scheme.primary : Colors.transparent,
+              ),
+            ),
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            visualDensity: VisualDensity.standard,
+            textStyle: TextStyle(
+              fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+            ),
+          ).merge(themeStyle),
+          child: Text(label),
+        ),
+      );
+    }
+
+    return Container(
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        border: Border.all(color: Theme.of(context).dividerColor),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Row(
+        children: [
+          segment('PAT', _SoFurryAuthMode.pat),
+          segment('OAuth', _SoFurryAuthMode.oauth),
+          segment('Guest', _SoFurryAuthMode.guest),
+        ],
       ),
     );
   }

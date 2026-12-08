@@ -6,10 +6,12 @@
 /// `developer.sofurry.com` publishes an authorization-code flow
 /// with PKCE (`plain`/`S256`). Discovery lists only
 /// `client_secret_basic`/`client_secret_post` token-endpoint
-/// auth — no public-client `none` — so the OAuth attempt in
-/// `sofurry_oauth.dart` sends no secret (none is embedded in the
-/// app or repo, ever) and reports honestly if SoFurry demands
-/// one; the PAT sign-in is the functional path either way.
+/// auth — no public-client `none` — so OAuth is one of three
+/// exclusive sign-in modes (PAT, OAuth or Guest): the user may
+/// enter their own application's client secret in a masked
+/// local field, stored only on this device with the session
+/// and never embedded in the app or repo. PAT remains the
+/// fallback when no secret is entered.
 ///
 /// Reads use the site's JSON: author gallery / likes / folder
 /// through `/api/profile?handle=…&tab=…`, the submission detail
@@ -383,6 +385,7 @@ const String soFurryRefreshTokenHeader = 'X-SoFurry-Refresh-Token';
 const String soFurryExpiresAtHeader = 'X-SoFurry-Expires-At';
 const String soFurryScopeHeader = 'X-SoFurry-Scope';
 const String soFurryAuthMethodHeader = 'X-SoFurry-Auth-Method';
+const String soFurryClientSecretHeader = 'X-SoFurry-Client-Secret';
 
 const List<String> soFurrySessionHeaders = [
   soFurryUsernameHeader,
@@ -392,11 +395,13 @@ const List<String> soFurrySessionHeaders = [
   soFurryExpiresAtHeader,
   soFurryScopeHeader,
   soFurryAuthMethodHeader,
+  soFurryClientSecretHeader,
 ];
 
-/// One SoFurry sign-in: a PAT the user created in their own
-/// account settings, or OAuth tokens from the PKCE flow. No
-/// password and no client secret exist in this object, ever.
+/// One SoFurry sign-in: exactly one mode — a PAT the user
+/// created in their own account settings, or OAuth tokens
+/// from the PKCE flow plus the user's own locally entered
+/// client secret. Modes never mix credentials.
 class SoFurrySession {
   const SoFurrySession({
     required this.username,
@@ -406,6 +411,7 @@ class SoFurrySession {
     this.refreshToken,
     this.expiresAt,
     this.scopes = const [],
+    this.clientSecret,
   });
 
   final String username;
@@ -417,6 +423,11 @@ class SoFurrySession {
   final String? refreshToken;
   final DateTime? expiresAt;
   final List<String> scopes;
+
+  /// The user's own OAuth client secret, entered locally and
+  /// stored only on this device. OAuth mode only; never sent
+  /// as an ordinary HTTP header and never logged.
+  final String? clientSecret;
 
   /// The Bearer credential for explicit SoFurry API calls.
   String? get bearerToken => pat ?? accessToken;
@@ -430,6 +441,7 @@ class SoFurrySession {
     String? refreshToken,
     DateTime? expiresAt,
     List<String>? scopes,
+    String? clientSecret,
   }) => SoFurrySession(
     username: username,
     method: method,
@@ -438,6 +450,7 @@ class SoFurrySession {
     refreshToken: refreshToken ?? this.refreshToken,
     expiresAt: expiresAt ?? this.expiresAt,
     scopes: scopes ?? this.scopes,
+    clientSecret: clientSecret ?? this.clientSecret,
   );
 
   Map<String, String> toHeaders() => {
@@ -449,6 +462,8 @@ class SoFurrySession {
     if (expiresAt != null)
       soFurryExpiresAtHeader: expiresAt!.toUtc().toIso8601String(),
     if (scopes.isNotEmpty) soFurryScopeHeader: scopes.join(' '),
+    if (method == 'oauth' && clientSecret != null)
+      soFurryClientSecretHeader: clientSecret!,
   };
 }
 
@@ -478,6 +493,7 @@ SoFurrySession? soFurrySessionFromHeaders(Map<String, String>? headers) {
         .split(RegExp(r'\s+'))
         .where((scope) => scope.isNotEmpty)
         .toList(),
+    clientSecret: _string(headers[soFurryClientSecretHeader]),
   );
 }
 
@@ -500,27 +516,46 @@ Map<String, String> clearSoFurrySessionHeaders(Map<String, String>? headers) {
 class SoFurrySessionStore {
   SoFurrySessionStore({Map<String, String>? headers, this.onHeadersChanged})
     : _headers = Map.of(headers ?? const {}),
-      _session = soFurrySessionFromHeaders(headers);
+      _session = soFurrySessionFromHeaders(headers),
+      _clientSecret = _string(headers?[soFurryClientSecretHeader]);
 
   final void Function(Map<String, String> headers)? onHeadersChanged;
 
   Map<String, String> _headers;
   SoFurrySession? _session;
+  String? _clientSecret;
 
   SoFurrySession? get session => _session;
   bool get hasSession => _session != null;
 
+  /// The locally entered OAuth client secret, if any. Kept
+  /// apart from the session so an OAuth exchange can use it
+  /// before a session exists; cleared with the session.
+  String? get clientSecret => _session?.clientSecret ?? _clientSecret;
+
+  void setClientSecret(String? secret) {
+    _clientSecret = _string(secret);
+  }
+
   void update(SoFurrySession session) {
-    _session = session;
-    _headers = {
-      ...clearSoFurrySessionHeaders(_headers),
-      ...session.toHeaders(),
-    };
+    // Modes never mix: a PAT session carries no client secret,
+    // an OAuth session carries only its own entered secret.
+    final SoFurrySession stored = session.method == 'oauth'
+        ? session.copyWith(clientSecret: session.clientSecret ?? _clientSecret)
+        : SoFurrySession(
+            username: session.username,
+            method: session.method,
+            pat: session.pat,
+          );
+    _session = stored;
+    _clientSecret = stored.clientSecret;
+    _headers = {...clearSoFurrySessionHeaders(_headers), ...stored.toHeaders()};
     onHeadersChanged?.call(Map.of(_headers));
   }
 
   void clear() {
     _session = null;
+    _clientSecret = null;
     _headers = clearSoFurrySessionHeaders(_headers);
     onHeadersChanged?.call(Map.of(_headers));
   }

@@ -300,6 +300,62 @@ class _ApikeyFormFieldState extends State<ApikeyFormField> {
   }
 }
 
+/// Optional masked field for the user's own SoFurry OAuth
+/// client secret. Stored only on this device with the OAuth
+/// session; never embedded, logged or shared. Blank means no
+/// secret is sent (PAT mode remains available separately).
+class SoFurryClientSecretFormField extends StatefulWidget {
+  const SoFurryClientSecretFormField({
+    super.key,
+    required this.controller,
+    this.canOmit = false,
+  });
+
+  final TextEditingController controller;
+  final bool canOmit;
+
+  @override
+  State<SoFurryClientSecretFormField> createState() =>
+      _SoFurryClientSecretFormFieldState();
+}
+
+class _SoFurryClientSecretFormFieldState
+    extends State<SoFurryClientSecretFormField> {
+  bool obscure = true;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: TextFormField(
+        autocorrect: false,
+        controller: widget.controller,
+        decoration: InputDecoration(
+          labelText: 'OAuth client secret (optional)',
+          helperText:
+              'Your own SoFurry application secret. Stored only '
+              'on this device; never share it.',
+          helperMaxLines: 3,
+          border: const OutlineInputBorder(),
+          prefixIcon: const Icon(Icons.key_outlined),
+          suffixIcon: IconButton(
+            tooltip: obscure ? 'Show' : 'Hide',
+            icon: Icon(obscure ? Icons.visibility_off : Icons.visibility),
+            onPressed: () => setState(() => obscure = !obscure),
+          ),
+        ),
+        obscureText: obscure,
+        inputFormatters: [
+          FilteringTextInputFormatter.deny(' '),
+          if (widget.canOmit) OmittedPasswordTextInputFormatter(),
+        ],
+        autofillHints: const [AutofillHints.password],
+        textInputAction: TextInputAction.done,
+      ),
+    );
+  }
+}
+
 class OmittedPasswordTextInputFormatter extends TextInputFormatter {
   static final String passwordOmitted = '-' * 24;
 

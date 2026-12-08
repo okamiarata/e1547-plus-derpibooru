@@ -256,10 +256,11 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
 
   Map<String, String> _soFurryHeaders = {};
 
-  /// SoFurry sign-in/logout. Guest clears the stored PAT/OAuth
-  /// session. Sign-in validates the PAT against the official
-  /// API (`/v1/user/me`) and stores it under its own header
-  /// key; an omitted PAT keeps a matching stored session.
+  /// SoFurry PAT mode / logout. Guest clears the stored
+  /// session and client secret. PAT mode validates the token
+  /// against the official API (`/v1/user/me`) and stores only
+  /// it; an omitted PAT keeps a matching stored PAT session,
+  /// never an OAuth one (modes do not mix).
   Future<String?> _soFurryLogin({
     required String? username,
     required String? pat,
@@ -277,6 +278,7 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
         pat == null || pat == OmittedPasswordTextInputFormatter.passwordOmitted;
     if (omitted) {
       if (existing != null &&
+          existing.method == 'pat' &&
           existing.username.toLowerCase() == handle.toLowerCase()) {
         _soFurryHeaders = Map.of(headers)
           ..remove(HttpHeaders.authorizationHeader)
