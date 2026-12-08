@@ -299,7 +299,7 @@ String customHostProfileUrl(CustomHostSource source, String username) {
   final String encoded = Uri.encodeComponent(name);
   return switch (source.id) {
     CustomHostSourceId.artistAlley => '${source.baseUrl}/@$encoded',
-    CustomHostSourceId.furYch => '${source.baseUrl}/en/listings',
+    CustomHostSourceId.furYch => '${source.baseUrl}/en/artists/$encoded',
     CustomHostSourceId.ychArt => '${source.baseUrl}/user/$encoded/auctions',
     CustomHostSourceId.commissionsGg => '${source.baseUrl}/$encoded',
     CustomHostSourceId.ychCommishes =>
@@ -661,21 +661,29 @@ CustomHostSearchPlan customHostSearchPlan(
     );
   }
 
-  if (artist != null && source.id != CustomHostSourceId.furYch) {
+  if (artist != null) {
     url = customHostProfileUrl(source, artist);
     localTerms.addAll(plain);
     if (category != null) localTerms.add(category.replaceAll('_', ' '));
   } else {
-    if (artist != null) localTerms.add(artist);
     localTerms.addAll(plain);
     url = switch (source.id) {
       CustomHostSourceId.artistAlley =>
-        category == 'auctions' ||
-                category == 'ready_made' ||
-                category == 'ready-made'
-            ? '${source.baseUrl}/browse/${category!.replaceAll('_', '-')}'
+        category != null
+            ? '${source.baseUrl}/browse/${category.replaceAll('_', '-')}'
             : '${source.baseUrl}/browse/commissions',
       CustomHostSourceId.furYch => '${source.baseUrl}/en/listings',
+      CustomHostSourceId.ychArt =>
+        plain.isNotEmpty
+            ? '${source.baseUrl}/search/${Uri.encodeComponent(plain.join('_'))}'
+                  '?active_page=1&past_page=1&user_page=1'
+            : '${source.baseUrl}/',
+      CustomHostSourceId.vgen =>
+        category != null
+            ? '${source.baseUrl}/catalogue/${category.replaceAll('_', '-')}'
+            : plain.isNotEmpty
+            ? '${source.baseUrl}/search?q=${Uri.encodeQueryComponent(plain.join(' '))}'
+            : '${source.baseUrl}/',
       CustomHostSourceId.commissionsGg =>
         category == 'shop'
             ? '${source.baseUrl}/?tab=shop'

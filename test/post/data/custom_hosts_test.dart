@@ -191,6 +191,7 @@ void main() {
         'https://vgen.co/someartist': 'someartist',
         'https://furforge.com/store/some-shop': 'some-shop',
         'https://www.furtrack.com/user/Summer_Rine/photography': 'Summer_Rine',
+        'https://furych.com/en/artists/tuan2696': 'tuan2696',
       };
       users.forEach((url, username) {
         final CustomHostLink? link = parseCustomHostLink(url);
@@ -260,6 +261,21 @@ void main() {
           'user:some-shop',
         ).url,
         'https://furforge.com/store/some-shop',
+      );
+      expect(
+        customHostSearchPlan(
+          source(CustomHostSourceId.furYch),
+          'user:tuan2696',
+        ).url,
+        'https://furych.com/en/artists/tuan2696',
+      );
+      expect(
+        customHostSearchPlan(source(CustomHostSourceId.ychArt), 'anime').url,
+        'https://ych.art/search/anime?active_page=1&past_page=1&user_page=1',
+      );
+      expect(
+        customHostSearchPlan(source(CustomHostSourceId.vgen), 'fox').url,
+        'https://vgen.co/search?q=fox',
       );
     });
 
