@@ -1,11 +1,9 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:e1547/app/app.dart';
 import 'package:e1547/query/query.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
-import 'package:e1547/topic/topic.dart';
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 
@@ -44,7 +42,7 @@ class AboutPage extends StatelessWidget {
                         const AboutExperimental(),
                       AboutVersion(newVersions: versions),
                       AboutForkLinks(newVersions: versions),
-                      const AboutOriginalProject(),
+                      const AboutUsedSources(),
                     ],
                   ),
                 ),
@@ -330,90 +328,123 @@ class AboutForkLinks extends StatelessWidget {
   }
 }
 
-/// The original e1547 project's links, kept as they were, inside an
-/// expandable section so the fork's own links come first.
-class AboutOriginalProject extends StatelessWidget {
-  const AboutOriginalProject({super.key});
+/// One repository FluffyHoof was actually built from: the base
+/// fork, or a reference whose selectors, fixtures, mechanisms or
+/// design were incorporated/reimplemented. Repositories that
+/// were only evaluated or rejected are not listed.
+class UsedSource {
+  const UsedSource({
+    required this.name,
+    required this.role,
+    required this.github,
+    this.website,
+  });
+
+  /// Repository name (`owner/repo`), shown in the accent color.
+  final String name;
+
+  /// What FluffyHoof took from it, briefly.
+  final String role;
+
+  /// GitHub `owner/repo` path.
+  final String github;
+
+  /// The project's website, when the repository has one.
+  final String? website;
+}
+
+/// The repositories used to build FluffyHoof, with the record
+/// for each: FURAFFINITY.md (FurAffinity references), the upload
+/// data comments (PostyBirb), the Twitter parser comments
+/// (Nitter markup) and the fork base itself.
+const List<UsedSource> usedSources = [
+  UsedSource(
+    name: 'clragon/e1547',
+    role:
+        'The original project this fork builds on — please '
+        'support it.',
+    github: 'clragon/e1547',
+    website: 'e1547.clynamic.net',
+  ),
+  UsedSource(
+    name: 'Ceylo/FurAffinityApp',
+    role:
+        'FurAffinity page selectors, search/feed shapes and '
+        'captured test fixtures.',
+    github: 'Ceylo/FurAffinityApp',
+  ),
+  UsedSource(
+    name: 'ModdingFox/OpenFuraffinityClient',
+    role: 'FurAffinity legacy layout selectors and fallbacks.',
+    github: 'ModdingFox/OpenFuraffinityClient',
+  ),
+  UsedSource(
+    name: 'FurryCoders/FAAPI',
+    role: 'FurAffinity selector cross-checks.',
+    github: 'FurryCoders/FAAPI',
+  ),
+  UsedSource(
+    name: 'Rehtt/furaffinity_app',
+    role:
+        'Flutter WebView session design precedent for '
+        'FurAffinity.',
+    github: 'Rehtt/furaffinity_app',
+  ),
+  UsedSource(
+    name: 'FoxxoOwO/FAFeed',
+    role: 'FurAffinity feed cursor and dedupe design.',
+    github: 'FoxxoOwO/FAFeed',
+  ),
+  UsedSource(
+    name: 'mvdicarlo/postybirb',
+    role:
+        'Upload flows and form option lists for FurAffinity, '
+        'Philomena and e621.',
+    github: 'mvdicarlo/postybirb',
+  ),
+  UsedSource(
+    name: 'zedeus/nitter',
+    role: 'Nitter HTML markup the Twitter parser mirrors.',
+    github: 'zedeus/nitter',
+  ),
+];
+
+/// The repositories FluffyHoof was built from, each with its
+/// role and links. The original e1547 project keeps only its
+/// GitHub and Website links here.
+class AboutUsedSources extends StatelessWidget {
+  const AboutUsedSources({super.key});
 
   @override
   Widget build(BuildContext context) {
-    AppInfo appInfo = AppInfo.instance;
-
-    Widget linkListTile({
-      Widget? leading,
-      required Widget title,
-      required String link,
-      String? extra,
-    }) {
-      return ListTile(
-        leading: leading,
-        title: title,
-        subtitle: Text(extra ?? link),
-        onTap: () => launch(link + (extra ?? '')),
-      );
-    }
-
+    final Color accent = Theme.of(context).colorScheme.primary;
     return ExpansionTile(
       leading: const FaIcon(FontAwesomeIcons.codeBranch),
-      title: const Text('Original Project'),
+      title: const Text('Used Sources'),
       children: [
-        linkListTile(
-          leading: const FaIcon(FontAwesomeIcons.github),
-          title: const Text('GitHub'),
-          link: 'https://github.com/',
-          extra: appInfo.github,
-        ),
-        linkListTile(
-          leading: const FaIcon(FontAwesomeIcons.discord),
-          title: const Text('Discord'),
-          link: 'https://discord.gg/',
-          extra: appInfo.discord,
-        ),
-        if (appInfo.forumTopicId != null)
+        for (final UsedSource source in usedSources) ...[
           ListTile(
-            leading: const FaIcon(FontAwesomeIcons.comments),
-            title: const Text('Forum'),
-            subtitle: Text('e621 thread #${appInfo.forumTopicId}'),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (context) => TopicLoadingPage(appInfo.forumTopicId!),
-              ),
+            title: Text(
+              source.name,
+              style: TextStyle(color: accent, fontWeight: FontWeight.bold),
             ),
+            subtitle: Text(source.role),
           ),
-        if (appInfo.website != null)
-          linkListTile(
-            leading: const FaIcon(FontAwesomeIcons.house),
-            title: const Text('Website'),
-            link: 'https://',
-            extra: appInfo.website,
+          ListTile(
+            leading: const FaIcon(FontAwesomeIcons.github),
+            title: const Text('GitHub'),
+            subtitle: Text('github.com/${source.github}'),
+            onTap: () => launch('https://github.com/${source.github}'),
           ),
-        if (appInfo.kofi != null &&
-            ![
-              Source.IS_INSTALLED_FROM_PLAY_STORE,
-              Source.IS_INSTALLED_FROM_APP_STORE,
-            ].contains(appInfo.source))
-          linkListTile(
-            leading: const FaIcon(FontAwesomeIcons.mugSaucer),
-            title: const Text('Ko-fi'),
-            link: 'https://ko-fi.com/',
-            extra: appInfo.kofi,
-          ),
-        if (appInfo.email != null)
-          linkListTile(
-            leading: const FaIcon(FontAwesomeIcons.solidEnvelope),
-            title: const Text('Email'),
-            link: 'mailto:',
-            extra: appInfo.email,
-          ),
-        const Divider(),
-        linkListTile(
-          leading: const FaIcon(FontAwesomeIcons.googlePlay),
-          title: const Text('Playstore'),
-          link: Platform.isAndroid
-              ? 'https://play.google.com/store/apps/details?id='
-              : 'https://play.google.com/store/search?q=',
-          extra: AppInfo.instance.packageName,
-        ),
+          if (source.website != null)
+            ListTile(
+              leading: const FaIcon(FontAwesomeIcons.house),
+              title: const Text('Website'),
+              subtitle: Text(source.website!),
+              onTap: () => launch('https://${source.website}'),
+            ),
+          const Divider(),
+        ],
       ],
     );
   }
