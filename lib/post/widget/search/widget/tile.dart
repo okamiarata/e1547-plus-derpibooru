@@ -73,6 +73,12 @@ class PostImageTile extends StatelessWidget {
                             )
                           : post.type == PostType.audio
                           ? PostAudioCover(post: post, fit: fit ?? BoxFit.cover)
+                          : post.ext == 'txt'
+                          ? PostAudioCover(
+                              post: post,
+                              fit: fit ?? BoxFit.cover,
+                              fallbackIcon: Icons.menu_book,
+                            )
                           : post.type == PostType.unsupported
                           ? PostAudioCover(
                               post: post,
@@ -129,6 +135,12 @@ class PostImageTag extends StatelessWidget {
       return const ColoredBox(
         color: Colors.black12,
         child: Icon(Icons.music_note, color: Colors.white),
+      );
+    }
+    if (post.ext == 'txt') {
+      return const ColoredBox(
+        color: Colors.black12,
+        child: Icon(Icons.menu_book, color: Colors.white),
       );
     }
     if (post.type == PostType.unsupported) {

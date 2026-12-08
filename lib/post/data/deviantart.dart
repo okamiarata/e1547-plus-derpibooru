@@ -115,7 +115,11 @@ Post? deviantArtPostFromRssItem(XmlElement item) {
         preview = url;
       }
     }
-    preview ??= file;
+    // Text deviation (literature): no media file. It still
+    // shows in Gallery as text (ext txt, book sign), cover =
+    // thumbnail, else the author's avatar; the tile falls
+    // back to the source icon.
+    preview ??= file ?? avatarUrl;
 
     final String description = _plainText(_childText(item, 'description'));
 
@@ -126,7 +130,7 @@ Post? deviantArtPostFromRssItem(XmlElement item) {
       preview: preview,
       width: width,
       height: height,
-      ext: _extensionOf(file ?? ''),
+      ext: file == null ? 'txt' : _extensionOf(file),
       size: 0,
       variants: null,
       // Tags are not in the RSS: the detail fetch fills them.
@@ -371,7 +375,8 @@ Post? deviantArtPostFromApiDeviation(Map<String, dynamic> json) {
         }
       }
     }
-    previewUrl ??= file;
+    // Text deviation: cover = preview/thumbs, else avatar.
+    previewUrl ??= file ?? _nonEmpty(author['usericon']);
     final Map<String, dynamic> stats =
         json['stats'] as Map<String, dynamic>? ?? const {};
     final int favourites = _intOf(stats['favourites']) ?? 0;
@@ -386,7 +391,7 @@ Post? deviantArtPostFromApiDeviation(Map<String, dynamic> json) {
       preview: previewUrl,
       width: _intOf(content['width']) ?? _intOf(preview['width']) ?? 400,
       height: _intOf(content['height']) ?? _intOf(preview['height']) ?? 400,
-      ext: _extensionOf(file ?? ''),
+      ext: file == null ? 'txt' : _extensionOf(file),
       size: _intOf(content['filesize']) ?? 0,
       variants: null,
       tags: const {'general': []},

@@ -127,7 +127,7 @@ class _FanficImportFormState extends State<FanficImportForm> {
         TextField(
           controller: _controller,
           decoration: const InputDecoration(
-            labelText: 'Fimfiction story URL or ID',
+            labelText: 'Fimfiction or DeviantArt story URL',
             hintText: 'https://www.fimfiction.net/story/289663/…',
             border: OutlineInputBorder(),
             prefixIcon: Icon(Icons.link),

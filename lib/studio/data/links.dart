@@ -2,6 +2,7 @@ import 'package:e1547/post/data/post.dart';
 import 'package:e1547/shared/data/anthroart.dart';
 import 'package:e1547/shared/data/bluesky.dart';
 import 'package:e1547/shared/data/danbooru.dart';
+import 'package:e1547/shared/data/deviantart.dart';
 import 'package:e1547/shared/data/furpic.dart';
 import 'package:e1547/shared/data/fursuitdb.dart';
 import 'package:e1547/shared/data/pixiv.dart';
@@ -55,7 +56,8 @@ String uploaderSearchTag(String host, String username) =>
         isTailspaceHost(host) ||
         isFurPicHost(host) ||
         isWildDreamHost(host) ||
-        isSoFurryHost(host)
+        isSoFurryHost(host) ||
+        isDeviantArtHost(host)
     ? 'user:$username'
     : 'uploader:$username';
 

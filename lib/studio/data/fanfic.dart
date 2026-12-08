@@ -38,6 +38,8 @@ const String fimfictionSource = 'fimfiction';
 
 const String fimfictionSourceLabel = 'Fimfiction';
 
+const String deviantArtSource = 'deviantart';
+
 class FanficException implements Exception {
   const FanficException(this.message);
 
@@ -278,11 +280,13 @@ class FanficClient {
 
   /// Fetches the story [input] names (a URL or a bare ID).
   Future<FanficStory> fetchStory(String input) async {
+    final String? deviantArtUrl = parseDeviantArtDeviationUrl(input);
+    if (deviantArtUrl != null) return _fetchDeviantArt(deviantArtUrl);
     final int? id = parseFimfictionStoryId(input);
     if (id == null) {
       throw const FanficException(
-        'Paste a Fimfiction story URL or its numeric ID — '
-        'search is not available for fanfics yet.',
+        'Paste a Fimfiction story URL or ID, or a DeviantArt '
+        'deviation URL — search is not available for fanfics yet.',
       );
     }
     final Response<String> response;
@@ -313,6 +317,74 @@ class FanficClient {
     }
     return parseFimfictionStoryJson(decoded);
   }
+
+  /// A DeviantArt text deviation as a fanfic: oEmbed metadata
+  /// (title, author, thumbnail) plus one chapter linking the
+  /// deviation — the text itself stays on DeviantArt, like
+  /// Fimfiction chapters in phase 1.
+  Future<FanficStory> _fetchDeviantArt(String url) async {
+    final Response<String> response;
+    try {
+      response = await _dio.get<String>(
+        'https://backend.deviantart.com/oembed',
+        queryParameters: {'url': url},
+        options: Options(responseType: ResponseType.plain),
+      );
+    } on DioException catch (error) {
+      throw FanficException(
+        'Could not reach DeviantArt (${error.response?.statusCode ?? error.type.name}) — check the connection and try again.',
+      );
+    }
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(response.data ?? '');
+    } on FormatException {
+      throw const FanficException(
+        'DeviantArt did not return data for that deviation.',
+      );
+    }
+    if (decoded is! Map<String, dynamic>) {
+      throw const FanficException(
+        'DeviantArt did not return data for that deviation.',
+      );
+    }
+    return deviantArtFanficFromOEmbed(decoded, url: url);
+  }
+}
+
+/// The canonical deviation URL in [input], or null when it is
+/// not a DeviantArt deviation link.
+String? parseDeviantArtDeviationUrl(String input) {
+  final Uri? uri = Uri.tryParse(input.trim());
+  if (uri == null || !uri.hasScheme) return null;
+  final String host = uri.host.toLowerCase();
+  if (host != 'deviantart.com' && host != 'www.deviantart.com') return null;
+  final List<String> segments = uri.pathSegments;
+  if (segments.length >= 3 && segments[1] == 'art') {
+    return 'https://www.deviantart.com/${segments[0]}/art/${segments[2]}';
+  }
+  return null;
+}
+
+FanficStory deviantArtFanficFromOEmbed(
+  Map<String, dynamic> json, {
+  required String url,
+}) {
+  final String title = json['title']?.toString() ?? 'Untitled';
+  final String author = json['author_name']?.toString() ?? '';
+  final String? thumbnail = json['thumbnail_url']?.toString();
+  final String id = url.split('-').last;
+  return FanficStory(
+    externalId: id,
+    title: title,
+    author: author,
+    authorUrl: json['author_url']?.toString(),
+    source: deviantArtSource,
+    sourceUrl: url,
+    rating: json['safety']?.toString() ?? '',
+    coverUrl: (thumbnail == null || thumbnail.isEmpty) ? null : thumbnail,
+    chapters: [FanficChapterMeta(externalId: id, title: title, link: url)],
+  );
 }
 
 /// The local story an imported [fanfic] becomes: kind fanfic,

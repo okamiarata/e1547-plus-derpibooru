@@ -2397,16 +2397,43 @@ class PostClient {
 
     final DeviantArtSearchQuery translated = deviantArtSearchQuery(tags);
     if (session != null && translated.galleryUser != null) {
+      // A profile's uploads on DeviantArt are its Featured
+      // folder (Okami 2026-12-07): resolve it and read that
+      // folder; no Featured folder falls back to gallery/all.
+      final String galleryUser = translated.galleryUser!;
+      String? featuredId;
+      try {
+        final folders = await _deviantArt.galleryFolders(
+          username: galleryUser,
+          cancelToken: cancelToken,
+        );
+        for (final folder in folders) {
+          if (folder.name.toLowerCase() == 'featured') {
+            featuredId = folder.folderId;
+            break;
+          }
+        }
+      } on Object catch (_) {
+        featuredId = null;
+      }
       return _deviantArtApiPage(
         pageNumber: pageNumber,
         limit: limit,
         cancelToken: cancelToken,
-        fetch: (offset, apiLimit) => _deviantArt.galleryAll(
-          username: translated.galleryUser!,
-          offset: offset,
-          limit: apiLimit,
-          cancelToken: cancelToken,
-        ),
+        fetch: (offset, apiLimit) => featuredId != null
+            ? _deviantArt.galleryFolder(
+                folderId: featuredId,
+                username: galleryUser,
+                offset: offset,
+                limit: apiLimit,
+                cancelToken: cancelToken,
+              )
+            : _deviantArt.galleryAll(
+                username: galleryUser,
+                offset: offset,
+                limit: apiLimit,
+                cancelToken: cancelToken,
+              ),
       );
     }
     if (session != null && translated.q.trim().isEmpty) {
