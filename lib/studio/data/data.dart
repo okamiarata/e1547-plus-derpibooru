@@ -50,3 +50,4 @@ export 'wiki_article.dart';
 export 'wiki_source.dart';
 export 'work.dart';
 export 'work_link.dart';
+export 'kink_compatibility.dart';

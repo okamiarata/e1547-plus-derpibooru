@@ -102,6 +102,15 @@ Post? furPicPostFromJson(Map<String, dynamic> json) {
           _clean(a['name']),
       if (authors.isEmpty && uploaderName != null) uploaderName,
     ]);
+    final List<String> fursuiterNames = [
+      for (final Map<String, dynamic> f in _mapsOf(json['fursuits']))
+        if (_clean(f['nameEn']).isNotEmpty)
+          _clean(f['nameEn'])
+        else if (_clean(f['name']).isNotEmpty)
+          _clean(f['name'])
+        else if (_clean(f['nameKo']).isNotEmpty)
+          _clean(f['nameKo']),
+    ];
     final String type = _clean(json['type']);
     final Map<String, dynamic>? thumb = _mapOf(json['thumb']);
     final int width = _intOf(thumb?['width']);
@@ -122,6 +131,7 @@ Post? furPicPostFromJson(Map<String, dynamic> json) {
         'general': normalized([if (type.isNotEmpty) type]),
         if (artistTags.isNotEmpty) 'artist': artistTags,
         if (characterTags.isNotEmpty) 'character': characterTags,
+        if (fursuiterNames.isNotEmpty) 'fursuiter': normalized(fursuiterNames),
       },
       uploaderId: 0,
       uploaderName: uploaderName,
@@ -136,7 +146,11 @@ Post? furPicPostFromJson(Map<String, dynamic> json) {
       favCount: likeCount,
       isFavorited: false,
       commentCount: _intOf(json['commentCount']),
-      description: _clean(json['title']),
+      description: [
+        _clean(json['title']),
+        for (final String name in fursuiterNames) 'Fursuiter: $name',
+        if (uploaderName != null) 'Photographer: $uploaderName',
+      ].where((line) => line.isNotEmpty).join('\n'),
       sources: [furPicPictureUrl(snowflake)],
       pools: const [],
       relationships: const Relationships(

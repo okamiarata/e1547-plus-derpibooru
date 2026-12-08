@@ -96,6 +96,33 @@ class ArtistDisplay extends StatelessWidget {
             ),
           ],
         ),
+        if (isFurPicHost(host))
+          for (final String line in post.description.split('\n'))
+            if (line.startsWith('Fursuiter: ') ||
+                line.startsWith('Photographer: '))
+              InkWell(
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (context) => PostsPage(
+                      params: PostParams(
+                        tags: line.startsWith('Fursuiter: ')
+                            ? 'fursuit:${line.substring(11).trim()}'
+                            : 'user:${line.substring(14).trim()}',
+                      ),
+                    ),
+                  ),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(4),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.person, size: 16),
+                      const SizedBox(width: 8),
+                      Flexible(child: Text(line)),
+                    ],
+                  ),
+                ),
+              ),
         const Divider(),
       ],
     );
@@ -164,7 +191,9 @@ class ArtistName extends StatelessWidget {
         isFurPicHost(host) ||
         isWildDreamHost(host) ||
         isSoFurryHost(host)) {
-      return Padding(
+      // Big artist name is tappable too (Okami 2026-12-08):
+      // same profile/uploads navigation as the small button.
+      final Widget row = Padding(
         padding: const EdgeInsets.all(4),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -182,6 +211,20 @@ class ArtistName extends StatelessWidget {
             ),
           ],
         ),
+      );
+      if ((post.uploaderName ?? '').isEmpty && !isPixivHost(host)) {
+        return row;
+      }
+      return InkWell(
+        borderRadius: BorderRadius.circular(4),
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (context) => isPixivHost(host)
+                ? UserLoadingPage(post.uploaderId)
+                : UserLoadingPage.name(post.uploaderName ?? ''),
+          ),
+        ),
+        child: row,
       );
     }
     List<String> artists = filterArtists(post.tags['artist'] ?? []);

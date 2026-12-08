@@ -737,6 +737,19 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
                           'NSFW',
                           style: TextStyle(fontWeight: FontWeight.bold),
                         ),
+                        const SizedBox(height: 8),
+                        FilledButton.icon(
+                          onPressed: () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (context) => KinkCompatibilityPage(
+                                character: character,
+                                repository: _repository,
+                              ),
+                            ),
+                          ),
+                          icon: const Icon(Icons.favorite),
+                          label: const Text('Kink compatibility'),
+                        ),
                         if (character.nsfwFetishes.isNotEmpty) ...[
                           const SizedBox(height: 12),
                           const Text(

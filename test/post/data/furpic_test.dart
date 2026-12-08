@@ -67,6 +67,23 @@ void main() {
       expect(furPicSnowflakeForId(post.id), '383682685672888320');
     });
 
+    test('fursuiter and photographer credits both kept', () {
+      final Post? post = furPicPostFromJson({
+        'id': '123456789',
+        'mdImage': 'https://example.com/a.webp',
+        'authors': [
+          {'username': 'photog'},
+        ],
+        'fursuits': [
+          {'nameEn': 'SHINO'},
+        ],
+        'title': 'Photo',
+      });
+      expect(post?.description, contains('Fursuiter: SHINO'));
+      expect(post?.description, contains('Photographer: photog'));
+      expect(post?.tags['fursuiter'], ['shino']);
+    });
+
     test('detail shape parses the same, malformed items skip', () {
       final Post? post = furPicPostFromJson(
         (jsonDecode(load('picture-detail.json')) as Map)

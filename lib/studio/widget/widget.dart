@@ -51,3 +51,4 @@ export 'wiki_card.dart';
 export 'wiki_reader.dart';
 export 'wiki_tags.dart';
 export 'works.dart';
+export 'kink_compatibility.dart';
