@@ -15,6 +15,98 @@ import 'package:flutter/material.dart';
 /// type and by profile source (All / F-List / Wolfery / Local),
 /// and searchable by name, species or tags. Tap a character to
 /// open its detail page; the + button adds a new one.
+
+/// The Add-character menu, Lore/Wiki style: create by hand,
+/// import from the Characters sources (F-List / Wolfery), or
+/// import an EPUB/PDF. Shared by the Characters sections and
+/// Characters Home so every create entry point offers import.
+Future<void> showAddCharacterMenu(
+  BuildContext context, {
+  CharacterSection? section,
+}) async {
+  final String? choice = await showDialog<String>(
+    context: context,
+    builder: (context) => SimpleDialog(
+      title: const Text('Add character'),
+      children: [
+        SimpleDialogOption(
+          onPressed: () => Navigator.of(context).pop('write'),
+          child: const ListTile(
+            leading: Icon(Icons.edit),
+            title: Text('Create character'),
+          ),
+        ),
+        SimpleDialogOption(
+          onPressed: () => Navigator.of(context).pop('import'),
+          child: const ListTile(
+            leading: Icon(Icons.download),
+            title: Text('Import from Characters sources'),
+            subtitle: Text('F-List profile link or your Wolfery characters'),
+          ),
+        ),
+        SimpleDialogOption(
+          onPressed: () => Navigator.of(context).pop('book'),
+          child: const ListTile(
+            leading: Icon(Icons.book),
+            title: Text('Import EPUB / PDF'),
+            subtitle: Text(
+              'EPUB imports its content; PDF stays attached '
+              'and opens externally',
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+  if (!context.mounted) return;
+  switch (choice) {
+    case 'write':
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (context) =>
+              CharacterEditorPage(initialType: section?.defaultType),
+        ),
+      );
+    case 'import':
+      final CharacterProfileSyncResult? result =
+          await showCharacterProfileSyncDialog(context);
+      if (result == null || !context.mounted) return;
+      final CharacterRepository repository = CharacterRepository(
+        database: context.read<AppStorage>().sqlite,
+      );
+      final StudioCharacter character = result.applyTo(
+        StudioCharacter(
+          name: result.name,
+          type: section?.defaultType ?? CharacterType.oc,
+        ),
+      );
+      final int id = await repository.insert(character);
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Imported ${result.name} from ${result.source}.'),
+        ),
+      );
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (context) => CharacterDetailPage(characterId: id),
+        ),
+      );
+    case 'book':
+      final int? id = await importBookToCharacters(
+        context,
+        type: section?.defaultType ?? CharacterType.oc,
+      );
+      if (id != null && context.mounted) {
+        await Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (context) => CharacterDetailPage(characterId: id),
+          ),
+        );
+      }
+  }
+}
+
 class CharactersPage extends StatefulWidget {
   const CharactersPage({super.key, this.section});
 
@@ -81,62 +173,8 @@ class _CharactersPageState extends State<CharactersPage> {
     }).toList();
   }
 
-  Future<void> _openEditor([StudioCharacter? character]) async {
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (context) => CharacterEditorPage(
-          character: character,
-          initialType: widget.section?.defaultType,
-        ),
-      ),
-    );
-  }
-
-  Future<void> _showAddMenu() async {
-    final String? choice = await showDialog<String>(
-      context: context,
-      builder: (context) => SimpleDialog(
-        title: const Text('Add character'),
-        children: [
-          SimpleDialogOption(
-            onPressed: () => Navigator.of(context).pop('write'),
-            child: const ListTile(
-              leading: Icon(Icons.person_add),
-              title: Text('Create character'),
-            ),
-          ),
-          SimpleDialogOption(
-            onPressed: () => Navigator.of(context).pop('book'),
-            child: const ListTile(
-              leading: Icon(Icons.book),
-              title: Text('Import EPUB / PDF'),
-              subtitle: Text(
-                'EPUB imports its content; PDF stays attached '
-                'and opens externally',
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-    if (!mounted) return;
-    switch (choice) {
-      case 'write':
-        await _openEditor();
-      case 'book':
-        final int? id = await importBookToCharacters(
-          context,
-          type: widget.section?.defaultType ?? CharacterType.oc,
-        );
-        if (id != null && mounted) {
-          await Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (context) => CharacterDetailPage(characterId: id),
-            ),
-          );
-        }
-    }
-  }
+  Future<void> _showAddMenu() =>
+      showAddCharacterMenu(context, section: widget.section);
 
   Future<void> _openDetail(StudioCharacter character) async {
     await Navigator.of(context).push(
@@ -291,7 +329,7 @@ class _CharactersPageState extends State<CharactersPage> {
                                     if ((snapshot.data ?? []).isEmpty) ...[
                                       const SizedBox(height: 16),
                                       FilledButton.icon(
-                                        onPressed: () => _openEditor(),
+                                        onPressed: _showAddMenu,
                                         icon: const Icon(Icons.add),
                                         label: const Text('Add character'),
                                       ),

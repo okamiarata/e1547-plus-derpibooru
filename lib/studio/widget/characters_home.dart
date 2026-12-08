@@ -141,14 +141,6 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
     });
   }
 
-  Future<void> _openEditor([StudioCharacter? character]) async {
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (context) => CharacterEditorPage(character: character),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -163,7 +155,7 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
       // on this first route and the menu is unreachable.
       drawer: const RouterDrawer(),
       floatingActionButton: FloatingActionButton(
-        onPressed: () => _openEditor(),
+        onPressed: () => showAddCharacterMenu(context),
         tooltip: 'Add character',
         child: const Icon(Icons.add),
       ),
@@ -214,7 +206,7 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
                         ),
                         const SizedBox(height: 16),
                         FilledButton.icon(
-                          onPressed: () => _openEditor(),
+                          onPressed: () => showAddCharacterMenu(context),
                           icon: const Icon(Icons.add),
                           label: const Text('Add character'),
                         ),
