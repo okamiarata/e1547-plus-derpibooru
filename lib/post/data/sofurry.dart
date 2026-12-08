@@ -306,6 +306,45 @@ bool _anyHasNextPage(Object? value, int depth) {
   );
 }
 
+/// Parses the server-rendered browse/search HTML: submission
+/// cards link to `/s/<id>` with a thumbnail image. This is the
+/// real browse surface (sofurry.com/browse) — the JSON
+/// candidate routes answered nothing on device with PAT or
+/// OAuth (phone evidence 2026-12-07), while the page itself
+/// is what the site serves every visitor.
+({List<Post> posts, bool hasNextPage, bool foundList}) soFurryListPageFromHtml(
+  String html,
+) {
+  final document = parse(html);
+  final Set<String> seen = {};
+  final List<Post> posts = [];
+  for (final anchor in document.querySelectorAll('a[href]')) {
+    final String href = anchor.attributes['href'] ?? '';
+    final RegExpMatch? match = RegExp(r'/s/([A-Za-z0-9_-]+)').firstMatch(href);
+    if (match == null) continue;
+    final String id = match.group(1)!;
+    if (!seen.add(id)) continue;
+    final img = anchor.querySelector('img');
+    String? thumb = img?.attributes['src'] ?? img?.attributes['data-src'];
+    final String? srcset = img?.attributes['srcset'];
+    if ((thumb == null || thumb.isEmpty) && srcset != null) {
+      thumb = srcset.split(',').first.trim().split(' ').first;
+    }
+    final String? title = img?.attributes['alt'] ?? anchor.attributes['title'];
+    final Post? post = soFurryPostFromItem({
+      'id': id,
+      if (title != null && title.trim().isNotEmpty) 'title': title.trim(),
+      if (thumb != null && thumb.isNotEmpty) 'thumbUrl': thumb,
+    });
+    if (post != null) posts.add(post);
+  }
+  return (
+    posts: posts,
+    hasNextPage: posts.length >= 24,
+    foundList: posts.isNotEmpty,
+  );
+}
+
 /// Whether [post] is a list partial (detail not fetched yet):
 /// list posts carry no folder pools, detail posts always do.
 bool isSoFurryPartialPost(Post post) => post.pools == null;
@@ -755,6 +794,26 @@ soFurryBrowsePage(
       // below as one readable browse/search error.
       continue;
     }
+  }
+  // Real browse surface: the server-rendered page itself.
+  try {
+    final Object? payload = await soFurryJsonGet(
+      dio,
+      '$soFurryBaseUrl/browse',
+      queryParameters: params,
+      session: session,
+      cancelToken: cancelToken,
+      preferSession: true,
+    );
+    if (payload is String) {
+      final parsed = soFurryListPageFromHtml(payload);
+      if (parsed.foundList) return parsed;
+    } else {
+      final parsed = soFurryListPageFromJson(payload);
+      if (parsed.foundList) return parsed;
+    }
+  } on SoFurryException {
+    // Fall through to the readable error.
   }
   throw const SoFurryException(soFurryBrowseFailedHelp);
 }
