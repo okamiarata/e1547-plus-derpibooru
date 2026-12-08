@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
 
 import 'package:e1547/app/app.dart';
 import 'package:e1547/shared/shared.dart';
@@ -138,7 +141,8 @@ class _FanficImportFormState extends State<FanficImportForm> {
         TextField(
           controller: _controller,
           decoration: const InputDecoration(
-            labelText: 'Fimfiction, DeviantArt or SoFurry story URL',
+            labelText:
+                'Fanfic story URL (Fimfiction, DeviantArt, SoFurry, MLP Fictions, FSE)',
             hintText: 'https://sofurry.com/s/…',
             border: OutlineInputBorder(),
             prefixIcon: Icon(Icons.link),
@@ -444,7 +448,8 @@ class _FanficsTabState extends State<FanficsTab> {
       children: [
         const Text(
           'Search fanfics by title, or paste a Fimfiction, '
-          'DeviantArt or SoFurry link. Chapter text and tags '
+          'DeviantArt, SoFurry, MLP Fictions or Furry Search '
+          'Engine link. Chapter text and tags '
           'import when the source serves them; DeviantArt and '
           'SoFurry reuse your saved Gallery session.',
         ),
@@ -497,8 +502,8 @@ class _FanficsTabState extends State<FanficsTab> {
                 child: ListTile(
                   title: Text('No imported fanfics yet'),
                   subtitle: Text(
-                    'Paste a Fimfiction, DeviantArt or SoFurry '
-                    'link above to import the first one.',
+                    'Paste a fanfic link above to import the '
+                    'first one.',
                   ),
                 ),
               );
@@ -552,6 +557,74 @@ Future<void> updateFanficWithFeedback(
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(SnackBar(content: Text(error.message)));
+  }
+}
+
+/// MLP Fictions Download EPUB (Okami, 2026-12-07): in the
+/// chapter selector, download the EPUB the site offers and
+/// import its content as chapters, refreshing the metadata
+/// placeholders without overwriting edited chapters.
+Future<void> downloadMlpFictionsEpubWithFeedback(
+  BuildContext context,
+  CharacterRepository repository,
+  CharacterStory story,
+) async {
+  try {
+    final String sourceUrl = story.sourceUrl ?? '';
+    final List<String> segments = Uri.parse(sourceUrl).pathSegments;
+    if (segments.length < 3) {
+      throw const FanficException(
+        'This MLP Fictions import has no story URL to '
+        'download the EPUB from.',
+      );
+    }
+    final String slug = segments[2].replaceAll('.html', '');
+    final String epubUrl = 'https://mlpfictions.com/story/epub/$slug.epub';
+    final Response<List<int>> response = await Dio().get<List<int>>(
+      epubUrl,
+      options: Options(responseType: ResponseType.bytes),
+    );
+    final Uint8List bytes = Uint8List.fromList(response.data ?? const []);
+    if (bytes.length < 2 || bytes[0] != 0x50 || bytes[1] != 0x4b) {
+      throw const FanficException(
+        'MLP Fictions did not serve an EPUB for this story.',
+      );
+    }
+    final EpubBook book = parseEpub(bytes, fallbackTitle: story.title);
+    final FanficClient client = await fanficClientForContext(context);
+    final FanficStory metadata = await client.fetchStory(sourceUrl);
+    final List<FanficChapterMeta> merged = [
+      for (int i = 0; i < metadata.chapters.length; i++)
+        metadata.chapters[i].copyWith(
+          blocks: i < book.chapters.length
+              ? book.chapters[i].blocks
+              : metadata.chapters[i].blocks,
+          words: i < book.chapters.length
+              ? book.chapters[i].words
+              : metadata.chapters[i].words,
+        ),
+      if (book.chapters.length > metadata.chapters.length)
+        ...book.chapters.skip(metadata.chapters.length),
+    ];
+    final FanficImportResult result = await importFanfic(
+      repository,
+      metadata.copyWith(chapters: merged, wordCount: book.wordCount),
+    );
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'EPUB imported: ${result.refreshedChapters} '
+          'chapters refreshed with text, '
+          '${result.addedChapters} added.',
+        ),
+      ),
+    );
+  } on Object catch (error) {
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(error.toString())));
   }
 }
 
@@ -726,6 +799,8 @@ class _ChapterReaderPageState extends State<ChapterReaderPage> {
 String _sourceForUrl(String url) {
   final String host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
   if (host.contains('deviantart')) return deviantArtSource;
+  if (host.contains('mlpfictions')) return mlpFictionsSource;
+  if (host.contains('anthro.fr')) return furrySearchEngineSource;
   if (host.contains('sofurry')) return soFurrySource;
   if (host.contains('fimfiction')) return fimfictionSource;
   return host;
@@ -818,7 +893,12 @@ class _FanficSearchPanelState extends State<FanficSearchPanel> {
       final FanficSearchPage page = await client.search(
         query,
         sources: _sourceFilter == null
-            ? const {fimfictionSource, deviantArtSource, soFurrySource}
+            ? const {
+                fimfictionSource,
+                deviantArtSource,
+                soFurrySource,
+                furrySearchEngineSource,
+              }
             : {_sourceFilter!},
       );
       if (!mounted) return;
@@ -909,6 +989,7 @@ class _FanficSearchPanelState extends State<FanficSearchPanel> {
                 fimfictionSource,
                 deviantArtSource,
                 soFurrySource,
+                furrySearchEngineSource,
               ]) ...[
                 const SizedBox(width: 8),
                 ChoiceChip(

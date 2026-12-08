@@ -166,6 +166,20 @@ class _CharactersSourcesSheetState extends State<_CharactersSourcesSheet> {
                   'Guest — metadata, tags, chapter text and '
                   'search by public pages. No session needed.',
             ),
+            _sourceTile(
+              url: 'https://mlpfictions.com',
+              title: 'MLP Fictions',
+              subtitle:
+                  'Guest static archive — import by link, '
+                  'then Download EPUB in the chapter selector.',
+            ),
+            _sourceTile(
+              url: 'https://fse.anthro.fr',
+              title: 'Furry Search Engine',
+              subtitle:
+                  'Guest full-text search over SoFurry '
+                  'stories; imports reuse your SoFurry session.',
+            ),
             FutureBuilder<List<Identity>>(
               future: _identitiesFuture,
               builder: (context, snapshot) {

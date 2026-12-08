@@ -53,11 +53,22 @@ const String soFurrySource = 'sofurry';
 
 const String soFurrySourceLabel = 'SoFurry';
 
+const String mlpFictionsSource = 'mlpfictions';
+
+const String mlpFictionsSourceLabel = 'MLP Fictions';
+
+/// Furry Search Engine search source key. Imported stories
+/// keep [soFurrySource] (FSE indexes SoFurry submissions),
+/// so the same story never duplicates in the library.
+const String furrySearchEngineSource = 'fse';
+
 /// Human label for a stored fanfic [source] key.
 String fanficSourceLabel(String? source) => switch (source) {
   fimfictionSource => fimfictionSourceLabel,
   deviantArtSource => deviantArtSourceLabel,
   soFurrySource => soFurrySourceLabel,
+  mlpFictionsSource => mlpFictionsSourceLabel,
+  furrySearchEngineSource => 'Furry Search Engine',
   'epub' => 'EPUB',
   'pdf' => 'PDF',
   _ => source ?? '',
@@ -203,7 +214,8 @@ class FanficStory {
     final String value = rating.toLowerCase();
     return value.contains('mature') ||
         value.contains('adult') ||
-        value == 'explicit';
+        value == 'explicit' ||
+        tags.contains('nsfw');
   }
 
   FanficStory copyWith({
@@ -417,11 +429,284 @@ String? parseSoFurrySubmissionId(String input) {
   return id == null || id.isEmpty ? null : id;
 }
 
+/// The MLP Fictions story URL in [input], or null.
+/// Pattern: `/story/<id>/<slug>.html` (static French archive,
+/// guest-readable, EPUB per story).
+String? parseMlpFictionsStoryUrl(String input) {
+  final Uri? uri = Uri.tryParse(input.trim());
+  if (uri == null || !uri.hasScheme) return null;
+  final String host = uri.host.toLowerCase();
+  if (host != 'mlpfictions.com' && host != 'www.mlpfictions.com') {
+    return null;
+  }
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  if (segments.length >= 3 &&
+      segments[0].toLowerCase() == 'story' &&
+      RegExp(r'^\d+$').hasMatch(segments[1])) {
+    return 'https://mlpfictions.com/story/${segments[1]}/${segments[2]}';
+  }
+  return null;
+}
+
+/// The Furry Search Engine story id in [input], or null.
+/// Hosts: fse.anthro.fr, stories.anthro.fr (SFW),
+/// sofurry.anthro.fr (old name). Path `/stories/<id>-<slug>`.
+String? parseFurrySearchEngineStoryId(String input) {
+  final Uri? uri = Uri.tryParse(input.trim());
+  if (uri == null || !uri.hasScheme) return null;
+  final String host = uri.host.toLowerCase();
+  if (host != 'fse.anthro.fr' &&
+      host != 'stories.anthro.fr' &&
+      host != 'sofurry.anthro.fr') {
+    return null;
+  }
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  if (segments.length < 2 || segments[0] != 'stories') return null;
+  String first = segments[1];
+  if (first.endsWith('.txt')) first = first.substring(0, first.length - 4);
+  final String id = first.split('-').first;
+  return RegExp(r'^[A-Za-z0-9_]+$').hasMatch(id) ? id : null;
+}
+
 /// True when [input] is a fanfic link/ID the importer accepts.
 bool isFanficImportInput(String input) =>
     parseFimfictionStoryId(input) != null ||
     parseDeviantArtDeviationUrl(input) != null ||
-    parseSoFurrySubmissionId(input) != null;
+    parseSoFurrySubmissionId(input) != null ||
+    parseMlpFictionsStoryUrl(input) != null ||
+    parseFurrySearchEngineStoryId(input) != null;
+
+const List<String> _mlpCategories = [
+  'Romance',
+  'Guerre / Violence',
+  'Triste',
+  'Sombre',
+  'Comédie',
+  'Inclassable / WTF',
+  'Crossover',
+  'Aventure',
+  'Slice Of Life',
+  'Univers Alternatif',
+  'Humain',
+  'Anthro',
+  'NSFW',
+  'Traduction',
+  'Normal',
+  'One-shot',
+  'Polar',
+  'Poésie / Conte',
+  'Challenge',
+];
+
+int _frenchNumber(String text) =>
+    int.tryParse(text.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
+
+/// MLP Fictions story page HTML → metadata story. Chapters
+/// import as metadata placeholders; the Download EPUB
+/// button in the chapter selector imports their text.
+FanficStory mlpFictionsStoryFromHtml(String html, {required String url}) {
+  final dom.Document document = html_parser.parse(html);
+  final String id = Uri.parse(url).pathSegments[1];
+  String title = document.querySelector('h1')?.text.trim() ?? '';
+  if (title.isEmpty) {
+    title = (document.querySelector('title')?.text ?? '')
+        .split('-')
+        .first
+        .trim();
+  }
+  String author = '';
+  String? authorUrl;
+  String? coverUrl;
+  String? epubUrl;
+  final List<FanficChapterMeta> chapters = [];
+  final Set<String> chapterIds = {};
+  for (final dom.Element anchor in document.querySelectorAll('a[href]')) {
+    final String href = anchor.attributes['href'] ?? '';
+    final String absolute = Uri.parse(url).resolve(href).toString();
+    if (author.isEmpty && href.contains('/user/')) {
+      author = anchor.text.trim();
+      authorUrl = absolute;
+    }
+    if (href.toLowerCase().endsWith('.epub')) epubUrl = absolute;
+    final RegExpMatch? chapterMatch = RegExp(
+      r'/chapter/(\d+)\.html',
+    ).firstMatch(href);
+    if (chapterMatch != null && chapterIds.add(chapterMatch.group(1)!)) {
+      String chapterTitle = anchor.text.trim().replaceAll(RegExp(r'\s+'), ' ');
+      final int words = _frenchNumber(
+        RegExp(r'([\d\s]+)\s*mots').firstMatch(chapterTitle)?.group(1) ?? '',
+      );
+      chapterTitle = chapterTitle
+          .replaceAll(
+            RegExp(r'^[\d\s]+mots\s*·?\s*[\d\s]*lectures?\s*—?\s*'),
+            '',
+          )
+          .replaceAll(RegExp(r'\s*·\s*\d{1,2}\s+\w+\s+\d{4}.*$'), '')
+          .trim();
+      chapters.add(
+        FanficChapterMeta(
+          externalId: chapterMatch.group(1)!,
+          title: chapterTitle.isEmpty
+              ? 'Chapter ${chapters.length + 1}'
+              : chapterTitle,
+          words: words,
+          link: absolute,
+        ),
+      );
+    }
+  }
+  for (final dom.Element img in document.querySelectorAll('img[src]')) {
+    final String src = img.attributes['src'] ?? '';
+    if (src.contains('/img/stories/covers/')) {
+      coverUrl = Uri.parse(url).resolve(src).toString();
+      break;
+    }
+  }
+  final String bodyText = document.body?.text ?? '';
+  final List<String> tags = normalizeFanficTags([
+    for (final String category in _mlpCategories)
+      if (bodyText.contains(category)) category,
+  ]);
+  String synopsis =
+      document
+          .querySelector('meta[name="description"]')
+          ?.attributes['content']
+          ?.trim() ??
+      '';
+  if (synopsis.isEmpty) {
+    for (final dom.Element paragraph in document.querySelectorAll('p')) {
+      final String text = paragraph.text.trim();
+      if (text.length > 80) {
+        synopsis = text;
+        break;
+      }
+    }
+  }
+  final int wordCount = _frenchNumber(
+    RegExp(r'possède\s+([\d\s]+)\s+mots').firstMatch(bodyText)?.group(1) ??
+        RegExp(r'([\d\s]+)\s+mots').firstMatch(bodyText)?.group(1) ??
+        '',
+  );
+  return FanficStory(
+    externalId: id,
+    title: title.isEmpty ? 'MLP Fictions story $id' : title,
+    author: author,
+    authorUrl: authorUrl,
+    source: mlpFictionsSource,
+    sourceUrl: url,
+    rating: tags.contains('nsfw') ? 'NSFW' : '',
+    status: bodyText.contains('toujours en cours') ? 'Incomplete' : 'Complete',
+    synopsis: synopsis,
+    description: synopsis,
+    coverUrl: coverUrl,
+    wordCount: wordCount,
+    tags: tags,
+    chapters: chapters.isEmpty
+        ? [
+            FanficChapterMeta(
+              externalId: id,
+              title: title.isEmpty ? 'Chapter 1' : title,
+              link: url,
+            ),
+          ]
+        : chapters,
+    contentNote:
+        'MLP Fictions imports metadata first. Use Download '
+        'EPUB in the chapter selector to import the chapter '
+        'text${epubUrl == null ? '' : ' from the EPUB the site offers'}.',
+  );
+}
+
+/// Furry Search Engine story page HTML → archive fallback
+/// story (one chapter), for submissions no longer on
+/// SoFurry. Keeps [soFurrySource] so it never duplicates a
+/// SoFurry import of the same submission.
+FanficStory furrySearchEngineStoryFromHtml(
+  String html, {
+  required String id,
+  required String url,
+}) {
+  final dom.Document document = html_parser.parse(html);
+  String title = document.querySelector('h1')?.text.trim() ?? '';
+  title = title.replaceAll(RegExp(r'\s+by\s+.+$'), '').trim();
+  if (title.isEmpty) {
+    title = (document.querySelector('title')?.text ?? '')
+        .split(' by ')
+        .first
+        .trim();
+  }
+  final String bodyText = document.body?.text ?? '';
+  final String author =
+      RegExp(
+        r'Story by\s+(.+?)\s+(?:on SoFurry|\(no longer)',
+      ).firstMatch(bodyText)?.group(1)?.trim() ??
+      '';
+  final List<JournalBlock> blocks = fanficBlocksFromHtml(
+    html,
+    baseUrl: 'https://fse.anthro.fr',
+  );
+  return FanficStory(
+    externalId: id,
+    title: title.isEmpty ? 'Furry Search Engine story $id' : title,
+    author: author,
+    source: soFurrySource,
+    sourceUrl: url,
+    rating: 'Adult',
+    ratingValue: 20,
+    synopsis:
+        document
+            .querySelector('meta[name="description"]')
+            ?.attributes['content']
+            ?.trim() ??
+        '',
+    wordCount: _wordCountOfBlocks(blocks),
+    tags: const ['furry_search_engine'],
+    chapters: [
+      FanficChapterMeta(
+        externalId: id,
+        title: title.isEmpty ? 'Chapter 1' : title,
+        words: _wordCountOfBlocks(blocks),
+        link: url,
+        blocks: blocks,
+      ),
+    ],
+    contentNote:
+        'Imported from the Furry Search Engine archive '
+        '(no longer available on SoFurry with the saved '
+        'session). Marked Adult conservatively because FSE '
+        'does not expose a reliable per-story rating here.',
+  );
+}
+
+/// FSE search/list HTML → results (anchors to stories).
+List<FanficSearchResult> furrySearchEngineResultsFromHtml(String html) {
+  final dom.Document document = html_parser.parse(html);
+  final Map<String, FanficSearchResult> byId = {};
+  for (final dom.Element anchor in document.querySelectorAll('a[href]')) {
+    final String href = anchor.attributes['href'] ?? '';
+    final String? id = parseFurrySearchEngineStoryId(
+      Uri.parse('https://fse.anthro.fr').resolve(href).toString(),
+    );
+    if (id == null) continue;
+    final String title = anchor.text.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (title.isEmpty || title.length > 180) continue;
+    final FanficSearchResult? existing = byId[id];
+    if (existing != null && existing.title.length >= title.length) continue;
+    byId[id] = FanficSearchResult(
+      source: furrySearchEngineSource,
+      externalId: id,
+      url: 'https://fse.anthro.fr/stories/$id',
+      title: title,
+      nsfw: true,
+      rating: 'Adult',
+    );
+  }
+  return byId.values.toList();
+}
 
 /// True when [url] is a Fimfiction story URL.
 bool isFanficUrl(String url) => parseFimfictionStoryId(url) != null;
@@ -763,6 +1048,10 @@ class FanficClient {
   /// DeviantArt deviation URL, or SoFurry submission URL),
   /// with chapter text and tags when the source serves them.
   Future<FanficStory> fetchStory(String input) async {
+    final String? mlpUrl = parseMlpFictionsStoryUrl(input);
+    if (mlpUrl != null) return _fetchMlpFictions(mlpUrl);
+    final String? fseId = parseFurrySearchEngineStoryId(input);
+    if (fseId != null) return _fetchFurrySearchEngine(fseId, input.trim());
     final String? deviantArtUrl = parseDeviantArtDeviationUrl(input);
     if (deviantArtUrl != null) return _fetchDeviantArt(deviantArtUrl);
     final String? soFurryId = parseSoFurrySubmissionId(input);
@@ -770,8 +1059,8 @@ class FanficClient {
     final int? id = parseFimfictionStoryId(input);
     if (id == null) {
       throw const FanficException(
-        'Paste a Fimfiction story URL or ID, a DeviantArt '
-        'deviation URL, or a SoFurry submission URL.',
+        'Paste a Fimfiction, DeviantArt, SoFurry, MLP '
+        'Fictions or Furry Search Engine story URL.',
       );
     }
     return _fetchFimfiction(id);
@@ -794,6 +1083,34 @@ class FanficClient {
       soFurrySource => _fetchSoFurry(externalId.split('#').first),
       _ => fetchStory(externalId),
     };
+  }
+
+  Future<FanficStory> _fetchMlpFictions(String url) async {
+    final String? html = await _fetchHtml(url);
+    if (html == null) {
+      throw const FanficException(
+        'MLP Fictions did not answer. It is a static guest '
+        'archive; check the connection and try again.',
+      );
+    }
+    return mlpFictionsStoryFromHtml(html, url: url);
+  }
+
+  /// FSE indexes SoFurry submissions: resolve through
+  /// SoFurry first (same session, no duplicate), and only
+  /// fall back to the FSE archive text when SoFurry no
+  /// longer serves it.
+  Future<FanficStory> _fetchFurrySearchEngine(String id, String input) async {
+    try {
+      return await _fetchSoFurry(id);
+    } on FanficException {
+      final String url = input.startsWith('http')
+          ? input
+          : 'https://fse.anthro.fr/stories/$id';
+      final String? html = await _fetchHtml(url);
+      if (html == null) rethrow;
+      return furrySearchEngineStoryFromHtml(html, id: id, url: url);
+    }
   }
 
   Future<FanficStory> _fetchFimfiction(int id) async {
@@ -1120,6 +1437,7 @@ class FanficClient {
       fimfictionSource,
       deviantArtSource,
       soFurrySource,
+      furrySearchEngineSource,
     },
     int page = 1,
   }) async {
@@ -1149,6 +1467,21 @@ class FanficClient {
     await run(fimfictionSource, () => _searchFimfiction(text, page));
     await run(deviantArtSource, () => _searchDeviantArt(text, page));
     await run(soFurrySource, () => _searchSoFurry(text, page));
+    await run(
+      furrySearchEngineSource,
+      () => _searchFurrySearchEngine(text, page),
+    );
+    // FSE and SoFurry can return the same submission: keep
+    // the SoFurry result (cover/rating) and drop the dupe.
+    final Set<String> soFurryIds = {
+      for (final FanficSearchResult result in results)
+        if (result.source == soFurrySource) result.externalId,
+    };
+    results.removeWhere(
+      (result) =>
+          result.source == furrySearchEngineSource &&
+          soFurryIds.contains(result.externalId),
+    );
     return FanficSearchPage(results: results, errors: errors, hasMore: hasMore);
   }
 
@@ -1199,6 +1532,32 @@ class FanficClient {
       response.data ?? '',
     );
     return (results: results, hasMore: results.length >= 20);
+  }
+
+  Future<({List<FanficSearchResult> results, bool hasMore})>
+  _searchFurrySearchEngine(String query, int page) async {
+    // FSE full-text search syntax passes through (tag:,
+    // author:, rating:, words:>…). The exact query
+    // parameter is unverified from the VM, so try the
+    // documented list URL shapes in order.
+    for (final String param in const ['search', 'q', 'query']) {
+      final String url =
+          'https://fse.anthro.fr/stories?$param='
+          '${Uri.encodeQueryComponent(query)}'
+          '${page > 1 ? '&page=$page' : ''}';
+      final String? html = await _fetchHtml(url);
+      if (html == null) continue;
+      final List<FanficSearchResult> results = furrySearchEngineResultsFromHtml(
+        html,
+      );
+      if (results.isNotEmpty) {
+        return (results: results, hasMore: results.length >= 20);
+      }
+    }
+    throw const FanficException(
+      'Furry Search Engine search did not answer with '
+      'results. Import by FSE/SoFurry link still works.',
+    );
   }
 
   Future<({List<FanficSearchResult> results, bool hasMore})> _searchSoFurry(

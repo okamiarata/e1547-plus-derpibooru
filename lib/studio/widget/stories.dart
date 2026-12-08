@@ -166,7 +166,9 @@ class _StoriesPageState extends State<StoriesPage> {
             child: const ListTile(
               leading: Icon(Icons.download),
               title: Text('Import a fanfic'),
-              subtitle: Text('Fimfiction, DeviantArt or SoFurry link'),
+              subtitle: Text(
+                'Fimfiction, DeviantArt, SoFurry, MLP Fictions or FSE link',
+              ),
             ),
           ),
           SimpleDialogOption(
@@ -970,6 +972,18 @@ class _StoryDetailPageState extends State<StoryDetailPage> {
                   style: TextStyle(fontWeight: FontWeight.bold),
                 ),
               ),
+              if (story.source == mlpFictionsSource) ...[
+                FilledButton.tonalIcon(
+                  onPressed: () => downloadMlpFictionsEpubWithFeedback(
+                    context,
+                    _repository,
+                    story,
+                  ),
+                  icon: const Icon(Icons.download),
+                  label: const Text('Download EPUB'),
+                ),
+                const SizedBox(width: 8),
+              ],
               FilledButton.tonalIcon(
                 onPressed: () => _openChapterEditor(),
                 icon: const Icon(Icons.add),

@@ -381,6 +381,44 @@ void main() {
       expect(chapters.single.blocksPlainText, 'My own edit.');
     });
 
+    test('MLP Fictions and FSE links parse and import metadata', () {
+      expect(
+        parseMlpFictionsStoryUrl(
+          'https://mlpfictions.com/story/1734/le-diademe-noir.html',
+        ),
+        'https://mlpfictions.com/story/1734/le-diademe-noir.html',
+      );
+      expect(
+        parseFurrySearchEngineStoryId(
+          'https://fse.anthro.fr/stories/1422708-nigel',
+        ),
+        '1422708',
+      );
+      final FanficStory mlp = mlpFictionsStoryFromHtml(
+        '<html><head><title>Le Diadème Noir - MLPFictions</title></head>'
+        '<body><h1>Le Diadème Noir</h1>'
+        '<p>Une fiction écrite par <a href="/user/1/edward.html">EdwardHyde</a></p>'
+        '<p>Shadow est enfin libre de sa prison de mille ans et voyage.</p>'
+        '<p>NSFW One-shot. La fiction possède 2 412 mots. '
+        "L'histoire est toujours en cours d'écriture.</p>"
+        '<a href="/chapter/4395.html">2 412 mots · 10 lectures — Chapitre 1 · 06 septembre 2016</a>'
+        '<a href="/story/epub/le-diademe-noir.epub">epub</a>'
+        '</body></html>',
+        url: 'https://mlpfictions.com/story/1734/le-diademe-noir.html',
+      );
+      expect(mlp.source, mlpFictionsSource);
+      expect(mlp.author, 'EdwardHyde');
+      expect(mlp.nsfw, isTrue);
+      expect(mlp.wordCount, 2412);
+      expect(mlp.chapters.single.title, 'Chapitre 1');
+      expect(mlp.contentNote, contains('Download EPUB'));
+      final List<FanficSearchResult> fse = furrySearchEngineResultsFromHtml(
+        '<a href="/stories/1422708-nigel">Nigel</a>',
+      );
+      expect(fse.single.externalId, '1422708');
+      expect(fse.single.source, furrySearchEngineSource);
+    });
+
     test('findStoryByExternal misses cleanly', () async {
       expect(
         await repository.findStoryByExternal(fimfictionSource, '999'),

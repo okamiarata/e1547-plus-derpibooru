@@ -123,7 +123,7 @@ void main() {
     await tester.enterText(
       find.widgetWithText(
         TextField,
-        'Fimfiction, DeviantArt or SoFurry story URL',
+        'Fanfic story URL (Fimfiction, DeviantArt, SoFurry, MLP Fictions, FSE)',
       ),
       'https://www.fimfiction.net/story/289663/summer-island',
     );
@@ -261,6 +261,8 @@ void main() {
     expect(find.text('Fimfiction'), findsOneWidget);
     expect(find.text('DeviantArt'), findsOneWidget);
     expect(find.text('SoFurry'), findsOneWidget);
+    expect(find.text('MLP Fictions'), findsOneWidget);
+    expect(find.text('Furry Search Engine'), findsOneWidget);
     expect(find.text('F-List'), findsOneWidget);
     expect(find.text('Wolfery'), findsOneWidget);
     expect(find.text('e621'), findsNothing);
