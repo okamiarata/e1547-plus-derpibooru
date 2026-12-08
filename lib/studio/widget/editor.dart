@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:e1547/app/app.dart';
 import 'package:e1547/identity/identity.dart';
+import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:e1547/tag/tag.dart';
@@ -165,6 +166,37 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
   );
 
   bool get _roleplayEnabled => _type == CharacterType.roleplay || _isRoleplay;
+
+  late final TextEditingController _appearanceController =
+      TextEditingController(text: widget.character?.appearance ?? '');
+  late final TextEditingController _historyTimelineController =
+      TextEditingController(text: widget.character?.historyTimeline ?? '');
+  late final TextEditingController _personalityController =
+      TextEditingController(text: widget.character?.personality ?? '');
+  late final TextEditingController _likesDislikesController =
+      TextEditingController(text: widget.character?.likesDislikes ?? '');
+  late final TextEditingController _inventoryController = TextEditingController(
+    text: widget.character?.inventory ?? '',
+  );
+  late final TextEditingController _voiceController = TextEditingController(
+    text: widget.character?.voice ?? '',
+  );
+  late final TextEditingController _creditsLinksController =
+      TextEditingController(text: widget.character?.creditsLinks ?? '');
+  late final TextEditingController _nsfwFetishesController =
+      TextEditingController(text: widget.character?.nsfwFetishes ?? '');
+  late final TextEditingController _nsfwGenitalsController =
+      TextEditingController(text: widget.character?.nsfwGenitals ?? '');
+  late final TextEditingController _nsfwLewdSkillsController =
+      TextEditingController(text: widget.character?.nsfwLewdSkills ?? '');
+  late final TextEditingController _nsfwAllowedController =
+      TextEditingController(text: widget.character?.nsfwAllowed ?? '');
+  late final TextEditingController _nsfwNotAllowedController =
+      TextEditingController(text: widget.character?.nsfwNotAllowed ?? '');
+  late bool _isNsfw = widget.character?.isNsfw ?? false;
+  late List<JournalBlock> _nsfwBlocks = List.of(
+    widget.character?.nsfwBlocks ?? const [],
+  );
 
   /// Extra information: the same addable Journal blocks.
   late List<JournalBlock> _infoBlocks = List.of(
@@ -584,6 +616,20 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
         speciesUrl: _isAdopt ? _speciesUrlController.text.trim() : '',
         adoptTerms: _isAdopt ? _adoptTermsController.text.trim() : '',
         infoBlocks: _infoBlocks,
+        appearance: _appearanceController.text.trim(),
+        historyTimeline: _historyTimelineController.text.trim(),
+        personality: _personalityController.text.trim(),
+        likesDislikes: _likesDislikesController.text.trim(),
+        inventory: _inventoryController.text.trim(),
+        voice: _voiceController.text.trim(),
+        creditsLinks: _creditsLinksController.text.trim(),
+        isNsfw: _isNsfw,
+        nsfwFetishes: _isNsfw ? _nsfwFetishesController.text.trim() : '',
+        nsfwGenitals: _isNsfw ? _nsfwGenitalsController.text.trim() : '',
+        nsfwLewdSkills: _isNsfw ? _nsfwLewdSkillsController.text.trim() : '',
+        nsfwAllowed: _isNsfw ? _nsfwAllowedController.text.trim() : '',
+        nsfwNotAllowed: _isNsfw ? _nsfwNotAllowedController.text.trim() : '',
+        nsfwBlocks: _isNsfw ? _nsfwBlocks : const [],
         isRoleplay: _roleplayEnabled,
         roleplaySkills: _roleplayEnabled
             ? _roleplaySkills
@@ -1145,6 +1191,173 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
               ],
             ),
             const SizedBox(height: 16),
+            const Divider(),
+            const Text(
+              'Character columns',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+            const Padding(
+              padding: EdgeInsets.only(top: 4),
+              child: Text(
+                'Relationships are managed below. Appearance, history '
+                'and the configurable columns live here.',
+              ),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _appearanceController,
+              decoration: const InputDecoration(
+                labelText: 'Appearance (palette, markings, alternate forms)',
+                border: OutlineInputBorder(),
+              ),
+              maxLines: 3,
+              enabled: !_saving,
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _historyTimelineController,
+              decoration: const InputDecoration(
+                labelText: 'History / timeline',
+                border: OutlineInputBorder(),
+              ),
+              maxLines: 3,
+              enabled: !_saving,
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _personalityController,
+              decoration: const InputDecoration(
+                labelText: 'Personality',
+                border: OutlineInputBorder(),
+              ),
+              maxLines: 3,
+              enabled: !_saving,
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _likesDislikesController,
+              decoration: const InputDecoration(
+                labelText: 'Likes / dislikes',
+                border: OutlineInputBorder(),
+              ),
+              maxLines: 3,
+              enabled: !_saving,
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _inventoryController,
+              decoration: const InputDecoration(
+                labelText: 'Inventory',
+                border: OutlineInputBorder(),
+              ),
+              maxLines: 3,
+              enabled: !_saving,
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _voiceController,
+              decoration: const InputDecoration(
+                labelText: 'Voice',
+                border: OutlineInputBorder(),
+              ),
+              maxLines: 3,
+              enabled: !_saving,
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _creditsLinksController,
+              decoration: const InputDecoration(
+                labelText: 'Credits / gallery links',
+                border: OutlineInputBorder(),
+              ),
+              maxLines: 3,
+              enabled: !_saving,
+            ),
+            const SizedBox(height: 16),
+            ValueListenableBuilder<bool>(
+              valueListenable: context.read<Settings>().hideNsfwPublished,
+              builder: (context, hideNsfw, _) {
+                if (hideNsfw) return const SizedBox.shrink();
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    CheckboxListTile(
+                      title: const Text('NSFW'),
+                      subtitle: const Text(
+                        'Enables the NSFW column for this character.',
+                      ),
+                      value: _isNsfw,
+                      onChanged: _saving
+                          ? null
+                          : (value) => setState(() => _isNsfw = value ?? false),
+                    ),
+                    if (_isNsfw) ...[
+                      const SizedBox(height: 16),
+                      TextField(
+                        controller: _nsfwFetishesController,
+                        decoration: const InputDecoration(
+                          labelText: 'Fetishes',
+                          border: OutlineInputBorder(),
+                        ),
+                        maxLines: 3,
+                        enabled: !_saving,
+                      ),
+                      const SizedBox(height: 16),
+                      TextField(
+                        controller: _nsfwGenitalsController,
+                        decoration: const InputDecoration(
+                          labelText: 'Genitals',
+                          border: OutlineInputBorder(),
+                        ),
+                        maxLines: 3,
+                        enabled: !_saving,
+                      ),
+                      const SizedBox(height: 16),
+                      TextField(
+                        controller: _nsfwLewdSkillsController,
+                        decoration: const InputDecoration(
+                          labelText: 'Lewd skills',
+                          border: OutlineInputBorder(),
+                        ),
+                        maxLines: 3,
+                        enabled: !_saving,
+                      ),
+                      const SizedBox(height: 16),
+                      TextField(
+                        controller: _nsfwAllowedController,
+                        decoration: const InputDecoration(
+                          labelText: 'Allowed with this character',
+                          border: OutlineInputBorder(),
+                        ),
+                        maxLines: 3,
+                        enabled: !_saving,
+                      ),
+                      const SizedBox(height: 16),
+                      TextField(
+                        controller: _nsfwNotAllowedController,
+                        decoration: const InputDecoration(
+                          labelText: 'Not allowed with this character',
+                          border: OutlineInputBorder(),
+                        ),
+                        maxLines: 3,
+                        enabled: !_saving,
+                      ),
+                      const SizedBox(height: 16),
+                      const Text(
+                        'NSFW sections',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(height: 8),
+                      BlockEditor(
+                        initialBlocks: _nsfwBlocks,
+                        onChanged: (blocks) => _nsfwBlocks = blocks,
+                        enabled: !_saving,
+                      ),
+                    ],
+                  ],
+                );
+              },
+            ),
             const Divider(),
             const Text(
               'Extra information',

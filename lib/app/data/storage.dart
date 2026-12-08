@@ -702,6 +702,25 @@ ALTER TABLE characters_table ADD COLUMN roleplay_missions TEXT NOT NULL DEFAULT 
 ALTER TABLE characters_table ADD COLUMN roleplay_blocks TEXT NOT NULL DEFAULT '[]';
 ''';
 
+/// Character columns + NSFW column (schema v32, Okami
+/// 2026-12-08).
+const String characterColumnsV32Sql = '''
+ALTER TABLE characters_table ADD COLUMN appearance TEXT NOT NULL DEFAULT '';
+ALTER TABLE characters_table ADD COLUMN history_timeline TEXT NOT NULL DEFAULT '';
+ALTER TABLE characters_table ADD COLUMN personality TEXT NOT NULL DEFAULT '';
+ALTER TABLE characters_table ADD COLUMN likes_dislikes TEXT NOT NULL DEFAULT '';
+ALTER TABLE characters_table ADD COLUMN inventory TEXT NOT NULL DEFAULT '';
+ALTER TABLE characters_table ADD COLUMN voice TEXT NOT NULL DEFAULT '';
+ALTER TABLE characters_table ADD COLUMN credits_links TEXT NOT NULL DEFAULT '';
+ALTER TABLE characters_table ADD COLUMN nsfw_fetishes TEXT NOT NULL DEFAULT '';
+ALTER TABLE characters_table ADD COLUMN nsfw_genitals TEXT NOT NULL DEFAULT '';
+ALTER TABLE characters_table ADD COLUMN nsfw_lewd_skills TEXT NOT NULL DEFAULT '';
+ALTER TABLE characters_table ADD COLUMN nsfw_allowed TEXT NOT NULL DEFAULT '';
+ALTER TABLE characters_table ADD COLUMN nsfw_not_allowed TEXT NOT NULL DEFAULT '';
+ALTER TABLE characters_table ADD COLUMN is_nsfw INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE characters_table ADD COLUMN nsfw_blocks TEXT NOT NULL DEFAULT '[]';
+''';
+
 @DriftDatabase(
   tables: [
     IdentitiesTable,
@@ -720,7 +739,7 @@ class AppDatabase extends $AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 31;
+  int get schemaVersion => 32;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -749,6 +768,7 @@ class AppDatabase extends $AppDatabase {
         await customStatement(characterBooksV29Sql);
         await customStatement(characterExtrasV30Sql);
         await customStatement(characterRoleplayV31Sql);
+        await customStatement(characterColumnsV32Sql);
         await customStatement('''
               CREATE TRIGGER delete_identity_follows
               AFTER DELETE ON identities_table
@@ -918,6 +938,15 @@ CREATE TABLE IF NOT EXISTS feeds (
 ''');
         } else if (!columns.any((row) => row.read<String>('name') == 'nsfw')) {
           await customStatement(feedsNsfwV27Sql);
+        }
+      }
+      if (from < 32) {
+        final List<QueryRow> columns = await customSelect(
+          'PRAGMA table_info(characters_table)',
+        ).get();
+        if (columns.isNotEmpty &&
+            !columns.any((row) => row.read<String>('name') == 'is_nsfw')) {
+          await customStatement(characterColumnsV32Sql);
         }
       }
       if (from < 31) {

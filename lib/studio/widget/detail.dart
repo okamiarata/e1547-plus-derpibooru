@@ -1,4 +1,5 @@
 import 'package:e1547/app/app.dart';
+import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:flutter/material.dart';
@@ -655,6 +656,103 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
               ),
             ),
           ],
+          if (character.appearance.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            _section('Appearance', character.appearance),
+          ],
+          if (character.historyTimeline.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            _section('History / timeline', character.historyTimeline),
+          ],
+          if (character.personality.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            _section('Personality', character.personality),
+          ],
+          if (character.likesDislikes.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            _section('Likes / dislikes', character.likesDislikes),
+          ],
+          if (character.inventory.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            _section('Inventory', character.inventory),
+          ],
+          if (character.voice.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            _section('Voice', character.voice),
+          ],
+          if (character.creditsLinks.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            _section('Credits / gallery links', character.creditsLinks),
+          ],
+          if (character.isNsfw)
+            ValueListenableBuilder<bool>(
+              valueListenable: context.read<Settings>().hideNsfwPublished,
+              builder: (context, hideNsfw, _) {
+                if (hideNsfw) return const SizedBox.shrink();
+                return Card(
+                  margin: const EdgeInsets.only(top: 16),
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const Text(
+                          'NSFW',
+                          style: TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        if (character.nsfwFetishes.isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          const Text(
+                            'Fetishes',
+                            style: TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                          Text(character.nsfwFetishes),
+                        ],
+                        if (character.nsfwGenitals.isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          const Text(
+                            'Genitals',
+                            style: TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                          Text(character.nsfwGenitals),
+                        ],
+                        if (character.nsfwLewdSkills.isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          const Text(
+                            'Lewd skills',
+                            style: TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                          Text(character.nsfwLewdSkills),
+                        ],
+                        if (character.nsfwAllowed.isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          const Text(
+                            'Allowed',
+                            style: TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                          Text(character.nsfwAllowed),
+                        ],
+                        if (character.nsfwNotAllowed.isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          const Text(
+                            'Not allowed',
+                            style: TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                          Text(character.nsfwNotAllowed),
+                        ],
+                        if (character.nsfwBlocks.isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          BlockListView(
+                            blocks: character.nsfwBlocks,
+                            shrinkWrap: true,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
           if (character.infoBlocks.isNotEmpty) ...[
             const SizedBox(height: 16),
             const Text(

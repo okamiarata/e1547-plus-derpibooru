@@ -365,6 +365,20 @@ class StudioCharacter {
     this.roleplayAllies = '',
     this.roleplayMissions = '',
     this.roleplayBlocks = const [],
+    this.appearance = '',
+    this.historyTimeline = '',
+    this.personality = '',
+    this.likesDislikes = '',
+    this.inventory = '',
+    this.voice = '',
+    this.creditsLinks = '',
+    this.nsfwFetishes = '',
+    this.nsfwGenitals = '',
+    this.nsfwLewdSkills = '',
+    this.nsfwAllowed = '',
+    this.nsfwNotAllowed = '',
+    this.isNsfw = false,
+    this.nsfwBlocks = const [],
     DateTime? createdAt,
     DateTime? updatedAt,
   }) : createdAt = createdAt ?? _epoch,
@@ -491,6 +505,21 @@ class StudioCharacter {
         roleplayBlocks = [];
       }
     }
+    List<JournalBlock> nsfwBlocks = [];
+    final Object? rawNsfwBlocks = row['nsfw_blocks'];
+    if (rawNsfwBlocks is String && rawNsfwBlocks.isNotEmpty) {
+      try {
+        final Object? decoded = jsonDecode(rawNsfwBlocks);
+        if (decoded is List) {
+          nsfwBlocks = decoded
+              .whereType<Map<String, dynamic>>()
+              .map(JournalBlock.fromJson)
+              .toList();
+        }
+      } on FormatException {
+        nsfwBlocks = [];
+      }
+    }
     return StudioCharacter(
       id: row['id'] as int?,
       name: row['name'] as String? ?? '',
@@ -534,6 +563,20 @@ class StudioCharacter {
       roleplayAllies: row['roleplay_allies'] as String? ?? '',
       roleplayMissions: row['roleplay_missions'] as String? ?? '',
       roleplayBlocks: roleplayBlocks,
+      appearance: row['appearance'] as String? ?? '',
+      historyTimeline: row['history_timeline'] as String? ?? '',
+      personality: row['personality'] as String? ?? '',
+      likesDislikes: row['likes_dislikes'] as String? ?? '',
+      inventory: row['inventory'] as String? ?? '',
+      voice: row['voice'] as String? ?? '',
+      creditsLinks: row['credits_links'] as String? ?? '',
+      nsfwFetishes: row['nsfw_fetishes'] as String? ?? '',
+      nsfwGenitals: row['nsfw_genitals'] as String? ?? '',
+      nsfwLewdSkills: row['nsfw_lewd_skills'] as String? ?? '',
+      nsfwAllowed: row['nsfw_allowed'] as String? ?? '',
+      nsfwNotAllowed: row['nsfw_not_allowed'] as String? ?? '',
+      isNsfw: (row['is_nsfw'] as int? ?? 0) != 0,
+      nsfwBlocks: nsfwBlocks,
       createdAt: parseDate(row['created_at']),
       updatedAt: parseDate(row['updated_at']),
     );
@@ -654,6 +697,20 @@ class StudioCharacter {
 
   /// System-specific sections as configurable Journal blocks.
   final List<JournalBlock> roleplayBlocks;
+  final String appearance;
+  final String historyTimeline;
+  final String personality;
+  final String likesDislikes;
+  final String inventory;
+  final String voice;
+  final String creditsLinks;
+  final String nsfwFetishes;
+  final String nsfwGenitals;
+  final String nsfwLewdSkills;
+  final String nsfwAllowed;
+  final String nsfwNotAllowed;
+  final bool isNsfw;
+  final List<JournalBlock> nsfwBlocks;
 
   bool get roleplayEnabled => isRoleplay || type == CharacterType.roleplay;
 
@@ -712,6 +769,20 @@ class StudioCharacter {
     'roleplay_blocks': jsonEncode(
       roleplayBlocks.map((block) => block.toJson()).toList(),
     ),
+    'appearance': appearance,
+    'history_timeline': historyTimeline,
+    'personality': personality,
+    'likes_dislikes': likesDislikes,
+    'inventory': inventory,
+    'voice': voice,
+    'credits_links': creditsLinks,
+    'nsfw_fetishes': nsfwFetishes,
+    'nsfw_genitals': nsfwGenitals,
+    'nsfw_lewd_skills': nsfwLewdSkills,
+    'nsfw_allowed': nsfwAllowed,
+    'nsfw_not_allowed': nsfwNotAllowed,
+    'is_nsfw': isNsfw ? 1 : 0,
+    'nsfw_blocks': jsonEncode(nsfwBlocks.map((b) => b.toJson()).toList()),
     'created_at': createdAt.toIso8601String(),
     'updated_at': updatedAt.toIso8601String(),
   };
@@ -755,6 +826,20 @@ class StudioCharacter {
     String? roleplayAllies,
     String? roleplayMissions,
     List<JournalBlock>? roleplayBlocks,
+    String? appearance,
+    String? historyTimeline,
+    String? personality,
+    String? likesDislikes,
+    String? inventory,
+    String? voice,
+    String? creditsLinks,
+    String? nsfwFetishes,
+    String? nsfwGenitals,
+    String? nsfwLewdSkills,
+    String? nsfwAllowed,
+    String? nsfwNotAllowed,
+    bool? isNsfw,
+    List<JournalBlock>? nsfwBlocks,
     bool clearReferenceSheet = false,
     DateTime? createdAt,
     DateTime? updatedAt,
@@ -807,6 +892,20 @@ class StudioCharacter {
     roleplayAllies: roleplayAllies ?? this.roleplayAllies,
     roleplayMissions: roleplayMissions ?? this.roleplayMissions,
     roleplayBlocks: roleplayBlocks ?? this.roleplayBlocks,
+    appearance: appearance ?? this.appearance,
+    historyTimeline: historyTimeline ?? this.historyTimeline,
+    personality: personality ?? this.personality,
+    likesDislikes: likesDislikes ?? this.likesDislikes,
+    inventory: inventory ?? this.inventory,
+    voice: voice ?? this.voice,
+    creditsLinks: creditsLinks ?? this.creditsLinks,
+    nsfwFetishes: nsfwFetishes ?? this.nsfwFetishes,
+    nsfwGenitals: nsfwGenitals ?? this.nsfwGenitals,
+    nsfwLewdSkills: nsfwLewdSkills ?? this.nsfwLewdSkills,
+    nsfwAllowed: nsfwAllowed ?? this.nsfwAllowed,
+    nsfwNotAllowed: nsfwNotAllowed ?? this.nsfwNotAllowed,
+    isNsfw: isNsfw ?? this.isNsfw,
+    nsfwBlocks: nsfwBlocks ?? this.nsfwBlocks,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
   );
