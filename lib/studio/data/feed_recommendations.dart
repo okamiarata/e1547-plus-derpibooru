@@ -237,13 +237,15 @@ const List<FeedResolverRecommendation> feedResolverRecommendations = [
     name: 'Reddit subreddit',
     category: FeedCategory.general,
     description:
-        'Newest posts from a public subreddit, via Reddit\'s '
-        'native Atom feed — no account needed.',
+        'A public subreddit feed. Reddit ended its RSS/Atom '
+        'feeds on 13 Nov 2026, so adding one currently fails '
+        'honestly instead of subscribing to a dead feed.',
     inputLabel: 'Subreddit name or reddit.com/r/ link',
     inputHint: 'r/furry',
     note:
-        'Read-only latest 25 posts; Reddit rate-limits feed '
-        'fetches, so refreshes may need a wait.',
+        'No live Reddit feed transport: private token feeds '
+        'ended too, and OpenRSS Reddit froze at 12 Nov 2026. '
+        'Each subreddit keeps its own NSFW mark if feeds return.',
   ),
   FeedResolverRecommendation(
     kind: FeedResolverKind.youTube,
@@ -442,15 +444,14 @@ String? spotifyFeedUrl(String input) {
 // frozen at 12 Nov 2026, fallback only if OpenRSS restores
 // Reddit fetching.
 
-/// A public subreddit's native Atom feed URL, from a bare name,
-/// `r/<name>`, or a reddit.com subreddit link (any sort), or
-/// null when the input is not a subreddit. Reddit serves
-/// `www.reddit.com/r/<name>/new/.rss` guest-readable (Atom,
-/// latest 25, no pagination) — the Feeds fallback for Reddit
-/// when the Gallery JSON/session route is walled off. An
-/// already-`.rss` Reddit URL passes through on www (old.
-/// redirects to a login page). OpenRSS's Reddit route is NOT
-/// used: it froze at 12 Nov 2026.
+/// A public subreddit's former native Atom feed URL, from a
+/// bare name, `r/<name>`, or a reddit.com subreddit link (any
+/// sort), or null when the input is not a subreddit. Reddit
+/// ended `.rss` feeds on 2026-11-13 (see [redditRssEndedHelp]):
+/// the URL is still built so the fetch fails with that honest
+/// explanation and no broken subscription is stored, and a
+/// restored feed would work again. OpenRSS's Reddit route is
+/// NOT used: it froze at 2026-11-12.
 String? redditFeedUrl(String input) {
   final String trimmed = input.trim();
   if (trimmed.isEmpty) return null;

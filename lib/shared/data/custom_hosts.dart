@@ -38,9 +38,9 @@ class CustomHostSource {
 
   /// Whether an optional website session unlocks real account
   /// content (mature/explicit settings, account listings or
-  /// other content guests cannot see). FurTrack is guest-only:
-  /// its public catalogue already works without an account and
-  /// adult content is not permitted there.
+  /// other content guests cannot see). FurTrack offers an
+  /// optional website session too; automated reading still
+  /// needs its approval/API (see its FAQ).
   final bool websiteSession;
 
   /// Rating used when a card/detail carries no rating signal:
@@ -127,8 +127,8 @@ const List<CustomHostSource> customHostGallerySources = [
     name: 'FurTrack',
     host: 'furtrack.com',
     baseUrl: 'https://www.furtrack.com',
-    signInMethod: 'Guest (no sign-in)',
-    websiteSession: false,
+    signInMethod: 'Website session (optional)',
+    websiteSession: true,
     defaultRating: 's',
   ),
 ];
@@ -175,7 +175,8 @@ bool isCustomHostGalleryHost(String input) =>
     customHostGallerySourceForHost(input) != null;
 
 bool isCustomHostWebsiteSessionHost(String input) =>
-    customHostGallerySourceForHost(input)?.websiteSession ?? false;
+    bareCustomHostName(input) == 'tailspace.com' ||
+    (customHostGallerySourceForHost(input)?.websiteSession ?? false);
 
 bool isFurTrackHost(String input) =>
     customHostGallerySourceForHost(input)?.id == CustomHostSourceId.furTrack;

@@ -1,6 +1,7 @@
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/pool/pool.dart';
 import 'package:e1547/post/post.dart';
+import 'package:e1547/shared/shared.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -50,7 +51,11 @@ void main() {
       customHostSignInMethod('https://www.vgen.co/someone'),
       contains('Website session'),
     );
-    expect(customHostSignInMethod('tailspace.com'), contains('Guest'));
+    expect(
+      customHostSignInMethod('tailspace.com'),
+      contains('Website session'),
+    );
+    expect(isCustomHostWebsiteSessionHost('tailspace.com'), isTrue);
     for (final host in customHostSignInMethods.keys) {
       expect(
         sourcePresets.any((p) => p.host.contains(host)),

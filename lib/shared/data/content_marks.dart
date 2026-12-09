@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:notified_preferences/notified_preferences.dart';
 
@@ -8,6 +10,54 @@ import 'package:notified_preferences/notified_preferences.dart';
 /// again. Marks persist locally, are keyed per source host so
 /// a homonym on another source is not blocked, and are NOT
 /// the permanent denylist — subscriptions and data stay.
+/// Explicit pool/comic subscription with enough metadata to
+/// render and cold-open it without preloading the source.
+class PoolSubscriptionRecord {
+  const PoolSubscriptionRecord({
+    required this.host,
+    required this.poolKey,
+    required this.title,
+    this.artist,
+    this.cover,
+    this.count,
+    this.url,
+  });
+
+  final String host;
+  final String poolKey;
+  final String title;
+  final String? artist;
+  final String? cover;
+  final int? count;
+  final String? url;
+
+  Map<String, Object?> toJson() => {
+    'host': host,
+    'poolKey': poolKey,
+    'title': title,
+    'artist': artist,
+    'cover': cover,
+    'count': count,
+    'url': url,
+  };
+
+  static PoolSubscriptionRecord? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final String host = '${raw['host'] ?? ''}';
+    final String poolKey = '${raw['poolKey'] ?? ''}';
+    if (host.isEmpty || poolKey.isEmpty) return null;
+    return PoolSubscriptionRecord(
+      host: host,
+      poolKey: poolKey,
+      title: '${raw['title'] ?? poolKey}',
+      artist: raw['artist'] as String?,
+      cover: raw['cover'] as String?,
+      count: raw['count'] as int?,
+      url: raw['url'] as String?,
+    );
+  }
+}
+
 class ContentMarks {
   ContentMarks._();
 
@@ -24,6 +74,7 @@ class ContentMarks {
   final Set<String> _nsfwPools = {};
   final Set<String> _aiPools = {};
   final Set<String> _poolSubs = {};
+  final Map<String, PoolSubscriptionRecord> _poolSubRecords = {};
 
   bool _loaded = false;
 
@@ -60,6 +111,28 @@ class ContentMarks {
       _nsfwPools.addAll(prefs.getStringList('marks.nsfwPools') ?? const []);
       _aiPools.addAll(prefs.getStringList('marks.aiPools') ?? const []);
       _poolSubs.addAll(prefs.getStringList('marks.poolSubs') ?? const []);
+      for (final String raw
+          in prefs.getStringList('marks.poolSubRecords') ?? const []) {
+        try {
+          final PoolSubscriptionRecord? record =
+              PoolSubscriptionRecord.fromJson(jsonDecode(raw));
+          if (record != null) {
+            _poolSubRecords[_key(record.host, record.poolKey)] = record;
+            _poolSubs.add(_key(record.host, record.poolKey));
+          }
+        } on Object catch (_) {}
+      }
+      // Legacy keys without metadata still surface everywhere.
+      for (final String key in _poolSubs) {
+        _poolSubRecords.putIfAbsent(key, () {
+          final int split = key.indexOf('|');
+          return PoolSubscriptionRecord(
+            host: split > 0 ? key.substring(0, split) : key,
+            poolKey: split > 0 ? key.substring(split + 1) : key,
+            title: split > 0 ? key.substring(split + 1) : key,
+          );
+        });
+      }
       version.value++;
     } on Object {
       // Marks are a local convenience; never block startup.
@@ -77,6 +150,10 @@ class ContentMarks {
       await prefs.setStringList('marks.nsfwPools', _nsfwPools.toList());
       await prefs.setStringList('marks.aiPools', _aiPools.toList());
       await prefs.setStringList('marks.poolSubs', _poolSubs.toList());
+      await prefs.setStringList('marks.poolSubRecords', [
+        for (final PoolSubscriptionRecord r in _poolSubRecords.values)
+          jsonEncode(r.toJson()),
+      ]);
     } on Object {
       // In-memory marks still apply this run.
     }
@@ -169,12 +246,55 @@ class ContentMarks {
       (ai ? _aiPools : _nsfwPools).toList()..sort();
   bool isPoolSubscribed({required String host, required String poolKey}) =>
       _poolSubs.contains(_key(host, poolKey));
+  List<PoolSubscriptionRecord> poolSubscriptions({String? host}) {
+    final List<PoolSubscriptionRecord> records =
+        _poolSubRecords.values
+            .where((r) => host == null || _hostKey(r.host) == _hostKey(host))
+            .toList()
+          ..sort((a, b) => a.title.compareTo(b.title));
+    return records;
+  }
+
+  PoolSubscriptionRecord? poolSubscription({
+    required String host,
+    required String poolKey,
+  }) => _poolSubRecords[_key(host, poolKey)];
+
   Future<void> togglePoolSubscription({
+    required String host,
+    required String poolKey,
+    String? title,
+    String? artist,
+    String? cover,
+    int? count,
+    String? url,
+  }) async {
+    final String key = _key(host, poolKey);
+    if (_poolSubs.remove(key)) {
+      _poolSubRecords.remove(key);
+    } else {
+      _poolSubs.add(key);
+      _poolSubRecords[key] = PoolSubscriptionRecord(
+        host: _hostKey(host),
+        poolKey: poolKey,
+        title: (title == null || title.isEmpty) ? poolKey : title,
+        artist: artist,
+        cover: cover,
+        count: count,
+        url: url,
+      );
+    }
+    version.value++;
+    await _save();
+  }
+
+  Future<void> removePoolSubscription({
     required String host,
     required String poolKey,
   }) async {
     final String key = _key(host, poolKey);
-    if (!_poolSubs.remove(key)) _poolSubs.add(key);
+    _poolSubs.remove(key);
+    _poolSubRecords.remove(key);
     version.value++;
     await _save();
   }

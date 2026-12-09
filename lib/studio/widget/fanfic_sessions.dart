@@ -135,7 +135,10 @@ Future<FanficSessions> resolveFanficSessions(BuildContext context) async {
   final Identity? soFurryIdentity = _choose(
     all,
     isSoFurryHost,
-    hasSoFurrySession,
+    // Website-session-only identities count as signed in:
+    // Adult Writing import reads through their cookies.
+    (headers) =>
+        hasSoFurrySession(headers) || soFurryWebsiteCookie(headers) != null,
     activeId,
   );
   SoFurrySessionStore? soFurryStore;

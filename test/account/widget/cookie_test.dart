@@ -68,6 +68,46 @@ void main() {
     });
   });
 
+  group('httpsCaptureUpgrade', () {
+    test('same host http redirects upgrade to https', () {
+      expect(
+        httpsCaptureUpgrade(
+          Uri.parse('http://sofurry.com/login?next=/'),
+          'www.sofurry.com',
+        ).toString(),
+        'https://sofurry.com/login?next=/',
+      );
+      expect(
+        httpsCaptureUpgrade(
+          Uri.parse('http://example.com/login'),
+          'sofurry.com',
+        ),
+        isNull,
+      );
+      expect(
+        httpsCaptureUpgrade(Uri.parse('https://sofurry.com/'), 'sofurry.com'),
+        isNull,
+      );
+    });
+
+    test('SoFurry and Tailspace harvest only own https origins', () {
+      expect(
+        captureUrlsForHost(
+          'http://sofurry.com',
+          currentUrl: 'https://example.com/',
+        ),
+        ['https://sofurry.com', 'https://www.sofurry.com'],
+      );
+      expect(
+        captureUrlsForHost(
+          'https://tailspace.com',
+          currentUrl: 'https://example.com/',
+        ),
+        ['https://tailspace.com', 'https://www.tailspace.com'],
+      );
+    });
+  });
+
   group('mergeCapturedCookies', () {
     test(
       'capture-all keeps every cookie and merges over the stored header',

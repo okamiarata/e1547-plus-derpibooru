@@ -299,19 +299,38 @@ class _FeedsPageState extends State<FeedsPage> {
           return _loadFurAffinityFeed(feed);
         }
         if (feed.url == tailspaceFeedUrl) {
+          final IdentityClient identityClient = context.read<IdentityClient>();
           try {
-            final List<Identity> identities = await context
-                .read<IdentityClient>()
-                .all();
+            final List<Identity> identities = await identityClient.all();
             Identity? identity;
             for (final Identity e in identities) {
-              if (isTailspaceHost(e.host)) identity = e;
+              if (!isTailspaceHost(e.host)) continue;
+              if (identity == null ||
+                  (e.username != null && hasCustomHostSession(e.headers)) ||
+                  (identity.username == null && e.username != null)) {
+                identity = e;
+              }
             }
             final List<FeedItem> items = await fetchTailspaceFeed(
               cookie: identity?.headers?['Cookie'],
             );
             return _FeedLoad(feed: feed, items: items);
           } on Object catch (error) {
+            try {
+              final List<Identity> identities = await identityClient.all();
+              for (final Identity e in identities) {
+                if (isTailspaceHost(e.host) && e.username != null) {
+                  if (mounted) {
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (mounted) {
+                        unawaited(maybeOpenTailspaceWebsiteSession(context, e));
+                      }
+                    });
+                  }
+                  break;
+                }
+              }
+            } on Object catch (_) {}
             return _FeedLoad(feed: feed, error: '$error');
           }
         }
@@ -2196,8 +2215,13 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
   FeedCategory _category = FeedCategory.general;
 
   /// The resolver card the user tapped, whose input row is open
-  /// below the cards (null when none is open).
+  /// directly below that card (null when none is open).
   FeedResolverRecommendation? _selectedResolver;
+
+  /// The source whose inline form is open directly below its
+  /// card: a fixed recommendation, a resolver, a virtual feed,
+  /// or the custom-feed card at the end of the list.
+  String? _selectedSource;
 
   /// Whether the FurAffinity card counts as signed in: null
   /// while the live check is still running (the card shows the
@@ -2215,6 +2239,9 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
   @override
   void initState() {
     super.initState();
+    if (widget.initialUrl.trim().isNotEmpty) {
+      _selectedSource = 'custom';
+    }
     _faSignedIn = widget.furAffinitySignedIn;
     if (_faSignedIn == null) {
       furAffinityFeedSignedIn(context).then((signedIn) {
@@ -2314,7 +2341,7 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
   /// preset category (the feed is fetched first, like the
   /// manual form, so a dead recommendation shows its error).
   Future<void> _addRecommended(FeedRecommendation recommendation) async {
-    await _subscribe(recommendation.url, recommendation.category, nsfw: _nsfw);
+    await _subscribe(recommendation.url, _category, nsfw: _nsfw);
   }
 
   /// The FurAffinity card: it is not a URL feed, so it never goes
@@ -2326,11 +2353,7 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
   /// ready to subscribe.
   Future<void> _addFurAffinity() async {
     if (_faSignedIn == true) {
-      await _subscribeVirtual(
-        furAffinityFeedUrl,
-        furAffinityFeedRecommendation.category,
-        nsfw: _nsfw,
-      );
+      await _subscribeVirtual(furAffinityFeedUrl, _category, nsfw: _nsfw);
       return;
     }
     if (widget.onFurAffinitySignIn != null) {
@@ -2400,7 +2423,93 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
       });
       return;
     }
-    await _subscribe(url, resolver.category, nsfw: _nsfw);
+    await _subscribe(url, _category, nsfw: _nsfw);
+  }
+
+  void _selectSource(
+    String source, {
+    required FeedCategory category,
+    FeedResolverRecommendation? resolver,
+  }) {
+    setState(() {
+      _selectedSource = source;
+      _selectedResolver = resolver;
+      _category = category;
+      _error = null;
+      if (resolver != null) {
+        _resolverController.clear();
+      }
+    });
+  }
+
+  /// The inline form shown directly below the chosen source:
+  /// its field (when it needs one), the NSFW mark, the category
+  /// (starting at the source's preset) and its Add button.
+  Widget _sourceOptions({
+    Widget? field,
+    required VoidCallback? onAdd,
+    String addLabel = 'Add',
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (field != null) ...[field, const SizedBox(height: 4)],
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            title: const Text('NSFW'),
+            subtitle: const Text('Mark this feed as adult content.'),
+            value: _nsfw,
+            onChanged: _busy
+                ? null
+                : (value) => setState(() => _nsfw = value ?? false),
+          ),
+          const SizedBox(height: 4),
+          DropdownButtonFormField<FeedCategory>(
+            key: ValueKey<String>('feed-category-$_selectedSource'),
+            initialValue: _category,
+            decoration: const InputDecoration(
+              labelText: 'Category',
+              border: OutlineInputBorder(),
+            ),
+            items: FeedCategory.values
+                .map(
+                  (value) =>
+                      DropdownMenuItem(value: value, child: Text(value.label)),
+                )
+                .toList(),
+            onChanged: _busy
+                ? null
+                : (value) {
+                    if (value != null) {
+                      setState(() => _category = value);
+                    }
+                  },
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: 12),
+            Text(
+              _error!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ],
+          if (_busy) ...[
+            const SizedBox(height: 12),
+            const LinearProgressIndicator(),
+          ],
+          const SizedBox(height: 12),
+          Align(
+            alignment: Alignment.centerRight,
+            child: FilledButton(
+              onPressed: _busy ? null : onAdd,
+              child: Text(addLabel),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -2431,8 +2540,9 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
           const SizedBox(height: 8),
           // The FurAffinity feed first: a virtual feed, not a URL
           // one — its note says "Sign in to FurAffinity first"
-          // until the account is signed in, and tapping it then
-          // opens the sign-in flow instead of subscribing.
+          // until the account is signed in. Choosing any source
+          // opens its field, NSFW mark, category and Add button
+          // directly below that source's card.
           _RecommendationCard(
             icon: Icons.pets,
             title: furAffinityFeedRecommendation.name,
@@ -2440,9 +2550,19 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
             note: _faSignedIn == true
                 ? furAffinityFeedRecommendation.note
                 : 'Sign in to FurAffinity first',
-            selected: false,
-            onTap: _busy ? null : _addFurAffinity,
+            selected: _selectedSource == 'furaffinity',
+            onTap: _busy
+                ? null
+                : () => _selectSource(
+                    'furaffinity',
+                    category: furAffinityFeedRecommendation.category,
+                  ),
           ),
+          if (_selectedSource == 'furaffinity')
+            _sourceOptions(
+              onAdd: _addFurAffinity,
+              addLabel: _faSignedIn == true ? 'Add' : 'Sign in',
+            ),
           _RecommendationCard(
             icon: Icons.auto_stories,
             title: 'Tailspace feed',
@@ -2450,32 +2570,47 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
                 'Personal feed from your manually added Tailspace '
                 'Custom Host (website session required).',
             note: 'Custom Host only — not a preset',
-            selected: false,
+            selected: _selectedSource == 'tailspace',
             onTap: _busy
                 ? null
-                : () => _subscribeVirtual(
-                    tailspaceFeedUrl,
-                    FeedCategory.general,
-                    nsfw: _nsfw,
-                    title: tailspaceFeedTitle,
+                : () => _selectSource(
+                    'tailspace',
+                    category: FeedCategory.general,
                   ),
           ),
-          for (final FeedRecommendation recommendation in recommendedFeeds)
+          if (_selectedSource == 'tailspace')
+            _sourceOptions(
+              onAdd: () => _subscribeVirtual(
+                tailspaceFeedUrl,
+                _category,
+                nsfw: _nsfw,
+                title: tailspaceFeedTitle,
+              ),
+            ),
+          for (final FeedRecommendation recommendation in recommendedFeeds) ...[
             _RecommendationCard(
               icon: _feedCategoryIcon(recommendation.category),
               title: recommendation.name,
               description: recommendation.description,
               note: recommendation.note,
-              selected: false,
-              onTap: _busy ? null : () => _addRecommended(recommendation),
+              selected: _selectedSource == 'recommended:${recommendation.url}',
+              onTap: _busy
+                  ? null
+                  : () => _selectSource(
+                      'recommended:${recommendation.url}',
+                      category: recommendation.category,
+                    ),
             ),
+            if (_selectedSource == 'recommended:${recommendation.url}')
+              _sourceOptions(onAdd: () => _addRecommended(recommendation)),
+          ],
           const SizedBox(height: 16),
           Text('More sources', style: theme.textTheme.titleSmall),
           const SizedBox(height: 4),
           const Text('Tap one, enter a name, and the app finds its feed.'),
           const SizedBox(height: 8),
           for (final FeedResolverRecommendation resolver
-              in feedResolverRecommendations)
+              in feedResolverRecommendations) ...[
             _RecommendationCard(
               icon: _resolverIcon(resolver.kind),
               title: resolver.name,
@@ -2484,106 +2619,54 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
               selected: _selectedResolver == resolver,
               onTap: _busy
                   ? null
-                  : () => setState(() {
-                      _selectedResolver = resolver;
-                      _resolverController.clear();
-                      _error = null;
-                    }),
-            ),
-          if (_selectedResolver != null) ...[
-            const SizedBox(height: 4),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _resolverController,
-                    decoration: InputDecoration(
-                      labelText: _selectedResolver!.inputLabel,
-                      hintText: _selectedResolver!.inputHint,
-                      border: const OutlineInputBorder(),
+                  : () => _selectSource(
+                      'resolver:${resolver.kind.name}',
+                      category: resolver.category,
+                      resolver: resolver,
                     ),
-                    autofocus: true,
-                    onSubmitted: (_) => _addResolved(),
+            ),
+            if (_selectedResolver == resolver)
+              _sourceOptions(
+                field: TextField(
+                  controller: _resolverController,
+                  decoration: InputDecoration(
+                    labelText: resolver.inputLabel,
+                    hintText: resolver.inputHint,
+                    border: const OutlineInputBorder(),
                   ),
+                  autofocus: true,
+                  onSubmitted: (_) => _addResolved(),
                 ),
-                const SizedBox(width: 8),
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: FilledButton(
-                    onPressed: _busy ? null : _addResolved,
-                    child: const Text('Subscribe'),
-                  ),
+                onAdd: _addResolved,
+              ),
+          ],
+          _RecommendationCard(
+            icon: Icons.rss_feed,
+            title: 'Add a custom feed',
+            description:
+                'Paste a feed URL. Supports RSS 2.0, Atom, '
+                'RDF (RSS 1.0) and JSON Feed.',
+            note: null,
+            selected: _selectedSource == 'custom',
+            onTap: _busy
+                ? null
+                : () => _selectSource('custom', category: FeedCategory.general),
+          ),
+          if (_selectedSource == 'custom')
+            _sourceOptions(
+              field: TextField(
+                controller: _urlController,
+                decoration: const InputDecoration(
+                  labelText: 'Feed URL',
+                  hintText: 'https://www.flayrah.com/rss.xml',
+                  border: OutlineInputBorder(),
                 ),
-              ],
+                keyboardType: TextInputType.url,
+                autofocus: widget.initialUrl.trim().isEmpty,
+                onSubmitted: (_) => _add(),
+              ),
+              onAdd: _add,
             ),
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              controlAffinity: ListTileControlAffinity.leading,
-              title: const Text('NSFW'),
-              subtitle: const Text('Mark this feed as adult content.'),
-              value: _nsfw,
-              onChanged: (value) => setState(() => _nsfw = value ?? false),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              'Subscribes as ${_selectedResolver!.category.label}.',
-              style: theme.textTheme.bodySmall,
-            ),
-          ],
-          const SizedBox(height: 16),
-          const Divider(),
-          const SizedBox(height: 8),
-          Text('Or add a feed by URL', style: theme.textTheme.titleSmall),
-          const SizedBox(height: 8),
-          TextField(
-            controller: _urlController,
-            decoration: const InputDecoration(
-              labelText: 'Feed URL',
-              hintText: 'https://www.flayrah.com/rss.xml',
-              border: OutlineInputBorder(),
-            ),
-            keyboardType: TextInputType.url,
-            onChanged: (_) => setState(() {}),
-          ),
-          CheckboxListTile(
-            contentPadding: EdgeInsets.zero,
-            controlAffinity: ListTileControlAffinity.leading,
-            title: const Text('NSFW'),
-            subtitle: const Text('Mark this feed as adult content.'),
-            value: _nsfw,
-            onChanged: (value) => setState(() => _nsfw = value ?? false),
-          ),
-          const SizedBox(height: 12),
-          DropdownButtonFormField<FeedCategory>(
-            initialValue: _category,
-            decoration: const InputDecoration(
-              labelText: 'Category',
-              border: OutlineInputBorder(),
-            ),
-            items: FeedCategory.values
-                .map(
-                  (value) =>
-                      DropdownMenuItem(value: value, child: Text(value.label)),
-                )
-                .toList(),
-            onChanged: (value) {
-              if (value != null) {
-                setState(() => _category = value);
-              }
-            },
-          ),
-          if (_error != null) ...[
-            const SizedBox(height: 12),
-            Text(
-              _error!,
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
-            ),
-          ],
-          if (_busy) ...[
-            const SizedBox(height: 12),
-            const LinearProgressIndicator(),
-          ],
         ],
       ),
       actions: [
@@ -2591,7 +2674,6 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
           onPressed: () => Navigator.of(context).pop(false),
           child: const Text('Cancel'),
         ),
-        FilledButton(onPressed: _busy ? null : _add, child: const Text('Add')),
       ],
     );
   }

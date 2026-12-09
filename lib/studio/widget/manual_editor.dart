@@ -145,6 +145,23 @@ class ManualWorkPendingSource {
 /// Any manually uploaded file stays editable afterwards too: the
 /// tile's edit button and the viewer's edit button open this
 /// same page with [existing].
+/// One Add to comic destination (a comic root or a chapter),
+/// offered by the manual editor without importing the comics
+/// page: the caller supplies the options and applies the pick.
+class ManualComicLinkOption {
+  const ManualComicLinkOption({
+    required this.comicId,
+    this.chapterId,
+    required this.label,
+    this.selected = false,
+  });
+  final String comicId;
+  final String? chapterId;
+  final String label;
+  final bool selected;
+  String get key => '$comicId|${chapterId ?? ''}';
+}
+
 class ManualWorkEditorPage extends StatefulWidget {
   const ManualWorkEditorPage({
     super.key,
@@ -153,6 +170,8 @@ class ManualWorkEditorPage extends StatefulWidget {
     this.source,
     this.initialKind,
     this.linkResolver,
+    this.comicLinkOptions,
+    this.onComicLinkSaved,
   }) : assert(
          existing != null || source != null,
          'ManualWorkEditorPage needs an existing entry or a source.',
@@ -173,6 +192,16 @@ class ManualWorkEditorPage extends StatefulWidget {
   /// The cached link resolver, injected by tests; the shared
   /// [resolvePublicationLink] is used when none is given.
   final PublicationLinkResolver? linkResolver;
+
+  /// Add to comic destinations for this work (null = no comic
+  /// section). The selected option, if any, is the current link.
+  final Future<List<ManualComicLinkOption>> Function(int? manualWorkId)?
+  comicLinkOptions;
+
+  /// Applies the Add to comic pick after the work saves: a null
+  /// option removes the link. Never duplicates the page.
+  final Future<void> Function(int manualWorkId, ManualComicLinkOption? pick)?
+  onComicLinkSaved;
 
   @override
   State<ManualWorkEditorPage> createState() => _ManualWorkEditorPageState();
@@ -245,6 +274,10 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
   /// is deleted once the save succeeds.
   bool _imageRemoved = false;
 
+  List<ManualComicLinkOption> _comicOptions = const [];
+  String? _comicPickKey;
+  bool _comicOptionsLoaded = false;
+
   /// The stored FurAffinity session cookies, for the resolutions
   /// that need them (see [furAffinitySessionCookie]); null when
   /// there is no FA session or the load fails.
@@ -268,6 +301,14 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
         setState(() => _depicted = characters);
       });
     }
+    widget.comicLinkOptions?.call(existing?.id).then((options) {
+      if (!mounted) return;
+      setState(() {
+        _comicOptions = options;
+        _comicOptionsLoaded = true;
+        _comicPickKey = options.where((o) => o.selected).firstOrNull?.key;
+      });
+    });
     if (_requesterContactId != null) {
       ContactRepository(
         database: context.read<AppStorage>().sqlite,
@@ -477,6 +518,12 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
       if (_imageRemoved && _localFileName != null) {
         await widget.repository.deleteLocalManualFile(_localFileName);
       }
+      if (widget.onComicLinkSaved != null && _comicOptionsLoaded) {
+        await widget.onComicLinkSaved!(
+          id,
+          _comicOptions.where((o) => o.key == _comicPickKey).firstOrNull,
+        );
+      }
       if (mounted) Navigator.of(context).pop(true);
     } on Object catch (e) {
       if (!mounted) return;
@@ -630,6 +677,31 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
                   controlAffinity: ListTileControlAffinity.leading,
                   contentPadding: EdgeInsets.zero,
                 ),
+                if (widget.comicLinkOptions != null) ...[
+                  DropdownButtonFormField<String?>(
+                    key: ValueKey<bool>(_comicOptionsLoaded),
+                    initialValue: _comicPickKey,
+                    decoration: const InputDecoration(
+                      labelText: 'Add to comic',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: [
+                      const DropdownMenuItem<String?>(
+                        child: Text('Not in a comic'),
+                      ),
+                      for (final ManualComicLinkOption option in _comicOptions)
+                        DropdownMenuItem<String?>(
+                          value: option.key,
+                          child: Text(
+                            option.label,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                    onChanged: (value) => setState(() => _comicPickKey = value),
+                  ),
+                  const SizedBox(height: 16),
+                ],
                 TextFormField(
                   controller: _titleController,
                   decoration: const InputDecoration(

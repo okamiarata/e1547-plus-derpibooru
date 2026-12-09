@@ -851,6 +851,25 @@ class DeviantArtApiClient {
     cancelToken: cancelToken,
   );
 
+  /// Literature search (`browse/popular` scoped to the
+  /// `literature` category path): the official-API equivalent
+  /// of the website Deviations search filtered to Literature.
+  /// Guest RSS has no category scope, so fanfic search uses
+  /// this whenever the saved Gallery session exists.
+  Future<({List<Map<String, dynamic>> results, bool hasMore, int? nextOffset})>
+  browseLiterature({
+    required String query,
+    required int offset,
+    required int limit,
+    CancelToken? cancelToken,
+  }) => _deviationPage(
+    'browse/popular',
+    offset: offset,
+    limit: limit,
+    query: {'q': query, 'category_path': 'literature', 'timerange': 'alltime'},
+    cancelToken: cancelToken,
+  );
+
   /// A user's collection folders (`collections/folders`).
   Future<List<DeviantArtFolder>> collectionFolders({
     required String username,

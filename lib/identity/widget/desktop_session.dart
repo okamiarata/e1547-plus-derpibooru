@@ -29,8 +29,9 @@ typedef DesktopSessionSaver =
 /// (`desktop_webview_window`: WebView2 on Windows, WebKitGTK on
 /// Linux) instead: the user signs in there for real — the only way
 /// past the site's bot checks and the captcha on the login form —
-/// and the app reads the window's cookies and saves them into the
-/// active identity's headers, exactly like the mobile capture does.
+/// and the app reads the window's cookies and saves them into
+/// that identity's headers — active or not, exactly like the
+/// mobile capture does.
 ///
 /// Saving is always manual, exactly like mobile: the Confirm button
 /// stays disabled until the capture is complete (session values,
@@ -195,6 +196,26 @@ class CustomHostDesktopSessionCapturePage extends DesktopSessionCapturePage {
       );
 }
 
+/// Desktop Tailspace capture: personal feed proves the login;
+/// Confirm stays opaque until ready and saving is manual.
+class TailspaceDesktopSessionCapturePage extends DesktopSessionCapturePage {
+  TailspaceDesktopSessionCapturePage({super.key, required super.identity})
+    : super(
+        signInUrl: 'https://tailspace.com/browse-feed',
+        sessionCookieNames: const {},
+        instructions:
+            'Sign in on Tailspace itself in the browser window '
+            'that just opened. When the Confirm button lights '
+            'up, tap it to save the session. Nothing is saved '
+            'automatically.',
+        notSignedInMessage:
+            'No Tailspace website session found yet — sign in '
+            'on Tailspace first, then tap Confirm.',
+        saveSession: saveCustomHostDesktopWebSession,
+        expectedUsername: identity.username,
+      );
+}
+
 class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
   Webview? _webview;
   Timer? _poll;
@@ -250,7 +271,10 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
         pageUrl: _pageUrl,
       );
     }
-    if (isCustomHostWebsiteSessionHost(widget.identity.host)) {
+    if (isCustomHostWebsiteSessionHost(widget.identity.host) ||
+        isFListHost(widget.identity.host) ||
+        isTailspaceHost(widget.identity.host) ||
+        isSoFurryHost(widget.identity.host)) {
       return customHostCaptureSessionReady(
         cookies: _cookies,
         pageHtml: html,
@@ -647,7 +671,11 @@ Future<bool> saveDesktopWebSession({
   required Set<String> sessionCookieNames,
   String? userAgent,
 }) async {
-  final Map<String, String> headers = Map.of(identity.headers ?? {});
+  // Re-read the stored row: the snapshot may predate other
+  // edits, and a deleted identity saves nothing.
+  final Identity? stored = await client.storedIdentity(identity.id);
+  if (stored == null) return false;
+  final Map<String, String> headers = Map.of(stored.headers ?? {});
   final Set<String> captured = cookies.keys.toSet();
   headers.removeWhere(
     (key, value) => isCloudflareCookie(key) || captured.contains(key),
@@ -671,7 +699,7 @@ Future<bool> saveDesktopWebSession({
   headers[HttpHeaders.cookieHeader] = jar.entries
       .map((entry) => '${entry.key}=${entry.value}')
       .join('; ');
-  await client.replace(identity.copyWith(headers: headers));
+  await client.replace(stored.copyWith(headers: headers));
   // FurAffinity needs BOTH `a` and `b` (a lone `b` is the
   // anonymous mint on the login form — see
   // [furAffinityCaptureHasSession]); other hosts keep the
@@ -685,7 +713,10 @@ Future<bool> saveDesktopWebSession({
   if (isRedditHost(identity.host)) {
     return redditCaptureHasSession(cookies.keys);
   }
-  if (isCustomHostWebsiteSessionHost(identity.host)) {
+  if (isCustomHostWebsiteSessionHost(identity.host) ||
+      isFListHost(identity.host) ||
+      isTailspaceHost(identity.host) ||
+      isSoFurryHost(identity.host)) {
     return cookies.isNotEmpty;
   }
   return sessionCookieNames.any(cookies.containsKey);

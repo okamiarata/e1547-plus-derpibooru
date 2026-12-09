@@ -152,8 +152,11 @@ class _TailspacePoolsPageState extends State<TailspacePoolsPage> {
                         child: InkWell(
                           onTap: () => Navigator.of(context).push(
                             MaterialPageRoute(
-                              builder: (context) =>
-                                  TailspacePoolReaderPage(pool: pool),
+                              builder: (context) => TailspacePoolReaderPage(
+                                pool: pool,
+                                cover: post.preview,
+                                url: post.sources.firstOrNull,
+                              ),
                             ),
                           ),
                           child: Column(
@@ -227,9 +230,16 @@ class _TailspacePoolsPageState extends State<TailspacePoolsPage> {
 /// Pool reader for one Tailspace comic: pages in order, with
 /// the same PoolReaderSwitch (reader/grid) as Derpibooru.
 class TailspacePoolReaderPage extends StatelessWidget {
-  const TailspacePoolReaderPage({super.key, required this.pool});
+  const TailspacePoolReaderPage({
+    super.key,
+    required this.pool,
+    this.cover,
+    this.url,
+  });
 
   final Pool pool;
+  final String? cover;
+  final String? url;
 
   @override
   Widget build(BuildContext context) {
@@ -256,8 +266,13 @@ class TailspacePoolReaderPage extends StatelessWidget {
                       context: context,
                       title: pool.name,
                       description: pool.description,
-                      shareUrl: 'https://tailspace.com/browse',
+                      shareUrl: url ?? tailspaceComicUrl(pool.name),
                       poolKey: 'tailspace:${pool.id}',
+                      artist: pool.description.isEmpty
+                          ? null
+                          : pool.description,
+                      cover: cover,
+                      count: pool.postCount > 0 ? pool.postCount : null,
                     ),
                   ),
                   const ContextDrawerButton(),

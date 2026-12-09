@@ -52,6 +52,19 @@ const String redditBrowserUserAgent =
 /// `reddit_session` proves a stored session on its own.
 const Set<String> redditSessionCookieNames = {'reddit_session', 'token_v2'};
 
+/// Reddit ended every `.rss` feed (subreddit, search, user and
+/// private/token feeds) on 2026-11-13; old.reddit.com `.rss`
+/// redirects to sign-in and guest `.json` answers 403. There is
+/// no live guest feed transport and no replacement for readers;
+/// OpenRSS's Reddit route froze at 2026-11-12 and is not sold
+/// as current. The resolver stays only so a restored feed would
+/// work and existing subscriptions explain themselves.
+const String redditRssEndedHelp =
+    'Reddit ended its RSS/Atom feeds on 13 Nov 2026 (subreddit, '
+    'search, user and private token feeds), so this subreddit '
+    'has no live feed to subscribe to. No subscription was '
+    'added. OpenRSS Reddit is frozen at 12 Nov 2026, not current.';
+
 const String redditBlockedHelp =
     'Reddit blocked the guest JSON request from this connection. '
     'Guest reading works on some residential/mobile connections '

@@ -118,9 +118,7 @@ IdentityStatus identityStatus(Identity identity) {
   if (isYerfHost(identity.host) ||
       isAnthroArtHost(identity.host) ||
       isFursuitDbHost(identity.host) ||
-      isTailspaceHost(identity.host) ||
       isFurPicHost(identity.host) ||
-      isFurTrackHost(identity.host) ||
       isWildDreamHost(identity.host)) {
     // Yerf, anthro.art, db.fursuit.me and WildDream are
     // guest-only too: there is no sign-in, so a guest identity

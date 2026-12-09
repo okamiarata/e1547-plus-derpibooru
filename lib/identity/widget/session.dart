@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -14,7 +15,7 @@ import 'package:flutter/material.dart';
 /// The user signs in on the website for real — the only way past
 /// the site's Anubis bot challenge and the hCaptcha on the login
 /// form — and tapping ✓ saves all of the site's cookies into the
-/// active identity's headers, next to the API key.
+/// identity's headers, next to the API key — active or not.
 CookieCapturePage philomenaWebSessionCapturePage(
   BuildContext context,
   Identity identity,
@@ -28,6 +29,7 @@ CookieCapturePage philomenaWebSessionCapturePage(
     // pages outright.
     useDefaultUserAgent: true,
     sessionCookieNames: philomenaSessionCookieNames,
+    targetIdentity: identity,
     instructions: Text(
       'Sign in with your email and password (solve the bot check if '
       'it appears) and tick "Remember me" so the session lasts. '
@@ -36,6 +38,70 @@ CookieCapturePage philomenaWebSessionCapturePage(
       style: Theme.of(context).textTheme.bodySmall,
     ),
   );
+}
+
+/// Builds a website-session section from the edited
+/// identity's stored row, refreshed from storage on entry
+/// and whenever a refresh runs (after a capture or
+/// disconnect returns). The edited identity need not be the
+/// active Gallery source — F-List is edited from Characters
+/// and never activated — so its status cannot follow the
+/// active identity; when it IS active, the watched active
+/// identity is the freshest copy and wins.
+class _StoredIdentityBuilder extends StatefulWidget {
+  const _StoredIdentityBuilder({required this.identity, required this.builder});
+
+  final Identity identity;
+  final Widget Function(
+    BuildContext context,
+    Identity shown,
+    Future<void> Function() refresh,
+  )
+  builder;
+
+  @override
+  State<_StoredIdentityBuilder> createState() => _StoredIdentityBuilderState();
+}
+
+class _StoredIdentityBuilderState extends State<_StoredIdentityBuilder> {
+  Identity? _stored;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_refresh());
+  }
+
+  @override
+  void didUpdateWidget(_StoredIdentityBuilder oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.identity.id != widget.identity.id) {
+      _stored = null;
+      unawaited(_refresh());
+    }
+  }
+
+  Future<void> _refresh() async {
+    try {
+      final Identity? stored = await context
+          .read<IdentityClient>()
+          .storedIdentity(widget.identity.id);
+      if (mounted && stored != null) {
+        setState(() => _stored = stored);
+      }
+    } on Object catch (_) {
+      // Keep showing the snapshot; the next refresh retries.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Identity active = context.watch<IdentityClient>().identity;
+    final Identity shown = active.id == widget.identity.id
+        ? active
+        : (_stored ?? widget.identity);
+    return widget.builder(context, shown, _refresh);
+  }
 }
 
 /// Website session for a signed-in Philomena identity (Derpibooru,
@@ -48,17 +114,18 @@ CookieCapturePage philomenaWebSessionCapturePage(
 /// website for real — the only way past the site's Anubis bot
 /// challenge and the hCaptcha on the login form — and stored in the
 /// identity's headers as a `Cookie` header, next to the API key.
-///
-/// The capture page always works on the *active* identity, so the
-/// connect button is only offered when this identity is active.
+
+/// The capture page works on this identity whether or not it
+/// is the active Gallery source, so the connect button is
+/// always offered here.
 class PhilomenaWebSessionSection extends StatelessWidget {
   const PhilomenaWebSessionSection({super.key, required this.identity});
 
   final Identity identity;
 
-  Future<void> disconnect(BuildContext context) async {
+  Future<void> disconnect(BuildContext context, Identity shown) async {
     final IdentityClient client = context.read<IdentityClient>();
-    final Map<String, String> headers = Map.of(identity.headers ?? {});
+    final Map<String, String> headers = Map.of(shown.headers ?? {});
     final String? cookie = headers[HttpHeaders.cookieHeader];
     if (cookie == null) return;
     final Map<String, String> cookies = parseCookieHeader(
@@ -71,88 +138,90 @@ class PhilomenaWebSessionSection extends StatelessWidget {
           .map((entry) => '${entry.key}=${entry.value}')
           .join('; ');
     }
-    await client.replace(identity.copyWith(headers: headers));
+    await client.replace(shown.copyWith(headers: headers));
   }
 
   @override
   Widget build(BuildContext context) {
-    final Identity active = context.watch<IdentityClient>().identity;
-    final bool isActive = active.id == identity.id;
-    // Status follows the active identity's stored headers, which is
-    // what the capture page updates.
-    final Identity shown = isActive ? active : identity;
-    final bool connected = hasPhilomenaWebSession(shown.headers);
-    final String host = linkToDisplay(identity.host);
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const SizedBox(height: 24),
-        Text('Website session', style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height: 8),
-        Text(
-          philomenaDesktopWebView
-              ? 'Likes and votes on $host need a website session, not '
-                    'just an API key. Tap the button below to sign in '
-                    'on the website in a browser window; the app saves '
-                    'the session, so the heart and vote buttons work '
-                    'like on e621.'
-              : 'Likes and votes on $host need a website session, not just '
-                    'an API key. Sign in on the website below and the app saves '
-                    'the session, so the heart and vote buttons work like on e621.',
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-        const SizedBox(height: 8),
-        Row(
+    return _StoredIdentityBuilder(
+      identity: identity,
+      builder: (context, shown, refresh) {
+        final bool connected = hasPhilomenaWebSession(shown.headers);
+        final String host = linkToDisplay(shown.host);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Icon(
-              connected ? Icons.check_circle : Icons.warning_amber,
-              size: 18,
-              color: connected
-                  ? Theme.of(context).colorScheme.primary
-                  : Theme.of(context).colorScheme.error,
+            const SizedBox(height: 24),
+            Text(
+              'Website session',
+              style: Theme.of(context).textTheme.titleMedium,
             ),
-            const SizedBox(width: 8),
-            Flexible(
+            const SizedBox(height: 8),
+            Text(
+              philomenaDesktopWebView
+                  ? 'Likes and votes on $host need a website session, not '
+                        'just an API key. Tap the button below to sign in '
+                        'on the website in a browser window; the app saves '
+                        'the session, so the heart and vote buttons work '
+                        'like on e621.'
+                  : 'Likes and votes on $host need a website session, not just '
+                        'an API key. Sign in on the website below and the app saves '
+                        'the session, so the heart and vote buttons work like on e621.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Icon(
+                  connected ? Icons.check_circle : Icons.warning_amber,
+                  size: 18,
+                  color: connected
+                      ? Theme.of(context).colorScheme.primary
+                      : Theme.of(context).colorScheme.error,
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    connected
+                        ? 'Website session connected'
+                        : 'No website session connected',
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+
+            OutlinedButton(
+              onPressed: () async {
+                await Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (context) => philomenaDesktopWebView
+                        ? PhilomenaDesktopSessionCapturePage(identity: shown)
+                        : philomenaWebSessionCapturePage(context, shown),
+                  ),
+                );
+                await refresh();
+              },
               child: Text(
                 connected
-                    ? 'Website session connected'
-                    : 'No website session connected',
-                style: Theme.of(context).textTheme.bodyMedium,
+                    ? 'Reconnect website session'
+                    : 'Sign in on the website',
               ),
             ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        if (isActive) ...[
-          OutlinedButton(
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (context) => philomenaDesktopWebView
-                    ? PhilomenaDesktopSessionCapturePage(identity: identity)
-                    : philomenaWebSessionCapturePage(context, identity),
+            if (connected) ...[
+              const SizedBox(height: 8),
+              OutlinedButton(
+                onPressed: () async {
+                  await disconnect(context, shown);
+                  await refresh();
+                },
+                child: const Text('Disconnect website session'),
               ),
-            ),
-            child: Text(
-              connected
-                  ? 'Reconnect website session'
-                  : 'Sign in on the website',
-            ),
-          ),
-          if (connected) ...[
-            const SizedBox(height: 8),
-            OutlinedButton(
-              onPressed: () => disconnect(context),
-              child: const Text('Disconnect website session'),
-            ),
+            ],
           ],
-        ] else
-          Text(
-            'Activate this account first, then come back here to '
-            'connect its website session.',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-      ],
+        );
+      },
     );
   }
 }
@@ -164,7 +233,7 @@ class PhilomenaWebSessionSection extends StatelessWidget {
 /// edited). The user signs in on the website for real — the only way
 /// past the site's Cloudflare bot challenge — and tapping ✓ saves
 /// all of the site's cookies (`a` + `b`, plus `cf_clearance` when
-/// present) into the active identity's headers. FurAffinity has no
+/// present) into that identity's headers, active or not. FurAffinity has no
 /// API key: this session IS the login.
 CookieCapturePage furAffinityWebSessionCapturePage(
   BuildContext context,
@@ -179,6 +248,7 @@ CookieCapturePage furAffinityWebSessionCapturePage(
     // agent it was solved under.
     useDefaultUserAgent: true,
     sessionCookieNames: furAffinitySessionCookieNames,
+    targetIdentity: identity,
     instructions: Text(
       'Sign in with your username and password (solve the bot check '
       'if it appears) and tick "Remember me" so the session lasts. '
@@ -203,6 +273,7 @@ CookieCapturePage pixivWebSessionCapturePage(
     captureAllCookies: true,
     useDefaultUserAgent: true,
     sessionCookieNames: pixivSessionCookieNames,
+    targetIdentity: identity,
     instructions: Text(
       'Sign in with your Pixiv account (solve the bot check if '
       'it appears). When the check button lights up, tap it to '
@@ -220,9 +291,9 @@ class PixivWebSessionSection extends StatelessWidget {
 
   final Identity identity;
 
-  Future<void> disconnect(BuildContext context) async {
+  Future<void> disconnect(BuildContext context, Identity shown) async {
     final IdentityClient client = context.read<IdentityClient>();
-    final Map<String, String> headers = Map.of(identity.headers ?? {});
+    final Map<String, String> headers = Map.of(shown.headers ?? {});
     final String? cookie = headers[HttpHeaders.cookieHeader];
     if (cookie == null) return;
     final Map<String, String> cookies = parseCookieHeader(cookie)
@@ -234,85 +305,91 @@ class PixivWebSessionSection extends StatelessWidget {
           .map((entry) => '${entry.key}=${entry.value}')
           .join('; ');
     }
-    await client.replace(identity.copyWith(headers: headers));
+    await client.replace(shown.copyWith(headers: headers));
   }
 
   @override
   Widget build(BuildContext context) {
-    final Identity active = context.watch<IdentityClient>().identity;
-    final bool isActive = active.id == identity.id;
-    final Identity shown = isActive ? active : identity;
-    final bool connected = hasPixivSession(shown.headers);
-    final bool guest = shown.username == null;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const SizedBox(height: 24),
-        Text('Website session', style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height: 8),
-        Text(
-          guest
-              ? 'Guest browsing reads public works. Sign in above '
-                    'first, then connect the website session to '
-                    'unlock R18 works and bookmarks.'
-              : 'Pixiv has no API key: R18 works and bookmarks '
-                    'need a website session. Sign in on the '
-                    'website and the app saves the session.',
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-        const SizedBox(height: 8),
-        Row(
+    return _StoredIdentityBuilder(
+      identity: identity,
+      builder: (context, shown, refresh) {
+        final bool connected = hasPixivSession(shown.headers);
+        final bool guest = shown.username == null;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Icon(
-              connected || guest ? Icons.check_circle : Icons.warning_amber,
-              size: 18,
-              color: connected || guest
-                  ? Theme.of(context).colorScheme.primary
-                  : Theme.of(context).colorScheme.error,
+            const SizedBox(height: 24),
+            Text(
+              'Website session',
+              style: Theme.of(context).textTheme.titleMedium,
             ),
-            const SizedBox(width: 8),
-            Flexible(
-              child: Text(
-                connected
-                    ? 'Website session connected'
-                    : guest
-                    ? 'Guest — public works only'
-                    : 'No website session connected',
-                style: Theme.of(context).textTheme.bodyMedium,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        if (isActive && !guest) ...[
-          OutlinedButton(
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (context) => philomenaDesktopWebView
-                    ? PixivDesktopSessionCapturePage(identity: identity)
-                    : pixivWebSessionCapturePage(context, identity),
-              ),
-            ),
-            child: Text(
-              connected
-                  ? 'Reconnect website session'
-                  : 'Sign in on the website',
-            ),
-          ),
-          if (connected) ...[
             const SizedBox(height: 8),
-            OutlinedButton(
-              onPressed: () => disconnect(context),
-              child: const Text('Disconnect website session'),
+            Text(
+              guest
+                  ? 'Guest browsing reads public works. Sign in above '
+                        'first, then connect the website session to '
+                        'unlock R18 works and bookmarks.'
+                  : 'Pixiv has no API key: R18 works and bookmarks '
+                        'need a website session. Sign in on the '
+                        'website and the app saves the session.',
+              style: Theme.of(context).textTheme.bodySmall,
             ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Icon(
+                  connected || guest ? Icons.check_circle : Icons.warning_amber,
+                  size: 18,
+                  color: connected || guest
+                      ? Theme.of(context).colorScheme.primary
+                      : Theme.of(context).colorScheme.error,
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    connected
+                        ? 'Website session connected'
+                        : guest
+                        ? 'Guest — public works only'
+                        : 'No website session connected',
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (!guest) ...[
+              OutlinedButton(
+                onPressed: () async {
+                  await Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (context) => philomenaDesktopWebView
+                          ? PixivDesktopSessionCapturePage(identity: shown)
+                          : pixivWebSessionCapturePage(context, shown),
+                    ),
+                  );
+                  await refresh();
+                },
+                child: Text(
+                  connected
+                      ? 'Reconnect website session'
+                      : 'Sign in on the website',
+                ),
+              ),
+              if (connected) ...[
+                const SizedBox(height: 8),
+                OutlinedButton(
+                  onPressed: () async {
+                    await disconnect(context, shown);
+                    await refresh();
+                  },
+                  child: const Text('Disconnect website session'),
+                ),
+              ],
+            ],
           ],
-        ] else if (!guest)
-          Text(
-            'Activate this account first, then come back here to '
-            'connect its website session.',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-      ],
+        );
+      },
     );
   }
 }
@@ -333,6 +410,7 @@ CookieCapturePage redditWebSessionCapturePage(
     captureAllCookies: true,
     useDefaultUserAgent: true,
     sessionCookieNames: redditSessionCookieNames,
+    targetIdentity: identity,
     instructions: Text(
       'Sign in with your Reddit account (solve the bot check if '
       'it appears). When the check button lights up, tap it to '
@@ -351,92 +429,98 @@ class RedditWebSessionSection extends StatelessWidget {
 
   final Identity identity;
 
-  Future<void> disconnect(BuildContext context) async {
+  Future<void> disconnect(BuildContext context, Identity shown) async {
     final IdentityClient client = context.read<IdentityClient>();
     await client.replace(
-      identity.copyWith(headers: clearRedditSessionHeaders(identity.headers)),
+      shown.copyWith(headers: clearRedditSessionHeaders(shown.headers)),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final Identity active = context.watch<IdentityClient>().identity;
-    final bool isActive = active.id == identity.id;
-    final Identity shown = isActive ? active : identity;
-    final bool connected = hasRedditSession(shown.headers);
-    final bool guest = shown.username == null;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const SizedBox(height: 24),
-        Text('Website session', style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height: 8),
-        Text(
-          guest
-              ? 'Guest browsing reads public JSON where Reddit '
-                    'serves it. Sign in above first, then connect '
-                    'the website session if Reddit blocks guest '
-                    'reading on this connection.'
-              : 'Reddit has no API key: when Reddit walls off '
-                    'guest JSON, the website session is what '
-                    'proves the reads. Sign in on the website and '
-                    'the app saves the session. Votes and saves '
-                    'stay unavailable — the source is read-only.',
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-        const SizedBox(height: 8),
-        Row(
+    return _StoredIdentityBuilder(
+      identity: identity,
+      builder: (context, shown, refresh) {
+        final bool connected = hasRedditSession(shown.headers);
+        final bool guest = shown.username == null;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Icon(
-              connected || guest ? Icons.check_circle : Icons.warning_amber,
-              size: 18,
-              color: connected || guest
-                  ? Theme.of(context).colorScheme.primary
-                  : Theme.of(context).colorScheme.error,
+            const SizedBox(height: 24),
+            Text(
+              'Website session',
+              style: Theme.of(context).textTheme.titleMedium,
             ),
-            const SizedBox(width: 8),
-            Flexible(
-              child: Text(
-                connected
-                    ? 'Website session connected'
-                    : guest
-                    ? 'Guest — public JSON only'
-                    : 'No website session connected',
-                style: Theme.of(context).textTheme.bodyMedium,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        if (isActive && !guest) ...[
-          OutlinedButton(
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (context) => philomenaDesktopWebView
-                    ? RedditDesktopSessionCapturePage(identity: identity)
-                    : redditWebSessionCapturePage(context, identity),
-              ),
-            ),
-            child: Text(
-              connected
-                  ? 'Reconnect website session'
-                  : 'Sign in on the website',
-            ),
-          ),
-          if (connected) ...[
             const SizedBox(height: 8),
-            OutlinedButton(
-              onPressed: () => disconnect(context),
-              child: const Text('Disconnect website session'),
+            Text(
+              guest
+                  ? 'Guest browsing reads public JSON where Reddit '
+                        'serves it. Sign in above first, then connect '
+                        'the website session if Reddit blocks guest '
+                        'reading on this connection.'
+                  : 'Reddit has no API key: when Reddit walls off '
+                        'guest JSON, the website session is what '
+                        'proves the reads. Sign in on the website and '
+                        'the app saves the session. Votes and saves '
+                        'stay unavailable — the source is read-only.',
+              style: Theme.of(context).textTheme.bodySmall,
             ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Icon(
+                  connected || guest ? Icons.check_circle : Icons.warning_amber,
+                  size: 18,
+                  color: connected || guest
+                      ? Theme.of(context).colorScheme.primary
+                      : Theme.of(context).colorScheme.error,
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    connected
+                        ? 'Website session connected'
+                        : guest
+                        ? 'Guest — public JSON only'
+                        : 'No website session connected',
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (!guest) ...[
+              OutlinedButton(
+                onPressed: () async {
+                  await Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (context) => philomenaDesktopWebView
+                          ? RedditDesktopSessionCapturePage(identity: shown)
+                          : redditWebSessionCapturePage(context, shown),
+                    ),
+                  );
+                  await refresh();
+                },
+                child: Text(
+                  connected
+                      ? 'Reconnect website session'
+                      : 'Sign in on the website',
+                ),
+              ),
+              if (connected) ...[
+                const SizedBox(height: 8),
+                OutlinedButton(
+                  onPressed: () async {
+                    await disconnect(context, shown);
+                    await refresh();
+                  },
+                  child: const Text('Disconnect website session'),
+                ),
+              ],
+            ],
           ],
-        ] else if (!guest)
-          Text(
-            'Activate this account first, then come back here to '
-            'connect its website session.',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-      ],
+        );
+      },
     );
   }
 }
@@ -655,6 +739,9 @@ Widget hostSessionCapturePage(BuildContext context, Identity identity) {
     if (isRedditHost(identity.host)) {
       return RedditDesktopSessionCapturePage(identity: identity);
     }
+    if (isTailspaceHost(identity.host)) {
+      return TailspaceDesktopSessionCapturePage(identity: identity);
+    }
     if (isCustomHostWebsiteSessionHost(identity.host) ||
         isFListHost(identity.host)) {
       return CustomHostDesktopSessionCapturePage(identity: identity);
@@ -672,6 +759,9 @@ Widget hostSessionCapturePage(BuildContext context, Identity identity) {
   if (isRedditHost(identity.host)) {
     return redditWebSessionCapturePage(context, identity);
   }
+  if (isTailspaceHost(identity.host)) {
+    return tailspaceWebSessionCapturePage(context, identity);
+  }
   if (isCustomHostWebsiteSessionHost(identity.host)) {
     return customHostWebSessionCapturePage(context, identity);
   }
@@ -680,9 +770,6 @@ Widget hostSessionCapturePage(BuildContext context, Identity identity) {
   }
   if (isSoFurryHost(identity.host)) {
     return soFurryWebSessionCapturePage(context, identity);
-  }
-  if (isTailspaceHost(identity.host)) {
-    return tailspaceWebSessionCapturePage(context, identity);
   }
   return const CookieCapturePage();
 }
@@ -697,17 +784,18 @@ Widget hostSessionCapturePage(BuildContext context, Identity identity) {
 /// website for real — the only way past the site's Cloudflare bot
 /// challenge — and stored in the identity's headers as a `Cookie`
 /// header.
-///
-/// The capture page always works on the *active* identity, so the
-/// connect button is only offered when this identity is active.
+
+/// The capture page works on this identity whether or not it
+/// is the active Gallery source, so the connect button is
+/// always offered here.
 class FurAffinityWebSessionSection extends StatelessWidget {
   const FurAffinityWebSessionSection({super.key, required this.identity});
 
   final Identity identity;
 
-  Future<void> disconnect(BuildContext context) async {
+  Future<void> disconnect(BuildContext context, Identity shown) async {
     final IdentityClient client = context.read<IdentityClient>();
-    final Map<String, String> headers = Map.of(identity.headers ?? {});
+    final Map<String, String> headers = Map.of(shown.headers ?? {});
     final String? cookie = headers[HttpHeaders.cookieHeader];
     if (cookie == null) return;
     final Map<String, String> cookies = parseCookieHeader(cookie)
@@ -721,88 +809,90 @@ class FurAffinityWebSessionSection extends StatelessWidget {
           .map((entry) => '${entry.key}=${entry.value}')
           .join('; ');
     }
-    await client.replace(identity.copyWith(headers: headers));
+    await client.replace(shown.copyWith(headers: headers));
   }
 
   @override
   Widget build(BuildContext context) {
-    final Identity active = context.watch<IdentityClient>().identity;
-    final bool isActive = active.id == identity.id;
-    // Status follows the active identity's stored headers, which is
-    // what the capture page updates.
-    final Identity shown = isActive ? active : identity;
-    final bool connected = hasFurAffinitySession(shown.headers);
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const SizedBox(height: 24),
-        Text('Website session', style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height: 8),
-        Text(
-          philomenaDesktopWebView
-              ? 'FurAffinity has no API: the home feed, search and '
-                    'favorites all need a website session. Tap the '
-                    'button below to sign in on the website in a '
-                    'browser window; the app saves the session, so '
-                    'it can browse like the website.'
-              : 'FurAffinity has no API: the home feed, search and '
-                    'favorites all need a website session. Sign in '
-                    'on the website below and the app saves the '
-                    'session, so it can browse like the website.',
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-        const SizedBox(height: 8),
-        Row(
+    return _StoredIdentityBuilder(
+      identity: identity,
+      builder: (context, shown, refresh) {
+        final bool connected = hasFurAffinitySession(shown.headers);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Icon(
-              connected ? Icons.check_circle : Icons.warning_amber,
-              size: 18,
-              color: connected
-                  ? Theme.of(context).colorScheme.primary
-                  : Theme.of(context).colorScheme.error,
+            const SizedBox(height: 24),
+            Text(
+              'Website session',
+              style: Theme.of(context).textTheme.titleMedium,
             ),
-            const SizedBox(width: 8),
-            Flexible(
+            const SizedBox(height: 8),
+            Text(
+              philomenaDesktopWebView
+                  ? 'FurAffinity has no API: the home feed, search and '
+                        'favorites all need a website session. Tap the '
+                        'button below to sign in on the website in a '
+                        'browser window; the app saves the session, so '
+                        'it can browse like the website.'
+                  : 'FurAffinity has no API: the home feed, search and '
+                        'favorites all need a website session. Sign in '
+                        'on the website below and the app saves the '
+                        'session, so it can browse like the website.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Icon(
+                  connected ? Icons.check_circle : Icons.warning_amber,
+                  size: 18,
+                  color: connected
+                      ? Theme.of(context).colorScheme.primary
+                      : Theme.of(context).colorScheme.error,
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    connected
+                        ? 'Website session connected'
+                        : 'No website session connected',
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+
+            OutlinedButton(
+              onPressed: () async {
+                await Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (context) => philomenaDesktopWebView
+                        ? FurAffinityDesktopSessionCapturePage(identity: shown)
+                        : furAffinityWebSessionCapturePage(context, shown),
+                  ),
+                );
+                await refresh();
+              },
               child: Text(
                 connected
-                    ? 'Website session connected'
-                    : 'No website session connected',
-                style: Theme.of(context).textTheme.bodyMedium,
+                    ? 'Reconnect website session'
+                    : 'Sign in on the website',
               ),
             ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        if (isActive) ...[
-          OutlinedButton(
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (context) => philomenaDesktopWebView
-                    ? FurAffinityDesktopSessionCapturePage(identity: identity)
-                    : furAffinityWebSessionCapturePage(context, identity),
+            if (connected) ...[
+              const SizedBox(height: 8),
+              OutlinedButton(
+                onPressed: () async {
+                  await disconnect(context, shown);
+                  await refresh();
+                },
+                child: const Text('Disconnect website session'),
               ),
-            ),
-            child: Text(
-              connected
-                  ? 'Reconnect website session'
-                  : 'Sign in on the website',
-            ),
-          ),
-          if (connected) ...[
-            const SizedBox(height: 8),
-            OutlinedButton(
-              onPressed: () => disconnect(context),
-              child: const Text('Disconnect website session'),
-            ),
+            ],
           ],
-        ] else
-          Text(
-            'Activate this account first, then come back here to '
-            'connect its website session.',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-      ],
+        );
+      },
     );
   }
 }
@@ -1009,6 +1099,7 @@ CookieCapturePage customHostWebSessionCapturePage(
     useDefaultUserAgent: true,
     sessionCookieNames: const {},
     expectedUsername: identity.username,
+    targetIdentity: identity,
     instructions: Text(
       'Sign in on ${source.name} itself (solve the bot check '
       'if it appears). When the check button lights up, tap '
@@ -1030,11 +1121,12 @@ CookieCapturePage soFurryWebSessionCapturePage(
       identity.username;
   return CookieCapturePage(
     title: const Text('Sign in on SoFurry'),
-    initialUrl: 'https://www.sofurry.com/',
+    initialUrl: 'https://sofurry.com/',
     captureAllCookies: true,
     useDefaultUserAgent: true,
     sessionCookieNames: const {},
     expectedUsername: expected,
+    targetIdentity: identity,
     instructions: Text(
       'Optional complement to PAT/OAuth for Adult content and '
       'likes. Sign in as ${expected ?? 'your SoFurry account'} '
@@ -1078,6 +1170,7 @@ CookieCapturePage fListWebSessionCapturePage(
     useDefaultUserAgent: true,
     sessionCookieNames: const {},
     expectedUsername: identity.username,
+    targetIdentity: identity,
     instructions: Text(
       'Sign in on F-List itself. When the check button '
       'lights up, tap it to save the session for character '
@@ -1096,96 +1189,110 @@ class CustomHostWebSessionSection extends StatelessWidget {
 
   final Identity identity;
 
-  Future<void> disconnect(BuildContext context) async {
+  Future<void> disconnect(BuildContext context, Identity shown) async {
     final IdentityClient client = context.read<IdentityClient>();
-    final Map<String, String> headers = Map.of(identity.headers ?? {});
+    final Map<String, String> headers = Map.of(shown.headers ?? {});
     headers.remove(HttpHeaders.cookieHeader);
-    await client.replace(identity.copyWith(headers: headers));
+    await client.replace(shown.copyWith(headers: headers));
   }
 
   @override
   Widget build(BuildContext context) {
-    final Identity active = context.watch<IdentityClient>().identity;
-    final bool isActive = active.id == identity.id;
-    final Identity shown = isActive ? active : identity;
-    final bool connected = hasCustomHostSession(shown.headers);
-    final bool guest = shown.username == null;
-    final String name = isFListHost(identity.host)
-        ? 'F-List'
-        : customHostDisplayName(identity.host);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const SizedBox(height: 24),
-        Text('Website session', style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height: 8),
-        Text(
-          guest
-              ? 'Guest browsing reads public content on $name. '
-                    'Sign in above first, then connect the '
-                    'website session for account/mature content '
-                    'the site gates behind sign-in.'
-              : '$name has no API key in the app: account and '
-                    'mature content need a website session. '
-                    'Sign in on the website and the app saves '
-                    'the session; reading stays read-only.',
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-        const SizedBox(height: 8),
-        Row(
+    return _StoredIdentityBuilder(
+      identity: identity,
+      builder: (context, shown, refresh) {
+        final bool connected = hasCustomHostSession(shown.headers);
+        final bool guest = shown.username == null;
+        final String name = isFListHost(shown.host)
+            ? 'F-List'
+            : customHostDisplayName(shown.host);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Icon(
-              connected || guest ? Icons.check_circle : Icons.warning_amber,
-              size: 18,
-              color: connected || guest
-                  ? Theme.of(context).colorScheme.primary
-                  : Theme.of(context).colorScheme.error,
+            const SizedBox(height: 24),
+            Text(
+              'Website session',
+              style: Theme.of(context).textTheme.titleMedium,
             ),
-            const SizedBox(width: 8),
-            Flexible(
-              child: Text(
-                connected
-                    ? 'Website session connected'
-                    : guest
-                    ? 'Guest — public content only'
-                    : 'No website session connected',
-                style: Theme.of(context).textTheme.bodyMedium,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        if (isActive && !guest) ...[
-          OutlinedButton(
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (context) => philomenaDesktopWebView
-                    ? CustomHostDesktopSessionCapturePage(identity: identity)
-                    : isFListHost(identity.host)
-                    ? fListWebSessionCapturePage(context, identity)
-                    : customHostWebSessionCapturePage(context, identity),
-              ),
-            ),
-            child: Text(
-              connected
-                  ? 'Reconnect website session'
-                  : 'Sign in on the website',
-            ),
-          ),
-          if (connected) ...[
             const SizedBox(height: 8),
-            OutlinedButton(
-              onPressed: () => disconnect(context),
-              child: const Text('Disconnect website session'),
+            Text(
+              guest
+                  ? 'Guest browsing reads public content on $name. '
+                        'Sign in above first, then connect the '
+                        'website session for account/mature content '
+                        'the site gates behind sign-in.'
+                  : '$name has no API key in the app: account and '
+                        'mature content need a website session. '
+                        'Sign in on the website and the app saves '
+                        'the session; reading stays read-only.',
+              style: Theme.of(context).textTheme.bodySmall,
             ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Icon(
+                  connected || guest ? Icons.check_circle : Icons.warning_amber,
+                  size: 18,
+                  color: connected || guest
+                      ? Theme.of(context).colorScheme.primary
+                      : Theme.of(context).colorScheme.error,
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    connected
+                        ? 'Website session connected'
+                        : guest
+                        ? 'Guest — public content only'
+                        : 'No website session connected',
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (!guest) ...[
+              OutlinedButton(
+                onPressed: () async {
+                  await Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (context) => philomenaDesktopWebView
+                          ? isTailspaceHost(shown.host)
+                                ? TailspaceDesktopSessionCapturePage(
+                                    identity: shown,
+                                  )
+                                : CustomHostDesktopSessionCapturePage(
+                                    identity: shown,
+                                  )
+                          : isTailspaceHost(shown.host)
+                          ? tailspaceWebSessionCapturePage(context, shown)
+                          : isFListHost(shown.host)
+                          ? fListWebSessionCapturePage(context, shown)
+                          : customHostWebSessionCapturePage(context, shown),
+                    ),
+                  );
+                  await refresh();
+                },
+                child: Text(
+                  connected
+                      ? 'Reconnect website session'
+                      : 'Sign in on the website',
+                ),
+              ),
+              if (connected) ...[
+                const SizedBox(height: 8),
+                OutlinedButton(
+                  onPressed: () async {
+                    await disconnect(context, shown);
+                    await refresh();
+                  },
+                  child: const Text('Disconnect website session'),
+                ),
+              ],
+            ],
           ],
-        ] else if (!guest)
-          Text(
-            'Activate this account first, then come back here to '
-            'connect its website session.',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-      ],
+        );
+      },
     );
   }
 }
@@ -1201,49 +1308,57 @@ class BlueskySessionSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Identity active = context.watch<IdentityClient>().identity;
-    final Identity shown = active.id == identity.id ? active : identity;
-    final BlueskySession? session = blueskySessionFromHeaders(shown.headers);
-    final bool guest = shown.username == null;
-    final String status = guest
-        ? 'Guest — public reads only. Sign in above to search and like.'
-        : session != null
-        ? 'Signed in as @${session.handle}'
-        : 'Session expired — sign in again above with an app '
-              'password. Guest browsing still works.';
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const SizedBox(height: 24),
-        Text('Bluesky session', style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height: 8),
-        Row(
+    return _StoredIdentityBuilder(
+      identity: identity,
+      builder: (context, shown, refresh) {
+        final BlueskySession? session = blueskySessionFromHeaders(
+          shown.headers,
+        );
+        final bool guest = shown.username == null;
+        final String status = guest
+            ? 'Guest — public reads only. Sign in above to search and like.'
+            : session != null
+            ? 'Signed in as @${session.handle}'
+            : 'Session expired — sign in again above with an app '
+                  'password. Guest browsing still works.';
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Icon(
-              session != null || guest
-                  ? Icons.check_circle
-                  : Icons.warning_amber,
-              size: 18,
-              color: session != null || guest
-                  ? Theme.of(context).colorScheme.primary
-                  : Theme.of(context).colorScheme.error,
+            const SizedBox(height: 24),
+            Text(
+              'Bluesky session',
+              style: Theme.of(context).textTheme.titleMedium,
             ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                status,
-                style: Theme.of(context).textTheme.bodyMedium,
-              ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Icon(
+                  session != null || guest
+                      ? Icons.check_circle
+                      : Icons.warning_amber,
+                  size: 18,
+                  color: session != null || guest
+                      ? Theme.of(context).colorScheme.primary
+                      : Theme.of(context).colorScheme.error,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    status,
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'To disconnect, switch the form above to Guest and save. '
+              'Post ratings come from content labels and are approximate.',
+              style: Theme.of(context).textTheme.bodySmall,
             ),
           ],
-        ),
-        const SizedBox(height: 8),
-        Text(
-          'To disconnect, switch the form above to Guest and save. '
-          'Post ratings come from content labels and are approximate.',
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-      ],
+        );
+      },
     );
   }
 }
@@ -1411,17 +1526,13 @@ class _DeviantArtSessionSectionState extends State<DeviantArtSessionSection> {
   bool _connecting = false;
   String? _error;
 
-  Future<void> _connect(List<String> scopes) async {
+  Future<void> _connect(Identity shown, List<String> scopes) async {
     setState(() {
       _connecting = true;
       _error = null;
     });
     try {
-      await connectDeviantArt(
-        context,
-        identity: widget.identity,
-        scopes: scopes,
-      );
+      await connectDeviantArt(context, identity: shown, scopes: scopes);
     } on Object catch (e) {
       if (mounted) setState(() => _error = redactError(e));
     } finally {
@@ -1431,91 +1542,100 @@ class _DeviantArtSessionSectionState extends State<DeviantArtSessionSection> {
 
   @override
   Widget build(BuildContext context) {
-    final Identity active = context.watch<IdentityClient>().identity;
-    final Identity shown = active.id == widget.identity.id
-        ? active
-        : widget.identity;
-    final DeviantArtSession? session = deviantArtSessionFromHeaders(
-      shown.headers,
-    );
-    final bool guest = shown.username == null;
-    final String status = guest
-        ? 'Guest — RSS browsing and search only. Sign in for '
-              'galleries, collections, favourites and your '
-              'watched feed.'
-        : session != null
-        ? 'Signed in as ${session.username}'
-              '${session.canUpload ? ' (upload permission granted)' : ''}'
-        : 'Session expired — sign in again. Guest browsing '
-              'still works.';
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const SizedBox(height: 24),
-        Text(
-          'DeviantArt session',
-          style: Theme.of(context).textTheme.titleMedium,
-        ),
-        const SizedBox(height: 8),
-        Row(
+    return _StoredIdentityBuilder(
+      identity: widget.identity,
+      builder: (context, shown, refresh) {
+        final DeviantArtSession? session = deviantArtSessionFromHeaders(
+          shown.headers,
+        );
+        final bool guest = shown.username == null;
+        final String status = guest
+            ? 'Guest — RSS browsing and search only. Sign in for '
+                  'galleries, collections, favourites and your '
+                  'watched feed.'
+            : session != null
+            ? 'Signed in as ${session.username}'
+                  '${session.canUpload ? ' (upload permission granted)' : ''}'
+            : 'Session expired — sign in again. Guest browsing '
+                  'still works.';
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Icon(
-              session != null || guest
-                  ? Icons.check_circle
-                  : Icons.warning_amber,
-              size: 18,
-              color: session != null || guest
-                  ? Theme.of(context).colorScheme.primary
-                  : Theme.of(context).colorScheme.error,
+            const SizedBox(height: 24),
+            Text(
+              'DeviantArt session',
+              style: Theme.of(context).textTheme.titleMedium,
             ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                status,
-                style: Theme.of(context).textTheme.bodyMedium,
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Icon(
+                  session != null || guest
+                      ? Icons.check_circle
+                      : Icons.warning_amber,
+                  size: 18,
+                  color: session != null || guest
+                      ? Theme.of(context).colorScheme.primary
+                      : Theme.of(context).colorScheme.error,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    status,
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Sign-in opens DeviantArt inside the app (OAuth; '
+              'your password stays on DeviantArt\'s page). To '
+              'disconnect, switch the form above to Guest and save.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
               ),
-            ),
+            ],
+            const SizedBox(height: 12),
+            if (session == null)
+              FilledButton(
+                onPressed: _connecting
+                    ? null
+                    : () async {
+                        await _connect(shown, deviantArtReadScopes);
+                        await refresh();
+                      },
+                child: Text(
+                  _connecting
+                      ? 'Waiting for DeviantArt…'
+                      : 'Sign in with DeviantArt',
+                ),
+              )
+            else if (!session.canUpload)
+              OutlinedButton(
+                onPressed: _connecting
+                    ? null
+                    : () async {
+                        await _connect(shown, [
+                          ...deviantArtReadScopes,
+                          deviantArtStashScope,
+                        ]);
+                        await refresh();
+                      },
+                child: Text(
+                  _connecting
+                      ? 'Waiting for DeviantArt…'
+                      : 'Reconnect with upload permission',
+                ),
+              ),
           ],
-        ),
-        const SizedBox(height: 8),
-        Text(
-          'Sign-in opens DeviantArt inside the app (OAuth; '
-          'your password stays on DeviantArt\'s page). To '
-          'disconnect, switch the form above to Guest and save.',
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-        if (_error != null) ...[
-          const SizedBox(height: 8),
-          Text(
-            _error!,
-            style: TextStyle(color: Theme.of(context).colorScheme.error),
-          ),
-        ],
-        const SizedBox(height: 12),
-        if (session == null)
-          FilledButton(
-            onPressed: _connecting
-                ? null
-                : () => _connect(deviantArtReadScopes),
-            child: Text(
-              _connecting
-                  ? 'Waiting for DeviantArt…'
-                  : 'Sign in with DeviantArt',
-            ),
-          )
-        else if (!session.canUpload)
-          OutlinedButton(
-            onPressed: _connecting
-                ? null
-                : () =>
-                      _connect([...deviantArtReadScopes, deviantArtStashScope]),
-            child: Text(
-              _connecting
-                  ? 'Waiting for DeviantArt…'
-                  : 'Reconnect with upload permission',
-            ),
-          ),
-      ],
+        );
+      },
     );
   }
 }
@@ -1608,86 +1728,97 @@ class SoFurrySessionSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Identity active = context.watch<IdentityClient>().identity;
-    final Identity shown = active.id == identity.id ? active : identity;
-    final SoFurrySession? session = soFurrySessionFromHeaders(shown.headers);
-    final bool guest = shown.username == null;
-    final String status = guest
-        ? 'Guest — global home, text search, authors, likes, '
-              'folders and submissions. Sign in for your own '
-              'gallery, likes and folders.'
-        : session != null
-        ? 'Signed in as ${session.username} '
-              '(${session.method == 'pat' ? 'Personal Access Token' : 'OAuth'})'
-        : 'No stored credential — sign in again. Guest '
-              'browsing still works.';
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const SizedBox(height: 24),
-        Text('SoFurry session', style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height: 8),
-        Row(
+    return _StoredIdentityBuilder(
+      identity: identity,
+      builder: (context, shown, refresh) {
+        final SoFurrySession? session = soFurrySessionFromHeaders(
+          shown.headers,
+        );
+        final bool guest = shown.username == null;
+        final String status = guest
+            ? 'Guest — global home, text search, authors, likes, '
+                  'folders and submissions. Sign in for your own '
+                  'gallery, likes and folders.'
+            : session != null
+            ? 'Signed in as ${session.username} '
+                  '(${session.method == 'pat' ? 'Personal Access Token' : 'OAuth'})'
+            : 'No stored credential — sign in again. Guest '
+                  'browsing still works.';
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Icon(
-              session != null || guest
-                  ? Icons.check_circle
-                  : Icons.warning_amber,
-              size: 18,
-              color: session != null || guest
-                  ? Theme.of(context).colorScheme.primary
-                  : Theme.of(context).colorScheme.error,
+            const SizedBox(height: 24),
+            Text(
+              'SoFurry session',
+              style: Theme.of(context).textTheme.titleMedium,
             ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                status,
-                style: Theme.of(context).textTheme.bodyMedium,
-              ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Icon(
+                  session != null || guest
+                      ? Icons.check_circle
+                      : Icons.warning_amber,
+                  size: 18,
+                  color: session != null || guest
+                      ? Theme.of(context).colorScheme.primary
+                      : Theme.of(context).colorScheme.error,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    status,
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                ),
+              ],
             ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Text(
-          'Choose one mode above: PAT, OAuth or Guest. '
-          'Credentials never mix between modes. OAuth opens '
-          'SoFurry inside the app and may use your own local '
-          'client secret, stored only on this device. To '
-          'disconnect, switch to Guest and save.',
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-        const SizedBox(height: 16),
-        Text(
-          'Website session (optional)',
-          style: Theme.of(context).textTheme.titleSmall,
-        ),
-        const SizedBox(height: 8),
-        Text(
-          hasSoFurryWebsiteSession(shown.headers)
-              ? 'Website session connected for Adult/likes. '
-                    'Bearer stays on api.sofurry.com; the cookie '
-                    'stays on sofurry.com, never both together.'
-              : 'Optional complement for Adult content and likes. '
-                    'Manual save only; account must match '
-                    '${session?.username ?? shown.username ?? 'your handle'}.',
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-        const SizedBox(height: 8),
-        if (active.id == identity.id && !guest)
-          OutlinedButton(
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (context) =>
-                    soFurryWebSessionCapturePage(context, shown),
-              ),
+            const SizedBox(height: 8),
+            Text(
+              'Choose one mode above: PAT, OAuth or Guest. '
+              'Credentials never mix between modes. OAuth opens '
+              'SoFurry inside the app and may use your own local '
+              'client secret, stored only on this device. To '
+              'disconnect, switch to Guest and save.',
+              style: Theme.of(context).textTheme.bodySmall,
             ),
-            child: Text(
+            const SizedBox(height: 16),
+            Text(
+              'Website session (optional)',
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+            const SizedBox(height: 8),
+            Text(
               hasSoFurryWebsiteSession(shown.headers)
-                  ? 'Reconnect website session'
-                  : 'Connect website session',
+                  ? 'Website session connected for Adult/likes. '
+                        'Bearer stays on api.sofurry.com; the cookie '
+                        'stays on sofurry.com, never both together.'
+                  : 'Optional complement for Adult content and likes. '
+                        'Manual save only; account must match '
+                        '${session?.username ?? shown.username ?? 'your handle'}.',
+              style: Theme.of(context).textTheme.bodySmall,
             ),
-          ),
-      ],
+            const SizedBox(height: 8),
+            if (!guest)
+              OutlinedButton(
+                onPressed: () async {
+                  await Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (context) =>
+                          soFurryWebSessionCapturePage(context, shown),
+                    ),
+                  );
+                  await refresh();
+                },
+                child: Text(
+                  hasSoFurryWebsiteSession(shown.headers)
+                      ? 'Reconnect website session'
+                      : 'Connect website session',
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 }
@@ -1705,6 +1836,7 @@ CookieCapturePage tailspaceWebSessionCapturePage(
     useDefaultUserAgent: true,
     sessionCookieNames: const {},
     expectedUsername: identity.username,
+    targetIdentity: identity,
     instructions: Text(
       'Sign in on Tailspace itself for your personal feed. '
       'When the check button lights up, tap it to save. '
@@ -1712,4 +1844,24 @@ CookieCapturePage tailspaceWebSessionCapturePage(
       style: Theme.of(context).textTheme.bodySmall,
     ),
   );
+}
+
+final Set<int> _tailspaceAutoSessionAttempted = {};
+
+/// Opens Tailspace website-session capture automatically once
+/// per identity/run when Feeds/New Comics needs it. Capture
+/// saves into that identity, active or not. Dismissible;
+/// saving inside stays manual.
+Future<bool> maybeOpenTailspaceWebsiteSession(
+  BuildContext context,
+  Identity identity,
+) async {
+  if (identity.username == null) return false;
+  if (!_tailspaceAutoSessionAttempted.add(identity.id)) return false;
+  await Navigator.of(context).push(
+    MaterialPageRoute(
+      builder: (context) => hostSessionCapturePage(context, identity),
+    ),
+  );
+  return true;
 }

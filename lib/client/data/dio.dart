@@ -71,6 +71,7 @@ Dio createDefaultDio(
   for (final String key in soFurrySessionHeaders) {
     headers.remove(key);
   }
+  headers.remove(soFurryWebsiteCookieHeader);
   if (isBlueskyHost(identity.host) ||
       isDeviantArtHost(identity.host) ||
       isPixivHost(identity.host) ||
@@ -145,6 +146,7 @@ Dio createDefaultDio(
       isPixivHost(identity.host) ||
       isRedditHost(identity.host) ||
       isCustomHostGalleryHost(identity.host) ||
+      isTailspaceHost(identity.host) ||
       isFursuitDbHost(identity.host)) {
     dio.httpClientAdapter = IOHttpClientAdapter();
   } else {
@@ -190,6 +192,40 @@ Dio createDefaultDio(
           if (!customHostCookieAllowed(customHost, options.uri)) {
             options.headers.remove(HttpHeaders.cookieHeader);
           }
+          handler.next(options);
+        },
+      ),
+    );
+  }
+  if (isTailspaceHost(identity.host)) {
+    // Tailspace session cookies only ever go to tailspace.com
+    // (and www), never to pics.tailspace.com or linked hosts.
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          options.headers.remove(HttpHeaders.authorizationHeader);
+          final String host = options.uri.host.toLowerCase();
+          if (host != 'tailspace.com' && host != 'www.tailspace.com') {
+            options.headers.remove(HttpHeaders.cookieHeader);
+          }
+          handler.next(options);
+        },
+      ),
+    );
+  }
+  if (isSoFurryHost(identity.host)) {
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          final String host = options.uri.host.toLowerCase();
+          final bool api = host == 'api.sofurry.com';
+          final bool web = host == 'sofurry.com' || host == 'www.sofurry.com';
+          if (!api) options.headers.remove(HttpHeaders.authorizationHeader);
+          if (!web ||
+              options.headers.containsKey(HttpHeaders.authorizationHeader)) {
+            options.headers.remove(HttpHeaders.cookieHeader);
+          }
+          options.headers.remove(soFurryWebsiteCookieHeader);
           handler.next(options);
         },
       ),

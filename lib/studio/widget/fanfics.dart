@@ -863,6 +863,9 @@ class _FanficSearchPanelState extends State<FanficSearchPanel> {
   bool _busy = false;
 
   FanficSearchPage? _page;
+  int _searchPage = 1;
+  String _searchQuery = '';
+  String? _searchSourceFilter;
 
   FanficStory? _preview;
   bool _nsfwImport = false;
@@ -898,6 +901,18 @@ class _FanficSearchPanelState extends State<FanficSearchPanel> {
     super.dispose();
   }
 
+  Set<String> get _searchSources => _sourceFilter == null
+      ? const {
+          fimfictionSource,
+          deviantArtSource,
+          soFurrySource,
+          furAffinitySource,
+          wildDreamSource,
+          furrySearchEngineSource,
+          mlpFictionsSource,
+        }
+      : {_sourceFilter!};
+
   Future<void> _search() async {
     final String query = _controller.text.trim();
     if (query.isEmpty) return;
@@ -905,26 +920,63 @@ class _FanficSearchPanelState extends State<FanficSearchPanel> {
       _busy = true;
       _error = null;
       _preview = null;
+      // A new query never keeps the previous query's results
+      // on screen (stale identical lists, 2026-12-08).
+      _page = null;
+      _searchPage = 1;
+      _searchQuery = query;
+      _searchSourceFilter = _sourceFilter;
     });
     try {
       final FanficClient client = await _clientFuture;
       final FanficSearchPage page = await client.search(
         query,
-        sources: _sourceFilter == null
-            ? const {
-                fimfictionSource,
-                deviantArtSource,
-                soFurrySource,
-                furAffinitySource,
-                wildDreamSource,
-                furrySearchEngineSource,
-                mlpFictionsSource,
-              }
-            : {_sourceFilter!},
+        sources: _searchSources,
       );
       if (!mounted) return;
       setState(() {
         _page = page;
+        _busy = false;
+      });
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = error.toString();
+        _busy = false;
+      });
+    }
+  }
+
+  Future<void> _loadMore() async {
+    final FanficSearchPage? current = _page;
+    if (current == null || !current.hasMore || _busy) return;
+    final int nextPage = _searchPage + 1;
+    setState(() => _busy = true);
+    try {
+      final FanficClient client = await _clientFuture;
+      final FanficSearchPage page = await client.search(
+        _searchQuery,
+        sources: _searchSourceFilter == null
+            ? _searchSources
+            : {_searchSourceFilter!},
+        page: nextPage,
+      );
+      if (!mounted) return;
+      final Set<String> seen = {
+        for (final FanficSearchResult result in current.results)
+          '${result.source}:${result.externalId}',
+      };
+      setState(() {
+        _searchPage = nextPage;
+        _page = FanficSearchPage(
+          results: [
+            ...current.results,
+            for (final FanficSearchResult result in page.results)
+              if (seen.add('${result.source}:${result.externalId}')) result,
+          ],
+          errors: page.errors,
+          hasMore: page.hasMore,
+        );
         _busy = false;
       });
     } on Object catch (error) {
@@ -1123,6 +1175,14 @@ class _FanficSearchPanelState extends State<FanficSearchPanel> {
                 ),
               ),
             ],
+          ],
+          if (page.hasMore) ...[
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: _busy ? null : _loadMore,
+              icon: const Icon(Icons.expand_more),
+              label: const Text('Load more'),
+            ),
           ],
         ],
       ],

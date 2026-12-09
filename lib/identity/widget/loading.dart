@@ -33,7 +33,11 @@ class LoginLoadingDialog extends StatefulWidget {
   final Map<String, String>? extraHeaders;
   final bool activate;
   final ValueSetter<String?>? onError;
-  final VoidCallback? onDone;
+
+  /// Called with the saved (created or edited) identity, so
+  /// the caller can offer its website sign-in even when it
+  /// was not activated (Characters sources).
+  final ValueSetter<Identity?>? onDone;
 
   /// Test seam for the Bluesky session calls. Production builds a
   /// plain Dio client; the app password only ever travels in the
@@ -71,21 +75,17 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
     String? username = widget.username;
     String? apikey = widget.apikey;
     Map<String, String> headers = Map.of(identity?.headers ?? {});
+    Identity? savedIdentity;
     try {
       if (isAnthroArtHost(host) ||
           isFursuitDbHost(host) ||
-          isTailspaceHost(host) ||
           isFurPicHost(host) ||
-          isFurTrackHost(host) ||
           isWildDreamHost(host)) {
         // Guest-only sources: no username, no API key, and no
         // stale auth header carried over from another source.
         username = null;
         headers.remove(HttpHeaders.authorizationHeader);
         headers.remove(philomenaApiKeyHeader);
-        if (isFurTrackHost(host)) {
-          headers.remove(HttpHeaders.cookieHeader);
-        }
       } else if (isCustomHostWebsiteSessionHost(host)) {
         // Optional website session: keep stored cookies while
         // signed in, drop stale auth/API-key headers, and let
@@ -218,13 +218,17 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
         headers.addAll(widget.extraHeaders!);
       }
       if (identity != null) {
-        await client.replace(
-          identity.copyWith(host: host, username: username, headers: headers),
+        savedIdentity = identity.copyWith(
+          host: host,
+          username: username,
+          headers: headers,
         );
+        await client.replace(savedIdentity);
       } else {
         Identity created = await client.add(
           IdentityRequest(host: host, username: username, headers: headers),
         );
+        savedIdentity = created;
         if (widget.activate) await client.activate(created.id);
       }
     } on DriftRemoteException catch (e) {
@@ -243,7 +247,7 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
           if (matches.isNotEmpty) {
             if (widget.activate) await client.activate(matches.first.id);
             await navigator.maybePop();
-            widget.onDone?.call();
+            widget.onDone?.call(matches.first);
             return;
           }
         }
@@ -266,7 +270,7 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
       return;
     }
     await navigator.maybePop();
-    widget.onDone?.call();
+    widget.onDone?.call(savedIdentity);
   }
 
   Map<String, String> _soFurryHeaders = {};

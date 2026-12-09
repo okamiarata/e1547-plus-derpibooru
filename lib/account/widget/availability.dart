@@ -221,6 +221,12 @@ class _AvailabilityCheckState extends State<AvailabilityCheck> {
       }
     } on TailspaceException catch (_) {
       scope.warn('Tailspace did not answer the availability check');
+      if (identities.identity.username != null &&
+          isTailspaceHost(client.host) &&
+          !hasCustomHostSession(identities.identity.headers)) {
+        autoSession = true;
+        offerResolve = true;
+      }
     } on FurPicException catch (_) {
       scope.warn('FurPic did not answer the availability check');
     } on WildDreamException catch (_) {

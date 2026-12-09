@@ -24,6 +24,7 @@ class CookieCapturePage extends StatefulWidget {
     this.instructions,
     this.captureUrls,
     this.expectedUsername,
+    this.targetIdentity,
   });
 
   final Widget? title;
@@ -76,14 +77,25 @@ class CookieCapturePage extends StatefulWidget {
   /// advance). Part of the manual-save proof.
   final String? expectedUsername;
 
+  /// Identity this capture belongs to: host, readiness,
+  /// harvest and save all use it, whether or not it is the
+  /// active Gallery identity (F-List lives in Characters and
+  /// is never activated just to sign in). Null keeps the
+  /// legacy active-identity behaviour for the generic
+  /// Cloudflare page and the Nitter resolver.
+  final Identity? targetIdentity;
+
   @override
   State<CookieCapturePage> createState() => _CookieCapturePageState();
 }
 
 class _CookieCapturePageState extends State<CookieCapturePage> {
-  late final Logger logger = Logger('CookieCapture', {
-    'host': context.read<Client>().host,
-  });
+  /// Host this capture is for: the target identity's, never
+  /// silently the active Gallery source's.
+  String get _targetHost =>
+      widget.targetIdentity?.host ?? context.read<Client>().host;
+
+  late final Logger logger = Logger('CookieCapture', {'host': _targetHost});
 
   late final WebViewController controller = _createController();
 
@@ -98,6 +110,7 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
 
   // Whether the manual save tap is already running.
   bool _saving = false;
+  final Map<String, int> _httpsUpgradeAttempts = {};
 
   // Confirmation elements and clearance cookies can settle after
   // onPageFinished, so readiness is polled while the page is open
@@ -129,11 +142,29 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
   // widget lookup) is not allowed in initState(), and this keeps the
   // controller creation exactly where the original code had it.
   WebViewController _createController() {
-    final WebViewController controller = WebViewController()
+    late final WebViewController controller;
+    controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setBackgroundColor(Theme.of(context).colorScheme.surface)
       ..setNavigationDelegate(
         NavigationDelegate(
+          onNavigationRequest: (NavigationRequest request) {
+            final Uri? uri = Uri.tryParse(request.url);
+            if (uri == null) return NavigationDecision.navigate;
+            final String captureHost =
+                Uri.tryParse(
+                  widget.initialUrl ?? normalizeHostUrl(_targetHost),
+                )?.host ??
+                _targetHost;
+            final Uri? upgraded = httpsCaptureUpgrade(uri, captureHost);
+            if (upgraded == null) return NavigationDecision.navigate;
+            final int attempts =
+                (_httpsUpgradeAttempts[upgraded.toString()] ?? 0) + 1;
+            _httpsUpgradeAttempts[upgraded.toString()] = attempts;
+            if (attempts > 3) return NavigationDecision.prevent;
+            unawaited(controller.loadRequest(upgraded));
+            return NavigationDecision.prevent;
+          },
           onPageFinished: (String url) => unawaited(_refreshReadiness(url)),
         ),
       );
@@ -149,14 +180,13 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
   }
 
   Future<void> _clearThenLoad(WebViewController controller) async {
-    await clearCloudflareCookiesForHost(
-      context.read<IdentityClient>().identity.host,
-    );
+    await clearCloudflareCookiesForHost(_targetHost);
     if (!mounted) return;
+    final Uri initial = Uri.parse(
+      widget.initialUrl ?? normalizeHostUrl(_targetHost),
+    );
     await controller.loadRequest(
-      Uri.parse(
-        widget.initialUrl ?? normalizeHostUrl(context.read<Client>().host),
-      ),
+      httpsCaptureUpgrade(initial, initial.host) ?? initial,
     );
   }
 
@@ -166,7 +196,6 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
   /// are invisible to a query for the bare host), and the WebView's
   /// current URL when it differs. Later entries win on name clash.
   Future<List<Cookie>> _readCaptureCookies() async {
-    final IdentityClient client = context.read<IdentityClient>();
     final WebviewCookieManager cookieManager = WebviewCookieManager();
     String? currentUrl;
     try {
@@ -177,7 +206,7 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
     final List<({String origin, List<Cookie> cookies})> harvests = [];
     for (final String url
         in widget.captureUrls ??
-            captureUrlsForHost(client.identity.host, currentUrl: currentUrl)) {
+            captureUrlsForHost(_targetHost, currentUrl: currentUrl)) {
       try {
         harvests.add((
           origin: url,
@@ -214,57 +243,46 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
     }
   }
 
-  /// Saves [cookies] into the active identity's headers (merging
-  /// with the stored `Cookie` header) and reads back the WebView's
-  /// browser user agent when capturing all cookies. Returns whether
-  /// anything was saved.
+  /// Saves [cookies] into the target identity's headers
+  /// (merging with its stored `Cookie` header) and reads back
+  /// the WebView's browser user agent when capturing all
+  /// cookies. Returns whether anything was saved. The active
+  /// Gallery identity is never touched unless it is the
+  /// target.
   Future<bool> _saveCapture(BuildContext context, List<Cookie> cookies) async {
-    IdentityClient client = context.read<IdentityClient>();
-    Map<String, String> headers = Map.of(client.identity.headers ?? {});
-    // Drop cookies the old logic wrongly stored as top-level headers.
-    // (Only cookie names are dropped here — never other headers such
-    // as the stored API key.)
-    Set<String> captured = cookies.map((cookie) => cookie.name).toSet();
-    headers.removeWhere(
-      (key, value) => isCloudflareCookie(key) || captured.contains(key),
-    );
-
-    final String? merged = mergeCapturedCookies(
-      existing: headers[HttpHeaders.cookieHeader],
-      captured: cookies,
-      captureAllCookies: widget.captureAllCookies,
-      replaceNames: widget.sessionCookieNames ?? const {},
-    );
-    if (merged == null) return false;
-
+    final IdentityClient client = context.read<IdentityClient>();
+    final Identity target =
+        widget.targetIdentity ??
+        await client.storedIdentity(client.identity.id) ??
+        client.identity;
+    String? userAgent;
     if (widget.captureAllCookies) {
-      // The WebView's real browser user agent: Dio must present the
-      // same agent the Anubis challenge was solved under, or the
-      // HTML calls are denied too. Read back from the page; failure
-      // here is not fatal (the cookies are what matter most).
+      // The WebView's real browser user agent: Dio must present
+      // the same agent the bot check was solved under, or the
+      // HTML calls are denied too. Read back from the page;
+      // failure here is not fatal (the cookies matter most).
       try {
         final Object result = await controller.runJavaScriptReturningResult(
           'navigator.userAgent',
         );
-        final String? agent = _decodeJavaScriptString(result);
-        if (agent != null && agent.isNotEmpty) {
-          headers[philomenaBrowserUserAgentHeader] = agent;
-        }
+        userAgent = _decodeJavaScriptString(result);
       } on Exception catch (e, stacktrace) {
         logger.warn('Failed to read WebView user agent', null, e, stacktrace);
       }
     }
-
-    headers[HttpHeaders.cookieHeader] = merged;
-    // Await the write: returning (and closing the capture page)
-    // before the identity row lands let the availability probe
-    // race the save and judge the old headers.
-    await client.replace(client.identity.copyWith(headers: headers));
-    return true;
+    if (!context.mounted) return false;
+    return saveCapturedCookiesToIdentity(
+      client: client,
+      target: target,
+      cookies: cookies,
+      captureAllCookies: widget.captureAllCookies,
+      sessionCookieNames: widget.sessionCookieNames ?? const {},
+      userAgent: userAgent,
+    );
   }
 
   /// Saves the cookies the WebView currently holds into the
-  /// active identity's headers. Returns whether anything was saved.
+  /// target identity's headers. Returns whether anything was saved.
   Future<bool> setCookies(BuildContext context) async {
     final List<Cookie> cookies = await _readCaptureCookies();
     if (!context.mounted) return false;
@@ -291,7 +309,7 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
     if (_refreshingReadiness || !mounted) return;
     _refreshingReadiness = true;
     try {
-      final String host = context.read<Client>().host;
+      final String host = _targetHost;
       final List<Cookie> cookies = await _readCaptureCookies();
       if (!mounted) return;
       final Map<String, String> byName = {};
@@ -485,6 +503,48 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
   }
 }
 
+/// Saves WebView [cookies] into [target]'s stored headers —
+/// and only [target]'s, active or not. The stored row is
+/// re-read first so a stale snapshot never resurrects old
+/// headers; a deleted target saves nothing (never falls back
+/// to the active identity). Returns whether anything saved.
+Future<bool> saveCapturedCookiesToIdentity({
+  required IdentityClient client,
+  required Identity target,
+  required List<Cookie> cookies,
+  required bool captureAllCookies,
+  Set<String> sessionCookieNames = const {},
+  String? userAgent,
+}) async {
+  final Identity? stored = await client.storedIdentity(target.id);
+  if (stored == null) return false;
+  final Map<String, String> headers = Map.of(stored.headers ?? {});
+  // Drop cookies the old logic wrongly stored as top-level
+  // headers. (Only cookie names are dropped here — never
+  // other headers such as the stored API key.)
+  final Set<String> captured = cookies.map((cookie) => cookie.name).toSet();
+  headers.removeWhere(
+    (key, value) => isCloudflareCookie(key) || captured.contains(key),
+  );
+  final String? merged = mergeCapturedCookies(
+    existing: headers[HttpHeaders.cookieHeader],
+    captured: cookies,
+    captureAllCookies: captureAllCookies,
+    replaceNames: sessionCookieNames,
+  );
+  if (merged == null) return false;
+  if (captureAllCookies && userAgent != null && userAgent.isNotEmpty) {
+    headers[philomenaBrowserUserAgentHeader] = userAgent;
+  }
+  headers[HttpHeaders.cookieHeader] = merged;
+  // Await the write: returning (and closing the capture page)
+  // before the identity row lands let the availability probe
+  // race the save and judge the old headers. `replace` writes
+  // this row by id; it does not activate it.
+  await client.replace(stored.copyWith(headers: headers));
+  return true;
+}
+
 /// Discards stored Cloudflare cookies once the host has rejected them.
 ///
 /// Silent: this is a header-only rotation — a notified replace
@@ -524,7 +584,7 @@ bool isCloudflareCookie(String name) {
   return name.startsWith('cf_') || name.startsWith('__cf');
 }
 
-/// URLs whose cookies the capture reads for [host]: the host
+/// URLs whose cookies the capture reads for host: the host
 /// itself, its `www.` variant, and the WebView's current URL when
 /// it differs.
 ///
@@ -533,8 +593,26 @@ bool isCloudflareCookie(String name) {
 /// a query for the bare host — a capture that only asked the bare
 /// host could sign in and still save nothing (or save the session
 /// without its `cf_clearance`).
+/// HTTPS upgrade for a capture navigation: only an `http://`
+/// URL on the capture host itself (or its www variant) is
+/// rewritten, preserving path/query/fragment. Other hosts and
+/// schemes pass through untouched.
+Uri? httpsCaptureUpgrade(Uri uri, String captureHost) {
+  if (uri.scheme != 'http' || uri.host.isEmpty) return null;
+  String bare(String host) {
+    final String name = host.toLowerCase();
+    return name.startsWith('www.') ? name.substring(4) : name;
+  }
+
+  if (bare(uri.host) != bare(captureHost)) return null;
+  return uri.replace(scheme: 'https');
+}
+
 List<String> captureUrlsForHost(String host, {String? currentUrl}) {
-  final String origin = normalizeHostUrl(host);
+  final Uri originUri = Uri.parse(normalizeHostUrl(host));
+  final String origin = originUri.scheme == 'http'
+      ? originUri.replace(scheme: 'https').toString()
+      : originUri.toString();
   if (isPixivHost(host)) {
     // Login lives on accounts.pixiv.net, the session is read
     // on www.pixiv.net; harvest both or a signed-in capture
@@ -563,10 +641,13 @@ List<String> captureUrlsForHost(String host, {String? currentUrl}) {
       uri != null &&
       uri.host.isNotEmpty &&
       !uri.host.startsWith('www.')) {
-    final String www = '${uri.scheme}://www.${uri.host}';
+    final String www = 'https://www.${uri.host}';
     if (!urls.contains(www)) urls.add(www);
   }
-  if (isCustomHostGalleryHost(host)) {
+  if (isCustomHostWebsiteSessionHost(host) ||
+      isSoFurryHost(host) ||
+      isTailspaceHost(host) ||
+      isFListHost(host)) {
     // Cookies only ever come from the source's own host (and
     // its www. variant): an OAuth detour to Google/Discord or
     // a portfolio subdomain must not be harvested.

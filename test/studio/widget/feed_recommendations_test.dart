@@ -14,8 +14,8 @@ import '../../_support/environment.dart';
 import '../../_support/harness.dart';
 
 /// Widget tests for the Recommended section in the add-feed
-/// dialog (Part A): fixed cards subscribe at once with their
-/// preset category, resolver cards open their input first.
+/// dialog: choosing a source opens its field, NSFW mark,
+/// category and Add button directly below that source.
 /// Same harness as `feeds_widget_test.dart`.
 void main() {
   String loadXml(String name) =>
@@ -98,15 +98,21 @@ void main() {
     expect(find.text('More sources'), findsOneWidget);
     expect(find.text('YouTube channel'), findsOneWidget);
     expect(find.text('SoundCloud user'), findsOneWidget);
-    // The manual URL field and category dropdown still work.
-    expect(find.text('Or add a feed by URL'), findsOneWidget);
-    expect(find.text('Feed URL'), findsOneWidget);
-    expect(find.text('Category'), findsOneWidget);
+    // No form sits at the bottom: the custom source is the
+    // last card and only expands when chosen.
+    expect(find.text('Add a custom feed'), findsOneWidget);
+    expect(
+      find.textContaining('RSS 2.0, Atom, RDF (RSS 1.0) and JSON Feed'),
+      findsOneWidget,
+    );
+    expect(find.text('Feed URL'), findsNothing);
+    expect(find.text('Category'), findsNothing);
+    expect(find.text('NSFW'), findsNothing);
     // Recency notes show on the cards.
     expect(find.textContaining('Last post May 2026'), findsOneWidget);
   });
 
-  testWidgets('tapping a fixed card subscribes with its preset category', (
+  testWidgets('choosing a fixed card expands inline, then subscribes', (
     tester,
   ) async {
     await resetFeeds();
@@ -121,6 +127,11 @@ void main() {
     await tester.ensureVisible(find.text('Flayrah'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Flayrah'));
+    await tester.pumpAndSettle();
+    expect(find.text('NSFW'), findsOneWidget);
+    expect(find.text('Category'), findsOneWidget);
+    await tester.ensureVisible(find.text('Add'));
+    await tester.tap(find.text('Add'));
     await pumpUntil(
       tester,
       () async => (await repository.all()).any(
@@ -161,6 +172,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Flayrah'));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Add'));
+    await tester.tap(find.text('Add'));
+    await tester.pumpAndSettle();
 
     expect(find.text('That feed is already subscribed.'), findsOneWidget);
     expect((await repository.all()), hasLength(1));
@@ -191,8 +205,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Channel URL, @handle or playlist'), findsOneWidget);
-    expect(find.text('Subscribe'), findsOneWidget);
-    expect(find.text('Subscribes as Videos.'), findsOneWidget);
+    expect(find.text('NSFW'), findsOneWidget);
+    expect(find.text('Category'), findsOneWidget);
+    expect(find.text('Add'), findsOneWidget);
 
     final Finder input = find.byWidgetPredicate(
       (widget) =>
@@ -200,7 +215,8 @@ void main() {
           widget.decoration?.labelText == 'Channel URL, @handle or playlist',
     );
     await tester.enterText(input, 'https://www.youtube.com/@GoogleDevelopers');
-    await tester.tap(find.text('Subscribe'));
+    await tester.ensureVisible(find.text('Add'));
+    await tester.tap(find.text('Add'));
     await pumpUntil(
       tester,
       () async => (await repository.all()).any(
@@ -240,7 +256,8 @@ void main() {
           widget.decoration?.labelText == 'SoundCloud username',
     );
     await tester.enterText(input, 'nobody-here');
-    await tester.tap(find.text('Subscribe'));
+    await tester.ensureVisible(find.text('Add'));
+    await tester.tap(find.text('Add'));
     await tester.pumpAndSettle();
 
     expect(
@@ -248,5 +265,39 @@ void main() {
       findsOneWidget,
     );
     expect((await repository.all()), isEmpty);
+  });
+  testWidgets('custom feed expands at the end with URL, NSFW and category', (
+    tester,
+  ) async {
+    await resetFeeds();
+    final FeedClient client = clientByUrl({
+      'https://www.flayrah.com/rss.xml': loadXml('rss-flayrah.xml'),
+    });
+    await tester.pumpWidget(wrap(FeedsManagePage(client: client)));
+    await tester.pumpAndSettle();
+
+    await openAddDialog(tester);
+    await tester.ensureVisible(find.text('Add a custom feed'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add a custom feed'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Feed URL'), findsOneWidget);
+    expect(find.text('NSFW'), findsOneWidget);
+    expect(find.text('Category'), findsOneWidget);
+    final Finder input = find.byWidgetPredicate(
+      (widget) =>
+          widget is TextField && widget.decoration?.labelText == 'Feed URL',
+    );
+    await tester.enterText(input, 'https://www.flayrah.com/rss.xml');
+    await tester.ensureVisible(find.text('Add'));
+    await tester.tap(find.text('Add'));
+    await pumpUntil(
+      tester,
+      () async => (await repository.all()).any(
+        (feed) => feed.url == 'https://www.flayrah.com/rss.xml',
+      ),
+    );
+    expect((await repository.all()).single.category, FeedCategory.general);
   });
 }

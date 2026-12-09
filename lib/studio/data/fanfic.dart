@@ -138,6 +138,8 @@ class FanficSessions {
 
   bool get deviantArtSignedIn => deviantArt?.hasSession ?? false;
   bool get soFurrySignedIn => soFurry?.hasSession ?? false;
+  bool get soFurryHasWebsiteSession =>
+      soFurryWebsiteCookie != null && soFurryWebsiteCookie!.isNotEmpty;
   bool get furAffinitySignedIn => hasFurAffinitySession(furAffinityHeaders);
 }
 
@@ -2000,48 +2002,122 @@ class FanficClient {
         session = store.session;
       }
     }
-    final Object? payload;
+    // Auth matrix (never mixed): PAT/OAuth Bearer only to
+    // api.sofurry.com, website-session cookies only to the
+    // sofurry.com web routes. The old code sent the .data web
+    // route with preferSession, where the Bearer is (rightly)
+    // never attached — a PAT-only identity therefore imported
+    // Adult Writing as a guest and failed as "unavailable with
+    // the saved Gallery session" (phone evidence 2026-12-08).
+    final bool hasCookie = sessions.soFurryHasWebsiteSession;
+    Map<String, dynamic>? submission;
+    String? htmlFallback;
+    Future<void> attempt(
+      String url, {
+      bool preferSession = false,
+      bool withCookie = false,
+    }) async {
+      if (submission != null) return;
+      try {
+        final Object? payload = await soFurryJsonGet(
+          _dio,
+          url,
+          session: session,
+          preferSession: preferSession,
+          websiteCookie: withCookie ? sessions.soFurryWebsiteCookie : null,
+        );
+        submission = soFurrySubmissionFromPayload(
+          payload,
+          submissionId: submissionId,
+        );
+        if (submission == null && payload is Map) {
+          final Map<String, dynamic> map = Map<String, dynamic>.from(payload);
+          final Map<String, dynamic> data = map['data'] is Map
+              ? Map<String, dynamic>.from(map['data'] as Map)
+              : map;
+          if (data['title'] != null ||
+              data['author'] != null ||
+              data['rating'] != null) {
+            submission = data;
+          }
+        }
+        if (submission == null && payload is String && payload.contains('<')) {
+          htmlFallback = payload;
+        }
+      } on SoFurryException {
+        // Sequential fallback chain; the final error below is
+        // the readable one.
+      }
+    }
+
     try {
-      payload = await soFurryJsonGet(
-        _dio,
-        '$soFurryBaseUrl/s/$submissionId.data',
-        session: session,
-        preferSession: session != null,
-        websiteCookie: sessions.soFurryWebsiteCookie,
-      );
-    } on SoFurryException catch (error) {
-      throw FanficException(error.message);
+      // 1. Website session on the web route: the route that
+      //    actually serves Adult Writing to the account.
+      if (hasCookie) {
+        await attempt(
+          '$soFurryBaseUrl/s/$submissionId.data',
+          preferSession: true,
+          withCookie: true,
+        );
+      }
+      // 2. PAT/OAuth Bearer on API routes only.
+      if (session != null) {
+        for (final String route in [
+          '/api/submissions/$submissionId',
+          '/api/submission/$submissionId',
+          '/api/s/$submissionId',
+          '/s/$submissionId.data',
+        ]) {
+          await attempt('$soFurryApiBase$route', preferSession: true);
+          if (submission != null) break;
+        }
+      }
+      // 3. Web page itself with the website session (embedded
+      //    payload / metadata), then guest .data.
+      if (submission == null && hasCookie) {
+        await attempt(
+          '$soFurryBaseUrl/s/$submissionId',
+          preferSession: true,
+          withCookie: true,
+        );
+      }
+      if (submission == null) {
+        await attempt('$soFurryBaseUrl/s/$submissionId.data');
+      }
     } finally {
       await sessions.flush?.call();
     }
-    final Map<String, dynamic>? submission = soFurrySubmissionFromPayload(
-      payload,
-      submissionId: submissionId,
-    );
-    if (submission == null && payload is Map) {
-      final Map<String, dynamic> map = Map<String, dynamic>.from(payload);
-      final Map<String, dynamic> data = map['data'] is Map
-          ? Map<String, dynamic>.from(map['data'] as Map)
-          : map;
-      if (data['title'] != null ||
-          data['author'] != null ||
-          data['rating'] != null) {
-        return soFurryFanficFromSubmission(data, submissionId: submissionId);
-      }
-    }
-    if (submission == null) {
-      throw FanficException(
-        session == null
-            ? 'That SoFurry submission is unavailable to guests '
-                  '(deleted, private, or Adult). Sign in to '
-                  'SoFurry in Gallery once; fanfics reuse that '
-                  'same session.'
-            : 'That SoFurry submission is unavailable with the '
-                  'saved Gallery session (deleted, private, or '
-                  'Adult content this account cannot see).',
+    if (submission != null) {
+      return soFurryFanficFromSubmission(
+        submission!,
+        submissionId: submissionId,
       );
     }
-    return soFurryFanficFromSubmission(submission, submissionId: submissionId);
+    if (htmlFallback != null) {
+      final FanficStory? fromHtml = soFurryFanficFromHtml(
+        htmlFallback!,
+        submissionId: submissionId,
+      );
+      if (fromHtml != null) return fromHtml;
+    }
+    throw FanficException(
+      !hasCookie
+          ? 'That SoFurry submission could not be read'
+                '${session == null ? ' as a guest' : ' with the PAT/OAuth session alone'} '
+                '(deleted, private, or Adult). Adult Writing '
+                'needs the website session: open the SoFurry '
+                'account in Gallery (Edit account) and use '
+                '"Sign in on the website", then import again. '
+                'The PAT/OAuth Bearer is only sent to the '
+                'SoFurry API and cannot read the web '
+                'submission page.'
+          : 'That SoFurry submission is unavailable even '
+                'with the website session (deleted, private, '
+                'or Adult content this account cannot see). '
+                'Reconnect the website session in Edit '
+                'account and check the account rating '
+                'settings on SoFurry.',
+    );
   }
 
   /// Searches fanfics by title/text across [sources] (default
@@ -2049,9 +2125,11 @@ class FanficClient {
   ///
   /// - Fimfiction: public search HTML (guest; no session is
   ///   created). Cloudflare refusal is reported per source.
-  /// - DeviantArt: guest RSS text search filtered to text
-  ///   deviations; the saved OAuth session is for content /
-  ///   mature detail, not general search.
+  /// - DeviantArt: official-API Literature-category search
+  ///   when the saved Gallery OAuth session exists; guest RSS
+  ///   (no category scope) filtered to text deviations across
+  ///   several pages otherwise. Neither matches the website
+  ///   4.7k-result relevance search exactly.
   /// - SoFurry: browse/search transport filtered to Writing,
   ///   reusing the saved Gallery session so Adult follows the
   ///   account.
@@ -2129,7 +2207,12 @@ class FanficClient {
       final List<FanficSearchResult> results = fimfictionSearchResultsFromHtml(
         html,
       );
-      if (results.isNotEmpty) {
+      // A candidate parameter the site ignores answers with
+      // the default story list: only accept a page that echoes
+      // the query or whose results actually mention it.
+      if (results.isNotEmpty &&
+          (fanficSearchPageEchoesQuery(html, query) ||
+              fanficResultsMentionQuery(results, query))) {
         return (results: results, hasMore: results.length >= 20);
       }
     }
@@ -2145,37 +2228,101 @@ class FanficClient {
     String query,
     int page,
   ) async {
-    final int offset = (page - 1) * deviantArtRssPageSize;
-    final Response<String> response;
-    try {
-      response = await _dio.get<String>(
-        '$deviantArtRssBase/rss.xml',
-        queryParameters: {
-          'type': 'deviation',
-          'q': 'sort:time ${deviantArtSearchQuery(query).q} meta:all',
-          'offset': offset,
-        },
-        options: Options(responseType: ResponseType.plain),
-      );
-    } on DioException catch (error) {
-      throw FanficException(
-        'DeviantArt search did not answer '
-        '(${error.response?.statusCode ?? error.type.name}).',
+    // Fanfic search is always Literature-scoped on DeviantArt,
+    // so a typed "literature twilight" means category
+    // Literature + terms "twilight" (the website semantics),
+    // not two free-text terms.
+    final String terms = deviantArtLiteratureQuery(query);
+    final DeviantArtSessionStore? store = sessions.deviantArt;
+    if (store != null && store.hasSession) {
+      try {
+        final DeviantArtApiClient api = DeviantArtApiClient(
+          dio: _dio,
+          store: store,
+        );
+        final result = await api.browseLiterature(
+          query: terms,
+          offset: (page - 1) * 50,
+          limit: 50,
+        );
+        final List<FanficSearchResult> results = deviantArtSearchResultsFromApi(
+          result.results,
+        );
+        if (results.isNotEmpty) {
+          return (results: results, hasMore: result.hasMore);
+        }
+      } on Object {
+        // Fall through to guest RSS below.
+      } finally {
+        await sessions.flush?.call();
+      }
+    }
+    // Guest RSS has no category scope: walk several 60-item
+    // pages sequentially, keeping only text/literature
+    // deviations, until a useful page fills or RSS ends.
+    final List<FanficSearchResult> results = [];
+    final Set<String> seen = {};
+    bool rawFull = false;
+    for (int walk = 0; walk < 5 && results.length < 20; walk++) {
+      final int offset = ((page - 1) * 5 + walk) * deviantArtRssPageSize;
+      final Response<String> response;
+      try {
+        response = await _dio.get<String>(
+          '$deviantArtRssBase/rss.xml',
+          queryParameters: {
+            'type': 'deviation',
+            'q': 'sort:time ${deviantArtSearchQuery(terms).q} meta:all',
+            'offset': offset,
+          },
+          options: Options(responseType: ResponseType.plain),
+        );
+      } on DioException catch (error) {
+        if (results.isNotEmpty) break;
+        throw FanficException(
+          'DeviantArt search did not answer '
+          '(${error.response?.statusCode ?? error.type.name}).',
+        );
+      }
+      final String rss = response.data ?? '';
+      rawFull =
+          RegExp(r'<item>').allMatches(rss).length >= deviantArtRssPageSize;
+      for (final FanficSearchResult result in deviantArtSearchResultsFromRss(
+        rss,
+      )) {
+        if (seen.add(result.externalId)) results.add(result);
+      }
+      if (!rawFull) break;
+    }
+    if (results.isEmpty) {
+      throw const FanficException(
+        'DeviantArt found no Literature deviations for that '
+        'search in the guest RSS pages it serves. The website '
+        'search is broader; sign in to DeviantArt in Gallery '
+        'for the official Literature-category search, or '
+        'import by deviation link.',
       );
     }
-    final List<FanficSearchResult> results = deviantArtSearchResultsFromRss(
-      response.data ?? '',
-    );
-    return (results: results, hasMore: results.length >= 20);
+    return (results: results, hasMore: rawFull);
   }
 
   Future<({List<FanficSearchResult> results, bool hasMore})>
   _searchFurrySearchEngine(String query, int page) async {
     // FSE full-text search syntax passes through (tag:,
-    // author:, rating:, words:>…). The exact query
-    // parameter is unverified from the VM, so try the
-    // documented list URL shapes in order.
-    for (final String param in const ['search', 'q', 'query']) {
+    // author:, rating:, words:>…). The parameter the site
+    // actually reads is unverified from the VM, and an ignored
+    // parameter answers with the default story list — the
+    // identical twilight/hentai results of 2026-12-08. Accept
+    // a candidate only when the page echoes the query or its
+    // result set differs from the no-query baseline list.
+    final String? baselineHtml = await _fetchHtml(
+      'https://fse.anthro.fr/stories',
+    );
+    final Set<String> baselineIds = baselineHtml == null
+        ? const {}
+        : furrySearchEngineResultsFromHtml(
+            baselineHtml,
+          ).map((result) => result.externalId).toSet();
+    for (final String param in const ['tags', 'search', 'q', 'query']) {
       final String url =
           'https://fse.anthro.fr/stories?$param='
           '${Uri.encodeQueryComponent(query)}'
@@ -2185,13 +2332,22 @@ class FanficClient {
       final List<FanficSearchResult> results = furrySearchEngineResultsFromHtml(
         html,
       );
-      if (results.isNotEmpty) {
+      if (results.isEmpty) continue;
+      final Set<String> ids = results
+          .map((result) => result.externalId)
+          .toSet();
+      final bool differsFromBaseline =
+          baselineIds.isEmpty ||
+          ids.length != baselineIds.length ||
+          !ids.containsAll(baselineIds);
+      if (fanficSearchPageEchoesQuery(html, query) || differsFromBaseline) {
         return (results: results, hasMore: results.length >= 20);
       }
     }
     throw const FanficException(
-      'Furry Search Engine search did not answer with '
-      'results. Import by FSE/SoFurry link still works.',
+      'Furry Search Engine search did not confirm the query '
+      '(it answered with its default list). Import by '
+      'FSE/SoFurry link still works.',
     );
   }
 
@@ -2250,7 +2406,9 @@ class FanficClient {
         );
         final List<FanficSearchResult> results =
             wildDreamArticleResultsFromHtml(html);
-        if (results.isNotEmpty) {
+        if (results.isNotEmpty &&
+            (fanficSearchPageEchoesQuery(html, query) ||
+                fanficResultsMentionQuery(results, query))) {
           return (results: results, hasMore: results.length >= 20);
         }
       } on WildDreamException {
@@ -2295,7 +2453,10 @@ class FanficClient {
               externalId:
                   parseSoFurrySubmissionId(post.sources.first) ?? '${post.id}',
               url: post.sources.first,
-              title: post.description,
+              title: post.description.isNotEmpty
+                  ? post.description
+                  : 'SoFurry story '
+                        '${parseSoFurrySubmissionId(post.sources.first) ?? post.id}',
               author: post.uploaderName ?? '',
               coverUrl: post.preview,
               rating: post.rating.name,
@@ -2416,42 +2577,220 @@ List<FanficSearchResult> fimfictionSearchResultsFromHtml(String html) {
   return byId.values.toList();
 }
 
-/// DeviantArt RSS → text-deviation results. Pure parser:
-/// items without media content are literature/journal text.
+/// Whether a search page echoes [query] back (form value,
+/// title or heading), proving the parameter was read instead
+/// of ignored in favour of a default list.
+bool fanficSearchPageEchoesQuery(String html, String query) {
+  final String needle = query.trim().toLowerCase();
+  if (needle.isEmpty) return false;
+  final dom.Document document = html_parser.parse(html);
+  for (final dom.Element input in document.querySelectorAll('input')) {
+    if ((input.attributes['value'] ?? '').trim().toLowerCase() == needle) {
+      return true;
+    }
+  }
+  final String title =
+      document.querySelector('title')?.text.toLowerCase() ?? '';
+  if (title.contains(needle)) return true;
+  for (final dom.Element heading in document.querySelectorAll('h1, h2')) {
+    if (heading.text.toLowerCase().contains(needle)) return true;
+  }
+  return false;
+}
+
+/// Whether any result mentions a plain term of [query] in
+/// title/author/synopsis/tags (operators like `tag:` stripped).
+bool fanficResultsMentionQuery(List<FanficSearchResult> results, String query) {
+  final List<String> terms = [
+    for (final String token in query.toLowerCase().split(RegExp(r'\s+')))
+      if (token.replaceAll(RegExp(r'^[a-z]+:'), '').length >= 3)
+        token.replaceAll(RegExp(r'^[a-z]+:'), ''),
+  ];
+  if (terms.isEmpty) return true;
+  for (final FanficSearchResult result in results) {
+    final String haystack = [
+      result.title,
+      result.author,
+      result.synopsis,
+      ...result.tags,
+    ].join(' ').toLowerCase();
+    if (terms.any(haystack.contains)) return true;
+  }
+  return false;
+}
+
+/// DeviantArt fanfic query terms: a standalone
+/// literature/literatura word is the category, already scoped
+/// by the search, so it is dropped when other terms remain.
+String deviantArtLiteratureQuery(String query) {
+  final List<String> tokens = query
+      .trim()
+      .split(RegExp(r'\s+'))
+      .where((token) => token.isNotEmpty)
+      .toList();
+  final List<String> kept = tokens
+      .where(
+        (token) =>
+            token.toLowerCase() != 'literature' &&
+            token.toLowerCase() != 'literatura',
+      )
+      .toList();
+  return kept.isEmpty ? query.trim() : kept.join(' ');
+}
+
+/// Official-API deviation objects (Literature browse) →
+/// results. Non-literature categories are dropped when the
+/// object carries a category path; the UUID is registered so
+/// import can fetch the text without walking the gallery.
+List<FanficSearchResult> deviantArtSearchResultsFromApi(
+  List<Map<String, dynamic>> deviations,
+) {
+  final List<FanficSearchResult> results = [];
+  for (final Map<String, dynamic> deviation in deviations) {
+    final String categoryPath =
+        deviation['category_path']?.toString().toLowerCase() ?? '';
+    if (categoryPath.isNotEmpty && !categoryPath.contains('literature')) {
+      continue;
+    }
+    final String url = deviation['url']?.toString() ?? '';
+    final DeviantArtLink? parsed = parseDeviantArtLink(url);
+    if (parsed?.deviationId == null) continue;
+    final String? uuid = deviation['deviationid']?.toString();
+    if (uuid != null && uuid.isNotEmpty) {
+      registerDeviantArtDeviationUuid(parsed!.deviationId!, uuid);
+    }
+    final Map<String, dynamic> author = deviation['author'] is Map
+        ? Map<String, dynamic>.from(deviation['author'] as Map)
+        : const {};
+    String? cover;
+    for (final String key in const ['preview', 'content']) {
+      final Object? media = deviation[key];
+      if (media is Map && media['src'] != null) {
+        cover = media['src'].toString();
+        break;
+      }
+    }
+    if (cover == null && deviation['thumbs'] is List) {
+      for (final Object? thumb in deviation['thumbs'] as List) {
+        if (thumb is Map && thumb['src'] != null) {
+          cover = thumb['src'].toString();
+          break;
+        }
+      }
+    }
+    final bool mature = deviation['is_mature'] == true;
+    results.add(
+      FanficSearchResult(
+        source: deviantArtSource,
+        externalId: '${parsed!.deviationId}',
+        url: url,
+        title: cleanImportedDescription(deviation['title']?.toString()),
+        author: author['username']?.toString() ?? parsed.username ?? '',
+        coverUrl: cover,
+        rating: mature ? 'mature' : 'nonadult',
+        nsfw: mature,
+        synopsis: _htmlToPlainText(deviation['excerpt']?.toString()),
+      ),
+    );
+  }
+  return results;
+}
+
+/// SoFurry submission page HTML → metadata story, when the
+/// embedded payload was absent but the page itself is readable
+/// with the website session. Null for gated/login pages.
+FanficStory? soFurryFanficFromHtml(
+  String html, {
+  required String submissionId,
+}) {
+  final String lower = html.toLowerCase();
+  if (lower.contains('adult content') &&
+      (lower.contains('sign in') || lower.contains('log in'))) {
+    return null;
+  }
+  final dom.Document document = html_parser.parse(html);
+  String? meta(String property) => document
+      .querySelector('meta[property="$property"]')
+      ?.attributes['content']
+      ?.trim();
+  final String title =
+      meta('og:title') ?? document.querySelector('h1')?.text.trim() ?? '';
+  if (title.isEmpty) return null;
+  String author = '';
+  for (final dom.Element anchor in document.querySelectorAll('a[href]')) {
+    final RegExpMatch? match = RegExp(
+      r'/u/([A-Za-z0-9_.-]+)',
+    ).firstMatch(anchor.attributes['href'] ?? '');
+    if (match != null) {
+      author = match.group(1)!;
+      break;
+    }
+  }
+  final String url = soFurryPostUrl(submissionId);
+  return FanficStory(
+    externalId: submissionId,
+    title: cleanImportedDescription(title),
+    author: author,
+    authorUrl: author.isEmpty ? null : soFurryUserUrl(author),
+    source: soFurrySource,
+    sourceUrl: url,
+    synopsis: cleanImportedDescription(meta('og:description')),
+    description: cleanImportedDescription(meta('og:description')),
+    coverUrl: meta('og:image'),
+    chapters: [
+      FanficChapterMeta(
+        externalId: submissionId,
+        title: cleanImportedDescription(title),
+        link: url,
+      ),
+    ],
+    contentNote:
+        'SoFurry served the submission page but no Writing '
+        'text payload to the app; it imports as metadata + '
+        'link. Update can retry the text.',
+  );
+}
+
+/// DeviantArt RSS → literature results. Pure parser: an item
+/// counts as literature when its `media:category` says so, or
+/// (category absent) when it has no image/video media content
+/// and carries a real text excerpt — a thumbnail-only video
+/// with no excerpt is not a fanfic (phone evidence
+/// 2026-12-08). Entities are decoded and `nonadult` is not
+/// NSFW (it merely contains the substring "adult").
 List<FanficSearchResult> deviantArtSearchResultsFromRss(String rss) {
   final List<FanficSearchResult> results = [];
   final RegExp itemPattern = RegExp(r'<item>(.*?)</item>', dotAll: true);
   String? tag(String xml, String name) {
     final RegExpMatch? match = RegExp(
-      '<$name>(.*?)</$name>',
+      '<$name(?:\\s[^>]*)?>(.*?)</$name>',
       dotAll: true,
     ).firstMatch(xml);
     if (match == null) return null;
     String value = match.group(1)!.trim();
-    value = value
-        .replaceAll('<![CDATA[', '')
-        .replaceAll(']]>', '')
-        .replaceAll('&amp;', '&')
-        .replaceAll('&lt;', '<')
-        .replaceAll('&gt;', '>')
-        .replaceAll('&quot;', '"')
-        .replaceAll('&#39;', "'");
-    return value.trim();
+    value = value.replaceAll('<![CDATA[', '').replaceAll(']]>', '');
+    return cleanImportedDescription(value);
   }
 
   for (final RegExpMatch match in itemPattern.allMatches(rss)) {
     final String item = match.group(1)!;
-    if (item.contains('<media:content')) continue;
     final String? link = tag(item, 'link');
     final String? title = tag(item, 'title');
-    if (link == null || title == null) continue;
+    if (link == null || title == null || title.isEmpty) continue;
+    final String category = (tag(item, 'media:category') ?? '').toLowerCase();
+    final String synopsis = _htmlToPlainText(tag(item, 'description'));
+    final bool hasMediaContent = item.contains('<media:content');
+    final bool literature =
+        category.contains('literature') ||
+        (category.isEmpty && !hasMediaContent && synopsis.length >= 30);
+    if (!literature) continue;
     final String? url = parseDeviantArtDeviationUrl(link);
     if (url == null) continue;
     final DeviantArtLink? parsed = parseDeviantArtLink(url);
     final String? thumb = RegExp(
       r'<media:thumbnail[^>]+url="([^"]+)"',
     ).firstMatch(item)?.group(1);
-    final String rating = tag(item, 'media:rating') ?? '';
+    final String rating = (tag(item, 'media:rating') ?? '').toLowerCase();
     results.add(
       FanficSearchResult(
         source: deviantArtSource,
@@ -2461,8 +2800,8 @@ List<FanficSearchResult> deviantArtSearchResultsFromRss(String rss) {
         author: parsed?.username ?? '',
         coverUrl: thumb,
         rating: rating,
-        nsfw: rating.toLowerCase().contains('adult'),
-        synopsis: _htmlToPlainText(tag(item, 'description')),
+        nsfw: rating == 'adult' || rating == 'mature',
+        synopsis: synopsis,
       ),
     );
   }

@@ -116,6 +116,13 @@ class IdentityClient extends IdentityRepository with ChangeNotifier {
     return operation;
   }
 
+  /// The stored row for [id], read once without opening a
+  /// watch stream: status sections and capture saves refresh
+  /// a possibly non-active identity from storage with this.
+  Future<Identity?> storedIdentity(int id) => (select(
+    identitiesTable,
+  )..where((tbl) => tbl.id.equals(id))).getSingleOrNull();
+
   Identity? _identity;
 
   Identity get identity {

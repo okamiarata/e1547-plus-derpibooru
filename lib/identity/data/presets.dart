@@ -202,7 +202,7 @@ bool hasAiTag(Iterable<String> tags) {
 /// Custom Host-only sources (never presets): detected sign-in
 /// method shown when the user types/pastes the host or link.
 const Map<String, String> customHostSignInMethods = {
-  'tailspace.com': 'Guest (no sign-in)',
+  'tailspace.com': 'Website session (optional)',
   'furpic.net': 'Guest (no sign-in)',
   'artistalley.org': 'Website session (optional)',
   'furych.com': 'Website session (optional)',
@@ -212,7 +212,7 @@ const Map<String, String> customHostSignInMethods = {
   'commiss.io': 'Website session (optional)',
   'vgen.co': 'Website session (optional)',
   'furforge.com': 'Website session (optional)',
-  'furtrack.com': 'Guest (no sign-in)',
+  'furtrack.com': 'Website session (optional)',
 };
 
 String? customHostSignInMethod(String input) {

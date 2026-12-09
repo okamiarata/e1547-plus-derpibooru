@@ -17,70 +17,89 @@ class IdentityPage extends StatelessWidget {
   final bool activateOnCreate;
 
   /// After the form is submitted, go back — except when a new
-  /// Philomena or FurAffinity account with a username was just
-  /// created: Philomena likes and votes need a website session, and
-  /// FurAffinity needs one for everything, and the option to
-  /// connect one otherwise only appears once the account is edited,
-  /// so offer the website sign-in right away instead. The capture
-  /// page can be closed without signing in; the account still works
-  /// (Philomena) or shows the sign-in warning (FurAffinity), and
-  /// the session can be connected later from Edit account. The
-  /// page replaces the Add page, so closing it lands back where
-  /// the Add page came from. On desktop the sign-in opens in a
-  /// native browser window instead of the embedded WebView (see
-  /// [philomenaDesktopWebView]).
-  void _onSubmitted(BuildContext context) {
+  /// account with a username was just created for a source
+  /// whose reading needs a website session (Philomena likes
+  /// and votes, FurAffinity everything, F-List character
+  /// search, ...): offer the website sign-in right away
+  /// instead of only once the account is edited. The capture
+  /// works on the created identity itself, so adding from
+  /// Characters (activateOnCreate: false) never activates it
+  /// in Gallery. The capture page can be closed without
+  /// signing in; the session can be connected later from Edit
+  /// account. The page replaces the Add page, so closing it
+  /// lands back where the Add page came from. On desktop the
+  /// sign-in opens in a native browser window instead of the
+  /// embedded WebView (see [philomenaDesktopWebView]).
+  void _onSubmitted(BuildContext context, Identity? created) {
     context.read<Settings>().noSourceSelected.value = false;
-    if (identity == null && activateOnCreate) {
-      final Identity active = context.read<IdentityClient>().identity;
-      if (philomenaWebViewSupported && active.username != null) {
-        if (isPhilomenaHost(active.host)) {
+    if (identity == null) {
+      // OAuth creations report no identity; they were
+      // activated on create, so the active one is theirs.
+      final Identity? target =
+          created ??
+          (activateOnCreate ? context.read<IdentityClient>().identity : null);
+      if (target != null &&
+          philomenaWebViewSupported &&
+          target.username != null) {
+        if (isPhilomenaHost(target.host)) {
           Navigator.of(context).pushReplacement(
             MaterialPageRoute(
               builder: (context) => philomenaDesktopWebView
-                  ? PhilomenaDesktopSessionCapturePage(identity: active)
-                  : philomenaWebSessionCapturePage(context, active),
+                  ? PhilomenaDesktopSessionCapturePage(identity: target)
+                  : philomenaWebSessionCapturePage(context, target),
             ),
           );
           return;
         }
-        if (isPixivHost(active.host)) {
+        if (isPixivHost(target.host)) {
           Navigator.of(context).pushReplacement(
             MaterialPageRoute(
               builder: (context) => philomenaDesktopWebView
-                  ? PixivDesktopSessionCapturePage(identity: active)
-                  : pixivWebSessionCapturePage(context, active),
+                  ? PixivDesktopSessionCapturePage(identity: target)
+                  : pixivWebSessionCapturePage(context, target),
             ),
           );
           return;
         }
-        if (isFurAffinityHost(active.host)) {
+        if (isFurAffinityHost(target.host)) {
           Navigator.of(context).pushReplacement(
             MaterialPageRoute(
               builder: (context) => philomenaDesktopWebView
-                  ? FurAffinityDesktopSessionCapturePage(identity: active)
-                  : furAffinityWebSessionCapturePage(context, active),
+                  ? FurAffinityDesktopSessionCapturePage(identity: target)
+                  : furAffinityWebSessionCapturePage(context, target),
             ),
           );
           return;
         }
-        if (isRedditHost(active.host)) {
+        if (isRedditHost(target.host)) {
           Navigator.of(context).pushReplacement(
             MaterialPageRoute(
               builder: (context) => philomenaDesktopWebView
-                  ? RedditDesktopSessionCapturePage(identity: active)
-                  : redditWebSessionCapturePage(context, active),
+                  ? RedditDesktopSessionCapturePage(identity: target)
+                  : redditWebSessionCapturePage(context, target),
             ),
           );
           return;
         }
-        if (isCustomHostWebsiteSessionHost(active.host) ||
-            isFListHost(active.host)) {
+        if (isTailspaceHost(target.host)) {
           Navigator.of(context).pushReplacement(
             MaterialPageRoute(
               builder: (context) => philomenaDesktopWebView
-                  ? CustomHostDesktopSessionCapturePage(identity: active)
-                  : customHostWebSessionCapturePage(context, active),
+                  ? TailspaceDesktopSessionCapturePage(identity: target)
+                  : tailspaceWebSessionCapturePage(context, target),
+            ),
+          );
+          return;
+        }
+        if (isCustomHostWebsiteSessionHost(target.host) ||
+            isFListHost(target.host)) {
+          Navigator.of(context).pushReplacement(
+            MaterialPageRoute(
+              builder: (context) => philomenaDesktopWebView
+                  ? CustomHostDesktopSessionCapturePage(identity: target)
+                  : isFListHost(target.host)
+                  ? fListWebSessionCapturePage(context, target)
+                  : customHostWebSessionCapturePage(context, target),
             ),
           );
           return;
@@ -133,7 +152,7 @@ class IdentityPage extends StatelessWidget {
                     initialHost: identity == null
                         ? (initialHost ?? defaultHost)
                         : null,
-                    onSubmitted: () => _onSubmitted(context),
+                    onSubmitted: (created) => _onSubmitted(context, created),
                     activateOnCreate: activateOnCreate,
                   ),
                 ),

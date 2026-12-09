@@ -67,12 +67,18 @@ class FeedClient {
             : null,
       );
     } on DioException catch (error) {
-      if (error.response?.statusCode == 429 &&
-          isRedditHost(Uri.tryParse(url)?.host ?? '')) {
-        throw const FeedParseException(
-          'Reddit rate-limited the feed fetch (HTTP 429) — '
-          'wait a bit and refresh again.',
-        );
+      if (isRedditHost(Uri.tryParse(url)?.host ?? '')) {
+        final int? code = error.response?.statusCode;
+        if (code == 404 || code == 403) {
+          throw const FeedParseException(redditRssEndedHelp);
+        }
+        if (code == 429) {
+          throw const FeedParseException(
+            'Reddit rate-limited the feed fetch (HTTP 429). '
+            'Its RSS/Atom feeds ended on 13 Nov 2026, so waiting '
+            'will not restore this subreddit feed.',
+          );
+        }
       }
       throw FeedParseException(_readableError(url, error));
     }
@@ -81,13 +87,25 @@ class FeedClient {
     // here too, so a 404 never reads as an empty feed.
     final int? status = response.statusCode;
     if (status != null && (status < 200 || status >= 300)) {
+      if (isRedditHost(Uri.tryParse(url)?.host ?? '') &&
+          (status == 404 || status == 403)) {
+        throw const FeedParseException(redditRssEndedHelp);
+      }
       throw FeedParseException('The feed at $url answered with HTTP $status.');
     }
     final String body = response.data ?? '';
     if (body.trim().isEmpty) {
       throw FeedParseException('The feed at $url came back empty.');
     }
-    return parseFeed(body, feedUrl: url);
+    final FeedParseResult result = parseFeed(body, feedUrl: url);
+    // Reddit's ended feeds can answer an empty Atom document
+    // titled Not Found: never subscribe to that.
+    if (isRedditHost(Uri.tryParse(url)?.host ?? '') &&
+        result.items.isEmpty &&
+        (result.title ?? '').trim().toLowerCase() == 'not found') {
+      throw const FeedParseException(redditRssEndedHelp);
+    }
+    return result;
   }
 
   Future<FeedParseResult> _fetchTelegram(

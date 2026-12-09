@@ -4,10 +4,12 @@
 /// recommended anywhere in the app. This adapter only activates
 /// when a user manually adds `tailspace.com` as a Custom Host;
 /// whether to do so is that user's decision and responsibility.
-/// Reads are guest-only HTML/JSON-LD pages, sequential and
-/// read-only. The site's `/api/` paths are never used (its
-/// robots.txt disallows them), and there is no sign-in, voting,
-/// saving, commenting or uploading in the app.
+/// Reads are HTML/JSON-LD pages, sequential and read-only:
+/// guest for public comics/posts, or the manually saved
+/// website session for the personal feed and saved comics.
+/// The site's `/api/` paths are never used (its robots.txt
+/// disallows them); cookies only go to tailspace.com, and
+/// there is no voting, saving, commenting or uploading.
 ///
 /// Comics are parent posts with one child post per page. The
 /// parent id is the site's numeric comic id (from the cover
@@ -46,6 +48,10 @@ String tailspaceComicUrl(String title) =>
 
 String tailspaceArtistUrl(String name) =>
     '$tailspaceBaseUrl/artist/${Uri.encodeComponent(name)}';
+
+String tailspaceSavedComicsUrl(String username, {int page = 1}) =>
+    '$tailspaceBaseUrl/user/${Uri.encodeComponent(username)}'
+    '/liked/comics?page=$page';
 
 String tailspacePostUrl(String artist, int postId) =>
     '${tailspaceArtistUrl(artist)}/post/$postId';
@@ -169,7 +175,7 @@ String tailspaceNormalizeTag(String value) => value
     .replaceAll(RegExp(r'[^a-z0-9]+'), '_')
     .replaceAll(RegExp(r'^_+|_+$'), '');
 
-enum TailspaceQueryKind { browse, artist, comic, children }
+enum TailspaceQueryKind { browse, artist, comic, children, favorites }
 
 class TailspaceSearchQuery {
   const TailspaceSearchQuery({
@@ -248,10 +254,13 @@ TailspaceSearchQuery tailspaceSearchQuery(String tags) {
       if (name == 'q' || name == 'questionable') rating = 'q';
       if (name == 'e' || name == 'explicit') rating = 'e';
     } else if (lower.startsWith('fav:')) {
-      throw const TailspaceException(
-        'Tailspace favorites need an account; this Custom Host '
-        'source is guest-only and read-only.',
-      );
+      final String name = value(token).replaceFirst('@', '');
+      if (name.isNotEmpty) {
+        return TailspaceSearchQuery(
+          kind: TailspaceQueryKind.favorites,
+          artist: name,
+        );
+      }
     } else if (lower.startsWith('order:')) {
       final String name = lower.substring('order:'.length);
       sort = switch (name) {

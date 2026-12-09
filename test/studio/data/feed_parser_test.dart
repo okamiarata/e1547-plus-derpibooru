@@ -431,6 +431,23 @@ void main() {
       );
     });
 
+    test('short WordPress subtitle body is an excerpt candidate', () {
+      expect(
+        feedContentIsExcerpt(
+          '<p>拉丁美洲兽迷在新影片中讲述在地成本</p>',
+          'https://example.com/article',
+        ),
+        isTrue,
+      );
+      expect(
+        feedContentIsExcerpt(
+          '<p>${'Full article body text. ' * 20}</p>',
+          'https://example.com/article',
+        ),
+        isFalse,
+      );
+    });
+
     test('Atom keeps the thumbnail as the image and no flash media URL', () {
       final FeedParseResult result = parseFeedXml(
         loadXml('atom-youtube.xml'),

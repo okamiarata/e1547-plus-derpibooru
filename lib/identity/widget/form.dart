@@ -18,7 +18,10 @@ class AccountForm extends StatefulWidget {
 
   final Identity? identity;
   final String? initialHost;
-  final VoidCallback? onSubmitted;
+
+  /// Called with the saved identity (null after an OAuth
+  /// sign-in, which needs no website-session offer).
+  final ValueSetter<Identity?>? onSubmitted;
 
   /// False when adding from Characters sources: the saved
   /// Gallery identity must not become the active Gallery
@@ -159,9 +162,7 @@ class _AccountFormState extends State<AccountForm> {
             isYerfHost(hostController.text) ||
             isAnthroArtHost(hostController.text) ||
             isFursuitDbHost(hostController.text) ||
-            isTailspaceHost(hostController.text) ||
             isFurPicHost(hostController.text) ||
-            isFurTrackHost(hostController.text) ||
             isWildDreamHost(hostController.text)) &&
         withAuth != false) {
       setState(() => withAuth = false);
@@ -223,7 +224,9 @@ class _AccountFormState extends State<AccountForm> {
     final bool furAffinity = isFurAffinityHost(hostController.text);
     final bool pixiv = isPixivHost(hostController.text);
     final bool redditHost = isRedditHost(hostController.text);
-    final bool customHost = isCustomHostGalleryHost(hostController.text);
+    final bool customHost =
+        isCustomHostGalleryHost(hostController.text) ||
+        isTailspaceHost(hostController.text);
     // An existing Twitter identity keeps its stored Nitter
     // instance (per-identity config in the headers map, never sent
     // as a header) through this edit unchanged; there is no field
@@ -300,7 +303,7 @@ class _AccountFormState extends State<AccountForm> {
         clientSecretProvided:
             entered != OmittedPasswordTextInputFormatter.passwordOmitted,
       );
-      widget.onSubmitted?.call();
+      widget.onSubmitted?.call(null);
     } on Object catch (e) {
       if (mounted) {
         setState(() => error = 'Failed to log in. \n${redactError(e)}');
@@ -316,7 +319,7 @@ class _AccountFormState extends State<AccountForm> {
         identity: widget.identity,
         activateOnCreate: widget.activateOnCreate,
       );
-      widget.onSubmitted?.call();
+      widget.onSubmitted?.call(null);
     } on Object catch (e) {
       if (mounted) {
         setState(() => error = 'Failed to log in. \n${redactError(e)}');
@@ -509,9 +512,7 @@ class _AccountFormState extends State<AccountForm> {
                         !isYerfHost(hostController.text) &&
                         !isAnthroArtHost(hostController.text) &&
                         !isFursuitDbHost(hostController.text) &&
-                        !isTailspaceHost(hostController.text) &&
                         !isFurPicHost(hostController.text) &&
-                        !isFurTrackHost(hostController.text) &&
                         !isWildDreamHost(hostController.text),
                     onChanged: (value) => setState(() {
                       withAuth = value;
@@ -601,6 +602,7 @@ class _AccountFormState extends State<AccountForm> {
                               isDeviantArtHost(hostController.text) ||
                               isRedditHost(hostController.text) ||
                               isCustomHostGalleryHost(hostController.text) ||
+                              isTailspaceHost(hostController.text) ||
                               isFListHost(hostController.text) ||
                               (isSoFurryHost(hostController.text) &&
                                   soFurryMode != _SoFurryAuthMode.pat)) {
@@ -1274,8 +1276,10 @@ class _TailspaceAddInfoCard extends StatelessWidget {
         child: Text(
           'Custom Host only: Tailspace is not a preset or a '
           'recommended source. Adding it is your decision and '
-          'responsibility. It is guest-only and read-only in '
-          'the app: browse comics, with pages as child posts.',
+          'responsibility. Guest reads public comics and posts; '
+          'Sign in connects the website session after adding '
+          'for your personal feed and saved comics. No password '
+          'or API key is entered in the app.',
         ),
       ),
     );

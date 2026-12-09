@@ -384,6 +384,8 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
       MaterialPageRoute(
         builder: (context) => ManualWorkEditorPage(
           repository: _repository,
+          comicLinkOptions: creatorComicLinkCallbacks(_repository).options,
+          onComicLinkSaved: creatorComicLinkCallbacks(_repository).apply,
           source: source,
           initialKind: widget.kind,
         ),
@@ -1240,6 +1242,10 @@ class _ManualPublishedTileState extends State<ManualPublishedTile> {
           repository: widget.repository,
           existing: widget.entry,
           linkResolver: widget.linkResolver,
+          comicLinkOptions: creatorComicLinkCallbacks(
+            widget.repository,
+          ).options,
+          onComicLinkSaved: creatorComicLinkCallbacks(widget.repository).apply,
         ),
       ),
     );

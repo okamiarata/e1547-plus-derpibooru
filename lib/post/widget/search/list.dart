@@ -6,6 +6,7 @@ import 'package:e1547/query/query.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart' as urls;
 
 class PostList extends StatelessWidget {
   const PostList({super.key, this.displayType});
@@ -74,7 +75,18 @@ class PostList extends StatelessWidget {
                 ),
               ),
             ),
-          if (_readablePostError(state.error) != null)
+          if (state.error is CustomHostException &&
+              isFurTrackHost(context.read<IdentityClient>().identity.host))
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                child: _FurTrackActionBanner(
+                  message: _readablePostError(state.error)!,
+                  onChanged: () => query.invalidate(),
+                ),
+              ),
+            )
+          else if (_readablePostError(state.error) != null)
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
@@ -280,6 +292,72 @@ class _NitterChallengeBanner extends StatelessWidget {
                 if (context.mounted) await onResolved();
               },
               child: const Text('Solve bot check'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// FurTrack dead-end replacement: its FAQ requires approval/API
+/// for automated reading, so instead of a bare failure the user
+/// can open the site, add the optional website session, or read
+/// the FAQ/API route.
+class _FurTrackActionBanner extends StatelessWidget {
+  const _FurTrackActionBanner({required this.message, required this.onChanged});
+
+  final String message;
+  final Future<void> Function() onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'FurTrack needs approval/API access',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            Text(message),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FilledButton(
+                  onPressed: () => urls.launchUrl(
+                    Uri.parse('https://www.furtrack.com/'),
+                    mode: urls.LaunchMode.externalApplication,
+                  ),
+                  child: const Text('Open FurTrack'),
+                ),
+                OutlinedButton(
+                  onPressed: () async {
+                    final Identity identity = context
+                        .read<IdentityClient>()
+                        .identity;
+                    await Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (context) => IdentityPage(identity: identity),
+                      ),
+                    );
+                    if (context.mounted) await onChanged();
+                  },
+                  child: const Text('Add website session'),
+                ),
+                OutlinedButton(
+                  onPressed: () => urls.launchUrl(
+                    Uri.parse('https://www.furtrack.com/faq'),
+                    mode: urls.LaunchMode.externalApplication,
+                  ),
+                  child: const Text('API / FAQ'),
+                ),
+              ],
             ),
           ],
         ),

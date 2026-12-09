@@ -220,14 +220,12 @@ class MediaViewerPage extends StatelessWidget {
           ),
         );
       }
-      return InteractiveViewer(
-        child: Center(
-          child: Image.file(
-            localFile,
-            fit: BoxFit.contain,
-            errorBuilder: (context, error, stackTrace) =>
-                const Icon(Icons.image_not_supported, size: 56),
-          ),
+      return _ZoomableImage(
+        child: Image.file(
+          localFile,
+          fit: BoxFit.contain,
+          errorBuilder: (context, error, stackTrace) =>
+              const Icon(Icons.image_not_supported, size: 56),
         ),
       );
     }
@@ -280,17 +278,65 @@ class MediaViewerPage extends StatelessWidget {
         ),
       );
     }
-    return InteractiveViewer(
-      child: Center(
-        child: CachedNetworkImage(
-          imageUrl: image,
-          httpHeaders: mediaHttpHeaders(image, referer: referer),
-          cacheManager: context.read<BaseCacheManager>(),
-          fit: BoxFit.contain,
-          placeholder: (context, url) => const HexagonalLoadingIndicator(),
-          errorWidget: (context, url, error) =>
-              const Icon(Icons.image_not_supported, size: 56),
-        ),
+    return _ZoomableImage(
+      child: CachedNetworkImage(
+        imageUrl: image,
+        httpHeaders: mediaHttpHeaders(image, referer: referer),
+        cacheManager: context.read<BaseCacheManager>(),
+        fit: BoxFit.contain,
+        placeholder: (context, url) => const HexagonalLoadingIndicator(),
+        errorWidget: (context, url, error) =>
+            const Icon(Icons.image_not_supported, size: 56),
+      ),
+    );
+  }
+}
+
+/// Shared Gallery image viewer surface: pinch zoom, pan and
+/// double-tap zoom over the whole photo area.
+class _ZoomableImage extends StatefulWidget {
+  const _ZoomableImage({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_ZoomableImage> createState() => _ZoomableImageState();
+}
+
+class _ZoomableImageState extends State<_ZoomableImage> {
+  final TransformationController _controller = TransformationController();
+  TapDownDetails? _doubleTapDetails;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _toggleZoom() {
+    final double scale = _controller.value.getMaxScaleOnAxis();
+    if (scale > 1.01) {
+      _controller.value = Matrix4.identity();
+      return;
+    }
+    final Offset tap = _doubleTapDetails?.localPosition ?? Offset.zero;
+    const double zoom = 2.5;
+    _controller.value = Matrix4.identity()
+      ..translateByDouble(-tap.dx * (zoom - 1), -tap.dy * (zoom - 1), 0, 1)
+      ..scaleByDouble(zoom, zoom, zoom, 1);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onDoubleTapDown: (details) => _doubleTapDetails = details,
+      onDoubleTap: _toggleZoom,
+      child: InteractiveViewer(
+        transformationController: _controller,
+        minScale: 1,
+        maxScale: 5,
+        child: SizedBox.expand(child: Center(child: widget.child)),
       ),
     );
   }

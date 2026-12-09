@@ -649,18 +649,78 @@ bool _anyHasNextPage(Object? value, int depth) {
     }
     String? thumb = elementMediaUrl(anchor);
     String? title;
-    if (thumb == null) {
-      for (final element in card.querySelectorAll(
-        'img, picture source, [style*="background"]',
-      )) {
-        thumb = elementMediaUrl(element);
-        title ??= element.attributes['alt'];
-        if (thumb != null) break;
+    for (final element in card.querySelectorAll(
+      'img, picture source, [style*="background"]',
+    )) {
+      thumb ??= elementMediaUrl(element);
+      final String? alt = element.attributes['alt']?.trim();
+      if (title == null && alt != null && alt.isNotEmpty) title = alt;
+      if (thumb != null && title != null) break;
+    }
+    String cleanText(String? value) =>
+        (value ?? '').replaceAll(RegExp(r'\s+'), ' ').trim();
+    title ??= cleanText(anchor.attributes['title']).isEmpty
+        ? null
+        : cleanText(anchor.attributes['title']);
+    title ??= cleanText(anchor.attributes['aria-label']).isEmpty
+        ? null
+        : cleanText(anchor.attributes['aria-label']);
+    title ??=
+        cleanText(
+          card
+              .querySelector(
+                'h1, h2, h3, h4, [class*="title"], [class*="name"], strong',
+              )
+              ?.text,
+        ).isEmpty
+        ? null
+        : cleanText(
+            card
+                .querySelector(
+                  'h1, h2, h3, h4, [class*="title"], [class*="name"], strong',
+                )
+                ?.text,
+          );
+    if (title == null) {
+      final String anchorText = cleanText(anchor.text);
+      if (anchorText.isNotEmpty && anchorText.length <= 180) {
+        title = anchorText;
       }
     }
-    title ??=
-        anchor.attributes['title'] ??
-        card.querySelector('h1, h2, h3, h4')?.text.trim();
+    // Author: profile link inside the card wins; its handle is
+    // the /u/<handle> segment, its text the display name.
+    String? authorHandle;
+    String? authorName;
+    for (final link in card.querySelectorAll('a[href]')) {
+      final String href = link.attributes['href'] ?? '';
+      final RegExpMatch? userMatch = RegExp(
+        r'/u/([A-Za-z0-9_.-]+)',
+      ).firstMatch(href);
+      if (userMatch == null) continue;
+      authorHandle = userMatch.group(1);
+      final String text = cleanText(link.text);
+      if (text.isNotEmpty && text.length <= 80) authorName = text;
+      break;
+    }
+    final String cardText = cleanText(card.text);
+    if (authorName == null) {
+      authorName = RegExp(
+        r'\bby\s+([A-Za-z0-9_.-]{2,40})\b',
+        caseSensitive: false,
+      ).firstMatch(cardText)?.group(1);
+      authorHandle ??= authorName;
+    }
+    final int? ratingValue =
+        RegExp(r'\badult\b', caseSensitive: false).hasMatch(cardText)
+        ? 20
+        : RegExp(r'\bmature\b', caseSensitive: false).hasMatch(cardText)
+        ? 10
+        : RegExp(
+            r'\b(clean|general)\b',
+            caseSensitive: false,
+          ).hasMatch(cardText)
+        ? 0
+        : null;
     final String hints = [
       card.attributes['class'] ?? '',
       card.attributes['data-type'] ?? '',
@@ -669,7 +729,11 @@ bool _anyHasNextPage(Object? value, int depth) {
       anchor.attributes['aria-label'] ?? '',
     ].join(' ').toLowerCase();
     final String? type =
-        RegExp(r'\b(story|stories|book|writing|text)\b').hasMatch(hints)
+        RegExp(r'\b(story|stories|book|writing|text)\b').hasMatch(hints) ||
+            RegExp(
+              r'\b(writing|short story|book)\b',
+              caseSensitive: false,
+            ).hasMatch(cardText)
         ? 'Writing'
         : RegExp(r'\b(music|audio|song)\b').hasMatch(hints)
         ? 'Music'
@@ -679,6 +743,12 @@ bool _anyHasNextPage(Object? value, int depth) {
       if (title != null && title.trim().isNotEmpty) 'title': title.trim(),
       if (thumb != null) 'thumbUrl': thumb,
       if (type != null) 'type': type,
+      if (authorHandle != null || authorName != null)
+        'author': {
+          if (authorHandle != null) 'handle': authorHandle,
+          if (authorName != null) 'username': authorName,
+        },
+      if (ratingValue != null) 'rating': ratingValue,
     });
     if (post != null) posts.add(post);
   }
@@ -767,6 +837,12 @@ Post? soFurryPostFromItem(Map<String, dynamic> item) {
     if (submissionId == null || submissionId.isEmpty) return null;
     final Map<String, dynamic> author = _map(item['author']);
     final String? handle = soFurryAuthorHandle(item);
+    final String? authorDisplay =
+        _string(author['username']) ??
+        _string(author['displayName']) ??
+        _string(author['name']) ??
+        _string(item['authorName']) ??
+        _string(item['author_name']);
     final List<Object?> content = _list(item['content']);
     final Map<String, dynamic> first = content.isEmpty
         ? const {}
@@ -805,7 +881,7 @@ Post? soFurryPostFromItem(Map<String, dynamic> item) {
         if (handle != null) 'artist': [handle],
       },
       uploaderId: handle == null ? 0 : soFurryUserId(handle),
-      uploaderName: handle,
+      uploaderName: handle ?? authorDisplay,
       createdAt: _date(item['publishedAt'] ?? item['createdAt']),
       updatedAt: null,
       score: 0,
@@ -815,7 +891,13 @@ Post? soFurryPostFromItem(Map<String, dynamic> item) {
       favCount: _int(item['likes'] ?? item['likeCount']),
       isFavorited: false,
       commentCount: _int(item['comments'] ?? item['commentCount']),
-      description: _string(item['title']) ?? '',
+      description:
+          _string(item['title']) ??
+          _string(item['name']) ??
+          _string(item['headline']) ??
+          _string(item['subject']) ??
+          _string(first['title']) ??
+          '',
       sources: [
         soFurryPostUrl(submissionId),
         if (handle != null) soFurryUserUrl(handle),
@@ -1252,6 +1334,7 @@ soFurryBrowsePage(
       '$soFurryBaseUrl/browse',
       queryParameters: params,
       session: session,
+      websiteCookie: websiteCookie,
       cancelToken: cancelToken,
       preferSession: true,
     );

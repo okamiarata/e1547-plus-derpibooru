@@ -76,6 +76,20 @@ void main() {
     );
   });
 
+  test('Reddit 404 explains RSS ended, no dead subscription', () async {
+    final FeedClient client = FeedClient(dio: stubDio(statusCode: 404));
+    await expectLater(
+      client.fetchFeed('https://www.reddit.com/r/furry/new/.rss?limit=25'),
+      throwsA(
+        isA<FeedParseException>().having(
+          (error) => error.message,
+          'message',
+          allOf(contains('13 Nov 2026'), contains('No subscription')),
+        ),
+      ),
+    );
+  });
+
   test('an empty body becomes a readable empty-feed error', () async {
     final FeedClient client = FeedClient(dio: stubDio(body: '   '));
     await expectLater(

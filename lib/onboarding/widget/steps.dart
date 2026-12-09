@@ -156,7 +156,10 @@ class LoginStep extends StatelessWidget {
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 16),
-            AccountForm(initialHost: initialHost, onSubmitted: onComplete),
+            AccountForm(
+              initialHost: initialHost,
+              onSubmitted: (_) => onComplete(),
+            ),
           ],
         ),
       ),

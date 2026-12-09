@@ -64,6 +64,30 @@ class PoolActions extends StatelessWidget {
                 Share.text(context, context.read<Client>().withHost(pool.link)),
           ),
           TagListActions(tag: 'pool:${pool.id}'),
+          ValueListenableBuilder<int>(
+            valueListenable: ContentMarks.instance.version,
+            builder: (context, _, _) {
+              final String host = context.read<Client>().identity.host;
+              final bool sub = ContentMarks.instance.isPoolSubscribed(
+                host: host,
+                poolKey: 'pool:${pool.id}',
+              );
+              return ActionButton(
+                icon: Icon(
+                  sub ? Icons.person_remove_alt_1 : Icons.person_add_alt_1,
+                ),
+                label: Text(sub ? 'Unsubscribe' : 'Subscribe'),
+                onTap: () => ContentMarks.instance.togglePoolSubscription(
+                  host: host,
+                  poolKey: 'pool:${pool.id}',
+                  title: tagToName(pool.name),
+                  artist: pool.description.isEmpty ? null : pool.description,
+                  count: pool.postCount,
+                  url: context.read<Client>().withHost(pool.link),
+                ),
+              );
+            },
+          ),
           ContentMarkButtons(
             host: context.read<Client>().identity.host,
             poolKey: 'pool:${pool.id}',
@@ -114,6 +138,9 @@ Future<void> showSyntheticPoolAbout({
   String? shareUrl,
   String? followTag,
   required String poolKey,
+  String? artist,
+  String? cover,
+  int? count,
 }) {
   final String host = context.read<Client>().identity.host;
   return showPrompt<void>(
@@ -138,28 +165,31 @@ Future<void> showSyntheticPoolAbout({
                 label: const Text('share'),
                 onTap: () async => Share.text(context, shareUrl),
               ),
-            if (followTag != null)
-              TagListActions(tag: followTag)
-            else
-              ValueListenableBuilder<int>(
-                valueListenable: ContentMarks.instance.version,
-                builder: (context, _, _) {
-                  final bool sub = ContentMarks.instance.isPoolSubscribed(
+            if (followTag != null) TagListActions(tag: followTag),
+            ValueListenableBuilder<int>(
+              valueListenable: ContentMarks.instance.version,
+              builder: (context, _, _) {
+                final bool sub = ContentMarks.instance.isPoolSubscribed(
+                  host: host,
+                  poolKey: poolKey,
+                );
+                return ActionButton(
+                  icon: Icon(
+                    sub ? Icons.person_remove_alt_1 : Icons.person_add_alt_1,
+                  ),
+                  label: Text(sub ? 'Unsubscribe' : 'Subscribe'),
+                  onTap: () => ContentMarks.instance.togglePoolSubscription(
                     host: host,
                     poolKey: poolKey,
-                  );
-                  return ActionButton(
-                    icon: Icon(
-                      sub ? Icons.person_remove_alt_1 : Icons.person_add_alt_1,
-                    ),
-                    label: Text(sub ? 'Unsubscribe' : 'Subscribe'),
-                    onTap: () => ContentMarks.instance.togglePoolSubscription(
-                      host: host,
-                      poolKey: poolKey,
-                    ),
-                  );
-                },
-              ),
+                    title: title,
+                    artist: artist,
+                    cover: cover,
+                    count: count,
+                    url: shareUrl,
+                  ),
+                );
+              },
+            ),
             ContentMarkButtons(host: host, poolKey: poolKey),
           ],
         ),

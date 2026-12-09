@@ -50,7 +50,11 @@ class PoolDisplay extends StatelessWidget {
             trailing: const Icon(Icons.arrow_right),
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute(
-                builder: (context) => TailspacePoolReaderPage(pool: pool),
+                builder: (context) => TailspacePoolReaderPage(
+                  pool: pool,
+                  cover: post.preview,
+                  url: post.sources.firstOrNull,
+                ),
               ),
             ),
           ),

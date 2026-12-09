@@ -199,7 +199,7 @@ void main() {
       );
     });
 
-    test('rating:s and fav: are readable errors', () {
+    test('rating:s error and fav: saved comics', () {
       expect(
         () => tailspaceSearchQuery('rating:s'),
         throwsA(
@@ -210,9 +210,12 @@ void main() {
           ),
         ),
       );
+      final fav = tailspaceSearchQuery('fav:alice');
+      expect(fav.kind, TailspaceQueryKind.favorites);
+      expect(fav.artist, 'alice');
       expect(
-        () => tailspaceSearchQuery('fav:alice'),
-        throwsA(isA<TailspaceException>()),
+        tailspaceSavedComicsUrl('alice', page: 2),
+        'https://tailspace.com/user/alice/liked/comics?page=2',
       );
     });
 
@@ -239,6 +242,13 @@ void main() {
         headers: null,
       );
       expect(identityStatus(identity), IdentityStatus.ok);
+      const Identity named = Identity(
+        id: 2,
+        host: 'https://tailspace.com',
+        username: 'alice',
+        headers: null,
+      );
+      expect(identityStatus(named), IdentityStatus.warning);
 
       final TailspaceLink? comic = parseTailspaceLink(
         'https://tailspace.com/c/Till%20Tampering',
@@ -448,7 +458,10 @@ void main() {
       final PostClient client = postClient(adapter);
       expect(() => client.addFavorite(1), throwsUnsupportedError);
       expect(() => client.removeFavorite(1), throwsUnsupportedError);
-      await expectLater(() async => client.favorites(), throwsUnsupportedError);
+      await expectLater(
+        () async => client.favorites(),
+        throwsA(isA<TailspaceException>()),
+      );
       expect(
         () => client.vote(id: 1, upvote: true, replace: true),
         throwsUnsupportedError,

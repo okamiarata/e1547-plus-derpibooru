@@ -658,9 +658,31 @@ DateTime? _parseRfc822(String value) {
 bool feedContentIsExcerpt(String? html, String itemLink) {
   if (html == null || html.trim().isEmpty) return false;
   final RegExpMatch? match = _excerptAnchorPattern.firstMatch(html);
-  if (match == null) return false;
-  final String href = _decodeEntities(match.group(1) ?? '').trim();
-  return _sameFeedUrl(href, itemLink);
+  if (match != null) {
+    final String href = _decodeEntities(match.group(1) ?? '').trim();
+    if (_sameFeedUrl(href, itemLink)) return true;
+  }
+  // WordPress/Atom truncated summaries: a more-link, a trailing
+  // ellipsis marker, or a body too short to be the article
+  // (Global Furry Television ships only its Chinese subtitle in
+  // the feed). The reader fetches the canonical article and
+  // only replaces when the extracted body is longer, so a
+  // genuinely short post keeps its own text.
+  final String lower = html.toLowerCase();
+  if (lower.contains('more-link') || lower.contains('read-more')) {
+    return true;
+  }
+  final String plain = (_plainText(html) ?? '').trim();
+  if (plain.endsWith('…') ||
+      plain.endsWith('...') ||
+      plain.endsWith('[…]') ||
+      plain.endsWith('[&hellip;]')) {
+    return true;
+  }
+  return plain.length < 200 &&
+      !lower.contains('<video') &&
+      !lower.contains('<iframe') &&
+      !lower.contains('<audio');
 }
 
 final RegExp _excerptAnchorPattern = RegExp(

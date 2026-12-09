@@ -406,7 +406,8 @@ class PostClient {
     if (_isTailspace) {
       throw UnsupportedError(
         '$action is not supported on Tailspace: this Custom '
-        'Host source is guest-only and read-only.',
+        'Host source is read-only in the app (guest, or website '
+        'session for feed/saved comics).',
       );
     }
   }
@@ -2127,7 +2128,22 @@ class PostClient {
     _throwIfReddit('Server-side favorites');
     _throwIfAnthroArt('Server-side favorites');
     _throwIfFursuitDb('Server-side favorites');
-    _throwIfTailspace('Server-side favorites');
+    if (_isTailspace) {
+      final String? username = identity.username;
+      if (username == null || username.isEmpty) {
+        throw const TailspaceException(
+          'Tailspace saved comics need sign-in: add Tailspace '
+          'as a Custom Host, choose Sign in, and save the '
+          'website session manually.',
+        );
+      }
+      return _searchTailspace(
+        page: page,
+        limit: limit,
+        query: {'tags': 'fav:$username'},
+        cancelToken: cancelToken,
+      );
+    }
     _throwIfFurPic('Server-side favorites');
     _throwIfCustomHostGallery('Server-side favorites');
     _throwIfWildDream('Server-side favorites');
@@ -3826,11 +3842,18 @@ class PostClient {
     final Post? cached = _tailspacePosts[id];
     if (cached != null && !isTailspacePartialPost(cached)) return cached;
     final Post? cachedParent = _tailspacePosts[comicId];
+    await ContentMarks.instance.load();
+    final PoolSubscriptionRecord? saved = ContentMarks.instance
+        .poolSubscription(host: 'tailspace.com', poolKey: 'tailspace:$comicId');
     final String? url =
         cachedParent?.sources.firstOrNull ??
         cached?.sources.firstOrNull ??
         tailspaceComicUrlForId(comicId) ??
-        tailspaceComicUrlForId(id);
+        tailspaceComicUrlForId(id) ??
+        saved?.url ??
+        (saved != null && saved.title.isNotEmpty
+            ? tailspaceComicUrl(saved.title)
+            : null);
     if (url == null) {
       throw const TailspaceException(
         'That Tailspace comic is not loaded yet. Open it from '
@@ -3887,6 +3910,18 @@ class PostClient {
       return children.sublist(start).take(perPage).toList();
     }
 
+    if (translated.kind == TailspaceQueryKind.favorites) {
+      final String html = await tailspaceHtmlGet(
+        dio,
+        tailspaceSavedComicsUrl(translated.artist!, page: pageNumber),
+        cancelToken: cancelToken,
+      );
+      final List<Post> posts = tailspaceListPageFromHtml(html).posts;
+      for (final Post post in posts) {
+        _tailspacePosts[post.id] = post;
+      }
+      return posts;
+    }
     final bool artistPage = translated.kind == TailspaceQueryKind.artist;
     if (artistPage && pageNumber > 1) return [];
     final String key =
@@ -4381,10 +4416,11 @@ class PostClient {
         source.id == CustomHostSourceId.furTrack
             ? 'FurTrack needs approval/API access for automated '
                   'reading (its FAQ does not permit scraping '
-                  'without approval), and its guest web app '
-                  'shell carries no readable listings here. '
-                  'Open a furtrack.com post/profile link in '
-                  'the browser, or ask FurTrack for API access.'
+                  'without approval), and its web app shell '
+                  'carries no readable listings here. Open '
+                  'FurTrack in the browser, add its optional '
+                  'website session, or ask FurTrack for API '
+                  'access from its FAQ.'
             : '${source.name} answered, but no readable listings '
                   'were found on that page. Guest reading may be '
                   'walled here; reconnect the website session '

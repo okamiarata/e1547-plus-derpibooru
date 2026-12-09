@@ -77,31 +77,80 @@ class FollowsSubscriptionsPage extends StatelessWidget {
                         );
                       },
                     ),
-                    body: TileLayout(
-                      child: Builder(
-                        builder: (context) => PullToRefresh(
-                          onRefresh: query.invalidate,
-                          child: PagedAlignedGridView<int, Follow>.count(
-                            primary: true,
-                            padding: defaultActionListPadding,
-                            state: state.paging,
-                            fetchNextPage: query.getNextPage,
-                            addAutomaticKeepAlives: false,
-                            builderDelegate: defaultPagedChildBuilderDelegate(
-                              onRetry: query.getNextPage,
-                              itemBuilder: (context, item, index) =>
-                                  FollowTile(follow: item),
-                              onEmpty: const Text('No subscriptions'),
-                              onError: const Text(
-                                'Failed to load subscriptions',
+                    body: Column(
+                      children: [
+                        ValueListenableBuilder<int>(
+                          valueListenable: ContentMarks.instance.version,
+                          builder: (context, _, _) {
+                            final List<PoolSubscriptionRecord> records =
+                                ContentMarks.instance.poolSubscriptions(
+                                  host: context.read<Client>().identity.host,
+                                );
+                            if (records.isEmpty) {
+                              return const SizedBox.shrink();
+                            }
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                const Padding(
+                                  padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
+                                  child: Text('Subscribed pools'),
+                                ),
+                                for (final PoolSubscriptionRecord r in records)
+                                  ListTile(
+                                    leading: const Icon(Icons.auto_stories),
+                                    title: Text(r.title),
+                                    subtitle: Text(
+                                      [
+                                        if (r.artist != null) r.artist!,
+                                        if (r.count != null && r.count! > 0)
+                                          '${r.count} pages',
+                                      ].join(' · '),
+                                    ),
+                                    trailing: IconButton(
+                                      icon: const Icon(Icons.delete),
+                                      tooltip: 'Remove pool subscription',
+                                      onPressed: () => ContentMarks.instance
+                                          .removePoolSubscription(
+                                            host: r.host,
+                                            poolKey: r.poolKey,
+                                          ),
+                                    ),
+                                  ),
+                              ],
+                            );
+                          },
+                        ),
+                        Expanded(
+                          child: TileLayout(
+                            child: Builder(
+                              builder: (context) => PullToRefresh(
+                                onRefresh: query.invalidate,
+                                child: PagedAlignedGridView<int, Follow>.count(
+                                  primary: true,
+                                  padding: defaultActionListPadding,
+                                  state: state.paging,
+                                  fetchNextPage: query.getNextPage,
+                                  addAutomaticKeepAlives: false,
+                                  builderDelegate:
+                                      defaultPagedChildBuilderDelegate(
+                                        onRetry: query.getNextPage,
+                                        itemBuilder: (context, item, index) =>
+                                            FollowTile(follow: item),
+                                        onEmpty: const Text('No subscriptions'),
+                                        onError: const Text(
+                                          'Failed to load subscriptions',
+                                        ),
+                                      ),
+                                  crossAxisCount: TileLayout.of(
+                                    context,
+                                  ).crossAxisCount,
+                                ),
                               ),
                             ),
-                            crossAxisCount: TileLayout.of(
-                              context,
-                            ).crossAxisCount,
                           ),
                         ),
-                      ),
+                      ],
                     ),
                   ),
                 ),

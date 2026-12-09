@@ -73,6 +73,10 @@ class _ManualWorkViewerPageState extends State<ManualWorkViewerPage> {
       MaterialPageRoute(
         builder: (context) => ManualWorkEditorPage(
           repository: widget.repository,
+          comicLinkOptions: creatorComicLinkCallbacks(
+            widget.repository,
+          ).options,
+          onComicLinkSaved: creatorComicLinkCallbacks(widget.repository).apply,
           existing: _entry,
           linkResolver: widget.linkResolver,
         ),

@@ -38,12 +38,10 @@ void main() {
       }
       expect(
         source(CustomHostSourceId.furTrack).signInMethod,
-        'Guest (no sign-in)',
+        'Website session (optional)',
       );
-      expect(source(CustomHostSourceId.furTrack).websiteSession, isFalse);
-      for (final CustomHostSource s in customHostGallerySources.where(
-        (s) => s.id != CustomHostSourceId.furTrack,
-      )) {
+      expect(source(CustomHostSourceId.furTrack).websiteSession, isTrue);
+      for (final CustomHostSource s in customHostGallerySources) {
         expect(s.websiteSession, isTrue, reason: s.name);
       }
     });
@@ -71,6 +69,10 @@ void main() {
       expect(
         identityStatus(identity('https://www.furtrack.com', null)),
         IdentityStatus.ok,
+      );
+      expect(
+        identityStatus(identity('https://www.furtrack.com', 'alice')),
+        IdentityStatus.warning,
       );
     });
 
