@@ -518,6 +518,31 @@ void main() {
       expect(soFurryMaxRating(nsfwHidden: false), 20);
     });
 
+    test('combined browse query has each parameter once', () async {
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) => options.uri.path == '/browse.data',
+          (_) => _json({
+            'submissions': {
+              'data': [item('aaa111')],
+              'hasNextPage': false,
+            },
+          }),
+        ),
+      ]);
+      final PostClient posts = client(adapter);
+      await posts.page(query: {'tags': 'Yiff category:artwork'});
+      final Uri uri = adapter.requests.last.uri;
+      expect(uri.queryParameters, {
+        'page': '1',
+        'per_page': '24',
+        'q': 'Yiff',
+        'sort_by': 'latest',
+        'category': 'artwork',
+        'max_rating': '20',
+      });
+    });
+
     test('browse with no answering route is one readable error', () async {
       final PostClient posts = client(_FakeAdapter([]));
       await expectLater(
