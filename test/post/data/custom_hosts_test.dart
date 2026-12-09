@@ -391,6 +391,25 @@ void main() {
       expect(post.description, contains('Photographer: summer_rine'));
     });
 
+    test('YCH.Commishes extensionless image cards parse', () {
+      final CustomHostSource source = customHostGallerySourceForHost(
+        'ych.commishes.com',
+      )!;
+      const String html =
+          '<a class="auction-card" '
+          'href="/auction/show/65ARR/the-crimson-veil/">'
+          '<img src="https://ych.commishes.com/image/thumb/6466427/'
+          '?adult=plz" class="preview">'
+          '<span class="title">The Crimson Veil</span></a>';
+      final List<Post> posts = customHostListPageFromHtml(
+        source,
+        html,
+        pageUrl: 'https://ych.commishes.com/',
+      );
+      expect(posts, hasLength(1));
+      expect(posts.single.preview, contains('/image/thumb/6466427/'));
+    });
+
     test('YCH.art detail without a date completes with nsfw tag', () {
       final CustomHostSource ych = source(CustomHostSourceId.ychArt);
       const String html = '''

@@ -44,6 +44,10 @@ String _extensionOf(String? url) {
 
 bool _isMediaUrl(String url) {
   final String path = Uri.tryParse(url)?.path.toLowerCase() ?? '';
+  // Extensionless image endpoints (YCH.Commishes
+  // /image/thumb/<id>/, commishes.io/image/<id>) are media
+  // too; without this every card was skipped as imageless.
+  if (path.contains('/image/')) return true;
   return RegExp(
     r'\.(jpe?g|png|gif|webp|avif|bmp|mp4|webm|mov)$',
   ).hasMatch(path);
@@ -503,6 +507,8 @@ Post? _postFromEmbeddedMap(
     _stringField(map, const ['rating', 'maturity', 'contentRating']) ?? '',
     if (map['isNsfw'] == true || map['nsfw'] == true || map['adult'] == true)
       'nsfw',
+    'explicit',
+    'shock',
   ].join(' ');
   return _post(
     source: source,

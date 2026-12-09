@@ -147,6 +147,15 @@ class _AvailabilityCheckState extends State<AvailabilityCheck> {
       scope.info('Client is available');
       final Identity identity = identities.identity;
       if (identity.username != null &&
+          isCustomHostWebsiteSessionHost(client.host) &&
+          !hasCustomHostSession(identity.headers)) {
+        // A named Custom Host identity without its website
+        // session: open sign-in once per identity+host per
+        // app run (guard below), dismissible, manual save.
+        // Guest identities never auto-open: guest is complete.
+        autoSession = true;
+        offerResolve = true;
+      } else if (identity.username != null &&
           isPhilomenaHost(client.host) &&
           !hasPhilomenaWebSession(identity.headers)) {
         // Likes/votes need the website session; API reads
@@ -202,6 +211,14 @@ class _AvailabilityCheckState extends State<AvailabilityCheck> {
       scope.warn('anthro.art did not answer the availability check');
     } on FursuitDbException catch (_) {
       scope.warn('db.fursuit.me did not answer the availability check');
+    } on CustomHostException catch (_) {
+      scope.warn('Custom Host did not answer the availability check');
+      if (identities.identity.username != null &&
+          isCustomHostWebsiteSessionHost(client.host) &&
+          !hasCustomHostSession(identities.identity.headers)) {
+        autoSession = true;
+        offerResolve = true;
+      }
     } on TailspaceException catch (_) {
       scope.warn('Tailspace did not answer the availability check');
     } on FurPicException catch (_) {
