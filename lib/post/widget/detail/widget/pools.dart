@@ -64,10 +64,13 @@ class PoolDisplay extends StatelessWidget {
             trailing: const Icon(Icons.arrow_right),
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute(
-                builder: (context) => TailspacePoolReaderPage(
-                  pool: pool,
-                  cover: post.preview,
-                  url: post.sources.firstOrNull,
+                builder: (context) => Provider<Client>.value(
+                  value: client,
+                  child: TailspacePoolReaderPage(
+                    pool: pool,
+                    cover: post.preview,
+                    url: post.sources.firstOrNull,
+                  ),
                 ),
               ),
             ),
@@ -98,11 +101,14 @@ class PoolDisplay extends StatelessWidget {
             trailing: const Icon(Icons.arrow_right),
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute(
-                builder: (context) => SyntheticChainPoolPage(
-                  title: 'Pool',
-                  rootId: root,
-                  poolKey: 'parent:$root',
-                  shareUrl: 'https://www.furaffinity.net/view/$root/',
+                builder: (context) => Provider<Client>.value(
+                  value: client,
+                  child: SyntheticChainPoolPage(
+                    title: 'Pool',
+                    rootId: root,
+                    poolKey: 'parent:$root',
+                    shareUrl: 'https://www.furaffinity.net/view/$root/',
+                  ),
                 ),
               ),
             ),
@@ -144,8 +150,10 @@ class PhilomenaPoolRelationTile extends StatelessWidget {
     final String queryTag = tag.replaceAll(' ', '_');
     void open() => Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (context) =>
-            PostsPage(params: PostParams(tags: '$queryTag order:id')),
+        builder: (context) => Provider<Client>.value(
+          value: client,
+          child: PostsPage(params: PostParams(tags: '$queryTag order:id')),
+        ),
       ),
     );
 

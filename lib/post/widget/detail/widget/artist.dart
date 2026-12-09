@@ -16,7 +16,8 @@ class ArtistDisplay extends StatelessWidget {
     // numeric id (Bluesky's is a DID hash). Pixiv shows the
     // display name too, but its users resolve by numeric id, so
     // navigation must not go through the name.
-    final String host = context.read<Client>().host;
+    final Client client = context.read<Client>();
+    final String host = client.host;
     final bool isPixiv = isPixivHost(host);
     final bool isYerf = isYerfHost(host);
     final String? yerfSlug = isYerf && post.sources.isNotEmpty
@@ -65,13 +66,16 @@ class ArtistDisplay extends StatelessWidget {
                   borderRadius: BorderRadius.circular(4),
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute(
-                      builder: (context) => yerfSlug != null
-                          ? PostsPage(
-                              params: PostParams(tags: 'user:$yerfSlug'),
-                            )
-                          : byHandle
-                          ? UserLoadingPage.name(post.uploaderName ?? '')
-                          : UserLoadingPage(post.uploaderId),
+                      builder: (context) => Provider<Client>.value(
+                        value: client,
+                        child: yerfSlug != null
+                            ? PostsPage(
+                                params: PostParams(tags: 'user:$yerfSlug'),
+                              )
+                            : byHandle
+                            ? UserLoadingPage.name(post.uploaderName ?? '')
+                            : UserLoadingPage(post.uploaderId),
+                      ),
                     ),
                   ),
                   child: Padding(
@@ -106,17 +110,20 @@ class ArtistDisplay extends StatelessWidget {
               InkWell(
                 onTap: () => Navigator.of(context).push(
                   MaterialPageRoute(
-                    builder: (context) => PostsPage(
-                      params: PostParams(
-                        tags: line.startsWith('Fursuiter: ')
-                            ? isFurPicHost(host)
-                                  ? 'fursuit:${line.substring(11).trim()}'
-                                  : 'fursuiter:${line.substring(11).trim()}'
-                            : line.startsWith('Photographer: ')
-                            ? isFurPicHost(host)
-                                  ? 'user:${line.substring(14).trim()}'
-                                  : 'photographer:${line.substring(14).trim()}'
-                            : '${line.split(':').first.toLowerCase()}:${line.split(':').skip(1).join(':').trim()}',
+                    builder: (context) => Provider<Client>.value(
+                      value: client,
+                      child: PostsPage(
+                        params: PostParams(
+                          tags: line.startsWith('Fursuiter: ')
+                              ? isFurPicHost(host)
+                                    ? 'fursuit:${line.substring(11).trim()}'
+                                    : 'fursuiter:${line.substring(11).trim()}'
+                              : line.startsWith('Photographer: ')
+                              ? isFurPicHost(host)
+                                    ? 'user:${line.substring(14).trim()}'
+                                    : 'photographer:${line.substring(14).trim()}'
+                              : '${line.split(':').first.toLowerCase()}:${line.split(':').skip(1).join(':').trim()}',
+                        ),
                       ),
                     ),
                   ),
@@ -151,7 +158,8 @@ class ArtistName extends StatelessWidget {
     // artist tags: the author is the artist, shown as plain text
     // — not a tag gesture, since tapping it would search for the
     // name as a keyword.
-    final String host = context.read<Client>().host;
+    final Client client = context.read<Client>();
+    final String host = client.host;
     if (isYerfHost(host)) {
       // Yerf artist: tappable to their gallery (user:<slug>),
       // slug recovered from the gallery source URL.
@@ -182,8 +190,10 @@ class ArtistName extends StatelessWidget {
         borderRadius: BorderRadius.circular(4),
         onTap: () => Navigator.of(context).push(
           MaterialPageRoute(
-            builder: (context) =>
-                PostsPage(params: PostParams(tags: 'user:$slug')),
+            builder: (context) => Provider<Client>.value(
+              value: client,
+              child: PostsPage(params: PostParams(tags: 'user:$slug')),
+            ),
           ),
         ),
         child: row,
@@ -243,16 +253,16 @@ class ArtistName extends StatelessWidget {
         borderRadius: BorderRadius.circular(4),
         onTap: () => Navigator.of(context).push(
           MaterialPageRoute(
-            builder: (context) => isPixivHost(host)
-                ? UserLoadingPage(post.uploaderId)
-                : isTailspaceHost(host)
-                ? Provider<Client>.value(
-                    value: context.read<Client>(),
-                    child: PostsPage(
+            builder: (context) => Provider<Client>.value(
+              value: client,
+              child: isPixivHost(host)
+                  ? UserLoadingPage(post.uploaderId)
+                  : isTailspaceHost(host)
+                  ? PostsPage(
                       params: PostParams(tags: 'user:${post.uploaderName}'),
-                    ),
-                  )
-                : UserLoadingPage.name(post.uploaderName ?? ''),
+                    )
+                  : UserLoadingPage.name(post.uploaderName ?? ''),
+            ),
           ),
         ),
         child: row,

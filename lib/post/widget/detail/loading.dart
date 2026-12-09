@@ -71,12 +71,15 @@ class PostLoadingPage extends StatelessWidget {
 
 void pushPostLoadingPage(BuildContext context, int id) {
   final filter = context.read<PostFilter?>();
+  final Client? client = context.read<Client?>();
   Navigator.of(context).push(
     DismissRoute<void>(
       builder: (context) => PostRouteScope(
         params: null,
         filter: filter,
-        child: PostLoadingPage(id),
+        child: client == null
+            ? PostLoadingPage(id)
+            : Provider<Client>.value(value: client, child: PostLoadingPage(id)),
       ),
     ),
   );

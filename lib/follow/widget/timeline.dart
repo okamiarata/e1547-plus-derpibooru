@@ -551,7 +551,11 @@ class _NewSubmissionTile extends StatelessWidget {
             size: TileLayout.of(context).tileSize * 2,
             child: PostTile(
               post: item.post,
-              onTap: () => pushResolvedPostDetail(context, item.post),
+              onTap: () => pushResolvedPostDetail(
+                context,
+                item.post,
+                clientOverride: clientForIdentity(context, item.identity),
+              ),
             ),
           ),
         ),
@@ -1000,20 +1004,32 @@ String? comicKeyForPost(Post post) {
 /// Wraps [child] with a Client built for [identity] without
 /// activating it globally: activating rebuilds the router and
 /// drops the user on the mode Home instead of the pool.
+Client? clientForIdentity(BuildContext context, Identity identity) {
+  final Client? active = context.read<Client?>();
+  if (active?.identity.id == identity.id) return active;
+  try {
+    return context.read<ClientFactory>().create(
+      ClientConfig(
+        identity: identity,
+        traits: context.read<TraitsClient>().notifier,
+        storage: context.read<AppStorage>(),
+      ),
+    );
+  } on Object {
+    return active;
+  }
+}
+
 Widget withIdentityClient(
   BuildContext context,
   Identity identity,
   Widget child,
 ) {
-  final Client? active = context.read<Client?>();
-  if (active?.identity.id == identity.id) return child;
-  final Client client = context.read<ClientFactory>().create(
-    ClientConfig(
-      identity: identity,
-      traits: context.read<TraitsClient>().notifier,
-      storage: context.read<AppStorage>(),
-    ),
-  );
+  final Client? client = clientForIdentity(context, identity);
+  if (client == null ||
+      client.identity.id == context.read<Client?>()?.identity.id) {
+    return child;
+  }
   return Provider<Client>.value(value: client, child: child);
 }
 
@@ -1530,7 +1546,11 @@ class _NewComicsPageState extends State<NewComicsPage> {
         ),
       );
     } else {
-      pushResolvedPostDetail(context, item.post);
+      pushResolvedPostDetail(
+        context,
+        item.post,
+        clientOverride: clientForIdentity(context, item.identity),
+      );
     }
   }
 

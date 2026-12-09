@@ -66,15 +66,27 @@ class ArtistRecommendationsRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final Client? client = context.read<Client?>();
     void all() => Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (context) => PostsPage(
-          params: PostParams(
-            tags: artists.length == 1
-                ? artists.single
-                : artists.map((e) => '~$e').join(' '),
-          ),
-        ),
+        builder: (context) => client == null
+            ? PostsPage(
+                params: PostParams(
+                  tags: artists.length == 1
+                      ? artists.single
+                      : artists.map((e) => '~$e').join(' '),
+                ),
+              )
+            : Provider<Client>.value(
+                value: client,
+                child: PostsPage(
+                  params: PostParams(
+                    tags: artists.length == 1
+                        ? artists.single
+                        : artists.map((e) => '~$e').join(' '),
+                  ),
+                ),
+              ),
       ),
     );
     const String title = 'From the artist';

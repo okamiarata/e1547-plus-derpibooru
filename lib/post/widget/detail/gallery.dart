@@ -217,6 +217,7 @@ void pushPostGallery(
   required int initialPostId,
 }) {
   final PostFilter? filter = context.read<PostFilter?>();
+  final Client? client = context.read<Client?>();
   Navigator.of(context).push(
     DismissRoute<void>(
       builder: (context) => ChangeNotifierProvider(
@@ -224,7 +225,12 @@ void pushPostGallery(
         child: PostRouteScope(
           params: null,
           filter: filter,
-          child: PostDetailGallery(initialPostId: initialPostId),
+          child: client == null
+              ? PostDetailGallery(initialPostId: initialPostId)
+              : Provider<Client>.value(
+                  value: client,
+                  child: PostDetailGallery(initialPostId: initialPostId),
+                ),
         ),
       ),
     ),

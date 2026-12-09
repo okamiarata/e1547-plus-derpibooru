@@ -26,13 +26,24 @@ class TagGesture extends StatelessWidget {
     return InkWell(
       borderRadius: BorderRadius.circular(4),
       onTap: () async {
-        Traits traits = context.read<Client>().traits.value;
+        final Client client = context.read<Client>();
+        Traits traits = client.traits.value;
         if (wiki || (safe && traits.denylist.contains(tag))) {
           sheet();
         } else {
+          final int? tailspaceTagId = isTailspaceHost(client.identity.host)
+              ? tailspaceTagIdForName(tag)
+              : null;
           Navigator.of(context).push(
             MaterialPageRoute(
-              builder: (context) => PostsPage(params: PostParams(tags: tag)),
+              builder: (context) => Provider<Client>.value(
+                value: client,
+                child: PostsPage(
+                  params: PostParams(
+                    tags: tailspaceTagId == null ? tag : 'tag:$tailspaceTagId',
+                  ),
+                ),
+              ),
             ),
           );
         }

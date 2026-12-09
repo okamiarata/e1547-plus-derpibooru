@@ -4,7 +4,9 @@ class QueryMissingException implements Exception {
   final Object? key;
 
   @override
-  String toString() => 'QueryMissingException($key)';
+  String toString() =>
+      'That post is unavailable on this source '
+      '(it may have been removed, filtered, or need sign-in).';
 }
 
 class QueryLoader<K, V> {
