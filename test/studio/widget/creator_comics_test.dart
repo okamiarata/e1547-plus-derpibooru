@@ -130,4 +130,88 @@ void main() {
     comic = (await CreatorComicsStore.all()).single;
     expect(comic.pageCount, 0);
   });
+
+  test('pool import page persists media tiers artist host id', () {
+    const CreatorComicPage page = CreatorComicPage(
+      title: 'Page 1',
+      previewUrl: 'https://x/preview.jpg',
+      sampleUrl: 'https://x/sample.jpg',
+      fullUrl: 'https://x/full.jpg',
+      artist: 'potatonebula',
+      host: 'e621.net',
+      sourcePostId: 6861371,
+      postUrl: 'https://e621.net/posts/6861371',
+    );
+    final CreatorComicPage restored = CreatorComicPage.fromJson(page.toJson());
+    expect(restored.previewUrl, 'https://x/preview.jpg');
+    expect(restored.sampleUrl, 'https://x/sample.jpg');
+    expect(restored.fullUrl, 'https://x/full.jpg');
+    expect(restored.artist, 'potatonebula');
+    expect(restored.host, 'e621.net');
+    expect(restored.sourcePostId, 6861371);
+    // Grid thumbnail is the persisted preview, not a folder.
+    expect(restored.image?.value, 'https://x/preview.jpg');
+  });
+
+  test('backfill gives title-only pool pages host id and post URL', () {
+    const CreatorComic comic = CreatorComic(
+      id: 'pool:e621.net:123',
+      title: "PotatoNebula's Kinktober 2026",
+      sourceKey: 'pool:e621.net:123',
+      parentId: 'parent',
+      childIds: ['child'],
+      pages: [
+        CreatorComicPage(title: 'Post 6861371'),
+        CreatorComicPage(title: 'Post 6863148'),
+      ],
+    );
+    final CreatorComic fixed = backfillCreatorComic(comic);
+    expect(fixed.pages.map((p) => p.sourcePostId), [6861371, 6863148]);
+    expect(fixed.pages.first.host, 'e621.net');
+    expect(fixed.pages.first.postUrl, 'https://e621.net/posts/6861371');
+    expect(fixed.pages.first.image?.value, 'https://e621.net/posts/6861371');
+    expect(fixed.parentId, 'parent');
+    expect(fixed.childIds, ['child']);
+  });
+
+  test('re-import merge backfills media without losing order', () {
+    const CreatorComic existing = CreatorComic(
+      id: 'pool:e621.net:123',
+      title: 'Comic',
+      sourceKey: 'pool:e621.net:123',
+      pages: [
+        CreatorComicPage(title: 'Post 1', host: 'e621.net', sourcePostId: 1),
+        CreatorComicPage(title: 'Post 2', host: 'e621.net', sourcePostId: 2),
+      ],
+    );
+    const CreatorComic incoming = CreatorComic(
+      id: 'pool:e621.net:123',
+      title: 'Comic',
+      sourceKey: 'pool:e621.net:123',
+      coverUrl: 'https://x/preview1.jpg',
+      pages: [
+        CreatorComicPage(
+          title: 'First',
+          previewUrl: 'https://x/preview1.jpg',
+          sampleUrl: 'https://x/sample1.jpg',
+          fullUrl: 'https://x/full1.jpg',
+          artist: 'artist',
+          host: 'e621.net',
+          sourcePostId: 1,
+        ),
+        CreatorComicPage(
+          title: 'Second',
+          previewUrl: 'https://x/preview2.jpg',
+          fullUrl: 'https://x/full2.jpg',
+          host: 'e621.net',
+          sourcePostId: 2,
+        ),
+      ],
+    );
+    final CreatorComic merged = mergeCreatorComicImport(existing, incoming);
+    expect(merged.pages.map((p) => p.sourcePostId), [1, 2]);
+    expect(merged.pages.first.fullUrl, 'https://x/full1.jpg');
+    expect(merged.pages.last.previewUrl, 'https://x/preview2.jpg');
+    expect(merged.coverUrl, 'https://x/preview1.jpg');
+  });
 }

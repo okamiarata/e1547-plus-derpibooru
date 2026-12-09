@@ -254,11 +254,7 @@ class PostDetailQuickSave extends StatelessWidget {
         title: title,
         coverUrl: post.preview ?? post.sample,
         pages: [
-          CreatorComicPage(
-            title: title,
-            imageUrl: post.file ?? post.preview,
-            postUrl: url,
-          ),
+          creatorComicPageFromPost(post, host: host, title: title),
           for (final int child in post.relationships.children)
             CreatorComicPage(title: 'Page $child', postUrl: url),
         ],

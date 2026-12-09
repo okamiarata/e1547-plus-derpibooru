@@ -201,14 +201,30 @@ class ArtistName extends StatelessWidget {
         isSoFurryHost(host)) {
       // Big artist name is tappable too (Okami 2026-12-08):
       // same profile/uploads navigation as the small button.
+      final String? avatarUrl = isSoFurryHost(host)
+          ? soFurryAvatarForHandle(post.uploaderName)
+          : isTailspaceHost(host)
+          ? tailspaceAvatarForArtist(post.uploaderName)
+          : null;
       final Widget row = Padding(
         padding: const EdgeInsets.all(4),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Padding(
-              padding: EdgeInsets.only(right: 8),
-              child: Icon(Icons.account_circle),
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: avatarUrl == null
+                  ? const Icon(Icons.account_circle)
+                  : ClipOval(
+                      child: Image.network(
+                        avatarUrl,
+                        width: 24,
+                        height: 24,
+                        fit: BoxFit.cover,
+                        errorBuilder: (context, error, stack) =>
+                            const Icon(Icons.account_circle),
+                      ),
+                    ),
             ),
             Flexible(
               child: Text(

@@ -273,6 +273,7 @@ class TailspacePoolReaderPage extends StatelessWidget {
                           : pool.description,
                       cover: cover,
                       count: pool.postCount > 0 ? pool.postCount : null,
+                      pages: state.data?.pages.expand((p) => p).toList(),
                     ),
                   ),
                   const ContextDrawerButton(),

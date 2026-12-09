@@ -96,15 +96,40 @@ class PoolActions extends StatelessWidget {
             icon: const Icon(Icons.auto_stories),
             label: const Text('Send to Comics'),
             onTap: () async {
-              final String host = context.read<Client>().identity.host;
+              final Client client = context.read<Client>();
+              final String host = client.identity.host;
+              // Load the pool posts so each page persists its
+              // preview/sample/full, artist, host and id; a
+              // title-only page renders as a folder tile.
+              List<Post> posts = const [];
+              try {
+                posts = await client.posts.byIds(ids: pool.postIds);
+              } on Object {
+                posts = const [];
+              }
+              final Map<int, Post> byId = {
+                for (final Post post in posts) post.id: post,
+              };
+              final List<CreatorComicPage> pages = [
+                for (final int id in pool.postIds)
+                  if (byId[id] != null)
+                    creatorComicPageFromPost(byId[id]!, host: host)
+                  else
+                    CreatorComicPage(
+                      title: 'Post $id',
+                      host: host,
+                      sourcePostId: id,
+                    ),
+              ];
               final bool added = await CreatorComicsStore.add(
                 CreatorComic(
                   id: 'pool:$host:${pool.id}',
                   title: tagToName(pool.name),
-                  pages: [
-                    for (final int id in pool.postIds)
-                      CreatorComicPage(title: 'Post $id'),
-                  ],
+                  coverUrl:
+                      pages.firstOrNull?.previewUrl ??
+                      pages.firstOrNull?.sampleUrl,
+                  pages: pages,
+                  nsfw: posts.any((post) => post.rating != Rating.s),
                   sourceKey: 'pool:$host:${pool.id}',
                 ),
               );
@@ -141,6 +166,7 @@ Future<void> showSyntheticPoolAbout({
   String? artist,
   String? cover,
   int? count,
+  List<Post>? pages,
 }) {
   final String host = context.read<Client>().identity.host;
   return showPrompt<void>(
@@ -191,6 +217,39 @@ Future<void> showSyntheticPoolAbout({
               },
             ),
             ContentMarkButtons(host: host, poolKey: poolKey),
+            if (pages != null && pages.isNotEmpty)
+              ActionButton(
+                icon: const Icon(Icons.auto_stories),
+                label: const Text('Send to Comics'),
+                onTap: () async {
+                  final List<CreatorComicPage> comicPages = [
+                    for (final Post post in pages)
+                      creatorComicPageFromPost(post, host: host),
+                  ];
+                  final bool added = await CreatorComicsStore.add(
+                    CreatorComic(
+                      id: 'pool:$host:$poolKey',
+                      title: title,
+                      coverUrl:
+                          cover ??
+                          comicPages.firstOrNull?.previewUrl ??
+                          comicPages.firstOrNull?.sampleUrl,
+                      pages: comicPages,
+                      nsfw: pages.any((post) => post.rating != Rating.s),
+                      sourceKey: 'pool:$host:$poolKey',
+                    ),
+                  );
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          added ? 'Sent to Comics' : 'Already in Comics',
+                        ),
+                      ),
+                    );
+                  }
+                },
+              ),
           ],
         ),
       ),

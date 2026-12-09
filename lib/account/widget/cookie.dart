@@ -110,6 +110,11 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
 
   // Whether the manual save tap is already running.
   bool _saving = false;
+
+  // Web Storage session entries from the last readiness
+  // probe (SPA Custom Hosts such as FurTrack keep the login
+  // there, not in cookies). Saved only on the manual tap.
+  Map<String, String> _webStorage = const {};
   final Map<String, int> _httpsUpgradeAttempts = {};
 
   // Confirmation elements and clearance cookies can settle after
@@ -243,6 +248,31 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
     }
   }
 
+  bool get _usesWebStorageProof =>
+      isCustomHostWebsiteSessionHost(_targetHost) ||
+      isSoFurryHost(_targetHost) ||
+      isTailspaceHost(_targetHost) ||
+      isFListHost(_targetHost);
+
+  /// Visible-text + Web Storage probe for SPA website
+  /// sessions (see [customHostCaptureProbeScript]). Only runs
+  /// on the capture host's own page; a failed probe proves
+  /// nothing and keeps the check opaque.
+  Future<({String pageHtml, Map<String, String> webStorage})?>
+  _readCaptureProbe() async {
+    try {
+      final Object result = await controller.runJavaScriptReturningResult(
+        customHostCaptureProbeScript,
+      );
+      final String? text = _decodeJavaScriptString(result);
+      if (text == null || text.isEmpty) return null;
+      return parseCustomHostCaptureProbe(text);
+    } on Object catch (e, stacktrace) {
+      logger.warn('Failed to read capture probe', null, e, stacktrace);
+      return null;
+    }
+  }
+
   /// Saves [cookies] into the target identity's headers
   /// (merging with its stored `Cookie` header) and reads back
   /// the WebView's browser user agent when capturing all
@@ -278,6 +308,7 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
       captureAllCookies: widget.captureAllCookies,
       sessionCookieNames: widget.sessionCookieNames ?? const {},
       userAgent: userAgent,
+      webStorage: _usesWebStorageProof ? _webStorage : const {},
     );
   }
 
@@ -341,8 +372,18 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
         }
       }
       if (!mounted) return;
-      final String? html = await _readCapturePageHtml();
-      if (!mounted) return;
+      String? html;
+      if (_usesWebStorageProof) {
+        final probe = await _readCaptureProbe();
+        if (!mounted) return;
+        if (probe != null) {
+          html = probe.pageHtml;
+          _webStorage = probe.webStorage;
+        }
+      } else {
+        html = await _readCapturePageHtml();
+        if (!mounted) return;
+      }
 
       bool ready = false;
       if (html != null) {
@@ -391,6 +432,8 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
             pageHtml: html,
             pageUrl: url,
             expectedUsername: widget.expectedUsername,
+            webStorage: _webStorage,
+            host: host,
           );
         } else if (widget.captureUrls != null) {
           // Nitter challenge resolver: results loaded (no bot
@@ -515,6 +558,7 @@ Future<bool> saveCapturedCookiesToIdentity({
   required bool captureAllCookies,
   Set<String> sessionCookieNames = const {},
   String? userAgent,
+  Map<String, String> webStorage = const {},
 }) async {
   final Identity? stored = await client.storedIdentity(target.id);
   if (stored == null) return false;
@@ -532,11 +576,15 @@ Future<bool> saveCapturedCookiesToIdentity({
     captureAllCookies: captureAllCookies,
     replaceNames: sessionCookieNames,
   );
-  if (merged == null) return false;
+  final String? encodedStorage = encodeCustomHostWebStorageSession(webStorage);
+  if (merged == null && encodedStorage == null) return false;
   if (captureAllCookies && userAgent != null && userAgent.isNotEmpty) {
     headers[philomenaBrowserUserAgentHeader] = userAgent;
   }
-  headers[HttpHeaders.cookieHeader] = merged;
+  if (merged != null) headers[HttpHeaders.cookieHeader] = merged;
+  if (encodedStorage != null) {
+    headers[customHostWebStorageSessionHeader] = encodedStorage;
+  }
   // Await the write: returning (and closing the capture page)
   // before the identity row lands let the availability probe
   // race the save and judge the old headers. `replace` writes
@@ -639,10 +687,21 @@ List<String> captureUrlsForHost(String host, {String? currentUrl}) {
   if (!isRedditHost(host) &&
       !isPixivHost(host) &&
       uri != null &&
-      uri.host.isNotEmpty &&
-      !uri.host.startsWith('www.')) {
-    final String www = 'https://www.${uri.host}';
-    if (!urls.contains(www)) urls.add(www);
+      uri.host.isNotEmpty) {
+    // Harvest both the apex and its www variant, whichever
+    // one the identity uses: a host-only session cookie set
+    // on the other variant (FurTrack's identity is www, its
+    // login may mint on the apex) is invisible to a query for
+    // one origin alone. The identity origin stays last so
+    // its cookies win on a name clash and scopeCaptureHarvest
+    // treats it as the target.
+    final String bare = uri.host.startsWith('www.')
+        ? uri.host.substring(4)
+        : uri.host;
+    final String other = uri.host.startsWith('www.')
+        ? 'https://$bare'
+        : 'https://www.$bare';
+    if (!urls.contains(other)) urls.insert(0, other);
   }
   if (isCustomHostWebsiteSessionHost(host) ||
       isSoFurryHost(host) ||

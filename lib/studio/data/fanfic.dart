@@ -1366,9 +1366,31 @@ FanficStory soFurryFanficFromSubmission(
   final Map<String, dynamic> author = submission['author'] is Map
       ? Map<String, dynamic>.from(submission['author'] as Map)
       : const {};
-  final String? handle = soFurryAuthorHandle(submission);
-  final String authorName =
-      stringOf(author['username']) ?? stringOf(author['name']) ?? handle ?? '';
+  final String? rawHandle = soFurryAuthorHandle(submission);
+  const Set<String> stopwords = {
+    'the',
+    'a',
+    'an',
+    'and',
+    'by',
+    'on',
+    'in',
+    'of',
+  };
+  final String? handle =
+      rawHandle != null && stopwords.contains(rawHandle.toLowerCase())
+      ? null
+      : rawHandle;
+  String? authorCandidate =
+      stringOf(author['username']) ??
+      stringOf(author['displayName']) ??
+      stringOf(author['name']) ??
+      handle;
+  if (authorCandidate != null &&
+      stopwords.contains(authorCandidate.toLowerCase())) {
+    authorCandidate = handle;
+  }
+  final String authorName = authorCandidate ?? '';
   final String title = stringOf(submission['title']) ?? 'Untitled';
   final String descriptionHtml = stringOf(submission['description']) ?? '';
   final String description = _htmlToPlainText(descriptionHtml);
@@ -2088,6 +2110,53 @@ class FanficClient {
       await sessions.flush?.call();
     }
     if (submission != null) {
+      // Writing text may live in content files (displayUrl
+      // .txt/.html) instead of inline fields. Fetch those
+      // files with the same auth matrix (cookie only to
+      // sofurry/www, Bearer only to api.sofurry.com, never
+      // mixed) and inline them before building chapters.
+      // Download-gated files are not dodged: only the
+      // displayUrl the payload itself served is read.
+      final Object? rawContent = submission!['content'];
+      if (rawContent is List) {
+        for (final Object? raw in rawContent) {
+          if (raw is! Map) continue;
+          final Map<String, dynamic> file = Map<String, dynamic>.from(raw);
+          final bool hasInline = const [
+            'text',
+            'body',
+            'content',
+            'html',
+          ].any((k) => (file[k]?.toString().trim() ?? '').isNotEmpty);
+          if (hasInline) continue;
+          final String ext = (file['extension']?.toString() ?? '')
+              .toLowerCase();
+          final String? displayUrl =
+              file['displayUrl']?.toString() ?? file['url']?.toString();
+          if (displayUrl == null ||
+              displayUrl.isEmpty ||
+              !(ext == 'txt' || ext == 'html' || ext == 'htm')) {
+            continue;
+          }
+          try {
+            final Object? textPayload = await soFurryJsonGet(
+              _dio,
+              displayUrl.startsWith('http')
+                  ? displayUrl
+                  : '$soFurryBaseUrl$displayUrl',
+              session: session,
+              preferSession: true,
+              websiteCookie: hasCookie ? sessions.soFurryWebsiteCookie : null,
+            );
+            if (textPayload is String && textPayload.trim().isNotEmpty) {
+              file['text'] = textPayload;
+              raw['text'] = textPayload;
+            }
+          } on Object {
+            // Metadata import below still carries title/author.
+          }
+        }
+      }
       return soFurryFanficFromSubmission(
         submission!,
         submissionId: submissionId,
@@ -2111,12 +2180,12 @@ class FanficClient {
                 'The PAT/OAuth Bearer is only sent to the '
                 'SoFurry API and cannot read the web '
                 'submission page.'
-          : 'That SoFurry submission is unavailable even '
-                'with the website session (deleted, private, '
-                'or Adult content this account cannot see). '
-                'Reconnect the website session in Edit '
-                'account and check the account rating '
-                'settings on SoFurry.',
+          : 'That SoFurry submission could not be read with '
+                'your connected website session (deleted, '
+                'private, Adult content this account cannot '
+                'see, or a page shape the app could not '
+                'parse). Open it on SoFurry to check; if it '
+                'loads there, the session itself is fine.',
     );
   }
 
@@ -2717,14 +2786,34 @@ FanficStory? soFurryFanficFromHtml(
       meta('og:title') ?? document.querySelector('h1')?.text.trim() ?? '';
   if (title.isEmpty) return null;
   String author = '';
+  const Set<String> navLabels = {
+    'profile',
+    'my profile',
+    'account',
+    'settings',
+    'home',
+    'browse',
+    'upload',
+    'log in',
+    'sign up',
+    'logout',
+    'messages',
+    'notifications',
+    'the',
+  };
   for (final dom.Element anchor in document.querySelectorAll('a[href]')) {
     final RegExpMatch? match = RegExp(
       r'/u/([A-Za-z0-9_.-]+)',
     ).firstMatch(anchor.attributes['href'] ?? '');
-    if (match != null) {
-      author = match.group(1)!;
-      break;
-    }
+    if (match == null) continue;
+    final String label = anchor.text
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim()
+        .toLowerCase();
+    if (navLabels.contains(label)) continue;
+    if (navLabels.contains(match.group(1)!.toLowerCase())) continue;
+    author = match.group(1)!;
+    break;
   }
   final String url = soFurryPostUrl(submissionId);
   return FanficStory(

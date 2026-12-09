@@ -72,6 +72,10 @@ Dio createDefaultDio(
     headers.remove(key);
   }
   headers.remove(soFurryWebsiteCookieHeader);
+  // Web Storage website sessions (FurTrack and other SPA
+  // Custom Hosts) are stored the same way: never a header of
+  // their own, only read back for a verified Bearer route.
+  headers.remove(customHostWebStorageSessionHeader);
   if (isBlueskyHost(identity.host) ||
       isDeviantArtHost(identity.host) ||
       isPixivHost(identity.host) ||
@@ -189,6 +193,21 @@ Dio createDefaultDio(
       InterceptorsWrapper(
         onRequest: (options, handler) {
           options.headers.remove(HttpHeaders.authorizationHeader);
+          options.headers.remove(customHostWebStorageSessionHeader);
+          // FurTrack's verified Bearer route is its API host
+          // only; the stored Web Storage token never rides to
+          // the web host, image hosts or anywhere else. This
+          // does not enable automated FurTrack reading, which
+          // still needs its approval/API.
+          if (customHost.id == CustomHostSourceId.furTrack &&
+              options.uri.host.toLowerCase() == 'solar.furtrack.com') {
+            final String? token = customHostBearerToken(identity.headers);
+            if (token != null) {
+              options.headers[HttpHeaders.authorizationHeader] =
+                  'Bearer $token';
+              options.headers.remove(HttpHeaders.cookieHeader);
+            }
+          }
           if (!customHostCookieAllowed(customHost, options.uri)) {
             options.headers.remove(HttpHeaders.cookieHeader);
           }
@@ -204,6 +223,7 @@ Dio createDefaultDio(
       InterceptorsWrapper(
         onRequest: (options, handler) {
           options.headers.remove(HttpHeaders.authorizationHeader);
+          options.headers.remove(customHostWebStorageSessionHeader);
           final String host = options.uri.host.toLowerCase();
           if (host != 'tailspace.com' && host != 'www.tailspace.com') {
             options.headers.remove(HttpHeaders.cookieHeader);
@@ -226,6 +246,7 @@ Dio createDefaultDio(
             options.headers.remove(HttpHeaders.cookieHeader);
           }
           options.headers.remove(soFurryWebsiteCookieHeader);
+          options.headers.remove(customHostWebStorageSessionHeader);
           handler.next(options);
         },
       ),

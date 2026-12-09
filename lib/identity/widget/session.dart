@@ -133,6 +133,7 @@ class PhilomenaWebSessionSection extends StatelessWidget {
     )..removeWhere((name, value) => philomenaSessionCookieNames.contains(name));
     if (cookies.isEmpty) {
       headers.remove(HttpHeaders.cookieHeader);
+      headers.remove(customHostWebStorageSessionHeader);
     } else {
       headers[HttpHeaders.cookieHeader] = cookies.entries
           .map((entry) => '${entry.key}=${entry.value}')
@@ -300,6 +301,7 @@ class PixivWebSessionSection extends StatelessWidget {
       ..removeWhere((name, value) => pixivSessionCookieNames.contains(name));
     if (cookies.isEmpty) {
       headers.remove(HttpHeaders.cookieHeader);
+      headers.remove(customHostWebStorageSessionHeader);
     } else {
       headers[HttpHeaders.cookieHeader] = cookies.entries
           .map((entry) => '${entry.key}=${entry.value}')
@@ -804,6 +806,7 @@ class FurAffinityWebSessionSection extends StatelessWidget {
       );
     if (cookies.isEmpty) {
       headers.remove(HttpHeaders.cookieHeader);
+      headers.remove(customHostWebStorageSessionHeader);
     } else {
       headers[HttpHeaders.cookieHeader] = cookies.entries
           .map((entry) => '${entry.key}=${entry.value}')
@@ -1101,10 +1104,15 @@ CookieCapturePage customHostWebSessionCapturePage(
     expectedUsername: identity.username,
     targetIdentity: identity,
     instructions: Text(
-      'Sign in on ${source.name} itself (solve the bot check '
-      'if it appears). When the check button lights up, tap '
-      'it to save the session. Guest browsing keeps working '
-      'without it.',
+      source.id == CustomHostSourceId.furTrack
+          ? 'Tap the profile icon at the top right of '
+                'FurTrack and choose Log In. When the check '
+                'button lights up, tap it to save the session. '
+                'Guest browsing keeps working without it.'
+          : 'Sign in on ${source.name} itself (solve the bot '
+                'check if it appears). When the check button '
+                'lights up, tap it to save the session. Guest '
+                'browsing keeps working without it.',
       style: Theme.of(context).textTheme.bodySmall,
     ),
   );
@@ -1193,6 +1201,7 @@ class CustomHostWebSessionSection extends StatelessWidget {
     final IdentityClient client = context.read<IdentityClient>();
     final Map<String, String> headers = Map.of(shown.headers ?? {});
     headers.remove(HttpHeaders.cookieHeader);
+    headers.remove(customHostWebStorageSessionHeader);
     await client.replace(shown.copyWith(headers: headers));
   }
 

@@ -24,6 +24,18 @@ import 'package:xml/xml.dart';
 
 final _logger = Logger('Tailspace');
 
+final Map<String, String> _tailspaceAvatars = {};
+String? tailspaceAvatarForArtist(String? artist) =>
+    artist == null ? null : _tailspaceAvatars[artist.toLowerCase()];
+void _registerTailspaceAvatar(String? artist, String? avatar) {
+  if (artist != null &&
+      artist.isNotEmpty &&
+      avatar != null &&
+      avatar.isNotEmpty) {
+    _tailspaceAvatars[artist.toLowerCase()] = avatar;
+  }
+}
+
 bool isTailspacePartialPost(Post post) =>
     post.createdAt.millisecondsSinceEpoch == 0 &&
     tailspaceDecodeChildPostId(post.id) == null;
@@ -74,6 +86,8 @@ Post _post({
   required DateTime createdAt,
   DateTime? updatedAt,
   int score = 0,
+  int favCount = 0,
+  bool isFavorited = false,
   int commentCount = 0,
   required Rating rating,
   required String description,
@@ -101,8 +115,8 @@ Post _post({
   vote: null,
   isDeleted: false,
   rating: rating,
-  favCount: 0,
-  isFavorited: false,
+  favCount: favCount,
+  isFavorited: isFavorited,
   commentCount: commentCount,
   description: description,
   sources: sources,
@@ -377,6 +391,23 @@ List<Post> tailspaceComicPostsFromDetailHtml(
     if (artistName != null) tailspaceArtistUrl(artistName),
   ];
   registerTailspaceComicUrl(comicId, canonical);
+  for (final Element img in doc.querySelectorAll('img[src]')) {
+    final String src = img.attributes['src'] ?? '';
+    if (src.contains('pics.tailspace.com/profile-photos/')) {
+      _registerTailspaceAvatar(artistName, src);
+      break;
+    }
+  }
+  final bool comicFavorited =
+      RegExp(
+        r'\b(saved|bookmarked|favorited|favourited)\b',
+        caseSensitive: false,
+      ).hasMatch(
+        doc
+            .querySelectorAll('[aria-pressed="true"], [aria-label]')
+            .map((e) => '${e.attributes['aria-label'] ?? ''} ${e.text}')
+            .join(' '),
+      );
 
   final List<String> pageHashes = [];
   final Set<String> seenHashes = {};
@@ -423,6 +454,8 @@ List<Post> tailspaceComicPostsFromDetailHtml(
     createdAt: createdAt,
     updatedAt: updatedAt,
     score: stars,
+    favCount: stars,
+    isFavorited: comicFavorited || (listPost?.isFavorited ?? false),
     commentCount: comments,
     rating: safeIsh ? Rating.q : Rating.e,
     pools: [comicId],
@@ -618,7 +651,77 @@ Post tailspacePostDetailFromHtml(
     }
   }
   media ??= listPost?.preview;
+  for (final Element img in doc.querySelectorAll('img[src]')) {
+    final String src = img.attributes['src'] ?? '';
+    if (src.contains('pics.tailspace.com/profile-photos/')) {
+      _registerTailspaceAvatar(artist, src);
+      break;
+    }
+  }
   final String text = _clean(doc.body?.text);
+  int statOf(List<String> names) {
+    for (final String name in names) {
+      final RegExpMatch? m = RegExp(
+        '([\\d,]+)\\s+$name\\b',
+        caseSensitive: false,
+      ).firstMatch(text);
+      final int? v = m == null
+          ? null
+          : int.tryParse(m.group(1)!.replaceAll(',', ''));
+      if (v != null) return v;
+    }
+    return 0;
+  }
+
+  // JSON-LD interactionStatistic carries real like/comment
+  // counts when the page serves them.
+  int jsonStat(String kind) {
+    final Object? raw = json?['interactionStatistic'];
+    final List<Object?> items = raw is List ? raw : [raw];
+    for (final Object? item in items) {
+      if (item is Map &&
+          '${item['interactionType']}'.toLowerCase().contains(kind)) {
+        return int.tryParse('${item['userInteractionCount'] ?? ''}') ?? 0;
+      }
+    }
+    return 0;
+  }
+
+  final int likes = jsonStat('like') != 0
+      ? jsonStat('like')
+      : statOf(const ['likes', 'like', 'favorites', 'stars']);
+  final int comments = jsonStat('comment') != 0
+      ? jsonStat('comment')
+      : statOf(const ['comments', 'comment']);
+  final int views = statOf(const ['views', 'view']);
+  final bool favorited =
+      RegExp(
+        r'\b(saved|bookmarked|favorited|favourited|liked)\b',
+        caseSensitive: false,
+      ).hasMatch(
+        doc
+            .querySelectorAll('[aria-pressed="true"], [aria-label]')
+            .map((e) => '${e.attributes['aria-label'] ?? ''} ${e.text}')
+            .join(' '),
+      );
+  int? mediaWidth;
+  int? mediaHeight;
+  for (final Element img in doc.querySelectorAll('img[src]')) {
+    if ((img.attributes['src'] ?? '').contains('post-media')) {
+      mediaWidth = int.tryParse(img.attributes['width'] ?? '');
+      mediaHeight = int.tryParse(img.attributes['height'] ?? '');
+      break;
+    }
+  }
+  final List<String> keywords = '${json?['keywords'] ?? ''}'
+      .split(',')
+      .map(_clean)
+      .where((v) => v.isNotEmpty)
+      .toList();
+  final DateTime? htmlDate =
+      _parseDate(json?['datePublished']) ??
+      _parseDate(doc.querySelector('time[datetime]')?.attributes['datetime']) ??
+      _parseDate(meta('article:published_time'));
   final bool explicit =
       RegExp(
         r'Rating:?\s*Explicit|NSFW',
@@ -634,18 +737,37 @@ Post tailspacePostDetailFromHtml(
     sample: media,
     preview: media,
     tags: _tags(
-      general: [media == null ? 'text_post' : 'tailspace_post'],
+      general: [
+        media == null ? 'text_post' : 'tailspace_post',
+        ...keywords,
+        ...(listPost?.tags['general'] ?? const <String>[]),
+      ],
       artist: artist,
     ),
     uploaderName: artist,
     createdAt:
-        _parseDate(json?['datePublished']) ??
-        DateTime.fromMillisecondsSinceEpoch(1),
+        htmlDate ??
+        (listPost != null && listPost.createdAt.millisecondsSinceEpoch != 0
+            ? listPost.createdAt
+            : DateTime.fromMillisecondsSinceEpoch(1)),
     updatedAt: _parseDate(json?['dateModified']),
+    score: views != 0 ? views : (listPost?.score ?? 0),
+    favCount: likes != 0 ? likes : (listPost?.favCount ?? 0),
+    isFavorited: favorited || (listPost?.isFavorited ?? false),
+    commentCount: comments != 0 ? comments : (listPost?.commentCount ?? 0),
+    width:
+        mediaWidth ??
+        (listPost != null && listPost.width != 400 ? listPost.width : 400),
+    height:
+        mediaHeight ??
+        (listPost != null && listPost.height != 400 ? listPost.height : 400),
     rating: explicit ? Rating.e : Rating.q,
     description: [
       title,
-      if (body.isNotEmpty && body != title) body,
+      if (body.isNotEmpty && body != title)
+        body.endsWith(artist) && body.length > artist.length
+            ? body.substring(0, body.length - artist.length).trim()
+            : body,
     ].join('\n\n'),
     sources: [url, tailspaceArtistUrl(artist)],
     relationships: const Relationships(

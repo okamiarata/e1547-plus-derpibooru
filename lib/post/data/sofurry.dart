@@ -185,21 +185,210 @@ List<String> _tags(Object? value) {
   return tags;
 }
 
-/// Expands a Remix/devalue-packed payload: an array whose
-/// values reference each other by index (numbers are indices,
-/// `-1` is undefined, `["Date", iso]` and friends are typed
-/// wrappers). Plain objects/arrays pass through recursively.
-/// Cycles are cut by returning `null` on a revisit.
-Object? soFurryUnpack(Object? data) {
-  if (data is List &&
-      data.isNotEmpty &&
-      (data.first is Map || data.first is List || data.first is num)) {
-    // Heuristic: a devalue payload's root references indices.
-    // Only treat it as packed when some nested value is an
-    // in-range index number inside a map/list.
-    if (_looksPacked(data)) return _unpackPacked(data);
+int _stat(Map<String, dynamic> item, List<String> keys) {
+  for (final String key in keys) {
+    final int? value = _intOrNull(item[key]);
+    if (value != null) return value;
   }
-  return data;
+  final Map<String, dynamic> stats = _map(item['stats']);
+  for (final String key in keys) {
+    final int? value = _intOrNull(stats[key]);
+    if (value != null) return value;
+  }
+  return 0;
+}
+
+bool _boolStat(Map<String, dynamic> item, List<String> keys) {
+  for (final String key in keys) {
+    final Object? value = item[key];
+    if (value == true || value == 1 || value == 'true') return true;
+  }
+  return false;
+}
+
+DateTime? _dateOrNull(Object? value) {
+  final DateTime date = _date(value);
+  return date.millisecondsSinceEpoch == 0 ? null : date;
+}
+
+DateTime _dateOrFallback(Object? value, DateTime? fallback) {
+  final DateTime date = _date(value);
+  return date.millisecondsSinceEpoch == 0 && fallback != null ? fallback : date;
+}
+
+/// Author avatars seen in list/detail/profile payloads, by
+/// handle. The Post model carries no avatar field, so the
+/// detail artist row reads it back from here (same registry
+/// pattern as the submission refs).
+final Map<String, String> _soFurryAvatars = {};
+
+String? soFurryAvatarForHandle(String? handle) =>
+    handle == null ? null : _soFurryAvatars[handle.toLowerCase()];
+
+void _registerSoFurryAvatar(String? handle, Map<String, dynamic> author) {
+  if (handle == null || handle.isEmpty) return;
+  final String? avatar = _firstMediaUrl(author, _avatarKeys);
+  if (avatar != null) _soFurryAvatars[handle.toLowerCase()] = avatar;
+}
+
+/// Expands a SoFurry `.data` payload.
+///
+/// The live route answers Remix turbo-stream: a slot table
+/// whose objects are `{"_<key slot>": <value slot>}`, arrays
+/// are slot references, negative slots are sentinels and
+/// `["D", iso]`-style lists are tagged values. The previous
+/// decoder treated those keys literally, so no submission
+/// object was ever found and detail fell back to the list
+/// partial (epoch date, 400x400, zero stats, no artist —
+/// phone evidence 2026-12-09). Older devalue-style packed
+/// payloads (plain keys, index values) still unpack, and
+/// plain objects/arrays pass through recursively.
+Object? soFurryUnpack(Object? data) {
+  Object? root = data;
+  if (root is String) {
+    final String text = root.trim();
+    if (text.startsWith('[') || text.startsWith('{')) {
+      try {
+        // Turbo-stream bodies may stream extra lines after
+        // the slot table; the table is the first line.
+        root = jsonDecode(text.split('\n').first);
+      } on Object {
+        return data;
+      }
+    } else {
+      return data;
+    }
+  }
+  if (root is List && root.isNotEmpty) {
+    if (_looksTurboStream(root)) return _unpackTurboStream(root);
+    if ((root.first is Map || root.first is List || root.first is num) &&
+        _looksPacked(root)) {
+      return _unpackPacked(root);
+    }
+  }
+  return root;
+}
+
+bool _looksTurboStream(List<Object?> table) {
+  bool scan(Object? value, int depth) {
+    if (depth > 4) return false;
+    if (value is Map) {
+      return value.keys.any(
+            (key) => RegExp(r'^_\d+$').hasMatch(key.toString()),
+          ) ||
+          value.values.any((item) => scan(item, depth + 1));
+    }
+    if (value is List) {
+      return value.any((item) => scan(item, depth + 1));
+    }
+    return false;
+  }
+
+  return scan(table.first, 0);
+}
+
+Object? _unpackTurboStream(List<Object?> table) {
+  final Map<int, Object?> done = {};
+  late final Object? Function(int) resolve;
+  Object? resolveTagged(int slot, List<Object?> entry) {
+    final String tag = entry.first as String;
+    final List<Object?> args = entry.skip(1).toList();
+    Object? out;
+    switch (tag) {
+      case 'D': // Date, kept as its ISO-8601 string.
+      case 'U': // URL, kept as a plain string.
+      case 'Y': // Symbol.for(x) -> its string key.
+        out = args.isEmpty ? null : args.first;
+      case 'B': // BigInt.
+        out = args.isEmpty ? null : int.tryParse(args.first.toString());
+      case 'R': // RegExp.
+        out = {
+          'pattern': args.isEmpty ? '' : args.first,
+          'flags': args.length > 1 ? args[1] : '',
+        };
+      case 'S': // Set -> list of slot references.
+        final List<Object?> list = [];
+        done[slot] = list;
+        for (final Object? ref in args) {
+          list.add(ref is num ? resolve(ref.round()) : ref);
+        }
+        return list;
+      case 'M': // Map -> dict of key/value slot pairs.
+        final Map<String, Object?> map = {};
+        done[slot] = map;
+        for (int i = 0; i + 1 < args.length; i += 2) {
+          final Object? key = args[i] is num
+              ? resolve((args[i] as num).round())
+              : args[i];
+          final Object? value = args[i + 1] is num
+              ? resolve((args[i + 1] as num).round())
+              : args[i + 1];
+          map[key.toString()] = value;
+        }
+        return map;
+      case 'N': // Null-prototype object.
+        final Map<String, Object?> map = {};
+        done[slot] = map;
+        if (args.isNotEmpty && args.first is Map) {
+          for (final MapEntry<Object?, Object?> entry
+              in (args.first as Map).entries) {
+            final String keyRef = entry.key.toString();
+            final Object? key = keyRef.startsWith('_')
+                ? resolve(int.tryParse(keyRef.substring(1)) ?? -1)
+                : keyRef;
+            map[key.toString()] = entry.value is num
+                ? resolve((entry.value as num).round())
+                : entry.value;
+          }
+        }
+        return map;
+      case 'Z': // Alias to another slot.
+        out = args.isNotEmpty && args.first is num
+            ? resolve((args.first as num).round())
+            : null;
+      default:
+        out = null;
+    }
+    done[slot] = out;
+    return out;
+  }
+
+  resolve = (int slot) {
+    // Negative slots are sentinels: -1 gap, -5 null,
+    // -7 undefined, -2/-3/-4/-6 non-finite numbers.
+    if (slot < 0) return null;
+    if (done.containsKey(slot)) return done[slot];
+    if (slot >= table.length) return null;
+    final Object? entry = table[slot];
+    if (entry is Map) {
+      final Map<String, Object?> out = {};
+      done[slot] = out;
+      for (final MapEntry<Object?, Object?> pair in entry.entries) {
+        final String keyRef = pair.key.toString();
+        final Object? key = keyRef.startsWith('_')
+            ? resolve(int.tryParse(keyRef.substring(1)) ?? -1)
+            : keyRef;
+        out[key.toString()] = pair.value is num
+            ? resolve((pair.value as num).round())
+            : pair.value;
+      }
+      return out;
+    }
+    if (entry is List) {
+      if (entry.isNotEmpty && entry.first is String) {
+        return resolveTagged(slot, entry);
+      }
+      final List<Object?> out = [];
+      done[slot] = out;
+      for (final Object? ref in entry) {
+        out.add(ref is num ? resolve(ref.round()) : ref);
+      }
+      return out;
+    }
+    done[slot] = entry;
+    return entry;
+  };
+  return resolve(0);
 }
 
 bool _looksPacked(List<Object?> data) {
@@ -238,8 +427,6 @@ Object? _unpackPacked(List<Object?> data) {
 
   resolveValue = (Object? value, {bool topLevel = false}) {
     if (value is num && !topLevel) {
-      // Inside a packed structure a number is an index, unless
-      // it cannot be one (out of range / fractional).
       if (value == value.roundToDouble() &&
           value >= -1 &&
           value < data.length) {
@@ -254,7 +441,6 @@ Object? _unpackPacked(List<Object?> data) {
     }
     if (value is List) {
       if (value.isNotEmpty && value.first is String) {
-        // Typed wrappers: ["Date", iso], ["Set", [...]], etc.
         final String kind = value.first as String;
         if (kind == 'Date' && value.length > 1) return value[1];
         if ((kind == 'Set' || kind == 'Array') && value.length > 1) {
@@ -315,11 +501,7 @@ Map<String, dynamic>? soFurrySubmissionFromPayload(
     // giving up.
     final String text = root.trim();
     if (text.startsWith('{') || text.startsWith('[')) {
-      try {
-        root = jsonDecode(text);
-      } on Object {
-        root = null;
-      }
+      root = text;
     } else if (text.contains('<')) {
       root = _soFurryEmbeddedJson(text);
     }
@@ -335,9 +517,15 @@ List<Object?> _soFurryEmbeddedJson(String html) {
   final document = parse(html);
   for (final script in document.querySelectorAll('script')) {
     final String text = script.text.trim();
-    if (!text.startsWith('{') && !text.startsWith('[')) continue;
+    final int start = text.indexOf('[');
+    final String candidate = text.startsWith('{') || text.startsWith('[')
+        ? text.split('\n').first
+        : start >= 0
+        ? text.substring(start).split('\n').first
+        : '';
+    if (candidate.isEmpty) continue;
     try {
-      found.add(jsonDecode(text));
+      found.add(jsonDecode(candidate));
     } on Object {
       continue;
     }
@@ -380,15 +568,151 @@ List<Post> soFurryPostsFromDetailHtml(
   final String? image =
       _soFurryLargestHtmlImage(document) ?? soFurryMediaUrl(meta('og:image'));
   final String? title = meta('og:title');
-  if (listPost != null && image != null && image.isNotEmpty) {
+  // Author byline: prefer a /u/<handle> link whose text is not
+  // navigation chrome; register its avatar image when present.
+  String? htmlHandle;
+  String? htmlAvatar;
+  const Set<String> navLabels = {
+    'profile',
+    'my profile',
+    'account',
+    'settings',
+    'home',
+    'browse',
+    'upload',
+    'log in',
+    'sign up',
+    'logout',
+    'messages',
+    'notifications',
+  };
+  for (final anchor in document.querySelectorAll('a[href]')) {
+    final RegExpMatch? match = RegExp(
+      r'/u/([A-Za-z0-9_.-]+)',
+    ).firstMatch(anchor.attributes['href'] ?? '');
+    if (match == null) continue;
+    final String label = anchor.text
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim()
+        .toLowerCase();
+    if (navLabels.contains(label)) continue;
+    htmlHandle = match.group(1);
+    for (final img in anchor.querySelectorAll('img[src]')) {
+      final String src = img.attributes['src'] ?? '';
+      if (src.toLowerCase().contains('avatar')) htmlAvatar = src;
+    }
+    break;
+  }
+  if (htmlHandle != null && htmlAvatar != null) {
+    _registerSoFurryAvatar(htmlHandle, {'avatarUrl': htmlAvatar});
+  }
+  final String pageText = (document.body?.text ?? '').replaceAll(
+    RegExp(r'\s+'),
+    ' ',
+  );
+  int statOf(List<String> names) {
+    for (final String name in names) {
+      final RegExpMatch? m = RegExp(
+        '([\\d,]+)\\s+$name\\b',
+        caseSensitive: false,
+      ).firstMatch(pageText);
+      final int? v = m == null
+          ? null
+          : int.tryParse(m.group(1)!.replaceAll(',', ''));
+      if (v != null) return v;
+    }
+    return 0;
+  }
+
+  final DateTime? htmlDate = _dateOrNull(
+    document.querySelector('time[datetime]')?.attributes['datetime'] ??
+        meta('article:published_time'),
+  );
+  final RegExpMatch? dims = RegExp(
+    r'\b(\d{2,5})\s*[x×]\s*(\d{2,5})\b',
+  ).firstMatch(pageText);
+  final List<String> htmlTags = [
+    for (final anchor in document.querySelectorAll('a[href]'))
+      if (RegExp(r'/tags?/').hasMatch(anchor.attributes['href'] ?? ''))
+        anchor.text.trim(),
+  ].where((t) => t.isNotEmpty && t.length <= 60).toSet().toList();
+  if (image != null && image.isNotEmpty) {
+    final Post base =
+        listPost ??
+        Post(
+          id: soFurryPostId(submissionId),
+          file: image,
+          sample: image,
+          preview: image,
+          width: 400,
+          height: 400,
+          ext: _extensionOf(image, 'png'),
+          size: 0,
+          variants: null,
+          tags: const {'general': <String>[]},
+          uploaderId: 0,
+          uploaderName: htmlHandle,
+          createdAt: DateTime.fromMillisecondsSinceEpoch(0),
+          updatedAt: null,
+          score: 0,
+          vote: null,
+          isDeleted: false,
+          rating: Rating.e,
+          favCount: 0,
+          isFavorited: false,
+          commentCount: 0,
+          description: title ?? '',
+          sources: [soFurryPostUrl(submissionId)],
+          pools: null,
+          relationships: const Relationships(
+            parentId: null,
+            hasChildren: false,
+            hasActiveChildren: null,
+            children: [],
+          ),
+        );
+    final String? handle = htmlHandle ?? base.uploaderName;
     return [
-      listPost.copyWith(
+      base.copyWith(
         file: image,
         sample: image,
-        preview: listPost.preview ?? image,
-        description: listPost.description.isNotEmpty
-            ? listPost.description
+        preview: base.preview ?? image,
+        width:
+            int.tryParse(dims?.group(1) ?? '') ??
+            (base.width != 400 ? base.width : 400),
+        height:
+            int.tryParse(dims?.group(2) ?? '') ??
+            (base.height != 400 ? base.height : 400),
+        uploaderName: handle,
+        uploaderId: handle == null ? base.uploaderId : soFurryUserId(handle),
+        createdAt:
+            htmlDate ??
+            (base.createdAt.millisecondsSinceEpoch == 0
+                ? DateTime.fromMillisecondsSinceEpoch(1)
+                : base.createdAt),
+        score: statOf(const ['views', 'view']) != 0
+            ? statOf(const ['views', 'view'])
+            : base.score,
+        favCount: statOf(const ['likes', 'like', 'favorites']) != 0
+            ? statOf(const ['likes', 'like', 'favorites'])
+            : base.favCount,
+        commentCount: statOf(const ['comments', 'comment']) != 0
+            ? statOf(const ['comments', 'comment'])
+            : base.commentCount,
+        tags: {
+          'general': {
+            ...(base.tags['general'] ?? const <String>[]),
+            ...htmlTags,
+          }.toList(),
+          if (handle != null) 'artist': [handle],
+        },
+        description: base.description.isNotEmpty
+            ? base.description
             : (title ?? ''),
+        sources: [
+          soFurryPostUrl(submissionId),
+          if (handle != null) soFurryUserUrl(handle),
+        ],
         // Non-null pools mark a completed detail. Without this
         // the merged post stayed a list partial and the detail
         // page showed its skeleton forever even though this
@@ -704,11 +1028,27 @@ bool _anyHasNextPage(Object? value, int depth) {
     }
     final String cardText = cleanText(card.text);
     if (authorName == null) {
-      authorName = RegExp(
+      final String? byName = RegExp(
         r'\bby\s+([A-Za-z0-9_.-]{2,40})\b',
         caseSensitive: false,
       ).firstMatch(cardText)?.group(1);
-      authorHandle ??= authorName;
+      // "Into the Field by the ..." parsed the author as
+      // "the" (phone evidence 2026-12-09): stopwords are
+      // never handles.
+      if (byName != null &&
+          !const {
+            'the',
+            'a',
+            'an',
+            'and',
+            'by',
+            'on',
+            'in',
+            'of',
+          }.contains(byName.toLowerCase())) {
+        authorName = byName;
+        authorHandle ??= authorName;
+      }
     }
     final int? ratingValue =
         RegExp(r'\badult\b', caseSensitive: false).hasMatch(cardText)
@@ -861,20 +1201,29 @@ Post? soFurryPostFromItem(Map<String, dynamic> item) {
         (music ? _firstMediaUrl(author, _avatarKeys) : display);
     final Map<String, dynamic> meta = _map(first['meta']);
     registerSoFurryPostRef(SoFurryPostRef(submissionId: submissionId));
+    _registerSoFurryAvatar(handle, author);
     return Post(
       id: soFurryPostId(submissionId),
       file: display ?? cover ?? thumb,
       sample: cover ?? display ?? thumb,
       preview: thumb,
-      width: _intOrNull(meta['width']) ?? 400,
-      height: _intOrNull(meta['height']) ?? 400,
+      width:
+          _intOrNull(meta['width']) ??
+          _intOrNull(first['width']) ??
+          _intOrNull(item['width']) ??
+          400,
+      height:
+          _intOrNull(meta['height']) ??
+          _intOrNull(first['height']) ??
+          _intOrNull(item['height']) ??
+          400,
       ext: writing
           ? 'txt'
           : _extensionOf(
               display ?? cover,
               _string(first['extension']) ?? (music ? 'mp3' : 'png'),
             ),
-      size: 0,
+      size: _stat(item, const ['size', 'fileSize', 'bytes']),
       variants: null,
       tags: {
         'general': _tags(item['tags']),
@@ -882,15 +1231,28 @@ Post? soFurryPostFromItem(Map<String, dynamic> item) {
       },
       uploaderId: handle == null ? 0 : soFurryUserId(handle),
       uploaderName: handle ?? authorDisplay,
-      createdAt: _date(item['publishedAt'] ?? item['createdAt']),
+      createdAt: _date(
+        item['publishedAt'] ?? item['createdAt'] ?? item['date'],
+      ),
       updatedAt: null,
-      score: 0,
+      score: _stat(item, const ['views', 'viewCount', 'score']),
       vote: null,
       isDeleted: false,
       rating: _rating(item['rating']),
-      favCount: _int(item['likes'] ?? item['likeCount']),
-      isFavorited: false,
-      commentCount: _int(item['comments'] ?? item['commentCount']),
+      favCount: _stat(item, const [
+        'likes',
+        'likeCount',
+        'favorites',
+        'favCount',
+      ]),
+      isFavorited: _boolStat(item, const [
+        'liked',
+        'isLiked',
+        'favorited',
+        'isFavorited',
+        'viewerLiked',
+      ]),
+      commentCount: _stat(item, const ['comments', 'commentCount']),
       description:
           _string(item['title']) ??
           _string(item['name']) ??
@@ -961,6 +1323,7 @@ List<Post> soFurryPostsFromDetail(
   final Map<String, dynamic> author = _map(submission['author']);
   final String? handle =
       soFurryAuthorHandle(submission) ?? listPost?.uploaderName;
+  _registerSoFurryAvatar(handle, author);
   final bool writing = soFurryIsWriting(
     submission['type'],
     submission['category'],
@@ -1031,8 +1394,22 @@ List<Post> soFurryPostsFromDetail(
         file: display ?? cover ?? thumb ?? listPost?.file,
         sample: cover ?? display ?? thumb ?? listPost?.sample,
         preview: listPost?.preview ?? thumb ?? cover ?? display,
-        width: _intOrNull(meta['width']) ?? listPost?.width ?? 400,
-        height: _intOrNull(meta['height']) ?? listPost?.height ?? 400,
+        width:
+            _intOrNull(meta['width']) ??
+            _intOrNull(file['width']) ??
+            _intOrNull(submission['width']) ??
+            (listPost != null && listPost.width != 400
+                ? listPost.width
+                : null) ??
+            400,
+        height:
+            _intOrNull(meta['height']) ??
+            _intOrNull(file['height']) ??
+            _intOrNull(submission['height']) ??
+            (listPost != null && listPost.height != 400
+                ? listPost.height
+                : null) ??
+            400,
         ext: writing
             ? 'txt'
             : _extensionOf(
@@ -1041,25 +1418,61 @@ List<Post> soFurryPostsFromDetail(
                     listPost?.ext ??
                     (music ? 'mp3' : 'png'),
               ),
-        size: 0,
+        size: _stat(submission, const ['size', 'fileSize', 'bytes']) != 0
+            ? _stat(submission, const ['size', 'fileSize', 'bytes'])
+            : (listPost?.size ?? 0),
         variants: null,
         tags: {
-          'general': _tags(submission['tags']),
+          'general': {
+            ..._tags(submission['tags']),
+            ...(listPost?.tags['general'] ?? const <String>[]),
+          }.toList(),
           if (handle != null) 'artist': [handle],
         },
         uploaderId: handle == null ? 0 : soFurryUserId(handle),
         uploaderName: handle,
-        createdAt: _date(submission['publishedAt'] ?? submission['createdAt']),
+        createdAt: _dateOrFallback(
+          submission['publishedAt'] ??
+              submission['createdAt'] ??
+              submission['date'],
+          listPost?.createdAt,
+        ),
         updatedAt: null,
-        score: 0,
+        score: _stat(submission, const ['views', 'viewCount', 'score']) != 0
+            ? _stat(submission, const ['views', 'viewCount', 'score'])
+            : (listPost?.score ?? 0),
         vote: null,
         isDeleted: false,
-        rating: _rating(submission['rating']),
-        favCount: _int(submission['likes'] ?? submission['likeCount']),
-        isFavorited: false,
-        commentCount: _int(
-          submission['comments'] ?? submission['commentCount'],
-        ),
+        rating: submission['rating'] == null && listPost != null
+            ? listPost.rating
+            : _rating(submission['rating']),
+        favCount:
+            _stat(submission, const [
+                  'likes',
+                  'likeCount',
+                  'favorites',
+                  'favCount',
+                ]) !=
+                0
+            ? _stat(submission, const [
+                'likes',
+                'likeCount',
+                'favorites',
+                'favCount',
+              ])
+            : (listPost?.favCount ?? 0),
+        isFavorited:
+            _boolStat(submission, const [
+              'liked',
+              'isLiked',
+              'favorited',
+              'isFavorited',
+              'viewerLiked',
+            ]) ||
+            (listPost?.isFavorited ?? false),
+        commentCount: _stat(submission, const ['comments', 'commentCount']) != 0
+            ? _stat(submission, const ['comments', 'commentCount'])
+            : (listPost?.commentCount ?? 0),
         description: descriptionParts.join('\n\n'),
         sources: [
           soFurryPostUrl(id),

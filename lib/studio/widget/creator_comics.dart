@@ -2,6 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:e1547/app/app.dart';
+import 'package:e1547/client/client.dart';
+import 'package:e1547/post/post.dart';
+import 'package:e1547/studio/data/links.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/data/manual_published.dart';
 import 'package:e1547/studio/data/note.dart';
@@ -29,10 +32,27 @@ class CreatorComicPage {
     this.postUrl,
     this.fileName,
     this.manualWorkId,
+    this.previewUrl,
+    this.sampleUrl,
+    this.fullUrl,
+    this.artist,
+    this.host,
+    this.sourcePostId,
   });
   final String title;
   final String? imageUrl;
   final String? postUrl;
+
+  /// Persisted media tiers from the source post, so the grid
+  /// shows the real thumbnail without re-resolving the post
+  /// link (pool imports used to store only "Post <id>" titles
+  /// and rendered folder tiles — phone evidence 2026-12-09).
+  final String? previewUrl;
+  final String? sampleUrl;
+  final String? fullUrl;
+  final String? artist;
+  final String? host;
+  final int? sourcePostId;
 
   /// Stored local file name (notes folder), from the picker.
   final String? fileName;
@@ -50,18 +70,39 @@ class CreatorComicPage {
     String? fileName,
     int? manualWorkId,
     bool clearManualWork = false,
+    String? previewUrl,
+    String? sampleUrl,
+    String? fullUrl,
+    String? artist,
+    String? host,
+    int? sourcePostId,
   }) => CreatorComicPage(
     title: title ?? this.title,
     imageUrl: imageUrl ?? this.imageUrl,
     postUrl: postUrl ?? this.postUrl,
     fileName: fileName ?? this.fileName,
     manualWorkId: clearManualWork ? null : (manualWorkId ?? this.manualWorkId),
+    previewUrl: previewUrl ?? this.previewUrl,
+    sampleUrl: sampleUrl ?? this.sampleUrl,
+    fullUrl: fullUrl ?? this.fullUrl,
+    artist: artist ?? this.artist,
+    host: host ?? this.host,
+    sourcePostId: sourcePostId ?? this.sourcePostId,
   );
 
+  /// Grid thumbnail: persisted preview first, then sample,
+  /// full, legacy imageUrl, and only then the post link
+  /// resolver.
   NoteImage? get image => fileName != null
       ? NoteImage.file(fileName!)
+      : previewUrl != null
+      ? NoteImage.url(previewUrl!)
+      : sampleUrl != null
+      ? NoteImage.url(sampleUrl!)
       : imageUrl != null
       ? NoteImage.url(imageUrl!)
+      : fullUrl != null
+      ? NoteImage.url(fullUrl!)
       : postUrl != null
       ? NoteImage.post(postUrl!)
       : null;
@@ -72,6 +113,12 @@ class CreatorComicPage {
     'postUrl': postUrl,
     'fileName': fileName,
     'manualWorkId': manualWorkId,
+    'previewUrl': previewUrl,
+    'sampleUrl': sampleUrl,
+    'fullUrl': fullUrl,
+    'artist': artist,
+    'host': host,
+    'sourcePostId': sourcePostId,
   };
   factory CreatorComicPage.fromJson(Map<String, dynamic> j) => CreatorComicPage(
     title: '${j['title'] ?? ''}',
@@ -79,6 +126,12 @@ class CreatorComicPage {
     postUrl: j['postUrl'] as String?,
     fileName: j['fileName'] as String?,
     manualWorkId: (j['manualWorkId'] as num?)?.toInt(),
+    previewUrl: j['previewUrl'] as String?,
+    sampleUrl: j['sampleUrl'] as String?,
+    fullUrl: j['fullUrl'] as String?,
+    artist: j['artist'] as String?,
+    host: j['host'] as String?,
+    sourcePostId: (j['sourcePostId'] as num?)?.toInt(),
   );
 }
 
@@ -285,6 +338,132 @@ class CreatorComic {
   );
 }
 
+/// One imported pool page from a loaded source [Post]:
+/// preview/sample/full, title, artist, host and source id all
+/// persist, so grid, cover and reader never depend on
+/// re-resolving the post link.
+CreatorComicPage creatorComicPageFromPost(
+  Post post, {
+  required String host,
+  String? title,
+}) {
+  final String? artist = post.tags['artist']?.firstOrNull ?? post.uploaderName;
+  final String descriptionTitle = post.description.split('\n').first.trim();
+  return CreatorComicPage(
+    title:
+        title ??
+        (descriptionTitle.isNotEmpty && descriptionTitle.length <= 120
+            ? descriptionTitle
+            : 'Post ${post.id}'),
+    imageUrl: post.file ?? post.sample ?? post.preview,
+    postUrl: postPageUrl(post: post, host: host),
+    previewUrl: post.preview,
+    sampleUrl: post.sample,
+    fullUrl: post.file,
+    artist: artist,
+    host: host,
+    sourcePostId: post.id,
+  );
+}
+
+/// Backfills pages of comics imported before media tiers were
+/// persisted: a `pool:<host>:<id>` comic whose pages are only
+/// "Post <id>" titles gains host, source id and the canonical
+/// post URL, so the grid resolver can show the real thumbnail.
+/// Order, chapters and relations are untouched.
+CreatorComic backfillCreatorComic(CreatorComic comic) {
+  final RegExpMatch? poolKey = RegExp(
+    r'^pool:([^:]+):(\d+)$',
+  ).firstMatch(comic.sourceKey ?? comic.id);
+  CreatorComicPage fix(CreatorComicPage page) {
+    if (page.previewUrl != null || page.postUrl != null) return page;
+    final RegExpMatch? titleMatch = RegExp(
+      r'^Post (\d+)$',
+    ).firstMatch(page.title.trim());
+    final int? postId =
+        page.sourcePostId ??
+        (titleMatch == null ? null : int.tryParse(titleMatch.group(1)!));
+    final String? host = page.host ?? poolKey?.group(1);
+    if (postId == null || host == null) return page;
+    return page.copyWith(
+      host: host,
+      sourcePostId: postId,
+      postUrl: manualPublishedUrl(host: host, postId: postId),
+    );
+  }
+
+  List<CreatorComicChapter> fixChapters(List<CreatorComicChapter> chapters) => [
+    for (final CreatorComicChapter chapter in chapters)
+      chapter.copyWith(
+        pages: [for (final CreatorComicPage p in chapter.pages) fix(p)],
+        children: fixChapters(chapter.children),
+      ),
+  ];
+  final List<CreatorComicPage> pages = [
+    for (final CreatorComicPage p in comic.pages) fix(p),
+  ];
+  return comic.copyWith(
+    pages: pages,
+    chapters: fixChapters(comic.chapters),
+    coverUrl:
+        comic.coverUrl ??
+        pages.firstOrNull?.previewUrl ??
+        pages.firstOrNull?.sampleUrl,
+  );
+}
+
+/// Merges freshly imported [incoming] pages into [existing]
+/// (same sourceKey re-send): enriched media/metadata fills
+/// gaps by source id, then by position; existing order,
+/// chapters, relations and manual links survive.
+CreatorComic mergeCreatorComicImport(
+  CreatorComic existing,
+  CreatorComic incoming,
+) {
+  CreatorComicPage enrich(CreatorComicPage page, int index) {
+    CreatorComicPage? match;
+    for (final CreatorComicPage candidate in incoming.pages) {
+      if (page.sourcePostId != null &&
+          candidate.sourcePostId == page.sourcePostId) {
+        match = candidate;
+        break;
+      }
+    }
+    match ??= index < incoming.pages.length ? incoming.pages[index] : null;
+    if (match == null) return page;
+    return page.copyWith(
+      title: page.title.startsWith('Post ') && match.title.isNotEmpty
+          ? match.title
+          : page.title,
+      imageUrl: page.imageUrl ?? match.imageUrl,
+      postUrl: page.postUrl ?? match.postUrl,
+      previewUrl: page.previewUrl ?? match.previewUrl,
+      sampleUrl: page.sampleUrl ?? match.sampleUrl,
+      fullUrl: page.fullUrl ?? match.fullUrl,
+      artist: page.artist ?? match.artist,
+      host: page.host ?? match.host,
+      sourcePostId: page.sourcePostId ?? match.sourcePostId,
+    );
+  }
+
+  final List<CreatorComicPage> pages = [
+    for (int i = 0; i < existing.pages.length; i++)
+      enrich(existing.pages[i], i),
+    // Pages the pool gained since the first import append in
+    // pool order; nothing existing moves.
+    for (final CreatorComicPage candidate in incoming.pages)
+      if (candidate.sourcePostId != null &&
+          !existing.pages.any((p) => p.sourcePostId == candidate.sourcePostId))
+        candidate,
+  ];
+  return existing.copyWith(
+    pages: pages,
+    coverUrl:
+        existing.coverUrl ?? incoming.coverUrl ?? pages.firstOrNull?.previewUrl,
+    nsfw: existing.nsfw || incoming.nsfw,
+  );
+}
+
 /// Pure chapter-tree helpers (unit-tested): find, update,
 /// remove, flatten with depth, and cycle-safe moves. A chapter
 /// can never be moved into itself or a descendant.
@@ -397,9 +576,17 @@ class CreatorComicsStore {
   /// Returns true when added.
   static Future<bool> add(CreatorComic comic) async {
     final List<CreatorComic> list = await all();
-    if (comic.sourceKey != null &&
-        list.any((c) => c.sourceKey == comic.sourceKey)) {
-      return false;
+    if (comic.sourceKey != null) {
+      final int existing = list.indexWhere(
+        (c) => c.sourceKey == comic.sourceKey,
+      );
+      if (existing >= 0) {
+        // Re-sending a pool backfills thumbnails/metadata into
+        // the existing comic instead of duplicating it.
+        list[existing] = mergeCreatorComicImport(list[existing], comic);
+        await _save();
+        return false;
+      }
     }
     list.add(comic);
     await _save();
@@ -895,8 +1082,120 @@ class CreatorComicReaderPage extends StatefulWidget {
 }
 
 class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
-  late CreatorComic _comic = widget.comic;
+  late CreatorComic _comic = backfillCreatorComic(widget.comic);
   String? _chapterId;
+  bool _resolving = false;
+  String? _resolveError;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _resolveMissing());
+  }
+
+  /// Pages imported before media tiers persisted resolve by
+  /// host + source post id through the active source client
+  /// and persist preview/sample/full, so grid and reader both
+  /// show the real image next time without re-resolving.
+  Future<void> _resolveMissing() async {
+    if (_resolving || !mounted) return;
+    final Client client = context.read<Client>();
+    final String activeHost = client.identity.host;
+    bool missing(CreatorComicPage page) =>
+        page.fileName == null &&
+        page.fullUrl == null &&
+        page.sampleUrl == null &&
+        page.previewUrl == null &&
+        page.imageUrl == null &&
+        page.sourcePostId != null &&
+        (page.host == null || page.host == activeHost);
+    final List<int> ids = [];
+    void collect(List<CreatorComicPage> pages) {
+      for (final CreatorComicPage page in pages) {
+        if (missing(page)) ids.add(page.sourcePostId!);
+      }
+    }
+
+    collect(_comic.pages);
+    void collectChapters(List<CreatorComicChapter> chapters) {
+      for (final CreatorComicChapter chapter in chapters) {
+        collect(chapter.pages);
+        collectChapters(chapter.children);
+      }
+    }
+
+    collectChapters(_comic.chapters);
+    if (ids.isEmpty) return;
+    setState(() {
+      _resolving = true;
+      _resolveError = null;
+    });
+    try {
+      final List<Post> posts = await client.posts.byIds(ids: ids);
+      final Map<int, Post> byId = {
+        for (final Post post in posts) post.id: post,
+      };
+      CreatorComicPage enrich(CreatorComicPage page) {
+        final Post? post = page.sourcePostId == null
+            ? null
+            : byId[page.sourcePostId];
+        if (post == null) return page;
+        final CreatorComicPage fresh = creatorComicPageFromPost(
+          post,
+          host: page.host ?? activeHost,
+        );
+        return page.copyWith(
+          title: page.title.startsWith('Post ') ? fresh.title : page.title,
+          imageUrl: page.imageUrl ?? fresh.imageUrl,
+          postUrl: page.postUrl ?? fresh.postUrl,
+          previewUrl: page.previewUrl ?? fresh.previewUrl,
+          sampleUrl: page.sampleUrl ?? fresh.sampleUrl,
+          fullUrl: page.fullUrl ?? fresh.fullUrl,
+          artist: page.artist ?? fresh.artist,
+          host: page.host ?? fresh.host,
+        );
+      }
+
+      List<CreatorComicChapter> enrichChapters(
+        List<CreatorComicChapter> chapters,
+      ) => [
+        for (final CreatorComicChapter chapter in chapters)
+          chapter.copyWith(
+            pages: [for (final CreatorComicPage p in chapter.pages) enrich(p)],
+            children: enrichChapters(chapter.children),
+          ),
+      ];
+      final List<CreatorComicPage> pages = [
+        for (final CreatorComicPage p in _comic.pages) enrich(p),
+      ];
+      final CreatorComic updated = _comic.copyWith(
+        pages: pages,
+        chapters: enrichChapters(_comic.chapters),
+        coverUrl:
+            _comic.coverUrl ??
+            pages.firstOrNull?.previewUrl ??
+            pages.firstOrNull?.sampleUrl,
+      );
+      if (!mounted) return;
+      setState(() => _comic = updated);
+      await CreatorComicsStore.update(updated);
+      if (posts.isEmpty && mounted) {
+        setState(
+          () => _resolveError =
+              'Could not resolve page images from $activeHost. '
+              'Check the connection/source and retry.',
+        );
+      }
+    } on Object catch (error) {
+      if (mounted) {
+        setState(
+          () => _resolveError = 'Could not resolve page images: $error. Retry.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _resolving = false);
+    }
+  }
 
   CreatorComicChapter? get _chapter => _chapterId == null
       ? null
@@ -996,6 +1295,17 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
       ),
       body: Column(
         children: [
+          if (_resolving) const LinearProgressIndicator(minHeight: 2),
+          if (_resolveError != null)
+            MaterialBanner(
+              content: Text(_resolveError!),
+              actions: [
+                TextButton(
+                  onPressed: _resolveMissing,
+                  child: const Text('Retry'),
+                ),
+              ],
+            ),
           if (_chapterId == null) _relationsBar(context),
           Expanded(
             child: chapters.isEmpty && pages.isEmpty
@@ -1697,20 +2007,23 @@ class _ComicPoolReaderPageState extends State<_ComicPoolReaderPage> {
     if (page.fileName != null) {
       return _LocalComicImage(fileName: page.fileName!);
     }
-    if (page.imageUrl != null) {
-      return Image.network(
-        page.imageUrl!,
-        fit: BoxFit.contain,
-        errorBuilder: (context, error, stackTrace) =>
-            const Icon(Icons.image_not_supported, color: Colors.white),
-      );
+    final String? url =
+        page.fullUrl ?? page.sampleUrl ?? page.imageUrl ?? page.previewUrl;
+    if (url != null) {
+      return _ReaderNetworkImage(url: url);
     }
     if (page.postUrl != null) {
       // Post link resolved to its real image by the shared
       // cover resolver; tap opens the post.
       return CoverImage(image: NoteImage.post(page.postUrl!));
     }
-    return const Icon(Icons.auto_stories, color: Colors.white, size: 64);
+    return _ReaderError(
+      message:
+          'This page has no resolved image yet'
+          '${page.host == null ? '' : ' (${page.host} post ${page.sourcePostId})'}. '
+          'Go back to the grid to resolve it, or re-send the '
+          'pool to Comics.',
+    );
   }
 }
 
@@ -1746,6 +2059,66 @@ class _LocalComicImageState extends State<_LocalComicImage> {
               const Icon(Icons.image_not_supported, color: Colors.white),
         );
       },
+    );
+  }
+}
+
+class _ReaderNetworkImage extends StatefulWidget {
+  const _ReaderNetworkImage({required this.url});
+  final String url;
+  @override
+  State<_ReaderNetworkImage> createState() => _ReaderNetworkImageState();
+}
+
+class _ReaderNetworkImageState extends State<_ReaderNetworkImage> {
+  int _attempt = 0;
+  @override
+  Widget build(BuildContext context) {
+    return Image.network(
+      widget.url,
+      key: ValueKey('${widget.url}#$_attempt'),
+      fit: BoxFit.contain,
+      loadingBuilder: (context, child, progress) => progress == null
+          ? child
+          : const Center(child: CircularProgressIndicator(color: Colors.white)),
+      errorBuilder: (context, error, stackTrace) => _ReaderError(
+        message: 'Could not load this page image.',
+        onRetry: () => setState(() => _attempt++),
+      ),
+    );
+  }
+}
+
+class _ReaderError extends StatelessWidget {
+  const _ReaderError({required this.message, this.onRetry});
+  final String message;
+  final VoidCallback? onRetry;
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              Icons.image_not_supported,
+              color: Colors.white,
+              size: 64,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              message,
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.white),
+            ),
+            if (onRetry != null) ...[
+              const SizedBox(height: 12),
+              FilledButton(onPressed: onRetry, child: const Text('Retry')),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }

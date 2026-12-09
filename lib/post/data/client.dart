@@ -2130,11 +2130,17 @@ class PostClient {
     _throwIfFursuitDb('Server-side favorites');
     if (_isTailspace) {
       final String? username = identity.username;
+      if (!hasCustomHostSession(identity.headers)) {
+        throw const TailspaceException(
+          'Tailspace saved comics need the website session: '
+          'open your Tailspace account, choose Sign in, and '
+          'save the session manually with the checkmark.',
+        );
+      }
       if (username == null || username.isEmpty) {
         throw const TailspaceException(
-          'Tailspace saved comics need sign-in: add Tailspace '
-          'as a Custom Host, choose Sign in, and save the '
-          'website session manually.',
+          'Tailspace saved comics need your username on the '
+          'signed-in Tailspace account.',
         );
       }
       return _searchTailspace(
@@ -2222,6 +2228,8 @@ class PostClient {
   }
 
   Future<void> addFavorite(int postId) {
+    if (_isSoFurry) return _soFurrySetLike(postId, like: true);
+    if (_isTailspace) return _tailspaceSetFavorite(postId, favorite: true);
     if (_isPixiv) return _pixivSetBookmark(postId, bookmark: true);
     if (_isBluesky) return _blueskySetLike(postId, like: true);
     if (_isDeviantArt) return _deviantArtSetFavourited(postId, true);
@@ -2253,6 +2261,8 @@ class PostClient {
   }
 
   Future<void> removeFavorite(int postId) {
+    if (_isSoFurry) return _soFurrySetLike(postId, like: false);
+    if (_isTailspace) return _tailspaceSetFavorite(postId, favorite: false);
     if (_isPixiv) return _pixivSetBookmark(postId, bookmark: false);
     if (_isBluesky) return _blueskySetLike(postId, like: false);
     if (_isDeviantArt) return _deviantArtSetFavourited(postId, false);
@@ -3778,6 +3788,201 @@ class PostClient {
       }
     }
     return parsed.posts.where((post) => seen.add(post.id)).toList();
+  }
+
+  /// Website-session like/favorite through a form the site
+  /// itself served on the detail page. No guessed endpoints,
+  /// never `/api/`, cookies only to the site's own hosts, and
+  /// success is only reported when the re-read detail page
+  /// confirms the new state (opposite toggle or state marker).
+  Future<void> _webFormSetFavorite({
+    required String detailUrl,
+    required bool want,
+    required String siteName,
+    String? cookie,
+    List<String> keywords = const [
+      'like',
+      'favorite',
+      'favourite',
+      'bookmark',
+      'save',
+    ],
+  }) async {
+    Future<String> fetchDetail() async {
+      final Response response = await dio.get(
+        detailUrl,
+        options: Options(
+          responseType: ResponseType.plain,
+          headers: {if (cookie != null && cookie.isNotEmpty) 'Cookie': cookie},
+          validateStatus: (status) => status != null && status < 500,
+        ),
+      );
+      if ((response.statusCode ?? 200) >= 400) {
+        throw UnsupportedError(
+          '$siteName answered HTTP ${response.statusCode} for '
+          'the detail page; the favorite was not changed.',
+        );
+      }
+      return '${response.data ?? ''}';
+    }
+
+    final String html = await fetchDetail();
+    final List<WebSessionForm> forms = webSessionForms(
+      html,
+      baseUrl: detailUrl,
+      keywords: keywords,
+    );
+    final WebSessionForm? form = pickWebSessionToggleForm(forms, want: want);
+    if (form == null) {
+      throw UnsupportedError(
+        'Your $siteName website session is connected, but the '
+        'detail page served no verifiable '
+        '${want ? 'like/favorite' : 'unlike/unfavorite'} form '
+        'the app can submit safely (no guessed routes, never '
+        '/api/). Use the button on $siteName instead; reading '
+        'with your session still works.',
+      );
+    }
+    final Response response = form.isPost
+        ? await dio.post(
+            form.url,
+            data: form.fields,
+            options: Options(
+              contentType: Headers.formUrlEncodedContentType,
+              responseType: ResponseType.plain,
+              headers: {
+                if (cookie != null && cookie.isNotEmpty) 'Cookie': cookie,
+                'Referer': detailUrl,
+              },
+              validateStatus: (status) => status != null && status < 500,
+              followRedirects: false,
+            ),
+          )
+        : await dio.get(
+            form.url,
+            queryParameters: form.fields,
+            options: Options(
+              responseType: ResponseType.plain,
+              headers: {
+                if (cookie != null && cookie.isNotEmpty) 'Cookie': cookie,
+                'Referer': detailUrl,
+              },
+              validateStatus: (status) => status != null && status < 500,
+              followRedirects: false,
+            ),
+          );
+    final int status = response.statusCode ?? 0;
+    if (status >= 400) {
+      throw UnsupportedError(
+        '$siteName refused the ${want ? 'like' : 'unlike'} '
+        '(HTTP $status); nothing was changed. Refresh the '
+        'website session manually if it expired.',
+      );
+    }
+    // Verify on the re-read detail page; never promise a
+    // success the site did not confirm.
+    final String after = await fetchDetail();
+    final List<WebSessionForm> afterForms = webSessionForms(
+      after,
+      baseUrl: detailUrl,
+      keywords: keywords,
+    );
+    final WebSessionForm? opposite = pickWebSessionToggleForm(
+      afterForms,
+      want: !want,
+    );
+    final String lower = after.toLowerCase();
+    final bool marker = want
+        ? lower.contains('aria-pressed="true"') ||
+              RegExp(
+                r'\b(liked|favorited|favourited|saved|bookmarked)\b',
+              ).hasMatch(lower)
+        : opposite != null;
+    if (!marker && opposite == null) {
+      throw UnsupportedError(
+        '$siteName did not confirm the '
+        '${want ? 'like' : 'unlike'} on the detail page, so '
+        'the app is not claiming success. Check it on '
+        '$siteName; your website session is connected.',
+      );
+    }
+  }
+
+  Future<void> _soFurrySetLike(int postId, {required bool like}) async {
+    final String? cookie = soFurryWebsiteCookie(identity.headers);
+    if (cookie == null || cookie.isEmpty) {
+      throw UnsupportedError(
+        'SoFurry likes need the website session (the PAT/OAuth '
+        'Bearer token is never mixed with cookies). Open Edit '
+        'account and use "Sign in on the website", saving '
+        'manually with the checkmark.',
+      );
+    }
+    SoFurryPostRef? ref = soFurryPostRefForId(postId);
+    if (ref == null) {
+      final Post? cached = _soFurryPosts[postId];
+      for (final String source in cached?.sources ?? const <String>[]) {
+        final SoFurryLink? parsed = parseSoFurryLink(source);
+        if (parsed?.submissionId != null) {
+          ref = SoFurryPostRef(submissionId: parsed!.submissionId!);
+          break;
+        }
+      }
+    }
+    if (ref == null) {
+      throw UnsupportedError(
+        'That SoFurry submission is not loaded yet; open it '
+        'from a gallery first, then like it.',
+      );
+    }
+    await _webFormSetFavorite(
+      detailUrl: soFurryPostUrl(ref.submissionId),
+      want: like,
+      siteName: 'SoFurry',
+      cookie: cookie,
+    );
+    final Post? cached = _soFurryPosts[postId];
+    if (cached != null) {
+      _soFurryPosts[postId] = cached.copyWith(
+        isFavorited: like,
+        favCount: (cached.favCount + (like ? 1 : -1)).clamp(0, 1 << 31),
+      );
+    }
+  }
+
+  Future<void> _tailspaceSetFavorite(
+    int postId, {
+    required bool favorite,
+  }) async {
+    if (!hasCustomHostSession(identity.headers)) {
+      throw UnsupportedError(
+        'Tailspace favorites need the website session: open '
+        'your Tailspace account, choose Sign in, and save the '
+        'session manually with the checkmark.',
+      );
+    }
+    final Post? cached = _tailspacePosts[postId];
+    String? url = cached?.sources.firstOrNull;
+    url ??= isTailspacePostId(postId)
+        ? tailspacePostUrlForId(postId)
+        : tailspaceComicUrlForId(postId);
+    if (url == null) {
+      throw UnsupportedError(
+        'That Tailspace work is not loaded yet; open it from '
+        'a gallery first, then favorite it.',
+      );
+    }
+    await _webFormSetFavorite(
+      detailUrl: url,
+      want: favorite,
+      siteName: 'Tailspace',
+    );
+    if (cached != null) {
+      _tailspacePosts[postId] = cached.copyWith(
+        isFavorited: favorite,
+        favCount: (cached.favCount + (favorite ? 1 : -1)).clamp(0, 1 << 31),
+      );
+    }
   }
 
   // ----------------------------------------------------------------

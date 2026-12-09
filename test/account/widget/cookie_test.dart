@@ -7,13 +7,16 @@ void main() {
   group('captureUrlsForHost', () {
     test('a bare host yields the apex and its www variant', () {
       expect(captureUrlsForHost('https://furaffinity.net'), [
-        'https://furaffinity.net',
         'https://www.furaffinity.net',
+        'https://furaffinity.net',
       ]);
     });
 
     test('a www host does not duplicate', () {
+      // www identity also harvests apex-only cookies; the
+      // identity origin stays last so its cookies win.
       expect(captureUrlsForHost('https://www.furaffinity.net'), [
+        'https://furaffinity.net',
         'https://www.furaffinity.net',
       ]);
     });
@@ -49,7 +52,7 @@ void main() {
           'https://furaffinity.net',
           currentUrl: 'https://www.furaffinity.net/login/',
         ),
-        ['https://furaffinity.net', 'https://www.furaffinity.net'],
+        ['https://www.furaffinity.net', 'https://furaffinity.net'],
       );
     });
 
@@ -60,8 +63,8 @@ void main() {
           currentUrl: 'https://example.com/some/page',
         ),
         [
-          'https://furaffinity.net',
           'https://www.furaffinity.net',
+          'https://furaffinity.net',
           'https://example.com',
         ],
       );
@@ -96,14 +99,14 @@ void main() {
           'http://sofurry.com',
           currentUrl: 'https://example.com/',
         ),
-        ['https://sofurry.com', 'https://www.sofurry.com'],
+        ['https://www.sofurry.com', 'https://sofurry.com'],
       );
       expect(
         captureUrlsForHost(
           'https://tailspace.com',
           currentUrl: 'https://example.com/',
         ),
-        ['https://tailspace.com', 'https://www.tailspace.com'],
+        ['https://www.tailspace.com', 'https://tailspace.com'],
       );
     });
   });

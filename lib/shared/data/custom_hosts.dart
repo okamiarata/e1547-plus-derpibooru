@@ -7,6 +7,11 @@
 /// messages, orders and payments are never automated.
 library;
 
+import 'dart:convert';
+
+import 'package:html/dom.dart';
+import 'package:html/parser.dart' show parse;
+
 enum CustomHostSourceId {
   artistAlley,
   furYch,
@@ -836,6 +841,268 @@ bool _isCandidateSessionCookie(String name) {
   ).hasMatch(lower);
 }
 
+/// Internal identity-header key for a website session that
+/// lives in Web Storage instead of cookies (SPA Custom Hosts
+/// such as FurTrack, whose session is a Bearer token the web
+/// app keeps in local/session storage). The value is a JSON
+/// object of storage key -> token. It is never sent as an
+/// HTTP header of its own (Dio strips it); only a source with
+/// a verified Bearer route reads it back.
+const String customHostWebStorageSessionHeader =
+    'x-fluffyhoof-web-storage-session';
+
+/// JavaScript probe shared by the mobile and desktop capture
+/// pages for Custom Host / SoFurry / Tailspace / F-List
+/// website sessions. It returns JSON with the visible page
+/// text, link hrefs, accessible labels and the auth-shaped
+/// Web Storage entries of the current origin only. Visible
+/// text/hrefs replace `outerHTML`: SPA bundles carry strings
+/// like "dashboard"/"logout" in script code even for guests,
+/// which must never count as login proof. Values are only
+/// read on the site the user is signing in on, are never
+/// logged, and are saved only when the user taps the lit
+/// check/Confirm button.
+const String customHostCaptureProbeScript = r'''
+JSON.stringify((() => {
+  const storage = {};
+  const wanted = /(token|auth|session|jwt|user|account|login)/i;
+  const blocked = /(csrf|xsrf|consent|locale|theme|language|analytics)/i;
+  for (const store of [window.localStorage, window.sessionStorage]) {
+    try {
+      for (let i = 0; i < store.length; i++) {
+        const key = store.key(i);
+        if (!key || !wanted.test(key) || blocked.test(key)) continue;
+        const value = store.getItem(key);
+        if (value && value.length <= 8192) storage[key] = value;
+      }
+    } catch (e) {}
+  }
+  const labels = Array.from(
+    document.querySelectorAll('[aria-label], [title], img[alt]')
+  ).map((e) => e.getAttribute('aria-label') || e.getAttribute('title') ||
+    e.getAttribute('alt') || '').join(' ');
+  return {
+    page: (document.body ? document.body.innerText : '') + ' ' +
+      Array.from(document.querySelectorAll('a')).map((a) => a.href).join(' ') +
+      ' ' + labels,
+    storage: storage,
+  };
+})())
+''';
+
+/// Parses a [customHostCaptureProbeScript] result. Accepts the
+/// JSON string either bridge returns, or an already-decoded
+/// map. Anything else is treated as plain page text with no
+/// storage, so a failed probe proves nothing extra.
+({String pageHtml, Map<String, String> webStorage}) parseCustomHostCaptureProbe(
+  Object? result,
+) {
+  Object? decoded = result;
+  if (result is String) {
+    final String text = result.trim();
+    if (text.startsWith('{')) {
+      try {
+        decoded = jsonDecode(text);
+      } on Object {
+        decoded = null;
+      }
+    }
+    if (decoded is! Map) {
+      return (pageHtml: result, webStorage: const {});
+    }
+  }
+  if (decoded is Map) {
+    final Map<String, String> storage = {};
+    final Object? rawStorage = decoded['storage'];
+    if (rawStorage is Map) {
+      for (final MapEntry<Object?, Object?> entry in rawStorage.entries) {
+        if (entry.value is String) {
+          storage[entry.key.toString()] = entry.value as String;
+        }
+      }
+    }
+    return (pageHtml: decoded['page']?.toString() ?? '', webStorage: storage);
+  }
+  return (pageHtml: '', webStorage: const {});
+}
+
+bool _isCandidateWebStorageKey(String key) {
+  final String lower = key.toLowerCase();
+  if (lower.contains('csrf') ||
+      lower.contains('xsrf') ||
+      lower.contains('consent') ||
+      lower.contains('locale') ||
+      lower.contains('theme') ||
+      lower.contains('language') ||
+      lower.contains('analytics')) {
+    return false;
+  }
+  return RegExp(r'(token|auth|session|jwt|user|account|login)').hasMatch(lower);
+}
+
+String? _normalizedSessionToken(String raw) {
+  String value = raw.trim();
+  if (value.length >= 2 &&
+      ((value.startsWith('"') && value.endsWith('"')) ||
+          (value.startsWith("'") && value.endsWith("'")))) {
+    value = value.substring(1, value.length - 1).trim();
+  }
+  if (value.toLowerCase().startsWith('bearer ')) {
+    value = value.substring(7).trim();
+  }
+  return value.isEmpty ? null : value;
+}
+
+bool _isPlausibleSessionToken(String raw) {
+  final String? value = _normalizedSessionToken(raw);
+  if (value == null || value.length < 20) return false;
+  final String lower = value.toLowerCase();
+  if (lower == 'null' ||
+      lower == 'undefined' ||
+      lower == 'false' ||
+      lower.contains('guest') ||
+      lower.contains('anonymous')) {
+    return false;
+  }
+  if (value.contains(RegExp(r'\s'))) return false;
+  final List<String> parts = value.split('.');
+  if (parts.length == 3 &&
+      parts.every((part) => RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(part))) {
+    // JWT: reject expired tokens and explicit guest claims.
+    try {
+      String payload = parts[1].replaceAll('-', '+').replaceAll('_', '/');
+      payload = payload.padRight((payload.length + 3) ~/ 4 * 4, '=');
+      final Object? claims = jsonDecode(utf8.decode(base64Decode(payload)));
+      if (claims is Map) {
+        final Object? exp = claims['exp'];
+        if (exp is num &&
+            exp * 1000 <
+                DateTime.now().millisecondsSinceEpoch - 5 * 60 * 1000) {
+          return false;
+        }
+        for (final String key in const ['role', 'type', 'scope', 'kind']) {
+          final String claim = claims[key]?.toString().toLowerCase() ?? '';
+          if (claim.contains('guest') || claim.contains('anonymous')) {
+            return false;
+          }
+        }
+      }
+    } on Object {
+      // Not decodable as a JWT payload: fall through to the
+      // opaque-token shape check below.
+    }
+    return true;
+  }
+  return RegExp(r'^[A-Za-z0-9._~+/=-]+$').hasMatch(value);
+}
+
+void _collectWebStorageToken(
+  Map<String, String> out,
+  String key,
+  Object? value,
+  int depth,
+) {
+  if (depth > 4 || value == null) return;
+  if (value is String) {
+    final String trimmed = value.trim();
+    if ((trimmed.startsWith('{') || trimmed.startsWith('[')) && depth < 4) {
+      try {
+        _collectWebStorageToken(out, key, jsonDecode(trimmed), depth + 1);
+        return;
+      } on Object {
+        // Not JSON after all: judge it as a token below.
+      }
+    }
+    if (_isCandidateWebStorageKey(key) && _isPlausibleSessionToken(trimmed)) {
+      out[key] = _normalizedSessionToken(trimmed)!;
+    }
+    return;
+  }
+  if (value is Map) {
+    for (final MapEntry<Object?, Object?> entry in value.entries) {
+      final String childKey = entry.key.toString();
+      _collectWebStorageToken(out, '$key.$childKey', entry.value, depth + 1);
+    }
+  } else if (value is List) {
+    for (int i = 0; i < value.length; i++) {
+      _collectWebStorageToken(out, '$key.$i', value[i], depth + 1);
+    }
+  }
+}
+
+/// The plausible session tokens inside raw Web Storage
+/// [storage]: direct token/auth/session entries and tokens
+/// nested in a stored user/account JSON object. A stored
+/// profile without a token proves nothing and is dropped.
+Map<String, String> customHostWebStorageSessionEntries(
+  Map<String, String> storage,
+) {
+  final Map<String, String> out = {};
+  for (final MapEntry<String, String> entry in storage.entries) {
+    if (!_isCandidateWebStorageKey(entry.key)) continue;
+    _collectWebStorageToken(out, entry.key, entry.value, 0);
+  }
+  return out;
+}
+
+/// Encodes validated Web Storage session [entries] for the
+/// identity headers, or null when there is nothing to store.
+String? encodeCustomHostWebStorageSession(Map<String, String> entries) {
+  final Map<String, String> valid = customHostWebStorageSessionEntries(entries);
+  return valid.isEmpty ? null : jsonEncode(valid);
+}
+
+/// Validated Web Storage session entries stored in identity
+/// [headers] (see [customHostWebStorageSessionHeader]).
+Map<String, String> customHostWebStorageSessionFromHeaders(
+  Map<String, String>? headers,
+) {
+  if (headers == null) return const {};
+  String? raw;
+  for (final MapEntry<String, String> entry in headers.entries) {
+    if (entry.key.toLowerCase() == customHostWebStorageSessionHeader) {
+      raw = entry.value;
+    }
+  }
+  if (raw == null || raw.isEmpty) return const {};
+  try {
+    final Object? decoded = jsonDecode(raw);
+    if (decoded is Map) {
+      return customHostWebStorageSessionEntries({
+        for (final MapEntry<Object?, Object?> entry in decoded.entries)
+          if (entry.value is String)
+            entry.key.toString(): entry.value as String,
+      });
+    }
+  } on Object {
+    return const {};
+  }
+  return const {};
+}
+
+/// The stored Bearer token for a source with a verified
+/// Bearer route (FurTrack's API host), preferring
+/// access/auth/token-shaped keys. Null when none is stored.
+String? customHostBearerToken(Map<String, String>? headers) {
+  final Map<String, String> entries = customHostWebStorageSessionFromHeaders(
+    headers,
+  );
+  if (entries.isEmpty) return null;
+  int rank(String key) {
+    final String lower = key.toLowerCase();
+    if (lower.contains('access')) return 0;
+    if (lower.contains('auth')) return 1;
+    if (lower.contains('token')) return 2;
+    if (lower.contains('session')) return 3;
+    if (lower.contains('jwt')) return 4;
+    return 5;
+  }
+
+  final List<MapEntry<String, String>> sorted = entries.entries.toList()
+    ..sort((a, b) => rank(a.key).compareTo(rank(b.key)));
+  return sorted.first.value;
+}
+
 /// Whether stored headers carry a plausible website session
 /// for a Custom Host source. This is local state only; the
 /// capture proof below is what lights the manual save button.
@@ -865,6 +1132,9 @@ bool hasFListSession(Map<String, String>? headers) =>
 
 bool hasCustomHostSession(Map<String, String>? headers) {
   if (headers == null) return false;
+  if (customHostWebStorageSessionFromHeaders(headers).isNotEmpty) {
+    return true;
+  }
   String? cookie;
   for (final MapEntry<String, String> entry in headers.entries) {
     if (entry.key.toLowerCase() == 'cookie') cookie = entry.value;
@@ -880,27 +1150,47 @@ bool hasCustomHostSession(Map<String, String>? headers) {
   return false;
 }
 
-/// Manual-save proof for a Custom Host website session: a
-/// candidate session cookie plus a loaded page that proves the
-/// login (logout/dashboard/account markers, or the expected
-/// username off a login form). Guest cookies alone never
-/// light the check/Confirm button, and nothing saves itself.
+/// Manual-save proof for a Custom Host website session.
+///
+/// Two real proofs light the check/Confirm button, and
+/// nothing saves itself:
+/// - a plausible Web Storage session token (SPA sources
+///   such as FurTrack keep the login there, not in cookies,
+///   and their signed-in markers hide inside a closed
+///   profile menu), off a login form and a bot challenge;
+/// - a candidate session cookie plus a loaded page that
+///   proves the login (logout/account markers, or the
+///   expected username off a login form).
+/// Guest cookies/storage alone never light it.
 bool customHostCaptureSessionReady({
   required Map<String, String> cookies,
   required String pageHtml,
   String? pageUrl,
   String? expectedUsername,
+  Map<String, String> webStorage = const {},
+  String? host,
 }) {
-  final bool hasCandidate = cookies.entries.any(
-    (entry) => entry.value.isNotEmpty && _isCandidateSessionCookie(entry.key),
-  );
-  if (!hasCandidate) return false;
   final String html = pageHtml.toLowerCase();
   if (html.contains('just a moment') ||
       html.contains('checking your browser') ||
       html.contains('verify you are human')) {
     return false;
   }
+  final String path = Uri.tryParse(pageUrl ?? '')?.path.toLowerCase() ?? '';
+  final bool loginPage =
+      path.contains('login') ||
+      path.contains('sign-in') ||
+      path.contains('signin') ||
+      html.contains('type="password"') ||
+      html.contains("type='password'");
+  final bool hasToken = customHostWebStorageSessionEntries(
+    webStorage,
+  ).isNotEmpty;
+  if (hasToken && !loginPage) return true;
+  final bool hasCandidate = cookies.entries.any(
+    (entry) => entry.value.isNotEmpty && _isCandidateSessionCookie(entry.key),
+  );
+  if (!hasCandidate && !hasToken) return false;
   final bool logoutMarker =
       html.contains('log out') ||
       html.contains('logout') ||
@@ -912,21 +1202,158 @@ bool customHostCaptureSessionReady({
       html.contains('dashboard') ||
       html.contains('my account') ||
       html.contains('account settings') ||
+      html.contains('account linking') ||
       html.contains('/account') ||
       html.contains('/settings') ||
       html.contains('/messages') ||
       html.contains('/notifications') ||
       html.contains('my orders') ||
-      html.contains('my queue');
+      html.contains('my queue') ||
+      html.contains('my profile');
   if (logoutMarker || accountMarker) return true;
-  final String path = Uri.tryParse(pageUrl ?? '')?.path.toLowerCase() ?? '';
-  final bool loginPage =
-      path.contains('login') ||
-      path.contains('sign-in') ||
-      path.contains('signin') ||
-      html.contains('type="password"') ||
-      html.contains("type='password'");
   if (loginPage) return false;
   final String username = (expectedUsername ?? '').trim().toLowerCase();
-  return username.isNotEmpty && html.contains(username);
+  if (username.isNotEmpty && html.contains(username)) return true;
+  // FurTrack signed-in home: the profile menu carries the
+  // upload/account entries; guest home only offers Log In /
+  // Sign Up. With a credential already present, those
+  // entries plus no guest prompt prove the login.
+  if (host != null && isFurTrackHost(host)) {
+    final bool guestPrompt =
+        html.contains('log in') || html.contains('sign up');
+    final bool signedInEntry =
+        html.contains('upload') ||
+        html.contains('account linking') ||
+        (username.isNotEmpty && html.contains('/user/$username'));
+    return signedInEntry && !guestPrompt;
+  }
+  return false;
+}
+
+/// A same-site HTML form the website itself served for an
+/// account action (like/favorite/bookmark/save). Favorite
+/// writes are only attempted through one of these discovered
+/// forms — never through a guessed endpoint — and `/api/`
+/// actions are excluded for Custom Host compatibility.
+class WebSessionForm {
+  const WebSessionForm({
+    required this.url,
+    required this.method,
+    required this.fields,
+    required this.label,
+  });
+  final String url;
+  final String method;
+  final Map<String, String> fields;
+  final String label;
+  bool get isPost => method.toLowerCase() == 'post';
+}
+
+/// Finds forms whose action, label or field values mention one
+/// of [keywords], resolving relative actions against [baseUrl]
+/// and keeping only same-host (or www) non-`/api/` targets.
+/// Hidden fields (CSRF tokens included) ride along verbatim;
+/// they are never logged or shown.
+List<WebSessionForm> webSessionForms(
+  String html, {
+  required String baseUrl,
+  required List<String> keywords,
+}) {
+  final Uri base = Uri.parse(baseUrl);
+  final Document doc = parse(html);
+  final List<WebSessionForm> forms = [];
+  String clean(String? v) => (v ?? '').replaceAll(RegExp(r'\s+'), ' ').trim();
+  for (final Element form in doc.querySelectorAll('form')) {
+    final String action = clean(form.attributes['action']);
+    final Uri? resolved = action.isEmpty ? base : base.resolve(action);
+    if (resolved == null) continue;
+    final String host = resolved.host.toLowerCase();
+    final String baseHost = base.host.toLowerCase();
+    final bool sameSite =
+        host == baseHost || host == 'www.$baseHost' || baseHost == 'www.$host';
+    if (!sameSite || resolved.path.startsWith('/api/')) continue;
+    final Map<String, String> fields = {};
+    for (final Element input in form.querySelectorAll('input[name]')) {
+      final String name = input.attributes['name'] ?? '';
+      if (name.isEmpty) continue;
+      final String type = (input.attributes['type'] ?? '').toLowerCase();
+      if (type == 'checkbox' || type == 'radio') {
+        if (!input.attributes.containsKey('checked')) continue;
+      }
+      fields[name] = input.attributes['value'] ?? '';
+    }
+    for (final Element button in form.querySelectorAll('button[name]')) {
+      final String name = button.attributes['name'] ?? '';
+      if (name.isNotEmpty) {
+        fields.putIfAbsent(name, () => button.attributes['value'] ?? '');
+      }
+    }
+    final String label = clean(
+      '${form.text} ${form.attributes['aria-label'] ?? ''} '
+      '${form.attributes['id'] ?? ''} ${form.attributes['class'] ?? ''}',
+    );
+    final String haystack =
+        '${resolved.path} ${resolved.query} $label '
+                '${fields.keys.join(' ')} ${fields.values.join(' ')}'
+            .toLowerCase();
+    if (!keywords.any((k) => haystack.contains(k.toLowerCase()))) continue;
+    forms.add(
+      WebSessionForm(
+        url: resolved.toString(),
+        method: (form.attributes['method'] ?? 'get').toLowerCase(),
+        fields: fields,
+        label: label,
+      ),
+    );
+  }
+  return forms;
+}
+
+/// Picks the form that performs [want] (true = add/like/save,
+/// false = remove/unlike/unsave) from discovered [forms]:
+/// explicit remove wording wins for removal, explicit add
+/// wording for addition; a single neutral toggle form serves
+/// both. Null when the site served no usable form.
+WebSessionForm? pickWebSessionToggleForm(
+  List<WebSessionForm> forms, {
+  required bool want,
+}) {
+  if (forms.isEmpty) return null;
+  bool mentions(WebSessionForm f, List<String> words) {
+    final String hay =
+        '${f.url} ${f.label} ${f.fields.keys.join(' ')} '
+                '${f.fields.values.join(' ')}'
+            .toLowerCase();
+    return words.any(hay.contains);
+  }
+
+  const List<String> removeWords = [
+    'unlike',
+    'unfavorite',
+    'unfavourite',
+    'remove',
+    'unsave',
+    'unbookmark',
+    'delete',
+  ];
+  const List<String> addWords = [
+    'like',
+    'favorite',
+    'favourite',
+    'save',
+    'bookmark',
+    'add',
+  ];
+  final List<WebSessionForm> posts = forms.where((f) => f.isPost).toList();
+  final List<WebSessionForm> pool = posts.isEmpty ? forms : posts;
+  if (!want) {
+    for (final WebSessionForm f in pool) {
+      if (mentions(f, removeWords)) return f;
+    }
+    return pool.length == 1 ? pool.first : null;
+  }
+  for (final WebSessionForm f in pool) {
+    if (!mentions(f, removeWords) && mentions(f, addWords)) return f;
+  }
+  return pool.length == 1 ? pool.first : null;
 }

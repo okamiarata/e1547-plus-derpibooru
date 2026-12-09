@@ -132,6 +132,7 @@ class PhilomenaPoolPage extends StatelessWidget {
                           description: tag,
                           followTag: tag,
                           poolKey: tag,
+                          pages: state.data?.pages.expand((p) => p).toList(),
                         ),
                       ),
                       const ContextDrawerButton(),

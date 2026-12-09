@@ -17,6 +17,7 @@ typedef DesktopSessionSaver =
       required Identity identity,
       required Map<String, String> cookies,
       String? userAgent,
+      Map<String, String> webStorage,
     });
 
 /// The desktop page that captures a website session — the desktop
@@ -183,11 +184,16 @@ class CustomHostDesktopSessionCapturePage extends DesktopSessionCapturePage {
     : super(
         signInPath: '/',
         sessionCookieNames: const {},
-        instructions:
-            'Sign in on the website in the browser window that '
-            'just opened (solve the bot check if it appears). '
-            'When the Confirm button lights up, tap it to save '
-            'the session. Nothing is saved automatically.',
+        instructions: isFurTrackHost(identity.host)
+            ? 'Tap the profile icon at the top right of '
+                  'FurTrack and choose Log In. When the Confirm '
+                  'button lights up, tap it to save the session. '
+                  'Nothing is saved automatically.'
+            : 'Sign in on the website in the browser window '
+                  'that just opened (solve the bot check if it '
+                  'appears). When the Confirm button lights up, '
+                  'tap it to save the session. Nothing is saved '
+                  'automatically.',
         notSignedInMessage:
             'No website session found yet — sign in on the '
             'website first, then tap Confirm.',
@@ -231,6 +237,7 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
   /// page naming the signed-in user, exactly like mobile.
   String? _pageHtml;
   String? _pageUrl;
+  Map<String, String> _webStorage = const {};
 
   // Reddit: whether the window already detoured to
   // old.reddit.com to mint `reddit_session` (see
@@ -280,6 +287,8 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
         pageHtml: html,
         pageUrl: _pageUrl,
         expectedUsername: widget.expectedUsername,
+        webStorage: _webStorage,
+        host: widget.identity.host,
       );
     }
     return widget.sessionCookieNames.any(
@@ -359,7 +368,15 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
       );
       String? agent = _userAgent;
       agent ??= await _readUserAgent(webview);
-      final String? pageHtml = await _readPageHtml(webview) ?? _pageHtml;
+      String? pageHtml;
+      if (_usesWebStorageProof) {
+        final probe = await _readCaptureProbe(webview);
+        if (probe != null) {
+          pageHtml = probe.pageHtml;
+          _webStorage = probe.webStorage;
+        }
+      }
+      pageHtml ??= await _readPageHtml(webview) ?? _pageHtml;
       String? pageUrl = _pageUrl;
       try {
         pageUrl = webview.navigationState.value.url ?? pageUrl;
@@ -392,6 +409,28 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
       // The window closed between calls; its onClose handler deals
       // with that. Anything else is a transient read failure: the
       // next poll retries.
+    }
+  }
+
+  bool get _usesWebStorageProof =>
+      isCustomHostWebsiteSessionHost(widget.identity.host) ||
+      isFListHost(widget.identity.host) ||
+      isTailspaceHost(widget.identity.host) ||
+      isSoFurryHost(widget.identity.host);
+
+  Future<({String pageHtml, Map<String, String> webStorage})?>
+  _readCaptureProbe(Webview webview) async {
+    try {
+      final Object? result = await webview.evaluateJavaScript(
+        customHostCaptureProbeScript,
+      );
+      if (result == null) return null;
+      final probe = parseCustomHostCaptureProbe(
+        result is String ? decodeJavaScriptString(result) : result,
+      );
+      return probe.pageHtml.isEmpty && probe.webStorage.isEmpty ? null : probe;
+    } on Object catch (_) {
+      return null;
     }
   }
 
@@ -438,6 +477,7 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
         identity: widget.identity,
         cookies: _cookies,
         userAgent: _userAgent,
+        webStorage: _usesWebStorageProof ? _webStorage : const {},
       );
     } on Object catch (e) {
       if (!mounted) return;
@@ -670,6 +710,7 @@ Future<bool> saveDesktopWebSession({
   required Map<String, String> cookies,
   required Set<String> sessionCookieNames,
   String? userAgent,
+  Map<String, String> webStorage = const {},
 }) async {
   // Re-read the stored row: the snapshot may predate other
   // edits, and a deleted identity saves nothing.
@@ -692,13 +733,19 @@ Future<bool> saveDesktopWebSession({
             ? normalizePixivSessionCookieValue(entry.value)
             : entry.value,
   });
-  if (jar.isEmpty) return false;
+  final String? encodedStorage = encodeCustomHostWebStorageSession(webStorage);
+  if (jar.isEmpty && encodedStorage == null) return false;
   if (userAgent != null && userAgent.isNotEmpty) {
     headers[philomenaBrowserUserAgentHeader] = userAgent;
   }
-  headers[HttpHeaders.cookieHeader] = jar.entries
-      .map((entry) => '${entry.key}=${entry.value}')
-      .join('; ');
+  if (jar.isNotEmpty) {
+    headers[HttpHeaders.cookieHeader] = jar.entries
+        .map((entry) => '${entry.key}=${entry.value}')
+        .join('; ');
+  }
+  if (encodedStorage != null) {
+    headers[customHostWebStorageSessionHeader] = encodedStorage;
+  }
   await client.replace(stored.copyWith(headers: headers));
   // FurAffinity needs BOTH `a` and `b` (a lone `b` is the
   // anonymous mint on the login form — see
@@ -717,7 +764,7 @@ Future<bool> saveDesktopWebSession({
       isFListHost(identity.host) ||
       isTailspaceHost(identity.host) ||
       isSoFurryHost(identity.host)) {
-    return cookies.isNotEmpty;
+    return cookies.isNotEmpty || encodedStorage != null;
   }
   return sessionCookieNames.any(cookies.containsKey);
 }
@@ -729,12 +776,14 @@ Future<bool> savePhilomenaDesktopWebSession({
   required Identity identity,
   required Map<String, String> cookies,
   String? userAgent,
+  Map<String, String> webStorage = const {},
 }) => saveDesktopWebSession(
   client: client,
   identity: identity,
   cookies: cookies,
   sessionCookieNames: philomenaSessionCookieNames,
   userAgent: userAgent,
+  webStorage: webStorage,
 );
 
 /// Saves a FurAffinity website session captured from a desktop
@@ -745,12 +794,14 @@ Future<bool> saveFurAffinityDesktopWebSession({
   required Identity identity,
   required Map<String, String> cookies,
   String? userAgent,
+  Map<String, String> webStorage = const {},
 }) => saveDesktopWebSession(
   client: client,
   identity: identity,
   cookies: cookies,
   sessionCookieNames: furAffinitySessionCookieNames,
   userAgent: userAgent,
+  webStorage: webStorage,
 );
 
 /// Saves a Pixiv website session captured from a desktop
@@ -760,12 +811,14 @@ Future<bool> savePixivDesktopWebSession({
   required Identity identity,
   required Map<String, String> cookies,
   String? userAgent,
+  Map<String, String> webStorage = const {},
 }) => saveDesktopWebSession(
   client: client,
   identity: identity,
   cookies: cookies,
   sessionCookieNames: pixivSessionCookieNames,
   userAgent: userAgent,
+  webStorage: webStorage,
 );
 
 /// Saves a Reddit website session captured from a desktop
@@ -775,12 +828,14 @@ Future<bool> saveRedditDesktopWebSession({
   required Identity identity,
   required Map<String, String> cookies,
   String? userAgent,
+  Map<String, String> webStorage = const {},
 }) => saveDesktopWebSession(
   client: client,
   identity: identity,
   cookies: cookies,
   sessionCookieNames: redditSessionCookieNames,
   userAgent: userAgent,
+  webStorage: webStorage,
 );
 
 /// Saves a Custom Host website session captured from a
@@ -791,12 +846,14 @@ Future<bool> saveCustomHostDesktopWebSession({
   required Identity identity,
   required Map<String, String> cookies,
   String? userAgent,
+  Map<String, String> webStorage = const {},
 }) => saveDesktopWebSession(
   client: client,
   identity: identity,
   cookies: cookies,
   sessionCookieNames: const {},
   userAgent: userAgent,
+  webStorage: webStorage,
 );
 
 String _normalizedHost(String host) {

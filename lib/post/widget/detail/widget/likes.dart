@@ -165,19 +165,42 @@ class FavoriteButton extends StatelessWidget {
                   const SnackBar(
                     duration: Duration(seconds: 4),
                     content: Text(
-                      'SoFurry has no verified like route for the '
-                      'app yet; like it on SoFurry instead. The '
-                      'website session helps Adult reading.',
+                      'SoFurry likes use your website session; '
+                      'sign in on the website and save manually '
+                      'with the checkmark, then like again.',
                     ),
                   ),
                 );
                 return isLiked;
               }
-              if (isAnthroArtHost(client.identity.host) ||
-                  isFursuitDbHost(client.identity.host) ||
-                  isReadOnlyCustomHostGalleryHost(client.identity.host) ||
-                  isWildDreamHost(client.identity.host) ||
-                  isSoFurryHost(client.identity.host)) {
+              if (isTailspaceHost(client.identity.host) &&
+                  !hasCustomHostSession(client.identity.headers)) {
+                await maybeOpenTailspaceWebsiteSession(
+                  context,
+                  client.identity,
+                );
+                messenger.showSnackBar(
+                  const SnackBar(
+                    duration: Duration(seconds: 4),
+                    content: Text(
+                      'Tailspace favorites use your website '
+                      'session; sign in and save manually with '
+                      'the checkmark, then favorite again.',
+                    ),
+                  ),
+                );
+                return isLiked;
+              }
+              // SoFurry/Tailspace with a saved website session
+              // fall through to the mutation, which only uses a
+              // form the site itself served and verifies the
+              // result — never a guest/read-only claim.
+              if (!isSoFurryHost(client.identity.host) &&
+                  !isTailspaceHost(client.identity.host) &&
+                  (isAnthroArtHost(client.identity.host) ||
+                      isFursuitDbHost(client.identity.host) ||
+                      isReadOnlyCustomHostGalleryHost(client.identity.host) ||
+                      isWildDreamHost(client.identity.host))) {
                 messenger.showSnackBar(
                   SnackBar(
                     duration: const Duration(seconds: 3),
@@ -215,7 +238,10 @@ class FavoriteButton extends StatelessWidget {
                 // mutation carries one, instead of only the
                 // generic toast.
                 final Object? error = result.error;
-                final String detail = !isFurAffinityHost(client.identity.host)
+                final String detail =
+                    !(isFurAffinityHost(client.identity.host) ||
+                        isSoFurryHost(client.identity.host) ||
+                        isTailspaceHost(client.identity.host))
                     ? ''
                     : switch (error) {
                         UnsupportedError(:final message) =>
