@@ -15,7 +15,10 @@ import 'package:flutter/material.dart';
 /// the Card format returns). NSFW stories disappear
 /// while Settings' `hideNsfwPublished` is on.
 class StoriesPage extends StatefulWidget {
-  const StoriesPage({super.key});
+  const StoriesPage({super.key, this.initialMark});
+
+  /// Drawer entry view: 'favorites', 'read' or 'watchLater'.
+  final String? initialMark;
 
   @override
   State<StoriesPage> createState() => _StoriesPageState();
@@ -58,7 +61,12 @@ class _StoriesPageState extends State<StoriesPage> {
 
   _StoryRatingFilter _ratingFilter = _StoryRatingFilter.all;
 
-  _StoryMarkFilter _markFilter = _StoryMarkFilter.all;
+  late _StoryMarkFilter _markFilter = switch (widget.initialMark) {
+    'favorites' => _StoryMarkFilter.favorites,
+    'read' => _StoryMarkFilter.history,
+    'watchLater' => _StoryMarkFilter.watchLater,
+    _ => _StoryMarkFilter.all,
+  };
 
   Future<List<_StoryTileData>> _load() async {
     final StudioRepository marks = StudioRepository(
@@ -337,7 +345,7 @@ class _StoriesPageState extends State<StoriesPage> {
                               label: Text(switch (filter) {
                                 _StoryMarkFilter.all => 'All',
                                 _StoryMarkFilter.favorites => 'Favorites',
-                                _StoryMarkFilter.history => 'History',
+                                _StoryMarkFilter.history => 'Read',
                                 _StoryMarkFilter.watchLater => 'Watch Later',
                               }),
                               selected: _markFilter == filter,

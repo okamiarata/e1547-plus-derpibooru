@@ -410,6 +410,32 @@ final List<RouterDrawerDestination> rootDestintations = [
     visible: _visibleInCharacters,
   ),
   NamedRouterDrawerDestination(
+    path: '/stories/favorites',
+    name: 'Favorites',
+    icon: const Icon(Icons.favorite),
+    builder: (context) => const StoriesPage(initialMark: 'favorites'),
+    group: _drawerCharactersGroup,
+    visible: _visibleInCharacters,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/stories/read',
+    name: 'Read',
+    icon: const Icon(Icons.done_all),
+    // Read is the mark-as-read flag, distinct from global
+    // browsing History.
+    builder: (context) => const StoriesPage(initialMark: 'read'),
+    group: _drawerCharactersGroup,
+    visible: _visibleInCharacters,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/stories/watch-later',
+    name: 'Watch Later',
+    icon: const Icon(Icons.watch_later),
+    builder: (context) => const StoriesPage(initialMark: 'watchLater'),
+    group: _drawerCharactersGroup,
+    visible: _visibleInCharacters,
+  ),
+  NamedRouterDrawerDestination(
     path: '/feeds',
     name: 'Feeds',
     icon: const Icon(Icons.rss_feed),
