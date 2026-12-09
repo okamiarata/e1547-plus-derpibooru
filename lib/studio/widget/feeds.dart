@@ -298,6 +298,46 @@ class _FeedsPageState extends State<FeedsPage> {
         if (feed.url == furAffinityFeedUrl) {
           return _loadFurAffinityFeed(feed);
         }
+        if (soFurryFeedVariantForUrl(feed.url) != null) {
+          final IdentityClient identityClient = context.read<IdentityClient>();
+          try {
+            final List<Identity> identities = await identityClient.all();
+            Identity? identity;
+            for (final Identity e in identities) {
+              if (!isSoFurryHost(e.host)) continue;
+              if (identity == null ||
+                  (e.username != null &&
+                      soFurryWebsiteCookie(e.headers) != null) ||
+                  (identity.username == null && e.username != null)) {
+                identity = e;
+              }
+            }
+            final List<FeedItem> items = await fetchSoFurryFeed(
+              cookie: identity == null
+                  ? null
+                  : soFurryWebsiteCookie(identity.headers),
+              variant: soFurryFeedVariantForUrl(feed.url),
+            );
+            return _FeedLoad(feed: feed, items: items);
+          } on Object catch (error) {
+            try {
+              final List<Identity> identities = await identityClient.all();
+              for (final Identity e in identities) {
+                if (isSoFurryHost(e.host) && e.username != null) {
+                  if (mounted) {
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (mounted) {
+                        unawaited(maybeOpenSoFurryWebsiteSession(context, e));
+                      }
+                    });
+                  }
+                  break;
+                }
+              }
+            } on Object catch (_) {}
+            return _FeedLoad(feed: feed, error: '$error');
+          }
+        }
         if (feed.url == tailspaceFeedUrl) {
           final IdentityClient identityClient = context.read<IdentityClient>();
           try {
@@ -2571,6 +2611,30 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
                 title: tailspaceFeedTitle,
               ),
             ),
+          for (final SoFurryFeedVariant variant in soFurryFeedVariants) ...[
+            _RecommendationCard(
+              icon: Icons.pets,
+              title: variant.title,
+              description: variant.description,
+              note: 'Website session required — personalized by your follows',
+              selected: _selectedSource == 'sofurry:${variant.id}',
+              onTap: _busy
+                  ? null
+                  : () => _selectSource(
+                      'sofurry:${variant.id}',
+                      category: FeedCategory.general,
+                    ),
+            ),
+            if (_selectedSource == 'sofurry:${variant.id}')
+              _sourceOptions(
+                onAdd: () => _subscribeVirtual(
+                  variant.url,
+                  _category,
+                  nsfw: _nsfw,
+                  title: variant.title,
+                ),
+              ),
+          ],
           for (final FeedRecommendation recommendation in recommendedFeeds) ...[
             _RecommendationCard(
               icon: _feedCategoryIcon(recommendation.category),

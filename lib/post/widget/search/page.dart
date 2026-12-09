@@ -67,7 +67,7 @@ class PostsPage extends StatelessWidget {
                         ),
                         body: Column(
                           children: [
-                            const _GalleryContentTypeBar(),
+                            const GalleryContentTypeBar(),
                             Expanded(
                               child: LimitedWidthLayout(
                                 child: ListenableBuilder(
@@ -102,8 +102,8 @@ class PostsPage extends StatelessWidget {
 /// Content-type buttons below the Gallery top bar (Okami,
 /// 2026-12-08): All (default), image, video, music, reading
 /// and web content, with the agreed corner icons.
-class _GalleryContentTypeBar extends StatelessWidget {
-  const _GalleryContentTypeBar();
+class GalleryContentTypeBar extends StatelessWidget {
+  const GalleryContentTypeBar({super.key});
 
   @override
   Widget build(BuildContext context) {

@@ -51,6 +51,8 @@ void main() {
         isTrue,
       );
       expect(soFurrySearchQuery('').kind, SoFurryQueryKind.home);
+      // Hot is popular submissions, never the follows feed.
+      expect(soFurrySearchQuery('order:rank').popular, isTrue);
     });
 
     test('plain words are global text search', () {
@@ -368,39 +370,57 @@ void main() {
           identity: identity,
         );
 
-    test('author/likes/folder hit /api/profile tabs, deduped', () async {
-      final _FakeAdapter adapter = _FakeAdapter([
-        (
-          (options) => options.uri.path == '/api/profile',
-          (options) => _json({
-            'submissions': {
-              'data': [
-                // Page 2 repeats page 1's item: deduped.
-                item('aaa111'),
-              ],
-              'hasNextPage': true,
-            },
-          }),
-        ),
-      ]);
-      final PostClient posts = client(adapter);
-      final List<Post> page1 = await posts.page(
-        query: {'tags': 'user:somewolf'},
-      );
-      expect(page1.single.description, 'A work');
-      expect(adapter.requests.last.uri.queryParameters['tab'], 'gallery');
-      expect(adapter.requests.last.uri.queryParameters['page'], '0');
-      final List<Post> page2 = await posts.page(
-        page: 2,
-        query: {'tags': 'user:somewolf'},
-      );
-      expect(page2, isEmpty, reason: 'same id deduped across the walk');
-      await posts.page(query: {'tags': 'fav:somewolf'});
-      expect(adapter.requests.last.uri.queryParameters['tab'], 'likes');
-      await posts.page(query: {'tags': 'folder:somewolf/fold1'});
-      expect(adapter.requests.last.uri.queryParameters['tab'], 'folder');
-      expect(adapter.requests.last.uri.queryParameters['folder_id'], 'fold1');
-    });
+    test(
+      'author/folder hit /api/profile; likes hit /u/<handle>/likes',
+      () async {
+        final _FakeAdapter adapter = _FakeAdapter([
+          (
+            (options) => options.uri.path == '/u/somewolf/likes.data',
+            (options) => _json({
+              'submissions': {
+                'data': [item('aaa111')],
+                'hasNextPage': true,
+              },
+            }),
+          ),
+          (
+            (options) => options.uri.path == '/api/profile',
+            (options) => _json({
+              'submissions': {
+                'data': [
+                  // Page 2 repeats page 1's item: deduped.
+                  item('aaa111'),
+                ],
+                'hasNextPage': true,
+              },
+            }),
+          ),
+        ]);
+        final PostClient posts = client(adapter);
+        final List<Post> page1 = await posts.page(
+          query: {'tags': 'user:somewolf'},
+        );
+        expect(page1.single.description, 'A work');
+        expect(adapter.requests.last.uri.queryParameters['tab'], 'gallery');
+        expect(adapter.requests.last.uri.queryParameters['page'], '0');
+        final List<Post> page2 = await posts.page(
+          page: 2,
+          query: {'tags': 'user:somewolf'},
+        );
+        expect(page2, isEmpty, reason: 'same id deduped across the walk');
+        await posts.page(query: {'tags': 'fav:somewolf'});
+        // Dynamic handle from the query/session, never hardcoded:
+        // the likes section is /u/<handle>/likes(.data).
+        expect(adapter.requests.last.uri.path, '/u/somewolf/likes.data');
+        expect(
+          soFurryLikesUrl('somewolf'),
+          'https://sofurry.com/u/somewolf/likes',
+        );
+        await posts.page(query: {'tags': 'folder:somewolf/fold1'});
+        expect(adapter.requests.last.uri.queryParameters['tab'], 'folder');
+        expect(adapter.requests.last.uri.queryParameters['folder_id'], 'fold1');
+      },
+    );
 
     test('guest home and plain search hit browse/search JSON', () async {
       final _FakeAdapter adapter = _FakeAdapter([
@@ -428,6 +448,24 @@ void main() {
       expect(adapter.requests.last.uri.queryParameters['q'], 'wolf');
     });
 
+    test('Hot order:rank reads /popular, not the follows feed', () async {
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) => options.uri.path == '/popular.data',
+          (_) => _json({
+            'submissions': {
+              'data': [item('aaa111')],
+              'hasNextPage': false,
+            },
+          }),
+        ),
+      ]);
+      final PostClient posts = client(adapter);
+      final List<Post> hot = await posts.page(query: {'tags': 'order:rank'});
+      expect(hot.single.uploaderName, 'somewolf');
+      expect(adapter.requests.last.uri.path, '/popular.data');
+    });
+
     test('browse with no answering route is one readable error', () async {
       final PostClient posts = client(_FakeAdapter([]));
       await expectLater(
@@ -442,57 +480,57 @@ void main() {
       );
     });
 
-    test('PAT home Bearer on api; detail no Bearer on www', () async {
-      const Identity signedIn = Identity(
-        id: 2,
-        host: 'https://sofurry.com',
-        username: 'somewolf',
-        headers: {
-          soFurryUsernameHeader: 'somewolf',
-          soFurryAuthMethodHeader: 'pat',
-          soFurryPatHeader: 'test-pat',
-        },
-      );
-      final _FakeAdapter adapter = _FakeAdapter([
-        (
-          (options) => options.uri.path == '/api/browse',
-          (_) => _json({
-            'submissions': {
-              'data': [item('aaa111')],
-              'hasNextPage': false,
-            },
-          }),
-        ),
-        (
-          (options) => options.uri.path == '/s/aaa111.data',
-          (_) => _json({
-            'submission': {
-              ...item('aaa111'),
-              'description': 'Full body',
-              'content': [
-                {
-                  'displayUrl': 'https://sofurryfiles.com/aaa111.png',
-                  'extension': 'png',
-                  'meta': {'width': 10, 'height': 10},
-                },
-              ],
-            },
-          }),
-        ),
-      ]);
-      final PostClient posts = client(adapter, identity: signedIn);
-      final List<Post> home = await posts.page();
-      expect(adapter.requests.first.uri.path, '/api/browse');
-      expect(
-        adapter.requests.first.headers['Authorization'],
-        'Bearer test-pat',
-      );
-      final Post detail = await posts.get(id: home.single.id);
-      expect(adapter.requests.last.uri.path, '/s/aaa111.data');
-      expect(adapter.requests.last.headers['Authorization'], isNull);
-      expect(detail.description, contains('Full body'));
-      expect(isSoFurryPartialPost(detail), isFalse);
-    });
+    test(
+      'PAT Bearer only on api.sofurry.com; web routes carry no Bearer',
+      () async {
+        const Identity signedIn = Identity(
+          id: 2,
+          host: 'https://sofurry.com',
+          username: 'somewolf',
+          headers: {
+            soFurryUsernameHeader: 'somewolf',
+            soFurryAuthMethodHeader: 'pat',
+            soFurryPatHeader: 'test-pat',
+          },
+        );
+        final _FakeAdapter adapter = _FakeAdapter([
+          (
+            (options) => options.uri.path == '/api/browse',
+            (_) => _json({
+              'submissions': {
+                'data': [item('aaa111')],
+                'hasNextPage': false,
+              },
+            }),
+          ),
+          (
+            (options) => options.uri.path == '/s/aaa111.data',
+            (_) => _json({
+              'submission': {
+                ...item('aaa111'),
+                'description': 'Full body',
+                'content': [
+                  {
+                    'displayUrl': 'https://sofurryfiles.com/aaa111.png',
+                    'extension': 'png',
+                    'meta': {'width': 10, 'height': 10},
+                  },
+                ],
+              },
+            }),
+          ),
+        ]);
+        final PostClient posts = client(adapter, identity: signedIn);
+        final List<Post> home = await posts.page();
+        expect(adapter.requests.first.uri.path, '/api/browse');
+        expect(adapter.requests.first.headers['Authorization'], isNull);
+        final Post detail = await posts.get(id: home.single.id);
+        expect(adapter.requests.last.uri.path, '/s/aaa111.data');
+        expect(adapter.requests.last.headers['Authorization'], isNull);
+        expect(detail.description, contains('Full body'));
+        expect(isSoFurryPartialPost(detail), isFalse);
+      },
+    );
 
     test('preset exists and is official', () {
       final SourcePreset? preset = sourcePresetForHost('https://sofurry.com');

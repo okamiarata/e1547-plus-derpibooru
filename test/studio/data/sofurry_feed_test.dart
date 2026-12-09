@@ -1,0 +1,125 @@
+import 'dart:convert';
+
+import 'package:dio/dio.dart';
+import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/studio.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+/// SoFurry follows feed (`/feed?tab=submissions`): personalized
+/// by the signed-in account's follows, website cookie only.
+/// Hot/popular is `/popular` and never this feed.
+void main() {
+  Map<String, dynamic> item(String id) => {
+    'id': id,
+    'title': 'Work $id',
+    'type': 11,
+    'rating': 20,
+    'publishedAt': '2026-12-01T10:00:00Z',
+    'thumbUrl': 'https://sofurryfiles.com/thumb/$id.webp',
+    'author': {'handle': 'somewolf', 'username': 'Some Wolf'},
+  };
+
+  test('payload maps items with author link and nsfw mark', () {
+    final items = soFurryFeedItemsFromPayload({
+      'submissions': {
+        'data': [item('aaa111'), item('aaa111')],
+      },
+    });
+    expect(items, hasLength(1));
+    expect(items.single.link, 'https://sofurry.com/s/aaa111');
+    expect(items.single.summary, 'by somewolf');
+    expect(items.single.content, contains('https://sofurry.com/u/somewolf'));
+    expect(items.single.nsfw, isTrue);
+    expect(items.single.feedUrl, soFurryFeedUrl);
+  });
+
+  test('missing website session is an actionable error', () async {
+    await expectLater(
+      fetchSoFurryFeed(cookie: null),
+      throwsA(
+        isA<SoFurryException>().having(
+          (e) => e.message,
+          'message',
+          contains('website session'),
+        ),
+      ),
+    );
+  });
+
+  test('fetch pages /feed.data tab=submissions, deduped', () async {
+    final List<RequestOptions> requests = [];
+    final Dio dio = Dio()..httpClientAdapter = _Adapter(requests, item);
+    final items = await fetchSoFurryFeed(cookie: 'session=1', dio: dio);
+    expect(items.map((e) => e.link), [
+      'https://sofurry.com/s/aaa111',
+      'https://sofurry.com/s/bbb222',
+    ]);
+    expect(requests.first.uri.path, '/feed.data');
+    expect(requests.first.uri.queryParameters['tab'], 'submissions');
+    expect(requests.first.headers['cookie'], 'session=1');
+    expect(requests.first.headers['authorization'], isNull);
+  });
+  test('all requested feed variants are distinct options', () {
+    expect(soFurryFeedVariants, hasLength(10));
+    expect(soFurryFeedVariants.map((v) => v.url).toSet(), hasLength(10));
+    expect(
+      soFurryFeedVariants.map((v) => v.siteUrl),
+      containsAll([
+        'https://sofurry.com/feed?tab=submissions',
+        'https://sofurry.com/feed',
+        'https://sofurry.com/feed?tab=submissions&sort=popular',
+        'https://sofurry.com/feed?tab=submissions&category=artwork',
+        'https://sofurry.com/feed?tab=submissions&category=photography',
+        'https://sofurry.com/feed?tab=submissions&category=writing',
+        'https://sofurry.com/feed?tab=submissions&category=music',
+        'https://sofurry.com/feed?tab=submissions&category=video',
+        'https://sofurry.com/feed?tab=submissions&category=threedee',
+        'https://sofurry.com/feed?tab=submissions&category=games',
+      ]),
+    );
+    expect(
+      soFurryFeedVariantForUrl('sofurry://feed/writing')?.title,
+      'SoFurry feed — Writing',
+    );
+  });
+}
+
+class _Adapter implements HttpClientAdapter {
+  _Adapter(this.requests, this.item);
+
+  final List<RequestOptions> requests;
+  final Map<String, dynamic> Function(String id) item;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<List<int>>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    requests.add(options);
+    final String page = options.uri.queryParameters['page'] ?? '0';
+    final body = page == '0'
+        ? {
+            'submissions': {
+              'data': [item('aaa111')],
+              'hasNextPage': true,
+            },
+          }
+        : {
+            'submissions': {
+              'data': [item('aaa111'), item('bbb222')],
+              'hasNextPage': false,
+            },
+          };
+    return ResponseBody.fromString(
+      jsonEncode(body),
+      200,
+      headers: {
+        Headers.contentTypeHeader: ['application/json'],
+      },
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
+}

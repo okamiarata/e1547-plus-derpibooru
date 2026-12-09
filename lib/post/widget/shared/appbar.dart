@@ -7,6 +7,7 @@ import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/data/links.dart';
 import 'package:e1547/ticket/ticket.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 List<PopupMenuItem<VoidCallback>> postMenuPostActions(
   BuildContext context,
@@ -33,6 +34,25 @@ List<PopupMenuItem<VoidCallback>> postMenuPostActions(
       ),
       title: 'Browse',
       icon: Icons.open_in_browser,
+    ),
+    PopupMenuTile(
+      value: () async {
+        final String url = postPageUrl(
+          post: post,
+          host: context.read<Client>().identity.host,
+        );
+        await Clipboard.setData(ClipboardData(text: url));
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              duration: const Duration(seconds: 2),
+              content: Text('Copied URL: $url'),
+            ),
+          );
+        }
+      },
+      title: 'Copy URL',
+      icon: Icons.link,
     ),
   ];
 }

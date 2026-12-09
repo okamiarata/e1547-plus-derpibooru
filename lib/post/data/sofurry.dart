@@ -1286,6 +1286,35 @@ Post? soFurryPostFromItem(Map<String, dynamic> item) {
 /// Throws [SoFurryException] when the payload carries no
 /// submission (deleted, Adult/private hidden from this reader,
 /// or a block page).
+/// Viewer like state from a detail payload, or null when
+/// the payload carries no like-state field (guest reads).
+bool? soFurryLikedState(Object? payload, {String? submissionId}) {
+  final Map<String, dynamic>? submission = soFurrySubmissionFromPayload(
+    payload,
+    submissionId: submissionId,
+  );
+  if (submission == null) return null;
+  for (final String key in const [
+    'liked',
+    'isLiked',
+    'favorited',
+    'isFavorited',
+    'viewerLiked',
+    'viewerHasLiked',
+    'hasLiked',
+  ]) {
+    final Object? value = submission[key];
+    if (value is bool) return value;
+    if (value is num) return value != 0;
+    if (value is String) {
+      final String v = value.trim().toLowerCase();
+      if (v == 'true' || v == '1') return true;
+      if (v == 'false' || v == '0') return false;
+    }
+  }
+  return null;
+}
+
 List<Post> soFurryPostsFromDetail(
   Object? payload, {
   String? submissionId,
@@ -1697,6 +1726,7 @@ soFurryBrowsePage(
   Dio dio, {
   String text = '',
   int page = 1,
+  bool popular = false,
   SoFurrySession? session,
   String? websiteCookie,
   CancelToken? cancelToken,
@@ -1706,7 +1736,12 @@ soFurryBrowsePage(
     'per_page': 24,
     if (text.isNotEmpty) ...{'q': text, 'search': text, 's-q': text},
   };
-  final List<String> routes = text.isEmpty
+  // Hot is the site's popular section (/popular), which does
+  // not change with follows; the follows feed is /feed and
+  // belongs to Feeds, never to Hot.
+  final List<String> routes = popular
+      ? const ['/popular.data', '/popular']
+      : text.isEmpty
       ? const [
           '/api/browse',
           '/browse.data',
@@ -1725,14 +1760,16 @@ soFurryBrowsePage(
     try {
       final Object? payload = await soFurryJsonGet(
         dio,
-        "${route.startsWith('/api/') ? soFurryApiBase : soFurryBaseUrl}$route",
+        "$soFurryBaseUrl$route",
         queryParameters: params,
         session: session,
         websiteCookie: websiteCookie,
         cancelToken: cancelToken,
         preferSession: true,
       );
-      final parsed = soFurryListPageFromJson(payload);
+      final parsed = payload is String
+          ? soFurryListPageFromHtml(payload)
+          : soFurryListPageFromJson(payload);
       if (parsed.foundList) return parsed;
     } on SoFurryException {
       // Try the next route; the last failure is reported
@@ -1744,7 +1781,7 @@ soFurryBrowsePage(
   try {
     final Object? payload = await soFurryJsonGet(
       dio,
-      '$soFurryBaseUrl/browse',
+      popular ? '$soFurryBaseUrl/popular' : '$soFurryBaseUrl/browse',
       queryParameters: params,
       session: session,
       websiteCookie: websiteCookie,

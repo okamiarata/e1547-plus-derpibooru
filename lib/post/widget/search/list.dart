@@ -429,7 +429,11 @@ class PostGridSliver extends StatelessWidget {
     ) => defaultPagedChildBuilderDelegate<Post>(
       onRetry: fetchNextPage,
       onEmpty: const Text('No posts'),
-      onError: const Text('Failed to load posts'),
+      // FurTrack already shows its approval/API action
+      // banner above; no duplicate generic failure below.
+      onError: isFurTrackHost(context.read<IdentityClient>().identity.host)
+          ? const SizedBox.shrink()
+          : const Text('Failed to load posts'),
       onEnd: const Text('No more posts'),
       itemBuilder: itemBuilder,
     );

@@ -287,7 +287,7 @@ class UserClient {
       // still proves the handle exists.
       final Object? gallery = await soFurryJsonGet(
         dio,
-        '$soFurryApiBase/api/profile',
+        '$soFurryBaseUrl/api/profile',
         queryParameters: {
           'handle': handle,
           'tab': 'gallery',

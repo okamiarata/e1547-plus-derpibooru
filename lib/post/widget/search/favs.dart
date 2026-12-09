@@ -29,41 +29,53 @@ class FavPage extends StatelessWidget {
                 create: (_) => PostParamsController(
                   initial: PostParams(tags: 'fav:${client.identity.username}'),
                 ),
-                child: PostPageHistoryConnector(
-                  child: PostPageQueryBuilder(
-                    builder: (context, state, query) => SelectionLayout<Post>(
-                      items: state.data?.pages.expand((p) => p).toList(),
-                      keyOf: (post) => post.id,
-                      child: AdaptiveScaffold(
-                        appBar: const PostSelectionAppBar(
-                          child: PostPageAppBar(),
-                        ),
-                        floatingActionButton: const PostsPageFab(),
-                        drawer: const RouterDrawer(),
-                        endDrawer: ContextDrawer(
-                          title: const Text('Posts'),
-                          children: [
-                            const FavoriteOrderSwitch(),
-                            const Divider(),
-                            const DrawerDenySwitch(),
-                            DrawerTagCounter(
-                              posts: state.data?.pages
-                                  .expand((p) => p)
-                                  .toList(),
-                              error: state.error,
-                            ),
-                          ],
-                        ),
-                        body: LimitedWidthLayout(
-                          child: ListenableBuilder(
-                            listenable: context.watch<Settings>().tileSize,
-                            builder: (context, child) => TileLayout(
-                              tileSize: context
-                                  .watch<Settings>()
-                                  .tileSize
-                                  .value,
-                              child: const PostList(),
-                            ),
+                child: ChangeNotifierProvider(
+                  create: (_) => GalleryContentTypeController(),
+                  child: PostPageHistoryConnector(
+                    child: PostPageQueryBuilder(
+                      builder: (context, state, query) => SelectionLayout<Post>(
+                        items: state.data?.pages.expand((p) => p).toList(),
+                        keyOf: (post) => post.id,
+                        child: AdaptiveScaffold(
+                          appBar: const PostSelectionAppBar(
+                            child: PostPageAppBar(),
+                          ),
+                          floatingActionButton: const PostsPageFab(),
+                          drawer: const RouterDrawer(),
+                          endDrawer: ContextDrawer(
+                            title: const Text('Posts'),
+                            children: [
+                              const FavoriteOrderSwitch(),
+                              const Divider(),
+                              const DrawerDenySwitch(),
+                              DrawerTagCounter(
+                                posts: state.data?.pages
+                                    .expand((p) => p)
+                                    .toList(),
+                                error: state.error,
+                              ),
+                            ],
+                          ),
+                          body: Column(
+                            children: [
+                              const GalleryContentTypeBar(),
+                              Expanded(
+                                child: LimitedWidthLayout(
+                                  child: ListenableBuilder(
+                                    listenable: context
+                                        .watch<Settings>()
+                                        .tileSize,
+                                    builder: (context, child) => TileLayout(
+                                      tileSize: context
+                                          .watch<Settings>()
+                                          .tileSize
+                                          .value,
+                                      child: const PostList(),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ),

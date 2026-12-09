@@ -365,6 +365,44 @@ void main() {
       expect(isCustomHostPartialPost(posts.first), isTrue);
     });
 
+    test('next page only from served continuation, never page=N', () {
+      final CustomHostSource alley = source(CustomHostSourceId.artistAlley);
+      expect(
+        customHostNextPageUrl(
+          alley,
+          '<html><body><a href="/browse?sort=newest&cursor=abc">'
+          'Load more</a></body></html>',
+          pageUrl: 'https://artistalley.org/browse?sort=newest',
+        ),
+        'https://artistalley.org/browse?sort=newest&cursor=abc',
+      );
+      expect(
+        customHostNextPageUrl(
+          alley,
+          '<html><body>no continuation</body></html>',
+          pageUrl: 'https://artistalley.org/browse?sort=newest',
+        ),
+        isNull,
+      );
+    });
+
+    test('Commissions.gg AVIF-only embedded cover skipped', () {
+      final CustomHostSource gg = source(CustomHostSourceId.commissionsGg);
+      const String html = '''
+<html><body><script type="application/json">
+[{"detailId":"0123456789abcdef01234567","username":"artist",
+"title":"Work","image":"https://bucket.commissions.gg/x.avif"}]
+</script></body></html>''';
+      expect(
+        customHostListPageFromHtml(
+          gg,
+          html,
+          pageUrl: 'https://www.commissions.gg/?tab=commission',
+        ),
+        isEmpty,
+      );
+    });
+
     test('FurTrack detail keeps role credits selectable', () {
       final CustomHostSource furtrack = source(CustomHostSourceId.furTrack);
       const String html = '''

@@ -1304,20 +1304,90 @@ List<WebSessionForm> webSessionForms(
         fields.putIfAbsent(name, () => button.attributes['value'] ?? '');
       }
     }
+    // Remix/React like buttons are often icon-only: the
+    // intent lives in aria-label/title/data-* or the submit
+    // button's name/value, not visible text.
+    final String extras = [
+      for (final Element el in form.querySelectorAll(
+        'button, input, [aria-label], [title]',
+      ))
+        '${el.attributes['aria-label'] ?? ''} '
+            '${el.attributes['title'] ?? ''} '
+            '${el.attributes['data-intent'] ?? ''} '
+            '${el.attributes['data-action'] ?? ''} '
+            '${el.attributes['formaction'] ?? ''}',
+    ].join(' ');
     final String label = clean(
       '${form.text} ${form.attributes['aria-label'] ?? ''} '
-      '${form.attributes['id'] ?? ''} ${form.attributes['class'] ?? ''}',
+      '${form.attributes['id'] ?? ''} ${form.attributes['class'] ?? ''} '
+      '$extras',
     );
     final String haystack =
         '${resolved.path} ${resolved.query} $label '
                 '${fields.keys.join(' ')} ${fields.values.join(' ')}'
             .toLowerCase();
     if (!keywords.any((k) => haystack.contains(k.toLowerCase()))) continue;
+    // A submit button's formaction overrides the form action.
+    Uri target = resolved;
+    for (final Element el in form.querySelectorAll('[formaction]')) {
+      final String fa = clean(el.attributes['formaction']);
+      if (fa.isEmpty) continue;
+      final Uri? r = base.resolve(fa);
+      if (r != null &&
+          (r.host.toLowerCase() == baseHost ||
+              r.host.toLowerCase() == 'www.$baseHost') &&
+          !r.path.startsWith('/api/')) {
+        target = r;
+      }
+      break;
+    }
+    forms.add(
+      WebSessionForm(
+        url: target.toString(),
+        method: (form.attributes['method'] ?? 'get').toLowerCase(),
+        fields: fields,
+        label: label,
+      ),
+    );
+  }
+  // Standalone same-site like/favorite links or formaction
+  // buttons outside any <form> (server-rendered toggles).
+  for (final Element el in doc.querySelectorAll(
+    'a[href], button[formaction]',
+  )) {
+    if (el.parent?.localName == 'form') continue;
+    final String raw = clean(
+      el.attributes['href'] ?? el.attributes['formaction'],
+    );
+    if (raw.isEmpty || raw.startsWith('#')) continue;
+    final Uri? resolved = base.resolve(raw);
+    if (resolved == null) continue;
+    final String host = resolved.host.toLowerCase();
+    final String baseHost = base.host.toLowerCase();
+    if (!(host == baseHost || host == 'www.$baseHost') ||
+        resolved.path.startsWith('/api/')) {
+      continue;
+    }
+    final String label = clean(
+      '${el.text} ${el.attributes['aria-label'] ?? ''} '
+      '${el.attributes['title'] ?? ''} '
+      '${el.attributes['data-intent'] ?? ''}',
+    );
+    final String haystack = '${resolved.path} ${resolved.query} $label'
+        .toLowerCase();
+    if (!keywords.any((k) => haystack.contains(k.toLowerCase()))) continue;
+    // Only toggle-shaped paths, never a profile/search link
+    // that merely mentions the word.
+    if (!RegExp(
+      r'/(un)?(like|favorite|favourite|bookmark|save)(/|$)',
+    ).hasMatch(resolved.path.toLowerCase())) {
+      continue;
+    }
     forms.add(
       WebSessionForm(
         url: resolved.toString(),
-        method: (form.attributes['method'] ?? 'get').toLowerCase(),
-        fields: fields,
+        method: el.localName == 'button' ? 'post' : 'get',
+        fields: const {},
         label: label,
       ),
     );

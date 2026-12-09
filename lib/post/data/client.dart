@@ -3504,10 +3504,12 @@ class PostClient {
 
   /// SoFurry search: empty query is the global home and plain
   /// words are global text search (browse/search JSON, PAT
-  /// Bearer first when signed in); author gallery, likes and
-  /// folder go through `/api/profile`, one submission through
-  /// `id:`. Pagination is the site's 0-based `page=`, deduped
-  /// across the walk.
+  /// Bearer first when signed in); author gallery and folder
+  /// go through `/api/profile`, likes through the real
+  /// `/u/<handle>/likes` section (its `.data`/HTML surface,
+  /// with `/api/profile?tab=likes` only as a web fallback),
+  /// one submission through `id:`. Pagination is the site's
+  /// 0-based `page=`, deduped across the walk.
   Future<List<Post>> _searchSoFurry({
     int? page,
     int? limit,
@@ -3540,13 +3542,14 @@ class PostClient {
         translated.kind == SoFurryQueryKind.search) {
       final String key =
           'browse|${translated.text}|${translated.rating}|'
-          '${translated.writingOnly}';
+          '${translated.writingOnly}|${translated.popular}';
       final Set<int> seen = _soFurrySeenIds.putIfAbsent(key, () => {});
       if (pageNumber <= 1) seen.clear();
       final parsed = await soFurryBrowsePage(
         dio,
         text: translated.text,
         page: pageNumber,
+        popular: translated.popular && translated.text.isEmpty,
         session: soFurrySession.session,
         websiteCookie: soFurryWebsiteCookie(identity.headers),
         cancelToken: cancelToken,
@@ -3574,21 +3577,60 @@ class PostClient {
         '${translated.writingOnly}';
     final Set<int> seen = _soFurrySeenIds.putIfAbsent(key, () => {});
     if (pageNumber <= 1) seen.clear();
-    final Object? payload = await soFurryJsonGet(
-      dio,
-      '$soFurryApiBase/api/profile',
-      queryParameters: {
-        'handle': handle,
-        'tab': tab,
-        if (translated.folderId != null) 'folder_id': translated.folderId,
-        'page': pageNumber - 1,
-        'per_page': 24,
-      },
-      session: soFurrySession.session,
-      websiteCookie: soFurryWebsiteCookie(identity.headers),
-      cancelToken: cancelToken,
-    );
-    final parsed = soFurryListPageFromJson(payload);
+    // /api/profile is a sofurry.com web route (gallery-dl
+    // pattern), not api.sofurry.com: the API subdomain 404s
+    // it (Favorites evidence 2026-12-09). Website cookie
+    // only here; PAT Bearer <redacted> on api.sofurry.com.
+    Future<({List<Post> posts, bool hasNextPage, bool foundList})>
+    profileTabPage() async {
+      final Object? payload = await soFurryJsonGet(
+        dio,
+        '$soFurryBaseUrl/api/profile',
+        queryParameters: {
+          'handle': handle,
+          'tab': tab,
+          if (translated.folderId != null) 'folder_id': translated.folderId,
+          'page': pageNumber - 1,
+          'per_page': 24,
+        },
+        session: soFurrySession.session,
+        websiteCookie: soFurryWebsiteCookie(identity.headers),
+        cancelToken: cancelToken,
+      );
+      return soFurryListPageFromJson(payload);
+    }
+
+    ({List<Post> posts, bool hasNextPage, bool foundList})? parsed;
+    if (translated.kind == SoFurryQueryKind.likes && handle != null) {
+      // Favorites is the user's likes section,
+      // /u/<handle>/likes (Okami, 2026-12-09): read its
+      // Remix `.data` surface first, then the section page
+      // itself, and only then the /api/profile web fallback.
+      // Cookie only on sofurry.com; never Bearer here.
+      final String likesUrl = soFurryLikesUrl(handle);
+      for (final String url in ['$likesUrl.data', likesUrl]) {
+        try {
+          final Object? payload = await soFurryJsonGet(
+            dio,
+            url,
+            queryParameters: {'page': pageNumber - 1, 'per_page': 24},
+            session: soFurrySession.session,
+            websiteCookie: soFurryWebsiteCookie(identity.headers),
+            cancelToken: cancelToken,
+          );
+          final candidate = payload is String
+              ? soFurryListPageFromHtml(payload)
+              : soFurryListPageFromJson(payload);
+          if (candidate.foundList) {
+            parsed = candidate;
+            break;
+          }
+        } on SoFurryException {
+          continue;
+        }
+      }
+    }
+    parsed ??= await profileTabPage();
     for (final Post post in parsed.posts) {
       _soFurryPosts[post.id] = post;
     }
@@ -3800,6 +3842,7 @@ class PostClient {
     required bool want,
     required String siteName,
     String? cookie,
+    Future<bool?> Function()? verifyState,
     List<String> keywords = const [
       'like',
       'favorite',
@@ -3813,7 +3856,11 @@ class PostClient {
         detailUrl,
         options: Options(
           responseType: ResponseType.plain,
-          headers: {if (cookie != null && cookie.isNotEmpty) 'Cookie': cookie},
+          headers: {
+            if (cookie != null && cookie.isNotEmpty) 'Cookie': cookie,
+            'Accept':
+                'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          },
           validateStatus: (status) => status != null && status < 500,
         ),
       );
@@ -3898,6 +3945,23 @@ class PostClient {
                 r'\b(liked|favorited|favourited|saved|bookmarked)\b',
               ).hasMatch(lower)
         : opposite != null;
+    bool? verified;
+    if (verifyState != null) {
+      try {
+        verified = await verifyState();
+      } on Object {
+        verified = null;
+      }
+    }
+    if (verified == want) return;
+    if (verified != null && verified != want) {
+      throw UnsupportedError(
+        '$siteName did not confirm the '
+        '${want ? 'like' : 'unlike'} when re-read, so the '
+        'app is not claiming success. Check it on $siteName; '
+        'your website session is connected.',
+      );
+    }
     if (!marker && opposite == null) {
       throw UnsupportedError(
         '$siteName did not confirm the '
@@ -3940,6 +4004,21 @@ class PostClient {
       want: like,
       siteName: 'SoFurry',
       cookie: cookie,
+      verifyState: () async {
+        final Response response = await dio.get(
+          '${soFurryPostUrl(ref!.submissionId)}.data',
+          options: Options(
+            responseType: ResponseType.plain,
+            headers: {'Cookie': cookie},
+            validateStatus: (status) => status != null && status < 500,
+          ),
+        );
+        if ((response.statusCode ?? 200) >= 400) return null;
+        return soFurryLikedState(
+          response.data,
+          submissionId: ref!.submissionId,
+        );
+      },
     );
     final Post? cached = _soFurryPosts[postId];
     if (cached != null) {
@@ -4484,6 +4563,26 @@ class PostClient {
           pageUrl: plan.url,
           artistHint: plan.artist,
         );
+        if (parsed.isEmpty) {
+          // Guest category pages filter explicit content to
+          // an empty shell; the category JSON the infinite
+          // scroll itself loads may still answer with the
+          // saved website session.
+          final String slug = (plan.category ?? 'furry').replaceAll('_', '-');
+          try {
+            final String body = await get(
+              '${source.baseUrl}/category/$slug.json?order=heat',
+            );
+            parsed = ychCommishesCategoryFromPayload(
+              source,
+              body,
+              pageUrl: plan.url,
+            ).posts;
+          } on Object {
+            // Keep the HTML result; the empty-page error
+            // below names the session/explicit filter.
+          }
+        }
         nextCursor = commishesLastNumericId(parsed);
         hasNext = nextCursor != null && parsed.isNotEmpty;
       } else {
@@ -4594,30 +4693,24 @@ class PostClient {
       nextCursor = pageNumber + 1;
     } else if (source.id == CustomHostSourceId.artistAlley ||
         source.id == CustomHostSourceId.commissionsGg) {
-      // Infinite scroll via the page parameter on the real
-      // browse route (Artist Alley /browse?sort=newest,
-      // Commissions.gg ?tab=commission). Dedupe by seen ids
-      // below makes a repeated page an honest end.
-      final Uri base = Uri.parse(plan.url);
+      // page=N is ignored by both sites (phone evidence
+      // 2026-12-09): follow only the continuation the
+      // served page itself carries (rel=next / Load more /
+      // embedded nextUrl/cursor). No continuation served
+      // means an honest end, never a duplicate page.
       final String url = pageNumber <= 1
           ? plan.url
-          : base
-                .replace(
-                  queryParameters: {
-                    ...base.queryParameters,
-                    'page': '$pageNumber',
-                  },
-                )
-                .toString();
+          : (cursors[pageNumber] as String? ?? plan.url);
       final String html = await get(url);
       parsed = customHostListPageFromHtml(
         source,
         html,
-        pageUrl: plan.url,
+        pageUrl: url,
         artistHint: plan.artist,
       );
-      hasNext = parsed.isNotEmpty;
-      nextCursor = pageNumber + 1;
+      final String? next = customHostNextPageUrl(source, html, pageUrl: url);
+      hasNext = parsed.isNotEmpty && next != null && next != url;
+      nextCursor = next;
     } else {
       // One honest page (Commiss.io/FurTrack have no
       // verified cursor).
@@ -4649,6 +4742,13 @@ class PostClient {
                   'FurTrack in the browser, add its optional '
                   'website session, or ask FurTrack for API '
                   'access from its FAQ.'
+            : source.id == CustomHostSourceId.ychCommishes
+            ? 'YCH.Commishes filtered this category (explicit '
+                  'content needs an account session). Reconnect '
+                  'the website session from Edit account, saving '
+                  'manually with the checkmark, then try again; '
+                  'category:brony/human/adopt/crafts are also '
+                  'available.'
             : '${source.name} answered, but no readable listings '
                   'were found on that page. Guest reading may be '
                   'walled here; reconnect the website session '

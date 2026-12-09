@@ -80,6 +80,10 @@ String soFurryPostUrl(String submissionId) =>
 String soFurryUserUrl(String handle) =>
     '$soFurryBaseUrl/u/${Uri.encodeComponent(handle)}';
 
+/// The canonical SoFurry URL of a user's likes section
+/// (`/u/<handle>/likes`, the Favorites surface).
+String soFurryLikesUrl(String handle) => '${soFurryUserUrl(handle)}/likes';
+
 /// A parsed SoFurry link: a submission (`/s/<id>`) or a user
 /// (`/u/<handle>`).
 class SoFurryLink {
@@ -115,7 +119,11 @@ SoFurryLink? parseSoFurryLink(String link) {
     if (!_isSoFurrySubmissionId(segments[1])) return null;
     return SoFurryLink(kind: 'post', submissionId: segments[1]);
   }
-  if (segments.length >= 2 && segments[0] == 'u') {
+  // `/users/<handle>` is the generic shape other sources
+  // use; SoFurry profiles live at `/u/<handle>`. Accept the
+  // wrong shape on input so old links resolve, and always
+  // canonicalize back to `/u/` (SoFurryLink.url).
+  if (segments.length >= 2 && (segments[0] == 'u' || segments[0] == 'users')) {
     if (!_isSoFurryHandle(segments[1])) return null;
     return SoFurryLink(kind: 'user', handle: segments[1]);
   }
@@ -238,6 +246,7 @@ class SoFurrySearchQuery {
     this.submissionId,
     this.rating,
     this.writingOnly = false,
+    this.popular = false,
     this.text = '',
   });
 
@@ -251,6 +260,10 @@ class SoFurrySearchQuery {
 
   /// `type:writing` — keep only Writing submissions.
   final bool writingOnly;
+
+  /// `order:rank` (the Hot section): the site's popular
+  /// submissions (`/popular`), never the follows feed.
+  final bool popular;
 
   /// Plain-word text for [SoFurryQueryKind.search].
   final String text;
@@ -267,6 +280,7 @@ class SoFurrySearchQuery {
 ///   together with `user:<handle>`): one folder
 /// - `id:<submission-id>`: one submission detail
 /// - `rating:s|q|e`, `type:writing`: client-side filters
+/// - `order:rank`: Hot = popular submissions (`/popular`)
 SoFurrySearchQuery soFurrySearchQuery(String tags) {
   String? handle;
   String? likesHandle;
@@ -274,6 +288,7 @@ SoFurrySearchQuery soFurrySearchQuery(String tags) {
   String? submissionId;
   String? rating;
   bool writingOnly = false;
+  bool popular = false;
   final List<String> words = [];
 
   for (final String raw in tags.trim().split(RegExp(r'\s+'))) {
@@ -313,8 +328,12 @@ SoFurrySearchQuery soFurrySearchQuery(String tags) {
       rating = 'e';
     } else if (lower == 'type:writing' || lower == 'type:story') {
       writingOnly = true;
+    } else if (lower == 'order:rank' ||
+        lower == 'order:popular' ||
+        lower == 'order:score') {
+      popular = true;
     } else if (lower.startsWith('order:')) {
-      // Lists are newest-first; ordering is not offered.
+      // Other orderings are not offered; lists are newest-first.
     } else if (!lower.contains(':')) {
       words.add(token);
     }
@@ -364,6 +383,7 @@ SoFurrySearchQuery soFurrySearchQuery(String tags) {
       kind: SoFurryQueryKind.search,
       rating: rating,
       writingOnly: writingOnly,
+      popular: popular,
       text: words.join(' '),
     );
   }
@@ -371,6 +391,7 @@ SoFurrySearchQuery soFurrySearchQuery(String tags) {
     kind: SoFurryQueryKind.home,
     rating: rating,
     writingOnly: writingOnly,
+    popular: popular,
   );
 }
 

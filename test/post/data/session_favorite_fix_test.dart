@@ -141,6 +141,30 @@ void main() {
       expect(pickWebSessionToggleForm(forms, want: true), isNotNull);
     });
 
+    test('icon-only Remix form found via intent value/aria', () {
+      final List<WebSessionForm> forms = webSessionForms(
+        '<form method="post" action="/s/abc123">'
+        '<button type="submit" name="intent" value="like" '
+        'aria-label="Like"></button></form>',
+        baseUrl: 'https://sofurry.com/s/abc123',
+        keywords: const ['like', 'favorite'],
+      );
+      expect(forms, hasLength(1));
+      expect(forms.single.fields['intent'], 'like');
+      expect(pickWebSessionToggleForm(forms, want: true), isNotNull);
+    });
+
+    test('standalone toggle link found, profile link ignored', () {
+      final List<WebSessionForm> forms = webSessionForms(
+        '<a href="/s/abc/like" aria-label="Like">♥</a>'
+        '<a href="/u/liker">liker</a>',
+        baseUrl: 'https://sofurry.com/s/abc',
+        keywords: const ['like'],
+      );
+      expect(forms, hasLength(1));
+      expect(forms.single.url, 'https://sofurry.com/s/abc/like');
+    });
+
     test('remove wording is picked for unlike', () {
       final List<WebSessionForm> forms = webSessionForms(
         '<form method="post" action="/s/abc">'
@@ -260,6 +284,32 @@ void main() {
       expect(story.author, 'realhandle');
       expect(story.rating, 'Adult');
       expect(story.chapters.first.blocks, isNotEmpty);
+    });
+  });
+
+  group('SoFurry user URL + liked state', () {
+    test('/users/<handle> canonicalizes to /u/<handle>', () {
+      final SoFurryLink? link = parseSoFurryLink(
+        'https://sofurry.com/users/graedius',
+      );
+      expect(link?.kind, 'user');
+      expect(link?.url, 'https://sofurry.com/u/graedius');
+      expect(soFurryUserUrl('graedius'), 'https://sofurry.com/u/graedius');
+    });
+
+    test('liked state read from detail payload', () {
+      expect(
+        soFurryLikedState({
+          'submission': {'id': 'abc', 'liked': true},
+        }, submissionId: 'abc'),
+        isTrue,
+      );
+      expect(
+        soFurryLikedState({
+          'submission': {'id': 'abc', 'title': 'x'},
+        }, submissionId: 'abc'),
+        isNull,
+      );
     });
   });
 

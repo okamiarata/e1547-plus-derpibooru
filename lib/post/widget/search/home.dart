@@ -43,48 +43,61 @@ class HomePage extends StatelessWidget {
           create: (_) => PostParamsController(
             initial: PostParams(tags: client.traits.value.homeTags),
           ),
-          builder: (context, _) => SubValueListener(
-            listenable: context.watch<PostParamsController>(),
-            listener: (PostParams value) => client.traits.value = client
-                .traits
-                .value
-                .copyWith(homeTags: value.tags ?? ''),
-            builder: (context, _) => PostPageHistoryConnector(
-              child: PostPageQueryBuilder(
-                builder: (context, state, query) => SelectionLayout<Post>(
-                  items: state.data?.pages.expand((p) => p).toList(),
-                  keyOf: (post) => post.id,
-                  child: AdaptiveScaffold(
-                    appBar: const PostSelectionAppBar(
-                      child: DefaultAppBar(
-                        // The title IS the switcher here, so the
-                        // app-bar action is turned off and the title
-                        // must receive taps.
-                        title: Center(child: IdentitySwitcherButton()),
-                        actions: [ContextDrawerButton()],
-                        ignoreTitlePointer: false,
-                        showIdentitySwitcher: false,
+          builder: (context, _) => ChangeNotifierProvider(
+            create: (_) => GalleryContentTypeController(),
+            child: SubValueListener(
+              listenable: context.watch<PostParamsController>(),
+              listener: (PostParams value) => client.traits.value = client
+                  .traits
+                  .value
+                  .copyWith(homeTags: value.tags ?? ''),
+              builder: (context, _) => PostPageHistoryConnector(
+                child: PostPageQueryBuilder(
+                  builder: (context, state, query) => SelectionLayout<Post>(
+                    items: state.data?.pages.expand((p) => p).toList(),
+                    keyOf: (post) => post.id,
+                    child: AdaptiveScaffold(
+                      appBar: const PostSelectionAppBar(
+                        child: DefaultAppBar(
+                          // The title IS the switcher here, so the
+                          // app-bar action is turned off and the title
+                          // must receive taps.
+                          title: Center(child: IdentitySwitcherButton()),
+                          actions: [ContextDrawerButton()],
+                          ignoreTitlePointer: false,
+                          showIdentitySwitcher: false,
+                        ),
                       ),
-                    ),
-                    floatingActionButton: const PostsPageFab(),
-                    drawer: const RouterDrawer(),
-                    endDrawer: ContextDrawer(
-                      title: const Text('Posts'),
-                      children: [
-                        const DrawerDenySwitch(),
-                        DrawerTagCounter(
-                          posts: state.data?.pages.expand((p) => p).toList(),
-                          error: state.error,
-                        ),
-                      ],
-                    ),
-                    body: LimitedWidthLayout(
-                      child: ListenableBuilder(
-                        listenable: context.watch<Settings>().tileSize,
-                        builder: (context, child) => TileLayout(
-                          tileSize: context.watch<Settings>().tileSize.value,
-                          child: const PostList(),
-                        ),
+                      floatingActionButton: const PostsPageFab(),
+                      drawer: const RouterDrawer(),
+                      endDrawer: ContextDrawer(
+                        title: const Text('Posts'),
+                        children: [
+                          const DrawerDenySwitch(),
+                          DrawerTagCounter(
+                            posts: state.data?.pages.expand((p) => p).toList(),
+                            error: state.error,
+                          ),
+                        ],
+                      ),
+                      body: Column(
+                        children: [
+                          const GalleryContentTypeBar(),
+                          Expanded(
+                            child: LimitedWidthLayout(
+                              child: ListenableBuilder(
+                                listenable: context.watch<Settings>().tileSize,
+                                builder: (context, child) => TileLayout(
+                                  tileSize: context
+                                      .watch<Settings>()
+                                      .tileSize
+                                      .value,
+                                  child: const PostList(),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),

@@ -285,6 +285,12 @@ class _UserProfileActions extends StatelessWidget {
     ValueNotifier<Traits> traits = context.watch<Client>().traits;
     String userTag = 'user:${user.id}';
     bool blocked = traits.value.denylist.contains(userTag);
+    final String host = context.read<Client>().identity.host;
+    // SoFurry profiles live at /u/<handle>; the generic
+    // /users/<name> shape 404s there (Okami 2026-12-09).
+    final String profileUrl = isSoFurryHost(host)
+        ? soFurryUserUrl(user.name)
+        : context.read<Client>().withHost(user.link);
     return PopupMenuButton<VoidCallback>(
       icon: const Icon(Icons.more_vert),
       onSelected: (value) => value(),
@@ -292,7 +298,22 @@ class _UserProfileActions extends StatelessWidget {
         PopupMenuTile(
           title: 'Browse',
           icon: Icons.open_in_browser,
-          value: () async => launch(context.read<Client>().withHost(user.link)),
+          value: () async => launch(profileUrl),
+        ),
+        PopupMenuTile(
+          title: 'Copy URL',
+          icon: Icons.link,
+          value: () async {
+            await Clipboard.setData(ClipboardData(text: profileUrl));
+            if (context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  duration: const Duration(seconds: 2),
+                  content: Text('Copied URL: $profileUrl'),
+                ),
+              );
+            }
+          },
         ),
         PopupMenuTile(
           title: 'Report',

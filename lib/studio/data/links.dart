@@ -275,6 +275,10 @@ String manualPublishedUrl({required String host, required int postId}) {
   if (bare == 'anthro.art') {
     return anthroArtPostUrl(postId);
   }
+  if (bare == 'sofurry.com') {
+    final SoFurryPostRef? ref = soFurryPostRefForId(postId);
+    return ref == null ? soFurryBaseUrl : soFurryPostUrl(ref.submissionId);
+  }
   if (bare == 'wilddream.net' || bare == 'static.zjuapa.com') {
     return wildDreamPostUrl(postId);
   }
@@ -353,6 +357,15 @@ String postPageUrl({required Post post, required String host}) {
       if (link != null && link.kind == 'post') return source;
     }
     return manualPublishedUrl(host: host, postId: post.id);
+  }
+  if (isSoFurryHost(host)) {
+    for (final String source in post.sources) {
+      final SoFurryLink? link = parseSoFurryLink(source);
+      if (link != null && link.kind == 'post') return link.url;
+    }
+    final SoFurryPostRef? ref = soFurryPostRefForId(post.id);
+    if (ref != null) return soFurryPostUrl(ref.submissionId);
+    return soFurryBaseUrl;
   }
   if (isWildDreamHost(host)) {
     return wildDreamPostUrl(post.id);

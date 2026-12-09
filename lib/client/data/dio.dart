@@ -151,6 +151,11 @@ Dio createDefaultDio(
       isRedditHost(identity.host) ||
       isCustomHostGalleryHost(identity.host) ||
       isTailspaceHost(identity.host) ||
+      // SoFurry website-session reads/writes carry a manual
+      // Cookie header; Cronet would regenerate it from its
+      // own store and the detail page would answer as guest
+      // (no like form), the Philomena failure above.
+      isSoFurryHost(identity.host) ||
       isFursuitDbHost(identity.host)) {
     dio.httpClientAdapter = IOHttpClientAdapter();
   } else {

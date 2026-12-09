@@ -529,6 +529,10 @@ Post? _postFromEmbeddedMap(
   if (image == null || !_isMediaUrl(image) || _isChromeImage(image)) {
     return null;
   }
+  // AVIF-only covers decode as warning tiles in Flutter;
+  // a listing with no decodable rendition is skipped
+  // rather than shown broken (Commissions.gg evidence).
+  if (image.toLowerCase().contains('.avif')) return null;
   final String title =
       _stringField(map, const ['title', 'name', 'headline']) ?? '';
   final String? artist =
@@ -561,8 +565,9 @@ Post? _postFromEmbeddedMap(
     _stringField(map, const ['rating', 'maturity', 'contentRating']) ?? '',
     if (map['isNsfw'] == true || map['nsfw'] == true || map['adult'] == true)
       'nsfw',
-    'explicit',
-    'shock',
+    if (map['explicit'] == true) 'explicit',
+    if (map['shock'] == true) 'shock',
+    ...tags,
   ].join(' ');
   return _post(
     source: source,
@@ -615,6 +620,83 @@ Element? _cardRoot(Element anchor, CustomHostSource source, String pageUrl) {
 /// no usable media are skipped instead of becoming black
 /// tiles; embedded JSON cards and HTML cards are merged and
 /// deduped by canonical detail URL.
+/// Continuation URL the page itself serves (rel=next, a
+/// Load more/Next link or form, or an embedded nextUrl /
+/// cursor field whose parameter name the page also uses).
+/// Null when the served page carries no continuation —
+/// callers must not invent page=N (Artist Alley and
+/// Commissions.gg ignore it, phone evidence 2026-12-09).
+String? customHostNextPageUrl(
+  CustomHostSource source,
+  String html, {
+  required String pageUrl,
+}) {
+  final Document doc = parse(html);
+  final Uri base = Uri.parse(pageUrl);
+  String? accept(String? raw) {
+    final String? abs = _absolutize(raw, pageUrl);
+    if (abs == null) return null;
+    final Uri? uri = Uri.tryParse(abs);
+    if (uri == null || !customHostCookieAllowed(source, uri)) return null;
+    if (abs == pageUrl) return null;
+    return abs;
+  }
+
+  for (final Element link in doc.querySelectorAll('link[rel="next"]')) {
+    final String? url = accept(link.attributes['href']);
+    if (url != null) return url;
+  }
+  for (final Element a in doc.querySelectorAll('a[href]')) {
+    final String label =
+        '${a.text} ${a.attributes['aria-label'] ?? ''} '
+                '${a.attributes['rel'] ?? ''} ${a.attributes['class'] ?? ''}'
+            .toLowerCase();
+    if (!RegExp(
+      r'load more|next page|rel=.?next|pagination-next',
+    ).hasMatch(label)) {
+      continue;
+    }
+    final String? url = accept(a.attributes['href']);
+    if (url != null) return url;
+  }
+  for (final Map<String, dynamic> map in _embeddedJsonMaps(doc)) {
+    for (final String key in const [
+      'nextUrl',
+      'nextPageUrl',
+      'next_page_url',
+      'next',
+    ]) {
+      final Object? value = map[key];
+      if (value is String && value.contains('/')) {
+        final String? url = accept(value);
+        if (url != null) return url;
+      }
+    }
+    // Cursor field + the parameter name the page's own
+    // URLs use for it (never a guessed name alone).
+    for (final String key in const [
+      'nextCursor',
+      'next_cursor',
+      'cursor',
+      'after',
+      'offset',
+    ]) {
+      final Object? value = map[key];
+      if (value == null || '$value'.isEmpty) continue;
+      final String param = key == 'nextCursor' || key == 'next_cursor'
+          ? 'cursor'
+          : key;
+      if (!html.contains('$param=')) continue;
+      final Uri uri = base.replace(
+        queryParameters: {...base.queryParameters, param: '$value'},
+      );
+      final String? url = accept(uri.toString());
+      if (url != null) return url;
+    }
+  }
+  return null;
+}
+
 List<Post> customHostListPageFromHtml(
   CustomHostSource source,
   String html, {
