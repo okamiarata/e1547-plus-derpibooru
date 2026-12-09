@@ -7,6 +7,20 @@ import 'package:e1547/shared/shared.dart';
 import 'package:e1547/tag/tag.dart';
 import 'package:flutter/material.dart';
 
+Widget _poolCover(String? url) => url == null
+    ? const Icon(Icons.auto_stories)
+    : ClipRRect(
+        borderRadius: BorderRadius.circular(4),
+        child: Image.network(
+          url,
+          width: 56,
+          height: 56,
+          fit: BoxFit.cover,
+          headers: mediaHttpHeaders(url),
+          errorBuilder: (_, _, _) => const Icon(Icons.auto_stories),
+        ),
+      );
+
 class PoolDisplay extends StatelessWidget {
   const PoolDisplay({super.key, required this.post});
 
@@ -40,7 +54,7 @@ class PoolDisplay extends StatelessWidget {
         children: [
           const RelationHeader(title: 'Pools'),
           ListTile(
-            leading: const Icon(Icons.auto_stories),
+            leading: _poolCover(post.preview ?? post.sample),
             title: Text(pool.name, maxLines: 2),
             subtitle: Text(
               pool.postCount > 0
@@ -70,7 +84,7 @@ class PoolDisplay extends StatelessWidget {
         children: [
           const RelationHeader(title: 'Pools'),
           ListTile(
-            leading: const Icon(Icons.auto_stories),
+            leading: _poolCover(post.preview ?? post.sample),
             title: Text(
               post.description.split('\n').first.trim().isEmpty
                   ? 'FurAffinity pool'

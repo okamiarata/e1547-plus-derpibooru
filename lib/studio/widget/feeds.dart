@@ -1392,6 +1392,27 @@ class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
             furAffinityCookie: furAffinityCookie,
           );
       if (resolution is PublicationLinkResolved && mounted) {
+        // Cross-source: detail/children/pool resolve with the
+        // post's own saved identity (e.g. Tailspace), not the
+        // currently selected source.
+        try {
+          final IdentityClient identities = context.read<IdentityClient>();
+          final List<Identity> all = await identities.all();
+          Identity? match;
+          for (final Identity e in all) {
+            final String h = Uri.tryParse(e.host)?.host ?? e.host;
+            final String bare = h.startsWith('www.') ? h.substring(4) : h;
+            if (bare != resolution.host) continue;
+            if (match == null ||
+                (e.username != null && match.username == null)) {
+              match = e;
+            }
+          }
+          if (match != null) await identities.activate(match.id);
+        } on Object {
+          // No saved identity: detail still renders resolved.
+        }
+        if (!mounted) return;
         pushResolvedPostDetail(context, resolution.post);
         return;
       }

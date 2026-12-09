@@ -1360,7 +1360,18 @@ class _NewComicsPageState extends State<NewComicsPage> {
     );
   }
 
-  void _open(BuildContext context, SourcedPost item, String key) {
+  Future<void> _open(BuildContext context, SourcedPost item, String key) async {
+    // Cross-source: resolve detail/children/pool with the
+    // item's own saved identity, not the active source.
+    try {
+      final Client? active = _NewSubmissionsPageState._maybeClient(context);
+      if (active?.identity.id != item.identity.id) {
+        await context.read<IdentityClient>().activate(item.identity.id);
+      }
+    } on Object {
+      // Fall through with the active source.
+    }
+    if (!context.mounted) return;
     if (key.startsWith('comic:') || key.startsWith('series:')) {
       Navigator.of(context).push(
         MaterialPageRoute(
