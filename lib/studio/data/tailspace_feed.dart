@@ -47,6 +47,7 @@ Future<List<FeedItem>> fetchTailspaceFeed({
   final Dio client = dio ?? Dio();
   final Response response = await client.get(
     '$tailspaceBaseUrl/browse-feed',
+    queryParameters: {if (nsfwHiddenSwitch.value) 'sfwOnly': 'true'},
     options: Options(
       responseType: ResponseType.plain,
       headers: {'Cookie': cookie},

@@ -183,6 +183,8 @@ void main() {
       expect(tailspaceSearchQuery('tag:anthro').text, 'anthro');
       expect(tailspaceSearchQuery('rating:q').rating, 'q');
       expect(tailspaceSearchQuery('rating:e').rating, 'e');
+      // Hot is popular: browse?sort=score-(popularity).
+      expect(tailspaceSearchQuery('order:rank').sort, 'score-(popularity)');
       expect(
         tailspaceBrowseQueryParameters(
           query: tailspaceSearchQuery('rating:q order:trending'),

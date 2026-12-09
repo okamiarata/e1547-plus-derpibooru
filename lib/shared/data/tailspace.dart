@@ -1,3 +1,5 @@
+import 'package:e1547/shared/data/nsfw_switch.dart';
+
 /// Tailspace Custom Host compatibility.
 ///
 /// Tailspace is deliberately **not** a source preset and is not
@@ -264,7 +266,12 @@ TailspaceSearchQuery tailspaceSearchQuery(String tags) {
     } else if (lower.startsWith('order:')) {
       final String name = lower.substring('order:'.length);
       sort = switch (name) {
-        'score' || 'popularity' || 'score_desc' => 'score-(popularity)',
+        'score' ||
+        'popularity' ||
+        'score_desc' ||
+        'rank' ||
+        'hot' ||
+        'popular' => 'score-(popularity)',
         'quality' => 'average-score (quality)',
         'trending' => 'trending',
         'pages' || 'most_pages' => 'most-pages',
@@ -317,6 +324,8 @@ Map<String, dynamic> tailspaceBrowseQueryParameters({
   'page': page,
   if (query.text.isNotEmpty) 'search': query.text,
   if (query.tagId != null) 'tag': query.tagId,
-  if (query.rating == 'q') 'sfwOnly': 'true',
+  // NSFW off: ephemeral sfwOnly=true query (never an account
+  // setting); local explicit filter stays as backup.
+  if (query.rating == 'q' || nsfwHiddenSwitch.value) 'sfwOnly': 'true',
   if (query.sort != null) 'sort': query.sort,
 };
