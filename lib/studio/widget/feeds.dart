@@ -298,6 +298,23 @@ class _FeedsPageState extends State<FeedsPage> {
         if (feed.url == furAffinityFeedUrl) {
           return _loadFurAffinityFeed(feed);
         }
+        if (feed.url == tailspaceFeedUrl) {
+          try {
+            final List<Identity> identities = await context
+                .read<IdentityClient>()
+                .all();
+            Identity? identity;
+            for (final Identity e in identities) {
+              if (isTailspaceHost(e.host)) identity = e;
+            }
+            final List<FeedItem> items = await fetchTailspaceFeed(
+              cookie: identity?.headers?['Cookie'],
+            );
+            return _FeedLoad(feed: feed, items: items);
+          } on Object catch (error) {
+            return _FeedLoad(feed: feed, error: '$error');
+          }
+        }
         try {
           final FeedParseResult result = await _client.fetchFeed(
             feed.url,
@@ -530,16 +547,6 @@ class _FeedsPageState extends State<FeedsPage> {
               tooltip: 'Refresh feeds',
               onPressed: _refresh,
             ),
-            if (widget.manage)
-              IconButton(
-                icon: const Icon(Icons.rss_feed),
-                tooltip: 'Manage feeds',
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (context) => const FeedsManagePage(),
-                  ),
-                ),
-              ),
           ],
         ),
       ),
@@ -811,6 +818,10 @@ class _FeedsPageState extends State<FeedsPage> {
           // back when it is on; subscriptions are untouched.
           if (!(nsfwHiddenSwitch.value &&
                   (item.nsfw ||
+                      load.feed.nsfw ||
+                      ContentMarks.instance.isElementNsfw(
+                        'feed:${item.link}',
+                      ) ||
                       ContentMarks.instance.postMarked(
                         host: Uri.tryParse(item.link)?.host ?? '',
                         tags: item.tags,
@@ -914,6 +925,8 @@ class _FeedsPageState extends State<FeedsPage> {
           builder: (sheetContext) => SourceMenuSheet(
             title: 'Feed source',
             children: [
+              const GlobalContentSwitches(showCustomHosts: false),
+              const Divider(),
               for (final FeedSourceFilter source
                   in FeedSourceFilter.availableSources(feeds))
                 SourceMenuTile(
@@ -939,6 +952,36 @@ class _FeedsPageState extends State<FeedsPage> {
                   selected: source == _source,
                   onTap: () => Navigator.of(sheetContext).pop(source),
                 ),
+              const Divider(),
+              SourceMenuTile(
+                leading: const Icon(Icons.add, size: 32),
+                title: 'Add source',
+                subtitle: 'Add a feed source',
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      fullscreenDialog: true,
+                      builder: (context) =>
+                          const FeedsManagePage(autoAdd: true),
+                    ),
+                  );
+                },
+              ),
+              SourceMenuTile(
+                leading: const Icon(Icons.rss_feed, size: 32),
+                title: 'Manage Feeds',
+                subtitle: 'Edit or remove feed sources',
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      fullscreenDialog: true,
+                      builder: (context) => const FeedsManagePage(),
+                    ),
+                  );
+                },
+              ),
             ],
           ),
         );
@@ -1477,9 +1520,14 @@ class FeedItemActions extends StatefulWidget {
     this.direction = Axis.vertical,
     this.contentSnapshot,
     this.contentSnapshotLoader,
+    this.markKeyOverride,
   });
 
   final FeedItem item;
+
+  /// Mark key override (Lore entries use `lore:<id>` so they
+  /// never leak into Feeds saved sections).
+  final String? markKeyOverride;
 
   /// Vertical on the card (the "+" above the heart), horizontal
   /// in the reader's app bar.
@@ -1499,7 +1547,7 @@ class FeedItemActions extends StatefulWidget {
 class _FeedItemActionsState extends State<FeedItemActions>
     with _FeedMarkWatcher {
   @override
-  String get markKey => widget.item.link;
+  String get markKey => widget.markKeyOverride ?? widget.item.link;
 
   /// Snapshots the item into the mark, so Favorites / Watch
   /// Later / History can render the item after the feed
@@ -1509,15 +1557,17 @@ class _FeedItemActionsState extends State<FeedItemActions>
     bool? watchLater,
     bool? read,
     bool? saved,
+    bool? nsfw,
     String? content,
   }) async {
     final FeedItem item = widget.item;
     await studio?.setFeedMarkFields(
-      item.link,
+      markKey,
       favorite: favorite,
       watchLater: watchLater,
       read: read,
       saved: saved,
+      nsfw: nsfw,
       content: content,
       title: item.title,
       feedTitle: item.feedTitle,
@@ -1587,6 +1637,15 @@ class _FeedItemActionsState extends State<FeedItemActions>
                   saved: !saved,
                   content: saved ? null : await _loadDownloadContent(),
                 );
+              case 'nsfw':
+                final bool next = !(mark?.nsfw ?? false);
+                await _setFields(nsfw: next);
+                await ContentMarks.instance.setElementNsfw(
+                  markKey.startsWith('lore:')
+                      ? markKey
+                      : 'feed:${widget.item.link}',
+                  next,
+                );
               case 'browser':
                 await launch(widget.item.link);
             }
@@ -1642,16 +1701,35 @@ class _FeedItemActionsState extends State<FeedItemActions>
                 ],
               ),
             ),
-            const PopupMenuItem<String>(
-              value: 'browser',
+            PopupMenuItem<String>(
+              value: 'nsfw',
               child: Row(
                 children: [
-                  Icon(Icons.open_in_browser),
-                  SizedBox(width: 16),
-                  Flexible(child: Text('Open in browser')),
+                  Icon(
+                    (mark?.nsfw ?? false)
+                        ? Icons.check
+                        : Icons.visibility_off_outlined,
+                  ),
+                  const SizedBox(width: 16),
+                  Flexible(
+                    child: Text(
+                      (mark?.nsfw ?? false) ? 'Unmark NSFW' : 'Mark NSFW',
+                    ),
+                  ),
                 ],
               ),
             ),
+            if (!markKey.startsWith('lore:'))
+              const PopupMenuItem<String>(
+                value: 'browser',
+                child: Row(
+                  children: [
+                    Icon(Icons.open_in_browser),
+                    SizedBox(width: 16),
+                    Flexible(child: Text('Open in browser')),
+                  ],
+                ),
+              ),
           ],
         ),
         IconButton(
@@ -1787,7 +1865,9 @@ class FeedsManagePage extends StatefulWidget {
     this.furAffinitySignedIn,
     this.onFurAffinitySignIn,
     this.initialUrl = '',
+    this.autoAdd = false,
   });
+  final bool autoAdd;
 
   /// A shared link to prefill in the add-feed dialog.
   final String initialUrl;
@@ -1823,7 +1903,7 @@ class _FeedsManagePageState extends State<FeedsManagePage> {
   void initState() {
     super.initState();
     FeedRepository.version.addListener(_refresh);
-    if (widget.initialUrl.isNotEmpty) {
+    if (widget.initialUrl.isNotEmpty || widget.autoAdd) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _showAddDialog();
       });
@@ -1936,19 +2016,49 @@ class _FeedsManagePageState extends State<FeedsManagePage> {
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                         ),
-                        trailing: IconButton(
-                          icon: const Icon(Icons.delete),
-                          tooltip: 'Remove feed',
-                          onPressed: () async {
-                            await _repository.delete(feed.id!);
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text('Removed ${feed.displayTitle}'),
-                                ),
-                              );
-                            }
-                          },
+                        onTap: () => _editFeed(feed),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              icon: Icon(
+                                feed.nsfw
+                                    ? Icons.visibility_off
+                                    : Icons.visibility_off_outlined,
+                              ),
+                              tooltip: feed.nsfw ? 'Unmark NSFW' : 'Mark NSFW',
+                              onPressed: () async {
+                                await _repository.update(
+                                  feed.copyWith(nsfw: !feed.nsfw),
+                                );
+                                await ContentMarks.instance.setElementNsfw(
+                                  'feed-source:${feed.url}',
+                                  !feed.nsfw,
+                                );
+                              },
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.edit_outlined),
+                              tooltip: 'Edit feed',
+                              onPressed: () => _editFeed(feed),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.delete),
+                              tooltip: 'Remove feed',
+                              onPressed: () async {
+                                await _repository.delete(feed.id!);
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        'Removed ${feed.displayTitle}',
+                                      ),
+                                    ),
+                                  );
+                                }
+                              },
+                            ),
+                          ],
                         ),
                       ),
                     ),
@@ -1959,6 +2069,67 @@ class _FeedsManagePageState extends State<FeedsManagePage> {
         ),
       ),
     );
+  }
+
+  Future<void> _editFeed(FeedSubscription feed) async {
+    bool nsfw = feed.nsfw;
+    FeedCategory category = feed.category;
+    final bool? saved = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text('Edit ${feed.displayTitle}'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                title: const Text('NSFW'),
+                subtitle: const Text('Hide this feed while NSFW is off.'),
+                value: nsfw,
+                onChanged: (value) =>
+                    setDialogState(() => nsfw = value ?? false),
+              ),
+              DropdownButtonFormField<FeedCategory>(
+                initialValue: category,
+                decoration: const InputDecoration(labelText: 'Category'),
+                items: FeedCategory.values
+                    .map(
+                      (value) => DropdownMenuItem(
+                        value: value,
+                        child: Text(value.label),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (value) {
+                  if (value != null) {
+                    setDialogState(() => category = value);
+                  }
+                },
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (saved == true) {
+      await _repository.update(feed.copyWith(nsfw: nsfw, category: category));
+      await ContentMarks.instance.setElementNsfw(
+        'feed-source:${feed.url}',
+        nsfw,
+      );
+    }
   }
 
   Future<void> _showAddDialog() async {
@@ -2124,6 +2295,10 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
           nsfw: effectiveNsfw,
         ),
       );
+      await ContentMarks.instance.setElementNsfw(
+        'feed-source:$url',
+        effectiveNsfw,
+      );
       if (mounted) {
         Navigator.of(context).pop(true);
       }
@@ -2139,7 +2314,7 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
   /// preset category (the feed is fetched first, like the
   /// manual form, so a dead recommendation shows its error).
   Future<void> _addRecommended(FeedRecommendation recommendation) async {
-    await _subscribe(recommendation.url, recommendation.category);
+    await _subscribe(recommendation.url, recommendation.category, nsfw: _nsfw);
   }
 
   /// The FurAffinity card: it is not a URL feed, so it never goes
@@ -2154,6 +2329,7 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
       await _subscribeVirtual(
         furAffinityFeedUrl,
         furAffinityFeedRecommendation.category,
+        nsfw: _nsfw,
       );
       return;
     }
@@ -2171,7 +2347,12 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
   /// Subscribes a virtual feed (no URL to fetch first): the
   /// "already subscribed" check and the insert, shared by the
   /// FurAffinity card. A fetch-based subscribe uses [_subscribe].
-  Future<void> _subscribeVirtual(String url, FeedCategory category) async {
+  Future<void> _subscribeVirtual(
+    String url,
+    FeedCategory category, {
+    bool nsfw = false,
+    String title = furAffinityFeedTitle,
+  }) async {
     setState(() {
       _error = null;
       _busy = true;
@@ -2184,11 +2365,7 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
       return;
     }
     await widget.repository.insert(
-      FeedSubscription(
-        url: url,
-        title: furAffinityFeedTitle,
-        category: category,
-      ),
+      FeedSubscription(url: url, title: title, category: category, nsfw: nsfw),
     );
     if (mounted) {
       Navigator.of(context).pop(true);
@@ -2223,14 +2400,7 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
       });
       return;
     }
-    await _subscribe(
-      url,
-      resolver.category,
-      nsfw:
-          (resolver.kind == FeedResolverKind.telegram ||
-              resolver.kind == FeedResolverKind.reddit) &&
-          _nsfw,
-    );
+    await _subscribe(url, resolver.category, nsfw: _nsfw);
   }
 
   @override
@@ -2272,6 +2442,23 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
                 : 'Sign in to FurAffinity first',
             selected: false,
             onTap: _busy ? null : _addFurAffinity,
+          ),
+          _RecommendationCard(
+            icon: Icons.auto_stories,
+            title: 'Tailspace feed',
+            description:
+                'Personal feed from your manually added Tailspace '
+                'Custom Host (website session required).',
+            note: 'Custom Host only — not a preset',
+            selected: false,
+            onTap: _busy
+                ? null
+                : () => _subscribeVirtual(
+                    tailspaceFeedUrl,
+                    FeedCategory.general,
+                    nsfw: _nsfw,
+                    title: tailspaceFeedTitle,
+                  ),
           ),
           for (final FeedRecommendation recommendation in recommendedFeeds)
             _RecommendationCard(
@@ -2330,16 +2517,14 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
                 ),
               ],
             ),
-            if (_selectedResolver!.kind == FeedResolverKind.telegram ||
-                _selectedResolver!.kind == FeedResolverKind.reddit)
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                controlAffinity: ListTileControlAffinity.leading,
-                title: const Text('NSFW'),
-                subtitle: const Text('Mark this feed as adult content.'),
-                value: _nsfw,
-                onChanged: (value) => setState(() => _nsfw = value ?? false),
-              ),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+              title: const Text('NSFW'),
+              subtitle: const Text('Mark this feed as adult content.'),
+              value: _nsfw,
+              onChanged: (value) => setState(() => _nsfw = value ?? false),
+            ),
             const SizedBox(height: 4),
             Text(
               'Subscribes as ${_selectedResolver!.category.label}.',
@@ -2607,6 +2792,8 @@ class _TelegramChannelsSheetState extends State<_TelegramChannelsSheet> {
     return SourceMenuSheet(
       title: 'Telegram channels',
       children: [
+        const GlobalContentSwitches(showAi: false),
+        const Divider(),
         if (_loading)
           const Center(child: HexagonalLoadingIndicator())
         else if (_channels.isEmpty)

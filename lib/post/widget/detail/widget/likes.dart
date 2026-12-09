@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 import 'package:e1547/client/client.dart';
+import 'package:e1547/identity/identity.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/query/query.dart';
 import 'package:e1547/settings/settings.dart';
@@ -152,6 +153,21 @@ class FavoriteButton extends StatelessWidget {
                     duration: Duration(seconds: 3),
                     content: Text(
                       'Sign in to Bluesky (Edit account) to like posts.',
+                    ),
+                  ),
+                );
+                return isLiked;
+              }
+              if (isSoFurryHost(client.identity.host) &&
+                  !hasSoFurryWebsiteSession(client.identity.headers)) {
+                await maybeOpenSoFurryWebsiteSession(context, client.identity);
+                messenger.showSnackBar(
+                  const SnackBar(
+                    duration: Duration(seconds: 4),
+                    content: Text(
+                      'SoFurry has no verified like route for the '
+                      'app yet; like it on SoFurry instead. The '
+                      'website session helps Adult reading.',
                     ),
                   ),
                 );

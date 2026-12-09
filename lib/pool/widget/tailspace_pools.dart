@@ -9,11 +9,14 @@ import 'package:flutter/material.dart';
 /// Synthesize a Pool from a Tailspace comic card post.
 Pool tailspacePoolFromPost(Post post) {
   final String title = post.description.split('\n').first.trim();
-  final int pages =
+  final int parsed =
       int.tryParse(
         RegExp(r'(\d+)\s+pages').firstMatch(post.description)?.group(1) ?? '',
       ) ??
-      post.relationships.children.length;
+      0;
+  final int pages = parsed > post.relationships.children.length
+      ? parsed
+      : post.relationships.children.length;
   return Pool(
     id: post.id,
     name: title.isEmpty ? 'Tailspace comic ${post.id}' : title,
@@ -60,10 +63,15 @@ class _TailspacePoolsPageState extends State<TailspacePoolsPage> {
       if (reset) _page = 1;
     });
     try {
-      final List<Post> posts = await context.read<Client>().posts.page(
+      final List<Post> allPosts = await context.read<Client>().posts.page(
         page: _page,
         query: {'tags': _controller.text.trim()},
       );
+      final List<Post> posts = allPosts
+          .where(
+            (post) => post.sources.any((s) => s.contains('tailspace.com/c/')),
+          )
+          .toList();
       if (!mounted) return;
       setState(() {
         _posts = reset ? posts : [..._posts, ...posts];
@@ -195,7 +203,11 @@ class _TailspacePoolsPageState extends State<TailspacePoolsPage> {
                                           ),
                                         ),
                                       ),
-                                    Text('${pool.postCount} pages'),
+                                    Text(
+                                      pool.postCount > 0
+                                          ? '${pool.postCount} pages'
+                                          : 'Pages',
+                                    ),
                                   ],
                                 ),
                               ),
@@ -236,7 +248,20 @@ class TailspacePoolReaderPage extends StatelessWidget {
             builder: (context, state, query) => AdaptiveScaffold(
               appBar: DefaultAppBar(
                 title: Text(pool.name),
-                actions: const [ContextDrawerButton()],
+                actions: [
+                  IconButton(
+                    icon: const Icon(Icons.info_outline),
+                    tooltip: 'About',
+                    onPressed: () => showSyntheticPoolAbout(
+                      context: context,
+                      title: pool.name,
+                      description: pool.description,
+                      shareUrl: 'https://tailspace.com/browse',
+                      poolKey: 'tailspace:${pool.id}',
+                    ),
+                  ),
+                  const ContextDrawerButton(),
+                ],
               ),
               endDrawer: ContextDrawer(
                 title: const Text('Pool'),
@@ -269,6 +294,103 @@ class TailspacePoolReaderPage extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Synthetic pool reader for parent/children chains without a
+/// server pool object (FurAffinity prev/next): follows the
+/// children chain sequentially, grid/reader toggle, About with
+/// local Subscribe + NSFW/AI marks. Parent/Children stay on
+/// the post detail; this is the Pool view.
+class SyntheticChainPoolPage extends StatefulWidget {
+  const SyntheticChainPoolPage({
+    super.key,
+    required this.title,
+    required this.rootId,
+    required this.poolKey,
+    this.shareUrl,
+  });
+  final String title;
+  final int rootId;
+  final String poolKey;
+  final String? shareUrl;
+  @override
+  State<SyntheticChainPoolPage> createState() => _SyntheticChainPoolPageState();
+}
+
+class _SyntheticChainPoolPageState extends State<SyntheticChainPoolPage> {
+  late final Future<List<Post>> _future = _load();
+  bool _reader = true;
+  Future<List<Post>> _load() async {
+    final Client client = context.read<Client>();
+    final List<Post> posts = [];
+    final Set<int> seen = {};
+    int? next = widget.rootId;
+    while (next != null && seen.add(next) && posts.length < 200) {
+      final Post post = await client.posts.get(id: next);
+      posts.add(post);
+      next = post.relationships.children.firstOrNull;
+    }
+    return posts;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: DefaultAppBar(
+        title: Text(widget.title),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.info_outline),
+            tooltip: 'About',
+            onPressed: () => showSyntheticPoolAbout(
+              context: context,
+              title: widget.title,
+              shareUrl: widget.shareUrl,
+              poolKey: widget.poolKey,
+            ),
+          ),
+          IconButton(
+            icon: Icon(_reader ? Icons.grid_view : Icons.auto_stories),
+            tooltip: _reader ? 'Grid' : 'Pool reader',
+            onPressed: () => setState(() => _reader = !_reader),
+          ),
+        ],
+      ),
+      body: FutureBuilder<List<Post>>(
+        future: _future,
+        builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return Center(child: Text('${snapshot.error}'));
+          }
+          final List<Post>? posts = snapshot.data;
+          if (posts == null) {
+            return const Center(child: HexagonalLoadingIndicator());
+          }
+          if (_reader) {
+            return ListView.builder(
+              itemCount: posts.length,
+              itemBuilder: (context, i) => posts[i].preview == null
+                  ? ListTile(title: Text(posts[i].description))
+                  : Image.network(posts[i].preview!, fit: BoxFit.contain),
+            );
+          }
+          return GridView.builder(
+            padding: const EdgeInsets.all(12),
+            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+              maxCrossAxisExtent: 220,
+              childAspectRatio: 0.8,
+              crossAxisSpacing: 12,
+              mainAxisSpacing: 12,
+            ),
+            itemCount: posts.length,
+            itemBuilder: (context, i) => posts[i].preview == null
+                ? const Card(child: Icon(Icons.article_outlined))
+                : Image.network(posts[i].preview!, fit: BoxFit.cover),
+          );
+        },
       ),
     );
   }

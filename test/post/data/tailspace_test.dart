@@ -250,10 +250,11 @@ void main() {
       );
       expect(artist?.kind, 'artist');
       expect(artist?.username, 'AliceArtist');
-      // Creator posts are v2: their links do not resolve.
       expect(
-        parseTailspaceLink('https://tailspace.com/artist/AliceArtist/post/9'),
-        isNull,
+        parseTailspaceLink(
+          'https://tailspace.com/artist/AliceArtist/post/9',
+        )?.kind,
+        'post',
       );
 
       final app_link.Link? appLink = const app_link.TailspaceLinkParser().parse(
@@ -267,6 +268,50 @@ void main() {
         'https://tailspace.com/c/Till%20Tampering',
       );
       expect(parsed?.host, 'tailspace.com');
+    });
+  });
+
+  group('posts', () {
+    test('browse-posts cards media text artist rating pool', () {
+      final result = tailspacePostsPageFromHtml(
+        '<html><body>'
+        '<div><a href="/artist/Jackaloo/post/4913">Wishlist</a>'
+        '<span>Jackaloo</span><p>Optional text</p>'
+        '<img src="https://pics.tailspace.com/post-media/abc-mini.jpg"></div>'
+        '<div><a href="/artist/Neo/post/4910">Requests</a>'
+        '<span>Neo</span><p>Explicit NSFW text</p></div>'
+        '</body></html>',
+      );
+      expect(result.posts.length, 2);
+      expect(result.posts.first.id, tailspacePostSyntheticId(4913));
+      expect(result.posts.first.uploaderName, 'Jackaloo');
+      expect(result.posts.first.file, contains('post-media/abc.jpg'));
+      expect(result.posts.last.preview, isNull);
+      expect(result.posts.last.rating, Rating.e);
+      expect(result.posts.last.tags['general'], contains('text_post'));
+      final comic = tailspaceListPageFromHtml(load('browse.html')).posts.first;
+      expect(comic.pools, [comic.id]);
+      expect(tailspacePoolFromPost(comic).postCount, greaterThan(0));
+    });
+    test('post detail and link', () {
+      final link = parseTailspaceLink(
+        'https://tailspace.com/artist/Jackaloo/post/4913',
+      );
+      expect(link?.kind, 'post');
+      expect(link?.postId, 4913);
+      final post = tailspacePostDetailFromHtml(
+        '<html><head><meta property="og:description" content="Body">'
+        '</head><body><h1>Wishlist</h1>'
+        '<img src="https://pics.tailspace.com/post-media/abc-mini.jpg">'
+        '</body></html>',
+        artist: 'Jackaloo',
+        postId: 4913,
+      );
+      expect(post.description, contains('Wishlist'));
+      expect(
+        post.sources.first,
+        'https://tailspace.com/artist/Jackaloo/post/4913',
+      );
     });
   });
 
@@ -297,7 +342,9 @@ void main() {
     test('home browse paginates deduped, rating:e filters', () async {
       final _FakeAdapter adapter = _FakeAdapter([
         (
-          (options) => options.uri.path == '/browse',
+          (options) =>
+              options.uri.path == '/browse' ||
+              options.uri.path == '/browse-posts',
           (options) => _html(
             options.uri.queryParameters['page'] == '2'
                 ? load('browse.html').replaceAll('101', '103')
@@ -325,7 +372,9 @@ void main() {
     test('detail, child get, parent children and byIds', () async {
       final _FakeAdapter adapter = _FakeAdapter([
         (
-          (options) => options.uri.path == '/browse',
+          (options) =>
+              options.uri.path == '/browse' ||
+              options.uri.path == '/browse-posts',
           (_) => _html(load('browse.html')),
         ),
         (
@@ -426,7 +475,9 @@ void main() {
           (_) => _html(load('artist.html')),
         ),
         (
-          (options) => options.uri.path == '/browse',
+          (options) =>
+              options.uri.path == '/browse' ||
+              options.uri.path == '/browse-posts',
           (_) => _html(load('browse.html')),
         ),
       ]);

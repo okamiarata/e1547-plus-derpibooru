@@ -51,6 +51,20 @@ class LocalMarksSections extends StatelessWidget {
                   ),
                 ),
               ),
+            for (final String entry in marks.markedPools(ai: ai))
+              ListTile(
+                leading: const Icon(Icons.auto_stories),
+                title: Text(entry.split('|').last),
+                subtitle: Text('Pool · ${entry.split('|').first}'),
+                trailing: IconButton(
+                  icon: const Icon(Icons.delete_outline),
+                  onPressed: () => marks.togglePool(
+                    host: entry.split('|').first,
+                    poolKey: entry.split('|').last,
+                    ai: ai,
+                  ),
+                ),
+              ),
             for (final String entry in marks.markedArtists(ai: ai))
               ListTile(
                 leading: const Icon(Icons.person_outline),

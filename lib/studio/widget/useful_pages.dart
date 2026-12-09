@@ -225,11 +225,25 @@ class _UsefulPagesPageState extends State<UsefulPagesPage> {
                           switch (action) {
                             case 'edit':
                               _showEditDialog(page);
+                            case 'nsfw':
+                              await ContentMarks.instance.toggleElementNsfw(
+                                'useful:${page.id}',
+                              );
                             case 'delete':
                               await _deletePage(page);
                           }
                         },
-                        itemBuilder: (context) => const [
+                        itemBuilder: (context) => [
+                          PopupMenuItem(
+                            value: 'nsfw',
+                            child: Text(
+                              ContentMarks.instance.isElementNsfw(
+                                    'useful:${page.id}',
+                                  )
+                                  ? 'Unmark NSFW'
+                                  : 'Mark NSFW',
+                            ),
+                          ),
                           PopupMenuItem(value: 'edit', child: Text('Edit')),
                           PopupMenuItem(value: 'delete', child: Text('Delete')),
                         ],
@@ -331,6 +345,9 @@ class _UsefulPageEditDialogState extends State<_UsefulPageEditDialog> {
   late UsefulPageCategory _category =
       widget.page?.category ?? UsefulPageCategory.other;
   String? _error;
+  late bool _nsfw =
+      widget.page?.id != null &&
+      ContentMarks.instance.isElementNsfw('useful:${widget.page!.id}');
 
   @override
   void dispose() {
@@ -355,7 +372,7 @@ class _UsefulPageEditDialogState extends State<_UsefulPageEditDialog> {
       return;
     }
     if (widget.page == null) {
-      await widget.repository.insert(
+      final int newId = await widget.repository.insert(
         UsefulPage(
           title: title,
           url: url,
@@ -363,6 +380,7 @@ class _UsefulPageEditDialogState extends State<_UsefulPageEditDialog> {
           description: _descriptionController.text.trim(),
         ),
       );
+      await ContentMarks.instance.setElementNsfw('useful:$newId', _nsfw);
     } else {
       await widget.repository.update(
         widget.page!.copyWith(
@@ -373,6 +391,11 @@ class _UsefulPageEditDialogState extends State<_UsefulPageEditDialog> {
         ),
       );
     }
+    if (widget.page?.id != null)
+      await ContentMarks.instance.setElementNsfw(
+        'useful:${widget.page!.id}',
+        _nsfw,
+      );
     if (mounted) {
       Navigator.of(context).pop(true);
     }
@@ -445,6 +468,16 @@ class _UsefulPageEditDialogState extends State<_UsefulPageEditDialog> {
         ],
       ),
       actions: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Checkbox(
+              value: _nsfw,
+              onChanged: (v) => setState(() => _nsfw = v ?? false),
+            ),
+            const Text('NSFW'),
+          ],
+        ),
         TextButton(
           onPressed: () => Navigator.of(context).pop(false),
           child: const Text('Cancel'),

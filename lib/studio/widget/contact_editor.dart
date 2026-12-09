@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -107,6 +108,9 @@ class _ContactEditDialogState extends State<ContactEditDialog> {
 
   bool _showImageUrlField = false;
   bool _busy = false;
+  late bool _nsfw =
+      widget.contact?.id != null &&
+      ContentMarks.instance.isElementNsfw('contact:${widget.contact!.id}');
   String? _error;
 
   @override
@@ -665,6 +669,16 @@ class _ContactEditDialogState extends State<ContactEditDialog> {
         ),
       ),
       actions: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Checkbox(
+              value: _nsfw,
+              onChanged: (v) => setState(() => _nsfw = v ?? false),
+            ),
+            const Text('NSFW'),
+          ],
+        ),
         TextButton(
           onPressed: () => Navigator.of(context).pop(false),
           child: const Text('Cancel'),
@@ -741,9 +755,18 @@ class _ContactEditDialogState extends State<ContactEditDialog> {
               createdAt: contact?.createdAt,
             );
             if (contact == null) {
-              await repository.insert(saved);
+              final int newId = await repository.insert(saved);
+              await ContentMarks.instance.setElementNsfw(
+                'contact:$newId',
+                _nsfw,
+              );
             } else {
               await repository.update(saved);
+              if (saved.id != null)
+                await ContentMarks.instance.setElementNsfw(
+                  'contact:${saved.id}',
+                  _nsfw,
+                );
             }
             if (context.mounted) {
               Navigator.of(context).pop(true);

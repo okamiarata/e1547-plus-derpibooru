@@ -173,6 +173,14 @@ Future<FanficSessions> resolveFanficSessions(BuildContext context) async {
         deviantArtStore?.session?.username ?? deviantArtIdentity?.username,
     soFurryUsername:
         soFurryStore?.session?.username ?? soFurryIdentity?.username,
+    soFurryWebsiteCookie:
+        soFurryIdentity != null &&
+            soFurryWebsiteAccountMatches(
+              soFurryIdentity.headers,
+              soFurryStore?.session?.username ?? soFurryIdentity.username,
+            )
+        ? soFurryWebsiteCookie(soFurryIdentity.headers)
+        : null,
     flush: flush,
   );
 }

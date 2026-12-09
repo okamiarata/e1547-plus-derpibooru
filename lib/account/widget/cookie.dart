@@ -364,7 +364,10 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
             pageHtml: html,
             pageUrl: url,
           );
-        } else if (isCustomHostWebsiteSessionHost(host)) {
+        } else if (isCustomHostWebsiteSessionHost(host) ||
+            isSoFurryHost(host) ||
+            isTailspaceHost(host) ||
+            isFListHost(host)) {
           ready = customHostCaptureSessionReady(
             cookies: byName,
             pageHtml: html,

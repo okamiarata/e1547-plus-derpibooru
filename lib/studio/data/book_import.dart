@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:e1547/shared/data/imported_description.dart';
 import 'package:e1547/studio/data/fanfic.dart';
 import 'package:e1547/studio/data/journal_block.dart';
 import 'package:path/path.dart' as p;
@@ -185,7 +186,7 @@ EpubBook parseEpub(Uint8List bytes, {String fallbackTitle = 'Untitled'}) {
       ? fallbackTitle
       : metadataText('title');
   final String author = metadataText('creator');
-  final String synopsis = metadataText('description');
+  final String synopsis = cleanImportedDescription(metadataText('description'));
   final List<String> tags = normalizeFanficTags([
     for (final XmlElement element in _descendants(opf.rootElement, 'subject'))
       element.innerText,
@@ -334,8 +335,8 @@ FanficStory epubFanficStory(EpubBook book, {required String storedName}) {
     author: book.author,
     source: epubSource,
     sourceUrl: storedName,
-    synopsis: book.synopsis,
-    description: book.synopsis,
+    synopsis: cleanImportedDescription(book.synopsis),
+    description: cleanImportedDescription(book.synopsis),
     wordCount: book.wordCount,
     tags: book.tags,
     chapters: book.chapters,

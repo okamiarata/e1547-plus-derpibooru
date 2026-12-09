@@ -65,16 +65,18 @@ class _CustomRequestsPageState extends State<CustomRequestsPage> {
       _repository.allMaterials(),
     ).wait;
     if (!mounted) return;
-    final StudioTemplate? saved = await showDialog<StudioTemplate>(
-      context: context,
-      builder: (context) => _TemplateDialog(
-        template: template,
-        customTypes: customTypes,
-        materials: materials,
-        repository: _repository,
-      ),
-    );
-    if (saved == null) return;
+    final (StudioTemplate, bool)? result =
+        await showDialog<(StudioTemplate, bool)>(
+          context: context,
+          builder: (context) => _TemplateDialog(
+            template: template,
+            customTypes: customTypes,
+            materials: materials,
+            repository: _repository,
+          ),
+        );
+    if (result == null) return;
+    final StudioTemplate saved = result.$1;
     // A newly typed "Other" type is saved as a custom type so
     // it shows up in the dropdown afterwards (round 24, D2).
     if (saved.type == StudioTemplateType.other &&
@@ -82,9 +84,15 @@ class _CustomRequestsPageState extends State<CustomRequestsPage> {
       await _repository.insertCustomType(saved.customType.trim());
     }
     if (saved.id == null) {
-      await _repository.insertTemplate(saved);
+      final int newId = await _repository.insertTemplate(saved);
+      await ContentMarks.instance.setElementNsfw('template:$newId', result.$2);
     } else {
       await _repository.updateTemplate(saved);
+      if (saved.id != null)
+        await ContentMarks.instance.setElementNsfw(
+          'template:${saved.id}',
+          result.$2,
+        );
     }
     _refresh();
   }
@@ -288,6 +296,10 @@ class _CustomRequestsPageState extends State<CustomRequestsPage> {
                           switch (action) {
                             case 'edit':
                               _editTemplate(template);
+                            case 'nsfw':
+                              ContentMarks.instance.toggleElementNsfw(
+                                'template:${template.id}',
+                              );
                             case 'delete':
                               _confirmDelete(template);
                             case 'request':
@@ -296,7 +308,17 @@ class _CustomRequestsPageState extends State<CustomRequestsPage> {
                               _useAsWork(template, StudioWorkKind.project);
                           }
                         },
-                        itemBuilder: (context) => const [
+                        itemBuilder: (context) => [
+                          PopupMenuItem(
+                            value: 'nsfw',
+                            child: Text(
+                              ContentMarks.instance.isElementNsfw(
+                                    'template:${template.id}',
+                                  )
+                                  ? 'Unmark NSFW'
+                                  : 'Mark NSFW',
+                            ),
+                          ),
                           PopupMenuItem(
                             value: 'request',
                             child: Text('Use as new Request'),
@@ -514,6 +536,9 @@ class _TemplateDialogState extends State<_TemplateDialog> {
   );
 
   bool _busy = false;
+  late bool _nsfw =
+      widget.template?.id != null &&
+      ContentMarks.instance.isElementNsfw('template:${widget.template!.id}');
   String? _error;
 
   /// The type dropdown's value: the built-in type's name, or
@@ -673,7 +698,7 @@ class _TemplateDialogState extends State<_TemplateDialog> {
     final StudioTemplateType type = isCustom
         ? StudioTemplateType.other
         : StudioTemplateType.fromName(_typeChoice);
-    Navigator.of(context).pop(
+    Navigator.of(context).pop((
       StudioTemplate(
         id: widget.template?.id,
         name: name,
@@ -693,7 +718,8 @@ class _TemplateDialogState extends State<_TemplateDialog> {
         createdAt: widget.template?.createdAt,
         updatedAt: widget.template?.updatedAt,
       ),
-    );
+      _nsfw,
+    ));
   }
 
   @override
@@ -954,6 +980,16 @@ class _TemplateDialogState extends State<_TemplateDialog> {
         ),
       ),
       actions: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Checkbox(
+              value: _nsfw,
+              onChanged: (v) => setState(() => _nsfw = v ?? false),
+            ),
+            const Text('NSFW'),
+          ],
+        ),
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
           child: const Text('Cancel'),

@@ -196,11 +196,46 @@ String customHostDisplayName(String input) {
   return customHostGallerySourceForHost(input)?.name ?? host;
 }
 
-String customHostNormalizeTag(String value) => value
-    .trim()
-    .toLowerCase()
-    .replaceAll(RegExp(r'[^a-z0-9-]+'), '_')
-    .replaceAll(RegExp(r'^[_-]+|[_-]+$'), '');
+String customHostNormalizeTag(String value) {
+  const Map<String, String> accents = {
+    'à': 'a',
+    'á': 'a',
+    'â': 'a',
+    'ä': 'a',
+    'ã': 'a',
+    'å': 'a',
+    'æ': 'ae',
+    'è': 'e',
+    'é': 'e',
+    'ê': 'e',
+    'ë': 'e',
+    'ì': 'i',
+    'í': 'i',
+    'î': 'i',
+    'ï': 'i',
+    'ò': 'o',
+    'ó': 'o',
+    'ô': 'o',
+    'ö': 'o',
+    'õ': 'o',
+    'ø': 'o',
+    'œ': 'oe',
+    'ù': 'u',
+    'ú': 'u',
+    'û': 'u',
+    'ü': 'u',
+    'ý': 'y',
+    'ÿ': 'y',
+    'ñ': 'n',
+    'ç': 'c',
+    'ß': 'ss',
+  };
+  String text = value.trim().toLowerCase();
+  accents.forEach((from, to) => text = text.replaceAll(from, to));
+  return text
+      .replaceAll(RegExp(r'[^a-z0-9-]+'), '_')
+      .replaceAll(RegExp(r'^[_-]+|[_-]+$'), '');
+}
 
 /// Stable in-app id for a Custom Host detail URL. Detail URLs
 /// carry slugs/UUIDs/query ids, so the registry maps the hash
@@ -316,6 +351,7 @@ String customHostBrowseUrl(CustomHostSource source) => switch (source.id) {
   CustomHostSourceId.artistAlley => '${source.baseUrl}/browse/commissions',
   CustomHostSourceId.furYch => '${source.baseUrl}/en/listings',
   CustomHostSourceId.commissionsGg => '${source.baseUrl}/?tab=commission',
+  CustomHostSourceId.furForge => '${source.baseUrl}/listings/',
   _ => '${source.baseUrl}/',
 };
 
@@ -331,7 +367,10 @@ CustomHostLink? parseCustomHostLink(String link) {
   final List<String> segments = uri.pathSegments
       .where((segment) => segment.isNotEmpty)
       .toList();
-  final String canonical = uri.toString();
+  final String canonical = uri
+      .replace(query: '', fragment: '')
+      .toString()
+      .replaceFirst(RegExp(r'\?#?$'), '');
 
   CustomHostLink post(String url, {String? username}) => CustomHostLink(
     source: source,
@@ -390,7 +429,12 @@ CustomHostLink? parseCustomHostLink(String link) {
             segments.length == 1 && _isUsername(segments.first)
             ? segments.first
             : null;
-        return post(canonical, username: username);
+        return post(
+          username == null
+              ? '${source.baseUrl}/?detailId=$detailId'
+              : '${source.baseUrl}/$username?detailId=$detailId',
+          username: username,
+        );
       }
       if (segments.length == 1 && _isUsername(segments.first)) {
         return user(segments.first);
@@ -435,6 +479,9 @@ CustomHostLink? parseCustomHostLink(String link) {
       }
       return null;
     case CustomHostSourceId.vgen:
+      if (segments.length == 2 && segments.first == 'service') {
+        return post(canonical);
+      }
       if (segments.isEmpty || !_isUsername(segments.first)) return null;
       final String username = segments.first;
       if (segments.length == 1) return user(username);
@@ -462,12 +509,12 @@ CustomHostLink? parseCustomHostLink(String link) {
       if (segments.length == 2 &&
           segments.first == 'p' &&
           RegExp(r'^\d+$').hasMatch(segments[1])) {
-        return post(canonical);
+        return post('${source.baseUrl}/p/${segments[1]}');
       }
       if (segments.length >= 2 &&
           segments.first == 'user' &&
           _isUsername(segments[1])) {
-        return user(segments[1], url: canonical);
+        return user(segments[1]);
       }
       if (segments.length == 2 && segments.first == 'index') {
         final String tags = segments[1]
@@ -501,6 +548,8 @@ class CustomHostSearchPlan {
     this.rating,
     this.sort,
     this.detailUrl,
+    this.category,
+    this.queryText = '',
   });
 
   final String url;
@@ -513,6 +562,8 @@ class CustomHostSearchPlan {
   final String? rating;
   final String? sort;
   final String? detailUrl;
+  final String? category;
+  final String queryText;
 }
 
 String _furTrackIndexPart(String prefix, String value) {
@@ -658,6 +709,8 @@ CustomHostSearchPlan customHostSearchPlan(
       artist: artist,
       rating: rating,
       sort: sort,
+      category: category,
+      queryText: plain.join(' '),
     );
   }
 
@@ -705,7 +758,9 @@ CustomHostSearchPlan customHostSearchPlan(
         'adult-18' ||
         'adult' => '${source.baseUrl}/category/adult-18-/?agree_adult=1',
         'literature' => '${source.baseUrl}/categories/literature',
-        null => '${source.baseUrl}/',
+        null when plain.isNotEmpty =>
+          '${source.baseUrl}/search/?q=${Uri.encodeQueryComponent(plain.join(' '))}',
+        null => '${source.baseUrl}/listings/',
         _ => '${source.baseUrl}/category/$category/',
       },
       _ => '${source.baseUrl}/',
@@ -734,6 +789,8 @@ CustomHostSearchPlan customHostSearchPlan(
     artist: artist,
     rating: rating,
     sort: sort,
+    category: category,
+    queryText: plain.join(' '),
   );
 }
 
@@ -781,6 +838,20 @@ bool _isCandidateSessionCookie(String name) {
 /// Whether stored headers carry a plausible website session
 /// for a Custom Host source. This is local state only; the
 /// capture proof below is what lights the manual save button.
+/// F-List descriptor: Characters + optional website session
+/// only. Never a Gallery preset or Gallery switcher source,
+/// never a Custom Host, never an API key.
+class FListSourceDescriptor {
+  const FListSourceDescriptor();
+  bool get characters => true;
+  bool get websiteSession => true;
+  bool get gallery => false;
+  bool get customHost => false;
+  bool get apiKey => false;
+}
+
+const FListSourceDescriptor fListSourceDescriptor = FListSourceDescriptor();
+
 bool isFListHost(String input) {
   final String host = bareCustomHostName(input);
   return host == 'f-list.net' || host == 'www.f-list.net';

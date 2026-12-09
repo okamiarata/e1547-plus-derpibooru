@@ -6,6 +6,7 @@ import 'package:e1547/follow/follow.dart';
 import 'package:e1547/history/history.dart';
 import 'package:e1547/identity/data/database.dart';
 import 'package:e1547/query/query.dart';
+import 'package:e1547/shared/data/imported_description.dart';
 import 'package:e1547/task/task.dart';
 import 'package:e1547/traits/traits.dart';
 import 'package:notified_preferences/notified_preferences.dart';
@@ -590,6 +591,7 @@ CREATE TABLE IF NOT EXISTS fa_feed_state (
   updated_at TEXT NOT NULL
 );
 ALTER TABLE feed_marks ADD COLUMN saved INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE feed_marks ADD COLUMN nsfw INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE feed_marks ADD COLUMN content TEXT;
 CREATE TABLE IF NOT EXISTS custom_wikis (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -739,7 +741,7 @@ class AppDatabase extends $AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 32;
+  int get schemaVersion => 33;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -938,6 +940,41 @@ CREATE TABLE IF NOT EXISTS feeds (
 ''');
         } else if (!columns.any((row) => row.read<String>('name') == 'nsfw')) {
           await customStatement(feedsNsfwV27Sql);
+        }
+      }
+      if (from < 33) {
+        // Clean imported story synopses (HTML/BBCode/entities
+        // from EPUB/fanfic metadata). Local stories untouched;
+        // updated_at deliberately not changed.
+        final List<QueryRow> tables = await customSelect(
+          "SELECT name FROM sqlite_master WHERE type = 'table' "
+          "AND name = 'character_stories_table'",
+        ).get();
+        final List<QueryRow> markColumns = await customSelect(
+          'PRAGMA table_info(feed_marks)',
+        ).get();
+        if (markColumns.isNotEmpty &&
+            !markColumns.any((row) => row.read<String>('name') == 'nsfw')) {
+          await customStatement(
+            'ALTER TABLE feed_marks ADD COLUMN nsfw INTEGER NOT NULL DEFAULT 0',
+          );
+        }
+        if (tables.isNotEmpty) {
+          final List<QueryRow> rows = await customSelect(
+            'SELECT id, synopsis FROM character_stories_table '
+            'WHERE source IS NOT NULL',
+          ).get();
+          for (final QueryRow row in rows) {
+            final String synopsis = row.read<String>('synopsis');
+            final String cleaned = cleanImportedDescription(synopsis);
+            if (cleaned != synopsis) {
+              await customStatement(
+                'UPDATE character_stories_table SET synopsis = ? '
+                'WHERE id = ?',
+                [cleaned, row.read<int>('id')],
+              );
+            }
+          }
         }
       }
       if (from < 32) {

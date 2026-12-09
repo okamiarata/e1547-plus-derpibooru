@@ -22,6 +22,7 @@ export 'feed_parser.dart';
 export 'feed_recommendations.dart';
 export 'feed_repository.dart';
 export 'furaffinity_feed.dart';
+export 'tailspace_feed.dart';
 export 'home_feed.dart';
 export 'journal_block.dart';
 export 'links.dart';

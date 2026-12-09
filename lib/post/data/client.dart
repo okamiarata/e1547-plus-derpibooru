@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
@@ -206,6 +207,7 @@ class PostClient {
 
   final Map<int, Post> _customHostPosts = {};
   final Map<String, Set<int>> _customHostSeenIds = {};
+  final Map<String, Map<int, Object?>> _customHostCursors = {};
   final Map<String, int> _furPicCounts = {};
   final Map<String, String?> _furPicResolvedIds = {};
 
@@ -3407,6 +3409,7 @@ class PostClient {
       dio,
       '$soFurryBaseUrl/s/${ref.submissionId}.data',
       session: soFurrySession.session,
+      websiteCookie: soFurryWebsiteCookie(identity.headers),
       cancelToken: cancelToken,
       preferSession: true,
       timeout: const Duration(seconds: 12),
@@ -3449,6 +3452,7 @@ class PostClient {
         dio,
         '$soFurryBaseUrl/s/${ref.submissionId}',
         session: soFurrySession.session,
+        websiteCookie: soFurryWebsiteCookie(identity.headers),
         cancelToken: cancelToken,
         preferSession: true,
         timeout: const Duration(seconds: 12),
@@ -3518,6 +3522,7 @@ class PostClient {
         text: translated.text,
         page: pageNumber,
         session: soFurrySession.session,
+        websiteCookie: soFurryWebsiteCookie(identity.headers),
         cancelToken: cancelToken,
       );
       for (final Post post in parsed.posts) {
@@ -3545,7 +3550,7 @@ class PostClient {
     if (pageNumber <= 1) seen.clear();
     final Object? payload = await soFurryJsonGet(
       dio,
-      '$soFurryBaseUrl/api/profile',
+      '$soFurryApiBase/api/profile',
       queryParameters: {
         'handle': handle,
         'tab': tab,
@@ -3554,6 +3559,7 @@ class PostClient {
         'per_page': 24,
       },
       session: soFurrySession.session,
+      websiteCookie: soFurryWebsiteCookie(identity.headers),
       cancelToken: cancelToken,
     );
     final parsed = soFurryListPageFromJson(payload);
@@ -3783,6 +3789,36 @@ class PostClient {
   }
 
   Future<Post> _getTailspace(int id, {CancelToken? cancelToken}) async {
+    if (isTailspacePostId(id)) {
+      final Post? cachedPost = _tailspacePosts[id];
+      if (cachedPost != null && !isTailspacePartialPost(cachedPost)) {
+        return cachedPost;
+      }
+      final String? postUrl =
+          cachedPost?.sources.firstOrNull ?? tailspacePostUrlForId(id);
+      final TailspaceLink? link = postUrl == null
+          ? null
+          : parseTailspaceLink(postUrl);
+      if (link == null || link.kind != 'post') {
+        throw const TailspaceException(
+          'That Tailspace post is not loaded yet. Open it from '
+          'a gallery, a search or its link first.',
+        );
+      }
+      final String html = await tailspaceHtmlGet(
+        dio,
+        link.url,
+        cancelToken: cancelToken,
+      );
+      final Post post = tailspacePostDetailFromHtml(
+        html,
+        artist: link.username!,
+        postId: link.postId!,
+        listPost: cachedPost,
+      );
+      _tailspacePosts[post.id] = post;
+      return post;
+    }
     final ({int comicId, int pageIndex})? child = tailspaceDecodeChildPostId(
       id,
     );
@@ -3858,18 +3894,42 @@ class PostClient {
         '${translated.tagId}|${translated.rating}|${translated.sort}';
     final Set<int> seen = _tailspaceSeenIds.putIfAbsent(key, () => {});
     if (pageNumber <= 1) seen.clear();
-    final String html = await tailspaceHtmlGet(
-      dio,
-      artistPage
-          ? tailspaceArtistUrl(translated.artist!)
-          : '$tailspaceBaseUrl/browse',
-      queryParameters: artistPage
-          ? null
-          : tailspaceBrowseQueryParameters(query: translated, page: pageNumber),
-      cancelToken: cancelToken,
+    final List<Post> merged = [];
+    if (artistPage) {
+      final String html = await tailspaceHtmlGet(
+        dio,
+        tailspaceArtistUrl(translated.artist!),
+        cancelToken: cancelToken,
+      );
+      merged.addAll(tailspacePostsPageFromHtml(html).posts);
+      merged.addAll(tailspaceListPageFromHtml(html).posts);
+    } else {
+      // Posts first, then comics: sequential guest reads.
+      final String postsHtml = await tailspaceHtmlGet(
+        dio,
+        '$tailspaceBaseUrl/browse-posts',
+        queryParameters: tailspacePostsQueryParameters(
+          query: translated,
+          page: pageNumber,
+        ),
+        cancelToken: cancelToken,
+      );
+      merged.addAll(tailspacePostsPageFromHtml(postsHtml).posts);
+      final String comicsHtml = await tailspaceHtmlGet(
+        dio,
+        '$tailspaceBaseUrl/browse',
+        queryParameters: tailspaceBrowseQueryParameters(
+          query: translated,
+          page: pageNumber,
+        ),
+        cancelToken: cancelToken,
+      );
+      merged.addAll(tailspaceListPageFromHtml(comicsHtml).posts);
+    }
+    final ({List<Post> posts, bool hasNextPage}) parsed = (
+      posts: merged,
+      hasNextPage: merged.isNotEmpty,
     );
-    final ({List<Post> posts, bool hasNextPage}) parsed =
-        tailspaceListPageFromHtml(html);
     for (final Post post in parsed.posts) {
       final Post? cached = _tailspacePosts[post.id];
       if (cached == null || isTailspacePartialPost(cached)) {
@@ -4084,13 +4144,14 @@ class PostClient {
     return post;
   }
 
-  /// Custom Host search with real pagination where the site
-  /// has one: YCH.art's front page loads more through its
-  /// own `/?page=N&action=list` JSON; other hosts get the
-  /// conventional `?page=N` on the same public page, deduped
-  /// across the walk so a host that ignores the parameter
-  /// ends honestly instead of looping duplicates. Plain
-  /// words without a verified site search filter locally.
+  /// Custom Host search. Pagination is per-source and real:
+  /// YCH.art/FurYCH JSON pages, YCH.Commishes category cursor,
+  /// VGen cursor + guest search POST, FurForge page/limit/sort.
+  /// Hosts with no verified pagination (Artist Alley,
+  /// Commissions.gg, Commiss.io, FurTrack, featured/browse
+  /// pages) are one honest page: page 2+ is empty, never a
+  /// generic ?page=N duplicate. Dedupe is by canonical post
+  /// id across the walk; a page with no new ids ends it.
   Future<List<Post>> _searchCustomHost({
     int? page,
     int? limit,
@@ -4109,6 +4170,35 @@ class PostClient {
       final int id = registerCustomHostPostUrl(source, plan.detailUrl!);
       return [await _getCustomHost(id, cancelToken: cancelToken)];
     }
+    final String key =
+        '${source.host}|${plan.url}|${plan.localTerms.join(' ')}|'
+        '${plan.rating}|${plan.sort}|${plan.category}|${plan.queryText}';
+    final Map<int, Object?> cursors = _customHostCursors.putIfAbsent(
+      key,
+      () => {1: null},
+    );
+    final Set<int> seen = _customHostSeenIds.putIfAbsent(key, () => {});
+    if (pageNumber <= 1) {
+      seen.clear();
+      cursors
+        ..clear()
+        ..[1] = null;
+    } else if (!cursors.containsKey(pageNumber)) {
+      return [];
+    }
+
+    Future<String> get(String url) => customHostHtmlGet(
+      dio,
+      source,
+      url,
+      identityHeaders: identity.headers,
+      cancelToken: cancelToken,
+    );
+
+    List<Post> parsed = const [];
+    Object? nextCursor;
+    bool hasNext = false;
+
     final bool ychBrowse =
         source.id == CustomHostSourceId.ychArt &&
         plan.artist == null &&
@@ -4117,30 +4207,168 @@ class PostClient {
         source.id == CustomHostSourceId.furYch &&
         plan.artist == null &&
         plan.url == '${source.baseUrl}/en/listings';
-    final String pageUrl = pageNumber <= 1
-        ? plan.url
-        : ychBrowse
-        ? '${source.baseUrl}/?page=$pageNumber&action=list'
-        : furYchBrowse
-        ? '${source.baseUrl}/api/listings?page=$pageNumber'
-        : '${plan.url}${plan.url.contains('?') ? '&' : '?'}page=$pageNumber';
-    final String html = await customHostHtmlGet(
-      dio,
-      source,
-      pageUrl,
-      identityHeaders: identity.headers,
-      cancelToken: cancelToken,
-    );
-    final List<Post> parsed = ychBrowse && pageNumber > 1
-        ? ychArtListPageFromJson(source, html)
-        : furYchBrowse && pageNumber > 1
-        ? furYchListPageFromJson(source, html)
-        : customHostListPageFromHtml(
-            source,
-            html,
-            pageUrl: plan.url,
-            artistHint: plan.artist,
+    final bool commishesCategory =
+        source.id == CustomHostSourceId.ychCommishes &&
+        plan.category != null &&
+        plan.artist == null;
+    final bool vgenBrowse =
+        source.id == CustomHostSourceId.vgen && plan.artist == null;
+    final bool furForgePaged = source.id == CustomHostSourceId.furForge;
+
+    if (ychBrowse) {
+      final String html = await get(
+        pageNumber <= 1
+            ? plan.url
+            : '${source.baseUrl}/?page=$pageNumber&action=list',
+      );
+      parsed = pageNumber <= 1
+          ? customHostListPageFromHtml(source, html, pageUrl: plan.url)
+          : ychArtListPageFromJson(source, html);
+      hasNext = parsed.isNotEmpty;
+      nextCursor = pageNumber + 1;
+    } else if (furYchBrowse) {
+      final String html = await get(
+        pageNumber <= 1
+            ? plan.url
+            : '${source.baseUrl}/api/listings?page=$pageNumber',
+      );
+      parsed = pageNumber <= 1
+          ? customHostListPageFromHtml(source, html, pageUrl: plan.url)
+          : furYchListPageFromJson(source, html);
+      hasNext = parsed.isNotEmpty;
+      nextCursor = pageNumber + 1;
+    } else if (commishesCategory) {
+      if (pageNumber <= 1) {
+        final String html = await get(plan.url);
+        parsed = customHostListPageFromHtml(
+          source,
+          html,
+          pageUrl: plan.url,
+          artistHint: plan.artist,
+        );
+        nextCursor = commishesLastNumericId(parsed);
+        hasNext = nextCursor != null && parsed.isNotEmpty;
+      } else {
+        final Object? cursor = cursors[pageNumber];
+        if (cursor == null) return [];
+        final String slug = plan.category!.replaceAll('_', '-');
+        final String body = await get(
+          '${source.baseUrl}/category/$slug.json?limit=$cursor&order=heat',
+        );
+        final result = ychCommishesCategoryFromPayload(
+          source,
+          body,
+          pageUrl: plan.url,
+        );
+        parsed = result.posts;
+        nextCursor = result.lastNumericId;
+        hasNext =
+            parsed.isNotEmpty && nextCursor != null && nextCursor != cursor;
+      }
+    } else if (vgenBrowse) {
+      if (pageNumber <= 1) {
+        final String html = await get(plan.url);
+        final result = vgenServicesFromHtml(source, html);
+        parsed = result.posts.isNotEmpty
+            ? result.posts
+            : customHostListPageFromHtml(source, html, pageUrl: plan.url);
+        // Resolve catalogue category id from __NEXT_DATA__.
+        Object? categoryId;
+        for (final Object? entry in result.categoryIds) {
+          if (entry is ({String slug, Object? id}) &&
+              plan.category != null &&
+              entry.slug.replaceAll('_', '-') ==
+                  plan.category!.replaceAll('_', '-')) {
+            categoryId = entry.id;
+          }
+        }
+        cursors[0] = categoryId;
+        nextCursor = result.nextCursor;
+        hasNext = nextCursor != null;
+        // Text/category search with no initial services goes
+        // straight to the guest search POST below.
+        if (parsed.isEmpty &&
+            (plan.queryText.isNotEmpty || plan.category != null)) {
+          final String body = await vgenGuestSearchPost(
+            dio,
+            body: {
+              'filters': {
+                if (categoryId != null) 'searchCategoryIDs': [categoryId],
+                if (plan.queryText.isNotEmpty) 'textQuery': plan.queryText,
+              },
+            },
+            cancelToken: cancelToken,
           );
+          Object? payload;
+          try {
+            payload = jsonDecode(body);
+          } on Object {
+            payload = null;
+          }
+          final searched = vgenServicesFromPayload(source, payload);
+          parsed = searched.posts;
+          nextCursor = searched.nextCursor;
+          hasNext = nextCursor != null;
+        }
+      } else {
+        final Object? cursor = cursors[pageNumber];
+        if (cursor == null) return [];
+        final Object? categoryId = cursors[0];
+        final String body = await vgenGuestSearchPost(
+          dio,
+          body: {
+            'cursor': cursor,
+            'filters': {
+              if (categoryId != null) 'searchCategoryIDs': [categoryId],
+              if (plan.queryText.isNotEmpty) 'textQuery': plan.queryText,
+            },
+          },
+          cancelToken: cancelToken,
+        );
+        Object? payload;
+        try {
+          payload = jsonDecode(body);
+        } on Object {
+          payload = null;
+        }
+        final result = vgenServicesFromPayload(source, payload);
+        parsed = result.posts;
+        nextCursor = result.nextCursor;
+        hasNext = nextCursor != null && nextCursor != cursor;
+      }
+    } else if (furForgePaged) {
+      final Uri base = Uri.parse(plan.url);
+      final Map<String, String> params = {
+        ...base.queryParameters,
+        'page': '$pageNumber',
+        'limit': '${(limit ?? 48).clamp(1, 96)}',
+        if (plan.sort != null && plan.sort!.isNotEmpty) 'sort': plan.sort!,
+      };
+      final String url = base.replace(queryParameters: params).toString();
+      final String html = await get(url);
+      parsed = customHostListPageFromHtml(
+        source,
+        html,
+        pageUrl: plan.url,
+        artistHint: plan.artist,
+      );
+      hasNext = parsed.isNotEmpty;
+      nextCursor = pageNumber + 1;
+    } else {
+      // One honest page (Artist Alley load-more mechanism not
+      // identified; Commissions.gg/Commiss.io/FurTrack and
+      // featured browse have no verified cursor).
+      if (pageNumber > 1) return [];
+      final String html = await get(plan.url);
+      parsed = customHostListPageFromHtml(
+        source,
+        html,
+        pageUrl: plan.url,
+        artistHint: plan.artist,
+      );
+      hasNext = false;
+    }
+
     for (final Post post in parsed) {
       _customHostPosts[post.id] = post;
     }
@@ -4151,10 +4379,12 @@ class PostClient {
         plan.rating == null) {
       throw CustomHostException(
         source.id == CustomHostSourceId.furTrack
-            ? 'FurTrack answered with its JavaScript app shell, '
-                  'which carries no readable listings for a '
-                  'guest reader. Try a user:<handle> gallery or '
-                  'a furtrack.com post link instead.'
+            ? 'FurTrack needs approval/API access for automated '
+                  'reading (its FAQ does not permit scraping '
+                  'without approval), and its guest web app '
+                  'shell carries no readable listings here. '
+                  'Open a furtrack.com post/profile link in '
+                  'the browser, or ask FurTrack for API access.'
             : '${source.name} answered, but no readable listings '
                   'were found on that page. Guest reading may be '
                   'walled here; reconnect the website session '
@@ -4170,7 +4400,13 @@ class PostClient {
         post.uploaderName ?? '',
         ...post.allTags,
       ].join(' ').toLowerCase().replaceAll('_', ' ');
-      for (final String term in plan.localTerms) {
+      // VGen/FurForge search already ran server-side; local
+      // terms there are the category/plain words, not a filter.
+      final List<String> terms =
+          (vgenBrowse || furForgePaged) && plan.artist == null
+          ? const []
+          : plan.localTerms;
+      for (final String term in terms) {
         final String needle = term.toLowerCase().replaceAll('_', ' ').trim();
         if (needle.isNotEmpty && !haystack.contains(needle)) return false;
       }
@@ -4183,15 +4419,18 @@ class PostClient {
     } else if (plan.sort == 'score' || plan.sort == 'likes') {
       filtered.sort((a, b) => b.score.compareTo(a.score));
     }
-    final String key =
-        '${plan.url}|${plan.localTerms.join(' ')}|'
-        '${plan.rating}|${plan.sort}';
-    final Set<int> seen = _customHostSeenIds.putIfAbsent(key, () => {});
-    if (pageNumber <= 1) seen.clear();
-    return filtered
+    final List<Post> fresh = filtered
         .where((post) => seen.add(post.id))
-        .take(limit ?? 64)
         .toList();
+    if (hasNext && fresh.isNotEmpty) {
+      cursors[pageNumber + 1] = nextCursor;
+    } else {
+      cursors.remove(pageNumber + 1);
+    }
+    // No take(limit): dropping parsed items here would lose
+    // them forever (cursor already advanced). The grid pages
+    // by page number, not by a fixed count.
+    return fresh;
   }
 
   // ----------------------------------------------------------------

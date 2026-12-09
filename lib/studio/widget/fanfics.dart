@@ -53,6 +53,7 @@ class _FanficImportFormState extends State<FanficImportForm> {
   );
 
   FanficStory? _preview;
+  bool _nsfwImport = false;
 
   bool _busy = false;
 
@@ -99,6 +100,9 @@ class _FanficImportFormState extends State<FanficImportForm> {
       if (!mounted) return;
       setState(() {
         _preview = fanfic;
+        _nsfwImport =
+            fanfic.nsfw ||
+            nsfwSuggested(tags: fanfic.tags, rating: fanfic.rating);
         _busy = false;
       });
     } on FanficException catch (error) {
@@ -118,7 +122,10 @@ class _FanficImportFormState extends State<FanficImportForm> {
       _error = null;
     });
     try {
-      final FanficImportResult result = await importFanfic(_repository, fanfic);
+      final FanficImportResult result = await importFanfic(
+        _repository,
+        fanfic.copyWith(nsfw: _nsfwImport),
+      );
       if (!mounted) return;
       setState(() => _busy = false);
       widget.onImported(result.storyId, result);
@@ -174,6 +181,10 @@ class _FanficImportFormState extends State<FanficImportForm> {
         if (preview != null) ...[
           const SizedBox(height: 16),
           FanficPreviewCard(fanfic: preview),
+          NsfwImportCheckbox(
+            value: _nsfwImport,
+            onChanged: (value) => setState(() => _nsfwImport = value),
+          ),
           const SizedBox(height: 8),
           FilledButton.icon(
             onPressed: _busy ? null : _import,
@@ -854,6 +865,8 @@ class _FanficSearchPanelState extends State<FanficSearchPanel> {
   FanficSearchPage? _page;
 
   FanficStory? _preview;
+  bool _nsfwImport = false;
+  String? _selectedResultKey;
 
   String? _error;
 
@@ -928,6 +941,7 @@ class _FanficSearchPanelState extends State<FanficSearchPanel> {
       _busy = true;
       _error = null;
       _preview = null;
+      _selectedResultKey = '${result.source}:${result.externalId}';
     });
     try {
       final FanficClient client = await _clientFuture;
@@ -935,6 +949,9 @@ class _FanficSearchPanelState extends State<FanficSearchPanel> {
       if (!mounted) return;
       setState(() {
         _preview = fanfic;
+        _nsfwImport =
+            fanfic.nsfw ||
+            nsfwSuggested(tags: fanfic.tags, rating: fanfic.rating);
         _busy = false;
       });
     } on Object catch (error) {
@@ -951,7 +968,10 @@ class _FanficSearchPanelState extends State<FanficSearchPanel> {
     if (fanfic == null) return;
     setState(() => _busy = true);
     try {
-      final FanficImportResult result = await importFanfic(_repository, fanfic);
+      final FanficImportResult result = await importFanfic(
+        _repository,
+        fanfic.copyWith(nsfw: _nsfwImport),
+      );
       if (!mounted) return;
       setState(() => _busy = false);
       widget.onImported(result.storyId, result);
@@ -1084,20 +1104,26 @@ class _FanficSearchPanelState extends State<FanficSearchPanel> {
                 onTap: _busy ? null : () => _openResult(result),
               ),
             ),
+            if (preview != null &&
+                _selectedResultKey ==
+                    '${result.source}:${result.externalId}') ...[
+              const SizedBox(height: 8),
+              FanficPreviewCard(fanfic: preview),
+              NsfwImportCheckbox(
+                value: _nsfwImport,
+                onChanged: (value) => setState(() => _nsfwImport = value),
+              ),
+              const SizedBox(height: 8),
+              FilledButton.icon(
+                onPressed: _busy ? null : _import,
+                icon: const Icon(Icons.download),
+                label: Text(
+                  'Import ${preview.chapters.length} '
+                  '${preview.chapters.length == 1 ? 'chapter' : 'chapters'}',
+                ),
+              ),
+            ],
           ],
-        ],
-        if (preview != null) ...[
-          const SizedBox(height: 16),
-          FanficPreviewCard(fanfic: preview),
-          const SizedBox(height: 8),
-          FilledButton.icon(
-            onPressed: _busy ? null : _import,
-            icon: const Icon(Icons.download),
-            label: Text(
-              'Import ${preview.chapters.length} '
-              '${preview.chapters.length == 1 ? 'chapter' : 'chapters'}',
-            ),
-          ),
         ],
       ],
     );

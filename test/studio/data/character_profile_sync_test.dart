@@ -318,7 +318,7 @@ void main() {
         ],
         tags: const ['wolf'],
       );
-      const CharacterProfileSyncResult result = CharacterProfileSyncResult(
+      final CharacterProfileSyncResult result = CharacterProfileSyncResult(
         name: 'Taiji',
         species: 'Kangaroo',
         description: 'A kangaroo.',
@@ -354,7 +354,7 @@ void main() {
     });
 
     test('records a Wolfery profile as Wolfery', () {
-      const CharacterProfileSyncResult result = CharacterProfileSyncResult(
+      final CharacterProfileSyncResult result = CharacterProfileSyncResult(
         name: 'Muck',
         source: 'wolfery.com',
         link: '',

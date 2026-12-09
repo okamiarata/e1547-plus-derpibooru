@@ -386,6 +386,8 @@ const String soFurryExpiresAtHeader = 'X-SoFurry-Expires-At';
 const String soFurryScopeHeader = 'X-SoFurry-Scope';
 const String soFurryAuthMethodHeader = 'X-SoFurry-Auth-Method';
 const String soFurryClientSecretHeader = 'X-SoFurry-Client-Secret';
+const String soFurryWebsiteCookieHeader = 'X-SoFurry-Website-Cookie';
+const String soFurryWebsiteUsernameHeader = 'X-SoFurry-Website-Username';
 
 const List<String> soFurrySessionHeaders = [
   soFurryUsernameHeader,
@@ -562,4 +564,53 @@ class SoFurrySessionStore {
     _headers = clearSoFurrySessionHeaders(_headers);
     onHeadersChanged?.call(Map.of(_headers));
   }
+}
+
+/// Optional website-session complement (cookie captured
+/// manually in the WebView). It never replaces PAT/OAuth:
+/// Bearer goes only to api.sofurry.com, this cookie only to
+/// sofurry.com/www, and never both in one request.
+String? soFurryWebsiteCookie(Map<String, String>? headers) {
+  if (headers == null) return null;
+  final String? stored = _string(headers[soFurryWebsiteCookieHeader]);
+  if (stored != null) return stored;
+  // CookieCapturePage stores into the Cookie header.
+  return _string(headers['cookie'] ?? headers['Cookie']);
+}
+
+bool hasSoFurryWebsiteSession(Map<String, String>? headers) {
+  final String? cookie = soFurryWebsiteCookie(headers);
+  if (cookie == null) return false;
+  return cookie.split(';').any((pair) {
+    final int split = pair.indexOf('=');
+    if (split <= 0) return false;
+    final String name = pair.substring(0, split).trim().toLowerCase();
+    final String value = pair.substring(split + 1).trim();
+    return value.isNotEmpty &&
+        !name.startsWith('cf_') &&
+        !name.startsWith('_ga') &&
+        RegExp(r'session|auth|token|remember|login|sid|user').hasMatch(name);
+  });
+}
+
+/// Account the website session was captured for, when known.
+String? soFurryWebsiteUsername(Map<String, String>? headers) =>
+    _string(headers?[soFurryWebsiteUsernameHeader]);
+
+bool soFurryWebsiteAccountMatches(
+  Map<String, String>? headers,
+  String? expected,
+) {
+  final String? captured = soFurryWebsiteUsername(headers);
+  if (captured == null || expected == null || expected.isEmpty) return true;
+  return captured.toLowerCase() == expected.toLowerCase();
+}
+
+/// Auth matrix: which credential may go to [uri].
+({bool bearer, bool cookie}) soFurryAuthForUri(Uri uri) {
+  final String host = uri.host.toLowerCase();
+  return (
+    bearer: host == 'api.sofurry.com',
+    cookie: host == 'sofurry.com' || host == 'www.sofurry.com',
+  );
 }

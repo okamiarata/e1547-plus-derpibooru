@@ -11,11 +11,13 @@ class ContentMarkButtons extends StatelessWidget {
     required this.host,
     this.tag,
     this.artist,
+    this.poolKey,
   });
 
   final String host;
   final String? tag;
   final String? artist;
+  final String? poolKey;
 
   @override
   Widget build(BuildContext context) {
@@ -24,14 +26,18 @@ class ContentMarkButtons extends StatelessWidget {
       valueListenable: marks.version,
       builder: (context, _, _) {
         Widget button({required bool ai, required String label}) {
-          final bool marked = tag != null
+          final bool marked = poolKey != null
+              ? marks.isPoolMarked(host: host, poolKey: poolKey!, ai: ai)
+              : tag != null
               ? marks.isTagMarked(host: host, tag: tag!, ai: ai)
               : marks.isArtistMarked(host: host, artist: artist ?? '', ai: ai);
           return ActionButton(
             icon: Icon(marked ? Icons.check_circle : Icons.circle_outlined),
             label: Text(marked ? 'Marked $label' : 'Mark $label'),
             onTap: () {
-              if (tag != null) {
+              if (poolKey != null) {
+                marks.togglePool(host: host, poolKey: poolKey!, ai: ai);
+              } else if (tag != null) {
                 marks.toggleTag(host: host, tag: tag!, ai: ai);
               } else if (artist != null) {
                 marks.toggleArtist(host: host, artist: artist!, ai: ai);

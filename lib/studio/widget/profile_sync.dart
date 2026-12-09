@@ -1,3 +1,4 @@
+import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:flutter/material.dart';
 
@@ -51,6 +52,7 @@ class _CharacterProfileSyncDialogState
   CharacterProfileSyncResult? _preview;
 
   bool _loading = false;
+  bool _nsfw = false;
 
   String? _error;
 
@@ -92,7 +94,13 @@ class _CharacterProfileSyncDialogState
         _ => await syncFListCharacterFromLink(link),
       };
       if (!mounted) return;
-      setState(() => _preview = result);
+      setState(() {
+        _preview = result;
+        _nsfw =
+            _source == CharacterProfileSyncSource.fList ||
+            result.isNsfw ||
+            nsfwSuggested(tags: result.tags);
+      });
     } on CharacterProfileSyncException catch (e) {
       if (!mounted) return;
       setState(() => _error = e.message);
@@ -134,6 +142,7 @@ class _CharacterProfileSyncDialogState
                   ? null
                   : (Set<CharacterProfileSyncSource> value) => setState(() {
                       _source = value.single;
+                      _nsfw = _source == CharacterProfileSyncSource.fList;
                       _error = null;
                       _preview = null;
                     }),
@@ -188,6 +197,10 @@ class _CharacterProfileSyncDialogState
                 style: TextStyle(color: Theme.of(context).colorScheme.error),
               ),
             ],
+            NsfwImportCheckbox(
+              value: _nsfw,
+              onChanged: (value) => setState(() => _nsfw = value),
+            ),
             if (_preview != null) ...[
               const SizedBox(height: 16),
               _PreviewCard(result: _preview!),
@@ -203,7 +216,10 @@ class _CharacterProfileSyncDialogState
         FilledButton(
           onPressed: _preview == null
               ? null
-              : () => Navigator.of(context).pop(_preview),
+              : () {
+                  _preview!.nsfwChoice = _nsfw;
+                  Navigator.of(context).pop(_preview);
+                },
           child: const Text('Apply to character'),
         ),
       ],

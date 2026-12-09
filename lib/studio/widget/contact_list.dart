@@ -506,11 +506,25 @@ class _ContactListPageState extends State<ContactListPage> {
                                 _repository,
                                 contact,
                               );
+                            case 'nsfw':
+                              await ContentMarks.instance.toggleElementNsfw(
+                                'contact:${contact.id}',
+                              );
                             case 'delete':
                               await _deleteContact(contact);
                           }
                         },
-                        itemBuilder: (context) => const [
+                        itemBuilder: (context) => [
+                          PopupMenuItem(
+                            value: 'nsfw',
+                            child: Text(
+                              ContentMarks.instance.isElementNsfw(
+                                    'contact:${contact.id}',
+                                  )
+                                  ? 'Unmark NSFW'
+                                  : 'Mark NSFW',
+                            ),
+                          ),
                           PopupMenuItem(value: 'edit', child: Text('Edit')),
                           PopupMenuItem(value: 'delete', child: Text('Delete')),
                         ],

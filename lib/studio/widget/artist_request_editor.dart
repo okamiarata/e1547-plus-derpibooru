@@ -75,6 +75,9 @@ class _ArtistRequestDialogState extends State<_ArtistRequestDialog> {
   );
 
   bool _busy = false;
+  late bool _nsfw =
+      widget.request?.id != null &&
+      ContentMarks.instance.isElementNsfw('request:${widget.request!.id}');
   String? _error;
 
   @override
@@ -173,9 +176,15 @@ class _ArtistRequestDialogState extends State<_ArtistRequestDialog> {
       updatedAt: widget.request?.updatedAt,
     );
     if (widget.request == null) {
-      await widget.repository.insertArtistRequest(saved);
+      final int newId = await widget.repository.insertArtistRequest(saved);
+      await ContentMarks.instance.setElementNsfw('request:$newId', _nsfw);
     } else {
       await widget.repository.updateArtistRequest(saved);
+      if (saved.id != null)
+        await ContentMarks.instance.setElementNsfw(
+          'request:${saved.id}',
+          _nsfw,
+        );
     }
     if (mounted) {
       Navigator.of(context).pop(true);
@@ -464,6 +473,16 @@ class _ArtistRequestDialogState extends State<_ArtistRequestDialog> {
         ),
       ),
       actions: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Checkbox(
+              value: _nsfw,
+              onChanged: (v) => setState(() => _nsfw = v ?? false),
+            ),
+            const Text('NSFW'),
+          ],
+        ),
         TextButton(
           onPressed: () => Navigator.of(context).pop(false),
           child: const Text('Cancel'),

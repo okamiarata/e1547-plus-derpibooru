@@ -389,11 +389,25 @@ class _MaterialsPageState extends State<MaterialsPage> {
                 switch (action) {
                   case 'edit':
                     _editMaterial(material);
+                  case 'nsfw':
+                    ContentMarks.instance.toggleElementNsfw(
+                      'material:${material.id}',
+                    );
                   case 'delete':
                     _confirmDelete(material);
                 }
               },
-              itemBuilder: (context) => const [
+              itemBuilder: (context) => [
+                PopupMenuItem(
+                  value: 'nsfw',
+                  child: Text(
+                    ContentMarks.instance.isElementNsfw(
+                          'material:${material.id}',
+                        )
+                        ? 'Unmark NSFW'
+                        : 'Mark NSFW',
+                  ),
+                ),
                 PopupMenuItem(value: 'edit', child: Text('Edit')),
                 PopupMenuItem(value: 'delete', child: Text('Delete')),
               ],
@@ -756,22 +770,30 @@ Future<StudioMaterial?> showMaterialEditDialog(
   );
   final List<String> categories = await repository.allMaterialCategories();
   if (!context.mounted) return null;
-  final StudioMaterial? saved = await showDialog<StudioMaterial>(
-    context: context,
-    builder: (context) => _MaterialDialog(
-      material: material,
-      categories: categories,
-      repository: repository,
-      initialProviderContactId: initialProviderContactId,
-      initialProviderName: initialProviderName,
-    ),
-  );
-  if (saved == null) return null;
+  final (StudioMaterial, bool)? result =
+      await showDialog<(StudioMaterial, bool)>(
+        context: context,
+        builder: (context) => _MaterialDialog(
+          material: material,
+          categories: categories,
+          repository: repository,
+          initialProviderContactId: initialProviderContactId,
+          initialProviderName: initialProviderName,
+        ),
+      );
+  if (result == null) return null;
+  final StudioMaterial saved = result.$1;
   if (saved.id == null) {
     final int id = await repository.insertMaterial(saved);
+    await ContentMarks.instance.setElementNsfw('material:$id', result.$2);
     return saved.copyWith(id: id);
   }
   await repository.updateMaterial(saved);
+  if (saved.id != null)
+    await ContentMarks.instance.setElementNsfw(
+      'material:${saved.id}',
+      result.$2,
+    );
   return saved;
 }
 
@@ -847,6 +869,9 @@ class _MaterialDialogState extends State<_MaterialDialog> {
 
   String? _error;
   bool _busy = false;
+  late bool _nsfw =
+      widget.material?.id != null &&
+      ContentMarks.instance.isElementNsfw('material:${widget.material!.id}');
 
   @override
   void initState() {
@@ -971,7 +996,7 @@ class _MaterialDialogState extends State<_MaterialDialog> {
       await widget.repository.insertMaterialCategory(newCategory);
     }
     if (!mounted) return;
-    Navigator.of(context).pop(
+    Navigator.of(context).pop((
       StudioMaterial(
         id: widget.material?.id,
         name: name,
@@ -993,7 +1018,8 @@ class _MaterialDialogState extends State<_MaterialDialog> {
         createdAt: widget.material?.createdAt,
         updatedAt: widget.material?.updatedAt,
       ),
-    );
+      _nsfw,
+    ));
   }
 
   @override
@@ -1253,6 +1279,16 @@ class _MaterialDialogState extends State<_MaterialDialog> {
         ),
       ),
       actions: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Checkbox(
+              value: _nsfw,
+              onChanged: (v) => setState(() => _nsfw = v ?? false),
+            ),
+            const Text('NSFW'),
+          ],
+        ),
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
           child: const Text('Cancel'),

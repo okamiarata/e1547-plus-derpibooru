@@ -229,7 +229,8 @@ class _FeedMarksPageState extends State<_FeedMarksPage> {
         .where(
           (mark) =>
               !mark.key.startsWith('story:') &&
-              !mark.key.startsWith('character:'),
+              !mark.key.startsWith('character:') &&
+              !mark.key.startsWith('lore:'),
         )
         .toList();
   }

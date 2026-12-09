@@ -7,6 +7,7 @@ import 'package:e1547/studio/data/manual_published.dart';
 import 'package:e1547/studio/data/published.dart';
 import 'package:e1547/studio/data/reference.dart';
 import 'package:e1547/studio/data/studio_repository.dart';
+import 'package:e1547/studio/widget/creator_comics.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -142,6 +143,11 @@ class PostDetailQuickSave extends StatelessWidget {
           title: 'Save as ${kind.label}',
           icon: _kindIcon(kind),
         ),
+      _menuItem(
+        value: () => _saveToComics(context, host: host, url: url, title: title),
+        title: 'Save to Comics',
+        icon: Icons.auto_stories,
+      ),
       const PopupMenuDivider(),
       _menuItem(
         value: () => _copyUrl(context, url),
@@ -234,6 +240,35 @@ class PostDetailQuickSave extends StatelessWidget {
     );
     if (!context.mounted) return;
     _snack(context, 'Saved as ${kind.label}');
+  }
+
+  Future<void> _saveToComics(
+    BuildContext context, {
+    required String host,
+    required String url,
+    required String title,
+  }) async {
+    final bool added = await CreatorComicsStore.add(
+      CreatorComic(
+        id: '$host:${post.id}',
+        title: title,
+        coverUrl: post.preview ?? post.sample,
+        pages: [
+          CreatorComicPage(
+            title: title,
+            imageUrl: post.file ?? post.preview,
+            postUrl: url,
+          ),
+          for (final int child in post.relationships.children)
+            CreatorComicPage(title: 'Page $child', postUrl: url),
+        ],
+        nsfw: post.rating != Rating.s,
+        sourceKey: 'post:$host:${post.id}',
+      ),
+    );
+    if (context.mounted) {
+      _snack(context, added ? 'Saved to Comics' : 'Already in Comics');
+    }
   }
 
   Future<void> _copyUrl(BuildContext context, String url) async {

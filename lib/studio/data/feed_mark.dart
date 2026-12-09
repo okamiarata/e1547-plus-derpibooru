@@ -25,6 +25,7 @@ class FeedMark {
     this.watchLater = false,
     this.read = false,
     this.saved = false,
+    this.nsfw = false,
     this.content,
     this.customTags = const [],
     this.notes = '',
@@ -62,6 +63,7 @@ class FeedMark {
       watchLater: (row['watch_later'] as int? ?? 0) != 0,
       read: (row['read'] as int? ?? 0) != 0,
       saved: (row['saved'] as int? ?? 0) != 0,
+      nsfw: (row['nsfw'] as int? ?? 0) != 0,
       content: row['content'] as String?,
       customTags: tags,
       notes: row['notes'] as String? ?? '',
@@ -95,6 +97,9 @@ class FeedMark {
   /// other flag, tag or note (see [isEmpty]), and [content]
   /// carries the snapshot the reader renders offline.
   final bool saved;
+
+  /// Manual local NSFW mark on this article/item.
+  final bool nsfw;
 
   /// The downloaded snapshot: a feed item's HTML body, or a
   /// wiki article's blocks JSON. Null when nothing was
@@ -131,6 +136,7 @@ class FeedMark {
       !watchLater &&
       !read &&
       !saved &&
+      !nsfw &&
       customTags.isEmpty &&
       notes.isEmpty;
 
@@ -147,6 +153,7 @@ class FeedMark {
     'watch_later': watchLater ? 1 : 0,
     'read': read ? 1 : 0,
     'saved': saved ? 1 : 0,
+    'nsfw': nsfw ? 1 : 0,
     'content': content,
     'custom_tags': jsonEncode(customTags),
     'notes': notes,
@@ -162,6 +169,7 @@ class FeedMark {
     bool? watchLater,
     bool? read,
     bool? saved,
+    bool? nsfw,
     String? content,
     // True clears [content] (an un-download drops the stored
     // snapshot): `copyWith(content: null)` alone cannot, since
@@ -179,6 +187,7 @@ class FeedMark {
     watchLater: watchLater ?? this.watchLater,
     read: read ?? this.read,
     saved: saved ?? this.saved,
+    nsfw: nsfw ?? this.nsfw,
     content: clearContent ? null : (content ?? this.content),
     customTags: customTags ?? this.customTags,
     notes: notes ?? this.notes,

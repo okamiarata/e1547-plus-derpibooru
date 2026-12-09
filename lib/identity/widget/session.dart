@@ -678,6 +678,12 @@ Widget hostSessionCapturePage(BuildContext context, Identity identity) {
   if (isFListHost(identity.host)) {
     return fListWebSessionCapturePage(context, identity);
   }
+  if (isSoFurryHost(identity.host)) {
+    return soFurryWebSessionCapturePage(context, identity);
+  }
+  if (isTailspaceHost(identity.host)) {
+    return tailspaceWebSessionCapturePage(context, identity);
+  }
   return const CookieCapturePage();
 }
 
@@ -1011,6 +1017,51 @@ CookieCapturePage customHostWebSessionCapturePage(
       style: Theme.of(context).textTheme.bodySmall,
     ),
   );
+}
+
+/// SoFurry website-session complement capture: manual save,
+/// check opaque until login proof + expected account match.
+CookieCapturePage soFurryWebSessionCapturePage(
+  BuildContext context,
+  Identity identity,
+) {
+  final String? expected =
+      soFurrySessionFromHeaders(identity.headers)?.username ??
+      identity.username;
+  return CookieCapturePage(
+    title: const Text('Sign in on SoFurry'),
+    initialUrl: 'https://www.sofurry.com/',
+    captureAllCookies: true,
+    useDefaultUserAgent: true,
+    sessionCookieNames: const {},
+    expectedUsername: expected,
+    instructions: Text(
+      'Optional complement to PAT/OAuth for Adult content and '
+      'likes. Sign in as ${expected ?? 'your SoFurry account'} '
+      'itself; when the check button lights up, tap it to save. '
+      'Nothing saves itself.',
+      style: Theme.of(context).textTheme.bodySmall,
+    ),
+  );
+}
+
+final Set<int> _soFurryAutoSessionAttempted = {};
+
+/// Opens the SoFurry website-session capture automatically
+/// once per identity/run when a like/Adult action needs it.
+/// Saving inside stays manual.
+Future<bool> maybeOpenSoFurryWebsiteSession(
+  BuildContext context,
+  Identity identity,
+) async {
+  if (hasSoFurryWebsiteSession(identity.headers)) return false;
+  if (!_soFurryAutoSessionAttempted.add(identity.id)) return false;
+  await Navigator.of(context).push(
+    MaterialPageRoute(
+      builder: (context) => soFurryWebSessionCapturePage(context, identity),
+    ),
+  );
+  return true;
 }
 
 /// F-List website session capture: sign in on f-list.net
@@ -1605,7 +1656,60 @@ class SoFurrySessionSection extends StatelessWidget {
           'disconnect, switch to Guest and save.',
           style: Theme.of(context).textTheme.bodySmall,
         ),
+        const SizedBox(height: 16),
+        Text(
+          'Website session (optional)',
+          style: Theme.of(context).textTheme.titleSmall,
+        ),
+        const SizedBox(height: 8),
+        Text(
+          hasSoFurryWebsiteSession(shown.headers)
+              ? 'Website session connected for Adult/likes. '
+                    'Bearer stays on api.sofurry.com; the cookie '
+                    'stays on sofurry.com, never both together.'
+              : 'Optional complement for Adult content and likes. '
+                    'Manual save only; account must match '
+                    '${session?.username ?? shown.username ?? 'your handle'}.',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        const SizedBox(height: 8),
+        if (active.id == identity.id && !guest)
+          OutlinedButton(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (context) =>
+                    soFurryWebSessionCapturePage(context, shown),
+              ),
+            ),
+            child: Text(
+              hasSoFurryWebsiteSession(shown.headers)
+                  ? 'Reconnect website session'
+                  : 'Connect website session',
+            ),
+          ),
       ],
     );
   }
+}
+
+/// Tailspace website session (Custom Host only): manual save,
+/// check opaque until login proof, cookies only tailspace.com.
+CookieCapturePage tailspaceWebSessionCapturePage(
+  BuildContext context,
+  Identity identity,
+) {
+  return CookieCapturePage(
+    title: const Text('Sign in on Tailspace'),
+    initialUrl: 'https://tailspace.com/browse-feed',
+    captureAllCookies: true,
+    useDefaultUserAgent: true,
+    sessionCookieNames: const {},
+    expectedUsername: identity.username,
+    instructions: Text(
+      'Sign in on Tailspace itself for your personal feed. '
+      'When the check button lights up, tap it to save. '
+      'Nothing saves or closes itself.',
+      style: Theme.of(context).textTheme.bodySmall,
+    ),
+  );
 }

@@ -170,6 +170,15 @@ final List<RouterDrawerDestination> rootDestintations = [
     visible: _visibleInFeeds,
   ),
   NamedRouterDrawerDestination(
+    path: '/feeds/new-comics',
+    name: 'New Comics',
+    icon: const Icon(Icons.auto_stories),
+    builder: (context) => const NewComicsPage(),
+    unique: true,
+    group: _drawerFollowsGroup,
+    visible: _visibleInFeeds,
+  ),
+  NamedRouterDrawerDestination(
     path: '/feeds/random-fursuit',
     name: 'Random Fursuit',
     icon: const Icon(Icons.shuffle),
@@ -246,6 +255,14 @@ final List<RouterDrawerDestination> rootDestintations = [
     icon: const Icon(Icons.palette),
     builder: (context) =>
         const PublishedWorksPage(kind: PublishedWorkKind.artwork),
+    group: _drawerCreatorGroup,
+    visible: _visibleInCreator,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/comics',
+    name: 'Comics',
+    icon: const Icon(Icons.auto_stories),
+    builder: (context) => const CreatorComicsPage(),
     group: _drawerCreatorGroup,
     visible: _visibleInCreator,
   ),
@@ -393,6 +410,7 @@ final List<RouterDrawerDestination> rootDestintations = [
     // — characters mode only, like the Characters gallery.
     builder: (context) => const StoriesPage(),
     group: _drawerCharactersGroup,
+    unique: true,
     visible: _visibleInCharacters,
   ),
   NamedRouterDrawerDestination(
@@ -407,6 +425,7 @@ final List<RouterDrawerDestination> rootDestintations = [
     // (lib/studio/widget/lore.dart).
     builder: (context) => const LoreWikiPage(),
     group: _drawerCharactersGroup,
+    unique: true,
     visible: _visibleInCharacters,
   ),
   NamedRouterDrawerDestination(
@@ -415,6 +434,7 @@ final List<RouterDrawerDestination> rootDestintations = [
     icon: const Icon(Icons.favorite),
     builder: (context) => const StoriesPage(initialMark: 'favorites'),
     group: _drawerCharactersGroup,
+    unique: true,
     visible: _visibleInCharacters,
   ),
   NamedRouterDrawerDestination(
@@ -425,6 +445,7 @@ final List<RouterDrawerDestination> rootDestintations = [
     // browsing History.
     builder: (context) => const StoriesPage(initialMark: 'read'),
     group: _drawerCharactersGroup,
+    unique: true,
     visible: _visibleInCharacters,
   ),
   NamedRouterDrawerDestination(
@@ -433,6 +454,7 @@ final List<RouterDrawerDestination> rootDestintations = [
     icon: const Icon(Icons.watch_later),
     builder: (context) => const StoriesPage(initialMark: 'watchLater'),
     group: _drawerCharactersGroup,
+    unique: true,
     visible: _visibleInCharacters,
   ),
   NamedRouterDrawerDestination(
@@ -445,6 +467,15 @@ final List<RouterDrawerDestination> rootDestintations = [
     // top-level pages, so it shows as selected while open — the
     // category entries below are the same page pre-filtered.
     builder: (context) => const FeedsPage(),
+    unique: true,
+    group: _drawerFeedsGroup,
+    visible: _visibleInFeeds,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/feeds/nsfw',
+    name: 'NSFW Feeds',
+    icon: const Icon(Icons.visibility_off_outlined),
+    builder: (context) => const NsfwSectionPage(mode: 'Feeds'),
     unique: true,
     group: _drawerFeedsGroup,
     visible: _visibleInFeeds,

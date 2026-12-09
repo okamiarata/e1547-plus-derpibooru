@@ -80,6 +80,7 @@ Post _post({
   required List<String> sources,
   required Relationships relationships,
   int width = 400,
+  List<int> pools = const [],
   int height = 400,
 }) => Post(
   id: id,
@@ -105,7 +106,7 @@ Post _post({
   commentCount: commentCount,
   description: description,
   sources: sources,
-  pools: const [],
+  pools: pools,
   relationships: relationships,
 );
 
@@ -232,7 +233,10 @@ Post? tailspacePostFromCard(
     final RegExpMatch? stats = RegExp(
       r'([\d,]+)\s+pages?,\s*([\d,]+)\s+stars in total.*?([\d,]+)\s+comments?',
     ).firstMatch(text);
-    final int pages = _intFrom(stats?.group(1)) ?? 0;
+    final int pages =
+        _intFrom(stats?.group(1)) ??
+        _intFrom(RegExp(r'([\d,]+)\s+pages?').firstMatch(text)?.group(1)) ??
+        0;
     final int stars = _intFrom(stats?.group(2)) ?? 0;
     final int comments = _intFrom(stats?.group(3)) ?? 0;
 
@@ -253,6 +257,7 @@ Post? tailspacePostFromCard(
       rating: safeIsh ? Rating.q : Rating.e,
       description: [title, if (pages > 0) '$pages pages'].join('\n\n'),
       sources: [link.url, if (artist != null) tailspaceArtistUrl(artist)],
+      pools: [comicId],
       relationships: Relationships(
         parentId: null,
         hasChildren: pages > 0,
@@ -420,7 +425,10 @@ List<Post> tailspaceComicPostsFromDetailHtml(
     score: stars,
     commentCount: comments,
     rating: safeIsh ? Rating.q : Rating.e,
-    description: description,
+    pools: [comicId],
+    description: childIds.isEmpty
+        ? description
+        : '$description\n\n${childIds.length} pages',
     sources: sources,
     relationships: Relationships(
       parentId: null,
@@ -437,7 +445,7 @@ List<Post> tailspaceComicPostsFromDetailHtml(
         id: childIds[i],
         file: 'https://pics.tailspace.com/comics/$comicId/${pageHashes[i]}.jpg',
         sample:
-            'https://pics.tailspace.com/comics/$comicId/${pageHashes[i]}-mini.jpg',
+            'https://pics.tailspace.com/comics/$comicId/${pageHashes[i]}.jpg',
         preview:
             'https://pics.tailspace.com/comics/$comicId/${pageHashes[i]}-mini.jpg',
         tags: tags,
@@ -447,6 +455,7 @@ List<Post> tailspaceComicPostsFromDetailHtml(
         score: stars,
         commentCount: comments,
         rating: safeIsh ? Rating.q : Rating.e,
+        pools: [comicId],
         description: '$description\n\nPage ${i + 1} of ${pageHashes.length}.',
         sources: sources,
         relationships: Relationships(
@@ -455,8 +464,8 @@ List<Post> tailspaceComicPostsFromDetailHtml(
           hasActiveChildren: null,
           children: const [],
         ),
-        width: pageSizes[pageHashes[i]]?.width ?? 400,
-        height: pageSizes[pageHashes[i]]?.height ?? 400,
+        width: pageSizes[pageHashes[i]]?.width ?? 0,
+        height: pageSizes[pageHashes[i]]?.height ?? 0,
       ),
   ];
 }
@@ -480,6 +489,171 @@ Post tailspacePostFromDetailHtml(
   throw const TailspaceException(
     'That Tailspace page is unavailable (the comic has fewer '
     'pages now).',
+  );
+}
+
+/// Tailspace posts list (`/browse-posts`, artist pages): cards
+/// link `/artist/<name>/post/<id>`, media under post-media,
+/// text-only posts carry no media (grid shows text icon).
+({List<Post> posts, bool hasNextPage}) tailspacePostsPageFromHtml(
+  String html, {
+  String baseUrl = tailspaceBaseUrl,
+}) {
+  final Document doc = parse(html);
+  final List<Post> posts = [];
+  final Set<int> seen = {};
+  for (final Element anchor in doc.querySelectorAll('a[href]')) {
+    final String href = (anchor.attributes['href'] ?? '').trim();
+    final TailspaceLink? link = parseTailspaceLink(
+      href.startsWith('http') ? href : '$baseUrl$href',
+    );
+    if (link == null || link.kind != 'post') continue;
+    final int synthetic = tailspacePostSyntheticId(link.postId!);
+    if (!seen.add(synthetic)) continue;
+    // Card root: climb while only this post link inside.
+    Element root = anchor;
+    Element? cur = anchor.parent;
+    for (int d = 0; d < 6 && cur != null; d++) {
+      final int links = cur
+          .querySelectorAll('a[href]')
+          .where((a) => (a.attributes['href'] ?? '').contains('/post/'))
+          .map((a) => a.attributes['href'])
+          .toSet()
+          .length;
+      if (links > 1) break;
+      root = cur;
+      cur = cur.parent;
+    }
+    String title = _clean(anchor.text);
+    if (title.isEmpty) title = 'Tailspace post ${link.postId}';
+    String? media;
+    for (final Element img in root.querySelectorAll('img[src]')) {
+      final String src = (img.attributes['src'] ?? '').trim();
+      if (src.contains('pics.tailspace.com/post-media/')) {
+        media = src;
+        break;
+      }
+    }
+    String body = _clean(
+      root.text,
+    ).replaceFirst(title, '').replaceFirst(link.username!, '').trim();
+    if (body.length > 500) body = body.substring(0, 500);
+    final String text = _clean(root.text);
+    final bool explicit = RegExp(
+      r'Explicit|NSFW',
+      caseSensitive: false,
+    ).hasMatch(text);
+    registerTailspacePostUrl(synthetic, link.url);
+    posts.add(
+      _post(
+        id: synthetic,
+        file: media?.replaceFirst('-mini.', '.'),
+        sample: media,
+        preview: media,
+        tags: _tags(
+          general: [media == null ? 'text_post' : 'tailspace_post'],
+          artist: link.username,
+        ),
+        uploaderName: link.username,
+        createdAt: DateTime.fromMillisecondsSinceEpoch(0),
+        rating: explicit ? Rating.e : Rating.q,
+        description: [title, if (body.isNotEmpty) body].join('\n\n'),
+        sources: [link.url, tailspaceArtistUrl(link.username!)],
+        relationships: const Relationships(
+          parentId: null,
+          hasChildren: false,
+          hasActiveChildren: null,
+          children: [],
+        ),
+      ),
+    );
+  }
+  final bool hasNext = doc
+      .querySelectorAll('[aria-label]')
+      .any(
+        (e) =>
+            (e.attributes['aria-label'] ?? '').trim().toLowerCase() ==
+            'next page',
+      );
+  return (posts: posts, hasNextPage: hasNext);
+}
+
+/// One Tailspace post detail (`/artist/<name>/post/<id>`):
+/// JSON-LD when present, else og/title/body/media fallback.
+Post tailspacePostDetailFromHtml(
+  String html, {
+  required String artist,
+  required int postId,
+  Post? listPost,
+}) {
+  final Document doc = parse(html);
+  final Map<String, dynamic>? json = _comicJsonLd(doc);
+  String meta(String key) =>
+      doc
+          .querySelector('meta[property="$key"]')
+          ?.attributes['content']
+          ?.trim() ??
+      '';
+  String title = _clean('${json?['name'] ?? json?['headline'] ?? ''}');
+  if (title.isEmpty) title = _clean(meta('og:title')).split('|').first.trim();
+  if (title.isEmpty) title = _clean(doc.querySelector('h1')?.text);
+  if (title.isEmpty) {
+    title = listPost?.description.split('\n').first ?? 'Tailspace post';
+  }
+  String body = _clean('${json?['description'] ?? json?['articleBody'] ?? ''}');
+  if (body.isEmpty) body = _clean(meta('og:description'));
+  if (body.isEmpty) {
+    body = _clean(doc.querySelector('article')?.text ?? doc.body?.text);
+  }
+  String? media;
+  final Object? image = json?['image'];
+  if (image is String && image.contains('post-media')) media = image;
+  if (media == null) {
+    for (final Element img in doc.querySelectorAll('img[src]')) {
+      final String src = (img.attributes['src'] ?? '').trim();
+      if (src.contains('pics.tailspace.com/post-media/')) {
+        media = src;
+        break;
+      }
+    }
+  }
+  media ??= listPost?.preview;
+  final String text = _clean(doc.body?.text);
+  final bool explicit =
+      RegExp(
+        r'Rating:?\s*Explicit|NSFW',
+        caseSensitive: false,
+      ).hasMatch(text) ||
+      listPost?.rating == Rating.e;
+  final int synthetic = tailspacePostSyntheticId(postId);
+  final String url = tailspacePostUrl(artist, postId);
+  registerTailspacePostUrl(synthetic, url);
+  return _post(
+    id: synthetic,
+    file: media?.replaceFirst('-mini.', '.'),
+    sample: media,
+    preview: media,
+    tags: _tags(
+      general: [media == null ? 'text_post' : 'tailspace_post'],
+      artist: artist,
+    ),
+    uploaderName: artist,
+    createdAt:
+        _parseDate(json?['datePublished']) ??
+        DateTime.fromMillisecondsSinceEpoch(1),
+    updatedAt: _parseDate(json?['dateModified']),
+    rating: explicit ? Rating.e : Rating.q,
+    description: [
+      title,
+      if (body.isNotEmpty && body != title) body,
+    ].join('\n\n'),
+    sources: [url, tailspaceArtistUrl(artist)],
+    relationships: const Relationships(
+      parentId: null,
+      hasChildren: false,
+      hasActiveChildren: null,
+      children: [],
+    ),
   );
 }
 
@@ -564,6 +738,7 @@ List<Post> tailspaceRssPosts(String xml) {
               _parseRssDate(childText(item, 'pubDate')) ??
               DateTime.fromMillisecondsSinceEpoch(0),
           rating: Rating.e,
+          pools: [comicId],
           description: title,
           sources: [link, if (artist.isNotEmpty) tailspaceArtistUrl(artist)],
           relationships: const Relationships(
@@ -697,7 +872,20 @@ Future<Post?> fetchTailspacePostByLink(
   CancelToken? cancelToken,
 }) async {
   final TailspaceLink? parsed = parseTailspaceLink(link);
-  if (parsed == null || parsed.kind != 'comic') return null;
+  if (parsed == null) return null;
+  if (parsed.kind == 'post') {
+    final String html = await tailspaceHtmlGet(
+      dio,
+      parsed.url,
+      cancelToken: cancelToken,
+    );
+    return tailspacePostDetailFromHtml(
+      html,
+      artist: parsed.username!,
+      postId: parsed.postId!,
+    );
+  }
+  if (parsed.kind != 'comic') return null;
   final String html = await tailspaceHtmlGet(
     dio,
     parsed.url,

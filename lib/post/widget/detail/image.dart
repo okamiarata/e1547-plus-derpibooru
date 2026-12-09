@@ -13,7 +13,7 @@ class PostDetailImage extends StatelessWidget {
     return PostImageWidget(
       post: post,
       size: PostImageSize.sample,
-      fit: BoxFit.cover,
+      fit: BoxFit.contain,
       lowResCacheSize: context.watch<ImageCacheSize?>()?.size,
     );
   }
@@ -234,7 +234,9 @@ class PostDetailImageDisplay extends StatelessWidget {
             tag: post.link,
             content: FittedContent(
               fit: BoxFit.contain,
-              aspectRatio: post.width / post.height,
+              aspectRatio: post.width > 0 && post.height > 0
+                  ? post.width / post.height
+                  : 1,
             ),
             child: ImageCacheSizeProvider(
               size: context.watch<ImageCacheSize?>()?.size,

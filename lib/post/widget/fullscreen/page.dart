@@ -112,7 +112,7 @@ class _PostFullscreenImageState extends State<_PostFullscreenImage> {
                     ),
                     child: PostImageWidget(
                       post: post,
-                      fit: BoxFit.cover,
+                      fit: BoxFit.contain,
                       size: PostImageSize.file,
                       lowResCacheSize: context.watch<ImageCacheSize?>()?.size,
                       load: load,

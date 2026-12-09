@@ -263,6 +263,7 @@ void main() {
     expect(find.text('SoFurry'), findsOneWidget);
     expect(find.text('MLP Fictions'), findsOneWidget);
     expect(find.text('Furry Search Engine'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('F-List'), 200);
     expect(find.text('F-List'), findsOneWidget);
     expect(find.text('Wolfery'), findsNothing);
     expect(find.text('e621'), findsNothing);

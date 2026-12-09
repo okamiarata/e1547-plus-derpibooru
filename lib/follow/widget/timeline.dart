@@ -4,6 +4,7 @@ import 'package:e1547/app/app.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/follow/follow.dart';
 import 'package:e1547/identity/identity.dart';
+import 'package:e1547/pool/pool.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/query/query.dart';
 import 'package:e1547/settings/settings.dart';
@@ -946,5 +947,226 @@ class SourceTimelinePostList extends StatelessWidget {
         );
       },
     );
+  }
+}
+
+/// Pool/comic key for a post, or null when not in a pool/comic.
+String? comicKeyForPost(Post post) {
+  if (post.pools?.isNotEmpty ?? false) return 'pool:${post.pools!.first}';
+  for (final String tag in post.allTags) {
+    if (tag.startsWith('comic:') || tag.startsWith('series:')) return tag;
+  }
+  if (post.relationships.parentId != null) {
+    return 'parent:${post.relationships.parentId}';
+  }
+  if (post.relationships.children.isNotEmpty) return 'parent:${post.id}';
+  return null;
+}
+
+/// Feeds New Comics: subscribed pools/comics from all sources
+/// (posts in pools, comic:/series: tags, parent/children),
+/// deduped by host+pool, source icon/name, NSFW/AI marks
+/// respected. Manage reuses Manage Subscriptions (tags and
+/// artists/users per source).
+class NewComicsPage extends StatefulWidget {
+  const NewComicsPage({super.key, this.source});
+  final NewSubmissionsSource? source;
+  @override
+  State<NewComicsPage> createState() => _NewComicsPageState();
+}
+
+class _NewComicsPageState extends State<NewComicsPage> {
+  late final TagSubscriptionRepository _tagRepository =
+      TagSubscriptionRepository(database: context.read<AppStorage>().sqlite);
+  late final NewSubmissionsSource _source =
+      widget.source ??
+      NewSubmissionsSource(
+        storage: context.read<AppStorage>(),
+        subscriptions: _tagRepository,
+        identities: IdentityRepository(context.read<AppStorage>().sqlite),
+        activeClient: _NewSubmissionsPageState._maybeClient(context),
+      );
+  List<SourcedPost> _items = [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    TagSubscriptionRepository.version.addListener(_refresh);
+    _refresh();
+  }
+
+  @override
+  void dispose() {
+    TagSubscriptionRepository.version.removeListener(_refresh);
+    if (widget.source == null) _source.dispose();
+    super.dispose();
+  }
+
+  Future<void> _refresh() async {
+    if (!mounted) return;
+    setState(() => _loading = true);
+    final NewSubmissionsLoad load = await _source.fetchPage(1);
+    if (!mounted) return;
+    final Set<String> seen = {};
+    final List<SourcedPost> items = [];
+    for (final SourcedPost item in load.posts) {
+      final String? key = comicKeyForPost(item.post);
+      if (key == null) continue;
+      if (!seen.add('${item.identity.host}|$key')) continue;
+      final String host = item.identity.host;
+      if (nsfwHiddenSwitch.value &&
+          (item.post.rating != Rating.s ||
+              ContentMarks.instance.postPoolMarked(
+                host: host,
+                poolKeys: [key],
+                ai: false,
+              ))) {
+        continue;
+      }
+      if (aiHiddenSwitch.value &&
+          ContentMarks.instance.postPoolMarked(
+            host: host,
+            poolKeys: [key],
+            ai: true,
+          )) {
+        continue;
+      }
+      items.add(item);
+    }
+    setState(() {
+      _items = items;
+      _loading = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return RouterDrawerEntry<NewComicsPage>(
+      child: AdaptiveScaffold(
+        appBar: const DefaultAppBar(title: Text('New Comics')),
+        drawer: const RouterDrawer(),
+        body: _loading
+            ? const Center(child: HexagonalLoadingIndicator())
+            : Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                    child: FilledButton.tonalIcon(
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => const TagSubscriptionsManagePage(),
+                        ),
+                      ),
+                      icon: const Icon(Icons.manage_accounts),
+                      label: const Text('Manage Subscriptions'),
+                    ),
+                  ),
+                  Expanded(
+                    child: _items.isEmpty
+                        ? const Center(
+                            child: Text(
+                              'No new comics from subscribed tags/artists',
+                            ),
+                          )
+                        : GridView.builder(
+                            padding: const EdgeInsets.all(12),
+                            gridDelegate:
+                                const SliverGridDelegateWithMaxCrossAxisExtent(
+                                  maxCrossAxisExtent: 220,
+                                  childAspectRatio: 0.72,
+                                  crossAxisSpacing: 12,
+                                  mainAxisSpacing: 12,
+                                ),
+                            itemCount: _items.length,
+                            itemBuilder: (context, i) {
+                              final SourcedPost item = _items[i];
+                              final String key = comicKeyForPost(item.post)!;
+                              return Card(
+                                clipBehavior: Clip.antiAlias,
+                                child: InkWell(
+                                  onTap: () => _open(context, item, key),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Padding(
+                                        padding: const EdgeInsets.all(8),
+                                        child: Row(
+                                          children: [
+                                            SiteFavicon(
+                                              url: item.identity.host,
+                                              size: 18,
+                                            ),
+                                            const SizedBox(width: 6),
+                                            Expanded(
+                                              child: Text(
+                                                linkToDisplay(
+                                                  item.identity.host,
+                                                ),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      Expanded(
+                                        child: item.post.preview == null
+                                            ? const Center(
+                                                child: Icon(Icons.auto_stories),
+                                              )
+                                            : Image.network(
+                                                item.post.preview!,
+                                                fit: BoxFit.cover,
+                                                width: double.infinity,
+                                              ),
+                                      ),
+                                      Padding(
+                                        padding: const EdgeInsets.all(8),
+                                        child: Text(
+                                          '$key · ${item.post.relationships.children.length} pages',
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                  ),
+                ],
+              ),
+      ),
+    );
+  }
+
+  void _open(BuildContext context, SourcedPost item, String key) {
+    if (key.startsWith('comic:') || key.startsWith('series:')) {
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => PhilomenaPoolPage(tag: key, title: key),
+        ),
+      );
+    } else if (isTailspaceHost(item.identity.host)) {
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) =>
+              TailspacePoolReaderPage(pool: tailspacePoolFromPost(item.post)),
+        ),
+      );
+    } else if (key.startsWith('parent:')) {
+      final int root = int.tryParse(key.substring(7)) ?? item.post.id;
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) =>
+              SyntheticChainPoolPage(title: 'Pool', rootId: root, poolKey: key),
+        ),
+      );
+    } else {
+      pushResolvedPostDetail(context, item.post);
+    }
   }
 }

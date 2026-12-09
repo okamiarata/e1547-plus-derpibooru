@@ -29,6 +29,7 @@ class WikiArticleCard extends StatefulWidget {
     this.footerText,
     this.coverLoader,
     this.coverInteractive = true,
+    this.markKeyOverride,
   });
 
   final String title;
@@ -51,6 +52,7 @@ class WikiArticleCard extends StatefulWidget {
 
   /// False in pickers, where tapping the cover chooses.
   final bool coverInteractive;
+  final String? markKeyOverride;
 
   @override
   State<WikiArticleCard> createState() => _WikiArticleCardState();
@@ -198,8 +200,9 @@ class _WikiArticleCardState extends State<WikiArticleCard> {
                   if (widget.showActions) ...[
                     const SizedBox(width: 4),
                     FeedItemActions(
-                      key: ValueKey(widget.url),
+                      key: ValueKey(widget.markKeyOverride ?? widget.url),
                       item: item,
+                      markKeyOverride: widget.markKeyOverride,
                       contentSnapshotLoader: widget.contentSnapshotLoader,
                     ),
                   ],

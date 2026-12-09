@@ -106,6 +106,7 @@ void main() {
     // jumps before it advance the position without a frame
     // in between, so a 200 step can skip a whole entry.
     for (final String name in [
+      'NSFW Feeds',
       'News',
       'Music',
       'Videos',
@@ -114,7 +115,6 @@ void main() {
       'Community',
       'General',
       'Wiki',
-      'Fanfics',
       'Feed Favorites',
       'Feed History',
     ]) {
@@ -215,7 +215,9 @@ void main() {
     // The Wiki entry sits at the bottom of the drawer group,
     // below the fold at the test size — scroll it into view
     // before tapping (the ListView only builds visible rows).
-    await tester.scrollUntilVisible(find.text('Wiki'), 200);
+    await tester.scrollUntilVisible(find.text('Wiki'), 56);
+    await tester.ensureVisible(find.text('Wiki'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Wiki'));
     await tester.pumpAndSettle();
 

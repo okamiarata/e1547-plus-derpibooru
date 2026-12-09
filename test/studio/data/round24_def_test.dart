@@ -577,7 +577,7 @@ void main() {
     test('a fresh in-memory database has the v16 tables and columns', () async {
       final AppDatabase sqlite = AppDatabase(NativeDatabase.memory());
       addTearDown(sqlite.close);
-      expect(sqlite.schemaVersion, 32);
+      expect(sqlite.schemaVersion, 33);
       for (final String table in [
         'studio_materials_table',
         'studio_material_categories_table',

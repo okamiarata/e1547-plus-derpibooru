@@ -151,6 +151,8 @@ class _CharactersSourcesSheetState extends State<_CharactersSourcesSheet> {
       body: ListView(
         padding: const EdgeInsets.symmetric(vertical: 8),
         children: [
+          const GlobalContentSwitches(showAi: false),
+          const Divider(),
           const SourceMenuSection('Fanfics'),
           _sourceTile(
             url: 'https://www.fimfiction.net',

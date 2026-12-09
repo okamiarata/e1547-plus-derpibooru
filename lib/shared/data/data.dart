@@ -4,6 +4,7 @@ export 'avatar.dart';
 export 'bluesky.dart';
 export 'content_marks.dart';
 export 'custom_hosts.dart';
+export 'imported_description.dart';
 export 'danbooru.dart';
 export 'date.dart';
 export 'desktop.dart';

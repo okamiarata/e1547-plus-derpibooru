@@ -470,6 +470,15 @@ class TailspaceLinkParser extends LinkParser {
         id: parsed.username,
         host: 'https://tailspace.com',
       ),
+      'post' when parsed.username != null && parsed.postId != null => Link(
+        type: LinkType.post,
+        id: () {
+          final int synthetic = tailspacePostSyntheticId(parsed.postId!);
+          registerTailspacePostUrl(synthetic, parsed.url);
+          return synthetic;
+        }(),
+        host: 'https://tailspace.com',
+      ),
       _ => null,
     };
   }

@@ -280,9 +280,14 @@ class IdentitySwitcherButton extends StatelessWidget {
 /// Global NSFW + AI switches shared by Sources sheet and the
 /// user menu; both write the same Settings values.
 class GlobalContentSwitches extends StatelessWidget {
-  const GlobalContentSwitches({super.key, this.showAi = true});
+  const GlobalContentSwitches({
+    super.key,
+    this.showAi = true,
+    this.showCustomHosts = true,
+  });
 
   final bool showAi;
+  final bool showCustomHosts;
 
   @override
   Widget build(BuildContext context) {
@@ -300,7 +305,7 @@ class GlobalContentSwitches extends StatelessWidget {
             onChanged: (value) => settings.hideNsfwPublished.value = !value,
           ),
         ),
-        if (showAi) ...[
+        if (showAi && showCustomHosts)
           ValueListenableBuilder<bool>(
             valueListenable: settings.customHostsEnabled,
             builder: (context, enabled, _) => SwitchListTile(
@@ -311,6 +316,7 @@ class GlobalContentSwitches extends StatelessWidget {
               onChanged: (value) => settings.customHostsEnabled.value = value,
             ),
           ),
+        if (showAi)
           ValueListenableBuilder<bool>(
             valueListenable: settings.aiEnabled,
             builder: (context, enabled, _) => SwitchListTile(
@@ -321,7 +327,6 @@ class GlobalContentSwitches extends StatelessWidget {
               onChanged: (value) => settings.aiEnabled.value = value,
             ),
           ),
-        ],
       ],
     );
   }
@@ -434,8 +439,9 @@ class IdentitySwitcherSheet extends StatelessWidget {
                 identities
                     .where(
                       (identity) =>
-                          settings.aiEnabled.value ||
-                          !isAiSourceHost(identity.host),
+                          !isFListHost(identity.host) &&
+                          (settings.aiEnabled.value ||
+                              !isAiSourceHost(identity.host)),
                     )
                     .toList(),
                 pins,
@@ -652,6 +658,8 @@ class _RedditSubredditSheetState extends State<_RedditSubredditSheet> {
     return SourceMenuSheet(
       title: 'Subreddits',
       children: [
+        const GlobalContentSwitches(showAi: false),
+        const Divider(),
         for (final RedditSavedSubreddit entry in saved)
           ListTile(
             leading: Icon(

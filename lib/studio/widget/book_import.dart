@@ -98,6 +98,18 @@ Future<int?> importBookToStories(BuildContext context) async {
     database: context.read<AppStorage>().sqlite,
   );
   try {
+    final EpubBook? book = picked.isPdf
+        ? null
+        : parseEpub(
+            picked.bytes,
+            fallbackTitle: _titleFromFileName(picked.name),
+          );
+    final bool? nsfw = await askNsfwImport(
+      context,
+      suggested: nsfwSuggested(tags: book?.tags ?? const []),
+      title: 'Import book',
+    );
+    if (nsfw == null || !context.mounted) return null;
     final String stored = await storeBookFile(picked.bytes, picked.name);
     if (picked.isPdf) {
       final FanficImportResult result = await importFanfic(
@@ -105,17 +117,13 @@ Future<int?> importBookToStories(BuildContext context) async {
         pdfFanficStory(
           title: _titleFromFileName(picked.name),
           storedName: stored,
-        ),
+        ).copyWith(nsfw: nsfw),
       );
       return result.storyId;
     }
-    final EpubBook book = parseEpub(
-      picked.bytes,
-      fallbackTitle: _titleFromFileName(picked.name),
-    );
     final FanficImportResult result = await importFanfic(
       repository,
-      epubFanficStory(book, storedName: stored),
+      epubFanficStory(book!, storedName: stored).copyWith(nsfw: nsfw),
     );
     if (book.coverBytes != null && context.mounted) {
       final StudioRepository studio = StudioRepository(
@@ -154,6 +162,18 @@ Future<int?> importBookToCharacters(
     database: context.read<AppStorage>().sqlite,
   );
   try {
+    final EpubBook? parsed = picked.isPdf
+        ? null
+        : parseEpub(
+            picked.bytes,
+            fallbackTitle: _titleFromFileName(picked.name),
+          );
+    final bool? nsfw = await askNsfwImport(
+      context,
+      suggested: nsfwSuggested(tags: parsed?.tags ?? const []),
+      title: 'Import book',
+    );
+    if (nsfw == null || !context.mounted) return null;
     final String stored = await storeBookFile(picked.bytes, picked.name);
     if (picked.isPdf) {
       final String title = _titleFromFileName(picked.name);
@@ -161,6 +181,7 @@ Future<int?> importBookToCharacters(
         StudioCharacter(
           name: title,
           type: type,
+          isNsfw: nsfw,
           description: 'PDF attached — opens in the external viewer.',
           tags: const [pdfSource],
           bookAttachments: [
@@ -173,10 +194,7 @@ Future<int?> importBookToCharacters(
         ),
       );
     }
-    final EpubBook book = parseEpub(
-      picked.bytes,
-      fallbackTitle: _titleFromFileName(picked.name),
-    );
+    final EpubBook book = parsed!;
     final List<CharacterImage> images = [];
     if (book.coverBytes != null) {
       final String coverName = await repository.storeLocalImageBytes(
@@ -197,6 +215,7 @@ Future<int?> importBookToCharacters(
       StudioCharacter(
         name: book.title,
         type: type,
+        isNsfw: nsfw,
         description: book.synopsis,
         lore: lore,
         images: images,
@@ -228,6 +247,12 @@ Future<bool> attachBookToCharacter(
     database: context.read<AppStorage>().sqlite,
   );
   try {
+    final bool? nsfw = await askNsfwImport(
+      context,
+      suggested: character.isNsfw,
+      title: 'Attach book',
+    );
+    if (nsfw == null || !context.mounted) return false;
     final String stored = await storeBookFile(picked.bytes, picked.name);
     String lore = character.lore;
     String title = _titleFromFileName(picked.name);
@@ -250,6 +275,7 @@ Future<bool> attachBookToCharacter(
       character.copyWith(
         lore: lore,
         tags: tags,
+        isNsfw: nsfw,
         bookAttachments: [
           ...character.bookAttachments,
           CharacterBookAttachment(
@@ -264,6 +290,102 @@ Future<bool> attachBookToCharacter(
   } on Object catch (error) {
     if (context.mounted) _showBookError(context, error);
     return false;
+  }
+}
+
+/// Imports EPUB/PDF into Lore: EPUB metadata + one Card per
+/// chapter/section; PDF attached entry opened externally.
+/// Dedupe by stored-book source URL; NSFW choice persistent
+/// as lore:<id> element + feed mark.
+Future<int?> importBookToLore(BuildContext context) async {
+  final PickedBook? picked = await pickBookFile(context);
+  if (picked == null || !context.mounted) return null;
+  final StudioRepository repository = StudioRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+  try {
+    final EpubBook? book = picked.isPdf
+        ? null
+        : parseEpub(
+            picked.bytes,
+            fallbackTitle: _titleFromFileName(picked.name),
+          );
+    final bool? nsfw = await askNsfwImport(
+      context,
+      suggested: nsfwSuggested(tags: book?.tags ?? const []),
+      title: 'Import book to Lore',
+    );
+    if (nsfw == null || !context.mounted) return null;
+    final String stored = await storeBookFile(picked.bytes, picked.name);
+    final String sourceUrl = '${picked.isPdf ? pdfSource : epubSource}:$stored';
+    final List<LoreEntry> existing = await repository.allLoreEntries();
+    for (final LoreEntry entry in existing) {
+      if (entry.sourceUrl == sourceUrl) return entry.id;
+    }
+    String? coverName;
+    if (book?.coverBytes != null) {
+      coverName = await repository.storeLocalNotesFileBytes(
+        book!.coverBytes!,
+        book.coverName ?? 'cover.jpg',
+      );
+    }
+    final String title = book?.title ?? _titleFromFileName(picked.name);
+    final int parentId = await repository.insertLoreEntry(
+      LoreEntry(
+        title: title,
+        source: LoreSource.imported,
+        sourceUrl: sourceUrl,
+        blocks: [
+          if (coverName != null)
+            JournalBlock.image(kind: 'file', value: coverName),
+          if ((book?.author ?? '').isNotEmpty)
+            JournalBlock.text('by ${book!.author}'),
+          JournalBlock.text(
+            picked.isPdf
+                ? 'PDF attached — opens in the external viewer.'
+                : cleanImportedDescription(book?.synopsis ?? ''),
+          ),
+          if ((book?.tags ?? const []).isNotEmpty)
+            JournalBlock.text(book!.tags.join(', ')),
+        ],
+      ),
+    );
+    Future<void> mark(int id) async {
+      await ContentMarks.instance.setElementNsfw('lore:$id', nsfw);
+      await repository.setFeedMarkFields('lore:$id', nsfw: nsfw, title: title);
+    }
+
+    await mark(parentId);
+    if (book != null) {
+      for (int i = 0; i < book.chapters.length; i++) {
+        final FanficChapterMeta chapter = book.chapters[i];
+        final String chapterUrl = '$sourceUrl#chapter-$i';
+        if (existing.any((entry) => entry.sourceUrl == chapterUrl)) {
+          continue;
+        }
+        final int chapterId = await repository.insertLoreEntry(
+          LoreEntry(
+            title: '${book.title} — ${chapter.title}',
+            source: LoreSource.imported,
+            sourceUrl: chapterUrl,
+            blocks: [
+              if (coverName != null)
+                JournalBlock.image(kind: 'file', value: coverName),
+              ...chapter.blocks.map(
+                (block) => block.type == JournalBlockType.text
+                    ? JournalBlock.text(cleanImportedDescription(block.text))
+                    : block,
+              ),
+            ],
+          ),
+        );
+        await mark(chapterId);
+      }
+    }
+    return parentId;
+  } on Object catch (error) {
+    if (context.mounted) _showBookError(context, error);
+    return null;
   }
 }
 

@@ -1994,6 +1994,9 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
   }
 
   bool _saving = false;
+  late bool _nsfw =
+      widget.work?.id != null &&
+      ContentMarks.instance.isElementNsfw('work:${widget.work!.id}');
 
   String? _formError;
 
@@ -2483,9 +2486,12 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
         updatedAt: widget.work?.updatedAt,
       );
       if (work.id == null) {
-        await _repository.insertWork(work);
+        final int newId = await _repository.insertWork(work);
+        await ContentMarks.instance.setElementNsfw('work:$newId', _nsfw);
       } else {
         await _repository.updateWork(work);
+        if (work.id != null)
+          await ContentMarks.instance.setElementNsfw('work:${work.id}', _nsfw);
       }
       if (mounted) Navigator.of(context).pop(true);
     } on Object catch (e) {
@@ -2507,6 +2513,16 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
         child: DefaultAppBar(
           title: Text(isNew ? 'New work' : 'Edit work'),
           actions: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Checkbox(
+                  value: _nsfw,
+                  onChanged: (v) => setState(() => _nsfw = v ?? false),
+                ),
+                const Text('NSFW'),
+              ],
+            ),
             IconButton(
               icon: const Icon(Icons.check),
               tooltip: 'Save work',

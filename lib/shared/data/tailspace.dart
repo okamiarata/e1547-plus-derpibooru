@@ -47,6 +47,24 @@ String tailspaceComicUrl(String title) =>
 String tailspaceArtistUrl(String name) =>
     '$tailspaceBaseUrl/artist/${Uri.encodeComponent(name)}';
 
+String tailspacePostUrl(String artist, int postId) =>
+    '${tailspaceArtistUrl(artist)}/post/$postId';
+
+/// Synthetic id offset for Tailspace posts (their numeric ids
+/// collide with comic ids).
+const int tailspacePostIdOffset = 200000000;
+int tailspacePostSyntheticId(int postId) => tailspacePostIdOffset + postId;
+bool isTailspacePostId(int id) => id > tailspacePostIdOffset;
+final Map<int, String> _tailspacePostUrls = {};
+void registerTailspacePostUrl(int syntheticId, String url) {
+  if (syntheticId > tailspacePostIdOffset && url.isNotEmpty) {
+    _tailspacePostUrls[syntheticId] = url;
+  }
+}
+
+String? tailspacePostUrlForId(int syntheticId) =>
+    _tailspacePostUrls[syntheticId];
+
 /// Offset for synthetic page-child ids. Comic ids were under
 /// 8k in 2026; the multiplier leaves room for 999 pages.
 const int tailspaceChildIdOffset = 100000000;
@@ -100,16 +118,24 @@ bool isTailspaceProvisionalComicId(int id) =>
     id >= 50000000 && id < tailspaceChildIdOffset;
 
 class TailspaceLink {
-  const TailspaceLink({required this.kind, this.title, this.username});
+  const TailspaceLink({
+    required this.kind,
+    this.title,
+    this.username,
+    this.postId,
+  });
 
-  /// `comic` or `artist`.
+  /// `comic`, `artist` or `post`.
   final String kind;
   final String? title;
   final String? username;
+  final int? postId;
 
-  String get url => kind == 'artist'
-      ? tailspaceArtistUrl(username!)
-      : tailspaceComicUrl(title!);
+  String get url => switch (kind) {
+    'artist' => tailspaceArtistUrl(username!),
+    'post' => tailspacePostUrl(username!, postId!),
+    _ => tailspaceComicUrl(title!),
+  };
 }
 
 TailspaceLink? parseTailspaceLink(String link) {
@@ -125,6 +151,14 @@ TailspaceLink? parseTailspaceLink(String link) {
   }
   if (segments.length == 2 && segments[0] == 'artist') {
     return TailspaceLink(kind: 'artist', username: segments[1]);
+  }
+  if (segments.length == 4 &&
+      segments[0] == 'artist' &&
+      segments[2] == 'post') {
+    final int? postId = int.tryParse(segments[3]);
+    if (postId != null && postId > 0) {
+      return TailspaceLink(kind: 'post', username: segments[1], postId: postId);
+    }
   }
   return null;
 }
@@ -261,6 +295,11 @@ TailspaceSearchQuery tailspaceSearchQuery(String tags) {
     sort: sort,
   );
 }
+
+Map<String, dynamic> tailspacePostsQueryParameters({
+  required TailspaceSearchQuery query,
+  required int page,
+}) => tailspaceBrowseQueryParameters(query: query, page: page);
 
 Map<String, dynamic> tailspaceBrowseQueryParameters({
   required TailspaceSearchQuery query,

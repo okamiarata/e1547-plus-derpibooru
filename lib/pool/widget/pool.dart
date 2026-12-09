@@ -122,7 +122,20 @@ class PhilomenaPoolPage extends StatelessWidget {
                 appBar: PostSelectionAppBar(
                   child: DefaultAppBar(
                     title: Text(tagToName(title)),
-                    actions: const [ContextDrawerButton()],
+                    actions: [
+                      IconButton(
+                        icon: const Icon(Icons.info_outline),
+                        tooltip: 'About',
+                        onPressed: () => showSyntheticPoolAbout(
+                          context: context,
+                          title: tagToName(title),
+                          description: tag,
+                          followTag: tag,
+                          poolKey: tag,
+                        ),
+                      ),
+                      const ContextDrawerButton(),
+                    ],
                   ),
                 ),
                 endDrawer: ContextDrawer(

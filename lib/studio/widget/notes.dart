@@ -97,7 +97,9 @@ class _JournalPageState extends State<JournalPage> {
 
   Future<void> _openEditor([StudioNote? note, StudioNoteType? type]) async {
     if (note?.id != null &&
-        ContentMarks.instance.isElementNsfw('note:${note!.id}') &&
+        (ContentMarks.instance.isElementNsfw('journal:${note!.id}') ||
+            (ContentMarks.instance.isElementNsfw('journal:${note.id}') ||
+                ContentMarks.instance.isElementNsfw('note:${note.id}'))) &&
         !await passNsfwGate(context)) {
       return;
     }
@@ -113,7 +115,8 @@ class _JournalPageState extends State<JournalPage> {
 
   Future<void> _openJournal(StudioNote note) async {
     if (note.id != null &&
-        ContentMarks.instance.isElementNsfw('note:${note.id}') &&
+        (ContentMarks.instance.isElementNsfw('journal:${note.id}') ||
+            ContentMarks.instance.isElementNsfw('note:${note.id}')) &&
         !await passNsfwGate(context)) {
       return;
     }
@@ -683,6 +686,7 @@ class _JournalEntryCardState extends State<JournalEntryCard> {
     bool? favorite,
     bool? watchLater,
     bool? read,
+    bool? nsfw,
     List<String>? customTags,
     String? notes,
   }) async {
@@ -693,6 +697,7 @@ class _JournalEntryCardState extends State<JournalEntryCard> {
       favorite: favorite,
       watchLater: watchLater,
       read: read,
+      nsfw: nsfw,
       customTags: customTags,
       notes: notes,
       title: widget.note.title,
@@ -876,6 +881,13 @@ class _JournalEntryCardState extends State<JournalEntryCard> {
                               await _setMarkFields(
                                 read: !(mark?.read ?? false),
                               );
+                            case 'nsfw':
+                              final bool next = !(mark?.nsfw ?? false);
+                              await _setMarkFields(nsfw: next);
+                              await ContentMarks.instance.setElementNsfw(
+                                'journal:${note.id}',
+                                next,
+                              );
                             case 'edit':
                               await _editMark();
                             case 'browser':
@@ -917,6 +929,20 @@ class _JournalEntryCardState extends State<JournalEntryCard> {
                                 (mark?.read ?? false)
                                     ? 'Mark as unread'
                                     : 'Mark as read',
+                              ),
+                              contentPadding: EdgeInsets.zero,
+                            ),
+                          ),
+                          PopupMenuItem<String>(
+                            value: 'nsfw',
+                            child: ListTile(
+                              leading: const Icon(
+                                Icons.visibility_off_outlined,
+                              ),
+                              title: Text(
+                                (mark?.nsfw ?? false)
+                                    ? 'Unmark NSFW'
+                                    : 'Mark NSFW',
                               ),
                               contentPadding: EdgeInsets.zero,
                             ),
@@ -1544,6 +1570,9 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
   late FeedCategory _category = widget.note?.category ?? FeedCategory.general;
 
   bool _saving = false;
+  late bool _nsfw =
+      widget.note?.id != null &&
+      ContentMarks.instance.isElementNsfw('journal:${widget.note!.id}');
 
   String? _formError;
 
@@ -1614,9 +1643,15 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
         updatedAt: widget.note?.updatedAt,
       );
       if (note.id == null) {
-        await _repository.insertNote(note);
+        final int newId = await _repository.insertNote(note);
+        await ContentMarks.instance.setElementNsfw('journal:$newId', _nsfw);
       } else {
         await _repository.updateNote(note);
+        if (note.id != null)
+          await ContentMarks.instance.setElementNsfw(
+            'journal:${note.id}',
+            _nsfw,
+          );
       }
       if (mounted) Navigator.of(context).pop(true);
     } on Object catch (e) {
@@ -1686,6 +1721,16 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
                 : 'Edit ${_isJournal ? 'journal' : 'note'}',
           ),
           actions: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Checkbox(
+                  value: _nsfw,
+                  onChanged: (v) => setState(() => _nsfw = v ?? false),
+                ),
+                const Text('NSFW'),
+              ],
+            ),
             if (!isNew)
               IconButton(
                 icon: const Icon(Icons.delete),

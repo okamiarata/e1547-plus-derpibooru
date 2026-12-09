@@ -124,6 +124,7 @@ class _AccountFormState extends State<AccountForm> {
         if (isFurAffinityHost(hostController.text) ||
             isPixivHost(hostController.text) ||
             isRedditHost(hostController.text) ||
+            isFListHost(hostController.text) ||
             isCustomHostWebsiteSessionHost(hostController.text)) {
           return usernameController.text.trim().isNotEmpty;
         }
@@ -600,6 +601,7 @@ class _AccountFormState extends State<AccountForm> {
                               isDeviantArtHost(hostController.text) ||
                               isRedditHost(hostController.text) ||
                               isCustomHostGalleryHost(hostController.text) ||
+                              isFListHost(hostController.text) ||
                               (isSoFurryHost(hostController.text) &&
                                   soFurryMode != _SoFurryAuthMode.pat)) {
                             return const SizedBox.shrink();

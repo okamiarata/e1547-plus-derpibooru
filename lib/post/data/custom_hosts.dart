@@ -60,12 +60,36 @@ bool _isChromeImage(String url, {String alt = ''}) {
       text.contains('avatar') ||
       text.contains('banner') ||
       text.contains('badge') ||
+      text.contains('verified') ||
+      text.contains('verification') ||
+      text.contains('profile-pic') ||
+      text.contains('profile_pic') ||
       text.contains('button') ||
       text.contains('sprite') ||
       text.contains('loading') ||
       text.contains('placeholder') ||
       text.contains('favicon') ||
       text.endsWith('.svg');
+}
+
+bool _isChromeElement(Element element) {
+  Element? current = element;
+  for (int depth = 0; depth < 4 && current != null; depth++) {
+    final String text = [
+      current.attributes['class'] ?? '',
+      current.attributes['id'] ?? '',
+      current.attributes['alt'] ?? '',
+      current.attributes['aria-label'] ?? '',
+      current.attributes['title'] ?? '',
+    ].join(' ').toLowerCase();
+    if (RegExp(
+      r'verified|badge|avatar|profile[-_ ]?(pic|photo|image)|site[-_ ]?logo|favicon',
+    ).hasMatch(text)) {
+      return true;
+    }
+    current = current.parent;
+  }
+  return false;
 }
 
 String? _absolutize(String? value, String pageUrl) {
@@ -97,6 +121,7 @@ String? _srcsetBest(String? srcset, String pageUrl) {
 }
 
 String? _elementMedia(Element element, String pageUrl) {
+  if (_isChromeElement(element)) return null;
   // srcset carries the largest rendition; plain src is often
   // the small grid thumb.
   for (final String attr in const ['srcset', 'data-srcset']) {
@@ -127,7 +152,36 @@ List<String> _mediaIn(Element root, String pageUrl) {
   final Set<String> seen = {};
   for (final Element element in root.querySelectorAll('img, video, source')) {
     final String? url = _elementMedia(element, pageUrl);
-    if (url != null && seen.add(url)) media.add(url);
+    if (url == null) continue;
+    // Renditions of one image (size query / derived suffix)
+    // are one cover, not several; keep the decodable one by
+    // preferring non-AVIF when both appear.
+    final String key = url
+        .split('?')
+        .first
+        .replaceAll(
+          RegExp(r'[-_](thumb|thumbnail|small|medium|large|\d+w)(?=\.)'),
+          '',
+        );
+    final int existing = media.indexWhere(
+      (value) =>
+          value
+              .split('?')
+              .first
+              .replaceAll(
+                RegExp(r'[-_](thumb|thumbnail|small|medium|large|\d+w)(?=\.)'),
+                '',
+              ) ==
+          key,
+    );
+    if (existing >= 0) {
+      if (media[existing].toLowerCase().contains('.avif') &&
+          !url.toLowerCase().contains('.avif')) {
+        media[existing] = url;
+      }
+      continue;
+    }
+    if (seen.add(url)) media.add(url);
   }
   // Flutter cannot decode AVIF (Commissions.gg derived
   // thumbnails broke as warning tiles, 2026-12-08): any
@@ -569,15 +623,12 @@ List<Post> customHostListPageFromHtml(
 }) {
   final Document doc = parse(html);
   final Map<String, Post> byUrl = {};
-
-  for (final Map<String, dynamic> map in _embeddedJsonMaps(doc)) {
-    final Post? post = _postFromEmbeddedMap(
-      source,
-      map,
-      pageUrl,
-      artistHint: artistHint,
-    );
-    if (post != null) byUrl.putIfAbsent(post.sources.first, () => post);
+  // Media repeated across many cards is site chrome (verified
+  // badges, avatars, placeholders), never a listing cover.
+  final Map<String, int> mediaCounts = {};
+  for (final Element img in doc.querySelectorAll('img')) {
+    final String? url = _elementMedia(img, pageUrl);
+    if (url != null) mediaCounts[url] = (mediaCounts[url] ?? 0) + 1;
   }
 
   for (final Element anchor in doc.querySelectorAll('a[href]')) {
@@ -589,7 +640,10 @@ List<Post> customHostListPageFromHtml(
     }
     if (byUrl.containsKey(link.url)) continue;
     final Element root = _cardRoot(anchor, source, pageUrl) ?? anchor;
-    final List<String> media = _mediaIn(root, pageUrl);
+    final List<String> media = _mediaIn(
+      root,
+      pageUrl,
+    ).where((url) => (mediaCounts[url] ?? 0) < 4).toList();
     if (media.isEmpty) continue;
 
     String title = _clean(anchor.attributes['aria-label']);
@@ -644,6 +698,28 @@ List<Post> customHostListPageFromHtml(
       width: width,
       height: height,
     );
+  }
+  for (final Map<String, dynamic> map in _embeddedJsonMaps(doc)) {
+    final Post? post = _postFromEmbeddedMap(
+      source,
+      map,
+      pageUrl,
+      artistHint: artistHint,
+    );
+    if (post == null) continue;
+    final Post? existing = byUrl[post.sources.first];
+    if (existing == null) {
+      byUrl[post.sources.first] = post;
+    } else if ((existing.file ?? '').toLowerCase().contains('.avif') &&
+        !(post.file ?? '').toLowerCase().contains('.avif')) {
+      // Keep the HTML card copy (distinct per listing); only
+      // swap an undecodable cover for a decodable rendition.
+      byUrl[post.sources.first] = existing.copyWith(
+        file: post.file,
+        sample: post.file,
+        preview: post.preview,
+      );
+    }
   }
   return byUrl.values.toList();
 }
@@ -1043,6 +1119,323 @@ List<Post> furYchListPageFromJson(CustomHostSource source, String body) {
     );
   }
   return posts;
+}
+
+/// VGen service objects (`initialServices` in __NEXT_DATA__
+/// and the guest search API): serviceID, galleryItems and
+/// contentWarnings drive identity, cover and rating tags.
+({List<Post> posts, String? nextCursor, List<Object?> categoryIds})
+vgenServicesFromPayload(CustomHostSource source, Object? payload) {
+  final List<Map<String, dynamic>> services = [];
+  String? nextCursor;
+  final List<Object?> categoryIds = [];
+  void collect(Object? value, int depth) {
+    if (depth > 14) return;
+    if (value is Map) {
+      final Map<String, dynamic> map = value.cast<String, dynamic>();
+      if (map.containsKey('serviceID') || map.containsKey('serviceId')) {
+        services.add(map);
+      }
+      final Object? cursor = map['nextCursor'] ?? map['next_cursor'];
+      if (cursor is String && cursor.isNotEmpty) nextCursor ??= cursor;
+      if (cursor is num) nextCursor ??= cursor.toString();
+      // Catalogue categories: id + slug/name pairs.
+      final Object? slug = map['slug'] ?? map['categorySlug'];
+      final Object? id = map['categoryID'] ?? map['categoryId'] ?? map['id'];
+      if (slug is String && id != null && map.containsKey('name')) {
+        categoryIds.add((slug: slug, id: id));
+      }
+      for (final Object? child in map.values) {
+        collect(child, depth + 1);
+      }
+    } else if (value is List) {
+      for (final Object? child in value) {
+        collect(child, depth + 1);
+      }
+    }
+  }
+
+  collect(payload, 0);
+  final Map<String, Post> byUrl = {};
+  for (final Map<String, dynamic> map in services) {
+    final String serviceId = _clean(map['serviceID'] ?? map['serviceId']);
+    if (serviceId.isEmpty) continue;
+    String? username = _stringField(map, const [
+      'username',
+      'handle',
+      'creatorUsername',
+      'user',
+      'creator',
+    ]);
+    if (username != null && username.contains('/')) {
+      username = username.split('/').where((e) => e.isNotEmpty).lastOrNull;
+    }
+    final String title =
+        _stringField(map, const ['title', 'name', 'serviceName']) ?? '';
+    String? image;
+    final Object? gallery = map['galleryItems'] ?? map['gallery'];
+    final List<Object?> items = gallery is List ? gallery : const [];
+    for (final Object? item in items) {
+      String? candidate;
+      if (item is String) candidate = item;
+      if (item is Map) {
+        candidate = _stringField(item.cast<String, dynamic>(), const [
+          'url',
+          'imageUrl',
+          'image',
+          'src',
+          'thumbnailUrl',
+        ]);
+      }
+      candidate = _absolutize(candidate, source.baseUrl);
+      if (candidate == null ||
+          !_isMediaUrl(candidate) ||
+          _isChromeImage(candidate)) {
+        continue;
+      }
+      image ??= candidate;
+      if (!candidate.toLowerCase().contains('.avif')) {
+        image = candidate;
+        break;
+      }
+    }
+    image ??= _absolutize(
+      _stringField(map, const ['image', 'thumbnail', 'cover', 'preview']),
+      source.baseUrl,
+    );
+    if (image == null || _isChromeImage(image)) continue;
+    final List<String> warnings = _stringListField(map, const [
+      'contentWarnings',
+      'contentWarning',
+      'warnings',
+    ]);
+    final List<String> tags = [
+      ..._stringListField(map, const ['tags', 'categories', 'category']),
+      ...warnings,
+    ];
+    final String slug = customHostNormalizeTag(title).replaceAll('_', '-');
+    final String url = username != null && username.isNotEmpty
+        ? '${source.baseUrl}/$username/service/${slug.isEmpty ? 'service' : slug}/$serviceId'
+        : '${source.baseUrl}/service/$serviceId';
+    byUrl[url] = _post(
+      source: source,
+      url: url,
+      file: image,
+      preview: image,
+      tags: _tagMap({
+        'general': tags,
+        if (username != null && username.isNotEmpty) 'artist': [username],
+      }),
+      uploaderName: username,
+      createdAt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+      rating: _ratingFor(source, '$title ${warnings.join(' ')}'),
+      description: _description(
+        title: title,
+        body: _stringField(map, const ['description', 'summary']) ?? '',
+      ),
+    );
+  }
+  return (
+    posts: byUrl.values.toList(),
+    nextCursor: nextCursor,
+    categoryIds: categoryIds,
+  );
+}
+
+({List<Post> posts, String? nextCursor, List<Object?> categoryIds})
+vgenServicesFromHtml(CustomHostSource source, String html) {
+  final Document doc = parse(html);
+  for (final Element script in doc.querySelectorAll('script')) {
+    if ((script.attributes['id'] ?? '') != '__NEXT_DATA__') continue;
+    try {
+      return vgenServicesFromPayload(source, jsonDecode(script.text));
+    } on Object {
+      break;
+    }
+  }
+  return (posts: const [], nextCursor: null, categoryIds: const []);
+}
+
+/// Guest VGen search POST. No cookie, no Authorization and
+/// no sortType is ever sent; sequential human pace via the
+/// shared Custom Host queue.
+Future<String> vgenGuestSearchPost(
+  Dio dio, {
+  required Map<String, Object?> body,
+  CancelToken? cancelToken,
+}) {
+  final Future<String> run = _customHostQueue.then((_) async {
+    final DateTime now = DateTime.now();
+    final DateTime? last = _customHostLastRequestAt;
+    if (last != null) {
+      final Duration wait = customHostRequestPace - now.difference(last);
+      if (wait > Duration.zero) await Future<void>.delayed(wait);
+    }
+    _customHostLastRequestAt = DateTime.now();
+    try {
+      final Response response = await dio.post(
+        'https://api.vgen.co/commission/services/search',
+        data: body,
+        cancelToken: cancelToken,
+        options: Options(
+          responseType: ResponseType.plain,
+          connectTimeout: const Duration(seconds: 12),
+          receiveTimeout: const Duration(seconds: 15),
+          validateStatus: (status) => status != null && status < 500,
+          headers: {
+            'Accept': 'application/json',
+            'Content-Type': 'application/json',
+            HttpHeaders.cookieHeader: '',
+            HttpHeaders.authorizationHeader: '',
+          },
+        ),
+      );
+      final int status = response.statusCode ?? 200;
+      if (status >= 400) {
+        throw CustomHostException(
+          'VGen search answered HTTP $status. Try again later.',
+          statusCode: status,
+        );
+      }
+      return response.data?.toString() ?? '';
+    } on DioException catch (e) {
+      throw CustomHostException(
+        'Could not reach VGen search (HTTP ${e.response?.statusCode}).',
+        statusCode: e.response?.statusCode,
+      );
+    }
+  });
+  _customHostQueue = run.then<void>((_) {}, onError: (Object _) {});
+  return run;
+}
+
+/// YCH.Commishes category cursor payload. Empty payload is
+/// the end. Accepts JSON lists/objects and HTML fragments.
+({List<Post> posts, int? lastNumericId}) ychCommishesCategoryFromPayload(
+  CustomHostSource source,
+  String body, {
+  required String pageUrl,
+}) {
+  final String text = body.trim();
+  if (text.isEmpty || text == '[]' || text == '{}' || text == 'null') {
+    return (posts: const [], lastNumericId: null);
+  }
+  Object? decoded;
+  try {
+    decoded = jsonDecode(text);
+  } on Object {
+    decoded = null;
+  }
+  if (decoded == null) {
+    final List<Post> posts = customHostListPageFromHtml(
+      source,
+      text,
+      pageUrl: pageUrl,
+    );
+    return (posts: posts, lastNumericId: commishesLastNumericId(posts));
+  }
+  if (decoded is String) {
+    if (decoded.trim().isEmpty) return (posts: const [], lastNumericId: null);
+    final List<Post> posts = customHostListPageFromHtml(
+      source,
+      decoded,
+      pageUrl: pageUrl,
+    );
+    return (posts: posts, lastNumericId: commishesLastNumericId(posts));
+  }
+  final List<Map<String, dynamic>> maps = [];
+  void collect(Object? value, int depth) {
+    if (depth > 10) return;
+    if (value is Map) {
+      final Map<String, dynamic> map = value.cast<String, dynamic>();
+      maps.add(map);
+      for (final Object? child in map.values) {
+        collect(child, depth + 1);
+      }
+    } else if (value is List) {
+      for (final Object? child in value) {
+        collect(child, depth + 1);
+      }
+    }
+  }
+
+  collect(decoded, 0);
+  final Map<String, Post> byUrl = {};
+  int? lastId;
+  for (final Map<String, dynamic> map in maps) {
+    final String idText = _clean(map['id'] ?? map['auctionId'] ?? map['ID']);
+    final int? numericId = int.tryParse(idText);
+    String? detail = _absolutize(
+      _stringField(map, const ['url', 'link', 'href', 'permalink']),
+      pageUrl,
+    );
+    final String? slug = _stringField(map, const ['slug', 'code', 'hash']);
+    if (detail == null && slug != null) {
+      detail = '${source.baseUrl}/auction/show/$slug/';
+    }
+    if (detail == null && numericId != null) {
+      detail = '${source.baseUrl}/auction/show/$numericId/';
+    }
+    if (detail == null) continue;
+    final CustomHostLink? link = parseCustomHostLink(detail);
+    if (link == null || link.kind != 'post') continue;
+    String? image = _absolutize(
+      _stringField(map, const [
+        'image',
+        'thumbnail',
+        'thumbnailUrl',
+        'thumb',
+        'preview',
+        'cover',
+      ]),
+      pageUrl,
+    );
+    if (image == null && numericId != null) {
+      image = '${source.baseUrl}/image/thumb/$numericId/';
+    }
+    if (image == null || _isChromeImage(image)) continue;
+    final String? artist = _stringField(map, const [
+      'username',
+      'artist',
+      'author',
+      'user',
+    ]);
+    final String title = _stringField(map, const ['title', 'name']) ?? '';
+    byUrl[link.url] = _post(
+      source: source,
+      url: link.url,
+      file: image,
+      preview: image,
+      tags: _tagMap({
+        'general': _stringListField(map, const ['tags', 'categories']),
+        if (artist != null) 'artist': [artist],
+      }),
+      uploaderName: artist,
+      createdAt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+      rating: _ratingFor(
+        source,
+        '$title ${_stringField(map, const ['rating', 'maturity']) ?? ''}',
+      ),
+      description: _description(title: title),
+    );
+    if (numericId != null) lastId = numericId;
+  }
+  final List<Post> posts = byUrl.values.toList();
+  return (posts: posts, lastNumericId: lastId ?? commishesLastNumericId(posts));
+}
+
+int? commishesLastNumericId(List<Post> posts) {
+  int? last;
+  for (final Post post in posts) {
+    for (final String value in [post.sources.first, post.file ?? '']) {
+      for (final RegExpMatch match in RegExp(
+        r'/(\d{3,})(?:/|$)',
+      ).allMatches(value)) {
+        last = int.tryParse(match.group(1)!);
+      }
+    }
+  }
+  return last;
 }
 
 /// One sequential, human-paced page read. Only the source's

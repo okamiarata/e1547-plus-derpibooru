@@ -118,6 +118,7 @@ class FanficSessions {
     this.soFurry,
     this.deviantArtUsername,
     this.soFurryUsername,
+    this.soFurryWebsiteCookie,
     this.furAffinityHeaders,
     this.furAffinityUsername,
     this.flush,
@@ -127,6 +128,7 @@ class FanficSessions {
   final SoFurrySessionStore? soFurry;
   final String? deviantArtUsername;
   final String? soFurryUsername;
+  final String? soFurryWebsiteCookie;
 
   /// Saved Gallery FurAffinity identity headers (Cookie +
   /// captured user agent), reused as-is.
@@ -201,6 +203,7 @@ class FanficStory {
     this.tags = const [],
     this.chapters = const [],
     this.contentNote,
+    this.nsfwOverride,
   });
 
   final String externalId;
@@ -241,7 +244,10 @@ class FanficStory {
 
   /// Mature/Adult imports as NSFW so the hide-NSFW switch
   /// guards it like any other NSFW story.
+  final bool? nsfwOverride;
+
   bool get nsfw {
+    if (nsfwOverride != null) return nsfwOverride!;
     if (ratingValue >= 2) return true;
     final String value = rating.toLowerCase();
     return value.contains('mature') ||
@@ -264,6 +270,7 @@ class FanficStory {
     List<String>? tags,
     List<FanficChapterMeta>? chapters,
     String? contentNote,
+    bool? nsfw,
   }) => FanficStory(
     externalId: externalId,
     title: title ?? this.title,
@@ -281,6 +288,7 @@ class FanficStory {
     tags: tags ?? this.tags,
     chapters: chapters ?? this.chapters,
     contentNote: contentNote ?? this.contentNote,
+    nsfwOverride: nsfw ?? nsfwOverride,
   );
 }
 
@@ -552,7 +560,9 @@ String? parseFurAffinitySubmissionId(String input) {
     '.submission-description-text',
   );
   descriptionNode?.querySelector('div.submission-footer')?.remove();
-  final String description = descriptionNode?.text.trim() ?? '';
+  final String description = cleanImportedDescription(
+    descriptionNode?.innerHtml ?? descriptionNode?.text,
+  );
   final String ratingText =
       document
           .querySelector('.submission-page-stats div[class*="c-contentRating"]')
@@ -602,7 +612,7 @@ String? parseFurAffinitySubmissionId(String input) {
         : rating == 'Mature'
         ? 1
         : 0,
-    synopsis: description,
+    synopsis: cleanImportedDescription(description),
     description: description,
     coverUrl: cover,
     wordCount: words,
@@ -782,7 +792,9 @@ FanficStory wildDreamArticleFromHtml(String html, {required String id}) {
     source: wildDreamSource,
     sourceUrl: url,
     rating: 'General',
-    synopsis: paragraphs.isEmpty ? '' : paragraphs.first,
+    synopsis: cleanImportedDescription(
+      paragraphs.isEmpty ? '' : paragraphs.first,
+    ),
     wordCount: words,
     chapters: [
       FanficChapterMeta(
@@ -808,10 +820,14 @@ List<FanficSearchResult> wildDreamArticleResultsFromHtml(String html) {
   for (final dom.Element anchor in document.querySelectorAll('a[href]')) {
     final RegExpMatch? match = RegExp(
       r'/journal/view/(\d+)',
+      caseSensitive: false,
     ).firstMatch(anchor.attributes['href'] ?? '');
     if (match == null) continue;
     final String id = match.group(1)!;
-    final String title = anchor.text.trim();
+    String title = anchor.text.trim();
+    if (title.isEmpty) {
+      title = anchor.querySelector('img')?.attributes['alt']?.trim() ?? '';
+    }
     if (title.isEmpty || byId.containsKey(id)) continue;
     byId[id] = FanficSearchResult(
       source: wildDreamSource,
@@ -869,8 +885,8 @@ FanficStory wattpadStoryFromJson(Map<String, dynamic> json) {
     rating: mature ? 'Mature' : 'Everyone',
     ratingValue: mature ? 2 : 0,
     status: (json['completed'] as bool? ?? false) ? 'Complete' : 'Incomplete',
-    synopsis: json['description'] as String? ?? '',
-    description: json['description'] as String? ?? '',
+    synopsis: cleanImportedDescription(json['description']?.toString()),
+    description: cleanImportedDescription(json['description']?.toString()),
     coverUrl: json['cover'] as String?,
     wordCount: (json['length'] as num?)?.toInt() ?? 0,
     tags: normalizeFanficTags(
@@ -1022,8 +1038,8 @@ FanficStory mlpFictionsStoryFromHtml(String html, {required String url}) {
     sourceUrl: url,
     rating: tags.contains('nsfw') ? 'NSFW' : '',
     status: bodyText.contains('toujours en cours') ? 'Incomplete' : 'Complete',
-    synopsis: synopsis,
-    description: synopsis,
+    synopsis: cleanImportedDescription(synopsis),
+    description: cleanImportedDescription(synopsis),
     coverUrl: coverUrl,
     wordCount: wordCount,
     tags: tags,
@@ -1148,11 +1164,7 @@ String stripBbCode(String input) {
   return text.trim();
 }
 
-String _htmlToPlainText(String? html) {
-  if (html == null || html.trim().isEmpty) return '';
-  final dom.Document document = html_parser.parse(html);
-  return (document.body?.text ?? '').replaceAll(RegExp(r'[ \t]+'), ' ').trim();
-}
+String _htmlToPlainText(String? html) => cleanImportedDescription(html);
 
 /// Tags/categories/characters from a Fimfiction story page.
 /// The API v1 payload carries none, so the public HTML is the
@@ -1295,7 +1307,9 @@ FanficStory parseFimfictionStoryJson(Map<String, dynamic> json) {
     rating: asString(story['content_rating_text']),
     ratingValue: asInt(story['content_rating']),
     status: asString(story['status']),
-    synopsis: shortDescription.isNotEmpty ? shortDescription : description,
+    synopsis: cleanImportedDescription(
+      shortDescription.isNotEmpty ? shortDescription : description,
+    ),
     description: description,
     coverUrl: cover.isEmpty ? null : cover,
     wordCount: asInt(story['words']),
@@ -1350,8 +1364,9 @@ FanficStory soFurryFanficFromSubmission(
   final Map<String, dynamic> author = submission['author'] is Map
       ? Map<String, dynamic>.from(submission['author'] as Map)
       : const {};
-  final String? handle = stringOf(author['handle']);
-  final String authorName = stringOf(author['username']) ?? handle ?? '';
+  final String? handle = soFurryAuthorHandle(submission);
+  final String authorName =
+      stringOf(author['username']) ?? stringOf(author['name']) ?? handle ?? '';
   final String title = stringOf(submission['title']) ?? 'Untitled';
   final String descriptionHtml = stringOf(submission['description']) ?? '';
   final String description = _htmlToPlainText(descriptionHtml);
@@ -1435,7 +1450,7 @@ FanficStory soFurryFanficFromSubmission(
     sourceUrl: url,
     rating: rating,
     ratingValue: ratingValue,
-    synopsis: description,
+    synopsis: cleanImportedDescription(description),
     description: description,
     coverUrl:
         stringOf(submission['coverUrl']) ?? stringOf(submission['thumbUrl']),
@@ -1919,7 +1934,7 @@ class FanficClient {
       if (blocks.isEmpty) {
         return story.copyWith(
           tags: tags,
-          synopsis: synopsis,
+          synopsis: cleanImportedDescription(synopsis),
           contentNote:
               'DeviantArt served no literature text for this '
               'deviation; it imports as metadata + link.',
@@ -1928,7 +1943,7 @@ class FanficClient {
       final int words = _wordCountOfBlocks(blocks);
       return story.copyWith(
         tags: tags,
-        synopsis: synopsis,
+        synopsis: cleanImportedDescription(synopsis),
         wordCount: words,
         chapters: [story.chapters.first.copyWith(blocks: blocks, words: words)],
       );
@@ -1992,6 +2007,7 @@ class FanficClient {
         '$soFurryBaseUrl/s/$submissionId.data',
         session: session,
         preferSession: session != null,
+        websiteCookie: sessions.soFurryWebsiteCookie,
       );
     } on SoFurryException catch (error) {
       throw FanficException(error.message);
@@ -2002,6 +2018,17 @@ class FanficClient {
       payload,
       submissionId: submissionId,
     );
+    if (submission == null && payload is Map) {
+      final Map<String, dynamic> map = Map<String, dynamic>.from(payload);
+      final Map<String, dynamic> data = map['data'] is Map
+          ? Map<String, dynamic>.from(map['data'] as Map)
+          : map;
+      if (data['title'] != null ||
+          data['author'] != null ||
+          data['rating'] != null) {
+        return soFurryFanficFromSubmission(data, submissionId: submissionId);
+      }
+    }
     if (submission == null) {
       throw FanficException(
         session == null
@@ -2092,21 +2119,26 @@ class FanficClient {
     String query,
     int page,
   ) async {
-    final String url =
-        'https://www.fimfiction.net/stories?search=${Uri.encodeQueryComponent(query)}'
-        '${page > 1 ? '&page=$page' : ''}';
-    final String? html = await _fetchHtml(url);
-    if (html == null) {
-      throw const FanficException(
-        'Fimfiction search did not answer (Cloudflare refused '
-        'the app transport). Import by story link/ID still '
-        'works; no Fimfiction session is needed for that.',
+    for (final String param in const ['search', 'query', 'q']) {
+      final String url =
+          'https://www.fimfiction.net/stories?$param='
+          '${Uri.encodeQueryComponent(query)}'
+          '${page > 1 ? '&page=$page' : ''}';
+      final String? html = await _fetchHtml(url);
+      if (html == null) continue;
+      final List<FanficSearchResult> results = fimfictionSearchResultsFromHtml(
+        html,
       );
+      if (results.isNotEmpty) {
+        return (results: results, hasMore: results.length >= 20);
+      }
     }
-    final List<FanficSearchResult> results = fimfictionSearchResultsFromHtml(
-      html,
+    throw const FanficException(
+      'Fimfiction search did not answer with results '
+      '(Cloudflare may refuse the app transport). Import by '
+      'story link/ID still works; no Fimfiction session is '
+      'needed for that.',
     );
-    return (results: results, hasMore: results.length >= 20);
   }
 
   Future<({List<FanficSearchResult> results, bool hasMore})> _searchDeviantArt(
@@ -2120,7 +2152,7 @@ class FanficClient {
         '$deviantArtRssBase/rss.xml',
         queryParameters: {
           'type': 'deviation',
-          'q': deviantArtSearchQuery(query).q,
+          'q': 'sort:time ${deviantArtSearchQuery(query).q} meta:all',
           'offset': offset,
         },
         options: Options(responseType: ResponseType.plain),
@@ -2202,15 +2234,19 @@ class FanficClient {
     // from the VM; try the ThinkPHP-shaped candidates in
     // order and report honestly when none answers.
     for (final String path in const [
-      '/journal/index/index',
       '/Journal/index/index',
-      '/journal/search',
+      '/journal/index/index',
+      '/Art/index/index',
     ]) {
       try {
         final String html = await wildDreamHtmlGet(
           _dio,
           path,
-          queryParameters: {'keyword': query, if (page > 1) 'p': page},
+          queryParameters: {
+            'sort': 'newest',
+            'keyword': query,
+            if (page > 1) 'p': page,
+          },
         );
         final List<FanficSearchResult> results =
             wildDreamArticleResultsFromHtml(html);
@@ -2249,6 +2285,7 @@ class FanficClient {
         text: query,
         page: page,
         session: session,
+        websiteCookie: sessions.soFurryWebsiteCookie,
       );
       final List<FanficSearchResult> results = [
         for (final post in result.posts)
@@ -2458,7 +2495,7 @@ CharacterStory storyFromFanfic(FanficStory fanfic, {CharacterStory? existing}) {
   return CharacterStory(
     id: existing?.id,
     title: fanfic.title,
-    synopsis: fanfic.synopsis,
+    synopsis: cleanImportedDescription(fanfic.synopsis),
     finished: fanfic.finished,
     nsfw: fanfic.nsfw,
     kind: CharacterStoryKind.fanfic,

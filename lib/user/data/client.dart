@@ -267,11 +267,18 @@ class UserClient {
     }
     if (_isSoFurry) {
       final String handle = name.trim().replaceFirst('@', '');
+      if (handle.isEmpty) {
+        throw UnsupportedError(
+          'That SoFurry author has no handle to load. Open the '
+          'author from a submission or search user:<handle>.',
+        );
+      }
       final Object? payload = await soFurryJsonGet(
         dio,
         '$soFurryBaseUrl/u/$handle/gallery.data',
         queryParameters: {'_routes': 'profile'},
         session: soFurrySessionFromHeaders(identity.headers),
+        websiteCookie: soFurryWebsiteCookie(identity.headers),
         cancelToken: cancelToken,
       );
       final User? user = soFurryUserFromPayload(payload, handle: handle);
@@ -280,7 +287,7 @@ class UserClient {
       // still proves the handle exists.
       final Object? gallery = await soFurryJsonGet(
         dio,
-        '$soFurryBaseUrl/api/profile',
+        '$soFurryApiBase/api/profile',
         queryParameters: {
           'handle': handle,
           'tab': 'gallery',
@@ -288,6 +295,7 @@ class UserClient {
           'per_page': 1,
         },
         session: soFurrySessionFromHeaders(identity.headers),
+        websiteCookie: soFurryWebsiteCookie(identity.headers),
         cancelToken: cancelToken,
       );
       final User? fromGallery = soFurryUserFromPayload(gallery, handle: handle);

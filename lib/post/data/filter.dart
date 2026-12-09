@@ -161,17 +161,35 @@ class PostFilter extends FilterController<Post>
             tags: post.allTags,
             artist: post.uploaderName,
             ai: false,
+          ) ||
+          ContentMarks.instance.postPoolMarked(
+            host: client.identity.host,
+            poolKeys: [
+              for (final int id in post.pools ?? const <int>[]) 'pool:$id',
+              for (final String t in post.allTags)
+                if (t.startsWith('comic:') || t.startsWith('series:')) t,
+            ],
+            ai: false,
           ));
 
   /// Hidden by a user AI mark while the AI switch is off.
   bool aiHidden(PostSummary post) =>
       aiHiddenSwitch.value &&
-      ContentMarks.instance.postMarked(
-        host: client.identity.host,
-        tags: post.allTags,
-        artist: post.uploaderName,
-        ai: true,
-      );
+      (ContentMarks.instance.postMarked(
+            host: client.identity.host,
+            tags: post.allTags,
+            artist: post.uploaderName,
+            ai: true,
+          ) ||
+          ContentMarks.instance.postPoolMarked(
+            host: client.identity.host,
+            poolKeys: [
+              for (final int id in post.pools ?? const <int>[]) 'pool:$id',
+              for (final String t in post.allTags)
+                if (t.startsWith('comic:') || t.startsWith('series:')) t,
+            ],
+            ai: true,
+          ));
 
   bool denies(PostSummary post) {
     if (nsfwHidden(post) || aiHidden(post)) return true;

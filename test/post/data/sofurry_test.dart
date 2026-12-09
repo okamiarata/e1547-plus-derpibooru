@@ -442,7 +442,7 @@ void main() {
       );
     });
 
-    test('PAT home browses with Bearer; detail sends Bearer first', () async {
+    test('PAT home Bearer on api; detail no Bearer on www', () async {
       const Identity signedIn = Identity(
         id: 2,
         host: 'https://sofurry.com',
@@ -489,7 +489,7 @@ void main() {
       );
       final Post detail = await posts.get(id: home.single.id);
       expect(adapter.requests.last.uri.path, '/s/aaa111.data');
-      expect(adapter.requests.last.headers['Authorization'], 'Bearer test-pat');
+      expect(adapter.requests.last.headers['Authorization'], isNull);
       expect(detail.description, contains('Full body'));
       expect(isSoFurryPartialPost(detail), isFalse);
     });

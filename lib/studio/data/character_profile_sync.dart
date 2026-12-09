@@ -85,7 +85,7 @@ class CharacterProfileSyncException implements Exception {
 /// deliberately does not write them to the character, because
 /// they are role tags, not image-search tags.
 class CharacterProfileSyncResult {
-  const CharacterProfileSyncResult({
+  CharacterProfileSyncResult({
     required this.name,
     this.species = '',
     this.description = '',
@@ -146,6 +146,9 @@ class CharacterProfileSyncResult {
   final String nsfwNotAllowed;
   final bool isRoleplay;
   final bool isNsfw;
+
+  /// Editable import-dialog NSFW choice; overrides [isNsfw].
+  bool? nsfwChoice;
 
   /// Roleplay column fields (D&D Beyond / Kiln imports).
   final String roleplaySystem;
@@ -215,7 +218,7 @@ class CharacterProfileSyncResult {
       nsfwAllowed: nsfwAllowed.isNotEmpty ? nsfwAllowed : null,
       nsfwNotAllowed: nsfwNotAllowed.isNotEmpty ? nsfwNotAllowed : null,
       isRoleplay: isRoleplay ? true : null,
-      isNsfw: isNsfw ? true : null,
+      isNsfw: nsfwChoice ?? isNsfw,
       roleplaySystem: roleplaySystem.isNotEmpty ? roleplaySystem : null,
       roleplaySkills: roleplaySkills.isNotEmpty ? roleplaySkills : null,
       roleplayCurrency: roleplayCurrency.isNotEmpty ? roleplayCurrency : null,
@@ -871,6 +874,16 @@ FListSearchResultsPage parseFListSearchHtml(String html, {String? baseUrl}) {
 /// not expose a search form (login wall), this throws a
 /// readable error instead of pretending to search; exact
 /// profile import by name/link keeps working regardless.
+bool fListSearchUrlAllowed(String url) {
+  final Uri? uri = Uri.tryParse(url);
+  if (uri == null || uri.scheme != 'https') return false;
+  if (uri.host != 'f-list.net' && uri.host != 'www.f-list.net') {
+    return false;
+  }
+  final String path = uri.path.toLowerCase();
+  return path == '/' || path.contains('search');
+}
+
 Future<FListSearchResultsPage> searchFListCharacters(
   String query, {
   Dio? dio,
@@ -894,6 +907,11 @@ Future<FListSearchResultsPage> searchFListCharacters(
         ),
       );
   Future<String> get(String url) async {
+    if (!fListSearchUrlAllowed(url)) {
+      throw const CharacterProfileSyncException(
+        'F-List search blocked a non-allowlisted URL.',
+      );
+    }
     final Response<String> response = await client.get<String>(
       url,
       options: Options(responseType: ResponseType.plain),
@@ -944,6 +962,11 @@ Future<FListSearchResultsPage> searchFListCharacters(
     }
     final String html;
     if (form.method == 'post') {
+      if (!fListSearchUrlAllowed(form.action)) {
+        throw const CharacterProfileSyncException(
+          'F-List search blocked a non-allowlisted URL.',
+        );
+      }
       final Response<String> response = await client.post<String>(
         form.action,
         data: {form.field: query},

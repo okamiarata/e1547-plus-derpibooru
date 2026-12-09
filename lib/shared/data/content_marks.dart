@@ -21,6 +21,9 @@ class ContentMarks {
   final Set<String> _nsfwArtists = {};
   final Set<String> _aiArtists = {};
   final Set<String> _nsfwElements = {};
+  final Set<String> _nsfwPools = {};
+  final Set<String> _aiPools = {};
+  final Set<String> _poolSubs = {};
 
   bool _loaded = false;
 
@@ -54,6 +57,9 @@ class ContentMarks {
       _nsfwElements.addAll(
         prefs.getStringList('marks.nsfwElements') ?? const [],
       );
+      _nsfwPools.addAll(prefs.getStringList('marks.nsfwPools') ?? const []);
+      _aiPools.addAll(prefs.getStringList('marks.aiPools') ?? const []);
+      _poolSubs.addAll(prefs.getStringList('marks.poolSubs') ?? const []);
       version.value++;
     } on Object {
       // Marks are a local convenience; never block startup.
@@ -68,6 +74,9 @@ class ContentMarks {
       await prefs.setStringList('marks.nsfwArtists', _nsfwArtists.toList());
       await prefs.setStringList('marks.aiArtists', _aiArtists.toList());
       await prefs.setStringList('marks.nsfwElements', _nsfwElements.toList());
+      await prefs.setStringList('marks.nsfwPools', _nsfwPools.toList());
+      await prefs.setStringList('marks.aiPools', _aiPools.toList());
+      await prefs.setStringList('marks.poolSubs', _poolSubs.toList());
     } on Object {
       // In-memory marks still apply this run.
     }
@@ -139,6 +148,43 @@ class ContentMarks {
 
   /// Whether a post's tags/artist carry a mark of [ai] kind on
   /// [host].
+  bool isPoolMarked({
+    required String host,
+    required String poolKey,
+    required bool ai,
+  }) => (ai ? _aiPools : _nsfwPools).contains(_key(host, poolKey));
+  Future<void> togglePool({
+    required String host,
+    required String poolKey,
+    required bool ai,
+  }) async {
+    final Set<String> set = ai ? _aiPools : _nsfwPools;
+    final String key = _key(host, poolKey);
+    if (!set.remove(key)) set.add(key);
+    version.value++;
+    await _save();
+  }
+
+  List<String> markedPools({required bool ai}) =>
+      (ai ? _aiPools : _nsfwPools).toList()..sort();
+  bool isPoolSubscribed({required String host, required String poolKey}) =>
+      _poolSubs.contains(_key(host, poolKey));
+  Future<void> togglePoolSubscription({
+    required String host,
+    required String poolKey,
+  }) async {
+    final String key = _key(host, poolKey);
+    if (!_poolSubs.remove(key)) _poolSubs.add(key);
+    version.value++;
+    await _save();
+  }
+
+  bool postPoolMarked({
+    required String host,
+    required Iterable<String> poolKeys,
+    required bool ai,
+  }) => poolKeys.any((k) => isPoolMarked(host: host, poolKey: k, ai: ai));
+
   bool postMarked({
     required String host,
     required Iterable<String> tags,

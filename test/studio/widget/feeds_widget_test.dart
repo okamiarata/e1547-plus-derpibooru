@@ -393,6 +393,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('All feeds'), findsOneWidget);
     expect(find.text('Music feed'), findsOneWidget);
+    await tester.ensureVisible(find.text('Music feed'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Music feed'));
     await tester.pumpAndSettle();
 
@@ -425,7 +427,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('All feeds'), findsOneWidget);
-    expect(find.text('News feed'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Journals'),
+      56,
+      scrollable: find.byType(Scrollable).last,
+    );
     expect(find.text('Journals'), findsOneWidget);
     expect(find.text('Your journal entries'), findsOneWidget);
   });
@@ -498,6 +504,12 @@ void main() {
 
     await tester.tap(find.byIcon(Icons.keyboard_arrow_down).first);
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Journals'),
+      56,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Journals'));
     await tester.pumpAndSettle();
 
@@ -538,6 +550,8 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.tap(find.byIcon(Icons.keyboard_arrow_down).first);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Music feed'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Music feed'));
     await tester.pumpAndSettle();

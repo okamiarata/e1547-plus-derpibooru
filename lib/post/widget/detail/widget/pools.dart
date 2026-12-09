@@ -32,6 +32,64 @@ class PoolDisplay extends StatelessWidget {
         ],
       );
     }
+    if (isTailspaceHost(client.host) &&
+        post.sources.any((s) => s.contains('tailspace.com/c/'))) {
+      final Pool pool = tailspacePoolFromPost(post);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const RelationHeader(title: 'Pools'),
+          ListTile(
+            leading: const Icon(Icons.auto_stories),
+            title: Text(pool.name, maxLines: 2),
+            subtitle: Text(
+              pool.postCount > 0
+                  ? '${pool.postCount} pages · Open pool'
+                  : 'Open pool',
+            ),
+            trailing: const Icon(Icons.arrow_right),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (context) => TailspacePoolReaderPage(pool: pool),
+              ),
+            ),
+          ),
+          const Divider(),
+        ],
+      );
+    }
+    if (client.host.contains('furaffinity') &&
+        (post.pools?.isNotEmpty ?? false)) {
+      final int root = post.pools!.first;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const RelationHeader(title: 'Pools'),
+          ListTile(
+            leading: const Icon(Icons.auto_stories),
+            title: Text(
+              post.description.split('\n').first.trim().isEmpty
+                  ? 'FurAffinity pool'
+                  : post.description.split('\n').first.trim(),
+              maxLines: 2,
+            ),
+            subtitle: const Text('Open pool'),
+            trailing: const Icon(Icons.arrow_right),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (context) => SyntheticChainPoolPage(
+                  title: 'Pool',
+                  rootId: root,
+                  poolKey: 'pool:$root',
+                  shareUrl: 'https://www.furaffinity.net/view/$root/',
+                ),
+              ),
+            ),
+          ),
+          const Divider(),
+        ],
+      );
+    }
     final List<int> pools = post.pools ?? const [];
     if (pools.isEmpty) return const SizedBox.shrink();
     return Column(

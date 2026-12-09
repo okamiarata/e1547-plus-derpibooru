@@ -2420,6 +2420,7 @@ class StudioRepository {
     'watch_later',
     'read',
     'saved',
+    'nsfw',
     'content',
     'custom_tags',
     'notes',
@@ -2435,6 +2436,7 @@ class StudioRepository {
     if (mark.watchLater) 1 else 0,
     if (mark.read) 1 else 0,
     if (mark.saved) 1 else 0,
+    if (mark.nsfw) 1 else 0,
     mark.content,
     jsonEncode(mark.customTags),
     mark.notes,
@@ -2488,6 +2490,7 @@ class StudioRepository {
     bool? watchLater,
     bool? read,
     bool? saved,
+    bool? nsfw,
     String? content,
     List<String>? customTags,
     String? notes,
@@ -2501,6 +2504,7 @@ class StudioRepository {
       watchLater: watchLater ?? existing.watchLater,
       read: read ?? existing.read,
       saved: saved ?? existing.saved,
+      nsfw: nsfw ?? existing.nsfw,
       content: content ?? existing.content,
       clearContent: saved == false,
       customTags: customTags ?? existing.customTags,
@@ -2546,6 +2550,8 @@ class StudioRepository {
   /// even with no other flag, so a download is findable here
   /// after its heart or Watch Later flag is removed.
   Future<List<FeedMark>> listSavedFeedMarks() => _feedMarksWhere('saved = 1');
+
+  Future<List<FeedMark>> listNsfwFeedMarks() => _feedMarksWhere('nsfw = 1');
 
   /// Marks whose custom tags, notes, title or feed title match
   /// [query] (every word, case-insensitive) — the Feeds search

@@ -2163,6 +2163,9 @@ class _ReferenceEditorPageState extends State<ReferenceEditorPage> {
       : _repository.localReferenceFile(_storedLocalName!);
 
   bool _saving = false;
+  late bool _nsfw =
+      widget.reference?.id != null &&
+      ContentMarks.instance.isElementNsfw('reference:${widget.reference!.id}');
 
   String? _formError;
 
@@ -2399,9 +2402,15 @@ class _ReferenceEditorPageState extends State<ReferenceEditorPage> {
         createdAt: widget.reference?.createdAt,
       );
       if (reference.id == null) {
-        await _repository.insertReference(reference);
+        final int newId = await _repository.insertReference(reference);
+        await ContentMarks.instance.setElementNsfw('reference:$newId', _nsfw);
       } else {
         await _repository.updateReference(reference);
+        if (reference.id != null)
+          await ContentMarks.instance.setElementNsfw(
+            'reference:${reference.id}',
+            _nsfw,
+          );
       }
       // A replaced or removed local file is deleted once the
       // save succeeded — a failed save never loses the old file,
@@ -2522,6 +2531,16 @@ class _ReferenceEditorPageState extends State<ReferenceEditorPage> {
         child: DefaultAppBar(
           title: Text(isNew ? 'New reference' : 'Edit reference'),
           actions: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Checkbox(
+                  value: _nsfw,
+                  onChanged: (v) => setState(() => _nsfw = v ?? false),
+                ),
+                const Text('NSFW'),
+              ],
+            ),
             if (!isNew)
               IconButton(
                 icon: const Icon(Icons.delete),

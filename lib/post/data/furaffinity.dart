@@ -397,6 +397,27 @@ furAffinitySearchPageInfo(Document doc) {
   );
   descriptionNode?.querySelector('div.submission-footer')?.remove();
   final String description = descriptionNode?.text.trim() ?? '';
+  int? prevId;
+  int? nextId;
+  int? firstId;
+  for (final Element a
+      in descriptionNode?.querySelectorAll('a[href]') ?? const <Element>[]) {
+    final String href = a.attributes['href'] ?? '';
+    final int? linked = int.tryParse(
+      RegExp(r'/view/(\d+)').firstMatch(href)?.group(1) ?? '',
+    );
+    if (linked == null || linked == id) continue;
+    final String label = a.text.trim().toLowerCase();
+    if (label.contains('prev') || label.contains('previous')) {
+      prevId ??= linked;
+    } else if (label.contains('next')) {
+      nextId ??= linked;
+    } else if (label.contains('first') || label.contains('start')) {
+      firstId ??= linked;
+    }
+  }
+  final int poolRoot = firstId ?? prevId ?? id;
+  final bool inSequence = prevId != null || nextId != null || firstId != null;
 
   return (
     post: Post(
@@ -426,12 +447,12 @@ furAffinitySearchPageInfo(Document doc) {
       commentCount: commentCount,
       description: description,
       sources: const [],
-      pools: const [],
-      relationships: const Relationships(
-        parentId: null,
-        hasChildren: false,
-        hasActiveChildren: null,
-        children: [],
+      pools: inSequence ? [poolRoot] : const [],
+      relationships: Relationships(
+        parentId: prevId,
+        hasChildren: nextId != null,
+        hasActiveChildren: nextId != null ? true : null,
+        children: [if (nextId != null) nextId],
       ),
     ),
     favUrl: favUrl,

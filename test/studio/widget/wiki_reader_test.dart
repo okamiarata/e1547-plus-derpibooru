@@ -161,6 +161,7 @@ void main() {
       expect(find.text('Watch Later'), findsOneWidget);
       expect(find.text('Mark as read'), findsOneWidget);
       expect(find.text('Edit tags and notes'), findsOneWidget);
+      expect(find.text('Mark NSFW'), findsOneWidget);
     });
 
     testWidgets('Download in the reader stores the blocks JSON', (

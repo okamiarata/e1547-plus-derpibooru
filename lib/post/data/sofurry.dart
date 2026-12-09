@@ -693,6 +693,71 @@ bool _anyHasNextPage(Object? value, int depth) {
 /// list posts carry no folder pools, detail posts always do.
 bool isSoFurryPartialPost(Post post) => post.pools == null;
 
+/// Author handle from any payload shape: author.handle,
+/// author.username, user/profile objects, authorHandle, or a
+/// /u/<handle> profile URL. Browse items omitted author.handle
+/// (phone evidence), leaving posts authorless.
+String? soFurryAuthorHandle(Map<String, dynamic> item) {
+  String? fromMap(Map<String, dynamic> map) {
+    for (final String key in const ['handle', 'username', 'userName', 'name']) {
+      final String? value = _string(map[key]);
+      if (value != null && !value.contains(' ')) return value;
+    }
+    for (final String key in const [
+      'url',
+      'profileUrl',
+      'profile_url',
+      'link',
+    ]) {
+      final String? value = _string(map[key]);
+      if (value != null) {
+        final SoFurryLink? link = parseSoFurryLink(
+          value.startsWith('http') ? value : '$soFurryBaseUrl$value',
+        );
+        if (link?.handle != null) return link!.handle;
+      }
+    }
+    return null;
+  }
+
+  for (final String key in const [
+    'author',
+    'user',
+    'profile',
+    'creator',
+    'owner',
+  ]) {
+    final Object? value = item[key];
+    if (value is Map) {
+      final String? handle = fromMap(_map(value));
+      if (handle != null) return handle;
+    } else if (value is String &&
+        value.trim().isNotEmpty &&
+        !value.contains(' ')) {
+      return value.trim();
+    }
+  }
+  for (final String key in const [
+    'authorHandle',
+    'authorUsername',
+    'handle',
+    'username',
+  ]) {
+    final String? value = _string(item[key]);
+    if (value != null && !value.contains(' ')) return value;
+  }
+  for (final String key in const ['authorUrl', 'profileUrl', 'author_url']) {
+    final String? value = _string(item[key]);
+    if (value != null) {
+      final SoFurryLink? link = parseSoFurryLink(
+        value.startsWith('http') ? value : '$soFurryBaseUrl$value',
+      );
+      if (link?.handle != null) return link!.handle;
+    }
+  }
+  return null;
+}
+
 /// One parsed list item, or `null` when it cannot be parsed.
 /// The title rides in `description` until the detail fills in
 /// the body (the model has no title field).
@@ -701,8 +766,7 @@ Post? soFurryPostFromItem(Map<String, dynamic> item) {
     final String? submissionId = item['id']?.toString().trim();
     if (submissionId == null || submissionId.isEmpty) return null;
     final Map<String, dynamic> author = _map(item['author']);
-    final String? handle =
-        _string(author['handle']) ?? _string(item['authorHandle']);
+    final String? handle = soFurryAuthorHandle(item);
     final List<Object?> content = _list(item['content']);
     final Map<String, dynamic> first = content.isEmpty
         ? const {}
@@ -736,7 +800,10 @@ Post? soFurryPostFromItem(Map<String, dynamic> item) {
             ),
       size: 0,
       variants: null,
-      tags: {'general': _tags(item['tags'])},
+      tags: {
+        'general': _tags(item['tags']),
+        if (handle != null) 'artist': [handle],
+      },
       uploaderId: handle == null ? 0 : soFurryUserId(handle),
       uploaderName: handle,
       createdAt: _date(item['publishedAt'] ?? item['createdAt']),
@@ -810,7 +877,8 @@ List<Post> soFurryPostsFromDetail(
     );
   }
   final Map<String, dynamic> author = _map(submission['author']);
-  final String? handle = _string(author['handle']) ?? listPost?.uploaderName;
+  final String? handle =
+      soFurryAuthorHandle(submission) ?? listPost?.uploaderName;
   final bool writing = soFurryIsWriting(
     submission['type'],
     submission['category'],
@@ -893,7 +961,10 @@ List<Post> soFurryPostsFromDetail(
               ),
         size: 0,
         variants: null,
-        tags: {'general': _tags(submission['tags'])},
+        tags: {
+          'general': _tags(submission['tags']),
+          if (handle != null) 'artist': [handle],
+        },
         uploaderId: handle == null ? 0 : soFurryUserId(handle),
         uploaderName: handle,
         createdAt: _date(submission['publishedAt'] ?? submission['createdAt']),
@@ -998,11 +1069,22 @@ Future<Object?> soFurryJsonGet(
   String url, {
   Map<String, dynamic>? queryParameters,
   SoFurrySession? session,
+  String? websiteCookie,
   CancelToken? cancelToken,
   bool preferSession = false,
   Duration? timeout,
 }) async {
-  Future<Object?> attempt(String? bearerToken) async {
+  // Empty handle would 400: never send it.
+  final Object? handleParam = queryParameters?['handle'];
+  if (handleParam != null && handleParam.toString().trim().isEmpty) {
+    throw const SoFurryException(
+      'That SoFurry user has no handle to load. Open the author '
+      'from a submission or search user:<handle>.',
+    );
+  }
+  final Uri uri = Uri.parse(url);
+  final auth = soFurryAuthForUri(uri);
+  Future<Object?> attempt({String? bearerToken, String? cookie}) async {
     final Response response = await dio.get(
       url,
       queryParameters: queryParameters,
@@ -1010,7 +1092,12 @@ Future<Object?> soFurryJsonGet(
       options: Options(
         headers: {
           'Accept': 'application/json',
-          if (bearerToken != null) 'Authorization': 'Bearer $bearerToken',
+          // Matrix: Bearer only api.sofurry.com, cookie only
+          // sofurry/www, never both.
+          if (bearerToken != null && auth.bearer)
+            'Authorization': 'Bearer $bearerToken',
+          if (cookie != null && cookie.isNotEmpty && auth.cookie)
+            'Cookie': cookie,
         },
         validateStatus: (status) => status != null && status < 500,
         // Detail reads pass a short timeout: the sequential
@@ -1024,29 +1111,37 @@ Future<Object?> soFurryJsonGet(
     );
     final int status = response.statusCode ?? 200;
     if (status >= 400) {
-      throw _soFurryStatusError(status, signedIn: bearerToken != null);
+      throw _soFurryStatusError(
+        status,
+        signedIn: bearerToken != null || cookie != null,
+      );
     }
     return response.data;
   }
 
-  final String? bearer = session?.bearerToken;
+  final String? bearer = auth.bearer ? session?.bearerToken : null;
+  final String? cookie = auth.cookie ? websiteCookie : null;
+  final bool hasCredential =
+      bearer != null || (cookie != null && cookie.isNotEmpty);
   try {
-    // Signed-in reads that must see what the account sees
-    // (detail, browse/search) send the PAT/OAuth Bearer first;
-    // ordinary public reads stay guest-first and only retry
-    // with the Bearer when refused.
-    return await attempt(preferSession ? bearer : null);
+    return await attempt(
+      bearerToken: preferSession ? bearer : null,
+      cookie: preferSession ? cookie : null,
+    );
   } on SoFurryException catch (e) {
-    final String? retry = preferSession ? null : bearer;
-    if ((preferSession || bearer != null) &&
+    if ((preferSession || hasCredential) &&
         (e.statusCode == 401 || e.statusCode == 403 || e.statusCode == 404)) {
-      return attempt(retry);
+      // One sequential fallback, still never both credentials.
+      return attempt(
+        bearerToken: preferSession ? null : bearer,
+        cookie: preferSession ? null : cookie,
+      );
     }
     rethrow;
   } on DioException catch (e) {
     final int? status = e.response?.statusCode;
     if (status != null) {
-      throw _soFurryStatusError(status, signedIn: bearer != null);
+      throw _soFurryStatusError(status, signedIn: hasCredential);
     }
     throw SoFurryException(
       'Could not reach SoFurry: ${e.message ?? e.type.name}. '
@@ -1108,6 +1203,7 @@ soFurryBrowsePage(
   String text = '',
   int page = 1,
   SoFurrySession? session,
+  String? websiteCookie,
   CancelToken? cancelToken,
 }) async {
   final Map<String, dynamic> params = {
@@ -1134,9 +1230,10 @@ soFurryBrowsePage(
     try {
       final Object? payload = await soFurryJsonGet(
         dio,
-        '$soFurryBaseUrl$route',
+        "${route.startsWith('/api/') ? soFurryApiBase : soFurryBaseUrl}$route",
         queryParameters: params,
         session: session,
+        websiteCookie: websiteCookie,
         cancelToken: cancelToken,
         preferSession: true,
       );

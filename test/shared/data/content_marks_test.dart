@@ -42,7 +42,10 @@ void main() {
     );
 
     final SharedPreferences prefs = await SharedPreferences.getInstance();
-    expect(prefs.getStringList('marks.nsfwTags'), contains('e621.net|some_tag'));
+    expect(
+      prefs.getStringList('marks.nsfwTags'),
+      contains('e621.net|some_tag'),
+    );
     expect(
       prefs.getStringList('marks.aiArtists'),
       contains('deviantart.com|someartist'),
@@ -57,6 +60,52 @@ void main() {
       host: 'deviantart.com',
       artist: 'someartist',
       ai: true,
+    );
+  });
+
+  test('pool NSFW/AI marks and local subscribe per host', () async {
+    final ContentMarks marks = ContentMarks.instance;
+    await marks.togglePool(
+      host: 'tailspace.com',
+      poolKey: 'tailspace:7',
+      ai: false,
+    );
+    expect(
+      marks.isPoolMarked(
+        host: 'tailspace.com',
+        poolKey: 'tailspace:7',
+        ai: false,
+      ),
+      isTrue,
+    );
+    expect(
+      marks.isPoolMarked(host: 'e621.net', poolKey: 'tailspace:7', ai: false),
+      isFalse,
+    );
+    expect(
+      marks.postPoolMarked(
+        host: 'tailspace.com',
+        poolKeys: ['tailspace:7'],
+        ai: false,
+      ),
+      isTrue,
+    );
+    await marks.togglePoolSubscription(
+      host: 'tailspace.com',
+      poolKey: 'tailspace:7',
+    );
+    expect(
+      marks.isPoolSubscribed(host: 'tailspace.com', poolKey: 'tailspace:7'),
+      isTrue,
+    );
+    await marks.togglePool(
+      host: 'tailspace.com',
+      poolKey: 'tailspace:7',
+      ai: false,
+    );
+    await marks.togglePoolSubscription(
+      host: 'tailspace.com',
+      poolKey: 'tailspace:7',
     );
   });
 }

@@ -158,7 +158,7 @@ void main() {
       'https://furych.com/en/listings/8f3fca2d-5011-4547-929a-d8edab0d983e':
           'post',
       'https://ych.art/auction/248485': 'post',
-      'https://www.commissions.gg/edeneclipsevt?tab=portfolio&detailId=0123456789abcdef01234567':
+      'https://www.commissions.gg/edeneclipsevt?detailId=0123456789abcdef01234567':
           'post',
       'https://ych.commishes.com/auction/show/5RS8E/close-view-ych/': 'post',
       'https://portfolio.commishes.com/upload/show/123/': 'post',

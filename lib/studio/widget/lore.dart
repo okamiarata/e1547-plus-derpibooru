@@ -85,6 +85,11 @@ class _LoreWikiPageState extends State<LoreWikiPage> {
   List<LoreEntry> _filtered(List<LoreEntry> entries) {
     final String query = _query.trim().toLowerCase();
     return entries.where((entry) {
+      if (nsfwHiddenSwitch.value &&
+          entry.id != null &&
+          ContentMarks.instance.isElementNsfw('lore:${entry.id}')) {
+        return false;
+      }
       if (_sourceFilter != null && entry.source != _sourceFilter) {
         return false;
       }
@@ -118,12 +123,18 @@ class _LoreWikiPageState extends State<LoreWikiPage> {
   }
 
   Future<void> _importFromWiki() async {
-    final LoreEntry? imported = await showDialog<LoreEntry>(
+    final (LoreEntry, bool)? imported = await showDialog<(LoreEntry, bool)>(
       context: context,
       builder: (context) => const _WikiImportDialog(),
     );
     if (imported == null || !mounted) return;
-    final int id = await _repository.insertLoreEntry(imported);
+    final int id = await _repository.insertLoreEntry(imported.$1);
+    await ContentMarks.instance.setElementNsfw('lore:$id', imported.$2);
+    await _repository.setFeedMarkFields(
+      'lore:$id',
+      nsfw: imported.$2,
+      title: imported.$1.title,
+    );
     final LoreEntry? saved = await _repository.getLoreEntry(id);
     if (saved != null && mounted) {
       await _openEditor(saved);
@@ -132,12 +143,18 @@ class _LoreWikiPageState extends State<LoreWikiPage> {
   }
 
   Future<void> _addLink() async {
-    final LoreEntry? entry = await showDialog<LoreEntry>(
+    final (LoreEntry, bool)? entry = await showDialog<(LoreEntry, bool)>(
       context: context,
       builder: (context) => const _AddLoreLinkDialog(),
     );
     if (entry == null || !mounted) return;
-    final int id = await _repository.insertLoreEntry(entry);
+    final int id = await _repository.insertLoreEntry(entry.$1);
+    await ContentMarks.instance.setElementNsfw('lore:$id', entry.$2);
+    await _repository.setFeedMarkFields(
+      'lore:$id',
+      nsfw: entry.$2,
+      title: entry.$1.title,
+    );
     final LoreEntry? saved = await _repository.getLoreEntry(id);
     if (saved != null && mounted) {
       await _openDetail(saved);
@@ -303,6 +320,13 @@ class _LoreWikiPageState extends State<LoreWikiPage> {
             ),
           ),
           SimpleDialogOption(
+            onPressed: () => Navigator.of(context).pop('book'),
+            child: const ListTile(
+              leading: Icon(Icons.menu_book),
+              title: Text('Import EPUB / PDF'),
+            ),
+          ),
+          SimpleDialogOption(
             onPressed: () => Navigator.of(context).pop('link'),
             child: const ListTile(
               leading: Icon(Icons.link),
@@ -317,6 +341,9 @@ class _LoreWikiPageState extends State<LoreWikiPage> {
         await _openEditor();
       case 'import':
         await _importFromWiki();
+      case 'book':
+        await importBookToLore(context);
+        _refresh();
       case 'link':
         await _addLink();
     }
@@ -337,7 +364,15 @@ class _LoreWikiPageState extends State<LoreWikiPage> {
       summary: entry.plainText,
       imageUrl: entry.coverImageUrl,
       footerText: DateFormatting.named(entry.updatedAt),
-      onTap: () => _openDetail(entry),
+      markKeyOverride: 'lore:${entry.id}',
+      onTap: () {
+        final String? source = entry.sourceUrl;
+        if (source != null && source.startsWith('pdf:')) {
+          openStoredBook(context, source.substring(4));
+        } else {
+          _openDetail(entry);
+        }
+      },
     );
   }
 }
@@ -585,6 +620,9 @@ class _LoreEntryEditorPageState extends State<LoreEntryEditorPage> {
       widget.entry?.linkedEntities ?? const [];
 
   bool _saving = false;
+  late bool _nsfw =
+      widget.entry?.id != null &&
+      ContentMarks.instance.isElementNsfw('lore:${widget.entry!.id}');
 
   String? _formError;
 
@@ -616,9 +654,12 @@ class _LoreEntryEditorPageState extends State<LoreEntryEditorPage> {
         updatedAt: widget.entry?.updatedAt,
       );
       if (entry.id == null) {
-        await _repository.insertLoreEntry(entry);
+        final int newId = await _repository.insertLoreEntry(entry);
+        await ContentMarks.instance.setElementNsfw('lore:$newId', _nsfw);
       } else {
         await _repository.updateLoreEntry(entry);
+        if (entry.id != null)
+          await ContentMarks.instance.setElementNsfw('lore:${entry.id}', _nsfw);
       }
       if (mounted) Navigator.of(context).pop(true);
     } on Object catch (e) {
@@ -657,6 +698,16 @@ class _LoreEntryEditorPageState extends State<LoreEntryEditorPage> {
         child: DefaultAppBar(
           title: Text(isNew ? 'New lore entry' : 'Edit lore entry'),
           actions: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Checkbox(
+                  value: _nsfw,
+                  onChanged: (v) => setState(() => _nsfw = v ?? false),
+                ),
+                const Text('NSFW'),
+              ],
+            ),
             IconButton(
               icon: const Icon(Icons.check),
               tooltip: 'Save entry',
@@ -886,6 +937,7 @@ class _WikiImportDialogState extends State<_WikiImportDialog> {
   bool _searching = false;
 
   String? _error;
+  bool _nsfw = false;
 
   @override
   void initState() {
@@ -924,12 +976,12 @@ class _WikiImportDialogState extends State<_WikiImportDialog> {
         wikiClient: _client,
       );
       if (!mounted) return;
-      Navigator.of(context).pop(loreEntryFromWikiArticle(article));
+      Navigator.of(context).pop((loreEntryFromWikiArticle(article), _nsfw));
     } on Object catch (_) {
       if (!mounted) return;
       // A fetch failure still imports the summary rather than
       // losing the pick entirely.
-      Navigator.of(context).pop(loreEntryFromWikiResult(result));
+      Navigator.of(context).pop((loreEntryFromWikiResult(result), _nsfw));
     }
   }
 
@@ -950,6 +1002,9 @@ class _WikiImportDialogState extends State<_WikiImportDialog> {
       setState(() {
         _results = results;
         _searching = false;
+        _nsfw = results.any(
+          (result) => nsfwSuggested(tags: [result.title, result.summary]),
+        );
       });
     } on Object catch (e) {
       if (!mounted) return;
@@ -1000,6 +1055,10 @@ class _WikiImportDialogState extends State<_WikiImportDialog> {
               onSubmitted: (_) => _search(),
             ),
             const SizedBox(height: 12),
+            NsfwImportCheckbox(
+              value: _nsfw,
+              onChanged: (value) => setState(() => _nsfw = value),
+            ),
             FilledButton.icon(
               onPressed: _searching ? null : _search,
               icon: const Icon(Icons.search),
@@ -1058,6 +1117,7 @@ class _AddLoreLinkDialogState extends State<_AddLoreLinkDialog> {
   final TextEditingController _urlController = TextEditingController();
 
   String? _error;
+  bool _nsfw = false;
 
   @override
   void dispose() {
@@ -1090,6 +1150,12 @@ class _AddLoreLinkDialogState extends State<_AddLoreLinkDialog> {
               errorText: _error,
             ),
             keyboardType: TextInputType.url,
+            onChanged: (value) =>
+                setState(() => _nsfw = nsfwSuggested(tags: [value])),
+          ),
+          NsfwImportCheckbox(
+            value: _nsfw,
+            onChanged: (value) => setState(() => _nsfw = value),
           ),
         ],
       ),
@@ -1115,9 +1181,10 @@ class _AddLoreLinkDialogState extends State<_AddLoreLinkDialog> {
               setState(() => _error = 'That does not look like a URL.');
               return;
             }
-            Navigator.of(context).pop(
+            Navigator.of(context).pop((
               LoreEntry(title: title, source: LoreSource.link, sourceUrl: url),
-            );
+              _nsfw,
+            ));
           },
           child: const Text('Add'),
         ),

@@ -33,7 +33,7 @@ enum _StoryRatingFilter { all, sfw, nsfw }
 /// Fiction mark views (Okami 2026-12-08): the like / mark as
 /// read / watch later marks live here, not in Feeds. Existing
 /// `story:<id>` marks are read as-is.
-enum _StoryMarkFilter { all, favorites, history, watchLater }
+enum _StoryMarkFilter { all, favorites, read, watchLater }
 
 class _StoryTileData {
   const _StoryTileData(this.story, this.chapters, this.cast, [this.mark]);
@@ -63,7 +63,7 @@ class _StoriesPageState extends State<StoriesPage> {
 
   late _StoryMarkFilter _markFilter = switch (widget.initialMark) {
     'favorites' => _StoryMarkFilter.favorites,
-    'read' => _StoryMarkFilter.history,
+    'read' => _StoryMarkFilter.read,
     'watchLater' => _StoryMarkFilter.watchLater,
     _ => _StoryMarkFilter.all,
   };
@@ -99,11 +99,13 @@ class _StoriesPageState extends State<StoriesPage> {
   void initState() {
     super.initState();
     CharacterRepository.version.addListener(_refresh);
+    StudioRepository.version.addListener(_refresh);
   }
 
   @override
   void dispose() {
     CharacterRepository.version.removeListener(_refresh);
+    StudioRepository.version.removeListener(_refresh);
     _searchController.dispose();
     super.dispose();
   }
@@ -245,10 +247,15 @@ class _StoriesPageState extends State<StoriesPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: const TransparentAppBar(
+      appBar: TransparentAppBar(
         child: DefaultAppBar(
-          title: Text('Stories / Fanfics'),
-          actions: [CharactersSourcesButton()],
+          title: Text(switch (widget.initialMark) {
+            'favorites' => 'Favorites',
+            'read' => 'Read',
+            'watchLater' => 'Watch Later',
+            _ => 'Stories / Fanfics',
+          }),
+          actions: const [CharactersSourcesButton()],
         ),
       ),
       // Sections keep the menu button: the drawer lives on this
@@ -345,7 +352,7 @@ class _StoriesPageState extends State<StoriesPage> {
                               label: Text(switch (filter) {
                                 _StoryMarkFilter.all => 'All',
                                 _StoryMarkFilter.favorites => 'Favorites',
-                                _StoryMarkFilter.history => 'Read',
+                                _StoryMarkFilter.read => 'Read',
                                 _StoryMarkFilter.watchLater => 'Watch Later',
                               }),
                               selected: _markFilter == filter,
@@ -388,7 +395,7 @@ class _StoriesPageState extends State<StoriesPage> {
                                   _StoryMarkFilter.all => true,
                                   _StoryMarkFilter.favorites =>
                                     tile.mark?.favorite ?? false,
-                                  _StoryMarkFilter.history =>
+                                  _StoryMarkFilter.read =>
                                     tile.mark?.read ?? false,
                                   _StoryMarkFilter.watchLater =>
                                     tile.mark?.watchLater ?? false,
@@ -508,12 +515,14 @@ class _StoryCardState extends State<StoryCard> {
     bool? favorite,
     bool? watchLater,
     bool? read,
+    bool? nsfw,
   }) async {
     await _marks.setFeedMarkFields(
       _key,
       favorite: favorite,
       watchLater: watchLater,
       read: read,
+      nsfw: nsfw,
       title: widget.story.title,
     );
     await _loadMark();
@@ -547,6 +556,15 @@ class _StoryCardState extends State<StoryCard> {
                 await _setMarkFields(watchLater: !(mark?.watchLater ?? false));
               case 'read':
                 await _setMarkFields(read: !(mark?.read ?? false));
+              case 'nsfw':
+                final bool next = !(mark?.nsfw ?? false);
+                await _setMarkFields(nsfw: next);
+                if (widget.story.id != null) {
+                  await ContentMarks.instance.setElementNsfw(
+                    'story:${widget.story.id}',
+                    next,
+                  );
+                }
               case 'browser':
                 final String? link = widget.story.sourceUrl;
                 if (link != null) launch(link);
@@ -579,6 +597,16 @@ class _StoryCardState extends State<StoryCard> {
                 ),
                 title: Text(
                   (mark?.read ?? false) ? 'Mark as unread' : 'Mark as read',
+                ),
+                contentPadding: EdgeInsets.zero,
+              ),
+            ),
+            PopupMenuItem<String>(
+              value: 'nsfw',
+              child: ListTile(
+                leading: const Icon(Icons.visibility_off_outlined),
+                title: Text(
+                  (mark?.nsfw ?? false) ? 'Unmark NSFW' : 'Mark NSFW',
                 ),
                 contentPadding: EdgeInsets.zero,
               ),
@@ -756,11 +784,13 @@ class _StoryDetailPageState extends State<StoryDetailPage> {
   void initState() {
     super.initState();
     CharacterRepository.version.addListener(_refresh);
+    StudioRepository.version.addListener(_refresh);
   }
 
   @override
   void dispose() {
     CharacterRepository.version.removeListener(_refresh);
+    StudioRepository.version.removeListener(_refresh);
     super.dispose();
   }
 
