@@ -1248,7 +1248,7 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
         actions: [
           IconButton(
             icon: const Icon(Icons.auto_stories),
-            tooltip: 'Pool reader',
+            tooltip: 'Fullscreen image mode',
             onPressed: pages.isEmpty ? null : () => _openReader(context, 0),
           ),
           PopupMenuButton<String>(
@@ -1325,12 +1325,13 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
                           mainAxisSpacing: 12,
                         ),
                     itemCount: chapters.length + pages.length,
-                    itemBuilder: (context, i) => i < chapters.length
-                        ? _chapterCard(context, chapters[i], i)
-                        : _pageCard(
+                    // Pages first; subfolders/chapters at the bottom.
+                    itemBuilder: (context, i) => i < pages.length
+                        ? _pageCard(context, pages[i], i)
+                        : _chapterCard(
                             context,
-                            pages[i - chapters.length],
-                            i - chapters.length,
+                            chapters[i - pages.length],
+                            i - pages.length,
                           ),
                   ),
           ),

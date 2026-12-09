@@ -131,6 +131,11 @@ class _BlockEditorState extends State<BlockEditor> {
       case JournalBlockType.context:
         final int? id = await _showLorePickerDialog(context);
         if (id != null) _addBlock(JournalBlock.context(id));
+      case JournalBlockType.folder:
+        final SectionFolder? folder = await _showFolderPickerDialog(context);
+        if (folder != null) {
+          _addBlock(JournalBlock.folder(folder.id, folder.section));
+        }
       case JournalBlockType.video:
         final JournalBlock? block = await _showAddVideoDialog(context);
         if (block != null) _addBlock(block);
@@ -265,6 +270,7 @@ IconData _blockIcon(JournalBlockType type) => switch (type) {
   JournalBlockType.post => Icons.photo,
   JournalBlockType.reference => Icons.bookmark,
   JournalBlockType.context => Icons.menu_book,
+  JournalBlockType.folder => Icons.folder_outlined,
   JournalBlockType.video => Icons.videocam,
   JournalBlockType.link => Icons.link,
   JournalBlockType.file => Icons.attach_file,
@@ -454,6 +460,14 @@ class _BlockRow extends StatelessWidget {
           block: block,
           enabled: enabled,
           titleFuture: _referenceTitle(context, block.referenceId),
+        );
+      case JournalBlockType.folder:
+        return _LinkedBlockEditor(
+          label: 'Folder',
+          icon: Icons.folder_outlined,
+          block: block,
+          enabled: enabled,
+          titleFuture: _folderTitle(block.folderId),
         );
       case JournalBlockType.context:
         return _LinkedBlockEditor(
@@ -1436,6 +1450,41 @@ Future<int?> _showReferencePickerDialog(BuildContext context) async {
 }
 
 /// Picks a Lore/Wiki entry for a Context block (searchable list).
+Future<String> _folderTitle(String? id) async {
+  if (id == null) return 'Folder';
+  final SectionFolder? folder = await SectionFoldersStore.byId(id);
+  return folder?.title ?? 'Folder';
+}
+
+Future<SectionFolder?> _showFolderPickerDialog(BuildContext context) async {
+  final List<SectionFolder> folders = await SectionFoldersStore.all();
+  if (!context.mounted) return null;
+  if (folders.isEmpty) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'No folders yet. Create one in References, Materials, '
+          'Characters, Stories or Lore / Wiki.',
+        ),
+      ),
+    );
+    return null;
+  }
+  return showDialog<SectionFolder>(
+    context: context,
+    builder: (context) => SimpleDialog(
+      title: const Text('Link folder'),
+      children: [
+        for (final SectionFolder folder in folders)
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(context, folder),
+            child: Text('${folder.title} · ${folder.section}'),
+          ),
+      ],
+    ),
+  );
+}
+
 Future<int?> _showLorePickerDialog(BuildContext context) async {
   final List<LoreEntry> entries = await StudioRepository(
     database: context.read<AppStorage>().sqlite,

@@ -168,7 +168,10 @@ class _LoreWikiPageState extends State<LoreWikiPage> {
       appBar: const TransparentAppBar(
         child: DefaultAppBar(
           title: Text('Lore / Wiki'),
-          actions: [CharactersSourcesButton()],
+          actions: [
+            SectionFoldersButton(section: 'lore', label: 'Lore / Wiki'),
+            CharactersSourcesButton(),
+          ],
         ),
       ),
       // Sections keep the menu button: the drawer lives on this page.

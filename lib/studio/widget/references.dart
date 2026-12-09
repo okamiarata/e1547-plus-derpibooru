@@ -239,7 +239,12 @@ class _ReferencesPageState extends State<ReferencesPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: const TransparentAppBar(
-        child: DefaultAppBar(title: Text('References')),
+        child: DefaultAppBar(
+          title: Text('References'),
+          actions: [
+            SectionFoldersButton(section: 'references', label: 'References'),
+          ],
+        ),
       ),
       floatingActionButton: FloatingActionButton(
         onPressed: () => _openEditor(),

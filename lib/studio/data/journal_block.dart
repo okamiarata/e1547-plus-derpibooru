@@ -60,6 +60,7 @@ enum JournalBlockType {
   post('Post'),
   reference('Reference'),
   context('Context'),
+  folder('Folder'),
   link('Link'),
   video('Video'),
   file('File');
@@ -274,6 +275,11 @@ class JournalBlock {
     data: {'lore_entry_id': loreEntryId},
   );
 
+  factory JournalBlock.folder(String folderId, String section) => JournalBlock(
+    type: JournalBlockType.folder,
+    data: {'folder_id': folderId, 'section': section},
+  );
+
   /// A link rendered as a card: [url] is the link, [title] and
   /// [description] are the user's own words for the card (the
   /// card falls back to the link's host when no title is given).
@@ -466,6 +472,8 @@ class JournalBlock {
 
   /// The lore entry id of a context block, if any.
   int? get loreEntryId => data['lore_entry_id'] as int?;
+  String? get folderId => data['folder_id'] as String?;
+  String? get folderSection => data['section'] as String?;
 
   /// The URL of a link block, if any.
   String? get linkUrl => data['url'] as String?;

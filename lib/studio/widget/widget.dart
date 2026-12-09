@@ -42,6 +42,7 @@ export 'placeholder.dart';
 export 'profile_sync.dart';
 export 'published.dart';
 export 'references.dart';
+export 'section_folders.dart';
 export 'share_link.dart';
 export 'stories.dart';
 export 'tag_actions.dart';

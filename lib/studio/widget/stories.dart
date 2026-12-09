@@ -255,7 +255,10 @@ class _StoriesPageState extends State<StoriesPage> {
             'watchLater' => 'Watch Later',
             _ => 'Stories / Fanfics',
           }),
-          actions: const [CharactersSourcesButton()],
+          actions: const [
+            SectionFoldersButton(section: 'stories', label: 'Stories'),
+            CharactersSourcesButton(),
+          ],
         ),
       ),
       // Sections keep the menu button: the drawer lives on this

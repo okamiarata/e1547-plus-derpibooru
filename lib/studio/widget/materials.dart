@@ -166,6 +166,10 @@ class _MaterialsPageState extends State<MaterialsPage> {
         child: DefaultAppBar(
           title: const Text('Materials'),
           actions: [
+            const SectionFoldersButton(
+              section: 'materials',
+              label: 'Materials',
+            ),
             IconButton(
               icon: const Icon(Icons.category),
               tooltip: 'Manage categories',

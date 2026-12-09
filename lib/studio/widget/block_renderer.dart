@@ -484,6 +484,10 @@ class _BlockDisplay extends StatelessWidget {
       JournalBlockType.context => _ContextBlockTile(
         loreEntryId: block.loreEntryId,
       ),
+      JournalBlockType.folder => _FolderBlockTile(
+        folderId: block.folderId,
+        section: block.folderSection,
+      ),
       JournalBlockType.video => _VideoBlock(
         block: block,
         linkResolver: linkResolver,
@@ -1656,6 +1660,55 @@ class _ReferenceFileTile extends StatelessWidget {
 
 /// A context block: a compact card opening the Lore/Wiki
 /// entry.
+class _FolderBlockTile extends StatelessWidget {
+  const _FolderBlockTile({required this.folderId, required this.section});
+  final String? folderId;
+  final String? section;
+
+  @override
+  Widget build(BuildContext context) {
+    if (folderId == null) return const SizedBox.shrink();
+    return FutureBuilder<SectionFolder?>(
+      future: SectionFoldersStore.byId(folderId!),
+      builder: (context, snapshot) {
+        final SectionFolder? folder = snapshot.data;
+        if (folder != null && nsfwHiddenSwitch.value && folder.nsfw) {
+          return const Card(
+            child: ListTile(
+              leading: Icon(Icons.folder_outlined),
+              title: Text('NSFW folder hidden'),
+            ),
+          );
+        }
+        return Card(
+          color: Theme.of(context).colorScheme.secondaryContainer,
+          child: InkWell(
+            onTap: folder == null
+                ? null
+                : () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => SectionFoldersPage(
+                        section: folder.section,
+                        label: folder.title,
+                        parentId: folder.id,
+                      ),
+                    ),
+                  ),
+            child: ListTile(
+              leading: const Icon(Icons.folder_outlined),
+              title: Text(folder?.title ?? 'Folder'),
+              subtitle: Text(
+                'Folder · ${folder?.section ?? section ?? ''} · '
+                '${folder?.itemIds.length ?? 0} items',
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
 class _ContextBlockTile extends StatelessWidget {
   const _ContextBlockTile({required this.loreEntryId});
 

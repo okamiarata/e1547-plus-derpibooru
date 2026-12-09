@@ -224,7 +224,10 @@ class _CharactersPageState extends State<CharactersPage> {
       appBar: TransparentAppBar(
         child: DefaultAppBar(
           title: Text(widget.section?.title ?? 'Characters'),
-          actions: const [CharactersSourcesButton()],
+          actions: const [
+            SectionFoldersButton(section: 'characters', label: 'Characters'),
+            CharactersSourcesButton(),
+          ],
         ),
       ),
       // Sections keep the menu button: the drawer lives on this page.
