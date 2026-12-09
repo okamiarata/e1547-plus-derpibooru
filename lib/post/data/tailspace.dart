@@ -36,6 +36,18 @@ void _registerTailspaceAvatar(String? artist, String? avatar) {
   }
 }
 
+/// Learns tag name->id from served `/browse?tag=<id>` links.
+void registerTailspaceTagLinks(Document doc) {
+  for (final Element anchor in doc.querySelectorAll('a[href]')) {
+    final String href = anchor.attributes['href'] ?? '';
+    final Uri? uri = Uri.tryParse(href);
+    final int? id = int.tryParse(uri?.queryParameters['tag'] ?? '');
+    if (id == null || id <= 0) continue;
+    final String name = _clean(anchor.text);
+    if (name.isNotEmpty) registerTailspaceTagId(name, id);
+  }
+}
+
 bool isTailspacePartialPost(Post post) =>
     post.createdAt.millisecondsSinceEpoch == 0 &&
     tailspaceDecodeChildPostId(post.id) == null;
@@ -160,6 +172,7 @@ Element? _cardRoot(Element anchor) {
   String baseUrl = tailspaceBaseUrl,
 }) {
   final Document doc = parse(html);
+  registerTailspaceTagLinks(doc);
   final List<Post> posts = [];
   final Set<int> seen = {};
   final Set<String> seenHrefs = {};
@@ -323,6 +336,7 @@ List<Post> tailspaceComicPostsFromDetailHtml(
   String baseUrl = tailspaceBaseUrl,
 }) {
   final Document doc = parse(html);
+  registerTailspaceTagLinks(doc);
   final Map<String, dynamic>? json = _comicJsonLd(doc);
   final String text = _clean(doc.body?.text);
   final String? canonical =
@@ -533,6 +547,7 @@ Post tailspacePostFromDetailHtml(
   String baseUrl = tailspaceBaseUrl,
 }) {
   final Document doc = parse(html);
+  registerTailspaceTagLinks(doc);
   final List<Post> posts = [];
   final Set<int> seen = {};
   for (final Element anchor in doc.querySelectorAll('a[href]')) {
@@ -620,6 +635,7 @@ Post tailspacePostDetailFromHtml(
   Post? listPost,
 }) {
   final Document doc = parse(html);
+  registerTailspaceTagLinks(doc);
   final Map<String, dynamic>? json = _comicJsonLd(doc);
   String meta(String key) =>
       doc

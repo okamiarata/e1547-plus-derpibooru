@@ -179,6 +179,19 @@ String tailspaceNormalizeTag(String value) => value
 
 enum TailspaceQueryKind { browse, artist, comic, children, favorites }
 
+/// Tag name -> numeric id learned from links Tailspace itself
+/// serves (detail chips, browse links): tag search is
+/// `browse?tag=<id>`, never a guessed id.
+final Map<String, int> _tailspaceTagIds = {};
+
+void registerTailspaceTagId(String name, int id) {
+  final String key = tailspaceNormalizeTag(name);
+  if (key.isNotEmpty && id > 0) _tailspaceTagIds[key] = id;
+}
+
+int? tailspaceTagIdForName(String name) =>
+    _tailspaceTagIds[tailspaceNormalizeTag(name)];
+
 class TailspaceSearchQuery {
   const TailspaceSearchQuery({
     required this.kind,
@@ -188,6 +201,8 @@ class TailspaceSearchQuery {
     this.tagId,
     this.rating,
     this.sort,
+    this.excludeTagId,
+    this.excludeTagNames = const [],
   });
 
   final TailspaceQueryKind kind;
@@ -200,6 +215,12 @@ class TailspaceSearchQuery {
   /// client-side); never `s` — the source has no Safe tier.
   final String? rating;
   final String? sort;
+
+  /// Ephemeral `excludeTag=<id>` (one known id; repeated/list
+  /// form unverified) plus extra excluded names filtered
+  /// locally. Never a written account blacklist.
+  final int? excludeTagId;
+  final List<String> excludeTagNames;
 }
 
 /// Translates the Gallery tag box to Tailspace guest reads.
@@ -218,6 +239,8 @@ TailspaceSearchQuery tailspaceSearchQuery(String tags) {
   int? tagId;
   String? rating;
   String? sort;
+  int? excludeTagId;
+  final List<String> excludeTagNames = [];
 
   String value(String token) =>
       token.substring(token.indexOf(':') + 1).replaceAll('_', ' ').trim();
@@ -226,6 +249,17 @@ TailspaceSearchQuery tailspaceSearchQuery(String tags) {
     if (raw.isEmpty) continue;
     String token = raw.trim();
     if (token.startsWith('~')) token = token.substring(1);
+    if (token.toLowerCase().startsWith('-tag:')) {
+      final String name = value(token.substring(1));
+      final int? numeric = int.tryParse(name);
+      final int? id = numeric ?? tailspaceTagIdForName(name);
+      if (id != null && excludeTagId == null) {
+        excludeTagId = id;
+      } else if (name.isNotEmpty) {
+        excludeTagNames.add(tailspaceNormalizeTag(name));
+      }
+      continue;
+    }
     if (token.isEmpty) continue;
     final String lower = token.toLowerCase();
     if (lower.startsWith('user:') ||
@@ -243,7 +277,15 @@ TailspaceSearchQuery tailspaceSearchQuery(String tags) {
       if (numeric != null && numeric > 0) {
         tagId = numeric;
       } else if (name.isNotEmpty) {
-        words.add(name);
+        tagId = tailspaceTagIdForName(name);
+        if (tagId == null) {
+          throw TailspaceException(
+            'Tailspace tag "$name" has no known numeric id yet. '
+            'Open a comic or post carrying that tag first so its '
+            'served tag link can be learned, or search the word '
+            'as plain text.',
+          );
+        }
       }
     } else if (lower.startsWith('rating:')) {
       final String name = lower.substring('rating:'.length);
@@ -309,6 +351,8 @@ TailspaceSearchQuery tailspaceSearchQuery(String tags) {
     tagId: tagId,
     rating: rating,
     sort: sort,
+    excludeTagId: excludeTagId,
+    excludeTagNames: excludeTagNames,
   );
 }
 
@@ -328,4 +372,5 @@ Map<String, dynamic> tailspaceBrowseQueryParameters({
   // setting); local explicit filter stays as backup.
   if (query.rating == 'q' || nsfwHiddenSwitch.value) 'sfwOnly': 'true',
   if (query.sort != null) 'sort': query.sort,
+  if (query.excludeTagId != null) 'excludeTag': query.excludeTagId,
 };

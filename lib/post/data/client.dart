@@ -4284,6 +4284,12 @@ class PostClient {
               translated.rating == null ||
               post.rating.name == translated.rating,
         )
+        .where(
+          (post) => !post.tags.values
+              .expand((tags) => tags)
+              .map(tailspaceNormalizeTag)
+              .any(translated.excludeTagNames.contains),
+        )
         .where((post) => seen.add(post.id))
         .toList();
   }

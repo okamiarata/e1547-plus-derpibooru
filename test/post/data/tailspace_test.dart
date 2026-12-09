@@ -180,7 +180,21 @@ void main() {
         TailspaceQueryKind.children,
       );
       expect(tailspaceSearchQuery('tag:42').tagId, 42);
-      expect(tailspaceSearchQuery('tag:anthro').text, 'anthro');
+      // Unknown tag name: honest error, never an invented id.
+      expect(
+        () => tailspaceSearchQuery('tag:unknowntagxyz'),
+        throwsA(isA<TailspaceException>()),
+      );
+      // Learned from a served tag link, name resolves to id.
+      registerTailspaceTagId('anal', 5);
+      expect(tailspaceSearchQuery('tag:anal').tagId, 5);
+      expect(
+        tailspaceBrowseQueryParameters(
+          query: tailspaceSearchQuery('tag:anal -tag:799'),
+          page: 1,
+        ),
+        containsPair('excludeTag', 799),
+      );
       expect(tailspaceSearchQuery('rating:q').rating, 'q');
       expect(tailspaceSearchQuery('rating:e').rating, 'e');
       // Hot is popular: browse?sort=score-(popularity).
