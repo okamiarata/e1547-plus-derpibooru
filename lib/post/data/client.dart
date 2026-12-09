@@ -4233,7 +4233,7 @@ class PostClient {
     if (artistPage && pageNumber > 1) return [];
     final String key =
         '${translated.kind}|${translated.text}|${translated.artist}|'
-        '${translated.tagId}|${translated.rating}|${translated.sort}';
+        '${translated.tagIds.join(',')}|${translated.rating}|${translated.sort}';
     final Set<int> seen = _tailspaceSeenIds.putIfAbsent(key, () => {});
     if (pageNumber <= 1) seen.clear();
     final List<Post> merged = [];
@@ -4249,8 +4249,8 @@ class PostClient {
       // Posts first, then comics: sequential guest reads.
       final String postsHtml = await tailspaceHtmlGet(
         dio,
-        '$tailspaceBaseUrl/browse-posts',
-        queryParameters: tailspacePostsQueryParameters(
+        tailspaceBrowseUrl(
+          '$tailspaceBaseUrl/browse-posts',
           query: translated,
           page: pageNumber,
         ),
@@ -4259,8 +4259,8 @@ class PostClient {
       merged.addAll(tailspacePostsPageFromHtml(postsHtml).posts);
       final String comicsHtml = await tailspaceHtmlGet(
         dio,
-        '$tailspaceBaseUrl/browse',
-        queryParameters: tailspaceBrowseQueryParameters(
+        tailspaceBrowseUrl(
+          '$tailspaceBaseUrl/browse',
           query: translated,
           page: pageNumber,
         ),

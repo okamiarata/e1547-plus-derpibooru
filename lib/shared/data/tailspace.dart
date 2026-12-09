@@ -1,3 +1,4 @@
+import 'package:collection/collection.dart';
 import 'package:e1547/shared/data/nsfw_switch.dart';
 
 /// Tailspace Custom Host compatibility.
@@ -198,10 +199,10 @@ class TailspaceSearchQuery {
     this.text = '',
     this.artist,
     this.comicId,
-    this.tagId,
+    this.tagIds = const [],
     this.rating,
     this.sort,
-    this.excludeTagId,
+    this.excludeTagIds = const [],
     this.excludeTagNames = const [],
   });
 
@@ -209,17 +210,19 @@ class TailspaceSearchQuery {
   final String text;
   final String? artist;
   final int? comicId;
-  final int? tagId;
+  final List<int> tagIds;
+  int? get tagId => tagIds.firstOrNull;
 
   /// `q` (Safe-ish only) or `e` (Explicit only, filtered
   /// client-side); never `s` — the source has no Safe tier.
   final String? rating;
   final String? sort;
 
-  /// Ephemeral `excludeTag=<id>` (one known id; repeated/list
-  /// form unverified) plus extra excluded names filtered
-  /// locally. Never a written account blacklist.
-  final int? excludeTagId;
+  /// Ephemeral repeated `excludeTag=<id>` for known ids, plus
+  /// unknown excluded names filtered locally. Never a written
+  /// account blacklist.
+  final List<int> excludeTagIds;
+  int? get excludeTagId => excludeTagIds.firstOrNull;
   final List<String> excludeTagNames;
 }
 
@@ -236,10 +239,10 @@ TailspaceSearchQuery tailspaceSearchQuery(String tags) {
   String? artist;
   int? comicId;
   int? parentId;
-  int? tagId;
+  final List<int> tagIds = [];
   String? rating;
   String? sort;
-  int? excludeTagId;
+  final List<int> excludeTagIds = [];
   final List<String> excludeTagNames = [];
 
   String value(String token) =>
@@ -253,8 +256,8 @@ TailspaceSearchQuery tailspaceSearchQuery(String tags) {
       final String name = value(token.substring(1));
       final int? numeric = int.tryParse(name);
       final int? id = numeric ?? tailspaceTagIdForName(name);
-      if (id != null && excludeTagId == null) {
-        excludeTagId = id;
+      if (id != null) {
+        excludeTagIds.add(id);
       } else if (name.isNotEmpty) {
         excludeTagNames.add(tailspaceNormalizeTag(name));
       }
@@ -275,10 +278,11 @@ TailspaceSearchQuery tailspaceSearchQuery(String tags) {
       final String name = value(token);
       final int? numeric = int.tryParse(name);
       if (numeric != null && numeric > 0) {
-        tagId = numeric;
+        tagIds.add(numeric);
       } else if (name.isNotEmpty) {
-        tagId = tailspaceTagIdForName(name);
-        if (tagId == null) {
+        final int? resolved = tailspaceTagIdForName(name);
+        if (resolved != null) tagIds.add(resolved);
+        if (resolved == null) {
           throw TailspaceException(
             'Tailspace tag "$name" has no known numeric id yet. '
             'Open a comic or post carrying that tag first so its '
@@ -348,10 +352,10 @@ TailspaceSearchQuery tailspaceSearchQuery(String tags) {
   return TailspaceSearchQuery(
     kind: TailspaceQueryKind.browse,
     text: words.join(' '),
-    tagId: tagId,
+    tagIds: tagIds,
     rating: rating,
     sort: sort,
-    excludeTagId: excludeTagId,
+    excludeTagIds: excludeTagIds,
     excludeTagNames: excludeTagNames,
   );
 }
@@ -367,10 +371,37 @@ Map<String, dynamic> tailspaceBrowseQueryParameters({
 }) => {
   'page': page,
   if (query.text.isNotEmpty) 'search': query.text,
-  if (query.tagId != null) 'tag': query.tagId,
+  if (query.tagIds.isNotEmpty) 'tag': query.tagIds,
   // NSFW off: ephemeral sfwOnly=true query (never an account
   // setting); local explicit filter stays as backup.
   if (query.rating == 'q' || nsfwHiddenSwitch.value) 'sfwOnly': 'true',
   if (query.sort != null) 'sort': query.sort,
-  if (query.excludeTagId != null) 'excludeTag': query.excludeTagId,
+  if (query.excludeTagIds.isNotEmpty) 'excludeTag': query.excludeTagIds,
 };
+
+/// Browse/posts URL with repeated `tag=`/`excludeTag=`
+/// parameters (Okami: `browse?tag=5&tag=62`), never collapsed
+/// to one value or a list form.
+String tailspaceBrowseUrl(
+  String base, {
+  required TailspaceSearchQuery query,
+  required int page,
+}) {
+  final List<String> parts = ['page=$page'];
+  if (query.text.isNotEmpty) {
+    parts.add('search=${Uri.encodeQueryComponent(query.text)}');
+  }
+  for (final int id in query.tagIds) {
+    parts.add('tag=$id');
+  }
+  if (query.rating == 'q' || nsfwHiddenSwitch.value) {
+    parts.add('sfwOnly=true');
+  }
+  if (query.sort != null) {
+    parts.add('sort=${Uri.encodeQueryComponent(query.sort!)}');
+  }
+  for (final int id in query.excludeTagIds) {
+    parts.add('excludeTag=$id');
+  }
+  return '$base?${parts.join('&')}';
+}
