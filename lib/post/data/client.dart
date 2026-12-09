@@ -4221,10 +4221,24 @@ class PostClient {
         translated.comicId!,
         cancelToken: cancelToken,
       );
-      final List<Post> children = [
+      List<Post> children = [
         for (final int childId in parent.relationships.children)
           if (_tailspacePosts[childId] != null) _tailspacePosts[childId]!,
       ];
+      if (children.isEmpty && parent.relationships.children.isNotEmpty) {
+        // Cross-source detail: parent resolved elsewhere, this
+        // client's child cache is empty. Fetch the comic once.
+        final String? url =
+            parent.sources.firstOrNull ??
+            tailspaceComicUrlForId(translated.comicId!);
+        if (url != null) {
+          final List<Post> posts = await _fetchTailspaceComic(
+            url,
+            cancelToken: cancelToken,
+          );
+          children = posts.skip(1).toList();
+        }
+      }
       final int perPage = limit ?? 32;
       final int start = (pageNumber - 1) * perPage;
       if (start >= children.length) return [];

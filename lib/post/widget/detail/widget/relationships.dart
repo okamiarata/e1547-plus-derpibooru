@@ -1,3 +1,4 @@
+import 'package:e1547/client/client.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
@@ -33,11 +34,16 @@ class RelationshipDisplay extends StatelessWidget {
                 itemCount: children.length,
                 itemBuilder: (context, index) => PostRelationPreview(
                   id: children[index],
-                  onTap: () => pushPostGallery(
-                    context,
-                    params: PostParams(tags: 'parent:${post.id} order:id'),
-                    initialPostId: children[index],
-                  ),
+                  onTap: () =>
+                      isTailspaceHost(context.read<Client>().identity.host)
+                      ? pushPostLoadingPage(context, children[index])
+                      : pushPostGallery(
+                          context,
+                          params: PostParams(
+                            tags: 'parent:${post.id} order:id',
+                          ),
+                          initialPostId: children[index],
+                        ),
                 ),
               ),
             ),

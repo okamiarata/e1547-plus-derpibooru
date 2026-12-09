@@ -133,33 +133,14 @@ class PostImageTag extends StatelessWidget {
         child: Icon(Icons.gif, color: Colors.white),
       );
     }
-    if (post.type == PostType.video) {
-      return const ColoredBox(
-        color: Colors.black12,
-        child: Icon(Icons.play_arrow, color: Colors.white),
-      );
-    }
-    if (post.type == PostType.audio) {
-      return const ColoredBox(
-        color: Colors.black12,
-        child: Icon(Icons.music_note, color: Colors.white),
-      );
-    }
-    if (post.ext == 'txt') {
-      return const ColoredBox(
-        color: Colors.black12,
-        child: Icon(Icons.menu_book, color: Colors.white),
-      );
-    }
-    if (post.type == PostType.unsupported) {
-      // Planet: web-only content (Flash, 3D, PDF…), opens
-      // in the browser / external viewer, never in-app.
-      return const ColoredBox(
-        color: Colors.black12,
-        child: Icon(Icons.public, color: Colors.white),
-      );
-    }
-    return const SizedBox.shrink();
+    return MediaKindBadge(
+      kind: switch (post.type) {
+        PostType.video => MediaKind.video,
+        PostType.audio => MediaKind.audio,
+        PostType.image => MediaKind.image,
+        _ => mediaKindForName(post.ext),
+      },
+    );
   }
 }
 

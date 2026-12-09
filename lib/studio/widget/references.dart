@@ -1055,10 +1055,13 @@ void pushResolvedPostDetail(
         child: PostRouteScope(
           params: null,
           filter: filter,
-          child: clientOverride == null
+          // Preserve the originating source client across the
+          // route boundary: nested artist/tag/pool/child pushes
+          // must stay on the post's host, not the active source.
+          child: (clientOverride ?? client) == null
               ? PostDetail(post: post)
               : Provider<Client>.value(
-                  value: clientOverride,
+                  value: clientOverride ?? client!,
                   child: PostDetail(post: post),
                 ),
         ),

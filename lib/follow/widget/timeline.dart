@@ -10,6 +10,7 @@ import 'package:e1547/query/query.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
+import 'package:e1547/tag/tag.dart';
 import 'package:e1547/traits/traits.dart';
 import 'package:flutter/material.dart';
 
@@ -1120,6 +1121,95 @@ class _NewComicsPageState extends State<NewComicsPage> {
             title: poolSubscriptionTitle(tag),
           ),
         );
+      }
+    } on Object catch (_) {}
+    // Backfill legacy records without cover/title from the
+    // saved identity for their host (first page cover).
+    try {
+      final List<Identity> identities = await context
+          .read<IdentityClient>()
+          .all();
+      for (int i = 0; i < records.length; i++) {
+        final PoolSubscriptionRecord r = records[i];
+        if (r.cover != null && r.cover!.isNotEmpty) continue;
+        Identity? identity;
+        for (final Identity e in identities) {
+          final String h = Uri.tryParse(e.host)?.host ?? e.host;
+          final String bare = h.startsWith('www.') ? h.substring(4) : h;
+          if (bare != r.host) continue;
+          if (identity == null ||
+              (e.username != null && identity.username == null)) {
+            identity = e;
+          }
+        }
+        if (identity == null || !mounted) continue;
+        final Client client = context.read<ClientFactory>().create(
+          ClientConfig(
+            identity: identity,
+            traits: context.read<TraitsClient>().notifier,
+            storage: context.read<AppStorage>(),
+          ),
+        );
+        try {
+          String? cover;
+          String title = r.title;
+          int? count = r.count;
+          if (r.poolKey.startsWith('pool:')) {
+            final int id = int.tryParse(r.poolKey.substring(5)) ?? 0;
+            try {
+              final Pool pool = await client.pools.get(id: id);
+              title = tagToName(pool.name);
+              count = pool.postCount;
+              if (pool.postIds.isNotEmpty) {
+                final List<Post> first = await client.posts.byIds(
+                  ids: [pool.postIds.first],
+                );
+                cover = first.firstOrNull?.preview ?? first.firstOrNull?.sample;
+              }
+            } on Object {
+              final List<Post> first = await client.posts.page(
+                page: 1,
+                limit: 1,
+                query: {'tags': '${r.poolKey} order:pool'},
+              );
+              cover = first.firstOrNull?.preview ?? first.firstOrNull?.sample;
+            }
+          } else if (r.poolKey.startsWith('comic:') ||
+              r.poolKey.startsWith('series:')) {
+            final List<Post> first = await client.posts.page(
+              page: 1,
+              limit: 1,
+              query: {'tags': '${r.poolKey.replaceAll(' ', '_')} order:id'},
+            );
+            cover = first.firstOrNull?.preview ?? first.firstOrNull?.sample;
+            title = poolSubscriptionTitle(r.poolKey);
+          } else {
+            final int id = int.tryParse(r.poolKey.split(':').last) ?? 0;
+            if (id > 0) {
+              final List<Post> first = await client.posts.byIds(ids: [id]);
+              cover = first.firstOrNull?.preview ?? first.firstOrNull?.sample;
+              final String desc =
+                  first.firstOrNull?.description.split('\n').first.trim() ?? '';
+              if (desc.isNotEmpty && desc.length <= 120) title = desc;
+            }
+          }
+          if (cover != null && cover.isNotEmpty) {
+            records[i] = PoolSubscriptionRecord(
+              host: r.host,
+              poolKey: r.poolKey,
+              title: title,
+              artist: r.artist,
+              cover: cover,
+              count: count,
+              url: r.url,
+            );
+            await ContentMarks.instance.updatePoolSubscriptionRecord(
+              records[i],
+            );
+          }
+        } on Object {
+          continue;
+        }
       }
     } on Object catch (_) {}
     if (!mounted) return;

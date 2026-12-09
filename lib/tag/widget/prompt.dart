@@ -13,18 +13,26 @@ Future<void> showTagSearchPrompt({
   required String tag,
 }) {
   final controller = context.read<PostParamsController?>();
+  final Client? client = context.read<Client?>();
   return showPrompt<void>(
     context,
     pinnedHeader: true,
     dialogWidth: 800,
     // A prompt opens in its own route, so the page's controller is out of
     // scope.
-    parentBuilder: (context, child) => controller == null
-        ? child
-        : ChangeNotifierProvider<PostParamsController>.value(
-            value: controller,
-            child: child,
-          ),
+    parentBuilder: (context, child) {
+      Widget result = child;
+      if (controller != null) {
+        result = ChangeNotifierProvider<PostParamsController>.value(
+          value: controller,
+          child: result,
+        );
+      }
+      if (client != null) {
+        result = Provider<Client>.value(value: client, child: result);
+      }
+      return result;
+    },
     header: (context) {
       final canSearch =
           context.read<PostParamsController?>()?.canSearch ?? false;
@@ -36,9 +44,16 @@ Future<void> showTagSearchPrompt({
               MaterialPageRoute(
                 // See TagCard: Philomena tag names hold spaces, and
                 // searches split on whitespace.
-                builder: (context) => PostsPage(
-                  params: PostParams(tags: tag.replaceAll(' ', '_')),
-                ),
+                builder: (context) => client == null
+                    ? PostsPage(
+                        params: PostParams(tags: tag.replaceAll(' ', '_')),
+                      )
+                    : Provider<Client>.value(
+                        value: client,
+                        child: PostsPage(
+                          params: PostParams(tags: tag.replaceAll(' ', '_')),
+                        ),
+                      ),
               ),
             );
           },

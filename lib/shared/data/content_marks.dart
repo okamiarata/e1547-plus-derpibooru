@@ -288,6 +288,17 @@ class ContentMarks {
     await _save();
   }
 
+  /// Backfills cover/title/count of an existing record
+  /// (legacy New Comics records stored without a cover).
+  Future<void> updatePoolSubscriptionRecord(
+    PoolSubscriptionRecord record,
+  ) async {
+    final String key = _key(record.host, record.poolKey);
+    if (!_poolSubs.contains(key)) return;
+    _poolSubRecords[key] = record;
+    await _save();
+  }
+
   Future<void> removePoolSubscription({
     required String host,
     required String poolKey,

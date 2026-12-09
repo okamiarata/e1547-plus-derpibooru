@@ -1,3 +1,4 @@
+import 'package:e1547/client/client.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/tag/tag.dart';
@@ -28,6 +29,7 @@ class TagCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final Client? client = context.read<Client?>();
     return ColoredCard(
       color:
           (category != null
@@ -43,9 +45,20 @@ class TagCard extends StatelessWidget {
           // underscores, which Philomena reads as spaces in tag
           // names. e621 names never hold spaces, so this is a no-op
           // there.
-          builder: (context) => PostsPage(
-            params: PostParams(tags: searchTag ?? tag.replaceAll(' ', '_')),
-          ),
+          builder: (context) => client == null
+              ? PostsPage(
+                  params: PostParams(
+                    tags: searchTag ?? tag.replaceAll(' ', '_'),
+                  ),
+                )
+              : Provider<Client>.value(
+                  value: client,
+                  child: PostsPage(
+                    params: PostParams(
+                      tags: searchTag ?? tag.replaceAll(' ', '_'),
+                    ),
+                  ),
+                ),
         ),
       ),
       onLongPress: () => showTagSearchPrompt(context: context, tag: tag),

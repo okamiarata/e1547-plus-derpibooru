@@ -245,6 +245,13 @@ class ArtistName extends StatelessWidget {
           MaterialPageRoute(
             builder: (context) => isPixivHost(host)
                 ? UserLoadingPage(post.uploaderId)
+                : isTailspaceHost(host)
+                ? Provider<Client>.value(
+                    value: context.read<Client>(),
+                    child: PostsPage(
+                      params: PostParams(tags: 'user:${post.uploaderName}'),
+                    ),
+                  )
                 : UserLoadingPage.name(post.uploaderName ?? ''),
           ),
         ),
