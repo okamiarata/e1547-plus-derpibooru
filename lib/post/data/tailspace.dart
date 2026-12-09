@@ -278,7 +278,13 @@ Post? tailspacePostFromCard(
       preview: cover,
       tags: _tags(general: [if (category != null) category], artist: artist),
       uploaderName: artist,
-      createdAt: DateTime.fromMillisecondsSinceEpoch(0),
+      createdAt:
+          parseServedDate(
+            root.querySelector('time[datetime]')?.attributes['datetime'] ??
+                root.querySelector('[datetime]')?.attributes['datetime'],
+          ) ??
+          parseServedDate(text) ??
+          DateTime.fromMillisecondsSinceEpoch(0),
       score: stars,
       commentCount: comments,
       rating: safeIsh ? Rating.q : Rating.e,
@@ -603,7 +609,13 @@ Post tailspacePostFromDetailHtml(
           artist: link.username,
         ),
         uploaderName: link.username,
-        createdAt: DateTime.fromMillisecondsSinceEpoch(0),
+        createdAt:
+            parseServedDate(
+              root.querySelector('time[datetime]')?.attributes['datetime'] ??
+                  root.querySelector('[datetime]')?.attributes['datetime'],
+            ) ??
+            parseServedDate(text) ??
+            DateTime.fromMillisecondsSinceEpoch(0),
         rating: explicit ? Rating.e : Rating.q,
         description: [title, if (body.isNotEmpty) body].join('\n\n'),
         sources: [link.url, tailspaceArtistUrl(link.username!)],

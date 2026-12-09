@@ -171,6 +171,7 @@ class FeedItem {
     this.mediaUrl,
     this.imageUrl,
     this.published,
+    this.discoveredAt,
     this.kind = FeedItemKind.article,
     this.tags = const [],
     this.isExcerpt = false,
@@ -195,6 +196,10 @@ class FeedItem {
   final String? imageUrl;
 
   final DateTime? published;
+
+  /// Discovery time for undated served-order items: sort key
+  /// only, never displayed as a publication date.
+  final DateTime? discoveredAt;
 
   final FeedItemKind kind;
 
@@ -231,6 +236,7 @@ class FeedItem {
     Object? mediaUrl = _unset,
     Object? imageUrl = _unset,
     Object? published = _unset,
+    Object? discoveredAt = _unset,
     FeedItemKind? kind,
     List<String>? tags,
     bool? isExcerpt,
@@ -247,6 +253,9 @@ class FeedItem {
     published: identical(published, _unset)
         ? this.published
         : published as DateTime?,
+    discoveredAt: identical(discoveredAt, _unset)
+        ? this.discoveredAt
+        : discoveredAt as DateTime?,
     kind: kind ?? this.kind,
     tags: tags ?? this.tags,
     isExcerpt: isExcerpt ?? this.isExcerpt,

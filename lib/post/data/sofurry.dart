@@ -1100,8 +1100,17 @@ bool _anyHasNextPage(Object? value, int depth) {
         : RegExp(r'\b(music|audio|song)\b').hasMatch(hints)
         ? 'Music'
         : null;
+    final DateTime? cardDate =
+        parseServedDate(
+          card.querySelector('time[datetime]')?.attributes['datetime'] ??
+              card.querySelector('[datetime]')?.attributes['datetime'] ??
+              card.attributes['data-date'] ??
+              card.attributes['data-created-at'],
+        ) ??
+        parseServedDate(cardText);
     final Post? post = soFurryPostFromItem({
       'id': id,
+      if (cardDate != null) 'publishedAt': cardDate.toIso8601String(),
       if (title != null && title.trim().isNotEmpty) 'title': title.trim(),
       if (thumb != null) 'thumbUrl': thumb,
       if (type != null) 'type': type,
@@ -1256,7 +1265,15 @@ Post? soFurryPostFromItem(Map<String, dynamic> item) {
       uploaderId: handle == null ? 0 : soFurryUserId(handle),
       uploaderName: handle ?? authorDisplay,
       createdAt: _date(
-        item['publishedAt'] ?? item['createdAt'] ?? item['date'],
+        item['publishedAt'] ??
+            item['published_at'] ??
+            item['createdAt'] ??
+            item['created_at'] ??
+            item['submittedAt'] ??
+            item['submitted_at'] ??
+            item['datePublished'] ??
+            item['timestamp'] ??
+            item['date'],
       ),
       updatedAt: null,
       score: _stat(item, const ['views', 'viewCount', 'score']),

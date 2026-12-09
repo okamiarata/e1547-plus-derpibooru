@@ -33,3 +33,72 @@ abstract final class DateFormatting {
     return DateFormatting.date(date);
   }
 }
+
+/// Parses a date a site actually served in card text/attrs:
+/// ISO timestamps, relative "3 hours ago" / "2d ago", and
+/// English month-name dates. Null when nothing readable —
+/// callers must not invent a publication date.
+DateTime? parseServedDate(String? text, {DateTime? now}) {
+  if (text == null || text.trim().isEmpty) return null;
+  final DateTime base = now ?? DateTime.now();
+  final DateTime? iso = DateTime.tryParse(text.trim());
+  if (iso != null && iso.millisecondsSinceEpoch != 0) return iso;
+  final RegExpMatch? rel = RegExp(
+    r'(\d+)\s*(second|minute|hour|day|week|month|year|min|hr|sec|s|m|h|d|w|y)s?\s+ago',
+    caseSensitive: false,
+  ).firstMatch(text);
+  if (rel != null) {
+    final int n = int.parse(rel.group(1)!);
+    final String unit = rel.group(2)!.toLowerCase();
+    final Duration d = switch (unit) {
+      'second' || 'sec' || 's' => Duration(seconds: n),
+      'minute' || 'min' || 'm' => Duration(minutes: n),
+      'hour' || 'hr' || 'h' => Duration(hours: n),
+      'day' || 'd' => Duration(days: n),
+      'week' || 'w' => Duration(days: 7 * n),
+      'month' => Duration(days: 30 * n),
+      _ => Duration(days: 365 * n),
+    };
+    return base.subtract(d);
+  }
+  if (RegExp(r'\bjust now\b', caseSensitive: false).hasMatch(text)) {
+    return base;
+  }
+  const Map<String, int> months = {
+    'jan': 1,
+    'feb': 2,
+    'mar': 3,
+    'apr': 4,
+    'may': 5,
+    'jun': 6,
+    'jul': 7,
+    'aug': 8,
+    'sep': 9,
+    'oct': 10,
+    'nov': 11,
+    'dec': 12,
+  };
+  final RegExpMatch? named = RegExp(
+    r'(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})',
+    caseSensitive: false,
+  ).firstMatch(text);
+  if (named != null) {
+    return DateTime(
+      int.parse(named.group(3)!),
+      months[named.group(1)!.toLowerCase()]!,
+      int.parse(named.group(2)!),
+    );
+  }
+  final RegExpMatch? named2 = RegExp(
+    r'(\d{1,2})(?:st|nd|rd|th)?\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+(\d{4})',
+    caseSensitive: false,
+  ).firstMatch(text);
+  if (named2 != null) {
+    return DateTime(
+      int.parse(named2.group(3)!),
+      months[named2.group(2)!.toLowerCase()]!,
+      int.parse(named2.group(1)!),
+    );
+  }
+  return null;
+}

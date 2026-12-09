@@ -902,9 +902,15 @@ class _FeedsPageState extends State<FeedsPage> {
     ];
     merged.sort((a, b) {
       final DateTime? da =
-          a.item?.published ?? a.journal?.updatedAt ?? a.story?.updatedAt;
+          a.item?.published ??
+          a.item?.discoveredAt ??
+          a.journal?.updatedAt ??
+          a.story?.updatedAt;
       final DateTime? db =
-          b.item?.published ?? b.journal?.updatedAt ?? b.story?.updatedAt;
+          b.item?.published ??
+          b.item?.discoveredAt ??
+          b.journal?.updatedAt ??
+          b.story?.updatedAt;
       if (da == null && db == null) {
         // Undated items keep feed order — except FurAffinity
         // items, which NEVER carry a date (list figures have

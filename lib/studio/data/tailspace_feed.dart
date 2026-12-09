@@ -16,22 +16,37 @@ List<FeedItem> tailspaceFeedItemsFromHtml(String html) {
     ...tailspaceListPageFromHtml(html).posts,
   ];
   final Set<String> seen = {};
-  return [
-    for (final Post post in posts)
-      if (post.sources.isNotEmpty && seen.add(post.sources.first))
-        FeedItem(
-          title: post.description.split('\n').first.trim().isEmpty
-              ? 'Tailspace update'
-              : post.description.split('\n').first.trim(),
-          link: post.sources.first,
-          summary: post.description,
-          imageUrl: post.preview,
-          nsfw: post.rating != Rating.s,
-          tags: [for (final List<String> v in post.tags.values) ...v],
-          feedTitle: tailspaceFeedTitle,
-          feedUrl: tailspaceFeedUrl,
-        ),
-  ];
+  final List<FeedItem> items = [];
+  for (final Post post in posts) {
+    if (post.sources.isEmpty || !seen.add(post.sources.first)) continue;
+    final List<String> lines = post.description
+        .split('\n')
+        .map((l) => l.trim())
+        .where((l) => l.isNotEmpty)
+        .toList();
+    final String title = lines.isEmpty ? 'Tailspace update' : lines.first;
+    final List<String> rest = [
+      for (final String line in lines.skip(1))
+        if (line != title && !RegExp(r'^\d+ pages?$').hasMatch(line)) line,
+    ];
+    items.add(
+      FeedItem(
+        title: title,
+        link: post.sources.first,
+        summary: rest.isEmpty ? null : rest.join('\n'),
+        imageUrl: post.preview,
+        published: post.createdAt.millisecondsSinceEpoch == 0
+            ? null
+            : post.createdAt,
+        discoveredAt: DateTime.now().subtract(Duration(seconds: items.length)),
+        nsfw: post.rating != Rating.s,
+        tags: [for (final List<String> v in post.tags.values) ...v],
+        feedTitle: tailspaceFeedTitle,
+        feedUrl: tailspaceFeedUrl,
+      ),
+    );
+  }
+  return items;
 }
 
 Future<List<FeedItem>> fetchTailspaceFeed({

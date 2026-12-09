@@ -121,6 +121,7 @@ String _escapeHtml(String value) => value
 /// content, cover image for the card and the Gallery viewer.
 FeedItem soFurryPostToFeedItem(
   Post post, {
+  int servedIndex = 0,
   SoFurryFeedVariant variant = const SoFurryFeedVariant(
     id: 'submissions',
     title: soFurryFeedTitle,
@@ -156,6 +157,7 @@ FeedItem soFurryPostToFeedItem(
     published: post.createdAt.millisecondsSinceEpoch == 0
         ? null
         : post.createdAt,
+    discoveredAt: DateTime.now().subtract(Duration(seconds: servedIndex)),
     nsfw: post.rating != Rating.s,
     tags: [for (final List<String> v in post.tags.values) ...v],
     feedTitle: variant.title,
@@ -173,14 +175,18 @@ List<FeedItem> soFurryFeedItemsFromPayload(
       ? soFurryListPageFromHtml(payload)
       : soFurryListPageFromJson(payload);
   final Set<String> seen = {};
-  return [
-    for (final Post post in parsed.posts)
-      if (post.sources.isNotEmpty && seen.add(post.sources.first))
-        soFurryPostToFeedItem(
-          post,
-          variant: variant ?? soFurryFeedVariants.first,
-        ),
-  ];
+  final List<FeedItem> items = [];
+  for (final Post post in parsed.posts) {
+    if (post.sources.isEmpty || !seen.add(post.sources.first)) continue;
+    items.add(
+      soFurryPostToFeedItem(
+        post,
+        servedIndex: items.length,
+        variant: variant ?? soFurryFeedVariants.first,
+      ),
+    );
+  }
+  return items;
 }
 
 /// Fetches one follows-feed variant with the website-session
@@ -251,7 +257,9 @@ Future<List<FeedItem>> fetchSoFurryFeed({
     int added = 0;
     for (final Post post in parsed.posts) {
       if (post.sources.isEmpty || !seen.add(post.sources.first)) continue;
-      items.add(soFurryPostToFeedItem(post, variant: feed));
+      items.add(
+        soFurryPostToFeedItem(post, servedIndex: items.length, variant: feed),
+      );
       added++;
     }
     if (added == 0 || !parsed.hasNextPage) break;
