@@ -261,20 +261,15 @@ class _LoreWikiPageState extends State<LoreWikiPage> {
                           ),
                         );
                       }
-                      return GridView.builder(
+                      return ListView.builder(
                         padding: LimitedWidthLayout.of(
                           context,
                         ).padding.add(defaultActionListPadding),
-                        gridDelegate:
-                            const SliverGridDelegateWithFixedCrossAxisCount(
-                              crossAxisCount: 2,
-                              mainAxisSpacing: 8,
-                              crossAxisSpacing: 8,
-                              childAspectRatio: 1.4,
-                            ),
                         itemCount: entries.length,
-                        itemBuilder: (context, index) =>
-                            _loreTile(entries[index]),
+                        itemBuilder: (context, index) => Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: _loreTile(entries[index]),
+                        ),
                       );
                     },
                   ),
@@ -328,51 +323,21 @@ class _LoreWikiPageState extends State<LoreWikiPage> {
   }
 
   Widget _loreTile(LoreEntry entry) {
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => _openDetail(entry),
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const Icon(Icons.menu_book, size: 18),
-                  const SizedBox(width: 6),
-                  Chip(
-                    label: Text(entry.source.label),
-                    visualDensity: VisualDensity.compact,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                entry.title,
-                style: Theme.of(context).textTheme.titleMedium,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-              if (entry.plainText.isNotEmpty) ...[
-                const SizedBox(height: 4),
-                Expanded(
-                  child: Text(
-                    cleanWikiExcerpt(entry.plainText),
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ),
-              ],
-              Text(
-                DateFormatting.named(entry.updatedAt),
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ],
-          ),
-        ),
-      ),
+    // Same shared wiki Card as Feeds Wikis / Gallery Wiki /
+    // Journal: cover first, like + "+" actions, no reorder
+    // on like (entry order is the stored order).
+    return WikiArticleCard(
+      key: ValueKey('lore-${entry.id}'),
+      title: entry.title,
+      wikiName: entry.sourceUrl == null
+          ? entry.source.label
+          : '${entry.source.label} · '
+                '${Uri.tryParse(entry.sourceUrl!)?.host ?? entry.sourceUrl}',
+      url: entry.sourceUrl ?? 'lore://${entry.id}',
+      summary: entry.plainText,
+      imageUrl: entry.coverImageUrl,
+      footerText: DateFormatting.named(entry.updatedAt),
+      onTap: () => _openDetail(entry),
     );
   }
 }

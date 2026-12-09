@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:e1547/studio/data/chrome_images.dart';
 import 'package:e1547/studio/data/journal_block.dart';
 import 'package:flutter/foundation.dart';
 
@@ -138,6 +139,22 @@ class LoreEntry {
 
   /// The entry's plain text — its text blocks joined — for
   /// previews and search.
+  /// Card cover: first valid content image, never chrome.
+  String? get coverImageUrl {
+    for (final JournalBlock block in blocks) {
+      if (block.type != JournalBlockType.image) continue;
+      final String url = block.imageValue;
+      if (url.isEmpty || isChromeImageUrl(url)) continue;
+      final int? width = block.imageWidth;
+      final int? height = block.imageHeight;
+      if ((width != null && width <= 64) || (height != null && height <= 48)) {
+        continue;
+      }
+      return url;
+    }
+    return null;
+  }
+
   String get plainText => blocks
       .where((block) => block.type == JournalBlockType.text)
       .map((block) => block.text)
