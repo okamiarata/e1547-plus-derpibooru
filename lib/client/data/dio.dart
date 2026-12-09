@@ -515,6 +515,38 @@ Dio createDefaultDio(
       }
       final int status = response.statusCode ?? 0;
       if (status < 200 || status >= 400 || pixivResponseChallenged(response)) {
+        // Transport-stripped signed read still challenged:
+        // public reads fall back to guest (no PHPSESSID, no
+        // transport), stored session untouched (phone
+        // 2026-12-09: saved session + challenge-page).
+        if (!guestFallback &&
+            options.method.toUpperCase() == 'GET' &&
+            !options.uri.path.contains('bookmarks') &&
+            options.uri.queryParameters['mode'] != 'r18') {
+          final Map<String, String> cookies = parseCookieHeader(stripped)
+            ..remove('PHPSESSID');
+          try {
+            final Response guest = await dio.fetch(
+              options.copyWith(
+                headers: {
+                  ...options.headers,
+                  HttpHeaders.cookieHeader: cookies.entries
+                      .map((entry) => '${entry.key}=${entry.value}')
+                      .join('; '),
+                },
+                extra: {...options.extra, 'pixivTransportRetry': true},
+              ),
+            );
+            final int guestStatus = guest.statusCode ?? 0;
+            if (guestStatus >= 200 &&
+                guestStatus < 400 &&
+                !pixivResponseChallenged(guest)) {
+              return guest;
+            }
+          } on Object {
+            return null;
+          }
+        }
         return null;
       }
       // Proof: Pixiv answers without the transport cookies.
