@@ -79,13 +79,15 @@ Post _post({
   required String description,
   required List<String> sources,
   required Relationships relationships,
+  int width = 400,
+  int height = 400,
 }) => Post(
   id: id,
   file: file,
   sample: sample,
   preview: preview,
-  width: 400,
-  height: 400,
+  width: width,
+  height: height,
   ext: _extensionOf(file),
   size: 0,
   variants: null,
@@ -373,6 +375,20 @@ List<Post> tailspaceComicPostsFromDetailHtml(
 
   final List<String> pageHashes = [];
   final Set<String> seenHashes = {};
+  // Real page dimensions when the page markup carries them:
+  // the reader must not fall back to a square 400x400 box.
+  final Map<String, ({int width, int height})> pageSizes = {};
+  for (final img in doc.querySelectorAll('img')) {
+    final String src = img.attributes['src'] ?? '';
+    final RegExpMatch? match = RegExp(
+      'pics\\.tailspace\\.com/comics/$comicId/([A-Za-z0-9_-]+)-mini\\.(?:jpg|webp)',
+    ).firstMatch(src);
+    final int? w = int.tryParse(img.attributes['width'] ?? '');
+    final int? h = int.tryParse(img.attributes['height'] ?? '');
+    if (match != null && w != null && h != null && w > 0 && h > 0) {
+      pageSizes[match.group(1)!] = (width: w, height: h);
+    }
+  }
   final RegExp pagePattern = RegExp(
     'pics\\.tailspace\\.com/comics/$comicId/([A-Za-z0-9_-]+)-mini\\.(?:jpg|webp)',
   );
@@ -439,6 +455,8 @@ List<Post> tailspaceComicPostsFromDetailHtml(
           hasActiveChildren: null,
           children: const [],
         ),
+        width: pageSizes[pageHashes[i]]?.width ?? 400,
+        height: pageSizes[pageHashes[i]]?.height ?? 400,
       ),
   ];
 }

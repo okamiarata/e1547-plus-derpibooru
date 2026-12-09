@@ -1,5 +1,6 @@
 import 'dart:math';
 
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/markup/markup.dart';
@@ -9,6 +10,7 @@ import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/data/links.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 
 class PostImageTile extends StatelessWidget {
   const PostImageTile({
@@ -20,6 +22,7 @@ class PostImageTile extends StatelessWidget {
     this.withLowRes,
     this.onTap,
     this.bottomBar,
+    this.rectangular = false,
   });
 
   final Post post;
@@ -29,6 +32,9 @@ class PostImageTile extends StatelessWidget {
   final bool? showProgress;
   final bool? withLowRes;
   final Widget? bottomBar;
+
+  /// Square corners (pool reader pages): no cut corners.
+  final bool rectangular;
 
   @override
   Widget build(BuildContext context) {
@@ -48,6 +54,7 @@ class PostImageTile extends StatelessWidget {
     }
     return Card(
       clipBehavior: Clip.antiAlias,
+      shape: rectangular ? const RoundedRectangleBorder() : null,
       child: SelectionItemOverlay(
         item: post,
         child: Stack(
@@ -313,20 +320,83 @@ class PostTile extends StatelessWidget {
   }
 }
 
-class PostComicTile extends StatelessWidget {
+/// One pool page in the large-image reader: full page at the
+/// available width, natural aspect, never cropped. Sources
+/// without real dimensions (Tailspace pages arrive 400x400)
+/// used to render in a square box with BoxFit.cover, cutting
+/// vertical pages top and bottom; the page image itself is
+/// resolved for its intrinsic aspect instead.
+class PostComicTile extends StatefulWidget {
   const PostComicTile({super.key, required this.post});
 
   final Post post;
 
   @override
+  State<PostComicTile> createState() => _PostComicTileState();
+}
+
+class _PostComicTileState extends State<PostComicTile> {
+  double? _intrinsicAspect;
+  ImageStream? _stream;
+  late final ImageStreamListener _listener = ImageStreamListener((image, _) {
+    final double aspect = image.image.width / image.image.height;
+    image.dispose();
+    if (mounted && aspect > 0 && aspect != _intrinsicAspect) {
+      setState(() => _intrinsicAspect = aspect);
+    }
+  }, onError: (_, _) {});
+
+  String? get _probeUrl =>
+      widget.post.sample ?? widget.post.preview ?? widget.post.file;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _resolve();
+  }
+
+  @override
+  void didUpdateWidget(PostComicTile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.post.id != widget.post.id ||
+        oldWidget.post.sample != widget.post.sample) {
+      _intrinsicAspect = null;
+      _resolve();
+    }
+  }
+
+  void _resolve() {
+    _stream?.removeListener(_listener);
+    _stream = null;
+    final String? url = _probeUrl;
+    if (url == null || widget.post.type == PostType.video) return;
+    _stream = CachedNetworkImageProvider(
+      url,
+      headers: mediaHttpHeaders(url),
+      cacheManager: context.read<BaseCacheManager>(),
+    ).resolve(createLocalImageConfiguration(context))..addListener(_listener);
+  }
+
+  @override
+  void dispose() {
+    _stream?.removeListener(_listener);
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final Post post = widget.post;
+    final double aspect =
+        _intrinsicAspect ?? (post.height > 0 ? post.width / post.height : 1);
     return AspectRatio(
-      aspectRatio: post.width / post.height,
+      aspectRatio: aspect,
       child: PostImageTile(
         post: post,
         size: post.type == PostType.video
             ? PostImageSize.sample
             : PostImageSize.file,
+        fit: BoxFit.contain,
+        rectangular: true,
         withLowRes: true,
         showProgress: false,
         onTap: () => defaultPushPostDetail(context, post),

@@ -109,6 +109,18 @@ void main() {
       expect(tailspaceDecodeChildPostId(childIds.first)?.pageIndex, 0);
     });
 
+    test('page dimensions come from img width/height', () {
+      final List<Post> posts = tailspaceComicPostsFromDetailHtml(
+        load('detail.html').replaceAll(
+          '<img src="https://pics.tailspace.com/comics/7739/aaa111-mini.jpg" alt="page 1">',
+          '<img src="https://pics.tailspace.com/comics/7739/aaa111-mini.jpg" '
+              'width="800" height="1200" alt="page 1">',
+        ),
+      );
+      expect(posts[1].width, 800);
+      expect(posts[1].height, 1200);
+    });
+
     test('Safe-ish detail is questionable, never safe', () {
       final List<Post> posts = tailspaceComicPostsFromDetailHtml(
         load('detail.html').replaceAll('Rating Explicit', 'Rating Safe-ish'),
