@@ -477,9 +477,26 @@ Dio createDefaultDio(
       if (options.extra['pixivTransportRetry'] == true) return null;
       if (!isPixivHost(options.uri.host)) return null;
       final String? sent = options.headers[HttpHeaders.cookieHeader] as String?;
-      final String? stripped = cookieHeaderWithoutPixivTransport(
-        sent ?? dio.options.headers[HttpHeaders.cookieHeader] as String?,
-      );
+      final String? current =
+          sent ?? dio.options.headers[HttpHeaders.cookieHeader] as String?;
+      String? stripped = cookieHeaderWithoutPixivTransport(current);
+      bool guestFallback = false;
+      if (stripped == null &&
+          options.method.toUpperCase() == 'GET' &&
+          !options.uri.path.contains('bookmarks') &&
+          options.uri.queryParameters['mode'] != 'r18' &&
+          hasPixivSession({HttpHeaders.cookieHeader: current ?? ''})) {
+        // Signed reads challenged while guest passes (phone
+        // 2026-12-09): retry public reads without PHPSESSID.
+        // The stored session is kept untouched for
+        // R18/bookmarks; nothing is persisted from this retry.
+        final Map<String, String> cookies = parseCookieHeader(current)
+          ..remove('PHPSESSID');
+        stripped = cookies.entries
+            .map((entry) => '${entry.key}=${entry.value}')
+            .join('; ');
+        guestFallback = true;
+      }
       if (stripped == null) return null;
       final RequestOptions retryOptions = options.copyWith(
         headers: {...options.headers, HttpHeaders.cookieHeader: stripped},
@@ -504,9 +521,11 @@ Dio createDefaultDio(
       // Keep the stripped header live and persisted; the fold
       // below may immediately add back a fresh www-minted
       // clearance from this very response.
-      dio.options.headers[HttpHeaders.cookieHeader] = stripped;
-      persistPixivCookie(stripped);
-      foldPixivSetCookies(response);
+      if (!guestFallback) {
+        dio.options.headers[HttpHeaders.cookieHeader] = stripped;
+        persistPixivCookie(stripped);
+        foldPixivSetCookies(response);
+      }
       return response;
     }
 
