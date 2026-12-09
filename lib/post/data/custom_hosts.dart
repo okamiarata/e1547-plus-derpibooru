@@ -125,7 +125,22 @@ List<String> _mediaIn(Element root, String pageUrl) {
     final String? url = _elementMedia(element, pageUrl);
     if (url != null && seen.add(url)) media.add(url);
   }
-  return media;
+  // Flutter cannot decode AVIF (Commissions.gg derived
+  // thumbnails broke as warning tiles, 2026-12-08): any
+  // decodable rendition of the same card wins.
+  int rank(String url) {
+    final String lower = url.toLowerCase();
+    if (lower.contains('.avif')) return 2;
+    if (RegExp(r'\.(mp4|webm|mov)(\?|$)').hasMatch(lower)) return 1;
+    return 0;
+  }
+
+  final List<MapEntry<int, String>> indexed = media.asMap().entries.toList()
+    ..sort((a, b) {
+      final int byRank = rank(a.value).compareTo(rank(b.value));
+      return byRank != 0 ? byRank : a.key.compareTo(b.key);
+    });
+  return [for (final MapEntry<int, String> e in indexed) e.value];
 }
 
 Rating _ratingFor(CustomHostSource source, String text) {
@@ -182,38 +197,52 @@ Post _post({
   int height = 640,
   int score = 0,
   int commentCount = 0,
-}) => Post(
-  id: registerCustomHostPostUrl(source, url),
-  file: file,
-  sample: file,
-  preview: preview ?? file,
-  width: width > 0 ? width : 640,
-  height: height > 0 ? height : 640,
-  ext: _extensionOf(file),
-  size: 0,
-  variants: null,
-  tags: tags,
-  uploaderId: 0,
-  uploaderName: uploaderName,
-  createdAt: createdAt,
-  updatedAt: null,
-  score: score,
-  vote: null,
-  isDeleted: false,
-  rating: rating,
-  favCount: 0,
-  isFavorited: false,
-  commentCount: commentCount,
-  description: description,
-  sources: [url],
-  pools: const [],
-  relationships: const Relationships(
-    parentId: null,
-    hasChildren: false,
-    hasActiveChildren: false,
-    children: [],
-  ),
-);
+}) {
+  // YCH.art NSFW-off filtering keys on the `nsfw` tag: an
+  // explicit-rated YCH post must always carry it.
+  final Map<String, List<String>> effectiveTags =
+      source.id == CustomHostSourceId.ychArt && rating == Rating.e
+      ? {
+          ...tags,
+          'general': [
+            ...?tags['general'],
+            if (!(tags['general'] ?? const []).contains('nsfw')) 'nsfw',
+          ],
+        }
+      : tags;
+  return Post(
+    id: registerCustomHostPostUrl(source, url),
+    file: file,
+    sample: file,
+    preview: preview ?? file,
+    width: width > 0 ? width : 640,
+    height: height > 0 ? height : 640,
+    ext: _extensionOf(file),
+    size: 0,
+    variants: null,
+    tags: effectiveTags,
+    uploaderId: 0,
+    uploaderName: uploaderName,
+    createdAt: createdAt,
+    updatedAt: null,
+    score: score,
+    vote: null,
+    isDeleted: false,
+    rating: rating,
+    favCount: 0,
+    isFavorited: false,
+    commentCount: commentCount,
+    description: description,
+    sources: [url],
+    pools: const [],
+    relationships: const Relationships(
+      parentId: null,
+      hasChildren: false,
+      hasActiveChildren: false,
+      children: [],
+    ),
+  );
+}
 
 DateTime _dateOf(Object? value) =>
     DateTime.tryParse(_clean(value)) ??
@@ -417,22 +446,28 @@ Post? _postFromEmbeddedMap(
   if (link == null || link.kind != 'post' || link.source.id != source.id) {
     return null;
   }
-  String? image = _absolutize(
-    _stringField(map, const [
-      'image',
-      'thumbnail',
-      'thumbnailUrl',
-      'thumbnail_url',
-      'cover',
-      'coverImage',
-      'preview',
-      'previewImage',
-      'media',
-      'file',
-      'src',
-    ]),
-    pageUrl,
-  );
+  String? image;
+  for (final String key in const [
+    'image',
+    'thumbnail',
+    'thumbnailUrl',
+    'thumbnail_url',
+    'cover',
+    'coverImage',
+    'preview',
+    'previewImage',
+    'media',
+    'file',
+    'src',
+  ]) {
+    final String? candidate = _absolutize(_stringField(map, [key]), pageUrl);
+    if (candidate == null) continue;
+    image ??= candidate;
+    if (!candidate.toLowerCase().contains('.avif')) {
+      image = candidate;
+      break;
+    }
+  }
   if (image == null || !_isMediaUrl(image) || _isChromeImage(image)) {
     return null;
   }
@@ -714,6 +749,22 @@ Post? customHostPostFromDetailHtml(
     }
   }
   final String scopeText = _clean(scope.text);
+  if (source.id == CustomHostSourceId.vgen) {
+    // Sensitive Content categories drive the NSFW-off rule:
+    // keep the exact category text as tags.
+    for (final String category in const [
+      'Sexually suggestive (18+)',
+      'Sexual nudity (18+)',
+      'Gore / heavy violence (18+)',
+      'Revealing clothes',
+      'Artistic nudity',
+      'Blood',
+    ]) {
+      if (scopeText.toLowerCase().contains(category.toLowerCase())) {
+        general.add(category);
+      }
+    }
+  }
   for (final MapEntry<String, List<String>> entry in _creditsFromText(
     scopeText,
   ).entries) {
@@ -742,6 +793,13 @@ Post? customHostPostFromDetailHtml(
       listPost != null &&
       listPost.createdAt.millisecondsSinceEpoch != 0) {
     createdAt = listPost.createdAt;
+  }
+  if (createdAt.millisecondsSinceEpoch == 0) {
+    // Epoch marks a list partial; a detail page that simply
+    // publishes no date (YCH.art auctions) must still finish
+    // loading instead of holding the skeleton forever
+    // (phone evidence 2026-12-08). 1ms = completed, unknown.
+    createdAt = DateTime.fromMillisecondsSinceEpoch(1, isUtc: true);
   }
 
   final Map<String, List<String>> tags = _tagMap({
@@ -875,6 +933,112 @@ CustomHostException _customHostStatusError(
   ),
 };
 
+/// One YCH.art front-page JSON page (`/?page=N&action=list`,
+/// the site's own Show-more/scroll loader): auctions with
+/// artist username, rating (2+ is NSFW) and CDN image name.
+List<Post> ychArtListPageFromJson(CustomHostSource source, String body) {
+  final Object? decoded = jsonDecode(body);
+  if (decoded is! Map) return const [];
+  final Object? auctions = decoded['auctions'];
+  if (auctions is! List) return const [];
+  final List<Post> posts = [];
+  for (final Object? item in auctions) {
+    if (item is! Map) continue;
+    final String path = _clean(item['path']);
+    final String username = _clean(item['username']);
+    final String image = _clean(item['image']);
+    if (path.isEmpty || username.isEmpty || image.isEmpty) continue;
+    final bool customThumb = item['custom_thumbnail'] == 1;
+    final String file =
+        'https://cdn.ych.art/${customThumb ? 'thumbnails' : 'auctions'}'
+        '/$username/$image';
+    final int ratingValue = item['rating'] is num
+        ? (item['rating'] as num).round()
+        : 1;
+    posts.add(
+      _post(
+        source: source,
+        url: '${source.baseUrl}/auction/$path',
+        file: file,
+        preview: '$file?class=thumbnail',
+        tags: _tagMap({
+          'general': [
+            if (item['categories'] is List)
+              for (final Object? c in item['categories'] as List) _clean(c),
+            if (ratingValue > 1) 'nsfw',
+          ],
+          'artist': [username],
+        }),
+        uploaderName: username,
+        createdAt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+        rating: ratingValue > 1 ? Rating.e : Rating.q,
+        description: _description(
+          title: _clean(item['title']),
+          body: _clean(item['blurb']),
+        ),
+      ),
+    );
+  }
+  return posts;
+}
+
+/// One FurYCH listings API page (`/api/listings?page=N`, the
+/// site's own infinite-scroll loader).
+List<Post> furYchListPageFromJson(CustomHostSource source, String body) {
+  final Object? decoded = jsonDecode(body);
+  if (decoded is! Map) return const [];
+  final Object? data = decoded['data'];
+  if (data is! List) return const [];
+  final List<Post> posts = [];
+  for (final Object? item in data) {
+    if (item is! Map) continue;
+    final String id = _clean(item['id']);
+    if (id.isEmpty) continue;
+    final Object? profiles = item['profiles'];
+    final String? username = profiles is Map
+        ? _clean(profiles['username'])
+        : null;
+    String? image;
+    final Object? images = item['ych_images'];
+    if (images is List) {
+      for (final Object? img in images) {
+        if (img is Map && img['is_primary'] == true) {
+          image = _clean(img['thumbnail_url']);
+          break;
+        }
+      }
+      if ((image == null || image.isEmpty) && images.isNotEmpty) {
+        final Object? first = images.first;
+        if (first is Map) image = _clean(first['thumbnail_url']);
+      }
+    }
+    if (image == null || image.isEmpty) continue;
+    final bool nsfw = item['is_nsfw'] == true;
+    posts.add(
+      _post(
+        source: source,
+        url: '${source.baseUrl}/en/listings/$id',
+        file: image,
+        preview: image,
+        tags: _tagMap({
+          'general': [
+            _clean(item['category']),
+            if (item['tags'] is List)
+              for (final Object? t in item['tags'] as List) _clean(t),
+            if (nsfw) 'nsfw',
+          ],
+          if (username != null && username.isNotEmpty) 'artist': [username],
+        }),
+        uploaderName: username,
+        createdAt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+        rating: nsfw ? Rating.e : Rating.q,
+        description: _description(title: _clean(item['title'])),
+      ),
+    );
+  }
+  return posts;
+}
+
 /// One sequential, human-paced page read. Only the source's
 /// own host (plus YCH.Commishes' portfolio subdomain, without
 /// cookies) may be read; stored cookies are sent only to the
@@ -930,6 +1094,8 @@ Future<String> customHostHtmlGet(
         cancelToken: cancelToken,
         options: Options(
           responseType: ResponseType.plain,
+          connectTimeout: const Duration(seconds: 12),
+          receiveTimeout: const Duration(seconds: 15),
           validateStatus: (status) => status != null && status < 500,
           headers: {
             'Accept': 'text/html,application/xhtml+xml',

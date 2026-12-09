@@ -3512,7 +3512,7 @@ class PostClient {
           'browse|${translated.text}|${translated.rating}|'
           '${translated.writingOnly}';
       final Set<int> seen = _soFurrySeenIds.putIfAbsent(key, () => {});
-      seen.clear();
+      if (pageNumber <= 1) seen.clear();
       final parsed = await soFurryBrowsePage(
         dio,
         text: translated.text,
@@ -3542,7 +3542,7 @@ class PostClient {
         '$tab|$handle|${translated.folderId}|${translated.rating}|'
         '${translated.writingOnly}';
     final Set<int> seen = _soFurrySeenIds.putIfAbsent(key, () => {});
-    seen.clear();
+    if (pageNumber <= 1) seen.clear();
     final Object? payload = await soFurryJsonGet(
       dio,
       '$soFurryBaseUrl/api/profile',
@@ -3621,7 +3621,7 @@ class PostClient {
     };
     final String key = '$url|${translated.tags}|${translated.rating}';
     final Set<int> seen = _anthroArtSeenIds.putIfAbsent(key, () => {});
-    seen.clear();
+    if (pageNumber <= 1) seen.clear();
     final String html = await anthroArtHtmlGet(
       dio,
       url,
@@ -3735,7 +3735,7 @@ class PostClient {
         '${translated.name}|${translated.species}|'
         '${translated.builders}|${translated.owners}|$perPage';
     final Set<int> seen = _fursuitDbSeenIds.putIfAbsent(key, () => {});
-    seen.clear();
+    if (pageNumber <= 1) seen.clear();
     final String html = await fursuitDbHtmlGet(
       dio,
       '$fursuitDbBaseUrl/',
@@ -3857,7 +3857,7 @@ class PostClient {
         '${translated.kind}|${translated.text}|${translated.artist}|'
         '${translated.tagId}|${translated.rating}|${translated.sort}';
     final Set<int> seen = _tailspaceSeenIds.putIfAbsent(key, () => {});
-    seen.clear();
+    if (pageNumber <= 1) seen.clear();
     final String html = await tailspaceHtmlGet(
       dio,
       artistPage
@@ -4084,10 +4084,13 @@ class PostClient {
     return post;
   }
 
-  /// One honest page per search: pagination parameters are
-  /// not verified for these hosts, so page 2+ is empty
-  /// instead of a duplicate loop. Plain words without a
-  /// verified site search filter the fetched page locally.
+  /// Custom Host search with real pagination where the site
+  /// has one: YCH.art's front page loads more through its
+  /// own `/?page=N&action=list` JSON; other hosts get the
+  /// conventional `?page=N` on the same public page, deduped
+  /// across the walk so a host that ignores the parameter
+  /// ends honestly instead of looping duplicates. Plain
+  /// words without a verified site search filter locally.
   Future<List<Post>> _searchCustomHost({
     int? page,
     int? limit,
@@ -4096,41 +4099,66 @@ class PostClient {
   }) async {
     final CustomHostSource source = _customHostSource!;
     final int pageNumber = page ?? 1;
-    if (pageNumber > 1) return [];
     final CustomHostSearchPlan plan = customHostSearchPlan(
       source,
       query?['tags'] ?? '',
       fallbackUsername: identity.username,
     );
     if (plan.detailUrl != null) {
+      if (pageNumber > 1) return [];
       final int id = registerCustomHostPostUrl(source, plan.detailUrl!);
       return [await _getCustomHost(id, cancelToken: cancelToken)];
     }
+    final bool ychBrowse =
+        source.id == CustomHostSourceId.ychArt &&
+        plan.artist == null &&
+        plan.url == '${source.baseUrl}/';
+    final bool furYchBrowse =
+        source.id == CustomHostSourceId.furYch &&
+        plan.artist == null &&
+        plan.url == '${source.baseUrl}/en/listings';
+    final String pageUrl = pageNumber <= 1
+        ? plan.url
+        : ychBrowse
+        ? '${source.baseUrl}/?page=$pageNumber&action=list'
+        : furYchBrowse
+        ? '${source.baseUrl}/api/listings?page=$pageNumber'
+        : '${plan.url}${plan.url.contains('?') ? '&' : '?'}page=$pageNumber';
     final String html = await customHostHtmlGet(
       dio,
       source,
-      plan.url,
+      pageUrl,
       identityHeaders: identity.headers,
       cancelToken: cancelToken,
     );
-    final List<Post> parsed = customHostListPageFromHtml(
-      source,
-      html,
-      pageUrl: plan.url,
-      artistHint: plan.artist,
-    );
+    final List<Post> parsed = ychBrowse && pageNumber > 1
+        ? ychArtListPageFromJson(source, html)
+        : furYchBrowse && pageNumber > 1
+        ? furYchListPageFromJson(source, html)
+        : customHostListPageFromHtml(
+            source,
+            html,
+            pageUrl: plan.url,
+            artistHint: plan.artist,
+          );
     for (final Post post in parsed) {
       _customHostPosts[post.id] = post;
     }
-    if (parsed.isEmpty &&
+    if (pageNumber <= 1 &&
+        parsed.isEmpty &&
         plan.localTerms.isEmpty &&
         plan.artist == null &&
         plan.rating == null) {
       throw CustomHostException(
-        '${source.name} answered, but no readable listings '
-        'were found on that page. Guest reading may be '
-        'walled here; reconnect the website session from '
-        'Edit account or try again later.',
+        source.id == CustomHostSourceId.furTrack
+            ? 'FurTrack answered with its JavaScript app shell, '
+                  'which carries no readable listings for a '
+                  'guest reader. Try a user:<handle> gallery or '
+                  'a furtrack.com post link instead.'
+            : '${source.name} answered, but no readable listings '
+                  'were found on that page. Guest reading may be '
+                  'walled here; reconnect the website session '
+                  'from Edit account or try again later.',
       );
     }
     bool matches(Post post) {
@@ -4159,7 +4187,7 @@ class PostClient {
         '${plan.url}|${plan.localTerms.join(' ')}|'
         '${plan.rating}|${plan.sort}';
     final Set<int> seen = _customHostSeenIds.putIfAbsent(key, () => {});
-    seen.clear();
+    if (pageNumber <= 1) seen.clear();
     return filtered
         .where((post) => seen.add(post.id))
         .take(limit ?? 64)

@@ -391,6 +391,74 @@ void main() {
       expect(post.description, contains('Photographer: summer_rine'));
     });
 
+    test('YCH.art detail without a date completes with nsfw tag', () {
+      final CustomHostSource ych = source(CustomHostSourceId.ychArt);
+      const String html = '''
+<html><head>
+<meta property="og:title" content="Bondage YCH">
+<meta property="og:image" content="https://cdn.ych.art/auctions/artist/x.png">
+</head><body><main>
+<a href="/user/someartist">someartist</a>
+<p>NSFW auction, furry</p>
+</main></body></html>''';
+      final Post? post = customHostPostFromDetailHtml(
+        ych,
+        html,
+        url: 'https://ych.art/auction/123',
+      );
+      expect(post, isNotNull);
+      // Completed detail: no infinite skeleton (2026-12-08).
+      expect(isCustomHostPartialPost(post!), isFalse);
+      expect(post.uploaderName, 'someartist');
+      expect(post.tags['artist'], contains('someartist'));
+      expect(post.allTags, contains('nsfw'));
+      expect(post.description, contains('Bondage YCH'));
+    });
+
+    test('YCH.art JSON list page maps auctions', () {
+      final CustomHostSource ych = source(CustomHostSourceId.ychArt);
+      final List<Post> posts = ychArtListPageFromJson(
+        ych,
+        '{"result":"success","auctions":['
+        '{"path":284213,"title":"A YCH","blurb":"anim",'
+        '"username":"onnni8","rating":2,"image":"a.gif",'
+        '"custom_thumbnail":0,"categories":["furry"]},'
+        '{"path":284214,"title":"Safe YCH","username":"bob",'
+        '"rating":1,"image":"b.png","custom_thumbnail":1,'
+        '"categories":["pony"]}]}',
+      );
+      expect(posts, hasLength(2));
+      expect(posts.first.sources.first, 'https://ych.art/auction/284213');
+      expect(posts.first.uploaderName, 'onnni8');
+      expect(posts.first.file, contains('cdn.ych.art/auctions/onnni8/a.gif'));
+      expect(posts.first.allTags, contains('nsfw'));
+      expect(posts.last.file, contains('cdn.ych.art/thumbnails/bob/b.png'));
+      expect(posts.last.allTags, isNot(contains('nsfw')));
+    });
+
+    test('VGen detail completes with sensitive category tags', () {
+      final CustomHostSource vgen = source(CustomHostSourceId.vgen);
+      const String html = '''
+<html><head>
+<meta property="og:title" content="YCH slot">
+<meta property="og:image" content="https://storage.vgen.co/x.webp">
+</head><body><main>
+<a href="/someartist">someartist</a>
+<p>Sensitive Content: Sexual nudity (18+)</p>
+</main></body></html>''';
+      final Post? post = customHostPostFromDetailHtml(
+        vgen,
+        html,
+        url: 'https://vgen.co/someartist/service/ych/abc',
+      );
+      expect(post, isNotNull);
+      expect(isCustomHostPartialPost(post!), isFalse);
+      expect(
+        post.allTags.join(' ').toLowerCase(),
+        contains('sexual_nudity_18'),
+      );
+    });
+
     test('embedded JSON detail candidate maps when link is real', () {
       final CustomHostSource vgen = source(CustomHostSourceId.vgen);
       const String html = '''

@@ -112,6 +112,10 @@ const List<String> _vgenAdultCategories = [
   'sexually suggestive (18+)',
   'sexual nudity (18+)',
   'gore / heavy violence (18+)',
+  // Tag-normalized forms (parentheses stripped).
+  'sexually_suggestive_18',
+  'sexual_nudity_18',
+  'gore_heavy_violence_18',
 ];
 
 String _hostName(String host) {

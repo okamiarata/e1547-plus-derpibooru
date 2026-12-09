@@ -487,6 +487,7 @@ String? _readablePostError(Object? error) => switch (error) {
   AnthroArtException(:final message) => message,
   WildDreamException(:final message) => message,
   SoFurryException(:final message) => message,
+  CustomHostException(:final message) => message,
   TwitterNitterFailoverException(:final message) => message,
   UnsupportedError(message: final String message) => message,
   _ => null,
