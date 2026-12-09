@@ -281,10 +281,10 @@ void main() {
       );
     });
     test('detail HTML fallback: embedded payload and OG merge', () {
-      final String html =
+      const String html =
           '<html><head><meta property="og:title" content="OG work">'
-          '<meta property="og:image" '
-          'content="https://sofurryfiles.com/og1.png"></head>'
+          '<meta property="og:image"'
+          ' content="https://sofurryfiles.com/og1.png"></head>'
           '<body></body></html>';
       final Post listPost = soFurryPostFromItem(item('og1'))!;
       final List<Post> posts = soFurryPostsFromDetailHtml(
@@ -294,6 +294,23 @@ void main() {
         signedIn: true,
       );
       expect(posts.single.file, 'https://sofurryfiles.com/og1.png');
+      // The OG merge is a completed detail, not a list
+      // partial: a partial here left the detail skeleton
+      // loading forever (2026-12-08).
+      expect(isSoFurryPartialPost(posts.single), isFalse);
+      // The largest page image wins over a thumbnail og:image.
+      final List<Post> largest = soFurryPostsFromDetailHtml(
+        '<html><head><meta property="og:image" '
+        'content="https://sofurryfiles.com/thumb-og1.png"></head>'
+        '<body><img srcset="https://sofurryfiles.com/small.png 400w, '
+        'https://sofurryfiles.com/full.png 1600w"></body></html>',
+        submissionId: 'og1',
+        listPost: listPost,
+        signedIn: true,
+      );
+      expect(largest.single.file, 'https://sofurryfiles.com/full.png');
+      expect(largest.single.sample, 'https://sofurryfiles.com/full.png');
+      expect(isSoFurryPartialPost(largest.single), isFalse);
       // Adult-gated page distinguishes from deleted/private.
       expect(
         () => soFurryPostsFromDetailHtml(

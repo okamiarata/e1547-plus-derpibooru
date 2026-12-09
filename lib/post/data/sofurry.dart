@@ -115,6 +115,12 @@ const List<String> _coverKeys = [
   'image',
 ];
 const List<String> _displayKeys = [
+  'fullUrl',
+  'full_url',
+  'originalUrl',
+  'original_url',
+  'largeUrl',
+  'large_url',
   'displayUrl',
   'display_url',
   'fileUrl',
@@ -368,7 +374,11 @@ List<Post> soFurryPostsFromDetailHtml(
       .querySelector('meta[property="$property"]')
       ?.attributes['content']
       ?.trim();
-  final String? image = meta('og:image');
+  // The full image, not the grid thumbnail: the largest
+  // srcset/img candidate on the page wins over og:image,
+  // which SoFurry may serve at thumbnail size.
+  final String? image =
+      _soFurryLargestHtmlImage(document) ?? soFurryMediaUrl(meta('og:image'));
   final String? title = meta('og:title');
   if (listPost != null && image != null && image.isNotEmpty) {
     return [
@@ -379,6 +389,11 @@ List<Post> soFurryPostsFromDetailHtml(
         description: listPost.description.isNotEmpty
             ? listPost.description
             : (title ?? ''),
+        // Non-null pools mark a completed detail. Without this
+        // the merged post stayed a list partial and the detail
+        // page showed its skeleton forever even though this
+        // future had completed (phone evidence 2026-12-08).
+        pools: const [],
       ),
     ];
   }
@@ -399,6 +414,51 @@ List<Post> soFurryPostsFromDetailHtml(
         : 'That SoFurry submission is unavailable (deleted or '
               'private). Check the submission on SoFurry.',
   );
+}
+
+/// The largest content image on a SoFurry submission page:
+/// srcset candidates scored by their width descriptor, img
+/// tags by their width attribute. Avatars, icons, logos and
+/// thumbnails are chrome, never the submission file.
+String? _soFurryLargestHtmlImage(dynamic document) {
+  String? best;
+  int bestScore = -1;
+  bool chrome(String url) {
+    final String lower = url.toLowerCase();
+    return lower.contains('avatar') ||
+        lower.contains('icon') ||
+        lower.contains('logo') ||
+        lower.contains('thumb');
+  }
+
+  void consider(String? raw, int score) {
+    final String? url = soFurryMediaUrl(raw);
+    if (url == null || chrome(url)) return;
+    if (score > bestScore) {
+      bestScore = score;
+      best = url;
+    }
+  }
+
+  for (final img in document.querySelectorAll('img')) {
+    final String? srcset = img.attributes['srcset'];
+    if (srcset != null) {
+      for (final String candidate in srcset.split(',')) {
+        final List<String> parts = candidate.trim().split(RegExp(r'\s+'));
+        if (parts.isEmpty) continue;
+        int score = 0;
+        if (parts.length > 1) {
+          score = int.tryParse(parts[1].replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
+        }
+        consider(parts.first, score);
+      }
+    }
+    consider(
+      img.attributes['src'],
+      int.tryParse(img.attributes['width'] ?? '') ?? 0,
+    );
+  }
+  return best;
 }
 
 bool _isSubmissionItem(Map<String, dynamic> item) {
@@ -940,6 +1000,7 @@ Future<Object?> soFurryJsonGet(
   SoFurrySession? session,
   CancelToken? cancelToken,
   bool preferSession = false,
+  Duration? timeout,
 }) async {
   Future<Object?> attempt(String? bearerToken) async {
     final Response response = await dio.get(
@@ -952,6 +1013,13 @@ Future<Object?> soFurryJsonGet(
           if (bearerToken != null) 'Authorization': 'Bearer $bearerToken',
         },
         validateStatus: (status) => status != null && status < 500,
+        // Detail reads pass a short timeout: the sequential
+        // .data -> guest -> HTML fallback chain must finish
+        // (detail or readable error) instead of holding the
+        // skeleton through several 20s stalls.
+        connectTimeout: timeout,
+        sendTimeout: timeout,
+        receiveTimeout: timeout,
       ),
     );
     final int status = response.statusCode ?? 200;

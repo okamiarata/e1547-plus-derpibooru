@@ -3409,6 +3409,7 @@ class PostClient {
       session: soFurrySession.session,
       cancelToken: cancelToken,
       preferSession: true,
+      timeout: const Duration(seconds: 12),
     );
     if (soFurrySession.session != null &&
         soFurrySubmissionFromPayload(payload, submissionId: ref.submissionId) ==
@@ -3417,7 +3418,8 @@ class PostClient {
         dio,
         '$soFurryBaseUrl/s/${ref.submissionId}.data',
         cancelToken: cancelToken,
-        );
+        timeout: const Duration(seconds: 12),
+      );
       if (soFurrySubmissionFromPayload(
             guestPayload,
             submissionId: ref.submissionId,
@@ -3449,7 +3451,8 @@ class PostClient {
         session: soFurrySession.session,
         cancelToken: cancelToken,
         preferSession: true,
-        );
+        timeout: const Duration(seconds: 12),
+      );
       posts = soFurryPostsFromDetailHtml(
         html?.toString() ?? '',
         submissionId: ref.submissionId,
