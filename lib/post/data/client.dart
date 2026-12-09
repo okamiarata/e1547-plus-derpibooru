@@ -4448,9 +4448,7 @@ class PostClient {
         plan.artist == null &&
         plan.url == '${source.baseUrl}/en/listings';
     final bool commishesCategory =
-        source.id == CustomHostSourceId.ychCommishes &&
-        plan.category != null &&
-        plan.artist == null;
+        source.id == CustomHostSourceId.ychCommishes && plan.artist == null;
     final bool vgenBrowse =
         source.id == CustomHostSourceId.vgen && plan.artist == null;
     final bool furForgePaged = source.id == CustomHostSourceId.furForge;
@@ -4491,7 +4489,7 @@ class PostClient {
       } else {
         final Object? cursor = cursors[pageNumber];
         if (cursor == null) return [];
-        final String slug = plan.category!.replaceAll('_', '-');
+        final String slug = (plan.category ?? 'furry').replaceAll('_', '-');
         final String body = await get(
           '${source.baseUrl}/category/$slug.json?limit=$cursor&order=heat',
         );
@@ -4594,10 +4592,35 @@ class PostClient {
       );
       hasNext = parsed.isNotEmpty;
       nextCursor = pageNumber + 1;
+    } else if (source.id == CustomHostSourceId.artistAlley ||
+        source.id == CustomHostSourceId.commissionsGg) {
+      // Infinite scroll via the page parameter on the real
+      // browse route (Artist Alley /browse?sort=newest,
+      // Commissions.gg ?tab=commission). Dedupe by seen ids
+      // below makes a repeated page an honest end.
+      final Uri base = Uri.parse(plan.url);
+      final String url = pageNumber <= 1
+          ? plan.url
+          : base
+                .replace(
+                  queryParameters: {
+                    ...base.queryParameters,
+                    'page': '$pageNumber',
+                  },
+                )
+                .toString();
+      final String html = await get(url);
+      parsed = customHostListPageFromHtml(
+        source,
+        html,
+        pageUrl: plan.url,
+        artistHint: plan.artist,
+      );
+      hasNext = parsed.isNotEmpty;
+      nextCursor = pageNumber + 1;
     } else {
-      // One honest page (Artist Alley load-more mechanism not
-      // identified; Commissions.gg/Commiss.io/FurTrack and
-      // featured browse have no verified cursor).
+      // One honest page (Commiss.io/FurTrack have no
+      // verified cursor).
       if (pageNumber > 1) return [];
       final String html = await get(plan.url);
       parsed = customHostListPageFromHtml(

@@ -354,7 +354,7 @@ String customHostProfileUrl(CustomHostSource source, String username) {
 }
 
 String customHostBrowseUrl(CustomHostSource source) => switch (source.id) {
-  CustomHostSourceId.artistAlley => '${source.baseUrl}/browse/commissions',
+  CustomHostSourceId.artistAlley => '${source.baseUrl}/browse?sort=newest',
   CustomHostSourceId.furYch => '${source.baseUrl}/en/listings',
   CustomHostSourceId.commissionsGg => '${source.baseUrl}/?tab=commission',
   CustomHostSourceId.furForge => '${source.baseUrl}/listings/',
@@ -729,8 +729,8 @@ CustomHostSearchPlan customHostSearchPlan(
     url = switch (source.id) {
       CustomHostSourceId.artistAlley =>
         category != null
-            ? '${source.baseUrl}/browse/${category.replaceAll('_', '-')}'
-            : '${source.baseUrl}/browse/commissions',
+            ? '${source.baseUrl}/browse/${category.replaceAll('_', '-')}?sort=newest'
+            : '${source.baseUrl}/browse?sort=newest',
       CustomHostSourceId.furYch => '${source.baseUrl}/en/listings',
       CustomHostSourceId.ychArt =>
         plain.isNotEmpty
@@ -747,10 +747,11 @@ CustomHostSearchPlan customHostSearchPlan(
         category == 'shop'
             ? '${source.baseUrl}/?tab=shop'
             : '${source.baseUrl}/?tab=commission',
+      // Default browse is the furry category (infinite
+      // scroll), not the finite featured home; brony/human/
+      // adopt/crafts via category:<name>.
       CustomHostSourceId.ychCommishes =>
-        category != null
-            ? '${source.baseUrl}/category/$category/'
-            : '${source.baseUrl}/',
+        '${source.baseUrl}/category/${category ?? 'furry'}/',
       CustomHostSourceId.commissIo =>
         fallbackUsername != null && fallbackUsername.trim().isNotEmpty
             ? customHostProfileUrl(source, fallbackUsername)
