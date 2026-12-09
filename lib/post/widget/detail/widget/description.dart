@@ -1,5 +1,8 @@
+import 'package:e1547/client/client.dart';
 import 'package:e1547/markup/markup.dart';
 import 'package:e1547/post/post.dart';
+import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/studio.dart';
 import 'package:flutter/material.dart';
 
 class DescriptionDisplay extends StatelessWidget {
@@ -8,27 +11,53 @@ class DescriptionDisplay extends StatelessWidget {
   final Post post;
 
   @override
-  Widget build(BuildContext context) => HiddenWidget(
-    show: post.description.trim().isNotEmpty,
-    child: Column(
+  Widget build(BuildContext context) {
+    final String host = context.read<Client>().host;
+    final bool readableText =
+        post.ext == 'txt' &&
+        (isFurAffinityHost(host) ||
+            isDeviantArtHost(host) ||
+            isSoFurryHost(host)) &&
+        post.sources.isNotEmpty;
+    return Column(
       mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: DTextFold(text: _deduped(post.description)),
-                ),
-              ),
+        if (readableText) ...[
+          FilledButton.icon(
+            onPressed: () => showFanficImportDialog(
+              context,
+              initialInput: post.sources.first,
             ),
-          ],
+            icon: const Icon(Icons.menu_book),
+            label: const Text('Read'),
+          ),
+          const SizedBox(height: 8),
+        ],
+        HiddenWidget(
+          show: post.description.trim().isNotEmpty,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: DTextFold(text: _deduped(post.description)),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const Divider(),
+            ],
+          ),
         ),
-        const Divider(),
       ],
-    ),
-  );
+    );
+  }
 }
 
 /// Drops repeated title/paragraph blocks (text posts often

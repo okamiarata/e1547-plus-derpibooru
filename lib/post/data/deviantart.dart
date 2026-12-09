@@ -221,7 +221,12 @@ Post deviantArtPostFromOEmbed(
   final int favorites = _intOf(attributes['favorites']) ?? 0;
   final int comments = _intOf(attributes['comments']) ?? 0;
 
-  final String file = listPost?.file ?? url ?? '';
+  // Literature oEmbed is not type photo: it is a text post,
+  // never a fake jpg with thumbnail dimensions.
+  final bool isText =
+      listPost?.ext == 'txt' ||
+      (json['type']?.toString() ?? 'photo') != 'photo';
+  final String file = isText ? '' : (listPost?.file ?? url ?? '');
   final String ratingValue = deviantArtRating(json['safety']?.toString());
 
   return Post(
@@ -229,9 +234,9 @@ Post deviantArtPostFromOEmbed(
     file: file.isEmpty ? null : file,
     sample: file.isEmpty ? null : file,
     preview: listPost?.preview ?? thumbnailUrl,
-    width: width,
-    height: height,
-    ext: _extensionOf(file),
+    width: isText ? 0 : width,
+    height: isText ? 0 : height,
+    ext: isText ? 'txt' : _extensionOf(file),
     size: 0,
     variants: null,
     tags: {'general': tags},
