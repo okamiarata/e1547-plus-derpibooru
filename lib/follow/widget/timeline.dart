@@ -1409,6 +1409,21 @@ class _NewComicsPageState extends State<NewComicsPage> {
           ),
         ),
       );
+    } else if (key.startsWith('parent:') &&
+        isTailspaceHost(item.identity.host)) {
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => withIdentityClient(
+            context,
+            item.identity,
+            TailspacePoolReaderPage(
+              pool: tailspacePoolFromPost(item.post),
+              cover: item.post.preview,
+              url: item.post.sources.firstOrNull,
+            ),
+          ),
+        ),
+      );
     } else if (key.startsWith('parent:')) {
       final int root = int.tryParse(key.substring(7)) ?? item.post.id;
       Navigator.of(context).push(

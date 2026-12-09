@@ -338,7 +338,7 @@ class SyntheticChainPoolPage extends StatefulWidget {
 }
 
 class _SyntheticChainPoolPageState extends State<SyntheticChainPoolPage> {
-  late final Future<List<Post>> _future = _load();
+  late Future<List<Post>> _future = _load();
   bool _reader = true;
   Future<List<Post>> _load() async {
     final Client client = context.read<Client>();
@@ -380,7 +380,26 @@ class _SyntheticChainPoolPageState extends State<SyntheticChainPoolPage> {
         future: _future,
         builder: (context, snapshot) {
           if (snapshot.hasError) {
-            return Center(child: Text('${snapshot.error}'));
+            return Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Text(
+                      'Could not load this comic from its source. '
+                      'Check the connection/session for that source '
+                      'and retry.',
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                  FilledButton.tonal(
+                    onPressed: () => setState(() => _future = _load()),
+                    child: const Text('Retry'),
+                  ),
+                ],
+              ),
+            );
           }
           final List<Post>? posts = snapshot.data;
           if (posts == null) {
