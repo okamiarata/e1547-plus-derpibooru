@@ -996,6 +996,29 @@ String? comicKeyForPost(Post post) {
 /// deduped by host+pool, source icon/name, NSFW/AI marks
 /// respected. Manage reuses Manage Subscriptions (tags and
 /// artists/users per source).
+/// Wraps [child] with a Client built for [identity] without
+/// activating it globally: activating rebuilds the router and
+/// drops the user on the mode Home instead of the pool.
+Widget withIdentityClient(
+  BuildContext context,
+  Identity identity,
+  Widget child,
+) {
+  final Client? active = context.read<Client?>();
+  if (active?.identity.id == identity.id) return child;
+  final Client client = context.read<ClientFactory>().create(
+    ClientConfig(
+      identity: identity,
+      traits: context.read<TraitsClient>().notifier,
+      storage: context.read<AppStorage>(),
+    ),
+  );
+  return Provider<Client>.value(value: client, child: child);
+}
+
+Widget _wrapRecord(BuildContext context, Identity? identity, Widget child) =>
+    identity == null ? child : withIdentityClient(context, identity, child);
+
 class NewComicsPage extends StatefulWidget {
   const NewComicsPage({super.key, this.source});
   final NewSubmissionsSource? source;
@@ -1361,30 +1384,28 @@ class _NewComicsPageState extends State<NewComicsPage> {
   }
 
   Future<void> _open(BuildContext context, SourcedPost item, String key) async {
-    // Cross-source: resolve detail/children/pool with the
-    // item's own saved identity, not the active source.
-    try {
-      final Client? active = _NewSubmissionsPageState._maybeClient(context);
-      if (active?.identity.id != item.identity.id) {
-        await context.read<IdentityClient>().activate(item.identity.id);
-      }
-    } on Object {
-      // Fall through with the active source.
-    }
     if (!context.mounted) return;
     if (key.startsWith('comic:') || key.startsWith('series:')) {
       Navigator.of(context).push(
         MaterialPageRoute(
-          builder: (_) => PhilomenaPoolPage(tag: key, title: key),
+          builder: (_) => withIdentityClient(
+            context,
+            item.identity,
+            PhilomenaPoolPage(tag: key, title: key),
+          ),
         ),
       );
     } else if (isTailspaceHost(item.identity.host)) {
       Navigator.of(context).push(
         MaterialPageRoute(
-          builder: (_) => TailspacePoolReaderPage(
-            pool: tailspacePoolFromPost(item.post),
-            cover: item.post.preview,
-            url: item.post.sources.firstOrNull,
+          builder: (_) => withIdentityClient(
+            context,
+            item.identity,
+            TailspacePoolReaderPage(
+              pool: tailspacePoolFromPost(item.post),
+              cover: item.post.preview,
+              url: item.post.sources.firstOrNull,
+            ),
           ),
         ),
       );
@@ -1392,10 +1413,14 @@ class _NewComicsPageState extends State<NewComicsPage> {
       final int root = int.tryParse(key.substring(7)) ?? item.post.id;
       Navigator.of(context).push(
         MaterialPageRoute(
-          builder: (_) => SyntheticChainPoolPage(
-            title: _humanTitle(item, key),
-            rootId: root,
-            poolKey: key,
+          builder: (_) => withIdentityClient(
+            context,
+            item.identity,
+            SyntheticChainPoolPage(
+              title: _humanTitle(item, key),
+              rootId: root,
+              poolKey: key,
+            ),
           ),
         ),
       );
@@ -1411,6 +1436,7 @@ class _NewComicsPageState extends State<NewComicsPage> {
     // Cross-source opening: switch internally to the saved
     // identity for this host (named/session preferred)
     // instead of telling the user to switch manually.
+    Identity? matchedIdentity;
     final String activeHost =
         Uri.tryParse(context.read<Client>().identity.host)?.host ?? '';
     final String bareActive = activeHost.startsWith('www.')
@@ -1441,7 +1467,7 @@ class _NewComicsPageState extends State<NewComicsPage> {
           }
           return;
         }
-        await identities.activate(match.id);
+        matchedIdentity = match;
       } on Object catch (error) {
         if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -1457,19 +1483,23 @@ class _NewComicsPageState extends State<NewComicsPage> {
           int.tryParse(r.poolKey.replaceFirst('tailspace:', '')) ?? 0;
       Navigator.of(context).push(
         MaterialPageRoute(
-          builder: (_) => TailspacePoolReaderPage(
-            pool: Pool(
-              id: id,
-              name: r.title,
-              createdAt: DateTime.fromMillisecondsSinceEpoch(0),
-              updatedAt: DateTime.fromMillisecondsSinceEpoch(0),
-              description: r.artist ?? '',
-              postIds: [id],
-              postCount: r.count ?? 0,
-              active: true,
+          builder: (_) => _wrapRecord(
+            context,
+            matchedIdentity,
+            TailspacePoolReaderPage(
+              pool: Pool(
+                id: id,
+                name: r.title,
+                createdAt: DateTime.fromMillisecondsSinceEpoch(0),
+                updatedAt: DateTime.fromMillisecondsSinceEpoch(0),
+                description: r.artist ?? '',
+                postIds: [id],
+                postCount: r.count ?? 0,
+                active: true,
+              ),
+              cover: r.cover,
+              url: r.url,
             ),
-            cover: r.cover,
-            url: r.url,
           ),
         ),
       );
@@ -1477,18 +1507,26 @@ class _NewComicsPageState extends State<NewComicsPage> {
         r.poolKey.startsWith('series:')) {
       Navigator.of(context).push(
         MaterialPageRoute(
-          builder: (_) => PhilomenaPoolPage(tag: r.poolKey, title: r.title),
+          builder: (_) => _wrapRecord(
+            context,
+            matchedIdentity,
+            PhilomenaPoolPage(tag: r.poolKey, title: r.title),
+          ),
         ),
       );
     } else if (r.poolKey.startsWith('parent:')) {
       final int root = int.tryParse(r.poolKey.substring(7)) ?? 0;
       Navigator.of(context).push(
         MaterialPageRoute(
-          builder: (_) => SyntheticChainPoolPage(
-            title: r.title,
-            rootId: root,
-            poolKey: r.poolKey,
-            shareUrl: r.url,
+          builder: (_) => _wrapRecord(
+            context,
+            matchedIdentity,
+            SyntheticChainPoolPage(
+              title: r.title,
+              rootId: root,
+              poolKey: r.poolKey,
+              shareUrl: r.url,
+            ),
           ),
         ),
       );
@@ -1496,16 +1534,20 @@ class _NewComicsPageState extends State<NewComicsPage> {
       final int id = int.tryParse(r.poolKey.substring(5)) ?? 0;
       Navigator.of(context).push(
         MaterialPageRoute(
-          builder: (_) => PoolPage(
-            pool: Pool(
-              id: id,
-              name: r.title,
-              createdAt: DateTime.fromMillisecondsSinceEpoch(0),
-              updatedAt: DateTime.fromMillisecondsSinceEpoch(0),
-              description: r.artist ?? '',
-              postIds: const [],
-              postCount: r.count ?? 0,
-              active: true,
+          builder: (_) => _wrapRecord(
+            context,
+            matchedIdentity,
+            PoolPage(
+              pool: Pool(
+                id: id,
+                name: r.title,
+                createdAt: DateTime.fromMillisecondsSinceEpoch(0),
+                updatedAt: DateTime.fromMillisecondsSinceEpoch(0),
+                description: r.artist ?? '',
+                postIds: const [],
+                postCount: r.count ?? 0,
+                active: true,
+              ),
             ),
           ),
         ),

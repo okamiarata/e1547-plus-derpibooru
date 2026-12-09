@@ -6,6 +6,7 @@ import 'package:e1547/client/client.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
+import 'package:e1547/traits/traits.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 
@@ -1395,6 +1396,7 @@ class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
         // Cross-source: detail/children/pool resolve with the
         // post's own saved identity (e.g. Tailspace), not the
         // currently selected source.
+        Client? override;
         try {
           final IdentityClient identities = context.read<IdentityClient>();
           final List<Identity> all = await identities.all();
@@ -1408,12 +1410,25 @@ class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
               match = e;
             }
           }
-          if (match != null) await identities.activate(match.id);
+          if (match != null &&
+              match.id != context.read<Client?>()?.identity.id) {
+            override = context.read<ClientFactory>().create(
+              ClientConfig(
+                identity: match,
+                traits: context.read<TraitsClient>().notifier,
+                storage: context.read<AppStorage>(),
+              ),
+            );
+          }
         } on Object {
           // No saved identity: detail still renders resolved.
         }
         if (!mounted) return;
-        pushResolvedPostDetail(context, resolution.post);
+        pushResolvedPostDetail(
+          context,
+          resolution.post,
+          clientOverride: override,
+        );
         return;
       }
     }

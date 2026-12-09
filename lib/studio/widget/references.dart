@@ -1032,7 +1032,11 @@ Future<void> openLocalReferenceFile(
 /// Public so the manual published-works tile can open its
 /// resolved posts the same way instead of duplicating the route
 /// boilerplate.
-void pushResolvedPostDetail(BuildContext context, Post post) {
+void pushResolvedPostDetail(
+  BuildContext context,
+  Post post, {
+  Client? clientOverride,
+}) {
   // A FurAffinity list partial resolved on the FurAffinity source
   // itself still needs its full submission fetch.
   final Client? client = context.read<Client?>();
@@ -1051,7 +1055,12 @@ void pushResolvedPostDetail(BuildContext context, Post post) {
         child: PostRouteScope(
           params: null,
           filter: filter,
-          child: PostDetail(post: post),
+          child: clientOverride == null
+              ? PostDetail(post: post)
+              : Provider<Client>.value(
+                  value: clientOverride,
+                  child: PostDetail(post: post),
+                ),
         ),
       ),
     ),
