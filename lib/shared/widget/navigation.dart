@@ -151,9 +151,7 @@ class RouterDrawer extends StatelessWidget {
       children.add(
         ListTile(
           enabled: destination.enabled?.call(context) ?? true,
-          selected:
-              destination.unique &&
-              destination.path == controller.drawerSelection,
+          selected: destination.path == controller.drawerSelection,
           title: Text(destination.name),
           leading: destination.icon,
           onTap: destination.unique
@@ -193,13 +191,31 @@ bool _isDrawerSection(BuildContext context, ModalRoute<dynamic> route) {
       false;
 }
 
+void _selectDrawerForRoute<T extends Widget>(BuildContext context) {
+  final ModalRoute<dynamic>? route = ModalRoute.of(context);
+  if (route == null || !_isDrawerSection(context, route)) return;
+  final RouterDrawerController? controller = context
+      .read<RouterDrawerController?>();
+  if (controller == null) return;
+  // Derive from the actual route first: Home/Search/Timeline
+  // builders switch per mode, so their destination type is
+  // Widget and a type lookup never finds them (drawer stayed
+  // on Hot after navigating Home).
+  final String? name = route.settings.name;
+  if (name != null && controller.destinations.any((d) => d.path == name)) {
+    controller.setDrawerSelectionPath(name);
+  } else if (route.isFirst) {
+    controller.setDrawerSelectionPath('/');
+  } else {
+    controller.setDrawerSelection<T>();
+  }
+}
+
 mixin RouterDrawerEntryWidget<T extends StatefulWidget> on State<T> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_isDrawerSection(context, ModalRoute.of(context)!)) {
-      context.watch<RouterDrawerController?>()?.setDrawerSelection<T>();
-    }
+    _selectDrawerForRoute<T>(context);
   }
 }
 
@@ -217,13 +233,16 @@ class _RouterDrawerEntryState<T extends Widget>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_isDrawerSection(context, ModalRoute.of(context)!)) {
-      context.watch<RouterDrawerController?>()?.setDrawerSelection<T>();
-    }
+    _selectDrawerForRoute<T>(context);
   }
 
   @override
-  Widget build(BuildContext context) => widget.child;
+  Widget build(BuildContext context) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _selectDrawerForRoute<T>(context);
+    });
+    return widget.child;
+  }
 }
 
 class AnyRouteObserver extends RouteObserver<Route<Object?>> {}

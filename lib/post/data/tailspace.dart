@@ -105,9 +105,9 @@ Post _post({
   required String description,
   required List<String> sources,
   required Relationships relationships,
-  int width = 400,
+  int width = 0,
   List<int> pools = const [],
-  int height = 400,
+  int height = 0,
 }) => Post(
   id: id,
   file: file,
@@ -737,7 +737,8 @@ Post tailspacePostDetailFromHtml(
   final DateTime? htmlDate =
       _parseDate(json?['datePublished']) ??
       _parseDate(doc.querySelector('time[datetime]')?.attributes['datetime']) ??
-      _parseDate(meta('article:published_time'));
+      _parseDate(meta('article:published_time')) ??
+      _parseRssDate(_clean(doc.body?.text));
   final bool explicit =
       RegExp(
         r'Rating:?\s*Explicit|NSFW',
@@ -771,20 +772,18 @@ Post tailspacePostDetailFromHtml(
     favCount: likes != 0 ? likes : (listPost?.favCount ?? 0),
     isFavorited: favorited || (listPost?.isFavorited ?? false),
     commentCount: comments != 0 ? comments : (listPost?.commentCount ?? 0),
-    width:
-        mediaWidth ??
-        (listPost != null && listPost.width != 400 ? listPost.width : 400),
-    height:
-        mediaHeight ??
-        (listPost != null && listPost.height != 400 ? listPost.height : 400),
+    width: mediaWidth ?? (listPost?.width ?? 0),
+    height: mediaHeight ?? (listPost?.height ?? 0),
     rating: explicit ? Rating.e : Rating.q,
     description: [
       title,
-      if (body.isNotEmpty && body != title)
+      if (body.isNotEmpty && body != title && body != artist)
         body.endsWith(artist) && body.length > artist.length
             ? body.substring(0, body.length - artist.length).trim()
+            : body.startsWith(artist) && body.length > artist.length
+            ? body.substring(artist.length).trim()
             : body,
-    ].join('\n\n'),
+    ].where((part) => part.isNotEmpty).join('\n\n'),
     sources: [url, tailspaceArtistUrl(artist)],
     relationships: const Relationships(
       parentId: null,

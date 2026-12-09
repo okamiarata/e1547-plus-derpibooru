@@ -27,7 +27,8 @@ class FileDisplay extends StatelessWidget {
                 tag: 'rating:${post.rating.name}',
                 child: Text(post.rating.title),
               ),
-              Text('${post.width} x ${post.height}'),
+              if (post.width > 0 && post.height > 0)
+                Text('${post.width} x ${post.height}'),
             ],
           ),
         ),
@@ -36,8 +37,9 @@ class FileDisplay extends StatelessWidget {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(DateFormatting.dateTime(post.createdAt.toLocal())),
-              Text(filesize(post.size, 1)),
+              if (post.createdAt.millisecondsSinceEpoch > 1)
+                Text(DateFormatting.dateTime(post.createdAt.toLocal())),
+              if (post.size > 0) Text(filesize(post.size, 1)),
             ],
           ),
         ),

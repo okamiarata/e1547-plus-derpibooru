@@ -4078,6 +4078,10 @@ class PostClient {
       detailUrl: url,
       want: favorite,
       siteName: 'Tailspace',
+      // The saved website-session cookie must ride along
+      // literally (IO adapter host); without it the detail
+      // page answers as guest and serves no like form.
+      cookie: customHostCookieHeader(identity.headers),
     );
     if (cached != null) {
       _tailspacePosts[postId] = cached.copyWith(
