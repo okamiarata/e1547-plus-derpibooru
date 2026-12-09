@@ -22,7 +22,7 @@ FeedItem feedItemFromMark(FeedMark mark) => FeedItem(
 );
 
 /// Which saved-marks list a [_FeedMarksPage] shows.
-enum _FeedMarksMode { favorites, history, saved }
+enum _FeedMarksMode { favorites, history, saved, watchLater }
 
 /// The Feeds Favorites page (`/feeds/favorites`): all feed items
 /// (and journals) marked as favorite, as Cards. The filter chips
@@ -39,6 +39,17 @@ class FeedFavoritesPage extends StatelessWidget {
 /// The Feeds History page (`/feeds/history`): all feed items
 /// (and journals) marked as read, as Cards — like the Gallery
 /// mode History.
+/// The Feeds Watch Later page (`/feeds/watch-later`).
+class FeedWatchLaterPage extends StatelessWidget {
+  const FeedWatchLaterPage({super.key});
+
+  @override
+  Widget build(BuildContext context) => const _FeedMarksPage(
+    title: 'Watch Later',
+    mode: _FeedMarksMode.watchLater,
+  );
+}
+
 class FeedHistoryPage extends StatelessWidget {
   const FeedHistoryPage({super.key});
 
@@ -204,6 +215,8 @@ class _FeedMarksPageState extends State<_FeedMarksPage> {
       marks = await _repository.listReadFeedMarks();
     } else if (widget.mode == _FeedMarksMode.saved) {
       marks = await _repository.listSavedFeedMarks();
+    } else if (widget.mode == _FeedMarksMode.watchLater) {
+      marks = await _repository.listWatchLaterFeedMarks();
     } else {
       marks = _watchLaterOnly
           ? await _repository.listWatchLaterFeedMarks()
@@ -307,6 +320,11 @@ class _FeedMarksPageState extends State<_FeedMarksPage> {
         'Nothing read yet',
         'Items you mark as read (the "+" menu on a feed card) '
             'show up here.',
+      ),
+      _FeedMarksMode.watchLater => (
+        'Nothing saved for later',
+        'Items you flag Watch Later (the "+" menu on a '
+            'feed card) show up here.',
       ),
       _FeedMarksMode.saved => (
         'Nothing downloaded yet',

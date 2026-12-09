@@ -529,20 +529,6 @@ final List<RouterDrawerDestination> rootDestintations = [
     visible: _visibleInFeeds,
   ),
   NamedRouterDrawerDestination(
-    path: '/feeds/fanfics',
-    name: 'Fanfics',
-    icon: const Icon(Icons.auto_stories),
-    // The feeds search, opened straight on the Fanfics tab:
-    // import a Fimfiction fanfic by URL/ID (phase 1 — no fanfic
-    // search, chapters as metadata + link) and see the imported
-    // ones.
-    builder: (context) =>
-        const FeedsSearchPage(initialTab: FeedsSearchTab.fanfics),
-    unique: true,
-    group: _drawerFeedsGroup,
-    visible: _visibleInFeeds,
-  ),
-  NamedRouterDrawerDestination(
     path: '/feeds/favorites',
     name: 'Feed Favorites',
     icon: const Icon(Icons.favorite),
@@ -552,6 +538,15 @@ final List<RouterDrawerDestination> rootDestintations = [
     // shares the drawer in other modes — the feeds one must
     // stay distinguishable.
     builder: (context) => const FeedFavoritesPage(),
+    unique: true,
+    group: _drawerFeedsGroup,
+    visible: _visibleInFeeds,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/feeds/watch-later',
+    name: 'Feed Watch Later',
+    icon: const Icon(Icons.watch_later),
+    builder: (context) => const FeedWatchLaterPage(),
     unique: true,
     group: _drawerFeedsGroup,
     visible: _visibleInFeeds,
