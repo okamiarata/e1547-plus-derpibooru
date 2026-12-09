@@ -656,6 +656,15 @@ String _translatePhilomenaToken(String token) {
       philomenaSortOrders.containsKey(body.substring('order:'.length))) {
     return '';
   }
+  // Hot window: `hotwindow:30years` ->
+  // `first_seen_at.gt:30 years ago` (configurable number+unit).
+  final RegExpMatch? hotWindow = RegExp(
+    r'^hotwindow:(\d+)(years|months|weeks|hours|minutes)$',
+  ).firstMatch(body);
+  if (hotWindow != null) {
+    return 'first_seen_at.gt:${hotWindow.group(1)} '
+        '${hotWindow.group(2)} ago';
+  }
   return token;
 }
 
@@ -670,6 +679,8 @@ const Map<String, ({String sf, String sd})> philomenaSortOrders = {
   'score': (sf: 'score', sd: 'desc'),
   'score_asc': (sf: 'score', sd: 'asc'),
   'favcount': (sf: 'faves', sd: 'desc'),
+  // Hot/popular: Wilson score (Okami, 2026-12-09).
+  'rank': (sf: 'wilson_score', sd: 'desc'),
   'favcount_asc': (sf: 'faves', sd: 'asc'),
   'commentcount': (sf: 'comment_count', sd: 'desc'),
   'commentcount_asc': (sf: 'comment_count', sd: 'asc'),

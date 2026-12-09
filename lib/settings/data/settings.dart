@@ -123,6 +123,17 @@ class Settings extends NotifiedSettings {
     initialValue: false,
   );
 
+  /// Philomena Hot window (Okami, 2026-12-09): number+unit
+  /// for `first_seen_at.gt:<n> <unit> ago`, default 30 years.
+  late final ValueNotifier<int> hotWindowNumber = createSetting(
+    key: 'hotWindowNumber',
+    initialValue: 30,
+  );
+  late final ValueNotifier<String> hotWindowUnit = createSetting(
+    key: 'hotWindowUnit',
+    initialValue: 'years',
+  );
+
   late final ValueNotifier<bool> filterUnseenFollows = createSetting(
     key: 'filterUnseenFollows',
     initialValue: false,

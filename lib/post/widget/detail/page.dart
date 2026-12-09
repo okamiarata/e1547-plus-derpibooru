@@ -21,8 +21,11 @@ class PostDetail extends StatelessWidget {
     padding: const EdgeInsets.only(bottom: 10),
     child: ConstrainedBox(
       constraints: BoxConstraints(
-        minHeight: (size.height / 2),
-        maxHeight: size.width > size.height
+        // Text posts: compact cover/icon, no huge black area.
+        minHeight: post.ext == 'txt' ? 0 : (size.height / 2),
+        maxHeight: post.ext == 'txt'
+            ? 220
+            : size.width > size.height
             ? max(400, size.height * 0.8)
             : double.infinity,
       ),
@@ -138,7 +141,11 @@ class PostDetail extends StatelessWidget {
                         return ListView(
                           primary: true,
                           padding: EdgeInsets.only(
-                            top: MediaQuery.of(context).padding.top,
+                            // Text reader starts below the app bar,
+                            // never under it / the source label.
+                            top:
+                                MediaQuery.of(context).padding.top +
+                                (post.ext == 'txt' ? kToolbarHeight : 0),
                             bottom: kBottomNavigationBarHeight + 24,
                           ),
                           children: [

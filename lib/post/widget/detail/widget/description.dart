@@ -19,7 +19,7 @@ class DescriptionDisplay extends StatelessWidget {
               child: Card(
                 child: Padding(
                   padding: const EdgeInsets.all(16),
-                  child: DTextFold(text: post.description),
+                  child: DTextFold(text: _deduped(post.description)),
                 ),
               ),
             ),
@@ -29,4 +29,17 @@ class DescriptionDisplay extends StatelessWidget {
       ],
     ),
   );
+}
+
+/// Drops repeated title/paragraph blocks (text posts often
+/// carry title + body twice in the description).
+String _deduped(String text) {
+  final Set<String> seen = {};
+  final List<String> kept = [];
+  for (final String block in text.split(RegExp(r'\n\s*\n'))) {
+    final String trimmed = block.trim();
+    if (trimmed.isEmpty) continue;
+    if (seen.add(trimmed.toLowerCase())) kept.add(trimmed);
+  }
+  return kept.join('\n\n');
 }
