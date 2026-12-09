@@ -188,6 +188,20 @@ void main() {
       // Learned from a served tag link, name resolves to id.
       registerTailspaceTagId('anal', 5);
       expect(tailspaceSearchQuery('tag:anal').tagId, 5);
+      expect(
+        tailspaceBrowseUrl(
+          'https://tailspace.com/browse',
+          query: tailspaceSearchQuery('Nick tag:5 -tag:799 order:rank'),
+          page: 2,
+        ),
+        allOf(
+          contains('search=Nick'),
+          contains('tag=5'),
+          contains('excludeTag=799'),
+          contains('sort=score-%28popularity%29'),
+          contains('page=2'),
+        ),
+      );
       // Multiple tags repeat the parameter, never collapse.
       expect(
         tailspaceBrowseUrl(
