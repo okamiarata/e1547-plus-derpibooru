@@ -446,7 +446,8 @@ class DeviantArtOAuthFlow {
 /// DeviantArt API client: token exchange/refresh plus the
 /// authorized reads/writes the app uses.
 ///
-/// Every API call sends `mature_content=true` (see the library
+/// Every API call sends `mature_content=true&with_session=true`
+/// (see the library
 /// doc) and the session's Bearer token; an expired access token
 /// is refreshed first, a 401 refreshes once and retries, and a
 /// 429 backs off (1s, 2s, 4s) — DeviantArt's rate limiting is
@@ -688,7 +689,11 @@ class DeviantArtApiClient {
         return await dio.request(
           '$apiBase/$path',
           data: data,
-          queryParameters: {'mature_content': 'true', ...?query},
+          queryParameters: {
+            'mature_content': 'true',
+            'with_session': 'true',
+            ...?query,
+          },
           cancelToken: cancelToken,
           onSendProgress: onSendProgress,
           options: Options(

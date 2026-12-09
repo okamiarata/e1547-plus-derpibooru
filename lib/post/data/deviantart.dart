@@ -228,7 +228,7 @@ Post deviantArtPostFromOEmbed(
     id: listPost?.id ?? parseDeviantArtLink(canonicalUrl)?.deviationId ?? 0,
     file: file.isEmpty ? null : file,
     sample: file.isEmpty ? null : file,
-    preview: thumbnailUrl ?? listPost?.preview,
+    preview: listPost?.preview ?? thumbnailUrl,
     width: width,
     height: height,
     ext: _extensionOf(file),

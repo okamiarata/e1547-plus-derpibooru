@@ -279,6 +279,7 @@ void main() {
               json({'error': 'rate_limit'}, 429);
             } else {
               expect(request.uri.queryParameters['mature_content'], 'true');
+              expect(request.uri.queryParameters['with_session'], 'true');
               json({
                 'has_more': false,
                 'results': [

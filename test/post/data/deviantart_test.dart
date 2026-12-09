@@ -197,6 +197,7 @@ void main() {
         canonicalUrl: listPost.sources.first,
       );
       expect(post.file, listPost.file);
+      expect(post.preview, listPost.preview);
       expect(post.tags, {'general': <String>[]});
       expect(post.rating, Rating.q);
     });

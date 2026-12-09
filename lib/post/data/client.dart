@@ -990,7 +990,38 @@ class PostClient {
       // Signed in and the deviation's API id is known (it was
       // listed through the API in this run): the official
       // deviation + metadata, with mature content unblurred.
-      final String? uuid = deviantArtDeviationUuid(id);
+      String? uuid = deviantArtDeviationUuid(id);
+      if (uuid == null && _deviantArt.hasSession) {
+        // RSS text search carries no API UUID, so signed-in
+        // details used to fall through to guest oEmbed and its
+        // blurred mature image. Resolve the UUID from the
+        // author's OAuth gallery (bounded, newest first).
+        final Post? rssPost = _deviantArtListPosts[id];
+        final String? canonical =
+            rssPost?.sources.firstOrNull ?? deviantArtCanonicalUrl(id);
+        final String? author =
+            rssPost?.uploaderName ??
+            (canonical == null
+                ? null
+                : parseDeviantArtLink(canonical)?.username);
+        if (author != null && author.isNotEmpty) {
+          try {
+            for (int offset = 0; offset < 200; offset += 50) {
+              final page = await _deviantArt.galleryAll(
+                username: author,
+                offset: offset,
+                limit: 50,
+                cancelToken: cancelToken,
+              );
+              _cacheDeviantArtApiPosts(page.results);
+              uuid = deviantArtDeviationUuid(id);
+              if (uuid != null || !page.hasMore) break;
+            }
+          } on DeviantArtException {
+            uuid = null;
+          }
+        }
+      }
       if (uuid != null && _deviantArt.hasSession) {
         try {
           final Map<String, dynamic> deviation = await _deviantArt.deviation(
@@ -998,10 +1029,21 @@ class PostClient {
             cancelToken: cancelToken,
           );
           Post? post = deviantArtPostFromApiDeviation(deviation);
-          post ??= _deviantArtListPosts[id];
+          final Post? listPost = _deviantArtListPosts[id];
+          post ??= listPost;
           if (post == null) {
             throw const DeviantArtException(
               'That deviation could not be read on DeviantArt.',
+            );
+          }
+          // The detail endpoint can return a blurred mature
+          // variant even with mature_content=true; never let it
+          // degrade media already listed through OAuth.
+          if (listPost != null && listPost.file != null) {
+            post = post.copyWith(
+              file: listPost.file,
+              sample: listPost.sample,
+              preview: listPost.preview,
             );
           }
           final List<Map<String, dynamic>> metadata = await _deviantArt
