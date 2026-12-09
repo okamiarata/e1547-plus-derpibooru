@@ -11,6 +11,22 @@ class SiteFavicon extends StatelessWidget {
   Widget build(BuildContext context) {
     final String? host = getFaviconHost(url);
     if (host == null) {
+      // No bundled icon (e.g. a Custom Host whose favicon
+      // could not be bundled): try the site's own favicon
+      // before the generic globe.
+      final String? name = Uri.tryParse(url)?.host.toLowerCase();
+      if (name != null && isCustomHostGalleryHost(name)) {
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(AppStyle.of(context).smallRadius),
+          child: Image.network(
+            'https://$name/favicon.ico',
+            width: size,
+            height: size,
+            errorBuilder: (context, _, _) =>
+                Icon(Icons.public, size: size, color: dimTextColor(context)),
+          ),
+        );
+      }
       return Icon(Icons.public, size: size, color: dimTextColor(context));
     }
     return ClipRRect(

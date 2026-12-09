@@ -25,6 +25,31 @@ void main() {
     expect(getFaviconHost('https://anthro.art/'), 'anthro.art');
     expect(getFaviconHost('https://www.wilddream.net/'), 'wilddream.net');
     expect(getFaviconHost('https://db.fursuit.me/'), 'db.fursuit.me');
+    // Agreed Custom Hosts resolve to bundled favicons too
+    // (Tailspace showed the generic globe, 2026-12-08),
+    // without becoming presets.
+    for (final String host in [
+      'tailspace.com',
+      'furpic.net',
+      'artistalley.org',
+      'furych.com',
+      'ych.art',
+      'commissions.gg',
+      'vgen.co',
+      'furforge.com',
+      'furtrack.com',
+    ]) {
+      expect(getFaviconHost('https://$host/'), host);
+      expect(
+        File('assets/icon/favicons/$host.png').existsSync(),
+        isTrue,
+        reason: host,
+      );
+    }
+    expect(
+      getFaviconHost('https://pics.tailspace.com/comics/1/a.jpg'),
+      'tailspace.com',
+    );
     for (final SourcePreset preset in sourcePresets) {
       final String? favicon = getFaviconHost(preset.host);
       expect(favicon, isNotNull, reason: preset.name);

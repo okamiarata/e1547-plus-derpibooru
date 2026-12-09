@@ -107,6 +107,18 @@ const Set<String> faviconHosts = {
   'anthro.art',
   'wilddream.net',
   'db.fursuit.me',
+  // Agreed Custom Hosts (compatibility only, not presets):
+  // their real favicons ship bundled so the source selector,
+  // list and Manage accounts never show the generic globe.
+  'tailspace.com',
+  'furpic.net',
+  'artistalley.org',
+  'furych.com',
+  'ych.art',
+  'commissions.gg',
+  'vgen.co',
+  'furforge.com',
+  'furtrack.com',
 };
 
 const Map<String, String> faviconAliases = {
@@ -155,6 +167,7 @@ const Map<String, String> faviconAliases = {
   'redd.it': 'reddit.com',
   'sinaimg.cn': 'weibo.com',
   'sofurryfiles.com': 'sofurry.com',
+  'pics.tailspace.com': 'tailspace.com',
   'static.wikia.nocookie.net': 'fandom.com',
   'twimg.com': 'twitter.com',
   'ungrounded.net': 'newgrounds.com',
