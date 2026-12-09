@@ -248,6 +248,8 @@ class PostDetailQuickSave extends StatelessWidget {
     required String url,
     required String title,
   }) async {
+    final String? scope = await chooseComicsScope(context);
+    if (scope == null) return;
     final bool added = await CreatorComicsStore.add(
       CreatorComic(
         id: '$host:${post.id}',
@@ -260,6 +262,7 @@ class PostDetailQuickSave extends StatelessWidget {
         ],
         nsfw: post.rating != Rating.s,
         sourceKey: 'post:$host:${post.id}',
+        scope: scope,
       ),
     );
     if (context.mounted) {

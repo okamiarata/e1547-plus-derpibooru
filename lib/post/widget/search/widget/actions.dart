@@ -142,6 +142,10 @@ class TagListActions extends StatelessWidget {
                               icon: const Icon(Icons.auto_stories),
                               label: const Text('Send to Comics'),
                               onTap: () async {
+                                final String? scope = await chooseComicsScope(
+                                  context,
+                                );
+                                if (scope == null) return;
                                 try {
                                   final List<Post> posts = [];
                                   final String order = tag.startsWith('pool:')
@@ -182,6 +186,7 @@ class TagListActions extends StatelessWidget {
                                             (post) => post.rating != Rating.s,
                                           ),
                                           sourceKey: 'pool:${client.host}:$tag',
+                                          scope: scope,
                                         ),
                                       );
                                   if (context.mounted) {

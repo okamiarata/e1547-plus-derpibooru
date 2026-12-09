@@ -96,6 +96,8 @@ class PoolActions extends StatelessWidget {
             icon: const Icon(Icons.auto_stories),
             label: const Text('Send to Comics'),
             onTap: () async {
+              final String? scope = await chooseComicsScope(context);
+              if (scope == null || !context.mounted) return;
               final Client client = context.read<Client>();
               final String host = client.identity.host;
               // Load the pool posts so each page persists its
@@ -131,6 +133,7 @@ class PoolActions extends StatelessWidget {
                   pages: pages,
                   nsfw: posts.any((post) => post.rating != Rating.s),
                   sourceKey: 'pool:$host:${pool.id}',
+                  scope: scope,
                 ),
               );
               if (context.mounted) {
@@ -177,6 +180,7 @@ Future<bool> sendPostsToComics({
   required String title,
   required List<Post> posts,
   String? cover,
+  String scope = 'creator',
 }) {
   final List<CreatorComicPage> pages = [
     for (final Post post in posts) creatorComicPageFromPost(post, host: host),
@@ -192,6 +196,7 @@ Future<bool> sendPostsToComics({
       pages: pages,
       nsfw: posts.any((post) => post.rating != Rating.s),
       sourceKey: 'pool:$host:$poolKey',
+      scope: scope,
     ),
   );
 }
@@ -295,12 +300,16 @@ Future<void> showSyntheticPoolAbout({
                     }
                   }
                   if (posts.isEmpty) throw StateError('no pages loaded');
+                  if (!context.mounted) return;
+                  final String? scope = await chooseComicsScope(context);
+                  if (scope == null) return;
                   final bool added = await sendPostsToComics(
                     host: host,
                     poolKey: poolKey,
                     title: title,
                     posts: posts,
                     cover: cover,
+                    scope: scope,
                   );
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(

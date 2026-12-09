@@ -243,6 +243,10 @@ class CreatorComic {
     this.sourceKey,
     this.parentId,
     this.childIds = const [],
+    this.scope = 'creator',
+    this.liked = false,
+    this.watchLater = false,
+    this.read = false,
   });
   final String id;
   final String title;
@@ -256,6 +260,13 @@ class CreatorComic {
   final String? sourceKey;
   final String? parentId;
   final List<String> childIds;
+
+  /// 'creator' (original content) or 'fiction' (fan comics).
+  /// Lists/data stay separate per scope.
+  final String scope;
+  final bool liked;
+  final bool watchLater;
+  final bool read;
 
   NoteImage? get cover => coverFileName != null
       ? NoteImage.file(coverFileName!)
@@ -282,6 +293,10 @@ class CreatorComic {
     String? parentId,
     bool clearParent = false,
     List<String>? childIds,
+    String? scope,
+    bool? liked,
+    bool? watchLater,
+    bool? read,
   }) => CreatorComic(
     id: id,
     title: title ?? this.title,
@@ -299,6 +314,10 @@ class CreatorComic {
     sourceKey: sourceKey,
     parentId: clearParent ? null : (parentId ?? this.parentId),
     childIds: childIds ?? this.childIds,
+    scope: scope ?? this.scope,
+    liked: liked ?? this.liked,
+    watchLater: watchLater ?? this.watchLater,
+    read: read ?? this.read,
   );
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -313,6 +332,10 @@ class CreatorComic {
     'sourceKey': sourceKey,
     'parentId': parentId,
     'childIds': childIds,
+    'scope': scope,
+    'liked': liked,
+    'watchLater': watchLater,
+    'read': read,
   };
   factory CreatorComic.fromJson(Map<String, dynamic> j) => CreatorComic(
     id: '${j['id']}',
@@ -335,6 +358,10 @@ class CreatorComic {
     childIds: [
       for (final Object? e in (j['childIds'] as List? ?? const [])) '$e',
     ],
+    scope: j['scope'] as String? ?? 'creator',
+    liked: j['liked'] == true,
+    watchLater: j['watchLater'] == true,
+    read: j['read'] == true,
   );
 }
 
@@ -544,7 +571,12 @@ List<CreatorComicChapter>? moveCreatorChapter(
 class CreatorComicsStore {
   static final ValueNotifier<int> version = ValueNotifier<int>(0);
   static List<CreatorComic>? _cache;
-  static Future<List<CreatorComic>> all() async {
+  static Future<List<CreatorComic>> all({String? scope}) async {
+    final List<CreatorComic> list = await _allRaw();
+    return scope == null ? list : list.where((c) => c.scope == scope).toList();
+  }
+
+  static Future<List<CreatorComic>> _allRaw() async {
     if (_cache != null) return _cache!;
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
@@ -575,10 +607,10 @@ class CreatorComicsStore {
   /// Adds unless [CreatorComic.sourceKey] already exists.
   /// Returns true when added.
   static Future<bool> add(CreatorComic comic) async {
-    final List<CreatorComic> list = await all();
+    final List<CreatorComic> list = await _allRaw();
     if (comic.sourceKey != null) {
       final int existing = list.indexWhere(
-        (c) => c.sourceKey == comic.sourceKey,
+        (c) => c.sourceKey == comic.sourceKey && c.scope == comic.scope,
       );
       if (existing >= 0) {
         // Re-sending a pool backfills thumbnails/metadata into
@@ -594,7 +626,7 @@ class CreatorComicsStore {
   }
 
   static Future<void> update(CreatorComic comic) async {
-    final List<CreatorComic> list = await all();
+    final List<CreatorComic> list = await _allRaw();
     final int i = list.indexWhere((c) => c.id == comic.id);
     if (i >= 0) list[i] = comic;
     await _save();
@@ -622,7 +654,7 @@ class CreatorComicsStore {
     String? parentId,
     required List<String> childIds,
   }) async {
-    final List<CreatorComic> list = await all();
+    final List<CreatorComic> list = await _allRaw();
     if (wouldCycle(list, comic.id, parentId)) return false;
     if (childIds.contains(comic.id)) return false;
     for (final String child in childIds) {
@@ -639,7 +671,7 @@ class CreatorComicsStore {
   }
 
   static Future<void> remove(String id) async {
-    (await all()).removeWhere((c) => c.id == id);
+    (await _allRaw()).removeWhere((c) => c.id == id);
     await _save();
   }
 
@@ -648,7 +680,7 @@ class CreatorComicsStore {
   static Future<List<ManualComicLinkOption>> linkOptions(
     int? manualWorkId,
   ) async {
-    final List<CreatorComic> comics = await all();
+    final List<CreatorComic> comics = await _allRaw();
     bool hasPage(List<CreatorComicPage> pages) =>
         manualWorkId != null &&
         pages.any((p) => p.manualWorkId == manualWorkId);
@@ -680,7 +712,7 @@ class CreatorComicsStore {
     CreatorComicPage page,
     ManualComicLinkOption? pick,
   ) async {
-    final List<CreatorComic> comics = await all();
+    final List<CreatorComic> comics = await _allRaw();
     CreatorComicPage? existing;
     String? fromComicId;
     String? fromChapterId;
@@ -799,18 +831,42 @@ Widget _coverTile(NoteImage? cover) => cover == null
     ? const Center(child: Icon(Icons.folder_outlined, size: 48))
     : CoverImage(image: cover, interactive: false);
 
+/// Chooses Creator Comics (original) or Fiction Comics
+/// (fan comics) for Send/Import to Comics; lists never mix.
+Future<String?> chooseComicsScope(BuildContext context) => showDialog<String>(
+  context: context,
+  builder: (context) => SimpleDialog(
+    title: const Text('Send to Comics'),
+    children: [
+      SimpleDialogOption(
+        onPressed: () => Navigator.pop(context, 'creator'),
+        child: const Text('Creator Comics (original content)'),
+      ),
+      SimpleDialogOption(
+        onPressed: () => Navigator.pop(context, 'fiction'),
+        child: const Text('Fiction Comics (fan comics)'),
+      ),
+    ],
+  ),
+);
+
 class CreatorComicsPage extends StatefulWidget {
-  const CreatorComicsPage({super.key});
+  const CreatorComicsPage({super.key, this.scope = 'creator'});
+
+  /// 'creator' = original content; 'fiction' = fan comics.
+  final String scope;
   @override
   State<CreatorComicsPage> createState() => _CreatorComicsPageState();
 }
 
 class _CreatorComicsPageState extends State<CreatorComicsPage> {
+  String _markFilter = 'all';
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: DefaultAppBar(
-        title: const Text('Comics'),
+        title: Text(widget.scope == 'fiction' ? 'Fiction Comics' : 'Comics'),
         actions: [
           IconButton(
             icon: const Icon(Icons.add),
@@ -828,57 +884,144 @@ class _CreatorComicsPageState extends State<CreatorComicsPage> {
       body: ValueListenableBuilder<int>(
         valueListenable: CreatorComicsStore.version,
         builder: (context, _, _) => FutureBuilder<List<CreatorComic>>(
-          future: CreatorComicsStore.all(),
+          future: CreatorComicsStore.all(scope: widget.scope),
           builder: (context, snapshot) {
             final List<CreatorComic> comics = (snapshot.data ?? const [])
                 .where(
                   (c) =>
                       !(nsfwHiddenSwitch.value && c.nsfw) &&
-                      !(aiHiddenSwitch.value && c.ai),
+                      !(aiHiddenSwitch.value && c.ai) &&
+                      switch (_markFilter) {
+                        'favorites' => c.liked,
+                        'watchLater' => c.watchLater,
+                        'read' => c.read,
+                        _ => true,
+                      },
                 )
                 .toList();
-            if (comics.isEmpty) {
-              return const Center(child: Text('No comics yet'));
-            }
-            return GridView.builder(
-              padding: const EdgeInsets.all(12),
-              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                maxCrossAxisExtent: 220,
-                childAspectRatio: 0.72,
-                crossAxisSpacing: 12,
-                mainAxisSpacing: 12,
-              ),
-              itemCount: comics.length,
-              itemBuilder: (context, i) {
-                final CreatorComic comic = comics[i];
-                return Card(
-                  clipBehavior: Clip.antiAlias,
-                  child: InkWell(
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => CreatorComicReaderPage(comic: comic),
-                      ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+            return Column(
+              children: [
+                if (widget.scope == 'fiction')
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                    child: Row(
                       children: [
-                        Expanded(child: _coverTile(comic.cover)),
-                        Padding(
-                          padding: const EdgeInsets.all(8),
-                          child: Text(
-                            '${comic.title}\n${comic.pageCount} pages'
-                            '${comic.chapters.isEmpty ? '' : ' · ${comic.chapters.length} chapters'}'
-                            '${comic.nsfw ? ' · NSFW' : ''}'
-                            '${comic.ai ? ' · AI' : ''}',
-                            maxLines: 3,
-                            overflow: TextOverflow.ellipsis,
+                        for (final (String value, String label) in const [
+                          ('all', 'All'),
+                          ('favorites', 'Favorites'),
+                          ('watchLater', 'Watch Later'),
+                          ('read', 'Read'),
+                        ])
+                          Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: ChoiceChip(
+                              label: Text(label),
+                              selected: _markFilter == value,
+                              onSelected: (_) =>
+                                  setState(() => _markFilter = value),
+                            ),
                           ),
-                        ),
                       ],
                     ),
                   ),
-                );
-              },
+                Expanded(
+                  child: comics.isEmpty
+                      ? const Center(child: Text('No comics yet'))
+                      : GridView.builder(
+                          padding: const EdgeInsets.all(12),
+                          gridDelegate:
+                              const SliverGridDelegateWithMaxCrossAxisExtent(
+                                maxCrossAxisExtent: 220,
+                                childAspectRatio: 0.72,
+                                crossAxisSpacing: 12,
+                                mainAxisSpacing: 12,
+                              ),
+                          itemCount: comics.length,
+                          itemBuilder: (context, i) {
+                            final CreatorComic comic = comics[i];
+                            return Card(
+                              clipBehavior: Clip.antiAlias,
+                              child: InkWell(
+                                onTap: () => Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) =>
+                                        CreatorComicReaderPage(comic: comic),
+                                  ),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Expanded(child: _coverTile(comic.cover)),
+                                    Padding(
+                                      padding: const EdgeInsets.all(8),
+                                      child: Text(
+                                        '${comic.title}\n${comic.pageCount} pages'
+                                        '${comic.chapters.isEmpty ? '' : ' · ${comic.chapters.length} chapters'}'
+                                        '${comic.nsfw ? ' · NSFW' : ''}'
+                                        '${comic.ai ? ' · AI' : ''}',
+                                        maxLines: 3,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    if (widget.scope == 'fiction')
+                                      Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.end,
+                                        children: [
+                                          IconButton(
+                                            icon: Icon(
+                                              comic.liked
+                                                  ? Icons.favorite
+                                                  : Icons.favorite_border,
+                                            ),
+                                            tooltip: 'Like',
+                                            onPressed: () =>
+                                                CreatorComicsStore.update(
+                                                  comic.copyWith(
+                                                    liked: !comic.liked,
+                                                  ),
+                                                ),
+                                          ),
+                                          IconButton(
+                                            icon: Icon(
+                                              comic.watchLater
+                                                  ? Icons.watch_later
+                                                  : Icons.watch_later_outlined,
+                                            ),
+                                            tooltip: 'Watch Later',
+                                            onPressed: () =>
+                                                CreatorComicsStore.update(
+                                                  comic.copyWith(
+                                                    watchLater:
+                                                        !comic.watchLater,
+                                                  ),
+                                                ),
+                                          ),
+                                          IconButton(
+                                            icon: Icon(
+                                              comic.read
+                                                  ? Icons.check_circle
+                                                  : Icons.check_circle_outline,
+                                            ),
+                                            tooltip: 'Mark as Read',
+                                            onPressed: () =>
+                                                CreatorComicsStore.update(
+                                                  comic.copyWith(
+                                                    read: !comic.read,
+                                                  ),
+                                                ),
+                                          ),
+                                        ],
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                ),
+              ],
             );
           },
         ),
@@ -904,6 +1047,7 @@ class _CreatorComicsPageState extends State<CreatorComicsPage> {
         coverFileName: edit.cover?.kind == 'file' ? edit.cover!.value : null,
         nsfw: edit.nsfw,
         ai: edit.ai,
+        scope: widget.scope,
       ),
     );
   }
@@ -966,6 +1110,7 @@ class _CreatorComicsPageState extends State<CreatorComicsPage> {
         nsfw: nsfw,
         ai: ai,
         sourceKey: 'url:$link',
+        scope: widget.scope,
       ),
     );
     if (context.mounted) {
@@ -1355,7 +1500,7 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
 
   Widget _relationsBar(BuildContext context) {
     return FutureBuilder<List<CreatorComic>>(
-      future: CreatorComicsStore.all(),
+      future: CreatorComicsStore.all(scope: _comic.scope),
       builder: (context, snapshot) {
         final List<CreatorComic> all = snapshot.data ?? const [];
         final CreatorComic? parent = all

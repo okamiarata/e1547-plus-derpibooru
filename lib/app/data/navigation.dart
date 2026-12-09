@@ -267,6 +267,14 @@ final List<RouterDrawerDestination> rootDestintations = [
     visible: _visibleInCreator,
   ),
   NamedRouterDrawerDestination(
+    path: '/fiction/comics',
+    name: 'Comics',
+    icon: const Icon(Icons.auto_stories),
+    builder: (context) => const CreatorComicsPage(scope: 'fiction'),
+    group: _drawerCharactersGroup,
+    visible: _visibleInCharacters,
+  ),
+  NamedRouterDrawerDestination(
     path: '/art-trades',
     name: 'Art Trades',
     icon: const Icon(Icons.swap_horiz),
