@@ -105,6 +105,22 @@ void main() {
     );
   });
 
+  test('Danbooru NSFW-off search is ephemeral rating:s', () {
+    expect(danbooruSafeOnlyTags(''), 'rating:s');
+    expect(
+      danbooruSafeOnlyTags('wolf order:score'),
+      'wolf order:score rating:s',
+    );
+    expect(danbooruSafeOnlyTags('wolf rating:e'), 'wolf rating:s');
+    expect(danbooruSafeOnlyTags('wolf -rating:safe'), 'wolf rating:s');
+    expect(danbooruSafeOnlyTags('wolf ~rating:questionable'), 'wolf rating:s');
+  });
+
+  test('Philomena NSFW-off search excludes explicit and grotesque', () {
+    expect(philomenaNsfwOffTags(''), '-explicit -grotesque');
+    expect(philomenaNsfwOffTags('pony'), 'pony -explicit -grotesque');
+  });
+
   test('normalization folds accents and punctuation', () {
     expect(normalizeNsfwToken('#Nsfw-Art!'), 'nsfwart');
     expect(normalizeNsfwToken('explícit'), 'explicit');

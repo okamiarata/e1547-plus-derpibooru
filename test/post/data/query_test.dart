@@ -1,4 +1,5 @@
 import 'package:e1547/post/post.dart';
+import 'package:e1547/shared/shared.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../_support/environment.dart';
@@ -13,7 +14,10 @@ void main() {
 
   setUp(() async => env = await TestEnvironment.start());
 
-  tearDown(() => env.dispose());
+  tearDown(() async {
+    nsfwHiddenSwitch.value = false;
+    await env.dispose();
+  });
 
   test('a parent that is not cached pages through all its children', () async {
     final Map<String, Object?> recorded = env.fake.state.posts.first;
@@ -81,5 +85,20 @@ void main() {
         .fetch();
 
     expect(env.fake.requests.single.query['tags'], '~tag_1');
+  });
+
+  test('NSFW off searches Danbooru rating:s and caches separately', () async {
+    env.fake.requests.clear();
+    await env.client.posts.usePage(query: {'tags': 'wolf'}).fetch();
+    expect(env.fake.requests.single.query['tags'], 'wolf');
+
+    nsfwHiddenSwitch.value = true;
+    await env.client.posts.usePage(query: {'tags': 'wolf'}).fetch();
+    expect(env.fake.requests, hasLength(2));
+    expect(env.fake.requests.last.query['tags'], 'wolf rating:s');
+
+    nsfwHiddenSwitch.value = false;
+    await env.client.posts.usePage(query: {'tags': 'wolf'}).fetch();
+    expect(env.fake.requests.last.query['tags'], 'wolf');
   });
 }

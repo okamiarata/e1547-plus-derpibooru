@@ -126,6 +126,39 @@ String _hostName(String host) {
   return name;
 }
 
+/// Ephemeral Danbooru-family search tags for NSFW-off mode.
+///
+/// blep.art and e621 both document `rating:s` as safe-only.
+/// Sending it in the read-only search request keeps each page
+/// full of visible posts; filtering a mostly questionable/
+/// explicit page locally made the grid request page after page
+/// just to fill the screen. This is never written to the
+/// account or its blacklist. Existing rating metatags are
+/// replaced so an explicit `rating:q`/`rating:e` search cannot
+/// defeat the local NSFW-off policy.
+String danbooruSafeOnlyTags(String tags) {
+  final List<String> kept = tags
+      .split(RegExp(r'\s+'))
+      .where((token) => token.isNotEmpty)
+      .where(
+        (token) => !RegExp(
+          r'^[-~]?rating:(s|safe|q|questionable|e|explicit)$',
+          caseSensitive: false,
+        ).hasMatch(token),
+      )
+      .toList();
+  return [...kept, 'rating:s'].join(' ');
+}
+
+/// Ephemeral Philomena search tags for NSFW-off mode: exclude
+/// the two tags the local policy hides, server-side, without
+/// changing the user's chosen site filter or account.
+String philomenaNsfwOffTags(String tags) => [
+  tags.trim(),
+  '-explicit',
+  '-grotesque',
+].where((token) => token.isNotEmpty).join(' ');
+
 /// Whether [post] from [host] is hidden while NSFW is off.
 bool postHiddenWhenNsfwOff({required String host, required PostSummary post}) {
   final String name = _hostName(host);
@@ -153,8 +186,7 @@ bool postHiddenWhenNsfwOff({required String host, required PostSummary post}) {
     return post.rating == Rating.e || tags.any(_deviantArtNudeTags.contains);
   }
   if (name == 'vgen.co') {
-    final String text = '$description ${post.allTags.join(' ')}'
-        .toLowerCase();
+    final String text = '$description ${post.allTags.join(' ')}'.toLowerCase();
     if (_vgenAdultCategories.any(text.contains)) return true;
     return post.rating == Rating.e;
   }

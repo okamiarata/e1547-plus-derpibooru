@@ -126,69 +126,72 @@ class UserPostRow extends StatelessWidget {
       return PostRowSection.loading(title: title, onAll: onAll);
     }
     final Client client = context.watch<Client>();
-    return PagedQueryBuilder(
-      query: client.posts.usePage(query: params.toQuery()),
-      getItem: (id) => client.posts.useGet(id: id, vendored: true),
-      builder: (context, state) => QueryFilter(
-        state: state,
-        builder: (context, state) {
-          final List<Post>? posts = state.data?.pages.firstOrNull;
-          if (posts == null) {
-            if ((hidden, state.error) case (
-              final String hidden,
-              DioException(response: Response(statusCode: 403)),
-            )) {
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  RelationHeader(title: title),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 4,
-                      vertical: 12,
-                    ),
-                    child: Row(
-                      spacing: 12,
-                      children: [
-                        Icon(
-                          Icons.lock,
-                          size: 18,
-                          color: dimTextColor(context),
-                        ),
-                        Expanded(
-                          child: Text(
-                            hidden,
-                            style: TextStyle(color: dimTextColor(context)),
+    return ValueListenableBuilder<bool>(
+      valueListenable: nsfwHiddenSwitch,
+      builder: (context, _, _) => PagedQueryBuilder(
+        query: client.posts.usePage(query: params.toQuery()),
+        getItem: (id) => client.posts.useGet(id: id, vendored: true),
+        builder: (context, state) => QueryFilter(
+          state: state,
+          builder: (context, state) {
+            final List<Post>? posts = state.data?.pages.firstOrNull;
+            if (posts == null) {
+              if ((hidden, state.error) case (
+                final String hidden,
+                DioException(response: Response(statusCode: 403)),
+              )) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    RelationHeader(title: title),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 12,
+                      ),
+                      child: Row(
+                        spacing: 12,
+                        children: [
+                          Icon(
+                            Icons.lock,
+                            size: 18,
+                            color: dimTextColor(context),
                           ),
-                        ),
-                      ],
+                          Expanded(
+                            child: Text(
+                              hidden,
+                              style: TextStyle(color: dimTextColor(context)),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Divider(),
+                  ],
+                );
+              }
+              if (state.error != null) return const SizedBox.shrink();
+              return PostRowSection.loading(title: title, onAll: onAll);
+            }
+            if (posts.isEmpty) return const SizedBox.shrink();
+            return PostRowSection(
+              title: title,
+              count: count,
+              onAll: onAll,
+              children: [
+                for (final Post post in posts)
+                  PostRowTile(
+                    post: post,
+                    onTap: () => pushPostGallery(
+                      context,
+                      params: params,
+                      initialPostId: post.id,
                     ),
                   ),
-                  const Divider(),
-                ],
-              );
-            }
-            if (state.error != null) return const SizedBox.shrink();
-            return PostRowSection.loading(title: title, onAll: onAll);
-          }
-          if (posts.isEmpty) return const SizedBox.shrink();
-          return PostRowSection(
-            title: title,
-            count: count,
-            onAll: onAll,
-            children: [
-              for (final Post post in posts)
-                PostRowTile(
-                  post: post,
-                  onTap: () => pushPostGallery(
-                    context,
-                    params: params,
-                    initialPostId: post.id,
-                  ),
-                ),
-            ],
-          );
-        },
+              ],
+            );
+          },
+        ),
       ),
     );
   }

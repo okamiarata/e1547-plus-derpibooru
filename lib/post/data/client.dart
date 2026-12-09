@@ -1340,6 +1340,9 @@ class PostClient {
     // "Failed to load posts", fixed only by Try again).
     for (int attempt = 0; attempt < 3; attempt++) {
       try {
+        final QueryMap? effectiveQuery = nsfwHiddenSwitch.value
+            ? {...?query, 'tags': danbooruSafeOnlyTags(query?['tags'] ?? '')}
+            : query;
         final Response response = await dio.get(
           '/posts.json',
           queryParameters: {
@@ -1347,7 +1350,7 @@ class PostClient {
             'limit': limit,
             'v2': true,
             'mode': 'extended',
-            ...?query,
+            ...?effectiveQuery,
           }.toQuery(),
           cancelToken: cancelToken,
         );
@@ -1386,9 +1389,12 @@ class PostClient {
     // uses an empty query for Philomena identities (no default
     // homeTags), so an empty query must become `*` ("everything",
     // total 3,514,659) or the home screen stays blank.
+    final String effectiveTags = !rawQuery && nsfwHiddenSwitch.value
+        ? philomenaNsfwOffTags(tags)
+        : tags;
     final String translated = rawQuery
-        ? tags
-        : translateE621QueryToPhilomena(tags);
+        ? effectiveTags
+        : translateE621QueryToPhilomena(effectiveTags);
     final String q = translated.trim().isEmpty ? '*' : translated;
     // A search is a single request, so on a mobile connection a
     // transient failure fails the whole page ("Failed to load
@@ -3369,7 +3375,7 @@ class PostClient {
         dio,
         '$soFurryBaseUrl/s/${ref.submissionId}.data',
         cancelToken: cancelToken,
-      );
+        );
       if (soFurrySubmissionFromPayload(
             guestPayload,
             submissionId: ref.submissionId,
@@ -3401,7 +3407,7 @@ class PostClient {
         session: soFurrySession.session,
         cancelToken: cancelToken,
         preferSession: true,
-      );
+        );
       posts = soFurryPostsFromDetailHtml(
         html?.toString() ?? '',
         submissionId: ref.submissionId,
@@ -3461,7 +3467,7 @@ class PostClient {
           'browse|${translated.text}|${translated.rating}|'
           '${translated.writingOnly}';
       final Set<int> seen = _soFurrySeenIds.putIfAbsent(key, () => {});
-      if (pageNumber <= 1) seen.clear();
+      seen.clear();
       final parsed = await soFurryBrowsePage(
         dio,
         text: translated.text,
@@ -3491,7 +3497,7 @@ class PostClient {
         '$tab|$handle|${translated.folderId}|${translated.rating}|'
         '${translated.writingOnly}';
     final Set<int> seen = _soFurrySeenIds.putIfAbsent(key, () => {});
-    if (pageNumber <= 1) seen.clear();
+    seen.clear();
     final Object? payload = await soFurryJsonGet(
       dio,
       '$soFurryBaseUrl/api/profile',
@@ -3570,7 +3576,7 @@ class PostClient {
     };
     final String key = '$url|${translated.tags}|${translated.rating}';
     final Set<int> seen = _anthroArtSeenIds.putIfAbsent(key, () => {});
-    if (pageNumber <= 1) seen.clear();
+    seen.clear();
     final String html = await anthroArtHtmlGet(
       dio,
       url,
@@ -3684,7 +3690,7 @@ class PostClient {
         '${translated.name}|${translated.species}|'
         '${translated.builders}|${translated.owners}|$perPage';
     final Set<int> seen = _fursuitDbSeenIds.putIfAbsent(key, () => {});
-    if (pageNumber <= 1) seen.clear();
+    seen.clear();
     final String html = await fursuitDbHtmlGet(
       dio,
       '$fursuitDbBaseUrl/',
@@ -3806,7 +3812,7 @@ class PostClient {
         '${translated.kind}|${translated.text}|${translated.artist}|'
         '${translated.tagId}|${translated.rating}|${translated.sort}';
     final Set<int> seen = _tailspaceSeenIds.putIfAbsent(key, () => {});
-    if (pageNumber <= 1) seen.clear();
+    seen.clear();
     final String html = await tailspaceHtmlGet(
       dio,
       artistPage
@@ -4427,7 +4433,9 @@ class PostClient {
     CancelToken? cancelToken,
   }) async {
     final String tags = query?['tags'] ?? '';
-    final PixivSearchQuery translated = pixivSearchQuery(tags);
+    final PixivSearchQuery translated = pixivSearchQuery(
+      nsfwHiddenSwitch.value ? danbooruSafeOnlyTags(tags) : tags,
+    );
     final int pageNumber = page ?? 1;
     switch (translated.kind) {
       case PixivQueryKind.artwork:

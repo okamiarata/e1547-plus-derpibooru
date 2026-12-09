@@ -167,6 +167,12 @@ extension PostQuerying on PostClient {
     return _usePage(query: normalized);
   }
 
+  /// Server-side NSFW-off searches (Danbooru `rating:s`,
+  /// Philomena tag exclusions, Pixiv safe mode) must not share
+  /// cached pages with NSFW-on searches: toggling the switch
+  /// selects the other cache entry and restores its content.
+  String get _nsfwCacheKey => nsfwHiddenSwitch.value ? 'nsfw-off' : 'nsfw-on';
+
   QueryMap? _normalize(QueryMap? query) {
     final tags = TagMap(query?['tags']);
     if (tags.length != 1) return query;
@@ -193,7 +199,7 @@ extension PostQuerying on PostClient {
         (query?['tags'] ?? '').trim().isEmpty;
     return InfiniteQuery<List<int>, int>(
       cache: queryCache,
-      key: [...queryKey, if (faRecent) 'fa-recent', query],
+      key: [...queryKey, if (faRecent) 'fa-recent', _nsfwCacheKey, query],
       getNextArg: (state) => state.nextPage,
       config: pagedIdConfig(),
       queryFn: (page) =>
@@ -216,7 +222,7 @@ extension PostQuerying on PostClient {
 
   InfiniteQuery<List<int>, int> useFavorites() => InfiniteQuery<List<int>, int>(
     cache: queryCache,
-    key: [...queryKey, 'favorites'],
+    key: [...queryKey, 'favorites', _nsfwCacheKey],
     getNextArg: (state) => state.nextPage,
     config: pagedIdConfig(),
     queryFn: (page) => favorites(page: page).then(postCache.savePage),
@@ -249,7 +255,7 @@ extension PostQuerying on PostClient {
         postCache.get(id)?.relationships.children ?? const [];
     return InfiniteQuery<List<int>, int>(
       cache: queryCache,
-      key: [...queryKey, query],
+      key: [...queryKey, _nsfwCacheKey, query],
       getNextArg: (state) {
         if (state == null || state.args.isEmpty) return 1;
         if (children.isNotEmpty && children.length <= maxPageLimit) {
@@ -266,7 +272,7 @@ extension PostQuerying on PostClient {
 
   InfiniteQuery<List<int>, int> useTimeline() => InfiniteQuery<List<int>, int>(
     cache: queryCache,
-    key: [...queryKey, 'timeline'],
+    key: [...queryKey, 'timeline', _nsfwCacheKey],
     getNextArg: (state) => state.nextPage,
     config: pagedIdConfig(),
     queryFn: (page) => timelinePage(page: page).then(postCache.savePage),
@@ -275,7 +281,7 @@ extension PostQuerying on PostClient {
   InfiniteQuery<List<int>, int> useByTags({required List<String> tags}) =>
       InfiniteQuery<List<int>, int>(
         cache: queryCache,
-        key: [...queryKey, 'by_tags', tags],
+        key: [...queryKey, 'by_tags', _nsfwCacheKey, tags],
         getNextArg: (state) => state.nextPage,
         config: pagedIdConfig(),
         queryFn: (page) =>

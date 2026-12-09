@@ -129,28 +129,33 @@ class FollowTimelinePostList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final client = context.watch<Client>();
-    final query = client.posts.useByTags(tags: tags);
-    return PagedQueryBuilder(
-      query: query,
-      getItem: (id) => client.posts.useGet(id: id, vendored: true),
-      builder: (context, state) => QueryFilter(
-        state: state,
-        builder: (context, state) => PullToRefresh(
-          onRefresh: query.invalidate,
-          child: CustomScrollView(
-            primary: true,
-            slivers: [
-              SliverPadding(
-                padding: defaultActionListPadding,
-                sliver: PostTimelineSliver(
-                  state: state.paging,
-                  fetchNextPage: query.getNextPage,
-                ),
+    return ValueListenableBuilder<bool>(
+      valueListenable: nsfwHiddenSwitch,
+      builder: (context, _, _) {
+        final query = client.posts.useByTags(tags: tags);
+        return PagedQueryBuilder(
+          query: query,
+          getItem: (id) => client.posts.useGet(id: id, vendored: true),
+          builder: (context, state) => QueryFilter(
+            state: state,
+            builder: (context, state) => PullToRefresh(
+              onRefresh: query.invalidate,
+              child: CustomScrollView(
+                primary: true,
+                slivers: [
+                  SliverPadding(
+                    padding: defaultActionListPadding,
+                    sliver: PostTimelineSliver(
+                      state: state.paging,
+                      fetchNextPage: query.getNextPage,
+                    ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }
@@ -913,28 +918,33 @@ class SourceTimelinePostList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final client = context.watch<Client>();
-    final query = client.posts.useTimeline();
-    return PagedQueryBuilder(
-      query: query,
-      getItem: (id) => client.posts.useGet(id: id, vendored: true),
-      builder: (context, state) => QueryFilter(
-        state: state,
-        builder: (context, state) => PullToRefresh(
-          onRefresh: query.invalidate,
-          child: CustomScrollView(
-            primary: true,
-            slivers: [
-              SliverPadding(
-                padding: defaultActionListPadding,
-                sliver: PostTimelineSliver(
-                  state: state.paging,
-                  fetchNextPage: query.getNextPage,
-                ),
+    return ValueListenableBuilder<bool>(
+      valueListenable: nsfwHiddenSwitch,
+      builder: (context, _, _) {
+        final query = client.posts.useTimeline();
+        return PagedQueryBuilder(
+          query: query,
+          getItem: (id) => client.posts.useGet(id: id, vendored: true),
+          builder: (context, state) => QueryFilter(
+            state: state,
+            builder: (context, state) => PullToRefresh(
+              onRefresh: query.invalidate,
+              child: CustomScrollView(
+                primary: true,
+                slivers: [
+                  SliverPadding(
+                    padding: defaultActionListPadding,
+                    sliver: PostTimelineSliver(
+                      state: state.paging,
+                      fetchNextPage: query.getNextPage,
+                    ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }

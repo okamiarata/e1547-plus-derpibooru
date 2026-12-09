@@ -13,15 +13,21 @@ class PostPageQueryBuilder extends StatelessWidget {
   Widget build(BuildContext context) {
     final client = context.watch<Client>();
     final controller = context.watch<PostParamsController>();
-    final query = client.posts.usePage(query: controller.value.toQuery());
-
-    return PagedQueryBuilder(
-      query: query,
-      getItem: (id) => client.posts.useGet(id: id, vendored: true),
-      builder: (context, state) => QueryFilter(
-        state: state,
-        builder: (context, state) => builder(context, state, query),
-      ),
+    // Rebuild on the NSFW switch so the page query selects the
+    // matching cache entry (server-side safe search when off).
+    return ValueListenableBuilder<bool>(
+      valueListenable: nsfwHiddenSwitch,
+      builder: (context, _, _) {
+        final query = client.posts.usePage(query: controller.value.toQuery());
+        return PagedQueryBuilder(
+          query: query,
+          getItem: (id) => client.posts.useGet(id: id, vendored: true),
+          builder: (context, state) => QueryFilter(
+            state: state,
+            builder: (context, state) => builder(context, state, query),
+          ),
+        );
+      },
     );
   }
 }
