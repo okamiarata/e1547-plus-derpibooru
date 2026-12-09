@@ -2417,6 +2417,14 @@ class _ReferenceEditorPageState extends State<ReferenceEditorPage> {
       );
       if (reference.id == null) {
         final int newId = await _repository.insertReference(reference);
+        if (mounted) {
+          await chooseImportFolder(
+            context,
+            section: 'references',
+            label: 'References',
+            itemId: '$newId',
+          );
+        }
         await ContentMarks.instance.setElementNsfw('reference:$newId', _nsfw);
       } else {
         await _repository.updateReference(reference);

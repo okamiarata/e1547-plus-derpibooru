@@ -129,6 +129,14 @@ class _LoreWikiPageState extends State<LoreWikiPage> {
     );
     if (imported == null || !mounted) return;
     final int id = await _repository.insertLoreEntry(imported.$1);
+    if (mounted) {
+      await chooseImportFolder(
+        context,
+        section: 'lore',
+        label: 'Lore / Wiki',
+        itemId: '$id',
+      );
+    }
     await ContentMarks.instance.setElementNsfw('lore:$id', imported.$2);
     await _repository.setFeedMarkFields(
       'lore:$id',
@@ -149,6 +157,14 @@ class _LoreWikiPageState extends State<LoreWikiPage> {
     );
     if (entry == null || !mounted) return;
     final int id = await _repository.insertLoreEntry(entry.$1);
+    if (mounted) {
+      await chooseImportFolder(
+        context,
+        section: 'lore',
+        label: 'Lore / Wiki',
+        itemId: '$id',
+      );
+    }
     await ContentMarks.instance.setElementNsfw('lore:$id', entry.$2);
     await _repository.setFeedMarkFields(
       'lore:$id',

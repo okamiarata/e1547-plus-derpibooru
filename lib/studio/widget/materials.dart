@@ -789,6 +789,14 @@ Future<StudioMaterial?> showMaterialEditDialog(
   final StudioMaterial saved = result.$1;
   if (saved.id == null) {
     final int id = await repository.insertMaterial(saved);
+    if (context.mounted) {
+      await chooseImportFolder(
+        context,
+        section: 'materials',
+        label: 'Materials',
+        itemId: '$id',
+      );
+    }
     await ContentMarks.instance.setElementNsfw('material:$id', result.$2);
     return saved.copyWith(id: id);
   }

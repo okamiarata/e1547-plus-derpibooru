@@ -120,19 +120,22 @@ class PoolActions extends StatelessWidget {
                       sourcePostId: id,
                     ),
               ];
-              final bool added = await CreatorComicsStore.add(
-                CreatorComic(
-                  id: 'pool:$host:${pool.id}',
-                  title: tagToName(pool.name),
-                  coverUrl:
-                      pages.firstOrNull?.previewUrl ??
-                      pages.firstOrNull?.sampleUrl,
-                  pages: pages,
-                  nsfw: posts.any((post) => post.rating != Rating.s),
-                  sourceKey: 'pool:$host:${pool.id}',
-                  scope: scope,
-                ),
-              );
+              final bool added =
+                  await sendToComicsDestination(
+                    context,
+                    CreatorComic(
+                      id: 'pool:$host:${pool.id}',
+                      title: tagToName(pool.name),
+                      coverUrl:
+                          pages.firstOrNull?.previewUrl ??
+                          pages.firstOrNull?.sampleUrl,
+                      pages: pages,
+                      nsfw: posts.any((post) => post.rating != Rating.s),
+                      sourceKey: 'pool:$host:${pool.id}',
+                      scope: scope,
+                    ),
+                  ) ??
+                  false;
               if (context.mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
@@ -172,6 +175,7 @@ Future<List<Post>> fetchPoolTagPosts(Client client, String tag) async {
 /// Sends a whole pool (already-loaded [posts]) to Creator
 /// Comics with media/metadata per page.
 Future<bool> sendPostsToComics({
+  required BuildContext context,
   required String host,
   required String poolKey,
   required String title,
@@ -182,7 +186,8 @@ Future<bool> sendPostsToComics({
   final List<CreatorComicPage> pages = [
     for (final Post post in posts) creatorComicPageFromPost(post, host: host),
   ];
-  return CreatorComicsStore.add(
+  return sendToComicsDestination(
+    context,
     CreatorComic(
       id: 'pool:$host:$poolKey',
       title: title,
@@ -195,7 +200,7 @@ Future<bool> sendPostsToComics({
       sourceKey: 'pool:$host:$poolKey',
       scope: scope,
     ),
-  );
+  ).then((added) => added ?? false);
 }
 
 /// About for synthetic/local pools (Tailspace, FurAffinity,
@@ -298,6 +303,7 @@ Future<void> showSyntheticPoolAbout({
                   if (posts.isEmpty) throw StateError('no pages loaded');
                   if (!context.mounted) return;
                   final bool added = await sendPostsToComics(
+                    context: context,
                     host: host,
                     poolKey: poolKey,
                     title: title,

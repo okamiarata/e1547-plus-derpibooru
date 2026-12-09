@@ -278,21 +278,34 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Expanded(
-                          child: folder.coverUrl == null
-                              ? const Center(
-                                  child: Icon(Icons.folder_outlined, size: 64),
-                                )
-                              : CachedNetworkImage(
-                                  imageUrl: folder.coverUrl!,
-                                  fit: BoxFit.cover,
-                                  width: double.infinity,
-                                  errorWidget: (_, _, _) => const Center(
-                                    child: Icon(
-                                      Icons.folder_outlined,
-                                      size: 64,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              folder.coverUrl == null
+                                  ? const Center(
+                                      child: Icon(
+                                        Icons.folder_outlined,
+                                        size: 64,
+                                      ),
+                                    )
+                                  : CachedNetworkImage(
+                                      imageUrl: folder.coverUrl!,
+                                      fit: BoxFit.cover,
+                                      width: double.infinity,
+                                      errorWidget: (_, _, _) => const Center(
+                                        child: Icon(
+                                          Icons.folder_outlined,
+                                          size: 64,
+                                        ),
+                                      ),
                                     ),
-                                  ),
-                                ),
+                              const Positioned(
+                                top: 0,
+                                right: 0,
+                                child: MediaKindBadge(kind: MediaKind.folder),
+                              ),
+                            ],
+                          ),
                         ),
                         Padding(
                           padding: const EdgeInsets.all(8),
@@ -301,7 +314,8 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
                               Expanded(
                                 child: Text(
                                   '${folder.title}\n'
-                                  '${folder.itemIds.length} items'
+                                  '${folder.itemIds.length} files · '
+                                  '${(snapshot.data ?? const []).where((f) => f.parentId == folder.id).length} subfolders'
                                   '${folder.nsfw ? ' · NSFW' : ''}',
                                   maxLines: 3,
                                   overflow: TextOverflow.ellipsis,
@@ -327,4 +341,66 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
       ),
     );
   }
+}
+
+/// Shared import destination selector (Okami, 2026-12-09):
+/// root of the section by default, or an existing
+/// folder/subfolder of that same section. No selection (or
+/// cancel) imports normally at the root.
+Future<void> chooseImportFolder(
+  BuildContext context, {
+  required String section,
+  required String label,
+  required String itemId,
+}) async {
+  final List<SectionFolder> folders = (await SectionFoldersStore.all())
+      .where((f) => f.section == section)
+      .toList();
+  if (folders.isEmpty || !context.mounted) return;
+  int depthOf(SectionFolder folder) {
+    int depth = 0;
+    String? parent = folder.parentId;
+    final Set<String> seen = {};
+    while (parent != null && seen.add(parent)) {
+      depth++;
+      parent = folders.where((f) => f.id == parent).firstOrNull?.parentId;
+    }
+    return depth;
+  }
+
+  final String? folderId = await showDialog<String>(
+    context: context,
+    builder: (context) => SimpleDialog(
+      title: Text('Import into $label'),
+      children: [
+        SimpleDialogOption(
+          onPressed: () => Navigator.pop(context, ''),
+          child: const ListTile(
+            leading: Icon(Icons.home_outlined),
+            title: Text('Root (no folder)'),
+          ),
+        ),
+        for (final SectionFolder folder in folders)
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(context, folder.id),
+            child: Padding(
+              padding: EdgeInsets.only(left: 24.0 * depthOf(folder)),
+              child: ListTile(
+                leading: const Icon(Icons.folder_outlined),
+                title: Text(folder.title),
+                subtitle: Text('${folder.itemIds.length} items'),
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
+  if (folderId == null || folderId.isEmpty) return;
+  final List<SectionFolder> list = await SectionFoldersStore.all();
+  for (int i = 0; i < list.length; i++) {
+    if (list[i].id == folderId && !list[i].itemIds.contains(itemId)) {
+      list[i] = list[i].copyWith(itemIds: [...list[i].itemIds, itemId]);
+    }
+  }
+  await SectionFoldersStore._save();
 }

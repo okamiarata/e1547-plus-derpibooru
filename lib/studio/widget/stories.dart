@@ -164,7 +164,15 @@ class _StoriesPageState extends State<StoriesPage> {
     );
     if (saved == null) return;
     if (story?.id == null) {
-      await _repository.insertStory(saved);
+      final int storyId = await _repository.insertStory(saved);
+      if (mounted) {
+        await chooseImportFolder(
+          context,
+          section: 'stories',
+          label: 'Stories',
+          itemId: '$storyId',
+        );
+      }
     } else {
       await _repository.updateStory(saved);
     }
@@ -173,6 +181,13 @@ class _StoriesPageState extends State<StoriesPage> {
   Future<void> _importFanfic() async {
     final int? storyId = await showFanficImportDialog(context);
     if (storyId == null || !mounted) return;
+    await chooseImportFolder(
+      context,
+      section: 'stories',
+      label: 'Stories',
+      itemId: '$storyId',
+    );
+    if (!mounted) return;
     await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (context) => StoryDetailPage(storyId: storyId),

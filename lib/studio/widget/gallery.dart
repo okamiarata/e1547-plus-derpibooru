@@ -90,6 +90,13 @@ Future<void> showAddCharacterMenu(
       );
       final int id = await repository.insert(character);
       if (!context.mounted) return;
+      await chooseImportFolder(
+        context,
+        section: 'characters',
+        label: 'Characters',
+        itemId: '$id',
+      );
+      if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Imported ${result.name} from ${result.source}.'),
@@ -115,6 +122,13 @@ Future<void> showAddCharacterMenu(
         ),
       );
       final int id = await repository.insert(character);
+      if (!context.mounted) return;
+      await chooseImportFolder(
+        context,
+        section: 'characters',
+        label: 'Characters',
+        itemId: '$id',
+      );
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(

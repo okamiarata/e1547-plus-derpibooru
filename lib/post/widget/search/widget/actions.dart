@@ -176,7 +176,8 @@ class TagListActions extends StatelessWidget {
                                       ),
                                   ];
                                   final bool added =
-                                      await CreatorComicsStore.add(
+                                      await sendToComicsDestination(
+                                        context,
                                         CreatorComic(
                                           id: 'pool:${client.host}:$tag',
                                           title: tag
@@ -192,7 +193,8 @@ class TagListActions extends StatelessWidget {
                                           sourceKey: 'pool:${client.host}:$tag',
                                           scope: scope,
                                         ),
-                                      );
+                                      ) ??
+                                      false;
                                   if (context.mounted) {
                                     ScaffoldMessenger.of(context).showSnackBar(
                                       SnackBar(

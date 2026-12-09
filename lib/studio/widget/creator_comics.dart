@@ -874,6 +874,148 @@ class SendToComicsButtons extends StatelessWidget {
   }
 }
 
+String _comicPageKey(CreatorComicPage page) =>
+    '${page.host ?? ''}:${page.sourcePostId ?? page.postUrl ?? page.imageUrl ?? page.title}';
+
+List<CreatorComicPage> _appendComicPages(
+  List<CreatorComicPage> existing,
+  List<CreatorComicPage> incoming,
+) {
+  final Set<String> seen = existing.map(_comicPageKey).toSet();
+  return [
+    ...existing,
+    for (final CreatorComicPage page in incoming)
+      if (seen.add(_comicPageKey(page))) page,
+  ];
+}
+
+/// Appends [incoming] into an existing comic: a single post
+/// becomes a page; a pool becomes a chapter (deduped).
+CreatorComic appendIncomingComic(CreatorComic target, CreatorComic incoming) {
+  if (incoming.pages.length <= 1) {
+    return target.copyWith(
+      pages: _appendComicPages(target.pages, incoming.pages),
+      nsfw: target.nsfw || incoming.nsfw,
+    );
+  }
+  final String firstKey = _comicPageKey(incoming.pages.first);
+  final bool exists = target.chapters.any(
+    (chapter) =>
+        chapter.title == incoming.title &&
+        chapter.pages.isNotEmpty &&
+        _comicPageKey(chapter.pages.first) == firstKey,
+  );
+  if (exists) return target;
+  return target.copyWith(
+    chapters: [
+      ...target.chapters,
+      CreatorComicChapter(
+        id: 'chapter:${incoming.sourceKey ?? incoming.id}',
+        title: incoming.title,
+        coverUrl: incoming.coverUrl,
+        pages: incoming.pages,
+        nsfw: incoming.nsfw,
+        ai: incoming.ai,
+      ),
+    ],
+    nsfw: target.nsfw || incoming.nsfw,
+  );
+}
+
+List<CreatorComicChapter> _appendToChapter(
+  List<CreatorComicChapter> chapters,
+  String chapterId,
+  CreatorComic incoming,
+) => [
+  for (final CreatorComicChapter chapter in chapters)
+    if (chapter.id == chapterId)
+      chapter.copyWith(
+        pages: _appendComicPages(chapter.pages, incoming.pages),
+        nsfw: chapter.nsfw || incoming.nsfw,
+      )
+    else
+      chapter.copyWith(
+        children: _appendToChapter(chapter.children, chapterId, incoming),
+      ),
+];
+
+/// Destination picker after Creator/Fiction is chosen
+/// (Okami, 2026-12-09): create a new comic or add into an
+/// existing comic/subfolder of that same section only.
+/// Returns null when cancelled.
+Future<bool?> sendToComicsDestination(
+  BuildContext context,
+  CreatorComic incoming,
+) async {
+  final List<CreatorComic> existing = await CreatorComicsStore.all(
+    scope: incoming.scope,
+  );
+  if (!context.mounted) return null;
+  if (existing.isEmpty) return CreatorComicsStore.add(incoming);
+  final ({String comicId, String? chapterId})?
+  choice = await showDialog<({String comicId, String? chapterId})>(
+    context: context,
+    builder: (context) => SimpleDialog(
+      title: Text(
+        'Add to ${incoming.scope == 'fiction' ? 'Fiction' : 'Creator'} Comics',
+      ),
+      children: [
+        SimpleDialogOption(
+          onPressed: () =>
+              Navigator.pop(context, (comicId: '', chapterId: null)),
+          child: const ListTile(
+            leading: Icon(Icons.add),
+            title: Text('New comic'),
+          ),
+        ),
+        for (final CreatorComic comic in existing) ...[
+          SimpleDialogOption(
+            onPressed: () =>
+                Navigator.pop(context, (comicId: comic.id, chapterId: null)),
+            child: ListTile(
+              leading: const Icon(Icons.auto_stories),
+              title: Text(comic.title),
+              subtitle: Text('${comic.pageCount} pages'),
+            ),
+          ),
+          for (final flat in flattenCreatorChapters(comic.chapters))
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, (
+                comicId: comic.id,
+                chapterId: flat.chapter.id,
+              )),
+              child: Padding(
+                padding: EdgeInsets.only(left: 24.0 * (flat.depth + 1)),
+                child: ListTile(
+                  leading: const Icon(Icons.folder_outlined),
+                  title: Text(flat.chapter.title),
+                  subtitle: Text('${comic.title} · subfolder'),
+                ),
+              ),
+            ),
+        ],
+      ],
+    ),
+  );
+  if (choice == null) return null;
+  if (choice.comicId.isEmpty) return CreatorComicsStore.add(incoming);
+  final CreatorComic target = existing.firstWhere(
+    (comic) => comic.id == choice.comicId,
+  );
+  final CreatorComic updated = choice.chapterId == null
+      ? appendIncomingComic(target, incoming)
+      : target.copyWith(
+          chapters: _appendToChapter(
+            target.chapters,
+            choice.chapterId!,
+            incoming,
+          ),
+          nsfw: target.nsfw || incoming.nsfw,
+        );
+  await CreatorComicsStore.update(updated);
+  return true;
+}
+
 class CreatorComicsPage extends StatefulWidget {
   const CreatorComicsPage({super.key, this.scope = 'creator'});
 
@@ -976,12 +1118,25 @@ class _CreatorComicsPageState extends State<CreatorComicsPage> {
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Expanded(child: _coverTile(comic.cover)),
+                                    Expanded(
+                                      child: Stack(
+                                        fit: StackFit.expand,
+                                        children: [
+                                          _coverTile(comic.cover),
+                                          const Positioned(
+                                            top: 0,
+                                            right: 0,
+                                            child: MediaKindBadge(
+                                              kind: MediaKind.folder,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
                                     Padding(
                                       padding: const EdgeInsets.all(8),
                                       child: Text(
-                                        '${comic.title}\n${comic.pageCount} pages'
-                                        '${comic.chapters.isEmpty ? '' : ' · ${comic.chapters.length} chapters'}'
+                                        '${comic.title}\n${comic.pageCount} files · ${comic.chapters.length} subfolders'
                                         '${comic.nsfw ? ' · NSFW' : ''}'
                                         '${comic.ai ? ' · AI' : ''}',
                                         maxLines: 3,
@@ -1581,15 +1736,26 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(child: _coverTile(chapter.cover)),
+            Expanded(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  _coverTile(chapter.cover),
+                  const Positioned(
+                    top: 0,
+                    right: 0,
+                    child: MediaKindBadge(kind: MediaKind.folder),
+                  ),
+                ],
+              ),
+            ),
             Row(
               children: [
                 Expanded(
                   child: Padding(
                     padding: const EdgeInsets.all(8),
                     child: Text(
-                      '${chapter.title}\n${chapter.pageCount} pages'
-                      '${chapter.children.isEmpty ? '' : ' · ${chapter.children.length} chapters'}'
+                      '${chapter.title}\n${chapter.pageCount} files · ${chapter.children.length} subfolders'
                       '${chapter.nsfw ? ' · NSFW' : ''}'
                       '${chapter.ai ? ' · AI' : ''}',
                       maxLines: 3,
@@ -1624,7 +1790,26 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(child: _coverTile(page.image)),
+            Expanded(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  _coverTile(page.image),
+                  Positioned(
+                    top: 0,
+                    right: 0,
+                    child: MediaKindBadge(
+                      kind: mediaKindForName(
+                        page.fileName ??
+                            page.fullUrl ??
+                            page.imageUrl ??
+                            page.postUrl,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
             Row(
               children: [
                 Expanded(

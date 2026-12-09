@@ -280,21 +280,24 @@ class PostDetailQuickSave extends StatelessWidget {
     required String title,
     required String scope,
   }) async {
-    final bool added = await CreatorComicsStore.add(
-      CreatorComic(
-        id: '$host:${post.id}',
-        title: title,
-        coverUrl: post.preview ?? post.sample,
-        pages: [
-          creatorComicPageFromPost(post, host: host, title: title),
-          for (final int child in post.relationships.children)
-            CreatorComicPage(title: 'Page $child', postUrl: url),
-        ],
-        nsfw: post.rating != Rating.s,
-        sourceKey: 'post:$host:${post.id}',
-        scope: scope,
-      ),
-    );
+    final bool added =
+        await sendToComicsDestination(
+          context,
+          CreatorComic(
+            id: '$host:${post.id}',
+            title: title,
+            coverUrl: post.preview ?? post.sample,
+            pages: [
+              creatorComicPageFromPost(post, host: host, title: title),
+              for (final int child in post.relationships.children)
+                CreatorComicPage(title: 'Page $child', postUrl: url),
+            ],
+            nsfw: post.rating != Rating.s,
+            sourceKey: 'post:$host:${post.id}',
+            scope: scope,
+          ),
+        ) ??
+        false;
     if (context.mounted) {
       _snack(context, added ? 'Saved to Comics' : 'Already in Comics');
     }
