@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:dio/io.dart';
 import 'package:e1547/shared/data/sha256.dart';
 import 'package:e1547/studio/data/character.dart';
 import 'package:e1547/studio/data/journal_block.dart';
@@ -833,14 +834,17 @@ FListSearchResultsPage parseFListSearchHtml(String html, {String? baseUrl}) {
         continue;
       }
       if (const {
-        'search',
-        'q',
-        'query',
-        'keywords',
-        'keyword',
-        'name',
-        'character',
-      }.contains(name)) {
+            'search',
+            'q',
+            'query',
+            'keywords',
+            'keyword',
+            'name',
+            'character',
+          }.contains(name) ||
+          (haystack.contains('search') &&
+              (type == 'text' || type == 'search') &&
+              name.isNotEmpty)) {
         field = input;
         break;
       }
@@ -906,6 +910,9 @@ Future<FListSearchResultsPage> searchFListCharacters(
           receiveTimeout: const Duration(seconds: 30),
         ),
       );
+  // Literal cookie transport: Cronet regenerates Cookie from
+  // its own store and the saved session never reaches F-List.
+  if (dio == null) client.httpClientAdapter = IOHttpClientAdapter();
   Future<String> get(String url) async {
     if (!fListSearchUrlAllowed(url)) {
       throw const CharacterProfileSyncException(
@@ -953,11 +960,15 @@ Future<FListSearchResultsPage> searchFListCharacters(
       }
     }
     if (form == null) {
-      throw const CharacterProfileSyncException(
-        'F-List did not expose character search to this '
-        'session (it may require signing in). Connect the '
-        'F-List website session in Characters sources; '
-        'import by exact profile link still works.',
+      throw CharacterProfileSyncException(
+        cookieHeader == null || cookieHeader.isEmpty
+            ? 'F-List did not expose character search without '
+                  'a session. Connect the F-List website session '
+                  'in Characters sources; import by exact '
+                  'profile link still works.'
+            : 'F-List served no character-search form to your '
+                  'saved website session, so search could not '
+                  'run. Import by exact profile link still works.',
       );
     }
     final String html;

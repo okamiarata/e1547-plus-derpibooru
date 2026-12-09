@@ -67,9 +67,7 @@ class _FListSearchPageState extends State<FListSearchPage> {
       final FListSearchResultsPage page = await searchFListCharacters(
         query,
         nextUrl: more ? _nextUrl : null,
-        cookieHeader:
-            fListIdentity?.headers?['Cookie'] ??
-            fListIdentity?.headers?['cookie'],
+        cookieHeader: customHostCookieHeader(fListIdentity?.headers),
       );
       if (!mounted) return;
       setState(() {
