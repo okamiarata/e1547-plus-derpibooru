@@ -3553,18 +3553,28 @@ class PostClient {
           ? const [null]
           : translated.categories;
       final List<Post> merged = [];
+      Object? categoryError;
       for (final String? category in categoryReads) {
-        final parsed = await soFurryBrowsePage(
-          dio,
-          text: translated.text,
-          page: pageNumber,
-          popular: translated.popular && translated.text.isEmpty,
-          category: category,
-          session: soFurrySession.session,
-          websiteCookie: soFurryWebsiteCookie(identity.headers),
-          cancelToken: cancelToken,
-        );
-        merged.addAll(parsed.posts);
+        try {
+          final parsed = await soFurryBrowsePage(
+            dio,
+            text: translated.text,
+            page: pageNumber,
+            popular: translated.popular && translated.text.isEmpty,
+            category: category,
+            session: soFurrySession.session,
+            websiteCookie: soFurryWebsiteCookie(identity.headers),
+            cancelToken: cancelToken,
+          );
+          merged.addAll(parsed.posts);
+        } on Object catch (error) {
+          // One category route failing must not discard the
+          // categories that answered (few tiles + Retry).
+          categoryError = error;
+        }
+      }
+      if (merged.isEmpty && categoryError != null) {
+        throw categoryError;
       }
       final parsed = (
         posts: merged,

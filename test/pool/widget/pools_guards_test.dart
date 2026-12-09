@@ -58,7 +58,9 @@ void main() {
 
     displayTest('Pools explains instead of failing', (tester) async {
       await openPools(tester);
-      expect(find.textContaining('FurAffinity has no pools'), findsOneWidget);
+      // Synthetic parent/children pools from favorites replace
+      // the old has-no-pools dead end.
+      expect(find.byType(FurAffinityPoolsPage), findsOneWidget);
       expect(find.textContaining('Failed to load pools'), findsNothing);
     });
   });

@@ -439,9 +439,10 @@ class PostGridSliver extends StatelessWidget {
       onEmpty: const Text('No posts'),
       // FurTrack already shows its approval/API action
       // banner above; no duplicate generic failure below.
-      onError: isFurTrackHost(context.read<IdentityClient>().identity.host)
-          ? const SizedBox.shrink()
-          : const Text('Failed to load posts'),
+      onError: const Text('Failed to load posts'),
+      hideError:
+          isFurTrackHost(context.read<IdentityClient>().identity.host) ||
+          _readablePostError(state.error) != null,
       onEnd: const Text('No more posts'),
       itemBuilder: itemBuilder,
     );
@@ -511,6 +512,9 @@ class PostComicSliver extends StatelessWidget {
           onRetry: fetchNextPage,
           onEmpty: const Text('No posts'),
           onError: const Text('Failed to load posts'),
+          hideError:
+              isFurTrackHost(context.read<IdentityClient>().identity.host) ||
+              _readablePostError(state.error) != null,
           onEnd: const Text('No more posts'),
           itemBuilder: (context, item, index) => Padding(
             padding:
@@ -549,6 +553,9 @@ class PostTimelineSliver extends StatelessWidget {
           onRetry: fetchNextPage,
           onEmpty: const Text('No posts'),
           onError: const Text('Failed to load posts'),
+          hideError:
+              isFurTrackHost(context.read<IdentityClient>().identity.host) ||
+              _readablePostError(state.error) != null,
           onEnd: const Text('No more posts'),
           itemBuilder: (context, item, index) => Padding(
             padding:

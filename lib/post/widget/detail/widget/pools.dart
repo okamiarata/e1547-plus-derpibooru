@@ -77,8 +77,11 @@ class PoolDisplay extends StatelessWidget {
       );
     }
     if (client.host.contains('furaffinity') &&
-        (post.pools?.isNotEmpty ?? false)) {
-      final int root = post.pools!.first;
+        ((post.pools?.isNotEmpty ?? false) ||
+            post.relationships.parentId != null ||
+            post.relationships.children.isNotEmpty)) {
+      final int root =
+          post.pools?.firstOrNull ?? post.relationships.parentId ?? post.id;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -98,7 +101,7 @@ class PoolDisplay extends StatelessWidget {
                 builder: (context) => SyntheticChainPoolPage(
                   title: 'Pool',
                   rootId: root,
-                  poolKey: 'pool:$root',
+                  poolKey: 'parent:$root',
                   shareUrl: 'https://www.furaffinity.net/view/$root/',
                 ),
               ),

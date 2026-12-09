@@ -601,21 +601,26 @@ class PostVideoThumbnail extends StatelessWidget {
 bool _isImageLikeUrl(String? url) {
   if (url == null || url.isEmpty) return false;
   final String path = Uri.tryParse(url)?.path.toLowerCase() ?? '';
-  return const {
-    '.png',
-    '.jpg',
-    '.jpeg',
-    '.gif',
-    '.webp',
-    '.bmp',
-    '.avif',
+  // Extensionless/signed thumbnail URLs are images until
+  // proven otherwise; only known media files are rejected
+  // (SoFurry song thumbnails showed the source icon).
+  return !const {
+    '.mp3',
+    '.ogg',
+    '.wav',
+    '.flac',
+    '.m4a',
+    '.aac',
+    '.mp4',
+    '.webm',
+    '.mov',
+    '.mkv',
+    '.avi',
   }.any(path.endsWith);
 }
 
-/// The visual of an audio post, like the video still: the song
-/// thumbnail/cover when the source gives one (the parser puts
-/// the cover, else the author's avatar, in preview/sample),
-/// otherwise the source site's icon, otherwise a music sign.
+/// The visual of an audio post, like the video still: song
+/// thumbnail, then author profile image, then source icon.
 class PostAudioCover extends StatelessWidget {
   const PostAudioCover({
     super.key,
@@ -630,16 +635,14 @@ class PostAudioCover extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (_isImageLikeUrl(post.preview) || _isImageLikeUrl(post.sample)) {
-      return PostImageWidget(
-        post: post,
-        size: PostImageSize.sample,
-        fit: fit ?? BoxFit.cover,
-        showProgress: false,
-        lowResCacheSize: context.watch<ImageCacheSize?>()?.size,
-      );
-    }
-    return ColoredBox(
+    final List<String> covers = [
+      if (_isImageLikeUrl(post.preview)) post.preview!,
+      if (_isImageLikeUrl(post.sample) && post.sample != post.preview)
+        post.sample!,
+      if (soFurryAvatarForHandle(post.uploaderName) case final String avatar)
+        avatar,
+    ];
+    Widget fallback() => ColoredBox(
       color: Theme.of(context).colorScheme.surfaceContainerHighest,
       child: Center(
         child: post.sources.isNotEmpty
@@ -647,6 +650,17 @@ class PostAudioCover extends StatelessWidget {
             : Icon(fallbackIcon, size: 96, color: dimTextColor(context)),
       ),
     );
+    Widget coverAt(int index) => index >= covers.length
+        ? fallback()
+        : Image.network(
+            covers[index],
+            fit: fit ?? BoxFit.cover,
+            width: double.infinity,
+            height: double.infinity,
+            headers: mediaHttpHeaders(covers[index]),
+            errorBuilder: (_, _, _) => coverAt(index + 1),
+          );
+    return coverAt(0);
   }
 }
 

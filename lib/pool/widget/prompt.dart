@@ -63,7 +63,7 @@ class PoolActions extends StatelessWidget {
             onTap: () async =>
                 Share.text(context, context.read<Client>().withHost(pool.link)),
           ),
-          TagListActions(tag: 'pool:${pool.id}'),
+          TagListActions(tag: 'pool:${pool.id}', showComicsActions: false),
           ValueListenableBuilder<int>(
             valueListenable: ContentMarks.instance.version,
             builder: (context, _, _) {
@@ -92,12 +92,9 @@ class PoolActions extends StatelessWidget {
             host: context.read<Client>().identity.host,
             poolKey: 'pool:${pool.id}',
           ),
-          ActionButton(
-            icon: const Icon(Icons.auto_stories),
-            label: const Text('Send to Comics'),
-            onTap: () async {
-              final String? scope = await chooseComicsScope(context);
-              if (scope == null || !context.mounted) return;
+          SendToComicsButtons(
+            onSend: (scope) async {
+              if (!context.mounted) return;
               final Client client = context.read<Client>();
               final String host = client.identity.host;
               // Load the pool posts so each page persists its
@@ -242,7 +239,8 @@ Future<void> showSyntheticPoolAbout({
                 label: const Text('share'),
                 onTap: () async => Share.text(context, shareUrl),
               ),
-            if (followTag != null) TagListActions(tag: followTag),
+            if (followTag != null)
+              TagListActions(tag: followTag, showComicsActions: false),
             ValueListenableBuilder<int>(
               valueListenable: ContentMarks.instance.version,
               builder: (context, _, _) {
@@ -268,10 +266,8 @@ Future<void> showSyntheticPoolAbout({
               },
             ),
             ContentMarkButtons(host: host, poolKey: poolKey),
-            ActionButton(
-              icon: const Icon(Icons.auto_stories),
-              label: const Text('Send to Comics'),
-              onTap: () async {
+            SendToComicsButtons(
+              onSend: (scope) async {
                 try {
                   List<Post> posts = pages ?? const [];
                   if (posts.isEmpty) {
@@ -301,8 +297,6 @@ Future<void> showSyntheticPoolAbout({
                   }
                   if (posts.isEmpty) throw StateError('no pages loaded');
                   if (!context.mounted) return;
-                  final String? scope = await chooseComicsScope(context);
-                  if (scope == null) return;
                   final bool added = await sendPostsToComics(
                     host: host,
                     poolKey: poolKey,

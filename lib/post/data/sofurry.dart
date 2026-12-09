@@ -95,6 +95,28 @@ String? _firstMediaUrl(Map<String, dynamic> item, List<String> keys) {
   return null;
 }
 
+/// Preview/sample must be an image: a music/video file URL
+/// as preview renders as a broken tile (source icon) after
+/// opening/returning (Okami, 2026-12-09).
+String? soFurryImagePreview(String? url) {
+  if (url == null) return null;
+  final String path = Uri.tryParse(url)?.path.toLowerCase() ?? '';
+  const List<String> media = [
+    '.mp3',
+    '.ogg',
+    '.wav',
+    '.flac',
+    '.m4a',
+    '.aac',
+    '.mp4',
+    '.webm',
+    '.mov',
+    '.mkv',
+    '.avi',
+  ];
+  return media.any(path.endsWith) ? null : url;
+}
+
 const List<String> _thumbKeys = [
   'thumbUrl',
   'thumbnailUrl',
@@ -1196,9 +1218,11 @@ Post? soFurryPostFromItem(Map<String, dynamic> item) {
     // Audio cover chain: song thumbnail/cover, else the
     // author's avatar; the tile falls back to the source icon.
     final String? thumb =
-        _firstMediaUrl(item, _thumbKeys) ??
-        cover ??
-        (music ? _firstMediaUrl(author, _avatarKeys) : display);
+        soFurryImagePreview(_firstMediaUrl(item, _thumbKeys)) ??
+        soFurryImagePreview(cover) ??
+        (music
+            ? _firstMediaUrl(author, _avatarKeys)
+            : soFurryImagePreview(display));
     final Map<String, dynamic> meta = _map(first['meta']);
     registerSoFurryPostRef(SoFurryPostRef(submissionId: submissionId));
     _registerSoFurryAvatar(handle, author);
@@ -1391,8 +1415,8 @@ List<Post> soFurryPostsFromDetail(
     final String? display = _firstMediaUrl(file, _displayKeys);
     final String? cover = _firstMediaUrl(submission, _coverKeys);
     final String? thumb =
-        _firstMediaUrl(submission, _thumbKeys) ??
-        cover ??
+        soFurryImagePreview(_firstMediaUrl(submission, _thumbKeys)) ??
+        soFurryImagePreview(cover) ??
         (music ? _firstMediaUrl(author, _avatarKeys) : null);
     final String text = writing ? writingText(file) : '';
     final int? wordCount = _intOrNull(meta['wordCount']);
@@ -1422,7 +1446,11 @@ List<Post> soFurryPostsFromDetail(
         id: index == 0 ? soFurryPostId(id) : soFurryChildPostId(id, index),
         file: display ?? cover ?? thumb ?? listPost?.file,
         sample: cover ?? display ?? thumb ?? listPost?.sample,
-        preview: listPost?.preview ?? thumb ?? cover ?? display,
+        preview:
+            soFurryImagePreview(listPost?.preview) ??
+            thumb ??
+            soFurryImagePreview(cover) ??
+            soFurryImagePreview(display),
         width:
             _intOrNull(meta['width']) ??
             _intOrNull(file['width']) ??
@@ -1749,9 +1777,22 @@ soFurryBrowsePage(
   // not change with follows; the follows feed is /feed and
   // belongs to Feeds, never to Hot.
   final List<String> routes = popular
-      ? const ['/popular.data', '/popular']
+      ? const [
+          '/popular.data',
+          '/popular',
+          '/api/browse',
+          '/browse.data',
+          '/api/submissions',
+        ]
       : category != null || text.isNotEmpty
-      ? const ['/browse.data', '/browse']
+      ? const [
+          '/browse.data',
+          '/browse',
+          '/api/browse',
+          '/api/submissions',
+          '/api/search',
+          '/search.data',
+        ]
       : text.isEmpty
       ? const [
           '/api/browse',

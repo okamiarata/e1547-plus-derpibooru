@@ -24,6 +24,7 @@ PagedChildBuilderDelegate<T> defaultPagedChildBuilderDelegate<T>({
   Widget? onEmpty,
   Widget? onError,
   Widget? onEnd,
+  bool hideError = false,
   Widget Function(BuildContext context, Widget child)? pageBuilder,
 }) {
   pageBuilder ??= (context, child) => child;
@@ -49,22 +50,26 @@ PagedChildBuilderDelegate<T> defaultPagedChildBuilderDelegate<T>({
         title: onEmpty ?? const Text('Nothing to see here'),
       ),
     ),
-    firstPageErrorIndicatorBuilder: (context) => pageBuilder!(
-      context,
-      IconMessage(
-        icon: const Icon(Icons.warning_amber_outlined),
-        title: onError ?? const Text('Failed to load'),
-        action: PagedChildBuilderRetryButton(onRetry),
-      ),
-    ),
-    newPageErrorIndicatorBuilder: (context) => pageBuilder!(
-      context,
-      LoadMoreFooter(
-        state: HexagonState.failed,
-        label: onError ?? const Text('Failed to load'),
-        onRetry: onRetry,
-      ),
-    ),
+    firstPageErrorIndicatorBuilder: (context) => hideError
+        ? const SizedBox.shrink()
+        : pageBuilder!(
+            context,
+            IconMessage(
+              icon: const Icon(Icons.warning_amber_outlined),
+              title: onError ?? const Text('Failed to load'),
+              action: PagedChildBuilderRetryButton(onRetry),
+            ),
+          ),
+    newPageErrorIndicatorBuilder: (context) => hideError
+        ? const SizedBox.shrink()
+        : pageBuilder!(
+            context,
+            LoadMoreFooter(
+              state: HexagonState.failed,
+              label: onError ?? const Text('Failed to load'),
+              onRetry: onRetry,
+            ),
+          ),
     noMoreItemsIndicatorBuilder: onEnd == null
         ? null
         : (context) => pageBuilder!(

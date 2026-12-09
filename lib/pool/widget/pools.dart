@@ -474,41 +474,86 @@ class FurAffinityPoolsPage extends StatefulWidget {
 }
 
 class _FurAffinityPoolsPageState extends State<FurAffinityPoolsPage> {
-  late final Future<List<Post>> _future = _load();
-  Future<List<Post>> _load() async {
+  late final Future<({List<Post> pools, int scanned, bool exhausted})> _future =
+      _load();
+
+  /// Favorite list rows are partials (no parent/children), so
+  /// each favorite is detail-fetched sequentially (the FA
+  /// client's own pacing/session applies; cookies stay in the
+  /// app) and its prev/next chain walked back to the true
+  /// root. Scans up to three favorites pages per open.
+  Future<({List<Post> pools, int scanned, bool exhausted})> _load() async {
     final Client client = context.read<Client>();
-    final List<Post> favorites = await client.posts.favorites(limit: 100);
-    final Set<int> seen = {};
-    final List<Post> pools = [];
-    for (final Post post in favorites) {
-      final int? root =
-          post.pools?.firstOrNull ??
-          post.relationships.parentId ??
-          (post.relationships.children.isNotEmpty ? post.id : null);
-      if (root == null || !seen.add(root)) continue;
-      pools.add(post);
+    final Map<int, Post> details = {};
+    Future<Post?> detail(int id) async {
+      final Post? cached = details[id];
+      if (cached != null) return cached;
+      try {
+        final Post post = await client.posts.get(id: id);
+        details[id] = post;
+        return post;
+      } on FurAffinityChallengeException {
+        rethrow;
+      } on Object {
+        return null;
+      }
     }
-    return pools;
+
+    final Set<int> roots = {};
+    final List<Post> pools = [];
+    int scanned = 0;
+    bool exhausted = false;
+    for (int page = 1; page <= 3 && !exhausted; page++) {
+      final List<Post> favorites = await client.posts.favorites(page: page);
+      if (favorites.isEmpty) {
+        exhausted = true;
+        break;
+      }
+      for (final Post favorite in favorites) {
+        scanned++;
+        final Post? post = await detail(favorite.id);
+        if (post == null) continue;
+        final bool inChain =
+            (post.pools?.isNotEmpty ?? false) ||
+            post.relationships.parentId != null ||
+            post.relationships.children.isNotEmpty;
+        if (!inChain) continue;
+        // Walk prev links to the true first page.
+        Post rootPost = post;
+        final Set<int> walked = {post.id};
+        while (rootPost.relationships.parentId != null &&
+            walked.add(rootPost.relationships.parentId!) &&
+            walked.length < 200) {
+          final Post? prev = await detail(rootPost.relationships.parentId!);
+          if (prev == null) break;
+          rootPost = prev;
+        }
+        if (roots.add(rootPost.id)) pools.add(rootPost);
+      }
+    }
+    return (pools: pools, scanned: scanned, exhausted: exhausted);
   }
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<List<Post>>(
+    return FutureBuilder<({List<Post> pools, int scanned, bool exhausted})>(
       future: _future,
       builder: (context, snapshot) {
         if (snapshot.hasError) {
           return Center(child: Text('${snapshot.error}'));
         }
-        final List<Post>? pools = snapshot.data;
+        final List<Post>? pools = snapshot.data?.pools;
         if (pools == null) {
           return const Center(child: HexagonalLoadingIndicator());
         }
         if (pools.isEmpty) {
-          return const Center(
+          return Center(
             child: Padding(
-              padding: EdgeInsets.all(24),
+              padding: const EdgeInsets.all(24),
               child: Text(
-                'No multi-page pools in your favorites yet. '
+                'No multi-page pools found in the '
+                '${snapshot.data!.scanned} favorites scanned'
+                '${snapshot.data!.exhausted ? '' : ' (first 3 pages)'}. '
                 'Favorite a comic page and its parent/children '
                 'pool appears here; every post detail also '
                 'links its Pool.',
