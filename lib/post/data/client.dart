@@ -3630,7 +3630,7 @@ class PostClient {
           final Object? payload = await soFurryJsonGet(
             dio,
             url,
-            queryParameters: {'page': pageNumber - 1, 'per_page': 24},
+            queryParameters: {'page': pageNumber, 'per_page': 24},
             session: soFurrySession.session,
             websiteCookie: soFurryWebsiteCookie(identity.headers),
             cancelToken: cancelToken,

@@ -1733,7 +1733,8 @@ soFurryBrowsePage(
   CancelToken? cancelToken,
 }) async {
   final Map<String, dynamic> params = {
-    'page': page - 1,
+    // page=N is real here (1, 2, 3… as the web scrolls).
+    'page': page,
     'per_page': 24,
     if (text.isNotEmpty) ...{'q': text, 'search': text, 's-q': text},
     // Normal sections are browse latest, server-filtered by

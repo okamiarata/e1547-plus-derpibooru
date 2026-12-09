@@ -417,6 +417,8 @@ void main() {
         // Dynamic handle from the query/session, never hardcoded:
         // the likes section is /u/<handle>/likes(.data).
         expect(adapter.requests.last.uri.path, '/u/somewolf/likes.data');
+        // Likes paginates with real page=1,2,3…
+        expect(adapter.requests.last.uri.queryParameters['page'], '1');
         expect(
           soFurryLikesUrl('somewolf'),
           'https://sofurry.com/u/somewolf/likes',

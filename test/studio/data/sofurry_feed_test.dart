@@ -97,8 +97,8 @@ class _Adapter implements HttpClientAdapter {
     Future<void>? cancelFuture,
   ) async {
     requests.add(options);
-    final String page = options.uri.queryParameters['page'] ?? '0';
-    final body = page == '0'
+    final String page = options.uri.queryParameters['page'] ?? '1';
+    final body = page == '1'
         ? {
             'submissions': {
               'data': [item('aaa111')],

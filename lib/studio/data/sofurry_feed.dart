@@ -184,7 +184,7 @@ List<FeedItem> soFurryFeedItemsFromPayload(
 }
 
 /// Fetches one follows-feed variant with the website-session
-/// cookie, paging sequentially (0-based `page=`) until a page
+/// cookie, paging sequentially (real `page=1,2,3…`) until a page
 /// repeats, comes back empty, or three pages are read. Throws
 /// a readable, actionable [SoFurryException] when the session
 /// is missing/expired or no list is served — never a silent
@@ -205,7 +205,7 @@ Future<List<FeedItem>> fetchSoFurryFeed({
   final Dio client = dio ?? Dio();
   final List<FeedItem> items = [];
   final Set<String> seen = {};
-  for (int page = 0; page < 3; page++) {
+  for (int page = 1; page <= 3; page++) {
     ({List<Post> posts, bool hasNextPage, bool foundList})? parsed;
     Object? lastError;
     for (final String url in [
