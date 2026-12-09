@@ -4516,6 +4516,7 @@ class PostClient {
       source,
       query?['tags'] ?? '',
       fallbackUsername: identity.username,
+      nsfwHidden: nsfwHiddenSwitch.value,
     );
     if (plan.detailUrl != null) {
       if (pageNumber > 1) return [];

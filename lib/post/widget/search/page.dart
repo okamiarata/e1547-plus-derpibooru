@@ -10,10 +10,22 @@ import 'package:e1547/traits/traits.dart';
 import 'package:flutter/material.dart';
 
 class PostsPage extends StatelessWidget {
-  const PostsPage({super.key, this.params, this.drawerActions = const []});
+  const PostsPage({
+    super.key,
+    this.params,
+    this.drawerActions = const [],
+    this.header,
+  });
 
   final PostParams? params;
   final List<Widget> drawerActions;
+
+  /// Optional control row rendered inside the scaffold, below
+  /// the app bar and above the content-type chips. Page-level
+  /// controls must go here, never in a Column wrapping the
+  /// whole page: outside the scaffold they lose the app text
+  /// theme and overlap the status/app bar area.
+  final Widget? header;
 
   @override
   Widget build(BuildContext context) {
@@ -67,6 +79,7 @@ class PostsPage extends StatelessWidget {
                         ),
                         body: Column(
                           children: [
+                            ?header,
                             const GalleryContentTypeBar(),
                             Expanded(
                               child: LimitedWidthLayout(

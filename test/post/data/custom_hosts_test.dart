@@ -365,6 +365,31 @@ void main() {
       expect(isCustomHostPartialPost(posts.first), isTrue);
     });
 
+    test('Artist Alley and Commissions.gg home routes', () {
+      expect(
+        customHostBrowseUrl(source(CustomHostSourceId.artistAlley)),
+        'https://artistalley.org/browse?sort=newest',
+      );
+      expect(
+        customHostBrowseUrl(source(CustomHostSourceId.commissionsGg)),
+        'https://www.commissions.gg/commissions/illustrations',
+      );
+      expect(
+        customHostSearchPlan(source(CustomHostSourceId.commissionsGg), '').url,
+        'https://www.commissions.gg/commissions/illustrations'
+        '?filters=eyJyYXRpbmciOlsic2Z3Iiwic3VnZ2VzdGl2ZSIsInZpb2xlbmNlIl19',
+      );
+      expect(
+        customHostSearchPlan(
+          source(CustomHostSourceId.commissionsGg),
+          '',
+          nsfwHidden: true,
+        ).url,
+        'https://www.commissions.gg/commissions/illustrations'
+        '?filters=eyJyYXRpbmciOlsic2Z3Il19',
+      );
+    });
+
     test('next page only from served continuation, never page=N', () {
       final CustomHostSource alley = source(CustomHostSourceId.artistAlley);
       expect(
@@ -383,6 +408,27 @@ void main() {
           pageUrl: 'https://artistalley.org/browse?sort=newest',
         ),
         isNull,
+      );
+      // Artist Alley Home is browse?sort=newest; continuation
+      // may arrive as a data attribute or RSC payload field.
+      expect(
+        customHostNextPageUrl(
+          alley,
+          '<html><body><button data-next-url='
+          '"/browse?sort=newest&cursor=xyz">More</button></body></html>',
+          pageUrl: 'https://artistalley.org/browse?sort=newest',
+        ),
+        'https://artistalley.org/browse?sort=newest&cursor=xyz',
+      );
+      expect(
+        customHostNextPageUrl(
+          alley,
+          r'<html><body><script>self.__next_f.push([1,'
+          r'"{\"nextUrl\":\"/browse?sort=newest&cursor=rsc1\"}"])'
+          r'</script></body></html>',
+          pageUrl: 'https://artistalley.org/browse?sort=newest',
+        ),
+        'https://artistalley.org/browse?sort=newest&cursor=rsc1',
       );
     });
 

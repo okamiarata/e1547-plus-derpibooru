@@ -177,6 +177,25 @@ void main() {
       expect(text, isNot(contains('Fimfiction')));
     });
 
+    test('DeviantArt page HTML body extracts, metadata does not', () {
+      final String body = List.filled(
+        12,
+        'The chapter body sentence keeps going here.',
+      ).join(' ');
+      final blocks = deviantArtLiteratureBlocksFromHtml(
+        '<html><body><div class="legacy-journal"><p>$body</p>'
+        '<p>Second paragraph of the chapter.</p></div></body></html>',
+      );
+      expect(blocks.map((b) => b.text).join('\n'), contains(body));
+      expect(
+        deviantArtLiteratureBlocksFromHtml(
+          '<html><head><meta name="description" content="Short">'
+          '</head><body>Join DeviantArt to Continue</body></html>',
+        ),
+        isEmpty,
+      );
+    });
+
     test('SoFurry Writing payload imports text, tags, Adult', () {
       final FanficStory fanfic = soFurryFanficFromSubmission({
         'id': 'm8DxgbYm',

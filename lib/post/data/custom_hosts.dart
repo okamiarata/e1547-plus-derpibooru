@@ -347,7 +347,7 @@ Map<String, List<String>> _creditsFromText(String text) {
     'Artist',
   ]) {
     final RegExpMatch? match = RegExp(
-      '$label\\s*:\\s*([^\\n·|]+)',
+      '$label\s*:\s*([^\\n·|]+)',
       caseSensitive: false,
     ).firstMatch(text);
     if (match != null) {
@@ -659,11 +659,44 @@ String? customHostNextPageUrl(
     final String? url = accept(a.attributes['href']);
     if (url != null) return url;
   }
+  // Served continuation in data attributes / form actions
+  // (Artist Alley browse is a JS app; its load-more control
+  // may carry the next URL or cursor instead of an anchor).
+  for (final Element el in doc.querySelectorAll('*')) {
+    for (final String attr in const [
+      'data-next-url',
+      'data-next-page-url',
+      'data-load-more-url',
+      'data-more-url',
+    ]) {
+      final String? url = accept(el.attributes[attr]);
+      if (url != null) return url;
+    }
+    final String? cursor =
+        el.attributes['data-next-cursor'] ?? el.attributes['data-cursor'];
+    final String? param = el.attributes['data-cursor-param'];
+    if (cursor != null && cursor.isNotEmpty && param != null) {
+      final Uri uri = base.replace(
+        queryParameters: {...base.queryParameters, param: cursor},
+      );
+      final String? url = accept(uri.toString());
+      if (url != null) return url;
+    }
+  }
+  for (final Element form in doc.querySelectorAll('form[action]')) {
+    final String label = '${form.text} ${form.attributes['class'] ?? ''}'
+        .toLowerCase();
+    if (!RegExp(r'load more|next').hasMatch(label)) continue;
+    final String? url = accept(form.attributes['action']);
+    if (url != null) return url;
+  }
   for (final Map<String, dynamic> map in _embeddedJsonMaps(doc)) {
     for (final String key in const [
       'nextUrl',
       'nextPageUrl',
       'next_page_url',
+      'loadMoreUrl',
+      'moreUrl',
       'next',
     ]) {
       final Object? value = map[key];
@@ -677,18 +710,50 @@ String? customHostNextPageUrl(
     for (final String key in const [
       'nextCursor',
       'next_cursor',
+      'endCursor',
+      'nextEndCursor',
       'cursor',
       'after',
       'offset',
     ]) {
       final Object? value = map[key];
       if (value == null || '$value'.isEmpty) continue;
-      final String param = key == 'nextCursor' || key == 'next_cursor'
+      final String param =
+          const {
+            'nextCursor',
+            'next_cursor',
+            'endCursor',
+            'nextEndCursor',
+          }.contains(key)
           ? 'cursor'
           : key;
       if (!html.contains('$param=')) continue;
       final Uri uri = base.replace(
         queryParameters: {...base.queryParameters, param: '$value'},
+      );
+      final String? url = accept(uri.toString());
+      if (url != null) return url;
+    }
+  }
+  // Next.js RSC flight payloads are not JSON scripts, so the
+  // embedded-map walk misses them; scan the served text for
+  // the same continuation fields, still never inventing a
+  // parameter the page does not itself use.
+  final RegExp urlField = RegExp(
+    r'\\?"(?:nextUrl|nextPageUrl|loadMoreUrl|moreUrl)\\?"\s*:\s*\\?"([^"\\]+)\\?"',
+  );
+  for (final RegExpMatch match in urlField.allMatches(html)) {
+    final String? url = accept(match.group(1)?.replaceAll(r'\/', '/'));
+    if (url != null) return url;
+  }
+  if (html.contains('cursor=')) {
+    final RegExp cursorField = RegExp(
+      r'\\?"(?:nextCursor|endCursor|nextEndCursor)\\?"\s*:\s*\\?"([^"\\]+)\\?"',
+    );
+    final RegExpMatch? match = cursorField.firstMatch(html);
+    if (match != null) {
+      final Uri uri = base.replace(
+        queryParameters: {...base.queryParameters, 'cursor': match.group(1)!},
       );
       final String? url = accept(uri.toString());
       if (url != null) return url;

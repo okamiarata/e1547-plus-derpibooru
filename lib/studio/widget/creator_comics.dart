@@ -831,24 +831,48 @@ Widget _coverTile(NoteImage? cover) => cover == null
     ? const Center(child: Icon(Icons.folder_outlined, size: 48))
     : CoverImage(image: cover, interactive: false);
 
-/// Chooses Creator Comics (original) or Fiction Comics
-/// (fan comics) for Send/Import to Comics; lists never mix.
-Future<String?> chooseComicsScope(BuildContext context) => showDialog<String>(
-  context: context,
-  builder: (context) => SimpleDialog(
-    title: const Text('Send to Comics'),
-    children: [
-      SimpleDialogOption(
-        onPressed: () => Navigator.pop(context, 'creator'),
-        child: const Text('Creator Comics (original content)'),
-      ),
-      SimpleDialogOption(
-        onPressed: () => Navigator.pop(context, 'fiction'),
-        child: const Text('Fiction Comics (fan comics)'),
-      ),
-    ],
-  ),
-);
+/// Adjacent Send to Comics destination pair (Okami,
+/// 2026-12-09): Creator and Fiction side by side, each with
+/// its section as opaque grey secondary text, instead of two
+/// identical buttons at opposite ends opening a chooser.
+class SendToComicsButtons extends StatelessWidget {
+  const SendToComicsButtons({super.key, required this.onSend});
+
+  final Future<void> Function(String scope) onSend;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    Widget label(String section) => Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const Text('Send to Comics', maxLines: 1),
+        Text(
+          section,
+          maxLines: 1,
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.75),
+          ),
+        ),
+      ],
+    );
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ActionButton(
+          icon: const Icon(Icons.auto_stories),
+          label: label('Creator'),
+          onTap: () => onSend('creator'),
+        ),
+        ActionButton(
+          icon: const Icon(Icons.auto_stories),
+          label: label('Fiction'),
+          onTap: () => onSend('fiction'),
+        ),
+      ],
+    );
+  }
+}
 
 class CreatorComicsPage extends StatefulWidget {
   const CreatorComicsPage({super.key, this.scope = 'creator'});

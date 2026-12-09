@@ -143,11 +143,22 @@ class PostDetailQuickSave extends StatelessWidget {
           title: 'Save as ${kind.label}',
           icon: _kindIcon(kind),
         ),
-      _menuItem(
-        value: () => _saveToComics(context, host: host, url: url, title: title),
-        title: 'Save to Comics',
-        icon: Icons.auto_stories,
-      ),
+      for (final (String scope, String section) in const [
+        ('creator', 'Creator'),
+        ('fiction', 'Fiction'),
+      ])
+        _menuItem(
+          value: () => _saveToComics(
+            context,
+            host: host,
+            url: url,
+            title: title,
+            scope: scope,
+          ),
+          title: 'Save to Comics',
+          subtitle: section,
+          icon: Icons.auto_stories,
+        ),
       const PopupMenuDivider(),
       _menuItem(
         value: () => _copyUrl(context, url),
@@ -165,14 +176,34 @@ class PostDetailQuickSave extends StatelessWidget {
     required Future<void> Function() value,
     required IconData icon,
     required String title,
+    String? subtitle,
   }) => PopupMenuItem<Future<void> Function()>(
     value: value,
-    child: Row(
-      children: [
-        Icon(icon),
-        const SizedBox(width: 16),
-        Flexible(child: Text(title)),
-      ],
+    child: Builder(
+      builder: (context) => Row(
+        children: [
+          Icon(icon),
+          const SizedBox(width: 16),
+          Flexible(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title),
+                if (subtitle != null)
+                  Text(
+                    subtitle,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(
+                        context,
+                      ).colorScheme.onSurfaceVariant.withValues(alpha: 0.75),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
     ),
   );
 
@@ -247,9 +278,8 @@ class PostDetailQuickSave extends StatelessWidget {
     required String host,
     required String url,
     required String title,
+    required String scope,
   }) async {
-    final String? scope = await chooseComicsScope(context);
-    if (scope == null) return;
     final bool added = await CreatorComicsStore.add(
       CreatorComic(
         id: '$host:${post.id}',

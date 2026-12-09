@@ -11,9 +11,18 @@ import 'package:e1547/tag/tag.dart';
 import 'package:flutter/material.dart';
 
 class TagListActions extends StatelessWidget {
-  const TagListActions({super.key, required this.tag});
+  const TagListActions({
+    super.key,
+    required this.tag,
+    this.showComicsActions = true,
+  });
 
   final String tag;
+
+  /// Pool About already renders its own adjacent Creator/
+  /// Fiction pair; suppress the tag pair there so the two
+  /// destinations never duplicate at opposite ends.
+  final bool showComicsActions;
 
   @override
   Widget build(BuildContext context) {
@@ -135,17 +144,12 @@ class TagListActions extends StatelessWidget {
                           // (Derpibooru/Furbooru/Tantabus/
                           // e621/blep), fetching every page
                           // in reading order.
-                          if (tag.startsWith('comic:') ||
-                              tag.startsWith('series:') ||
-                              tag.startsWith('pool:'))
-                            ActionButton(
-                              icon: const Icon(Icons.auto_stories),
-                              label: const Text('Send to Comics'),
-                              onTap: () async {
-                                final String? scope = await chooseComicsScope(
-                                  context,
-                                );
-                                if (scope == null) return;
+                          if (showComicsActions &&
+                              (tag.startsWith('comic:') ||
+                                  tag.startsWith('series:') ||
+                                  tag.startsWith('pool:')))
+                            SendToComicsButtons(
+                              onSend: (scope) async {
                                 try {
                                   final List<Post> posts = [];
                                   final String order = tag.startsWith('pool:')

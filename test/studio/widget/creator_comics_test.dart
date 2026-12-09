@@ -1,9 +1,31 @@
 import 'package:e1547/studio/widget/creator_comics.dart';
 import 'package:e1547/studio/widget/manual_editor.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  testWidgets('Send to Comics pair is adjacent with section labels', (
+    tester,
+  ) async {
+    final List<String> sent = [];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SendToComicsButtons(onSend: (scope) async => sent.add(scope)),
+        ),
+      ),
+    );
+    expect(find.text('Send to Comics'), findsNWidgets(2));
+    expect(find.text('Creator'), findsOneWidget);
+    expect(find.text('Fiction'), findsOneWidget);
+    final double creatorX = tester.getCenter(find.text('Creator')).dx;
+    final double fictionX = tester.getCenter(find.text('Fiction')).dx;
+    expect(fictionX - creatorX, lessThan(280));
+    await tester.tap(find.text('Fiction'));
+    expect(sent, ['fiction']);
+  });
+
   test('v1 comic JSON migrates without losing pages or relations', () {
     final CreatorComic comic = CreatorComic.fromJson({
       'id': 'old',

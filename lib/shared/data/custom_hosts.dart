@@ -356,7 +356,8 @@ String customHostProfileUrl(CustomHostSource source, String username) {
 String customHostBrowseUrl(CustomHostSource source) => switch (source.id) {
   CustomHostSourceId.artistAlley => '${source.baseUrl}/browse?sort=newest',
   CustomHostSourceId.furYch => '${source.baseUrl}/en/listings',
-  CustomHostSourceId.commissionsGg => '${source.baseUrl}/?tab=commission',
+  CustomHostSourceId.commissionsGg =>
+    '${source.baseUrl}/commissions/illustrations',
   CustomHostSourceId.furForge => '${source.baseUrl}/listings/',
   _ => '${source.baseUrl}/',
 };
@@ -591,6 +592,7 @@ CustomHostSearchPlan customHostSearchPlan(
   CustomHostSource source,
   String tags, {
   String? fallbackUsername,
+  bool nsfwHidden = false,
 }) {
   String? artist;
   String? rating;
@@ -746,7 +748,7 @@ CustomHostSearchPlan customHostSearchPlan(
       CustomHostSourceId.commissionsGg =>
         category == 'shop'
             ? '${source.baseUrl}/?tab=shop'
-            : '${source.baseUrl}/?tab=commission',
+            : '${source.baseUrl}/commissions/illustrations',
       // Default browse is the furry category (infinite
       // scroll), not the finite featured home; brony/human/
       // adopt/crafts via category:<name>.
@@ -777,6 +779,17 @@ CustomHostSearchPlan customHostSearchPlan(
         source.id != CustomHostSourceId.furForge) {
       localTerms.add(category.replaceAll('_', ' '));
     }
+  }
+
+  // Commissions.gg rating filter (Okami, 2026-12-09): the
+  // site encodes it as base64 JSON in `filters`. Ephemeral
+  // read query from the global NSFW switch, never an account
+  // change; the local NSFW filter stays as backup.
+  if (source.id == CustomHostSourceId.commissionsGg && artist == null) {
+    final String filters = (nsfwHidden || rating == 's')
+        ? 'eyJyYXRpbmciOlsic2Z3Il19'
+        : 'eyJyYXRpbmciOlsic2Z3Iiwic3VnZ2VzdGl2ZSIsInZpb2xlbmNlIl19';
+    url = '$url${url.contains('?') ? '&' : '?'}filters=$filters';
   }
 
   // Adult opt-ins are only ever added when the user explicitly

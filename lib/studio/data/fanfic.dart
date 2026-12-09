@@ -1349,6 +1349,103 @@ FanficStory deviantArtFanficFromOEmbed(
   );
 }
 
+/// Literature/journal body blocks from the DeviantArt page
+/// HTML itself (guest or website-session WebView document).
+/// The official API is tried first; this is the served-HTML
+/// fallback so a chapter does not import metadata-only when
+/// the page carries its text (phone evidence 2026-12-09).
+/// Only long body candidates count — description/synopsis
+/// metadata is never promoted to chapter text.
+List<JournalBlock> deviantArtLiteratureBlocksFromHtml(String html) {
+  if (html.trim().isEmpty) return const [];
+  final dom.Document document = html_parser.parse(html);
+  String best = '';
+  void consider(String? candidate) {
+    final String text = (candidate ?? '').trim();
+    if (text.length < 200) return;
+    final String plain = _htmlToPlainText(text);
+    if (plain.length < 200) return;
+    final String lower = plain.toLowerCase();
+    if (lower.contains('join deviantart to continue') ||
+        lower.contains('log in to view') ||
+        lower.contains('mature content') && plain.length < 400) {
+      return;
+    }
+    if (plain.length > _htmlToPlainText(best).length) best = text;
+  }
+
+  for (final String selector in const [
+    '[data-testid="deviation-content"]',
+    '[data-testid="literature-content"]',
+    '.legacy-journal',
+    '.journal-content',
+    '.literature-content',
+    '.text-content',
+    'article .body',
+    '[class*="Journal"] [class*="body"]',
+    '[class*="literature"] [class*="body"]',
+  ]) {
+    for (final dom.Element element in document.querySelectorAll(selector)) {
+      consider(element.innerHtml);
+    }
+  }
+
+  // Embedded app state: __INITIAL_STATE__ JSON (possibly
+  // JSON.parse("...")-wrapped) carries the deviation body
+  // under html/body/text fields.
+  void collect(Object? value, int depth) {
+    if (depth > 14) return;
+    if (value is Map) {
+      for (final MapEntry<dynamic, dynamic> entry in value.entries) {
+        final String key = '${entry.key}'.toLowerCase();
+        if (const {
+              'html',
+              'body',
+              'text',
+              'content',
+              'journaltext',
+              'literaturetext',
+              'deviationtext',
+            }.contains(key) &&
+            entry.value is String) {
+          consider(entry.value as String);
+        }
+        collect(entry.value, depth + 1);
+      }
+    } else if (value is List) {
+      for (final Object? item in value) {
+        collect(item, depth + 1);
+      }
+    }
+  }
+
+  for (final dom.Element script in document.querySelectorAll('script')) {
+    final String text = script.text;
+    if (!text.contains('INITIAL_STATE') && !text.contains('deviation')) {
+      continue;
+    }
+    final RegExpMatch? wrapped = RegExp(
+      r'JSON\.parse\(("(?:[^"\\]|\\.)*")\)',
+    ).firstMatch(text);
+    final List<String> candidates = [
+      if (wrapped != null) wrapped.group(1)!,
+      if (text.contains('{')) text.substring(text.indexOf('{')),
+    ];
+    for (final String candidate in candidates) {
+      try {
+        Object? decoded = jsonDecode(candidate);
+        if (decoded is String) decoded = jsonDecode(decoded);
+        collect(decoded, 0);
+      } on Object {
+        // Malformed state never breaks the DOM candidates.
+      }
+    }
+  }
+
+  if (best.isEmpty) return const [];
+  return fanficBlocksFromText(best, baseUrl: 'https://www.deviantart.com');
+}
+
 /// SoFurry Writing submission payload → fanfic. Pure, so the
 /// detail shape is unit-testable without the network.
 FanficStory soFurryFanficFromSubmission(
@@ -1876,6 +1973,38 @@ class FanficClient {
     }
   }
 
+  /// Served-HTML body fallback for DeviantArt literature:
+  /// plain HTTP, then the WebView document reader (which can
+  /// carry the website session). Returns [story] with real
+  /// chapter blocks, or with [note] when the page itself
+  /// serves no body.
+  Future<FanficStory> _deviantArtHtmlFallback(
+    FanficStory story,
+    String url,
+    String note, {
+    List<String>? tags,
+    String? synopsis,
+  }) async {
+    final String? html = await _fetchHtml(url);
+    final List<JournalBlock> blocks = html == null
+        ? const []
+        : deviantArtLiteratureBlocksFromHtml(html);
+    if (blocks.isEmpty) {
+      return story.copyWith(
+        tags: tags ?? story.tags,
+        synopsis: synopsis ?? story.synopsis,
+        contentNote: note,
+      );
+    }
+    final int words = _wordCountOfBlocks(blocks);
+    return story.copyWith(
+      tags: tags ?? story.tags,
+      synopsis: synopsis ?? story.synopsis,
+      wordCount: words,
+      chapters: [story.chapters.first.copyWith(blocks: blocks, words: words)],
+    );
+  }
+
   Future<FanficStory> _fetchDeviantArt(String url) async {
     final Response<String> response;
     try {
@@ -1905,12 +2034,13 @@ class FanficClient {
     FanficStory story = deviantArtFanficFromOEmbed(decoded, url: url);
     final DeviantArtSessionStore? store = sessions.deviantArt;
     if (store == null || !store.hasSession) {
-      return story.copyWith(
-        contentNote:
-            'Chapter text needs the DeviantArt session already '
-            'saved in Gallery (official API). Without it this '
-            'imports as metadata + link — no second login is '
-            'asked here.',
+      return _deviantArtHtmlFallback(
+        story,
+        url,
+        'Chapter text needs the DeviantArt session already '
+        'saved in Gallery (official API) or a page that '
+        'serves its body. Without either this imports as '
+        'metadata + link — no second login is asked here.',
       );
     }
     try {
@@ -1928,12 +2058,12 @@ class FanficClient {
         uuid = await _resolveDeviantArtUuid(api, username, numericId);
       }
       if (uuid == null) {
-        return story.copyWith(
-          contentNote:
-              'The saved DeviantArt session could not locate '
-              'this deviation in the author gallery, so the '
-              'text could not be fetched; it imports as '
-              'metadata + link.',
+        return _deviantArtHtmlFallback(
+          story,
+          url,
+          'The saved DeviantArt session could not locate '
+          'this deviation in the author gallery and the '
+          'page served no body; it imports as metadata + link.',
         );
       }
       registerDeviantArtDeviationUuid(numericId!, uuid);
@@ -1956,12 +2086,14 @@ class FanficClient {
         baseUrl: 'https://www.deviantart.com',
       );
       if (blocks.isEmpty) {
-        return story.copyWith(
+        return _deviantArtHtmlFallback(
+          story,
+          url,
+          'DeviantArt served no literature text for this '
+          'deviation through the API or the page; it '
+          'imports as metadata + link.',
           tags: tags,
           synopsis: cleanImportedDescription(synopsis),
-          contentNote:
-              'DeviantArt served no literature text for this '
-              'deviation; it imports as metadata + link.',
         );
       }
       final int words = _wordCountOfBlocks(blocks);
@@ -1972,11 +2104,12 @@ class FanficClient {
         chapters: [story.chapters.first.copyWith(blocks: blocks, words: words)],
       );
     } on Object catch (error) {
-      return story.copyWith(
-        contentNote:
-            'DeviantArt text could not be fetched with the '
-            'saved Gallery session ($error); it imports as '
-            'metadata + link.',
+      return _deviantArtHtmlFallback(
+        story,
+        url,
+        'DeviantArt text could not be fetched with the '
+        'saved Gallery session ($error) or the page; it '
+        'imports as metadata + link.',
       );
     } finally {
       await sessions.flush?.call();
