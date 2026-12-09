@@ -25,6 +25,12 @@
 /// that unlocks Adult is unverified and never promised.
 const String soFurryBaseUrl = 'https://sofurry.com';
 
+/// Ephemeral read-only rating cap (Okami, 2026-12-09):
+/// NSFW on `max_rating=20`, NSFW off/clean `max_rating=0`.
+/// A query parameter only — never an account setting or
+/// blacklist change; the local filter stays as backup.
+int soFurryMaxRating({required bool nsfwHidden}) => nsfwHidden ? 0 : 20;
+
 /// The official API base (PAT/OAuth Bearer).
 const String soFurryApiBase = 'https://api.sofurry.com';
 

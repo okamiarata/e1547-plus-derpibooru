@@ -434,7 +434,7 @@ void main() {
         (
           (options) =>
               options.uri.path == '/api/browse' ||
-              options.uri.path == '/api/search',
+              options.uri.path == '/browse.data',
           (_) => _json({
             'routeData': {
               'submissions': {
@@ -451,8 +451,10 @@ void main() {
       expect(adapter.requests.last.uri.path, '/api/browse');
       final List<Post> found = await posts.page(query: {'tags': 'wolf'});
       expect(found.single.id, home.single.id);
-      expect(adapter.requests.last.uri.path, '/api/search');
+      // Search is browse latest + &q=<text>.
+      expect(adapter.requests.last.uri.path, '/browse.data');
       expect(adapter.requests.last.uri.queryParameters['q'], 'wolf');
+      expect(adapter.requests.last.uri.queryParameters['sort_by'], 'latest');
     });
 
     test('Hot order:rank reads /popular, not the follows feed', () async {
@@ -507,6 +509,13 @@ void main() {
         adapter.requests.map((r) => r.uri.queryParameters['sort_by']),
         everyElement('latest'),
       );
+      // NSFW on: ephemeral max_rating=20; off would be 0.
+      expect(
+        adapter.requests.map((r) => r.uri.queryParameters['max_rating']),
+        everyElement('20'),
+      );
+      expect(soFurryMaxRating(nsfwHidden: true), 0);
+      expect(soFurryMaxRating(nsfwHidden: false), 20);
     });
 
     test('browse with no answering route is one readable error', () async {

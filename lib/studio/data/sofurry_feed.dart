@@ -216,7 +216,12 @@ Future<List<FeedItem>> fetchSoFurryFeed({
         final Object? payload = await soFurryJsonGet(
           client,
           url,
-          queryParameters: {...feed.query, 'page': page, 'per_page': 24},
+          queryParameters: {
+            ...feed.query,
+            'page': page,
+            'per_page': 24,
+            'max_rating': soFurryMaxRating(nsfwHidden: nsfwHiddenSwitch.value),
+          },
           websiteCookie: cookie,
           // Personalized by follows: the cookie goes first,
           // never a guest read that would show general results.
