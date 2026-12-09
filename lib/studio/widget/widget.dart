@@ -36,6 +36,7 @@ export 'manual_viewer.dart';
 export 'materials.dart';
 export 'media_viewer.dart';
 export 'notes.dart';
+export 'nsfw_section.dart';
 export 'placeholder.dart';
 export 'profile_sync.dart';
 export 'published.dart';

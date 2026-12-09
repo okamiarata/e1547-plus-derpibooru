@@ -10,10 +10,17 @@ import 'package:flutter/material.dart';
 /// (https://wiki.f-list.net/F-list_Search_Reference) applies.
 /// No credentials are requested; if F-List does not expose a
 /// public search, the error says so plainly.
-Future<CharacterProfileSyncResult?> showFListSearchPage(BuildContext context) =>
-    Navigator.of(context).push<CharacterProfileSyncResult>(
-      MaterialPageRoute(builder: (context) => const FListSearchPage()),
-    );
+Future<CharacterProfileSyncResult?> showFListSearchPage(
+  BuildContext context,
+) async {
+  // F-List characters are NSFW by definition: searching or
+  // importing them with NSFW off asks first (activate/cancel).
+  if (!await passNsfwGate(context)) return null;
+  if (!context.mounted) return null;
+  return Navigator.of(context).push<CharacterProfileSyncResult>(
+    MaterialPageRoute(builder: (context) => const FListSearchPage()),
+  );
+}
 
 class FListSearchPage extends StatefulWidget {
   const FListSearchPage({super.key});

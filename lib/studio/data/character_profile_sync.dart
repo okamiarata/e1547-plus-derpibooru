@@ -516,7 +516,10 @@ CharacterProfileSyncResult parseFListCharacterHtml(
     ].join(', '),
     nsfwNotAllowed: (kinks['No'] ?? const []).join(', '),
     isRoleplay: rp.isNotEmpty,
-    isNsfw: fetishes.isNotEmpty || sexual.isNotEmpty,
+    // F-List is an adult directory: imported characters are
+    // always marked NSFW automatically (Okami 2026-12-08);
+    // the user can unmark locally afterwards.
+    isNsfw: true,
     source: 'f-list.net',
     link: fListProfileUrl(name),
   );

@@ -13,3 +13,7 @@ final ValueNotifier<bool> nsfwHiddenSwitch = ValueNotifier<bool>(false);
 /// The global AI switch, mirrored the same way: true means AI
 /// is off/hidden (`Settings.aiEnabled == false`).
 final ValueNotifier<bool> aiHiddenSwitch = ValueNotifier<bool>(false);
+
+/// Turns the global NSFW switch on (local setting only), set
+/// by Settings so gate dialogs can offer Activate.
+void Function()? enableNsfwContent;

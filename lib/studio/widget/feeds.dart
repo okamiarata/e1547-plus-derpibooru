@@ -623,38 +623,50 @@ class _FeedsPageState extends State<FeedsPage> {
                     // Shortcuts to the saved sections (the same
                     // pages the drawer entries open): three small
                     // buttons above the stream, no clutter.
-                    Row(
-                      children: [
-                        OutlinedButton.icon(
-                          onPressed: () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (context) => const FeedFavoritesPage(),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          OutlinedButton.icon(
+                            onPressed: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (context) => const FeedFavoritesPage(),
+                              ),
                             ),
+                            icon: const Icon(Icons.favorite, size: 18),
+                            label: const Text('Favorites'),
                           ),
-                          icon: const Icon(Icons.favorite, size: 18),
-                          label: const Text('Favorites'),
-                        ),
-                        const SizedBox(width: 8),
-                        OutlinedButton.icon(
-                          onPressed: () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (context) => const FeedHistoryPage(),
+                          const SizedBox(width: 8),
+                          OutlinedButton.icon(
+                            onPressed: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (context) => const FeedHistoryPage(),
+                              ),
                             ),
+                            icon: const Icon(Icons.history, size: 18),
+                            label: const Text('History'),
                           ),
-                          icon: const Icon(Icons.history, size: 18),
-                          label: const Text('History'),
-                        ),
-                        const SizedBox(width: 8),
-                        OutlinedButton.icon(
-                          onPressed: () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (context) => const FeedSavedPage(),
+                          const SizedBox(width: 8),
+                          OutlinedButton.icon(
+                            onPressed: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (context) => const FeedSavedPage(),
+                              ),
                             ),
+                            icon: const Icon(Icons.download, size: 18),
+                            label: const Text('Saved'),
                           ),
-                          icon: const Icon(Icons.download, size: 18),
-                          label: const Text('Saved'),
-                        ),
-                      ],
+                          const SizedBox(width: 8),
+                          OutlinedButton.icon(
+                            onPressed: () => openNsfwSection(context, 'Feeds'),
+                            icon: const Icon(
+                              Icons.visibility_off_outlined,
+                              size: 18,
+                            ),
+                            label: const Text('NSFW'),
+                          ),
+                        ],
+                      ),
                     ),
                     const SizedBox(height: 8),
                     // The Saved chip is always present (it is a
@@ -2072,7 +2084,7 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
     // feed URL — @handle pages resolve by reading the page;
     // anything else is used as-is.
     url = await widget.client.youTubeFeedUrl(url) ?? url;
-    await _subscribe(url, _category);
+    await _subscribe(url, _category, nsfw: _nsfw);
   }
 
   /// Fetches the feed to confirm it parses, then subscribes
@@ -2101,12 +2113,15 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
         nsfw: nsfw,
       );
       final String? title = result.title?.trim();
+      // Auto-mark on import when the feed already carries
+      // NSFW-flagged items; the user can unmark afterwards.
+      final bool effectiveNsfw = nsfw || result.items.any((item) => item.nsfw);
       await widget.repository.insert(
         FeedSubscription(
           url: url,
           title: title != null && title.isNotEmpty ? title : null,
           category: category,
-          nsfw: nsfw,
+          nsfw: effectiveNsfw,
         ),
       );
       if (mounted) {
@@ -2346,19 +2361,14 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
             keyboardType: TextInputType.url,
             onChanged: (_) => setState(() {}),
           ),
-          if (telegramFeedUrlFrom(_urlController.text.trim()) != null ||
-              telegramFeedUrlFrom('https://${_urlController.text.trim()}') !=
-                  null ||
-              redditFeedUrl(_urlController.text.trim()) != null ||
-              redditFeedUrl('https://${_urlController.text.trim()}') != null)
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              controlAffinity: ListTileControlAffinity.leading,
-              title: const Text('NSFW'),
-              subtitle: const Text('Mark this feed as adult content.'),
-              value: _nsfw,
-              onChanged: (value) => setState(() => _nsfw = value ?? false),
-            ),
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            title: const Text('NSFW'),
+            subtitle: const Text('Mark this feed as adult content.'),
+            value: _nsfw,
+            onChanged: (value) => setState(() => _nsfw = value ?? false),
+          ),
           const SizedBox(height: 12),
           DropdownButtonFormField<FeedCategory>(
             initialValue: _category,

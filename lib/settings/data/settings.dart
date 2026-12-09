@@ -18,6 +18,7 @@ class Settings extends NotifiedSettings {
     aiEnabled.addListener(syncAiSwitch);
     syncAiSwitch();
     ContentMarks.instance.load();
+    enableNsfwContent = () => hideNsfwPublished.value = false;
   }
 
   static Future<Settings> getInstance() async =>

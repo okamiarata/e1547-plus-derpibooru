@@ -20,6 +20,7 @@ class ContentMarks {
   final Set<String> _aiTags = {};
   final Set<String> _nsfwArtists = {};
   final Set<String> _aiArtists = {};
+  final Set<String> _nsfwElements = {};
 
   bool _loaded = false;
 
@@ -50,6 +51,9 @@ class ContentMarks {
       _aiTags.addAll(prefs.getStringList('marks.aiTags') ?? const []);
       _nsfwArtists.addAll(prefs.getStringList('marks.nsfwArtists') ?? const []);
       _aiArtists.addAll(prefs.getStringList('marks.aiArtists') ?? const []);
+      _nsfwElements.addAll(
+        prefs.getStringList('marks.nsfwElements') ?? const [],
+      );
       version.value++;
     } on Object {
       // Marks are a local convenience; never block startup.
@@ -63,6 +67,7 @@ class ContentMarks {
       await prefs.setStringList('marks.aiTags', _aiTags.toList());
       await prefs.setStringList('marks.nsfwArtists', _nsfwArtists.toList());
       await prefs.setStringList('marks.aiArtists', _aiArtists.toList());
+      await prefs.setStringList('marks.nsfwElements', _nsfwElements.toList());
     } on Object {
       // In-memory marks still apply this run.
     }
@@ -111,6 +116,26 @@ class ContentMarks {
 
   List<String> markedArtists({required bool ai}) =>
       (ai ? _aiArtists : _nsfwArtists).toList()..sort();
+
+  /// Manual NSFW mark on any creatable element, keyed
+  /// `kind:id` (character, reference, work, note, journal,
+  /// contact, material, service, feed item...). Local only.
+  bool isElementNsfw(String key) => _nsfwElements.contains(key);
+
+  List<String> markedElements() => _nsfwElements.toList()..sort();
+
+  Future<void> setElementNsfw(String key, bool marked) async {
+    if (marked) {
+      _nsfwElements.add(key);
+    } else {
+      _nsfwElements.remove(key);
+    }
+    version.value++;
+    await _save();
+  }
+
+  Future<void> toggleElementNsfw(String key) =>
+      setElementNsfw(key, !isElementNsfw(key));
 
   /// Whether a post's tags/artist carry a mark of [ai] kind on
   /// [host].

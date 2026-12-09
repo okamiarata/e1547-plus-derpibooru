@@ -96,6 +96,12 @@ class _JournalPageState extends State<JournalPage> {
   }
 
   Future<void> _openEditor([StudioNote? note, StudioNoteType? type]) async {
+    if (note?.id != null &&
+        ContentMarks.instance.isElementNsfw('note:${note!.id}') &&
+        !await passNsfwGate(context)) {
+      return;
+    }
+    if (!mounted) return;
     await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (context) =>
@@ -106,6 +112,12 @@ class _JournalPageState extends State<JournalPage> {
   }
 
   Future<void> _openJournal(StudioNote note) async {
+    if (note.id != null &&
+        ContentMarks.instance.isElementNsfw('note:${note.id}') &&
+        !await passNsfwGate(context)) {
+      return;
+    }
+    if (!mounted) return;
     await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (context) => JournalDetailPage(noteId: note.id!),

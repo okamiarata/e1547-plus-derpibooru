@@ -319,8 +319,13 @@ class _StoriesPageState extends State<StoriesPage> {
                                 _StoryRatingFilter.nsfw => 'NSFW',
                               }),
                               selected: _ratingFilter == filter,
-                              onSelected: (_) =>
-                                  setState(() => _ratingFilter = filter),
+                              onSelected: (_) async {
+                                if (filter == _StoryRatingFilter.nsfw &&
+                                    !await passNsfwGate(context)) {
+                                  return;
+                                }
+                                setState(() => _ratingFilter = filter);
+                              },
                             ),
                           ],
                           const SizedBox(width: 16),
