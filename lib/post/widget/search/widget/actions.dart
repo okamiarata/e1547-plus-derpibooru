@@ -4,6 +4,7 @@ import 'package:e1547/follow/follow.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/query/query.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/widget/creator_comics.dart';
 import 'package:e1547/studio/widget/tag_actions.dart';
 import 'package:e1547/studio/widget/wiki_reader.dart';
 import 'package:e1547/tag/tag.dart';
@@ -129,6 +130,84 @@ class TagListActions extends StatelessWidget {
                             label: const Text('Watch in wiki'),
                             onTap: () => openTagWikiPage(context, tag: tag),
                           ),
+                          // Pool/comic/series tags: send the
+                          // whole pool to Creator Comics
+                          // (Derpibooru/Furbooru/Tantabus/
+                          // e621/blep), fetching every page
+                          // in reading order.
+                          if (tag.startsWith('comic:') ||
+                              tag.startsWith('series:') ||
+                              tag.startsWith('pool:'))
+                            ActionButton(
+                              icon: const Icon(Icons.auto_stories),
+                              label: const Text('Send to Comics'),
+                              onTap: () async {
+                                try {
+                                  final List<Post> posts = [];
+                                  final String order = tag.startsWith('pool:')
+                                      ? 'order:pool'
+                                      : 'order:id';
+                                  for (int page = 1; page <= 10; page++) {
+                                    final List<Post> batch = await client.posts
+                                        .page(
+                                          page: page,
+                                          limit: 100,
+                                          query: {'tags': '$tag $order'},
+                                        );
+                                    posts.addAll(batch);
+                                    if (batch.length < 100) break;
+                                  }
+                                  if (posts.isEmpty) {
+                                    throw StateError('no pages loaded');
+                                  }
+                                  final List<CreatorComicPage> pages = [
+                                    for (final Post post in posts)
+                                      creatorComicPageFromPost(
+                                        post,
+                                        host: client.host,
+                                      ),
+                                  ];
+                                  final bool added =
+                                      await CreatorComicsStore.add(
+                                        CreatorComic(
+                                          id: 'pool:${client.host}:$tag',
+                                          title: tag
+                                              .substring(tag.indexOf(':') + 1)
+                                              .replaceAll('_', ' '),
+                                          coverUrl:
+                                              pages.firstOrNull?.previewUrl ??
+                                              pages.firstOrNull?.sampleUrl,
+                                          pages: pages,
+                                          nsfw: posts.any(
+                                            (post) => post.rating != Rating.s,
+                                          ),
+                                          sourceKey: 'pool:${client.host}:$tag',
+                                        ),
+                                      );
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          added
+                                              ? 'Sent to Comics'
+                                              : 'Already in Comics',
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                } on Object catch (error) {
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          'Could not send to Comics: $error',
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                }
+                              },
+                            ),
                         ],
                       ),
                     ),

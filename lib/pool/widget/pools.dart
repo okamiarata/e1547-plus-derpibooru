@@ -80,6 +80,19 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
     if (isTailspaceHost(client.host)) {
       return const TailspacePoolsPage();
     }
+    if (isFurAffinityHost(client.host)) {
+      // FurAffinity parent/children chains are synthetic
+      // pools: list them (from favorites) instead of a
+      // dead-end message.
+      return AdaptiveScaffold(
+        appBar: const DefaultAppBar(
+          title: Text('Pools'),
+          actions: [ContextDrawerButton()],
+        ),
+        drawer: const RouterDrawer(),
+        body: LimitedWidthLayout(child: const FurAffinityPoolsPage()),
+      );
+    }
     if (isSoFurryHost(client.host)) {
       // SoFurry has no pools: the Pools page lists the
       // account's own folders instead (guest sees the honest
@@ -98,10 +111,6 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
     final String? noPoolsMessage = isYerfHost(client.host)
         ? 'Yerf has no pools. It is a frozen artist archive; '
               'browse an artist gallery instead.'
-        : isFurAffinityHost(client.host)
-        ? 'FurAffinity has no pools in the app. Gallery folders '
-              'are on the artist page; multi-page works page '
-              'through their children in the detail view.'
         : isPixivHost(client.host)
         ? 'Pixiv has no pools. Multi-page works page through '
               'their children in the detail view.'
@@ -451,6 +460,119 @@ class GalleryGrid extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// FurAffinity synthetic pools: parent/children chains found
+/// in the account's favorites, each opening the chain pool
+/// reader (About/subscribe/marks/Send to Comics included).
+class FurAffinityPoolsPage extends StatefulWidget {
+  const FurAffinityPoolsPage({super.key});
+  @override
+  State<FurAffinityPoolsPage> createState() => _FurAffinityPoolsPageState();
+}
+
+class _FurAffinityPoolsPageState extends State<FurAffinityPoolsPage> {
+  late final Future<List<Post>> _future = _load();
+  Future<List<Post>> _load() async {
+    final Client client = context.read<Client>();
+    final List<Post> favorites = await client.posts.favorites(limit: 100);
+    final Set<int> seen = {};
+    final List<Post> pools = [];
+    for (final Post post in favorites) {
+      final int? root =
+          post.pools?.firstOrNull ??
+          post.relationships.parentId ??
+          (post.relationships.children.isNotEmpty ? post.id : null);
+      if (root == null || !seen.add(root)) continue;
+      pools.add(post);
+    }
+    return pools;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<List<Post>>(
+      future: _future,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return Center(child: Text('${snapshot.error}'));
+        }
+        final List<Post>? pools = snapshot.data;
+        if (pools == null) {
+          return const Center(child: HexagonalLoadingIndicator());
+        }
+        if (pools.isEmpty) {
+          return const Center(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: Text(
+                'No multi-page pools in your favorites yet. '
+                'Favorite a comic page and its parent/children '
+                'pool appears here; every post detail also '
+                'links its Pool.',
+                textAlign: TextAlign.center,
+              ),
+            ),
+          );
+        }
+        return GridView.builder(
+          padding: const EdgeInsets.all(12),
+          gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+            maxCrossAxisExtent: 220,
+            childAspectRatio: 0.72,
+            crossAxisSpacing: 12,
+            mainAxisSpacing: 12,
+          ),
+          itemCount: pools.length,
+          itemBuilder: (context, i) {
+            final Post post = pools[i];
+            final int root =
+                post.pools?.firstOrNull ??
+                post.relationships.parentId ??
+                post.id;
+            final String title = post.description.split('\n').first.trim();
+            return Card(
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => SyntheticChainPoolPage(
+                      title: title.isEmpty ? 'FurAffinity pool' : title,
+                      rootId: root,
+                      poolKey: 'parent:$root',
+                      shareUrl: 'https://www.furaffinity.net/view/$root/',
+                    ),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: post.preview == null
+                          ? const Center(child: Icon(Icons.auto_stories))
+                          : Image.network(
+                              post.preview!,
+                              fit: BoxFit.cover,
+                              width: double.infinity,
+                            ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: Text(
+                        title.isEmpty ? 'FurAffinity pool' : title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
     );
   }
 }

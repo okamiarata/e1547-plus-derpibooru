@@ -4,6 +4,7 @@ import 'package:e1547/post/post.dart';
 import 'package:e1547/query/query.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/widget/references.dart';
 import 'package:flutter/material.dart';
 
 /// Synthesize a Pool from a Tailspace comic card post.
@@ -386,11 +387,23 @@ class _SyntheticChainPoolPageState extends State<SyntheticChainPoolPage> {
             return const Center(child: HexagonalLoadingIndicator());
           }
           if (_reader) {
+            // Reader loads sample/full, never the stretched
+            // thumbnail (mleonheart parent comic evidence);
+            // grid keeps the thumbnail. Tap opens detail/
+            // Gallery viewer.
             return ListView.builder(
               itemCount: posts.length,
-              itemBuilder: (context, i) => posts[i].preview == null
-                  ? ListTile(title: Text(posts[i].description))
-                  : Image.network(posts[i].preview!, fit: BoxFit.contain),
+              itemBuilder: (context, i) {
+                final String? url =
+                    posts[i].sample ?? posts[i].file ?? posts[i].preview;
+                if (url == null) {
+                  return ListTile(title: Text(posts[i].description));
+                }
+                return InkWell(
+                  onTap: () => pushResolvedPostDetail(context, posts[i]),
+                  child: Image.network(url, fit: BoxFit.contain),
+                );
+              },
             );
           }
           return GridView.builder(
@@ -404,7 +417,10 @@ class _SyntheticChainPoolPageState extends State<SyntheticChainPoolPage> {
             itemCount: posts.length,
             itemBuilder: (context, i) => posts[i].preview == null
                 ? const Card(child: Icon(Icons.article_outlined))
-                : Image.network(posts[i].preview!, fit: BoxFit.cover),
+                : InkWell(
+                    onTap: () => pushResolvedPostDetail(context, posts[i]),
+                    child: Image.network(posts[i].preview!, fit: BoxFit.cover),
+                  ),
           );
         },
       ),

@@ -312,7 +312,7 @@ class _FeedsPageState extends State<FeedsPage> {
               }
             }
             final List<FeedItem> items = await fetchTailspaceFeed(
-              cookie: identity?.headers?['Cookie'],
+              cookie: customHostCookieHeader(identity?.headers),
             );
             return _FeedLoad(feed: feed, items: items);
           } on Object catch (error) {
@@ -560,7 +560,6 @@ class _FeedsPageState extends State<FeedsPage> {
           title: const Text('Feeds'),
           actions: [
             _sourceButton(),
-            _telegramButton(),
             IconButton(
               icon: const Icon(Icons.refresh),
               tooltip: 'Refresh feeds',
@@ -988,6 +987,15 @@ class _FeedsPageState extends State<FeedsPage> {
                 },
               ),
               SourceMenuTile(
+                leading: const Icon(Icons.telegram, size: 32),
+                title: 'Telegram channels',
+                subtitle: 'Pick, add or remove Telegram channels',
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  _showTelegramSheet();
+                },
+              ),
+              SourceMenuTile(
                 leading: const Icon(Icons.rss_feed, size: 32),
                 title: 'Manage Feeds',
                 subtitle: 'Edit or remove feed sources',
@@ -1007,30 +1015,6 @@ class _FeedsPageState extends State<FeedsPage> {
     if (picked != null && mounted) {
       setState(() => _source = picked);
     }
-  }
-
-  /// The Telegram dropdown button, second next to the feed
-  /// source selector: Telegram is not a single source either —
-  /// which channel it reads varies — so its saved channels get
-  /// their own menu (pick to filter the stream, delete per
-  /// channel, add with the optional NSFW mark). No channel is
-  /// preloaded; the sheet starts empty until the user adds one.
-  Widget _telegramButton() {
-    return InkWell(
-      borderRadius: const BorderRadius.all(Radius.circular(4)),
-      onTap: _showTelegramSheet,
-      child: const Padding(
-        padding: EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.telegram, size: 26),
-            SizedBox(width: 2),
-            Dimmed(child: Icon(Icons.keyboard_arrow_down, size: 18)),
-          ],
-        ),
-      ),
-    );
   }
 
   Future<void> _showTelegramSheet() async {

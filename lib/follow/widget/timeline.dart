@@ -1067,11 +1067,42 @@ class _NewComicsPageState extends State<NewComicsPage> {
       items.add(item);
     }
     await ContentMarks.instance.load();
+    // Every explicit pool/comic/series subscription appears
+    // here, whatever its Add-to-feed toggle (that toggle
+    // only controls the main feed): Manage lists them as
+    // tag subscriptions, so synthesize records from those
+    // too and dedupe against stored pool records.
+    final List<PoolSubscriptionRecord> records = [
+      ...ContentMarks.instance.poolSubscriptions(),
+    ];
+    try {
+      for (final TagSubscription sub in await _tagRepository.all()) {
+        final String tag = sub.tag;
+        if (!tag.startsWith('pool:') &&
+            !tag.startsWith('comic:') &&
+            !tag.startsWith('series:') &&
+            !tag.startsWith('parent:') &&
+            !tag.startsWith('tailspace:')) {
+          continue;
+        }
+        final String host = Uri.tryParse(sub.host)?.host ?? sub.host;
+        final String bare = host.startsWith('www.') ? host.substring(4) : host;
+        if (records.any((r) => r.host == bare && r.poolKey == tag)) {
+          continue;
+        }
+        records.add(
+          PoolSubscriptionRecord(
+            host: bare,
+            poolKey: tag,
+            title: poolSubscriptionTitle(tag),
+          ),
+        );
+      }
+    } on Object catch (_) {}
     if (!mounted) return;
     setState(() {
       _items = items;
-      _records = ContentMarks.instance
-          .poolSubscriptions()
+      _records = records
           .where(
             (r) =>
                 !(nsfwHiddenSwitch.value &&
@@ -1246,7 +1277,10 @@ class _NewComicsPageState extends State<NewComicsPage> {
                                           padding: const EdgeInsets.all(8),
                                           child: Text(
                                             [
-                                              r.title,
+                                              poolSubscriptionTitle(
+                                                r.poolKey,
+                                                stored: r.title,
+                                              ),
                                               if (r.artist != null) r.artist!,
                                               if (r.count != null &&
                                                   r.count! > 0)
@@ -1359,18 +1393,54 @@ class _NewComicsPageState extends State<NewComicsPage> {
     }
   }
 
-  void _openRecord(BuildContext context, PoolSubscriptionRecord r) {
+  Future<void> _openRecord(
+    BuildContext context,
+    PoolSubscriptionRecord r,
+  ) async {
+    // Cross-source opening: switch internally to the saved
+    // identity for this host (named/session preferred)
+    // instead of telling the user to switch manually.
     final String activeHost =
         Uri.tryParse(context.read<Client>().identity.host)?.host ?? '';
     final String bareActive = activeHost.startsWith('www.')
         ? activeHost.substring(4)
         : activeHost;
     if (bareActive != r.host) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Switch to the ${r.host} source to open it')),
-      );
-      return;
+      try {
+        final IdentityClient identities = context.read<IdentityClient>();
+        final List<Identity> all = await identities.all();
+        Identity? match;
+        for (final Identity e in all) {
+          final String h = Uri.tryParse(e.host)?.host ?? e.host;
+          final String bare = h.startsWith('www.') ? h.substring(4) : h;
+          if (bare != r.host) continue;
+          if (match == null || (e.username != null && match.username == null)) {
+            match = e;
+          }
+        }
+        if (match == null) {
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  'Add the ${r.host} source first to open this pool',
+                ),
+              ),
+            );
+          }
+          return;
+        }
+        await identities.activate(match.id);
+      } on Object catch (error) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Could not open pool: $error')),
+          );
+        }
+        return;
+      }
     }
+    if (!context.mounted) return;
     if (isTailspaceHost(r.host)) {
       final int id =
           int.tryParse(r.poolKey.replaceFirst('tailspace:', '')) ?? 0;
@@ -1431,4 +1501,24 @@ class _NewComicsPageState extends State<NewComicsPage> {
       );
     }
   }
+}
+
+/// Human title for a pool subscription key, backfilling
+/// legacy records stored with the raw key as title
+/// (`tailspace:6096`, `pool:44148`, `comic:a_storm's_lullaby`).
+String poolSubscriptionTitle(String poolKey, {String? stored}) {
+  if (stored != null && stored.isNotEmpty && stored != poolKey) {
+    return stored;
+  }
+  final int split = poolKey.indexOf(':');
+  if (split < 0) return poolKey;
+  final String kind = poolKey.substring(0, split);
+  final String rest = poolKey.substring(split + 1);
+  return switch (kind) {
+    'comic' || 'series' => rest.replaceAll('_', ' '),
+    'pool' => 'Pool $rest',
+    'tailspace' => 'Tailspace comic $rest',
+    'parent' => 'Comic $rest',
+    _ => poolKey,
+  };
 }

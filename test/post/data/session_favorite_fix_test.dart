@@ -301,4 +301,31 @@ void main() {
       );
     });
   });
+
+  group('F-List proof and cookie header', () {
+    test('logged-in home lights, guest does not', () {
+      expect(
+        customHostCaptureSessionReady(
+          cookies: const {'whatever': 'x'},
+          pageHtml: 'Account Bookmarks Tracked Threads Enter the Chat',
+          pageUrl: 'https://www.f-list.net/',
+          host: 'www.f-list.net',
+        ),
+        isTrue,
+      );
+      expect(
+        customHostCaptureSessionReady(
+          cookies: const {'whatever': 'x'},
+          pageHtml: 'Log in type="password"',
+          pageUrl: 'https://www.f-list.net/login',
+          host: 'www.f-list.net',
+        ),
+        isFalse,
+      );
+    });
+    test('cookie header any case', () {
+      expect(customHostCookieHeader(const {'cookie': 'a=1'}), 'a=1');
+      expect(customHostCookieHeader(const {'Cookie': 'a=1'}), 'a=1');
+    });
+  });
 }

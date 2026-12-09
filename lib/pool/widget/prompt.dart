@@ -150,6 +150,52 @@ class PoolActions extends StatelessWidget {
   }
 }
 
+/// Fetches every page of a pool/comic/series tag (reading
+/// order) for Send to Comics when the About opened before
+/// pages loaded. Capped at 1000 posts with the caller told
+/// through the returned length vs. pool count.
+Future<List<Post>> fetchPoolTagPosts(Client client, String tag) async {
+  final List<Post> all = [];
+  final String order = tag.startsWith('pool:') ? 'order:pool' : 'order:id';
+  for (int page = 1; page <= 10; page++) {
+    final List<Post> batch = await client.posts.page(
+      page: page,
+      limit: 100,
+      query: {'tags': '$tag $order'},
+    );
+    all.addAll(batch);
+    if (batch.length < 100) break;
+  }
+  return all;
+}
+
+/// Sends a whole pool (already-loaded [posts]) to Creator
+/// Comics with media/metadata per page.
+Future<bool> sendPostsToComics({
+  required String host,
+  required String poolKey,
+  required String title,
+  required List<Post> posts,
+  String? cover,
+}) {
+  final List<CreatorComicPage> pages = [
+    for (final Post post in posts) creatorComicPageFromPost(post, host: host),
+  ];
+  return CreatorComicsStore.add(
+    CreatorComic(
+      id: 'pool:$host:$poolKey',
+      title: title,
+      coverUrl:
+          cover ??
+          pages.firstOrNull?.previewUrl ??
+          pages.firstOrNull?.sampleUrl,
+      pages: pages,
+      nsfw: posts.any((post) => post.rating != Rating.s),
+      sourceKey: 'pool:$host:$poolKey',
+    ),
+  );
+}
+
 /// About for synthetic/local pools (Tailspace, FurAffinity,
 /// Philomena comic:/series:): share, Follow via [followTag]
 /// when the source supports tag follows, otherwise a local
@@ -217,27 +263,44 @@ Future<void> showSyntheticPoolAbout({
               },
             ),
             ContentMarkButtons(host: host, poolKey: poolKey),
-            if (pages != null && pages.isNotEmpty)
-              ActionButton(
-                icon: const Icon(Icons.auto_stories),
-                label: const Text('Send to Comics'),
-                onTap: () async {
-                  final List<CreatorComicPage> comicPages = [
-                    for (final Post post in pages)
-                      creatorComicPageFromPost(post, host: host),
-                  ];
-                  final bool added = await CreatorComicsStore.add(
-                    CreatorComic(
-                      id: 'pool:$host:$poolKey',
-                      title: title,
-                      coverUrl:
-                          cover ??
-                          comicPages.firstOrNull?.previewUrl ??
-                          comicPages.firstOrNull?.sampleUrl,
-                      pages: comicPages,
-                      nsfw: pages.any((post) => post.rating != Rating.s),
-                      sourceKey: 'pool:$host:$poolKey',
-                    ),
+            ActionButton(
+              icon: const Icon(Icons.auto_stories),
+              label: const Text('Send to Comics'),
+              onTap: () async {
+                try {
+                  List<Post> posts = pages ?? const [];
+                  if (posts.isEmpty) {
+                    final String? tag =
+                        followTag ??
+                        (poolKey.startsWith('comic:') ||
+                                poolKey.startsWith('series:') ||
+                                poolKey.startsWith('pool:')
+                            ? poolKey
+                            : null);
+                    if (tag != null) {
+                      posts = await fetchPoolTagPosts(
+                        context.read<Client>(),
+                        tag,
+                      );
+                    } else if (poolKey.startsWith('tailspace:')) {
+                      final int id = int.tryParse(poolKey.substring(10)) ?? 0;
+                      posts = await context.read<Client>().posts.byIds(
+                        ids: [id],
+                      );
+                    } else if (poolKey.startsWith('parent:')) {
+                      final int id = int.tryParse(poolKey.substring(7)) ?? 0;
+                      posts = await context.read<Client>().posts.byIds(
+                        ids: [id],
+                      );
+                    }
+                  }
+                  if (posts.isEmpty) throw StateError('no pages loaded');
+                  final bool added = await sendPostsToComics(
+                    host: host,
+                    poolKey: poolKey,
+                    title: title,
+                    posts: posts,
+                    cover: cover,
                   );
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
@@ -248,8 +311,17 @@ Future<void> showSyntheticPoolAbout({
                       ),
                     );
                   }
-                },
-              ),
+                } on Object catch (error) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text('Could not send to Comics: $error'),
+                      ),
+                    );
+                  }
+                }
+              },
+            ),
           ],
         ),
       ),

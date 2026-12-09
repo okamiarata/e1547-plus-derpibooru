@@ -1187,9 +1187,22 @@ bool customHostCaptureSessionReady({
     webStorage,
   ).isNotEmpty;
   if (hasToken && !loginPage) return true;
-  final bool hasCandidate = cookies.entries.any(
+  bool hasCandidate = cookies.entries.any(
     (entry) => entry.value.isNotEmpty && _isCandidateSessionCookie(entry.key),
   );
+  // F-List logged-in home (phone evidence 2026-12-09):
+  // Account / Bookmarks / Tracked Threads / Enter the Chat
+  // with a real cookie is proof even when the cookie name
+  // falls outside the generic candidate pattern. Guest home
+  // offers the login form instead.
+  final bool isFList = host != null && bareCustomHostName(host) == 'f-list.net';
+  if (isFList &&
+      !loginPage &&
+      cookies.values.any((v) => v.isNotEmpty) &&
+      html.contains('enter the chat') &&
+      (html.contains('bookmarks') || html.contains('tracked threads'))) {
+    return true;
+  }
   if (!hasCandidate && !hasToken) return false;
   final bool logoutMarker =
       html.contains('log out') ||
@@ -1209,7 +1222,9 @@ bool customHostCaptureSessionReady({
       html.contains('/notifications') ||
       html.contains('my orders') ||
       html.contains('my queue') ||
-      html.contains('my profile');
+      html.contains('my profile') ||
+      html.contains('enter the chat') ||
+      html.contains('tracked threads');
   if (logoutMarker || accountMarker) return true;
   if (loginPage) return false;
   final String username = (expectedUsername ?? '').trim().toLowerCase();
@@ -1356,4 +1371,18 @@ WebSessionForm? pickWebSessionToggleForm(
     if (!mentions(f, removeWords) && mentions(f, addWords)) return f;
   }
   return pool.length == 1 ? pool.first : null;
+}
+
+/// Stored Cookie header value, whatever case the header key
+/// was saved with (`cookie` vs `Cookie` — reading only one
+/// case made the Tailspace feed claim no session while the
+/// named identity had one saved).
+String? customHostCookieHeader(Map<String, String>? headers) {
+  if (headers == null) return null;
+  for (final MapEntry<String, String> entry in headers.entries) {
+    if (entry.key.toLowerCase() == 'cookie' && entry.value.isNotEmpty) {
+      return entry.value;
+    }
+  }
+  return null;
 }
