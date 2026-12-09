@@ -1727,6 +1727,7 @@ soFurryBrowsePage(
   String text = '',
   int page = 1,
   bool popular = false,
+  String? category,
   SoFurrySession? session,
   String? websiteCookie,
   CancelToken? cancelToken,
@@ -1735,12 +1736,19 @@ soFurryBrowsePage(
     'page': page - 1,
     'per_page': 24,
     if (text.isNotEmpty) ...{'q': text, 'search': text, 's-q': text},
+    // Normal sections are browse latest, server-filtered by
+    // category (Okami, 2026-12-09): All is browse latest,
+    // Video/Music/Reading/Image/Web map to site categories.
+    if (!popular) 'sort_by': 'latest',
+    if (category != null) 'category': category,
   };
   // Hot is the site's popular section (/popular), which does
   // not change with follows; the follows feed is /feed and
   // belongs to Feeds, never to Hot.
   final List<String> routes = popular
       ? const ['/popular.data', '/popular']
+      : category != null
+      ? const ['/browse.data', '/browse']
       : text.isEmpty
       ? const [
           '/api/browse',

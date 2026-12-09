@@ -53,6 +53,11 @@ void main() {
       expect(soFurrySearchQuery('').kind, SoFurryQueryKind.home);
       // Hot is popular submissions, never the follows feed.
       expect(soFurrySearchQuery('order:rank').popular, isTrue);
+      expect(soFurrySearchQuery('category:video').categories, ['video']);
+      expect(soFurrySearchQuery('category:artwork,photography').categories, [
+        'artwork',
+        'photography',
+      ]);
     });
 
     test('plain words are global text search', () {
@@ -464,6 +469,42 @@ void main() {
       final List<Post> hot = await posts.page(query: {'tags': 'order:rank'});
       expect(hot.single.uploaderName, 'somewolf');
       expect(adapter.requests.last.uri.path, '/popular.data');
+    });
+
+    test('category reads browse latest server-side, merged', () async {
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) =>
+              options.uri.path == '/browse.data' &&
+              options.uri.queryParameters['category'] == 'artwork',
+          (_) => _json({
+            'submissions': {
+              'data': [item('aaa111')],
+              'hasNextPage': false,
+            },
+          }),
+        ),
+        (
+          (options) =>
+              options.uri.path == '/browse.data' &&
+              options.uri.queryParameters['category'] == 'photography',
+          (_) => _json({
+            'submissions': {
+              'data': [item('bbb222')],
+              'hasNextPage': false,
+            },
+          }),
+        ),
+      ]);
+      final PostClient posts = client(adapter);
+      final List<Post> images = await posts.page(
+        query: {'tags': 'category:artwork,photography'},
+      );
+      expect(images, hasLength(2));
+      expect(
+        adapter.requests.map((r) => r.uri.queryParameters['sort_by']),
+        everyElement('latest'),
+      );
     });
 
     test('browse with no answering route is one readable error', () async {

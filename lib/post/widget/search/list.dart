@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:e1547/client/client.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/query/query.dart';
@@ -374,9 +375,16 @@ class SliverPostList extends StatelessWidget {
   @override
   Widget build(BuildContext context) => PostPageQueryBuilder(
     builder: (context, state, query) {
-      final GalleryContentType filter =
-          context.watch<GalleryContentTypeController?>()?.value ??
-          GalleryContentType.all;
+      // SoFurry already filtered server-side by browse
+      // category; re-filtering loaded pages would drop
+      // category content (e.g. Video, 3D, games).
+      final bool serverFiltered = isSoFurryHost(
+        context.watch<Client>().identity.host,
+      );
+      final GalleryContentType filter = serverFiltered
+          ? GalleryContentType.all
+          : context.watch<GalleryContentTypeController?>()?.value ??
+                GalleryContentType.all;
       final PagingState<int, Post> paging = filter == GalleryContentType.all
           ? state.paging
           : PagingState(

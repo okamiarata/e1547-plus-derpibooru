@@ -247,6 +247,7 @@ class SoFurrySearchQuery {
     this.rating,
     this.writingOnly = false,
     this.popular = false,
+    this.categories = const [],
     this.text = '',
   });
 
@@ -264,6 +265,11 @@ class SoFurrySearchQuery {
   /// `order:rank` (the Hot section): the site's popular
   /// submissions (`/popular`), never the follows feed.
   final bool popular;
+
+  /// Server-side browse categories (`category:video`,
+  /// `category:artwork,photography`): `/browse?sort_by=latest`
+  /// filtered by the site, not by loaded pages.
+  final List<String> categories;
 
   /// Plain-word text for [SoFurryQueryKind.search].
   final String text;
@@ -289,6 +295,7 @@ SoFurrySearchQuery soFurrySearchQuery(String tags) {
   String? rating;
   bool writingOnly = false;
   bool popular = false;
+  List<String> categories = const [];
   final List<String> words = [];
 
   for (final String raw in tags.trim().split(RegExp(r'\s+'))) {
@@ -326,6 +333,12 @@ SoFurrySearchQuery soFurrySearchQuery(String tags) {
       rating = 'q';
     } else if (lower == 'rating:e') {
       rating = 'e';
+    } else if (lower.startsWith('category:')) {
+      categories = lower
+          .substring('category:'.length)
+          .split(',')
+          .where((c) => c.isNotEmpty)
+          .toList();
     } else if (lower == 'type:writing' || lower == 'type:story') {
       writingOnly = true;
     } else if (lower == 'order:rank' ||
@@ -384,6 +397,7 @@ SoFurrySearchQuery soFurrySearchQuery(String tags) {
       rating: rating,
       writingOnly: writingOnly,
       popular: popular,
+      categories: categories,
       text: words.join(' '),
     );
   }
@@ -392,6 +406,7 @@ SoFurrySearchQuery soFurrySearchQuery(String tags) {
     rating: rating,
     writingOnly: writingOnly,
     popular: popular,
+    categories: categories,
   );
 }
 

@@ -3542,17 +3542,34 @@ class PostClient {
         translated.kind == SoFurryQueryKind.search) {
       final String key =
           'browse|${translated.text}|${translated.rating}|'
-          '${translated.writingOnly}|${translated.popular}';
+          '${translated.writingOnly}|${translated.popular}|'
+          '${translated.categories.join(',')}';
       final Set<int> seen = _soFurrySeenIds.putIfAbsent(key, () => {});
       if (pageNumber <= 1) seen.clear();
-      final parsed = await soFurryBrowsePage(
-        dio,
-        text: translated.text,
-        page: pageNumber,
-        popular: translated.popular && translated.text.isEmpty,
-        session: soFurrySession.session,
-        websiteCookie: soFurryWebsiteCookie(identity.headers),
-        cancelToken: cancelToken,
+      // Image covers artwork+photography and Web covers
+      // threedee+games: read each site category server-side
+      // and merge, deduped below by post id.
+      final List<String?> categoryReads = translated.categories.isEmpty
+          ? const [null]
+          : translated.categories;
+      final List<Post> merged = [];
+      for (final String? category in categoryReads) {
+        final parsed = await soFurryBrowsePage(
+          dio,
+          text: translated.text,
+          page: pageNumber,
+          popular: translated.popular && translated.text.isEmpty,
+          category: category,
+          session: soFurrySession.session,
+          websiteCookie: soFurryWebsiteCookie(identity.headers),
+          cancelToken: cancelToken,
+        );
+        merged.addAll(parsed.posts);
+      }
+      final parsed = (
+        posts: merged,
+        hasNextPage: merged.isNotEmpty,
+        foundList: true,
       );
       for (final Post post in parsed.posts) {
         _soFurryPosts[post.id] = post;

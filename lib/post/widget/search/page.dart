@@ -127,7 +127,33 @@ class GalleryContentTypeBar extends StatelessWidget {
               avatar: Icon(icon, size: 18),
               label: Text(label),
               selected: controller.value == type,
-              onSelected: (_) => controller.value = type,
+              onSelected: (_) {
+                controller.value = type;
+                // SoFurry filters server-side by browse category
+                // (loaded-page filtering showed an empty Video):
+                // All=browse latest, Image=artwork+photography,
+                // Reading=writing, Web=threedee+games.
+                final client = context.read<Client>();
+                if (isSoFurryHost(client.identity.host)) {
+                  final params = context.read<PostParamsController>();
+                  final List<String> tags = (params.value.tags ?? '')
+                      .split(RegExp(r'\s+'))
+                      .where((t) => t.isNotEmpty && !t.startsWith('category:'))
+                      .toList();
+                  final String? category = switch (type) {
+                    GalleryContentType.all => null,
+                    GalleryContentType.image => 'artwork,photography',
+                    GalleryContentType.video => 'video',
+                    GalleryContentType.music => 'music',
+                    GalleryContentType.reading => 'writing',
+                    GalleryContentType.web => 'threedee,games',
+                  };
+                  if (category != null) tags.add('category:$category');
+                  params.update(
+                    (value) => value.copyWith(tags: tags.join(' ')),
+                  );
+                }
+              },
             ),
             const SizedBox(width: 8),
           ],
