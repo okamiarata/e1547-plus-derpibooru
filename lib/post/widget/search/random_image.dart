@@ -198,6 +198,10 @@ class _RandomImageBodyState extends State<RandomImageBody> {
       return const Center(child: HexagonalLoadingIndicator());
     }
     return GestureDetector(
+      // Opaque: the whole photo area (letterbox included)
+      // opens the Gallery viewer; deferToChild left taps on
+      // the contained image dead on device.
+      behavior: HitTestBehavior.opaque,
       onTap: () => _tapImage(image),
       child: CachedNetworkImage(
         imageUrl: image.url,
