@@ -240,23 +240,49 @@ class _CharactersSourcesSheetState extends State<_CharactersSourcesSheet> {
             },
           ),
           const SourceMenuSection('Character profiles'),
-          _sourceTile(
-            url: 'https://www.f-list.net',
-            title: 'F-List',
-            subtitle:
-                'Search characters or import a public profile by link — no login needed.',
-            trailing: Wrap(
-              children: [
-                TextButton(
-                  onPressed: () => showFListSearchPage(context),
-                  child: const Text('Search'),
+          FutureBuilder<List<Identity>>(
+            future: _identitiesFuture,
+            builder: (context, snapshot) {
+              final List<Identity> identities = snapshot.data ?? const [];
+              final List<Identity> candidates = identities
+                  .where((identity) => isFListHost(identity.host))
+                  .toList();
+              final bool connected = candidates.any(
+                (identity) => hasFListSession(identity.headers),
+              );
+              return _sourceTile(
+                url: 'https://www.f-list.net',
+                title: 'F-List',
+                subtitle: connected
+                    ? 'Website session connected — search uses '
+                          'it; import by public profile link too.'
+                    : 'Import by public profile link works '
+                          'guest; character search may require '
+                          'the website session.',
+                trailing: Wrap(
+                  children: [
+                    TextButton(
+                      onPressed: () => showFListSearchPage(context),
+                      child: const Text('Search'),
+                    ),
+                    TextButton(
+                      onPressed: () => showCharacterProfileSyncDialog(context),
+                      child: const Text('Sync'),
+                    ),
+                    if (candidates.isEmpty)
+                      TextButton(
+                        onPressed: () => _addIdentity('f-list.net'),
+                        child: const Text('Add'),
+                      )
+                    else
+                      TextButton(
+                        onPressed: () => _editIdentity(candidates.first),
+                        child: const Text('Edit'),
+                      ),
+                  ],
                 ),
-                TextButton(
-                  onPressed: () => showCharacterProfileSyncDialog(context),
-                  child: const Text('Sync'),
-                ),
-              ],
-            ),
+              );
+            },
           ),
           _sourceTile(
             url: 'https://www.dndbeyond.com',

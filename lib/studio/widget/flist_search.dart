@@ -1,3 +1,4 @@
+import 'package:e1547/identity/identity.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
@@ -8,8 +9,9 @@ import 'package:flutter/material.dart';
 /// import). The query is passed to F-List unchanged, so the
 /// syntax from the F-list Search Reference
 /// (https://wiki.f-list.net/F-list_Search_Reference) applies.
-/// No credentials are requested; if F-List does not expose a
-/// public search, the error says so plainly.
+/// Search uses the saved F-List website session when one is
+/// connected (cookies only to f-list.net); public profile
+/// import by link needs none.
 Future<CharacterProfileSyncResult?> showFListSearchPage(
   BuildContext context,
 ) async {
@@ -30,6 +32,8 @@ class FListSearchPage extends StatefulWidget {
 }
 
 class _FListSearchPageState extends State<FListSearchPage> {
+  /// Automatic sign-in offered at most once per app run.
+  static bool _autoSessionOffered = false;
   final TextEditingController _queryController = TextEditingController();
   List<FListSearchResult> _results = const [];
   String? _nextUrl;
@@ -59,9 +63,13 @@ class _FListSearchPageState extends State<FListSearchPage> {
       }
     });
     try {
+      final Identity? fListIdentity = await _fListIdentity();
       final FListSearchResultsPage page = await searchFListCharacters(
         query,
         nextUrl: more ? _nextUrl : null,
+        cookieHeader:
+            fListIdentity?.headers?['Cookie'] ??
+            fListIdentity?.headers?['cookie'],
       );
       if (!mounted) return;
       setState(() {
@@ -72,12 +80,50 @@ class _FListSearchPageState extends State<FListSearchPage> {
     } on CharacterProfileSyncException catch (e) {
       if (!mounted) return;
       setState(() => _error = e.message);
+      if (!_autoSessionOffered && e.message.contains('website session')) {
+        _autoSessionOffered = true;
+        await _openSession();
+      }
     } on Object catch (e) {
       if (!mounted) return;
       setState(() => _error = e.toString());
     } finally {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  Future<Identity?> _fListIdentity() async {
+    try {
+      final List<Identity> identities = await context
+          .read<IdentityClient>()
+          .all();
+      for (final Identity identity in identities) {
+        if (isFListHost(identity.host) && hasFListSession(identity.headers)) {
+          return identity;
+        }
+      }
+      for (final Identity identity in identities) {
+        if (isFListHost(identity.host)) return identity;
+      }
+    } on Object {
+      // Guest search still tries.
+    }
+    return null;
+  }
+
+  Future<void> _openSession() async {
+    final Identity? identity = await _fListIdentity();
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => identity == null
+            ? const IdentityPage(
+                initialHost: 'f-list.net',
+                activateOnCreate: false,
+              )
+            : hostSessionCapturePage(context, identity),
+      ),
+    );
   }
 
   Future<void> _import(FListSearchResult result) async {

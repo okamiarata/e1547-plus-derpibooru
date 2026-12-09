@@ -655,7 +655,8 @@ Widget hostSessionCapturePage(BuildContext context, Identity identity) {
     if (isRedditHost(identity.host)) {
       return RedditDesktopSessionCapturePage(identity: identity);
     }
-    if (isCustomHostWebsiteSessionHost(identity.host)) {
+    if (isCustomHostWebsiteSessionHost(identity.host) ||
+        isFListHost(identity.host)) {
       return CustomHostDesktopSessionCapturePage(identity: identity);
     }
   }
@@ -673,6 +674,9 @@ Widget hostSessionCapturePage(BuildContext context, Identity identity) {
   }
   if (isCustomHostWebsiteSessionHost(identity.host)) {
     return customHostWebSessionCapturePage(context, identity);
+  }
+  if (isFListHost(identity.host)) {
+    return fListWebSessionCapturePage(context, identity);
   }
   return const CookieCapturePage();
 }
@@ -1009,6 +1013,29 @@ CookieCapturePage customHostWebSessionCapturePage(
   );
 }
 
+/// F-List website session capture: sign in on f-list.net
+/// itself; cookies are stored only for that host and saving
+/// stays manual (check lights up when ready).
+CookieCapturePage fListWebSessionCapturePage(
+  BuildContext context,
+  Identity identity,
+) {
+  return CookieCapturePage(
+    title: const Text('Sign in on F-List'),
+    initialUrl: 'https://www.f-list.net/',
+    captureAllCookies: true,
+    useDefaultUserAgent: true,
+    sessionCookieNames: const {},
+    expectedUsername: identity.username,
+    instructions: Text(
+      'Sign in on F-List itself. When the check button '
+      'lights up, tap it to save the session for character '
+      'search. Import by public profile link works without it.',
+      style: Theme.of(context).textTheme.bodySmall,
+    ),
+  );
+}
+
 /// Website session for a manually added Custom Host identity,
 /// shown on its Edit account page. Guest is a complete setup;
 /// the session only unlocks account/mature content the site
@@ -1032,7 +1059,9 @@ class CustomHostWebSessionSection extends StatelessWidget {
     final Identity shown = isActive ? active : identity;
     final bool connected = hasCustomHostSession(shown.headers);
     final bool guest = shown.username == null;
-    final String name = customHostDisplayName(identity.host);
+    final String name = isFListHost(identity.host)
+        ? 'F-List'
+        : customHostDisplayName(identity.host);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1081,6 +1110,8 @@ class CustomHostWebSessionSection extends StatelessWidget {
               MaterialPageRoute(
                 builder: (context) => philomenaDesktopWebView
                     ? CustomHostDesktopSessionCapturePage(identity: identity)
+                    : isFListHost(identity.host)
+                    ? fListWebSessionCapturePage(context, identity)
                     : customHostWebSessionCapturePage(context, identity),
               ),
             ),

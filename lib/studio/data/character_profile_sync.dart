@@ -875,6 +875,7 @@ Future<FListSearchResultsPage> searchFListCharacters(
   String query, {
   Dio? dio,
   String? nextUrl,
+  String? cookieHeader,
 }) async {
   final Dio client =
       dio ??
@@ -882,7 +883,10 @@ Future<FListSearchResultsPage> searchFListCharacters(
         BaseOptions(
           headers: {
             HttpHeaders.userAgentHeader: _browserUserAgent,
-            HttpHeaders.cookieHeader: 'warning=1',
+            HttpHeaders.cookieHeader:
+                cookieHeader == null || cookieHeader.isEmpty
+                ? 'warning=1'
+                : 'warning=1; $cookieHeader',
           },
           connectTimeout: const Duration(seconds: 30),
           sendTimeout: const Duration(seconds: 30),
@@ -932,10 +936,10 @@ Future<FListSearchResultsPage> searchFListCharacters(
     }
     if (form == null) {
       throw const CharacterProfileSyncException(
-        'F-List did not expose a public character search '
-        '(it may require signing in on the site). No '
-        'credentials are requested here; import by exact '
-        'profile link still works.',
+        'F-List did not expose character search to this '
+        'session (it may require signing in). Connect the '
+        'F-List website session in Characters sources; '
+        'import by exact profile link still works.',
       );
     }
     final String html;

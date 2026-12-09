@@ -781,6 +781,16 @@ bool _isCandidateSessionCookie(String name) {
 /// Whether stored headers carry a plausible website session
 /// for a Custom Host source. This is local state only; the
 /// capture proof below is what lights the manual save button.
+bool isFListHost(String input) {
+  final String host = bareCustomHostName(input);
+  return host == 'f-list.net' || host == 'www.f-list.net';
+}
+
+/// F-List website session: any stored cookie beyond the
+/// age-warning acknowledgement.
+bool hasFListSession(Map<String, String>? headers) =>
+    hasCustomHostSession(headers);
+
 bool hasCustomHostSession(Map<String, String>? headers) {
   if (headers == null) return false;
   String? cookie;

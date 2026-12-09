@@ -74,7 +74,8 @@ class IdentityPage extends StatelessWidget {
           );
           return;
         }
-        if (isCustomHostWebsiteSessionHost(active.host)) {
+        if (isCustomHostWebsiteSessionHost(active.host) ||
+            isFListHost(active.host)) {
           Navigator.of(context).pushReplacement(
             MaterialPageRoute(
               builder: (context) => philomenaDesktopWebView
@@ -163,7 +164,8 @@ class IdentityPage extends StatelessWidget {
                     child: RedditWebSessionSection(identity: editedIdentity),
                   ),
                 if (editedIdentity != null &&
-                    isCustomHostWebsiteSessionHost(editedIdentity.host))
+                    (isCustomHostWebsiteSessionHost(editedIdentity.host) ||
+                        isFListHost(editedIdentity.host)))
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 24),
                     child: CustomHostWebSessionSection(
