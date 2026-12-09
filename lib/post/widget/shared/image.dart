@@ -283,9 +283,21 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
   Widget build(BuildContext context) {
     final ImageLoadController? load = widget.load;
     final String? url = _url;
-    if (url == null) return const SizedBox.shrink();
+    if (url == null) {
+      // Text posts never show a warning: book fallback when
+      // no cover/profile/source image exists.
+      return widget.post.ext == 'txt'
+          ? const Center(child: Icon(Icons.menu_book))
+          : const SizedBox.shrink();
+    }
     if (_timedOut && !_loaded) {
-      return const Center(child: Icon(Icons.warning_amber_outlined));
+      return Center(
+        child: Icon(
+          widget.post.ext == 'txt'
+              ? Icons.menu_book
+              : Icons.warning_amber_outlined,
+        ),
+      );
     }
     final Duration fades = widget.stacked
         ? Duration.zero
@@ -324,7 +336,9 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
         // Never a silent black tile: show the failure while the
         // retry above runs, and keep showing it if retries run
         // out.
-        return defaultErrorBuilder(context, url, error);
+        return widget.post.ext == 'txt'
+            ? const Center(child: Icon(Icons.menu_book))
+            : defaultErrorBuilder(context, url, error);
       },
       progressIndicatorBuilder: widget.showProgress || widget.stacked
           ? (context, url, progress) {
