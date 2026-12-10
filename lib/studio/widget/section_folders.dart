@@ -14,6 +14,7 @@ String publishedFolderSection(PublishedWorkKind kind) => switch (kind) {
   PublishedWorkKind.artTrade => 'art-trades',
   PublishedWorkKind.fanArt => 'fan-arts',
   PublishedWorkKind.ych => 'ych',
+  _ => 'creator-category:${kind.name}',
 };
 
 /// A user folder grouping items of one section (References,
@@ -300,6 +301,8 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
       'art-trades' ||
       'fan-arts' ||
       'ych' => await _publishedItems(),
+      _ when widget.section.startsWith('creator-category:') =>
+        await _publishedItems(),
       _ => const {},
     };
     return [
@@ -649,7 +652,12 @@ class _SectionFoldersPageState extends State<SectionFoldersPage> {
       'artworks' => PublishedWorkKind.artwork,
       'art-trades' => PublishedWorkKind.artTrade,
       'fan-arts' => PublishedWorkKind.fanArt,
-      _ => PublishedWorkKind.ych,
+      'ych' => PublishedWorkKind.ych,
+      _ =>
+        PublishedWorkKind.fromName(
+              widget.section.substring('creator-category:'.length),
+            ) ??
+            PublishedWorkKind.artwork,
     };
     final List<ManualPublishedWork> entries = await _studioRepository
         .allManualPublished(kind: kind);

@@ -15,6 +15,7 @@ export 'contact_networks.dart';
 export 'cover_image.dart';
 export 'creator_comics.dart';
 export 'creator_home.dart';
+export 'custom_category.dart';
 export 'creator_search.dart';
 export 'creator_timeline.dart';
 export 'detail.dart';

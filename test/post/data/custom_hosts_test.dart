@@ -433,6 +433,92 @@ void main() {
       );
     });
 
+    test('Artist Alley browse continuation and RSC page', () {
+      final CustomHostSource alley = source(CustomHostSourceId.artistAlley);
+      const String html =
+          r'<script>self.__next_f.push([1,"{\"next\":{\"page\":2,'
+          r'\"asOf\":\"2026-12-10T06:05:31.873Z\"},\"source\":'
+          r'{\"from\":\"browse\",\"query\":{\"kinds\":\"$undefined\",'
+          r'\"sort\":\"newest\",\"kind\":\"commission\"}}}"])</script>';
+      final ArtistAlleyContinuation? continuation =
+          artistAlleyContinuationFromText(html);
+      expect(continuation?.page, 2);
+      expect(continuation?.asOf, '2026-12-10T06:05:31.873Z');
+      expect(artistAlleyBrowseBody(continuation!), [
+        {
+          'from': 'browse',
+          'query': {'sort': 'newest', 'kind': 'commission'},
+        },
+        {'page': 2, 'asOf': '2026-12-10T06:05:31.873Z'},
+      ]);
+      const String rsc =
+          '0:{"a":"\$@1"}\n'
+          '1:{"items":[{"title":"Work","storeSlug":"artist",'
+          '"image":{"url":"https://cdn.artistalley.org/x/640w.webp"},'
+          '"categorySlugs":["commissions"],"kind":"commission",'
+          '"href":"/@artist/work"}],"next":{"page":3,'
+          '"asOf":"2026-12-10T06:05:31.873Z"}}';
+      final result = artistAlleyPageFromRsc(
+        alley,
+        rsc,
+        pageUrl: 'https://artistalley.org/browse?sort=newest',
+        previous: continuation,
+      );
+      expect(result.posts, hasLength(1));
+      expect(
+        result.posts.single.sources.single,
+        'https://artistalley.org/@artist/work',
+      );
+      expect(result.posts.single.uploaderName, 'artist');
+      expect(result.next?.page, 3);
+      expect(result.next?.source, continuation.source);
+    });
+
+    test('Commissions.gg homepage mixed list payload', () {
+      final CustomHostSource gg = source(CustomHostSourceId.commissionsGg);
+      final String payload = base64Encode(
+        utf8.encode(
+          jsonEncode({
+            'status': 200,
+            'data': {
+              'docs': [
+                {
+                  'kind': 'service',
+                  'item': {
+                    '_id': '6a3567667406f73c0ade67523',
+                    'title': 'Chibi',
+                    'currency': 'USD',
+                    'listingPrice': 25,
+                    'suitableAudience': ['suggestive'],
+                    'publicMedia': [
+                      {
+                        'file': 'https://bucket.commissions.gg/uploads/x.jpg',
+                        'kind': 'image',
+                      },
+                    ],
+                    'user_details': {'userName': 'artist'},
+                  },
+                },
+              ],
+              'hasNextPage': true,
+              'browseSeed': 499134,
+            },
+          }),
+        ),
+      );
+      final result = commissionsGgPageFromPayload(gg, payload);
+      expect(result.posts, hasLength(1));
+      expect(result.posts.single.uploaderName, 'artist');
+      expect(
+        result.posts.single.sources.single,
+        'https://www.commissions.gg/artist'
+        '?detailId=6a3567667406f73c0ade67523',
+      );
+      expect(result.posts.single.rating.name, 'q');
+      expect(result.hasNextPage, isTrue);
+      expect(result.browseSeed, 499134);
+    });
+
     test('Commissions.gg AVIF-only embedded cover skipped', () {
       final CustomHostSource gg = source(CustomHostSourceId.commissionsGg);
       const String html = '''

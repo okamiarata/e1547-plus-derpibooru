@@ -1822,26 +1822,12 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
               const SizedBox(height: 16),
               TagInput(controller: _tagsController, labelText: 'Tags'),
               const SizedBox(height: 16),
-              DropdownButtonFormField<FeedCategory>(
-                initialValue: _category,
-                decoration: const InputDecoration(
-                  labelText: 'Feed category',
-                  border: OutlineInputBorder(),
-                ),
-                items: [
-                  for (final FeedCategory category in FeedCategory.values)
-                    DropdownMenuItem(
-                      value: category,
-                      child: Text(category.label),
-                    ),
-                ],
-                onChanged: _saving
-                    ? null
-                    : (value) {
-                        if (value != null) {
-                          setState(() => _category = value);
-                        }
-                      },
+              FeedCategoryDropdown(
+                value: _category,
+                labelText: 'Feed category',
+                outlined: true,
+                enabled: !_saving,
+                onChanged: (value) => setState(() => _category = value),
               ),
               const SizedBox(height: 16),
               Text(

@@ -1,28 +1,63 @@
+import 'package:e1547/studio/data/custom_category.dart';
 import 'package:flutter/foundation.dart';
 
 /// What a subscribed feed is about. The category is the user's
 /// own label for the feed (picked when adding it) — it is not
 /// detected from the feed, and it is what the Feeds page filters
-/// and groups by. A feed about a furry news site is `news`; a
-/// YouTube channel or podcast feed is usually `videos` or
-/// `music`, whatever the user picks.
-enum FeedCategory {
-  news('News'),
-  music('Music'),
-  videos('Videos'),
-  projects('Projects'),
-  games('Games'),
-  community('Community'),
-  general('General');
+/// and groups by. Built-ins keep their historical stored names;
+/// user-created categories carry their label/icon in the encoded
+/// name (see [CustomCategoryDefinition]).
+@immutable
+class FeedCategory {
+  const FeedCategory._(this.name, this.label, {this.custom});
 
-  const FeedCategory(this.label);
+  factory FeedCategory.custom(CustomCategoryDefinition definition) =>
+      FeedCategory._(
+        definition.encodedName,
+        definition.label,
+        custom: definition,
+      );
 
-  final String label;
-
-  static FeedCategory fromName(String? name) => FeedCategory.values.firstWhere(
-    (category) => category.name == name,
-    orElse: () => FeedCategory.general,
+  static const FeedCategory news = FeedCategory._('news', 'News');
+  static const FeedCategory music = FeedCategory._('music', 'Music');
+  static const FeedCategory videos = FeedCategory._('videos', 'Videos');
+  static const FeedCategory projects = FeedCategory._('projects', 'Projects');
+  static const FeedCategory games = FeedCategory._('games', 'Games');
+  static const FeedCategory community = FeedCategory._(
+    'community',
+    'Community',
   );
+  static const FeedCategory general = FeedCategory._('general', 'General');
+
+  static const List<FeedCategory> values = [
+    news,
+    music,
+    videos,
+    projects,
+    games,
+    community,
+    general,
+  ];
+
+  final String name;
+  final String label;
+  final CustomCategoryDefinition? custom;
+
+  bool get isCustom => custom != null;
+
+  static FeedCategory fromName(String? name) {
+    for (final FeedCategory category in values) {
+      if (category.name == name) return category;
+    }
+    final CustomCategoryDefinition? custom = parseCustomCategoryName(name);
+    return custom == null ? general : FeedCategory.custom(custom);
+  }
+
+  @override
+  bool operator ==(Object other) => other is FeedCategory && other.name == name;
+
+  @override
+  int get hashCode => name.hashCode;
 }
 
 /// What kind of item a feed entry is. Detected from the feed XML

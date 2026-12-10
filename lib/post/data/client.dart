@@ -832,12 +832,9 @@ class PostClient {
       '/search/',
       queryParameters: {
         ...furAffinitySearchParams(tags, nsfwHidden: nsfwHiddenSwitch.value),
-        'page': searchPage,
-        // FA only advances search results when the Next
-        // submit is present; page=N alone re-serves page 1,
-        // which dedupe then turned into "No more posts"
-        // (phone evidence 2026-12-09, Video category).
-        if (searchPage > 1) 'next_page': 'Next',
+        // FA advances via the Next submit from the previous
+        // page named in `page` (see furAffinitySearchPageParams).
+        ...furAffinitySearchPageParams(searchPage),
         // The search form's page size is 72.
         'perpage': min(limit ?? 72, 72),
       },
@@ -1783,48 +1780,95 @@ class PostClient {
     return ids.map((e) => table[e]).nonNulls.toList();
   }
 
+  /// "From the artist" row: e621-family uses its similar/artist
+  /// endpoint; every other Gallery source searches the artist's
+  /// uploads through its normal search route ([artistQueries] are
+  /// source-shaped, e.g. `artist:name`, `user:handle`,
+  /// `uploader:name`), so the section exists wherever artist
+  /// uploads are selectable. The current post is excluded.
   Future<List<PartialPost>> artistRecommendations({
     required int id,
+    List<String> artistQueries = const [],
     int? limit,
     CancelToken? cancelToken,
-  }) {
-    _throwIfPhilomena('Artist recommendations');
-    _throwIfFurAffinity('Artist recommendations');
-    _throwIfTwitter('Artist recommendations');
-    _throwIfDeviantArt('Artist recommendations');
-    _throwIfYerf('Artist recommendations');
-    _throwIfBluesky('Artist recommendations');
-    _throwIfPixiv('Artist recommendations');
-    _throwIfReddit('Artist recommendations');
-    _throwIfAnthroArt('Artist recommendations');
-    _throwIfFursuitDb('Artist recommendations');
-    _throwIfTailspace('Artist recommendations');
-    _throwIfFurPic('Artist recommendations');
-    _throwIfCustomHostGallery('Artist recommendations');
-    _throwIfWildDream('Artist recommendations');
-    _throwIfSoFurry('Artist recommendations');
-    return dio
-        .get(
-          '/posts/$id/similar/artist.json',
-          queryParameters: {'limit': limit}.toQuery(),
-          cancelToken: cancelToken,
-        )
-        .then((response) {
-          final Map<int, PartialPost> posts = {
-            for (final PartialPost post
-                in (response.data['post_data'] as List).map(
-                  E621Post.partialFromJson,
-                ))
-              post.id: post,
-          };
-          return [
-            for (final Map<String, dynamic> result
-                in (response.data['results'] as List)
-                    .cast<Map<String, dynamic>>())
-              if (posts[result['post_id']] case final PartialPost post) post,
-          ];
-        });
+  }) async {
+    final bool danbooruFamily =
+        !_isPhilomena &&
+        !_isFurAffinity &&
+        !_isTwitter &&
+        !_isDeviantArt &&
+        !_isYerf &&
+        !_isBluesky &&
+        !_isPixiv &&
+        !_isReddit &&
+        !_isAnthroArt &&
+        !_isFursuitDb &&
+        !_isTailspace &&
+        !_isFurPic &&
+        !_isCustomHostGallery &&
+        !_isWildDream &&
+        !_isSoFurry;
+    if (danbooruFamily) {
+      final Response response = await dio.get(
+        '/posts/$id/similar/artist.json',
+        queryParameters: {'limit': limit}.toQuery(),
+        cancelToken: cancelToken,
+      );
+      final Map<int, PartialPost> posts = {
+        for (final PartialPost post in (response.data['post_data'] as List).map(
+          E621Post.partialFromJson,
+        ))
+          post.id: post,
+      };
+      return [
+        for (final Map<String, dynamic> result
+            in (response.data['results'] as List).cast<Map<String, dynamic>>())
+          if (posts[result['post_id']] case final PartialPost post)
+            if (post.id != id) post,
+      ];
+    }
+    if (artistQueries.isEmpty) return const [];
+    final int wanted = limit ?? 12;
+    final Map<int, PartialPost> found = {};
+    for (final String query in artistQueries) {
+      if (found.length >= wanted) break;
+      final List<Post> posts = await page(
+        page: 1,
+        limit: wanted + 1,
+        query: {'tags': query},
+        cancelToken: cancelToken,
+      );
+      for (final Post post in posts) {
+        if (post.id == id) continue;
+        found.putIfAbsent(post.id, () => _partialFromPost(post));
+        if (found.length >= wanted) break;
+      }
+    }
+    return found.values.toList();
   }
+
+  PartialPost _partialFromPost(Post post) => PartialPost(
+    id: post.id,
+    file: post.file,
+    sample: post.sample,
+    preview: post.preview,
+    width: post.width,
+    height: post.height,
+    ext: post.ext,
+    size: post.size,
+    tags: post.allTags.toList(),
+    uploaderId: post.uploaderId,
+    uploaderName: post.uploaderName,
+    createdAt: post.createdAt,
+    score: post.score,
+    vote: post.vote,
+    isDeleted: post.isDeleted,
+    rating: post.rating,
+    favCount: post.favCount,
+    isFavorited: post.isFavorited,
+    commentCount: post.commentCount,
+    pools: post.pools ?? const [],
+  );
 
   /// One Timeline page for this source: followed/recent content
   /// in the feed-tile pattern, text posts included (they belong
@@ -4175,7 +4219,8 @@ class PostClient {
         '${want ? 'like/favorite' : 'unlike/unfavorite'} form '
         'or toggle link the app can submit safely (no guessed '
         'routes). Use the button on $siteName instead; '
-        'reading with your session still works.',
+        'reading with your session still works. '
+        '${webSessionFavoriteDiagnostic(html, keywords: keywords)}',
       );
     }
     final Response response = form.isPost
@@ -4288,21 +4333,20 @@ class PostClient {
         'from a gallery first, then like it.',
       );
     }
-    await _webFormSetFavorite(
-      detailUrl: soFurryPostUrl(ref.submissionId),
-      want: like,
-      siteName: 'SoFurry',
-      // Official preset: a same-site /api/ action is only
-      // submitted when SoFurry itself served it as the
-      // detail page's like form; never guessed.
-      allowApiForms: true,
-      cookie: cookie,
-      verifyState: () async {
+    final String detailUrl = soFurryPostUrl(ref.submissionId);
+    final String? userAgent = philomenaBrowserUserAgent(identity.headers);
+    Future<bool?> readLiked() async {
+      try {
         final Response response = await dio.get(
-          '${soFurryPostUrl(ref!.submissionId)}.data',
+          '$detailUrl.data',
           options: Options(
             responseType: ResponseType.plain,
-            headers: {'Cookie': cookie},
+            headers: {
+              'Cookie': cookie,
+              if (userAgent != null && userAgent.isNotEmpty)
+                HttpHeaders.userAgentHeader: userAgent,
+              HttpHeaders.authorizationHeader: '',
+            },
             validateStatus: (status) => status != null && status < 500,
           ),
         );
@@ -4311,13 +4355,106 @@ class PostClient {
           response.data,
           submissionId: ref!.submissionId,
         );
-      },
-    );
+      } on Object {
+        return null;
+      }
+    }
+
+    int? likeCount;
+    bool done = false;
+    // The toggle the submission page itself calls (HAR
+    // 2026-12-10): POST {} to /api/submission-like/<id> with
+    // the website cookie + the page's x-csrf-token.
+    if (await readLiked() == like) {
+      done = true;
+    } else {
+      try {
+        final Response page = await dio.get(
+          detailUrl,
+          options: Options(
+            responseType: ResponseType.plain,
+            headers: {
+              'Cookie': cookie,
+              if (userAgent != null && userAgent.isNotEmpty)
+                HttpHeaders.userAgentHeader: userAgent,
+              HttpHeaders.authorizationHeader: '',
+            },
+            validateStatus: (status) => status != null && status < 500,
+          ),
+        );
+        final String? csrf = page.data is String
+            ? soFurryCsrfToken(page.data as String)
+            : null;
+        if (csrf != null && (page.statusCode ?? 200) < 400) {
+          final Response response = await dio.post(
+            soFurryLikeUrl(ref.submissionId),
+            data: '{}',
+            options: Options(
+              responseType: ResponseType.plain,
+              headers: {
+                'Accept': '*/*',
+                'Content-Type': 'application/json',
+                'Origin': soFurryBaseUrl,
+                'Referer': detailUrl,
+                'x-csrf-token': csrf,
+                'Cookie': cookie,
+                if (userAgent != null && userAgent.isNotEmpty)
+                  HttpHeaders.userAgentHeader: userAgent,
+                HttpHeaders.authorizationHeader: '',
+              },
+              validateStatus: (status) => status != null && status < 500,
+            ),
+          );
+          final int status = response.statusCode ?? 200;
+          Object? payload = response.data;
+          if (payload is String) {
+            try {
+              payload = jsonDecode(payload);
+            } on Object {
+              payload = null;
+            }
+          }
+          final result = soFurryLikeResult(payload);
+          if (status < 400 && result != null) {
+            if (result.liked != like) {
+              throw UnsupportedError(
+                'SoFurry answered the like toggle with the '
+                'opposite state, so the app is not claiming '
+                'success. Check it on SoFurry; your website '
+                'session is connected.',
+              );
+            }
+            likeCount = result.likes;
+            done = true;
+          } else if (status != 404 && status != 405) {
+            throw UnsupportedError(
+              'SoFurry like answered HTTP $status. Check it '
+              'on SoFurry; your website session is connected.',
+            );
+          }
+        }
+      } on UnsupportedError {
+        rethrow;
+      } on Object {
+        // Fall through to the served-form path below.
+      }
+    }
+    if (!done) {
+      await _webFormSetFavorite(
+        detailUrl: detailUrl,
+        want: like,
+        siteName: 'SoFurry',
+        allowApiForms: true,
+        cookie: cookie,
+        verifyState: readLiked,
+      );
+    }
     final Post? cached = _soFurryPosts[postId];
     if (cached != null) {
       _soFurryPosts[postId] = cached.copyWith(
         isFavorited: like,
-        favCount: (cached.favCount + (like ? 1 : -1)).clamp(0, 1 << 31),
+        favCount:
+            likeCount ?? (cached.favCount + (like ? 1 : -1)).clamp(0, 1 << 31),
       );
     }
   }
@@ -4344,19 +4481,89 @@ class PostClient {
         'a gallery first, then favorite it.',
       );
     }
-    await _webFormSetFavorite(
-      detailUrl: url,
-      want: favorite,
-      siteName: 'Tailspace',
-      // The saved website-session cookie must ride along
-      // literally (IO adapter host); without it the detail
-      // page answers as guest and serves no like form.
-      cookie: customHostCookieHeader(identity.headers),
-    );
+    String? cookie;
+    for (final MapEntry<String, String> entry
+        in (identity.headers ?? const <String, String>{}).entries) {
+      if (entry.key.toLowerCase() == 'cookie') cookie = entry.value;
+    }
+    final int? poolComic = cached?.pools
+        ?.where((id) => id > 0 && id < 50000000)
+        .firstOrNull;
+    final target = tailspaceLikeTarget(postId, comicId: poolComic);
+    int? likeCount;
+    bool done = false;
+    if (target != null && cookie != null && cookie.isNotEmpty) {
+      // User-authorised /api/ exception for like sync only
+      // (2026-12-10), still Custom Host, never a preset and
+      // never extended to other Custom Hosts: the exact
+      // fetcher toggle the site's own pages call.
+      final String? userAgent = philomenaBrowserUserAgent(identity.headers);
+      try {
+        final Response response = await dio.post(
+          '$tailspaceBaseUrl${target.path}',
+          data: {target.field: '${target.id}'},
+          options: Options(
+            responseType: ResponseType.plain,
+            contentType: Headers.formUrlEncodedContentType,
+            headers: {
+              'Accept': 'application/json, text/plain, */*',
+              'Origin': tailspaceBaseUrl,
+              'Referer': url,
+              'Cookie': cookie,
+              if (userAgent != null && userAgent.isNotEmpty)
+                HttpHeaders.userAgentHeader: userAgent,
+              HttpHeaders.authorizationHeader: '',
+            },
+            validateStatus: (status) => status != null && status < 500,
+          ),
+        );
+        final int status = response.statusCode ?? 200;
+        Object? payload = response.data;
+        if (payload is String && payload.trim().isNotEmpty) {
+          try {
+            payload = jsonDecode(payload);
+          } on Object {
+            payload = null;
+          }
+        }
+        final result = tailspaceLikeResult(payload);
+        if (status < 400) {
+          if (result.liked != null && result.liked != favorite) {
+            throw UnsupportedError(
+              'Tailspace answered the like toggle with the '
+              'opposite state, so the app is not claiming '
+              'success. Check it on Tailspace; your website '
+              'session is connected.',
+            );
+          }
+          likeCount = result.likeCount;
+          done = true;
+        } else if (status != 404 && status != 405) {
+          throw UnsupportedError(
+            'Tailspace like answered HTTP $status. Check it '
+            'on Tailspace; your website session is connected.',
+          );
+        }
+      } on UnsupportedError {
+        rethrow;
+      } on Object {
+        // Fall through to the served-form path below.
+      }
+    }
+    if (!done) {
+      await _webFormSetFavorite(
+        detailUrl: url,
+        want: favorite,
+        siteName: 'Tailspace',
+        cookie: cookie ?? '',
+      );
+    }
     if (cached != null) {
       _tailspacePosts[postId] = cached.copyWith(
         isFavorited: favorite,
-        favCount: (cached.favCount + (favorite ? 1 : -1)).clamp(0, 1 << 31),
+        favCount:
+            likeCount ??
+            (cached.favCount + (favorite ? 1 : -1)).clamp(0, 1 << 31),
       );
     }
   }
@@ -4800,8 +5007,8 @@ class PostClient {
   /// Custom Host search. Pagination is per-source and real:
   /// YCH.art/FurYCH JSON pages, YCH.Commishes category cursor,
   /// VGen cursor + guest search POST, FurForge page/limit/sort.
-  /// Hosts with no verified pagination (Artist Alley,
-  /// Commissions.gg, Commiss.io, FurTrack, featured/browse
+  /// Hosts with no verified pagination (Commissions.gg,
+  /// Commiss.io, FurTrack, featured/browse
   /// pages) are one honest page: page 2+ is empty, never a
   /// generic ?page=N duplicate. Dedupe is by canonical post
   /// id across the walk; a page with no new ids ends it.
@@ -5026,6 +5233,94 @@ class PostClient {
       );
       hasNext = parsed.isNotEmpty;
       nextCursor = pageNumber + 1;
+    } else if (source.id == CustomHostSourceId.artistAlley &&
+        plan.artist == null &&
+        Uri.parse(plan.url).path.startsWith('/browse')) {
+      // Artist Alley scroll is a server action replaying the
+      // continuation the browse page itself serves
+      // (next:{page,asOf} + source query; HAR 2026-12-10).
+      // ?page=N is ignored, never invented.
+      if (pageNumber <= 1) {
+        final String html = await get(plan.url);
+        parsed = customHostListPageFromHtml(
+          source,
+          html,
+          pageUrl: plan.url,
+          artistHint: plan.artist,
+        );
+        final ArtistAlleyContinuation? next = artistAlleyContinuationFromText(
+          html,
+        );
+        hasNext = parsed.isNotEmpty && next != null && next.page == 2;
+        nextCursor = next;
+      } else {
+        final ArtistAlleyContinuation? continuation =
+            cursors[pageNumber] as ArtistAlleyContinuation?;
+        if (continuation == null || continuation.page != pageNumber) {
+          return [];
+        }
+        final Uri planUri = Uri.parse(plan.url);
+        final String body = await artistAlleyBrowsePost(
+          dio,
+          source,
+          planUri
+              .replace(query: '')
+              .toString()
+              .replaceFirst(RegExp(r'\?$'), ''),
+          continuation: continuation,
+          identityHeaders: identity.headers,
+          cancelToken: cancelToken,
+        );
+        final result = artistAlleyPageFromRsc(
+          source,
+          body,
+          pageUrl: plan.url,
+          previous: continuation,
+        );
+        parsed = result.posts;
+        hasNext =
+            parsed.isNotEmpty &&
+            result.next != null &&
+            result.next!.page == pageNumber + 1;
+        nextCursor = result.next;
+      }
+    } else if (source.id == CustomHostSourceId.commissionsGg &&
+        plan.artist == null &&
+        plan.category != 'shop') {
+      // Homepage mixed list API the site itself scrolls with
+      // (HAR 2026-12-10); HTML browse stays the page-1
+      // fallback when the API does not answer.
+      final int seed =
+          (cursors[0] as int?) ?? (100000 + (key.hashCode.abs() % 900000));
+      cursors[0] = seed;
+      try {
+        final String body = await commissionsGgHomepagePost(
+          dio,
+          source,
+          page: pageNumber,
+          search: plan.queryText,
+          browseSeed: seed,
+          cancelToken: cancelToken,
+        );
+        final result = commissionsGgPageFromPayload(source, body);
+        parsed = result.posts;
+        if (result.browseSeed != null) cursors[0] = result.browseSeed;
+        hasNext = result.hasNextPage;
+        nextCursor = pageNumber + 1;
+      } on Object {
+        if (pageNumber > 1) rethrow;
+        parsed = const [];
+      }
+      if (parsed.isEmpty && pageNumber <= 1) {
+        final String html = await get(plan.url);
+        parsed = customHostListPageFromHtml(
+          source,
+          html,
+          pageUrl: plan.url,
+          artistHint: plan.artist,
+        );
+        hasNext = false;
+      }
     } else if (source.id == CustomHostSourceId.artistAlley ||
         source.id == CustomHostSourceId.commissionsGg) {
       // page=N is ignored by both sites (phone evidence
@@ -5102,7 +5397,11 @@ class PostClient {
       // VGen/FurForge search already ran server-side; local
       // terms there are the category/plain words, not a filter.
       final List<String> terms =
-          (vgenBrowse || furForgePaged) && plan.artist == null
+          (vgenBrowse ||
+                  furForgePaged ||
+                  (source.id == CustomHostSourceId.commissionsGg &&
+                      plan.category == null)) &&
+              plan.artist == null
           ? const []
           : plan.localTerms;
       for (final String term in terms) {

@@ -873,6 +873,35 @@ class _FanficSearchPanelState extends State<FanficSearchPanel> {
 
   String? _error;
 
+  ScrollController? _scrollController;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final ScrollController? controller = PrimaryScrollController.maybeOf(
+      context,
+    );
+    if (!identical(controller, _scrollController)) {
+      _scrollController?.removeListener(_maybeLoadMoreOnScroll);
+      _scrollController = controller;
+      controller?.addListener(_maybeLoadMoreOnScroll);
+    }
+  }
+
+  void _maybeLoadMoreOnScroll() {
+    final ScrollController? controller = _scrollController;
+    if (_busy || _page?.hasMore != true || controller == null) return;
+    // Pagination by scrolling down: near the end of the
+    // outer ListView/dialog scroll, load the next page
+    // (SoFurry changes &page=, likewise the other sources).
+    // Load more stays as a fallback button.
+    final bool nearEnd = controller.positions.any(
+      (position) =>
+          position.axis == Axis.vertical && position.extentAfter < 400,
+    );
+    if (nearEnd) unawaited(_loadMore());
+  }
+
   @override
   void initState() {
     super.initState();
@@ -897,6 +926,7 @@ class _FanficSearchPanelState extends State<FanficSearchPanel> {
 
   @override
   void dispose() {
+    _scrollController?.removeListener(_maybeLoadMoreOnScroll);
     _controller.dispose();
     super.dispose();
   }

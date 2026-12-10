@@ -12,6 +12,7 @@ import 'package:e1547/shared/data/sofurry.dart';
 import 'package:e1547/shared/data/tailspace.dart';
 import 'package:e1547/shared/data/twitter.dart';
 import 'package:e1547/shared/data/wilddream.dart';
+import 'package:e1547/shared/data/yerf.dart';
 
 /// Hosts whose posts live under `/images/<id>`.
 const Set<String> _philomenaHosts = {
@@ -59,7 +60,9 @@ String uploaderSearchTag(String host, String username) =>
         isCustomHostGalleryHost(host) ||
         isWildDreamHost(host) ||
         isSoFurryHost(host) ||
-        isDeviantArtHost(host)
+        isDeviantArtHost(host) ||
+        isTwitterHost(host) ||
+        isYerfHost(host)
     ? 'user:$username'
     : 'uploader:$username';
 
@@ -150,6 +153,14 @@ String uploaderSearchTag(String host, String username) =>
       url: customHost.url,
     );
   }
+  final YerfLink? yerf = parseYerfLink(url);
+  if (yerf != null && yerf.kind == 'work') {
+    return (
+      host: 'yerf.metafur.org',
+      postId: registerYerfWorkRef(yerf.slug!, yerf.file!),
+      url: yerfGalleryUrl(yerf.slug!),
+    );
+  }
   final Uri? uri = Uri.tryParse(url.trim());
   if (uri == null || uri.host.isEmpty) return null;
   if (uri.scheme != 'http' && uri.scheme != 'https') return null;
@@ -173,7 +184,8 @@ String uploaderSearchTag(String host, String username) =>
 }
 
 /// The video id of a YouTube link (`watch?v=…`, `youtu.be/<id>`,
-/// `shorts/<id>`), or `null` when [url] is not a YouTube link.
+/// `shorts/<id>`, `embed/<id>` incl. youtube-nocookie), or
+/// `null` when [url] is not a YouTube link.
 String? youTubeVideoId(String url) {
   final Uri? uri = Uri.tryParse(url.trim());
   if (uri == null || uri.host.isEmpty) return null;
@@ -186,8 +198,12 @@ String? youTubeVideoId(String url) {
   }
   if (host == 'youtube.com' ||
       host == 'www.youtube.com' ||
-      host == 'music.youtube.com') {
-    if (segments.isNotEmpty && segments[0] == 'shorts') {
+      host == 'm.youtube.com' ||
+      host == 'music.youtube.com' ||
+      host == 'youtube-nocookie.com' ||
+      host == 'www.youtube-nocookie.com') {
+    if (segments.isNotEmpty &&
+        const {'shorts', 'embed', 'live', 'v'}.contains(segments[0])) {
       return segments.length >= 2 ? segments[1] : null;
     }
     final String? videoId = uri.queryParameters['v'];
@@ -223,30 +239,10 @@ bool isDirectImageUrl(String url) {
 }
 
 /// Whether [url] is a YouTube video link: `youtube.com/watch?v=…`
-/// (including `music.youtube.com`), `youtu.be/<id>` or
-/// `youtube.com/shorts/<id>` — in each case a video id must be
-/// present.
-bool isYouTubeUrl(String url) {
-  final Uri? uri = Uri.tryParse(url.trim());
-  if (uri == null || uri.host.isEmpty) return false;
-  final String host = uri.host.toLowerCase();
-  final List<String> segments = uri.pathSegments
-      .where((segment) => segment.isNotEmpty)
-      .toList();
-  if (host == 'youtu.be') {
-    return segments.isNotEmpty;
-  }
-  if (host == 'youtube.com' ||
-      host == 'www.youtube.com' ||
-      host == 'music.youtube.com') {
-    if (segments.isNotEmpty && segments[0] == 'shorts') {
-      return segments.length >= 2;
-    }
-    final String? videoId = uri.queryParameters['v'];
-    return uri.path == '/watch' && videoId != null && videoId.isNotEmpty;
-  }
-  return false;
-}
+/// (including `music.youtube.com`), `youtu.be/<id>`,
+/// `youtube.com/shorts/<id>` or an `embed/<id>` URL — in each
+/// case a video id must be present.
+bool isYouTubeUrl(String url) => youTubeVideoId(url) != null;
 
 /// The canonical post URL for a post id on [host]: the same
 /// per-host path shapes as [parsePublishedPostUrl]. An unknown
@@ -281,6 +277,12 @@ String manualPublishedUrl({required String host, required int postId}) {
   }
   if (bare == 'wilddream.net' || bare == 'static.zjuapa.com') {
     return wildDreamPostUrl(postId);
+  }
+  if (bare == 'yerf.metafur.org') {
+    // Yerf ids are hashes with no URL in them; a work seen this
+    // run resolves to its artist gallery page.
+    final ref = yerfWorkRef(postId);
+    return ref == null ? yerfBaseUrl : yerfGalleryUrl(ref.slug);
   }
   if (bare == 'db.fursuit.me') {
     final int suitId = fursuitDbDecodeChildPostId(postId)?.suitId ?? postId;
@@ -324,6 +326,21 @@ String manualPublishedUrl({required String host, required int postId}) {
 /// [Post.sources] (`https://x.com/i/status/<id>` when the sources
 /// hold no status link for this post).
 String postPageUrl({required Post post, required String host}) {
+  if (isYerfHost(host)) {
+    // Copy URL/Browse go to the artist page: Yerf works have no
+    // post page of their own, only the gallery and the file.
+    for (final String source in post.sources) {
+      final YerfLink? link = parseYerfLink(source);
+      if (link?.slug != null) return yerfGalleryUrl(link!.slug!);
+    }
+    final ref = yerfWorkRef(post.id);
+    if (ref != null) return yerfGalleryUrl(ref.slug);
+    if (post.file != null) {
+      final YerfLink? link = parseYerfLink(post.file!);
+      if (link?.slug != null) return yerfGalleryUrl(link!.slug!);
+    }
+    return yerfBaseUrl;
+  }
   if (isRedditHost(host)) {
     for (final String source in post.sources) {
       final RedditLink? link = parseRedditLink(source);

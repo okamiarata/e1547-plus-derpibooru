@@ -1367,21 +1367,11 @@ Future<CharacterStory?> showStoryEditDialog(
               const SizedBox(height: 16),
               TagInput(controller: tagsController, labelText: 'Tags'),
               const SizedBox(height: 16),
-              DropdownButtonFormField<FeedCategory>(
-                initialValue: category,
-                decoration: const InputDecoration(
-                  labelText: 'Feed category',
-                  border: OutlineInputBorder(),
-                ),
-                items: [
-                  for (final FeedCategory value in FeedCategory.values)
-                    DropdownMenuItem(value: value, child: Text(value.label)),
-                ],
-                onChanged: (value) {
-                  if (value != null) {
-                    setDialogState(() => category = value);
-                  }
-                },
+              FeedCategoryDropdown(
+                value: category,
+                labelText: 'Feed category',
+                outlined: true,
+                onChanged: (value) => setDialogState(() => category = value),
               ),
               const SizedBox(height: 16),
               const Text('Kind', style: TextStyle(fontWeight: FontWeight.bold)),

@@ -74,6 +74,13 @@ void main() {
       MediaKind.video,
     );
     expect(postMediaKind(samplePost(ext: 'mov')), MediaKind.video);
+    expect(postMediaKind(samplePost(ext: 'gif')), MediaKind.video);
+    final Post yerfGif = samplePost(
+      ext: 'gif',
+      file: 'https://yerf.metafur.org/grotabe/work.gif',
+    );
+    expect(postMediaKind(yerfGif), MediaKind.image);
+    expect(yerfGif.contentType, GalleryContentType.image);
   });
 
   testWidgets('video containers show play before selection', (tester) async {

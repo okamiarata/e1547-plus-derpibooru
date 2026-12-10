@@ -244,6 +244,27 @@ void main() {
         htmlBlocks.map((b) => b.text).join('\n'),
         contains('Second paragraph here.'),
       );
+      // Already-decoded editor document (Map, not a JSON
+      // string) under textContent.body.features.
+      final decodedBlocks = deviantArtLiteratureBlocksFromPayload({
+        'textContent': {
+          'excerpt': 'Short excerpt only.',
+          'body': {'type': 'tiptap', 'features': jsonDecode(markup)},
+        },
+      });
+      expect(
+        decodedBlocks.map((b) => b.text).join('\n'),
+        contains('Second paragraph here.'),
+      );
+      // Direct-assignment initial state ending in `};`.
+      final directBlocks = deviantArtLiteratureBlocksFromHtml(
+        '<html><body><script>window.__INITIAL_STATE__ = '
+        '$state;</script></body></html>',
+      );
+      expect(
+        directBlocks.map((b) => b.text).join('\n'),
+        contains('Second paragraph here.'),
+      );
     });
 
     test('SoFurry Writing payload imports text, tags, Adult', () {

@@ -69,7 +69,9 @@ void main() {
     // The stored row gains a session after the Edit page's
     // snapshot was taken (the capture just saved it).
     await identities.replace(
-      fList.copyWith(headers: {HttpHeaders.cookieHeader: 'session=abc'}),
+      fList.copyWith(
+        headers: {HttpHeaders.cookieHeader: 'warning=1; account=abc'},
+      ),
     );
     await tester.pumpWidget(section(fList));
     await tester.pumpAndSettle();
@@ -112,7 +114,7 @@ void main() {
         'https://www.f-list.net',
         currentUrl: 'https://example.com/oauth',
       ),
-      ['https://www.f-list.net'],
+      ['https://f-list.net', 'https://www.f-list.net'],
     );
   });
 
@@ -123,13 +125,16 @@ void main() {
     final bool saved = await saveCapturedCookiesToIdentity(
       client: identities,
       target: fList,
-      cookies: [Cookie('session', 'abc')],
+      cookies: [Cookie('warning', '1'), Cookie('account', 'abc')],
       captureAllCookies: true,
     );
 
     expect(saved, isTrue);
     final Identity? stored = await identities.storedIdentity(fList.id);
-    expect(stored?.headers?[HttpHeaders.cookieHeader], 'session=abc');
+    expect(
+      stored?.headers?[HttpHeaders.cookieHeader],
+      'warning=1; account=abc',
+    );
     expect(stored?.headers?['x-keep'], 'yes');
     // The active Gallery identity is untouched and still active.
     final Identity? storedActive = await identities.storedIdentity(active.id);
@@ -150,5 +155,15 @@ void main() {
     expect(saved, isFalse);
     final Identity? storedActive = await identities.storedIdentity(active.id);
     expect(storedActive?.headers?[HttpHeaders.cookieHeader], isNull);
+  });
+
+  testWidgets('age-warning cookie alone is not a session', (tester) async {
+    await identities.replace(
+      fList.copyWith(headers: {HttpHeaders.cookieHeader: 'warning=1'}),
+    );
+    await tester.pumpWidget(section(fList));
+    await tester.pumpAndSettle();
+
+    expect(find.text('No website session connected'), findsOneWidget);
   });
 }

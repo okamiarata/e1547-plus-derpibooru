@@ -717,3 +717,48 @@ final List<RouterDrawerDestination> rootDestintations = [
 
 bool _nonRecursive<T extends Widget>(BuildContext context) =>
     context.findAncestorWidgetOfExactType<T>() == null;
+
+/// Root destinations plus user-created Feed/Creator categories.
+/// Custom feed categories sit after General; custom Creator
+/// categories sit after YCH, matching their built-in groups.
+List<RouterDrawerDestination> rootDestinationsWithCustomCategories({
+  required List<CustomCategoryDefinition> feedCategories,
+  required List<CustomCategoryDefinition> creatorCategories,
+}) {
+  final List<RouterDrawerDestination> destinations = [];
+  for (final RouterDrawerDestination destination in rootDestintations) {
+    destinations.add(destination);
+    if (destination.path == '/ych') {
+      for (final CustomCategoryDefinition category in creatorCategories) {
+        destinations.add(
+          NamedRouterDrawerDestination(
+            path: '/creator/category/${category.encodedName}',
+            name: category.label,
+            icon: CustomCategoryIcon(category: category),
+            builder: (context) =>
+                PublishedWorksPage(kind: PublishedWorkKind.custom(category)),
+            group: _drawerCreatorGroup,
+            visible: _visibleInCreator,
+          ),
+        );
+      }
+    }
+    if (destination.path == '/feeds/general') {
+      for (final CustomCategoryDefinition category in feedCategories) {
+        destinations.add(
+          NamedRouterDrawerDestination(
+            path: '/feeds/category/${category.encodedName}',
+            name: category.label,
+            icon: CustomCategoryIcon(category: category),
+            builder: (context) =>
+                FeedsPage(initialCategory: FeedCategory.custom(category)),
+            unique: true,
+            group: _drawerFeedsGroup,
+            visible: _visibleInFeeds,
+          ),
+        );
+      }
+    }
+  }
+  return destinations;
+}

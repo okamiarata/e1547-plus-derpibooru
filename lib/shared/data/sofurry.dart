@@ -82,6 +82,31 @@ String _normalizedHostName(String host) {
 String soFurryPostUrl(String submissionId) =>
     '$soFurryBaseUrl/s/${Uri.encodeComponent(submissionId)}';
 
+/// The website like toggle the submission page itself calls
+/// (HAR evidence 2026-12-10): POST `{}` with the website
+/// session cookie and the page's `x-csrf-token`, answering
+/// `{"liked":bool,"likes":n}`. Official preset only.
+String soFurryLikeUrl(String submissionId) =>
+    '$soFurryBaseUrl/api/submission-like/${Uri.encodeComponent(submissionId)}';
+
+/// CSRF token from a SoFurry page's csrf-token meta, or null.
+String? soFurryCsrfToken(String html) {
+  final RegExpMatch? match = RegExp(
+    r'<meta[^>]+name="csrf-token"[^>]+content="([^"]+)"',
+  ).firstMatch(html);
+  final String? token = match?.group(1)?.trim();
+  return token == null || token.isEmpty ? null : token;
+}
+
+/// Parsed like-toggle answer, or null when unrecognised.
+({bool liked, int? likes})? soFurryLikeResult(Object? payload) {
+  if (payload is! Map) return null;
+  final Object? liked = payload['liked'];
+  if (liked is! bool) return null;
+  final Object? likes = payload['likes'];
+  return (liked: liked, likes: likes is num ? likes.toInt() : null);
+}
+
 /// The canonical SoFurry URL of a user's profile.
 String soFurryUserUrl(String handle) =>
     '$soFurryBaseUrl/u/${Uri.encodeComponent(handle)}';
@@ -248,18 +273,25 @@ String _soFurryTypeText(Object? value) {
   return value?.toString().trim().toLowerCase() ?? '';
 }
 
+Set<String> _soFurryTypeTokens(Object? value) =>
+    _soFurryTypeText(value).split(RegExp(r'[^a-z0-9]+')).toSet();
+
 bool soFurryIsWriting(Object? type, [Object? category]) {
   bool matches(Object? value) {
     if (value is num) return value == 20 || value == 21 || value == 22;
-    final String text = _soFurryTypeText(value);
-    return text == '20' ||
-        text == '21' ||
-        text == '22' ||
-        text.contains('writing') ||
-        text.contains('story') ||
-        text.contains('book') ||
-        text.contains('poetry') ||
-        text.contains('text');
+    final Set<String> tokens = _soFurryTypeTokens(value);
+    return tokens.intersection(const {
+      '20',
+      '21',
+      '22',
+      'writing',
+      'story',
+      'stories',
+      'book',
+      'books',
+      'poetry',
+      'text',
+    }).isNotEmpty;
   }
 
   return matches(type) || matches(category);
@@ -270,13 +302,16 @@ bool soFurryIsWriting(Object? type, [Object? category]) {
 bool soFurryIsMusic(Object? type, [Object? category]) {
   bool matches(Object? value) {
     if (value is num) return value == 40 || value == 41 || value == 42;
-    final String text = _soFurryTypeText(value);
-    return text == '40' ||
-        text == '41' ||
-        text == '42' ||
-        text.contains('music') ||
-        text.contains('audio') ||
-        text.contains('track');
+    final Set<String> tokens = _soFurryTypeTokens(value);
+    return tokens.intersection(const {
+      '40',
+      '41',
+      '42',
+      'music',
+      'audio',
+      'track',
+      'album',
+    }).isNotEmpty;
   }
 
   return matches(type) || matches(category);
@@ -288,10 +323,8 @@ bool soFurryIsMusic(Object? type, [Object? category]) {
 /// callers also classify by the real file extension.
 bool soFurryIsVideo(Object? type, [Object? category]) {
   bool matches(Object? value) {
-    final String text = _soFurryTypeText(value);
-    return text == 'video' ||
-        text.contains('video') ||
-        text.contains('animation');
+    final Set<String> tokens = _soFurryTypeTokens(value);
+    return tokens.intersection(const {'video', 'animation'}).isNotEmpty;
   }
 
   return matches(type) || matches(category);
@@ -302,14 +335,15 @@ bool soFurryIsVideo(Object? type, [Object? category]) {
 /// Flash/3D viewers): thumbnail + planet sign, browser-only.
 bool soFurryIsWeb(Object? type, [Object? category]) {
   bool matches(Object? value) {
-    final String text = _soFurryTypeText(value);
-    return text.contains('threedee') ||
-        text.contains('three dee') ||
-        text.contains('3d') ||
-        text.contains('game') ||
-        text.contains('flash') ||
-        text == 'web' ||
-        text.contains('web content');
+    final Set<String> tokens = _soFurryTypeTokens(value);
+    return tokens.intersection(const {
+      'threedee',
+      '3d',
+      'game',
+      'games',
+      'flash',
+      'web',
+    }).isNotEmpty;
   }
 
   return matches(type) || matches(category);

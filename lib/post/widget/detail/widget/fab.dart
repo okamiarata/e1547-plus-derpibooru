@@ -2,12 +2,14 @@ import 'package:e1547/app/app.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/data/custom_category.dart';
 import 'package:e1547/studio/data/links.dart';
 import 'package:e1547/studio/data/manual_published.dart';
 import 'package:e1547/studio/data/published.dart';
 import 'package:e1547/studio/data/reference.dart';
 import 'package:e1547/studio/data/studio_repository.dart';
 import 'package:e1547/studio/widget/creator_comics.dart';
+import 'package:e1547/studio/widget/custom_category.dart';
 import 'package:e1547/studio/widget/section_folders.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -125,12 +127,15 @@ class PostDetailQuickSave extends StatelessWidget {
         icon: Icons.bookmark_add_outlined,
       ),
       const PopupMenuDivider(),
-      for (final PublishedWorkKind kind in const [
+      for (final PublishedWorkKind kind in <PublishedWorkKind>[
         PublishedWorkKind.ych,
         PublishedWorkKind.artTrade,
         PublishedWorkKind.commission,
         PublishedWorkKind.artwork,
         PublishedWorkKind.fanArt,
+        for (final CustomCategoryDefinition definition
+            in storedCustomCategories(context, creator: true))
+          PublishedWorkKind.custom(definition),
       ])
         _menuItem(
           value: () => _saveAsKind(
@@ -143,7 +148,36 @@ class PostDetailQuickSave extends StatelessWidget {
           ),
           title: 'Save as ${kind.label}',
           icon: _kindIcon(kind),
+          iconWidget: kind.custom == null
+              ? null
+              : CustomCategoryIcon(category: kind.custom!, size: 24),
         ),
+      _menuItem(
+        value: () async {
+          final CustomCategoryDefinition? created = await createCustomCategory(
+            context,
+            creator: true,
+            existingLabels: [
+              ...PublishedWorkKind.values.map((kind) => kind.label),
+              ...storedCustomCategories(
+                context,
+                creator: true,
+              ).map((category) => category.label),
+            ],
+          );
+          if (created == null || !context.mounted) return;
+          await _saveAsKind(
+            context,
+            repository: repository,
+            url: url,
+            host: host,
+            title: title,
+            kind: PublishedWorkKind.custom(created),
+          );
+        },
+        title: 'Create new Creator category…',
+        icon: Icons.add,
+      ),
       for (final (String scope, String section) in const [
         ('creator', 'Creator'),
         ('fiction', 'Fiction'),
@@ -176,6 +210,7 @@ class PostDetailQuickSave extends StatelessWidget {
   PopupMenuItem<Future<void> Function()> _menuItem({
     required Future<void> Function() value,
     required IconData icon,
+    Widget? iconWidget,
     required String title,
     String? subtitle,
   }) => PopupMenuItem<Future<void> Function()>(
@@ -183,7 +218,7 @@ class PostDetailQuickSave extends StatelessWidget {
     child: Builder(
       builder: (context) => Row(
         children: [
-          Icon(icon),
+          iconWidget ?? Icon(icon),
           const SizedBox(width: 16),
           Flexible(
             child: Column(
@@ -216,6 +251,7 @@ class PostDetailQuickSave extends StatelessWidget {
     PublishedWorkKind.artTrade => Icons.swap_horiz,
     PublishedWorkKind.fanArt => Icons.favorite,
     PublishedWorkKind.ych => Icons.auto_awesome,
+    _ => customCategoryIconData(kind.custom?.iconName),
   };
 
   Future<void> _saveToReferences(

@@ -157,7 +157,81 @@ void main() {
       expect(parsed.posts.single.description, 'Dragon Pal');
       expect(parsed.posts.single.uploaderName, 'somewolf');
       expect(parsed.posts.single.rating.name, 'e');
-      expect(parsed.posts.single.ext, 'txt');
+      // Cover JPG stays JPG in Gallery; Writing search
+      // includes it because category=writing proves kind.
+      expect(parsed.posts.single.ext, 'jpg');
+    });
+
+    test('Writing search uses browse q/category/page/max_rating', () async {
+      nsfwHiddenSwitch.value = true;
+      addTearDown(() => nsfwHiddenSwitch.value = false);
+      final _FakeAdapter adapter = _FakeAdapter((options) {
+        if (options.uri.path == '/browse') {
+          return _html(
+            '<html><body>'
+            '<div class="card"><a href="/s/story1">'
+            '<img src="https://x/story1.jpg" alt="Yiff Tale"></a>'
+            '<h3>Yiff Tale</h3><a href="/u/somewolf">somewolf</a>'
+            '<span>Clean</span></div>'
+            '<div class="card story"><a href="/s/story2">Second Tale</a>'
+            '<a href="/u/otherwolf">otherwolf</a><span>Adult</span></div>'
+            '<div class="card"><a href="/s/clip1">'
+            '<img src="https://x/clip1.gif" alt="Clip"></a></div>'
+            '<a rel="next" href="/browse?q=Yiff&category=writing&page=3">Next</a>'
+            '</body></html>',
+          );
+        }
+        if (options.uri.path == '/s/story1.data') {
+          return _json({
+            'id': 'story1',
+            'title': 'Yiff Tale',
+            'rating': 0,
+            'author': {'handle': 'somewolf', 'username': 'somewolf'},
+            'content': [
+              {'text': 'Once upon a time.'},
+            ],
+          });
+        }
+        return _html('<html><body>nope</body></html>');
+      });
+      final FanficClient client = FanficClient(dio: _dio(adapter));
+
+      final FanficSearchPage page = await client.search(
+        'Yiff',
+        sources: {soFurrySource},
+        page: 2,
+      );
+
+      expect(page.errors, isEmpty);
+      expect(page.hasMore, isTrue);
+      expect(page.results.map((result) => result.externalId), [
+        'story1',
+        'story2',
+      ]);
+      expect(page.results.first.title, 'Yiff Tale');
+      expect(page.results.first.author, 'somewolf');
+      expect(page.results.first.coverUrl, 'https://x/story1.jpg');
+      expect(page.results.first.url, 'https://sofurry.com/s/story1');
+      final RequestOptions request = adapter.requests.first;
+      expect(request.uri.path, '/browse');
+      expect(request.uri.queryParameters, {
+        'q': 'Yiff',
+        'category': 'writing',
+        'page': '2',
+        'max_rating': '0',
+      });
+
+      // Preview/import uses the same result URL.
+      final FanficStory preview = await client.fetchStory(
+        page.results.first.url,
+      );
+      expect(preview.title, 'Yiff Tale');
+      expect(preview.hasChapterText, isTrue);
+
+      nsfwHiddenSwitch.value = false;
+      await client.search('Yiff', sources: {soFurrySource});
+      expect(adapter.requests.last.uri.queryParameters['max_rating'], '20');
+      expect(adapter.requests.last.uri.queryParameters['page'], '1');
     });
 
     test('PAT Bearer only to API, cookie only to web, import works', () async {

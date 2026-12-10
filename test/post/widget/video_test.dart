@@ -84,6 +84,103 @@ void main() {
     expect(find.byType(VideoServiceVolumeControl), findsOneWidget);
   });
 
+  testWidgets('audio player fits landscape height with its bar visible', (
+    tester,
+  ) async {
+    final VideoService videos = fakeVideoService();
+    addTearDown(videos.dispose);
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: videos,
+        child: MaterialApp(
+          home: Scaffold(
+            body: ScaffoldFrame(
+              controller: ScaffoldFrameController(),
+              child: const SizedBox(
+                width: 800,
+                height: 360,
+                child: MediaAudioPlayer(
+                  url: 'https://example.com/song.mp3',
+                  cover: ColoredBox(color: Colors.red),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(tester.takeException(), isNull);
+    final Rect bar = tester.getRect(find.byType(VideoBar));
+    expect(bar.bottom, lessThanOrEqualTo(360));
+    expect(bar.top, greaterThan(0));
+    // The audio bar does not fade with the hidden frame.
+    expect(
+      find.ancestor(
+        of: find.byType(Slider),
+        matching: find.byType(AnimatedOpacity),
+      ),
+      findsNothing,
+    );
+  });
+
+  testWidgets('video bar times keep fixed size through a hero flight', (
+    tester,
+  ) async {
+    final VideoService videos = fakeVideoService();
+    final VideoPlayer player = VideoPlayer(
+      platformPlayer: FakePlatformPlayer(),
+    );
+    addTearDown(() async {
+      await player.dispose();
+      videos.dispose();
+    });
+    await player.seek(const Duration(minutes: 1, seconds: 8));
+
+    Widget side(Size size) => Align(
+      alignment: Alignment.topLeft,
+      child: SizedBox.fromSize(
+        size: size,
+        child: ContentHero(
+          tag: 'audio',
+          content: const FittedContent(fit: BoxFit.contain, aspectRatio: 1),
+          child: Align(
+            alignment: Alignment.bottomCenter,
+            child: VideoBar(player: player, showFullscreen: false),
+          ),
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: videos,
+        child: MaterialApp(home: Scaffold(body: side(const Size(320, 320)))),
+      ),
+    );
+    final NavigatorState navigator = tester.state(find.byType(Navigator));
+    navigator.push(
+      MaterialPageRoute<void>(
+        builder: (context) => Scaffold(body: side(const Size(800, 360))),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(tester.takeException(), isNull);
+    for (final String label in ['01:08', '00:00']) {
+      final Finder text = find.text(label);
+      expect(text, findsWidgets);
+      for (final Element element in text.evaluate()) {
+        final Text widget = element.widget as Text;
+        expect(widget.style?.fontSize, 14);
+        expect(widget.textScaler, TextScaler.noScaling);
+        expect(tester.getSize(find.byWidget(widget)).height, lessThan(20));
+      }
+    }
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('a video bar rebuilt with another player shows that player', (
     tester,
   ) async {

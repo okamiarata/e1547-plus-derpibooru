@@ -618,6 +618,20 @@ Future<bool> saveCapturedCookiesToIdentity({
   // race the save and judge the old headers. `replace` writes
   // this row by id; it does not activate it.
   await client.replace(stored.copyWith(headers: headers));
+  // Read back before reporting success: a replace that
+  // landed on a conflicting row (or nowhere) must not toast
+  // "Website session saved" while Edit account still shows
+  // no session connected.
+  final Identity? saved = await client.storedIdentity(target.id);
+  if (saved == null) return false;
+  final Map<String, String> savedHeaders = saved.headers ?? const {};
+  if (merged != null && savedHeaders[HttpHeaders.cookieHeader] != merged) {
+    return false;
+  }
+  if (encodedStorage != null &&
+      savedHeaders[customHostWebStorageSessionHeader] != encodedStorage) {
+    return false;
+  }
   return true;
 }
 

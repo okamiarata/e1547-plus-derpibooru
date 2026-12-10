@@ -144,11 +144,23 @@ extension PostQuerying on PostClient {
     ),
   );
 
-  Query<List<PartialPost>> useArtistRecommendations({required int id}) => Query(
+  Query<List<PartialPost>> useArtistRecommendations({
+    required int id,
+    List<String> artistQueries = const [],
+  }) => Query(
     cache: queryCache,
-    key: [...queryKey, 'recommendations', 'artist', id],
+    key: [
+      ...queryKey,
+      'recommendations',
+      'artist',
+      id,
+      artistQueries.join('|'),
+    ],
     queryFn: () async {
-      final List<PartialPost> posts = await artistRecommendations(id: id);
+      final List<PartialPost> posts = await artistRecommendations(
+        id: id,
+        artistQueries: artistQueries,
+      );
       partialPostCache.savePage(posts);
       return posts;
     },

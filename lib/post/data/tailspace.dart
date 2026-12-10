@@ -984,7 +984,8 @@ User? tailspaceUserFromArtistHtml(String html, {required String username}) {
   );
 }
 
-/// One guest HTML GET. Sequential reads only; never `/api/`.
+/// One guest HTML GET. Sequential reads only; `/api/` is
+/// reserved for the user-authorised like toggle.
 Future<String> tailspaceHtmlGet(
   Dio dio,
   String url, {
@@ -1071,5 +1072,25 @@ Future<Post?> fetchTailspacePostByLink(
     parsed.url,
     cancelToken: cancelToken,
   );
-  return tailspacePostFromDetailHtml(html);
+  final String? pageHash = tailspaceComicPageHash(link);
+  if (pageHash == null) return tailspacePostFromDetailHtml(html);
+  // Comic-update feed link: resolve the exact updated page
+  // shown on the card, never the parent comic post.
+  final List<Post> posts = tailspaceComicPostsFromDetailHtml(html);
+  for (final Post post in posts.skip(1)) {
+    final bool matches = [post.file, post.sample, post.preview]
+        .whereType<String>()
+        .any((url) {
+          final String name = Uri.tryParse(url)?.pathSegments.lastOrNull ?? '';
+          final String stem = name.contains('.')
+              ? name.substring(0, name.lastIndexOf('.'))
+              : name;
+          return stem == pageHash || stem == '$pageHash-mini';
+        });
+    if (matches) return post;
+  }
+  throw const TailspaceException(
+    'That Tailspace update page is unavailable (the comic no '
+    'longer serves that page).',
+  );
 }

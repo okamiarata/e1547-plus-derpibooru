@@ -101,7 +101,7 @@ void main() {
     });
 
     test('matchesPost filters by mark, artTrade included', () {
-      const Map<PublishedWorkKind?, PublishedWorkFilter> cases = {
+      final Map<PublishedWorkKind?, PublishedWorkFilter> cases = {
         null: PublishedWorkFilter.uncategorized,
         PublishedWorkKind.commission: PublishedWorkFilter.commission,
         PublishedWorkKind.artwork: PublishedWorkFilter.artwork,

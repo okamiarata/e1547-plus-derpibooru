@@ -52,7 +52,21 @@ class ContentHero extends StatelessWidget {
     BuildContext fromHeroContext,
     BuildContext toHeroContext,
   ) {
-    final Widget child = (toHeroContext.widget as Hero).child;
+    final Widget rawChild = (toHeroContext.widget as Hero).child;
+    // The shuttle flies in the Navigator overlay, outside
+    // any Material: controls in it (the audio bar's slider,
+    // volume InkWell, times) lost their Material ancestor
+    // and default text style mid-flight, flashing huge red
+    // times and overflowing (phone video 2026-12-09).
+    final Widget child = Material(
+      type: MaterialType.transparency,
+      child: DefaultTextStyle(
+        style:
+            Theme.of(flightContext).textTheme.bodyMedium ??
+            const TextStyle(fontSize: 14),
+        child: rawChild,
+      ),
+    );
     final _Share? start = _Share.of(fromHeroContext);
     final _Share? end = _Share.of(toHeroContext);
     if (start == null || end == null) return child;

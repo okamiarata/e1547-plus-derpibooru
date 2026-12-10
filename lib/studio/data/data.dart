@@ -10,6 +10,7 @@ export 'chrome_images.dart';
 export 'contact.dart';
 export 'contact_repository.dart';
 export 'currency.dart';
+export 'custom_category.dart';
 export 'custom_type.dart';
 export 'depicted_character.dart';
 export 'draft.dart';

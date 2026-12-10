@@ -40,5 +40,6 @@ export 'sql.dart';
 export 'tailspace.dart';
 export 'text.dart';
 export 'twitter.dart';
+export 'video_embed.dart';
 export 'wilddream.dart';
 export 'yerf.dart';

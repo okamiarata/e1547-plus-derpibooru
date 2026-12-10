@@ -2,8 +2,64 @@ import 'package:e1547/client/client.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/query/query.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/data/links.dart';
 import 'package:e1547/tag/tag.dart';
 import 'package:flutter/material.dart';
+
+/// Source-shaped searches listing this post's artist uploads.
+///
+/// Philomena/Danbooru artist tags are already searchable. Most
+/// other Gallery sources identify the artist by uploader handle,
+/// so their normal `user:`/`uploader:` route is used; Pixiv needs
+/// the numeric user id and Yerf the gallery slug.
+List<String> artistUploadQueries({required String host, required Post post}) {
+  final List<String> artists = filterArtists(post.tags['artist'] ?? const []);
+  if (isPhilomenaHost(host)) {
+    return [
+      for (final String artist in artists)
+        if (artist.startsWith('artist:')) artist,
+    ];
+  }
+  final bool handleSource =
+      isFurAffinityHost(host) ||
+      isTwitterHost(host) ||
+      isDeviantArtHost(host) ||
+      isBlueskyHost(host) ||
+      isPixivHost(host) ||
+      isRedditHost(host) ||
+      isAnthroArtHost(host) ||
+      isFursuitDbHost(host) ||
+      isTailspaceHost(host) ||
+      isFurPicHost(host) ||
+      isCustomHostGalleryHost(host) ||
+      isWildDreamHost(host) ||
+      isSoFurryHost(host) ||
+      isYerfHost(host);
+  if (isDanbooruUploadHost(host) || !handleSource) return artists;
+  if (isPixivHost(host)) {
+    return post.uploaderId > 0 ? ['user:${post.uploaderId}'] : const [];
+  }
+  if (isYerfHost(host)) {
+    final String? slug = post.sources.isEmpty
+        ? null
+        : parseYerfLink(post.sources.first)?.slug;
+    return slug == null || slug.isEmpty ? const [] : ['user:$slug'];
+  }
+  final String uploader = (post.uploaderName ?? '').trim();
+  if (uploader.isNotEmpty) {
+    return [uploaderSearchTag(host, uploader)];
+  }
+  return [
+    for (final String artist in artists)
+      if (artist.trim().isNotEmpty)
+        uploaderSearchTag(
+          host,
+          artist.startsWith('artist:')
+              ? artist.substring('artist:'.length)
+              : artist,
+        ),
+  ];
+}
 
 class ArtistRecommendations extends StatelessWidget {
   const ArtistRecommendations({super.key, required this.post});
@@ -12,20 +68,26 @@ class ArtistRecommendations extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final List<String> artists = filterArtists(post.tags['artist'] ?? const []);
-    if (artists.isEmpty) return const SizedBox.shrink();
-    if (isSkeleton(context)) {
-      return ArtistRecommendationsRow(artists: artists, loading: true);
-    }
     final Client client = context.watch<Client>();
+    final List<String> queries = artistUploadQueries(
+      host: client.host,
+      post: post,
+    );
+    if (queries.isEmpty) return const SizedBox.shrink();
+    if (isSkeleton(context)) {
+      return ArtistRecommendationsRow(queries: queries, loading: true);
+    }
     final PostFilter? filter = context.watch<PostFilter?>();
     return QueryBuilder(
-      query: client.posts.useArtistRecommendations(id: post.id),
+      query: client.posts.useArtistRecommendations(
+        id: post.id,
+        artistQueries: queries,
+      ),
       builder: (context, state) {
         final List<PartialPost>? found = state.data;
         if (found == null) {
           if (state.isError) return const SizedBox.shrink();
-          return ArtistRecommendationsRow(artists: artists, loading: true);
+          return ArtistRecommendationsRow(queries: queries, loading: true);
         }
         final List<PartialPost> shown = [
           for (final PartialPost post in found)
@@ -34,7 +96,7 @@ class ArtistRecommendations extends StatelessWidget {
         if (shown.isEmpty) return const SizedBox.shrink();
         final String ids = shown.map((e) => e.id).join(',');
         return ArtistRecommendationsRow(
-          artists: artists,
+          queries: queries,
           children: [
             for (final PartialPost post in shown)
               PostRowTile(
@@ -55,37 +117,37 @@ class ArtistRecommendations extends StatelessWidget {
 class ArtistRecommendationsRow extends StatelessWidget {
   const ArtistRecommendationsRow({
     super.key,
-    required this.artists,
+    required this.queries,
     this.children = const [],
     this.loading = false,
   });
 
-  final List<String> artists;
+  /// Source-shaped artist-upload searches. See all opens them in
+  /// the original source client: Philomena ORs artist tags,
+  /// Danbooru ORs artist names, other sources open the primary
+  /// artist's uploads.
+  final List<String> queries;
   final List<Widget> children;
   final bool loading;
 
   @override
   Widget build(BuildContext context) {
     final Client? client = context.read<Client?>();
+    final String host = client?.host ?? '';
+    final String tags = queries.length == 1
+        ? queries.single
+        : isPhilomenaHost(host)
+        ? queries.join(' || ')
+        : queries.every((e) => !e.contains(':'))
+        ? queries.map((e) => '~$e').join(' ')
+        : queries.first;
     void all() => Navigator.of(context).push(
       MaterialPageRoute(
         builder: (context) => client == null
-            ? PostsPage(
-                params: PostParams(
-                  tags: artists.length == 1
-                      ? artists.single
-                      : artists.map((e) => '~$e').join(' '),
-                ),
-              )
+            ? PostsPage(params: PostParams(tags: tags))
             : Provider<Client>.value(
                 value: client,
-                child: PostsPage(
-                  params: PostParams(
-                    tags: artists.length == 1
-                        ? artists.single
-                        : artists.map((e) => '~$e').join(' '),
-                  ),
-                ),
+                child: PostsPage(params: PostParams(tags: tags)),
               ),
       ),
     );

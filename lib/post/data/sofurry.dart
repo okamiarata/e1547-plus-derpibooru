@@ -245,6 +245,31 @@ Object? _soFurryTypeValue(Map<String, dynamic> item) =>
 Object? _soFurryCategoryValue(Map<String, dynamic> item) =>
     item['category'] ?? item['categoryName'] ?? item['category_name'];
 
+/// A served content file that is itself a real image (image
+/// extension plus real dimensions, no writing body/word
+/// count), as opposed to a Writing post's JPG cover. A normal
+/// image post with a description was marked writing/txt and
+/// kept its thumbnail instead of the full image (phone
+/// evidence 2026-12-09, sofurry.com/s/nrXVYwje).
+bool _soFurryRealImageFile(Map<String, dynamic> file, String displayExt) {
+  // GIFs are real image files here too (Video category, but
+  // never writing/txt with a thumbnail instead of the full
+  // GIF; phone evidence 2026-12-09).
+  if (!_soFurryImageExts.contains(displayExt) && displayExt != 'gif') {
+    return false;
+  }
+  final Map<String, dynamic> meta = _map(file['meta']);
+  final bool hasDimensions =
+      (_intOrNull(meta['width']) ?? _intOrNull(file['width'])) != null &&
+      (_intOrNull(meta['height']) ?? _intOrNull(file['height'])) != null;
+  if (!hasDimensions) return false;
+  if (_intOrNull(meta['wordCount']) != null) return false;
+  for (final String key in const ['text', 'body', 'content', 'html']) {
+    if (_string(file[key]) != null) return false;
+  }
+  return true;
+}
+
 const List<String> _thumbKeys = [
   'thumbUrl',
   'thumbnailUrl',
@@ -902,10 +927,18 @@ List<Post> soFurryPostsFromDetailHtml(
     if (htmlFolders.isNotEmpty) {
       registerSoFurryFoldersForPost(base.id, htmlFolders);
     }
+    // A full image with real dimensions on the page beats a
+    // stale list txt: use the full image, not the writing
+    // thumbnail (phone evidence 2026-12-09).
+    final String imageExt = _extensionOf(image, '').toLowerCase();
+    final bool realHtmlImage =
+        (_soFurryImageExts.contains(imageExt) || imageExt == 'gif') &&
+        dims != null;
     final bool mediaBase =
-        _soFurryVideoExts.contains(base.ext.toLowerCase()) ||
-        _soFurryAudioExts.contains(base.ext.toLowerCase()) ||
-        base.ext == 'txt';
+        !realHtmlImage &&
+        (_soFurryVideoExts.contains(base.ext.toLowerCase()) ||
+            _soFurryAudioExts.contains(base.ext.toLowerCase()) ||
+            base.ext == 'txt');
     return [
       base.copyWith(
         file: mediaBase ? base.file : image,
@@ -914,10 +947,12 @@ List<Post> soFurryPostsFromDetailHtml(
                   soFurryImagePreview(base.preview) ??
                   soFurryImagePreview(image))
             : image,
-        preview:
-            soFurryImagePreview(base.preview) ??
-            soFurryImagePreview(base.sample) ??
-            soFurryImagePreview(image),
+        preview: realHtmlImage
+            ? soFurryImagePreview(image)
+            : soFurryImagePreview(base.preview) ??
+                  soFurryImagePreview(base.sample) ??
+                  soFurryImagePreview(image),
+        ext: realHtmlImage ? imageExt : base.ext,
         width:
             int.tryParse(dims?.group(1) ?? '') ??
             (base.width != 400 ? base.width : 400),
@@ -1305,29 +1340,28 @@ bool _anyHasNextPage(Object? value, int depth) {
           ).hasMatch(cardText)
         ? 0
         : null;
+    // Only explicit kind markers count. Descendant classes,
+    // titles and hrefs are chrome: utility classes such as
+    // `text-sm` and a normal image post's description marked
+    // it writing/txt with a Read button (phone evidence
+    // 2026-12-09, sofurry.com/s/nrXVYwje).
     final String hints = [
       card.attributes['class'] ?? '',
       card.attributes['data-type'] ?? '',
       card.attributes['data-category'] ?? '',
       card.attributes['aria-label'] ?? '',
       anchor.attributes['class'] ?? '',
+      anchor.attributes['data-type'] ?? '',
+      anchor.attributes['data-category'] ?? '',
       anchor.attributes['aria-label'] ?? '',
       for (final element in card.querySelectorAll('*')) ...[
-        element.localName ?? '',
-        element.attributes['class'] ?? '',
         element.attributes['data-type'] ?? '',
         element.attributes['data-category'] ?? '',
         element.attributes['aria-label'] ?? '',
-        element.attributes['title'] ?? '',
-        element.attributes['href'] ?? '',
       ],
     ].join(' ').toLowerCase();
     final String? type =
-        RegExp(r'\b(story|stories|book|writing|text)\b').hasMatch(hints) ||
-            RegExp(
-              r'\b(writing|short story|book)\b',
-              caseSensitive: false,
-            ).hasMatch(cardText)
+        RegExp(r'\b(story|stories|book|books|writing|poetry)\b').hasMatch(hints)
         ? 'Writing'
         : RegExp(r'\b(music|audio|song)\b').hasMatch(hints)
         ? 'Music'
@@ -1371,9 +1405,16 @@ bool _anyHasNextPage(Object? value, int depth) {
     });
     if (post != null) posts.add(post);
   }
+  final bool hasNextLink = document.querySelectorAll('a[href]').any((anchor) {
+    final String rel = (anchor.attributes['rel'] ?? '').toLowerCase();
+    final String label = (anchor.attributes['aria-label'] ?? '').toLowerCase();
+    return rel.split(RegExp(r'\s+')).contains('next') ||
+        label == 'next' ||
+        label == 'next page';
+  });
   return (
     posts: posts,
-    hasNextPage: posts.length >= 24,
+    hasNextPage: hasNextLink || posts.length >= 24,
     foundList: posts.isNotEmpty,
   );
 }
@@ -1477,10 +1518,10 @@ Post? soFurryPostFromItem(Map<String, dynamic> item) {
     final bool music =
         soFurryIsMusic(_soFurryTypeValue(item), _soFurryCategoryValue(item)) ||
         _soFurryAudioExts.contains(displayExt);
-    final bool writing = soFurryIsWriting(
-      _soFurryTypeValue(item),
-      _soFurryCategoryValue(item),
-    );
+    final bool realImage = _soFurryRealImageFile(first, displayExt);
+    final bool writing =
+        !realImage &&
+        soFurryIsWriting(_soFurryTypeValue(item), _soFurryCategoryValue(item));
     final bool video =
         soFurryIsVideo(_soFurryTypeValue(item), _soFurryCategoryValue(item)) ||
         _soFurryVideoExts.contains(displayExt);
@@ -1515,7 +1556,11 @@ Post? soFurryPostFromItem(Map<String, dynamic> item) {
           : video
           ? (_soFurryVideoExts.contains(displayExt) ? display : null)
           : display ?? cover ?? thumb,
-      sample: soFurryImagePreview(cover) ?? thumb,
+      // A real image uses its full file as sample, never the
+      // writing thumbnail/cover chain.
+      sample: realImage
+          ? soFurryImagePreview(display) ?? thumb
+          : soFurryImagePreview(cover) ?? thumb,
       preview: thumb,
       width:
           _intOrNull(meta['width']) ??
@@ -1536,7 +1581,7 @@ Post? soFurryPostFromItem(Map<String, dynamic> item) {
           : web && !_soFurryWebExts.contains(displayExt)
           ? 'html'
           : _extensionOf(
-              display ?? cover,
+              display ?? cover ?? thumb,
               _string(first['extension']) ?? 'png',
             ),
       size: _stat(item, const ['size', 'fileSize', 'bytes']),
@@ -1744,10 +1789,12 @@ List<Post> soFurryPostsFromDetail(
       display,
       _string(file['extension']) ?? '',
     ).toLowerCase();
+    final bool realImage = _soFurryRealImageFile(file, displayExt);
+    final bool fileWriting = writing && !realImage;
     final bool fileVideo = video || _soFurryVideoExts.contains(displayExt);
     final bool fileMusic = music || _soFurryAudioExts.contains(displayExt);
     final bool fileWeb =
-        !writing &&
+        !fileWriting &&
         !fileMusic &&
         !fileVideo &&
         (web || _soFurryWebExts.contains(displayExt));
@@ -1755,17 +1802,25 @@ List<Post> soFurryPostsFromDetail(
     // a list-classified reading/music/video/web post to its
     // JPG cover (phone evidence 2026-12-09).
     final String listExt = listPost?.ext.toLowerCase() ?? '';
-    final bool listWriting = listExt == 'txt';
-    final bool listMusic = _soFurryAudioExts.contains(listExt);
-    final bool listVideo = _soFurryVideoExts.contains(listExt);
-    final bool listWeb = _soFurryWebExts.contains(listExt);
+    // An explicit detail type/category, or a real image file,
+    // beats a stale list txt: a normal image post with a
+    // description must not stay writing (2026-12-09).
+    final bool detailKindKnown =
+        _soFurryTypeValue(submission) != null ||
+        _soFurryCategoryValue(submission) != null;
+    final bool listWriting = listExt == 'txt' && !detailKindKnown && !realImage;
+    final bool listMusic =
+        _soFurryAudioExts.contains(listExt) && !detailKindKnown;
+    final bool listVideo =
+        _soFurryVideoExts.contains(listExt) && !detailKindKnown;
+    final bool listWeb = _soFurryWebExts.contains(listExt) && !detailKindKnown;
+    final bool effectiveWriting = fileWriting || listWriting;
     final String? cover = _firstMediaUrl(submission, _coverKeys);
     final bool nonImage =
-        writing ||
+        effectiveWriting ||
         fileMusic ||
         fileVideo ||
         fileWeb ||
-        listExt == 'txt' ||
         listMusic ||
         listVideo ||
         listWeb;
@@ -1783,7 +1838,7 @@ List<Post> soFurryPostsFromDetail(
               soFurryImagePreview(cover) ??
               soFurryImagePreview(listPost?.preview) ??
               soFurryImagePreview(listPost?.sample);
-    final String text = writing ? writingText(file) : '';
+    final String text = effectiveWriting ? writingText(file) : '';
     final int? wordCount = _intOrNull(meta['wordCount']);
     final String fileTitle = _string(file['title']) ?? '';
     final String writingNote =
@@ -1795,7 +1850,7 @@ List<Post> soFurryPostsFromDetail(
       if (fileTitle.isNotEmpty && fileTitle != title) fileTitle,
       if (body.isNotEmpty && body != title) body,
       if (text.isNotEmpty) text,
-      if (writing && text.isEmpty) writingNote,
+      if (effectiveWriting && text.isEmpty) writingNote,
     ];
     final int postId = registerSoFurryPostRef(
       SoFurryPostRef(submissionId: id, contentIndex: index),
@@ -1809,12 +1864,17 @@ List<Post> soFurryPostsFromDetail(
         // Playable file only for music/video: a JPG cover is
         // never the file, and the list file survives a detail
         // payload that serves only the cover.
-        file:
-            (fileMusic || fileVideo || listMusic || listVideo) &&
-                _soFurryImageExts.contains(displayExt)
+        // A real image detail uses its full file, never the
+        // writing thumbnail the list partial carried.
+        file: realImage
+            ? display
+            : (fileMusic || fileVideo || listMusic || listVideo) &&
+                  _soFurryImageExts.contains(displayExt)
             ? listPost?.file
             : display ?? cover ?? thumb ?? listPost?.file,
-        sample: nonImage
+        sample: realImage
+            ? soFurryImagePreview(display) ?? thumb
+            : nonImage
             ? thumb ??
                   soFurryImagePreview(listPost?.sample) ??
                   soFurryImagePreview(listPost?.preview) ??
@@ -1840,7 +1900,7 @@ List<Post> soFurryPostsFromDetail(
                 ? listPost.height
                 : null) ??
             400,
-        ext: writing || listWriting
+        ext: effectiveWriting
             ? 'txt'
             : (fileVideo || listVideo) &&
                   !_soFurryVideoExts.contains(displayExt)
@@ -2155,7 +2215,14 @@ List<Post> soFurryAnnotateCategory(List<Post> posts, String? category) {
   if (ext == null) return posts;
   return [
     for (final Post post in posts)
-      _soFurryExtMatches(post.ext, ext) ? post : post.copyWith(ext: ext),
+      // A real image file is never relabeled writing just
+      // because it surfaced under the writing category.
+      _soFurryExtMatches(post.ext, ext) ||
+              (ext == 'txt' &&
+                  (_soFurryImageExts.contains(post.ext.toLowerCase()) ||
+                      post.ext.toLowerCase() == 'gif'))
+          ? post
+          : post.copyWith(ext: ext),
   ];
 }
 

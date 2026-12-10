@@ -4,6 +4,8 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/identity/identity.dart';
+import 'package:e1547/pool/pool.dart';
+import 'package:e1547/post/post.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
@@ -1139,16 +1141,21 @@ class _FeedsPageState extends State<FeedsPage> {
               _savedOnly = false;
             }),
           ),
-          for (final FeedCategory category in FeedCategory.values)
-            if (present.contains(category))
-              ChoiceChip(
-                label: Text(category.label),
-                selected: _filter == category && !_savedOnly,
-                onSelected: (_) => setState(() {
-                  _filter = category;
-                  _savedOnly = false;
-                }),
-              ),
+          for (final FeedCategory category in <FeedCategory>[
+            ...FeedCategory.values.where(present.contains),
+            ...present.where((category) => category.isCustom),
+          ])
+            ChoiceChip(
+              avatar: category.custom == null
+                  ? Icon(_feedCategoryIcon(category), size: 18)
+                  : CustomCategoryIcon(category: category.custom!, size: 18),
+              label: Text(category.label),
+              selected: _filter == category && !_savedOnly,
+              onSelected: (_) => setState(() {
+                _filter = category;
+                _savedOnly = false;
+              }),
+            ),
           // Saved is a view, not a category: always present,
           // and picking it clears the category filter (a saved
           // mark carries no feed category).
@@ -1482,7 +1489,42 @@ class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
   /// itself — never a silent tap.
   Future<void> _openReader() async {
     final FeedItem item = widget.item;
-    if (parseCharacterPublicationLink(item.link) != null) {
+    // A Tailspace comic update shows one new page but links
+    // the whole comic: let the user choose that exact page
+    // post or the comic pool instead of silently opening the
+    // parent post (a different image).
+    bool openPool = false;
+    if (tailspaceComicPageHash(item.link) != null) {
+      final String? choice = await showModalBottomSheet<String>(
+        context: context,
+        showDragHandle: true,
+        builder: (sheetContext) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.image_outlined),
+                title: const Text('Open post'),
+                subtitle: const Text('The updated page shown here'),
+                onTap: () => Navigator.of(sheetContext).pop('post'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.auto_stories_outlined),
+                title: const Text('Open pool'),
+                subtitle: Text(item.title),
+                onTap: () => Navigator.of(sheetContext).pop('pool'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (choice == null || !mounted) return;
+      openPool = choice == 'pool';
+    }
+    final String openLink = openPool
+        ? tailspaceComicLinkWithoutPage(item.link)
+        : item.link;
+    if (parseCharacterPublicationLink(openLink) != null) {
       // The stored FurAffinity session rides the resolution
       // when the tree provides the identities (a bare test
       // context has none — public posts resolve without it).
@@ -1494,7 +1536,7 @@ class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
       }
       final PublicationLinkResolution resolution =
           await (widget.resolveLink ?? resolvePublicationLink)(
-            item.link,
+            openLink,
             furAffinityCookie: furAffinityCookie,
           );
       if (resolution is PublicationLinkResolved && mounted) {
@@ -1529,11 +1571,28 @@ class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
           // No saved identity: detail still renders resolved.
         }
         if (!mounted) return;
-        pushResolvedPostDetail(
-          context,
-          resolution.post,
-          clientOverride: override,
-        );
+        if (openPool) {
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) {
+                final Widget page = TailspacePoolReaderPage(
+                  pool: tailspacePoolFromPost(resolution.post),
+                  cover: resolution.post.preview,
+                  url: openLink,
+                );
+                return override == null
+                    ? preserveClientRoute(context, page)
+                    : Provider<Client>.value(value: override, child: page);
+              },
+            ),
+          );
+        } else {
+          pushResolvedPostDetail(
+            context,
+            resolution.post,
+            clientOverride: override,
+          );
+        }
         return;
       }
     }
@@ -2296,22 +2355,9 @@ class _FeedsManagePageState extends State<FeedsManagePage> {
                 onChanged: (value) =>
                     setDialogState(() => nsfw = value ?? false),
               ),
-              DropdownButtonFormField<FeedCategory>(
-                initialValue: category,
-                decoration: const InputDecoration(labelText: 'Category'),
-                items: FeedCategory.values
-                    .map(
-                      (value) => DropdownMenuItem(
-                        value: value,
-                        child: Text(value.label),
-                      ),
-                    )
-                    .toList(),
-                onChanged: (value) {
-                  if (value != null) {
-                    setDialogState(() => category = value);
-                  }
-                },
+              FeedCategoryDropdown(
+                value: category,
+                onChanged: (value) => setDialogState(() => category = value),
               ),
             ],
           ),
@@ -2658,26 +2704,12 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
                 : (value) => setState(() => _nsfw = value ?? false),
           ),
           const SizedBox(height: 4),
-          DropdownButtonFormField<FeedCategory>(
-            key: ValueKey<String>('feed-category-$_selectedSource'),
-            initialValue: _category,
-            decoration: const InputDecoration(
-              labelText: 'Category',
-              border: OutlineInputBorder(),
-            ),
-            items: FeedCategory.values
-                .map(
-                  (value) =>
-                      DropdownMenuItem(value: value, child: Text(value.label)),
-                )
-                .toList(),
-            onChanged: _busy
-                ? null
-                : (value) {
-                    if (value != null) {
-                      setState(() => _category = value);
-                    }
-                  },
+          FeedCategoryDropdown(
+            value: _category,
+            enabled: !_busy,
+            outlined: true,
+            keySuffix: _selectedSource ?? '',
+            onChanged: (value) => setState(() => _category = value),
           ),
           if (_error != null) ...[
             const SizedBox(height: 12),
@@ -2897,15 +2929,8 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
 /// The icon for a fixed recommendation, by its preset
 /// category — the same shape as the Gallery source presets
 /// (one icon per entry, no per-source artwork).
-IconData _feedCategoryIcon(FeedCategory category) => switch (category) {
-  FeedCategory.news => Icons.newspaper,
-  FeedCategory.music => Icons.music_note,
-  FeedCategory.videos => Icons.play_circle_outline,
-  FeedCategory.projects => Icons.build_outlined,
-  FeedCategory.games => Icons.sports_esports,
-  FeedCategory.community => Icons.group_outlined,
-  FeedCategory.general => Icons.rss_feed,
-};
+IconData _feedCategoryIcon(FeedCategory category) =>
+    feedCategoryIconData(category);
 
 /// The icon for a resolver card, by what it resolves.
 IconData _resolverIcon(FeedResolverKind kind) => switch (kind) {

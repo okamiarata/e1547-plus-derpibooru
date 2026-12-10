@@ -324,10 +324,14 @@ Map<String, String> furAffinitySearchParams(
   if (nsfwHidden) ratings.remove('adult');
   final bool typeFeed = operators.isEmpty;
   return {
-    // A type-only feed (Okami's Reading URL, 2026-12-09) is
-    // `q=all` with the type checkboxes and page/perpage/order/
-    // rating params; a keyword search keeps @keywords/@lower.
-    'q': typeFeed ? 'all' : operators.join(' '),
+    // A type-only feed must not use `q=all`: FA treats `all`
+    // as a literal keyword, so Video showed only the handful
+    // of videos matching it (phone evidence 2026-12-09, 9
+    // posts then "No more posts"). The extended-mode wildcard
+    // matches without a keyword bias; the type/rating
+    // checkboxes do the filtering. A keyword search keeps
+    // @keywords/@lower.
+    'q': typeFeed ? '*' : operators.join(' '),
     'order-by': orderBy,
     'order-direction': orderDirection,
     // No date restriction (the photo feed sends range=all too):
@@ -342,6 +346,18 @@ Map<String, String> furAffinitySearchParams(
     for (final String type in types ?? allTypes) 'type-$type': '1',
   };
 }
+
+/// Pagination params for FA search page [searchPage] (1-based).
+///
+/// FA's `next_page=Next` submit advances from the page named in
+/// the `page` field, so page 2 is requested as `page=1` +
+/// `next_page=Next` and page 3 as `page=2` + `next_page=Next`
+/// (the sequence gallery-dl uses). Sending `page=N` +
+/// `next_page` for page N skips a page.
+Map<String, Object> furAffinitySearchPageParams(int searchPage) => {
+  'page': searchPage <= 1 ? 1 : searchPage - 1,
+  if (searchPage > 1) 'next_page': 'Next',
+};
 
 /// FurAffinity rating from a submission `<figure>` CSS class list
 /// (`r-general`/`r-mature`/`r-adult`, e.g. `"r-general t-image"`),

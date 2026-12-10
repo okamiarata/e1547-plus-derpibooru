@@ -770,6 +770,8 @@ Post? _postFromEmbeddedMap(
     'categories',
     'category',
     'keywords',
+    'categorySlugs',
+    'kind',
   ]);
   final String ratingText = [
     title,
@@ -973,6 +975,356 @@ String? customHostNextPageUrl(
     }
   }
   return null;
+}
+
+/// Artist Alley browse continuation served in the page's RSC
+/// payload (`next:{page,asOf}` + `source:{from,query}`) and
+/// replayed to the browse server action on scroll (HAR
+/// evidence 2026-12-10; `?page=N` is ignored by the site).
+class ArtistAlleyContinuation {
+  const ArtistAlleyContinuation({
+    required this.page,
+    required this.asOf,
+    required this.source,
+  });
+
+  final int page;
+  final String asOf;
+  final Map<String, dynamic> source;
+}
+
+Object? _cleanRscValue(Object? value) {
+  if (value == r'$undefined') return null;
+  if (value is Map) {
+    return <String, dynamic>{
+      for (final MapEntry<dynamic, dynamic> e in value.entries)
+        if (_cleanRscValue(e.value) != null)
+          e.key.toString(): _cleanRscValue(e.value),
+    };
+  }
+  if (value is List) {
+    return [
+      for (final Object? item in value)
+        if (_cleanRscValue(item) != null) _cleanRscValue(item),
+    ];
+  }
+  return value;
+}
+
+ArtistAlleyContinuation? artistAlleyContinuationFromText(
+  String text, {
+  ArtistAlleyContinuation? previous,
+}) {
+  final String normalized = text.replaceAll(r'\"', '"');
+  for (final RegExpMatch match in RegExp(
+    r'"next"\s*:\s*\{\s*"page"\s*:\s*(\d+)\s*,\s*"asOf"\s*:\s*"([^"]+)"',
+  ).allMatches(normalized)) {
+    Map<String, dynamic>? source = previous?.source;
+    final int tailStart = match.end;
+    final String tail = normalized.substring(
+      tailStart,
+      (tailStart + 4000).clamp(0, normalized.length),
+    );
+    final int sourceAt = tail.indexOf('"source":');
+    if (sourceAt >= 0) {
+      final int brace = tail.indexOf('{', sourceAt);
+      final String? objectText = brace < 0
+          ? null
+          : _balancedObject(tail, brace);
+      if (objectText != null) {
+        try {
+          final Object? decoded = jsonDecode(objectText);
+          if (decoded is Map) {
+            source = (_cleanRscValue(decoded) as Map).cast<String, dynamic>();
+          }
+        } on Object {
+          // Keep the previous source.
+        }
+      }
+    }
+    if (source == null || source['from'] != 'browse') continue;
+    return ArtistAlleyContinuation(
+      page: int.parse(match.group(1)!),
+      asOf: match.group(2)!,
+      source: source,
+    );
+  }
+  return null;
+}
+
+List<Object?> artistAlleyBrowseBody(ArtistAlleyContinuation continuation) => [
+  continuation.source,
+  {'page': continuation.page, 'asOf': continuation.asOf},
+];
+
+({List<Post> posts, ArtistAlleyContinuation? next}) artistAlleyPageFromRsc(
+  CustomHostSource source,
+  String body, {
+  required String pageUrl,
+  ArtistAlleyContinuation? previous,
+}) {
+  final List<Post> posts = [];
+  final Set<String> seen = {};
+  for (final String line in body.split('\n')) {
+    final int colon = line.indexOf(':');
+    if (colon <= 0) continue;
+    Object? decoded;
+    try {
+      decoded = jsonDecode(line.substring(colon + 1));
+    } on Object {
+      continue;
+    }
+    if (decoded is! Map) continue;
+    final Object? items = decoded['items'];
+    if (items is! List) continue;
+    for (final Object? item in items) {
+      if (item is! Map) continue;
+      final Post? post = _postFromEmbeddedMap(
+        source,
+        item.cast<String, dynamic>(),
+        pageUrl,
+      );
+      if (post != null && seen.add(post.sources.first)) posts.add(post);
+    }
+  }
+  return (
+    posts: posts,
+    next: artistAlleyContinuationFromText(body, previous: previous),
+  );
+}
+
+/// The browse infinite-scroll server action (Next-Action id
+/// from the site's own scroll request, HAR 2026-12-10). Read
+/// only: it returns the next listing page; cookies ride only
+/// to Artist Alley's own host.
+Future<String> artistAlleyBrowsePost(
+  Dio dio,
+  CustomHostSource source,
+  String url, {
+  required ArtistAlleyContinuation continuation,
+  Map<String, String>? identityHeaders,
+  CancelToken? cancelToken,
+}) {
+  final Uri uri = Uri.parse(url);
+  if (!customHostCookieAllowed(source, uri)) {
+    throw CustomHostException(
+      '${source.name} reads stay on ${source.host}; that link '
+      'points elsewhere and was not fetched.',
+    );
+  }
+  final Future<String> run = _customHostQueue.then((_) async {
+    final DateTime now = DateTime.now();
+    final DateTime? last = _customHostLastRequestAt;
+    if (last != null) {
+      final Duration wait = customHostRequestPace - now.difference(last);
+      if (wait > Duration.zero) await Future<void>.delayed(wait);
+    }
+    _customHostLastRequestAt = DateTime.now();
+    String? cookie;
+    String? userAgent;
+    if (identityHeaders != null) {
+      for (final MapEntry<String, String> entry in identityHeaders.entries) {
+        if (entry.key.toLowerCase() == 'cookie') cookie = entry.value;
+      }
+      userAgent = philomenaBrowserUserAgent(identityHeaders);
+    }
+    final bool sendCookie = cookie != null && cookie.isNotEmpty;
+    try {
+      final Response response = await dio.post(
+        url,
+        data: jsonEncode(artistAlleyBrowseBody(continuation)),
+        cancelToken: cancelToken,
+        options: Options(
+          responseType: ResponseType.plain,
+          connectTimeout: const Duration(seconds: 12),
+          receiveTimeout: const Duration(seconds: 15),
+          validateStatus: (status) => status != null && status < 500,
+          headers: {
+            'Accept': 'text/x-component',
+            'Content-Type': 'text/plain;charset=UTF-8',
+            'Next-Action': '6013a083d223461639d782f9b948ce9138261b1fdd',
+            'Origin': source.baseUrl,
+            'Referer': url,
+            if (userAgent != null && userAgent.isNotEmpty)
+              HttpHeaders.userAgentHeader: userAgent,
+            HttpHeaders.cookieHeader: sendCookie ? cookie : '',
+            HttpHeaders.authorizationHeader: '',
+          },
+        ),
+      );
+      final int status = response.statusCode ?? 200;
+      if (status >= 400) throw _customHostStatusError(source, status);
+      final Object? data = response.data;
+      if (data is String && data.isNotEmpty) return data;
+      throw CustomHostException(
+        '${source.name} answered with a page the app could not '
+        'read. Try again later.',
+      );
+    } on DioException catch (e) {
+      final int? status = e.response?.statusCode;
+      if (status != null) throw _customHostStatusError(source, status);
+      throw CustomHostException(
+        'Could not reach ${source.name}. Check your connection '
+        'and try again.',
+      );
+    }
+  });
+  _customHostQueue = run.then<void>((_) {}, onError: (Object _) {});
+  return run;
+}
+
+/// Commissions.gg homepage mixed list (HAR 2026-12-10):
+/// POST api.commissions.gg/api/v1/service/homepage-mixed-list
+/// `{search,tag,homepageLite,skipTotal,page,limit,browseSeed}`,
+/// answering base64 JSON `{data:{docs,hasNextPage,browseSeed}}`
+/// with service/portfolio docs. Read-only Custom Host use.
+({List<Post> posts, bool hasNextPage, int? browseSeed})
+commissionsGgPageFromPayload(CustomHostSource source, String body) {
+  Object? decoded;
+  try {
+    decoded = jsonDecode(body.trim());
+  } on Object {
+    try {
+      decoded = jsonDecode(utf8.decode(base64Decode(body.trim())));
+    } on Object {
+      decoded = null;
+    }
+  }
+  if (decoded is! Map) {
+    return (posts: const [], hasNextPage: false, browseSeed: null);
+  }
+  final Object? data = decoded['data'];
+  if (data is! Map) {
+    return (posts: const [], hasNextPage: false, browseSeed: null);
+  }
+  final List<Post> posts = [];
+  final Set<String> seen = {};
+  final Object? docs = data['docs'];
+  if (docs is List) {
+    for (final Object? doc in docs) {
+      if (doc is! Map) continue;
+      final Object? rawItem = doc['item'];
+      if (rawItem is! Map) continue;
+      final Map<String, dynamic> item = rawItem.cast<String, dynamic>();
+      final Map<String, dynamic> creator =
+          _mapOf(item['creator']) ?? _mapOf(item['user_details']) ?? const {};
+      final String? username = _stringField(creator, const [
+        'userName',
+        'username',
+        'handle',
+      ]);
+      final String? id = _stringField(item, const ['_id', 'id']);
+      if (username == null || id == null) continue;
+      String? image;
+      for (final String key in const ['media', 'publicMedia', 'images']) {
+        final Object? media = item[key];
+        if (media is List && media.isNotEmpty && media.first is Map) {
+          final Map<String, dynamic> first = (media.first as Map)
+              .cast<String, dynamic>();
+          image = _stringField(first, const [
+            'posterUrl',
+            'file',
+            'url',
+            'src',
+          ]);
+          if (image != null) break;
+        }
+      }
+      image ??= _stringField(item, const ['thumbnail', 'image', 'cover']);
+      if (image == null) continue;
+      final List<String> tags = [
+        for (final String tag in _stringListField(item, const ['tags']))
+          tag.replaceFirst('#', ''),
+        ..._stringListField(item, const ['suitableAudience']),
+        if (_stringField(item, const ['category']) != null)
+          _stringField(item, const ['category'])!,
+      ];
+      final Object? price =
+          item['listingPrice'] ?? item['basePrice'] ?? item['price'];
+      final Post? post = _postFromEmbeddedMap(source, {
+        'href': '${source.baseUrl}/$username?detailId=$id',
+        'image': image,
+        'username': username,
+        'title': item['title'],
+        'description': item['description'],
+        'price': price == null
+            ? null
+            : '${item['currency'] ?? ''} $price'.trim(),
+        'tags': tags,
+        'rating': _stringListField(item, const ['suitableAudience']).join(' '),
+        'createdAt': item['createdAt'],
+      }, source.baseUrl);
+      if (post != null && seen.add(post.sources.first)) posts.add(post);
+    }
+  }
+  final Object? seed = data['browseSeed'];
+  return (
+    posts: posts,
+    hasNextPage: data['hasNextPage'] == true && posts.isNotEmpty,
+    browseSeed: seed is num ? seed.toInt() : null,
+  );
+}
+
+Future<String> commissionsGgHomepagePost(
+  Dio dio,
+  CustomHostSource source, {
+  required int page,
+  required String search,
+  required int browseSeed,
+  CancelToken? cancelToken,
+}) {
+  final Future<String> run = _customHostQueue.then((_) async {
+    final DateTime now = DateTime.now();
+    final DateTime? last = _customHostLastRequestAt;
+    if (last != null) {
+      final Duration wait = customHostRequestPace - now.difference(last);
+      if (wait > Duration.zero) await Future<void>.delayed(wait);
+    }
+    _customHostLastRequestAt = DateTime.now();
+    try {
+      final Response response = await dio.post(
+        'https://api.commissions.gg/api/v1/service/homepage-mixed-list',
+        data: {
+          'search': search,
+          'tag': '',
+          'homepageLite': true,
+          'skipTotal': true,
+          'page': page,
+          'limit': 12,
+          'browseSeed': browseSeed,
+        },
+        cancelToken: cancelToken,
+        options: Options(
+          responseType: ResponseType.plain,
+          connectTimeout: const Duration(seconds: 12),
+          receiveTimeout: const Duration(seconds: 15),
+          validateStatus: (status) => status != null && status < 500,
+          headers: {
+            'Accept': 'application/json',
+            'Content-Type': 'application/json',
+            'Origin': source.baseUrl,
+            'Referer': '${source.baseUrl}/',
+            // Guest API read; the website cookie stays on
+            // www.commissions.gg and never rides to api.*.
+            HttpHeaders.cookieHeader: '',
+            HttpHeaders.authorizationHeader: '',
+          },
+        ),
+      );
+      final int status = response.statusCode ?? 200;
+      if (status >= 400) throw _customHostStatusError(source, status);
+      return response.data?.toString() ?? '';
+    } on DioException catch (e) {
+      final int? status = e.response?.statusCode;
+      if (status != null) throw _customHostStatusError(source, status);
+      throw CustomHostException(
+        'Could not reach ${source.name}. Check your connection '
+        'and try again.',
+      );
+    }
+  });
+  _customHostQueue = run.then<void>((_) {}, onError: (Object _) {});
+  return run;
 }
 
 List<Post> customHostListPageFromHtml(

@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:archive/archive.dart';
 import 'package:dio/dio.dart';
 import 'package:e1547/post/data/furaffinity.dart';
+import 'package:e1547/post/data/post.dart';
 import 'package:e1547/post/data/sofurry.dart';
 import 'package:e1547/post/data/wilddream.dart';
 import 'package:e1547/settings/settings.dart';
@@ -39,10 +40,12 @@ import 'package:html/parser.dart' as html_parser;
 ///   link and search, reusing the saved Gallery website
 ///   session (a+b cookies); text from the submission download
 ///   (txt/html/rtf/docx) when served.
-/// - SoFurry: direct Writing import from `/s/<id>.data`,
-///   reusing the existing Gallery PAT/OAuth/Guest session.
-///   Adult/private Writing follows whatever that session can
-///   see; guest stays Clean-only.
+/// - SoFurry: Writing search through
+///   `/browse?q=<terms>&category=writing&page=<n>` plus
+///   direct import from `/s/<id>.data`, reusing the existing
+///   Gallery PAT/OAuth/Guest session. Adult/private Writing
+///   follows whatever that session can see; guest stays
+///   Clean-only.
 ///
 /// Imported chapter text is stored as the same Journal blocks
 /// used by Journals/Stories. Re-import/update refreshes
@@ -434,8 +437,17 @@ List<JournalBlock> fanficBlocksFromText(String text, {String? baseUrl}) {
 /// fallback.
 List<JournalBlock> deviantArtLiteratureBlocksFromPayload(Object? payload) {
   String best = '';
-  void consider(String? candidate) {
-    final String text = deviantArtFlattenEditorText(candidate ?? '');
+  void consider(Object? candidate) {
+    // Editor documents arrive both JSON-string-wrapped and
+    // already decoded (Map/List). Stringifying a decoded
+    // document with toString() is not JSON and flattened to
+    // nothing, so re-encode those shapes (2026-12-09).
+    final String raw = switch (candidate) {
+      String text => text,
+      Map() || List() => jsonEncode(candidate),
+      _ => '',
+    };
+    final String text = deviantArtFlattenEditorText(raw);
     if (text.length < 200) return;
     final String lower = text.toLowerCase();
     if (lower.contains('join deviantart to continue') ||
@@ -449,28 +461,34 @@ List<JournalBlock> deviantArtLiteratureBlocksFromPayload(Object? payload) {
     if (depth > 14) return;
     if (value is Map) {
       for (final MapEntry<dynamic, dynamic> entry in value.entries) {
-        final String key = '${entry.key}'.toLowerCase();
+        final String key = '${entry.key}'.toLowerCase().replaceAll('_', '');
         if (const {
-              'html',
-              'markup',
-              'features',
-              'journaltext',
-              'literaturetext',
-              'deviationtext',
-            }.contains(key) &&
-            entry.value is String) {
-          consider(entry.value as String);
+          'html',
+          'markup',
+          'features',
+          'journaltext',
+          'literaturetext',
+          'deviationtext',
+        }.contains(key)) {
+          consider(entry.value);
         }
         // text_content.body / .html are editor documents.
-        if ((key == 'text_content' || key == 'textcontent') &&
-            entry.value is Map) {
+        if (key == 'textcontent' && entry.value is Map) {
           final Map<dynamic, dynamic> tc = entry.value as Map;
-          for (final String inner in const ['body', 'html']) {
+          for (final String inner in const [
+            'body',
+            'html',
+            'text',
+            'content',
+            'markup',
+            'features',
+          ]) {
             final Object? doc = tc[inner];
             if (doc is Map) {
-              consider(doc['markup']?.toString());
-              consider(doc['features']?.toString());
-            } else if (doc is String) {
+              consider(doc['markup']);
+              consider(doc['features']);
+              consider(doc);
+            } else {
               consider(doc);
             }
           }
@@ -1500,8 +1518,12 @@ List<JournalBlock> deviantArtLiteratureBlocksFromHtml(String html) {
   if (html.trim().isEmpty) return const [];
   final dom.Document document = html_parser.parse(html);
   String best = '';
-  void consider(String? candidate) {
-    final String text = (candidate ?? '').trim();
+  void consider(Object? candidate) {
+    final String text = switch (candidate) {
+      String value => value.trim(),
+      Map() || List() => jsonEncode(candidate),
+      _ => '',
+    };
     if (text.length < 200) return;
     final String plain = deviantArtFlattenEditorText(text);
     if (plain.length < 200) return;
@@ -1539,20 +1561,19 @@ List<JournalBlock> deviantArtLiteratureBlocksFromHtml(String html) {
     if (depth > 14) return;
     if (value is Map) {
       for (final MapEntry<dynamic, dynamic> entry in value.entries) {
-        final String key = '${entry.key}'.toLowerCase();
+        final String key = '${entry.key}'.toLowerCase().replaceAll('_', '');
         if (const {
-              'html',
-              'body',
-              'text',
-              'content',
-              'journaltext',
-              'literaturetext',
-              'deviationtext',
-              'markup',
-              'features',
-            }.contains(key) &&
-            entry.value is String) {
-          consider(entry.value as String);
+          'html',
+          'body',
+          'text',
+          'content',
+          'journaltext',
+          'literaturetext',
+          'deviationtext',
+          'markup',
+          'features',
+        }.contains(key)) {
+          consider(entry.value);
         }
         collect(entry.value, depth + 1);
       }
@@ -1565,15 +1586,25 @@ List<JournalBlock> deviantArtLiteratureBlocksFromHtml(String html) {
 
   for (final dom.Element script in document.querySelectorAll('script')) {
     final String text = script.text;
-    if (!text.contains('INITIAL_STATE') && !text.contains('deviation')) {
+    if (!text.contains('INITIAL_STATE') &&
+        !text.contains('__NEXT_DATA__') &&
+        !text.contains('deviation') &&
+        !text.contains('text_content') &&
+        !text.contains('textContent')) {
       continue;
     }
     final RegExpMatch? wrapped = RegExp(
       r'JSON\.parse\(("(?:[^"\\]|\\.)*")\)',
     ).firstMatch(text);
+    final int firstBrace = text.indexOf('{');
+    final int lastBrace = text.lastIndexOf('}');
     final List<String> candidates = [
       if (wrapped != null) wrapped.group(1)!,
-      if (text.contains('{')) text.substring(text.indexOf('{')),
+      if (firstBrace >= 0) text.substring(firstBrace),
+      // Direct assignment state ends in `};`, which is not
+      // JSON as-is; the brace-to-brace slice is.
+      if (firstBrace >= 0 && lastBrace > firstBrace)
+        text.substring(firstBrace, lastBrace + 1),
     ];
     for (final String candidate in candidates) {
       try {
@@ -2214,28 +2245,47 @@ class FanficClient {
         );
       }
       registerDeviantArtDeviationUuid(numericId!, uuid);
-      final List<Map<String, dynamic>> metadata = await api.deviationMetadata([
-        uuid,
-      ]);
       List<String> tags = story.tags;
       String synopsis = story.synopsis;
-      if (metadata.isNotEmpty) {
-        tags = _mergeTags([tags, _tagsFromPayload(metadata.first['tags'])]);
-        final String description = _htmlToPlainText(
-          metadata.first['description']?.toString(),
+      List<JournalBlock> blocks = const [];
+      // Each API route is independent: one refusing (e.g.
+      // deviation/content on a mature literature piece)
+      // must not stop the text_content route from running,
+      // which is how a story stayed metadata-only even
+      // though its body was served (2026-12-09).
+      try {
+        final List<Map<String, dynamic>> metadata = await api.deviationMetadata(
+          [uuid],
         );
-        if (description.isNotEmpty) synopsis = description;
+        if (metadata.isNotEmpty) {
+          tags = _mergeTags([tags, _tagsFromPayload(metadata.first['tags'])]);
+          final String description = _htmlToPlainText(
+            metadata.first['description']?.toString(),
+          );
+          if (description.isNotEmpty) synopsis = description;
+          blocks = deviantArtLiteratureBlocksFromPayload(metadata);
+        }
+      } on Object {
+        // Metadata is enrichment only; body routes follow.
       }
-      final Map<String, dynamic> content = await api.deviationContent(uuid);
-      List<JournalBlock> blocks = deviantArtLiteratureBlocksFromPayload(
-        content,
-      );
+      if (blocks.isEmpty) {
+        try {
+          final Map<String, dynamic> content = await api.deviationContent(uuid);
+          blocks = deviantArtLiteratureBlocksFromPayload(content);
+        } on Object {
+          // Fall through to the deviation object itself.
+        }
+      }
       if (blocks.isEmpty) {
         // Literature bodies live in the deviation's
         // text_content editor document; deviation/content
         // can answer without html for them.
-        final Map<String, dynamic> deviation = await api.deviation(uuid);
-        blocks = deviantArtLiteratureBlocksFromPayload(deviation);
+        try {
+          final Map<String, dynamic> deviation = await api.deviation(uuid);
+          blocks = deviantArtLiteratureBlocksFromPayload(deviation);
+        } on Object {
+          // Page HTML fallback below is the last route.
+        }
       }
       if (blocks.isEmpty) {
         return _deviantArtHtmlFallback(
@@ -2793,16 +2843,68 @@ class FanficClient {
       }
     }
     try {
-      final result = await soFurryBrowsePage(
-        _dio,
-        text: query,
-        page: page,
-        session: session,
-        websiteCookie: sessions.soFurryWebsiteCookie,
-      );
+      // Okami's verified Writing search surface (2026-12-09):
+      // /browse?q=<terms>&category=writing&page=<n>. The old
+      // search browsed every category and filtered txt
+      // locally, so Writing results were crowded out. Keep
+      // max_rating ephemeral/local: 20 with NSFW on, 0 with
+      // NSFW hidden; never change the SoFurry account.
+      final Map<String, dynamic> params = {
+        'q': query,
+        'category': 'writing',
+        'page': page,
+        'max_rating': soFurryMaxRating(nsfwHidden: nsfwHiddenSwitch.value),
+      };
+      ({List<Post> posts, bool hasNextPage, bool foundList})? result;
+      Object? lastError;
+      for (final String route in const ['/browse', '/browse.data']) {
+        try {
+          final Object? payload = await soFurryJsonGet(
+            _dio,
+            '$soFurryBaseUrl$route',
+            queryParameters: params,
+            session: session,
+            websiteCookie: sessions.soFurryWebsiteCookie,
+            preferSession: true,
+          );
+          final parsed = payload is String
+              ? soFurryListPageFromHtml(payload)
+              : soFurryListPageFromJson(payload);
+          if (parsed.foundList) {
+            result = parsed;
+            break;
+          }
+        } on SoFurryException catch (error) {
+          lastError = error;
+        }
+      }
+      if (result == null) {
+        throw FanficException(
+          lastError is SoFurryException
+              ? lastError.message
+              : 'SoFurry Writing search did not answer with a '
+                    'submission list. Import by story link still '
+                    'works.',
+        );
+      }
+      final Set<String> seen = {};
       final List<FanficSearchResult> results = [
         for (final post in result.posts)
-          if (post.ext == 'txt' && post.sources.isNotEmpty)
+          // The server-side Writing category proves the kind:
+          // a JPG/PNG/WebP here is the story cover, not an
+          // image submission. Known media kinds still stay
+          // out if a fallback ever mixes categories.
+          if (post.sources.isNotEmpty &&
+              const {
+                'txt',
+                'jpg',
+                'jpeg',
+                'png',
+                'webp',
+              }.contains(post.ext.toLowerCase()) &&
+              seen.add(
+                parseSoFurrySubmissionId(post.sources.first) ?? '${post.id}',
+              ))
             FanficSearchResult(
               source: soFurrySource,
               externalId:

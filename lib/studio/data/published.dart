@@ -1,27 +1,67 @@
 import 'package:e1547/post/data/post.dart';
+import 'package:e1547/studio/data/custom_category.dart';
 import 'package:e1547/studio/data/medium.dart';
 
-/// What a published post is marked as on the Commissions /
-/// Artworks / Art Trades / Fan Arts / YCH pages: a commission, a
-/// (non-commission) artwork, an art trade, a fan art, or a YCH
-/// ("Your Character Here" — a pre-made slot the buyer claims
-/// with their character). An unmarked post has no row at all —
-/// the mark lives only in the local database
-/// (`studio_published_table`, raw SQL; see StudioRepository),
-/// never on the source.
-enum PublishedWorkKind {
-  commission('Commission'),
-  artwork('Artwork'),
-  artTrade('Art Trade'),
-  fanArt('Fan Art'),
-  ych('YCH');
+/// What a published post is marked as in Creator: one of the
+/// built-in categories, or a user-created category whose label/icon
+/// travel in the encoded stored name. An unmarked post has no row
+/// at all — the mark lives only in the local database.
+class PublishedWorkKind {
+  const PublishedWorkKind._(this.name, this.label, {this.custom});
 
-  const PublishedWorkKind(this.label);
+  factory PublishedWorkKind.custom(CustomCategoryDefinition definition) =>
+      PublishedWorkKind._(
+        definition.encodedName,
+        definition.label,
+        custom: definition,
+      );
 
+  static const PublishedWorkKind commission = PublishedWorkKind._(
+    'commission',
+    'Commission',
+  );
+  static const PublishedWorkKind artwork = PublishedWorkKind._(
+    'artwork',
+    'Artwork',
+  );
+  static const PublishedWorkKind artTrade = PublishedWorkKind._(
+    'artTrade',
+    'Art Trade',
+  );
+  static const PublishedWorkKind fanArt = PublishedWorkKind._(
+    'fanArt',
+    'Fan Art',
+  );
+  static const PublishedWorkKind ych = PublishedWorkKind._('ych', 'YCH');
+
+  static const List<PublishedWorkKind> values = [
+    commission,
+    artwork,
+    artTrade,
+    fanArt,
+    ych,
+  ];
+
+  final String name;
   final String label;
+  final CustomCategoryDefinition? custom;
 
-  static PublishedWorkKind? fromName(String? name) =>
-      PublishedWorkKind.values.where((kind) => kind.name == name).firstOrNull;
+  bool get isCustom => custom != null;
+
+  static PublishedWorkKind? fromName(String? name) {
+    for (final PublishedWorkKind kind in values) {
+      if (kind.name == name) return kind;
+    }
+    final CustomCategoryDefinition? custom = parseCustomCategoryName(name);
+    return custom == null ? null : PublishedWorkKind.custom(custom);
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is PublishedWorkKind && other.name == name;
+
+  @override
+  int get hashCode => name.hashCode;
 }
 
 /// The title stored for a manually added post when the post could

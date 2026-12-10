@@ -79,6 +79,21 @@ class Settings extends NotifiedSettings {
         key: 'pinnedIdentities',
         initialValue: const [],
       );
+
+  /// User-created Feed/Creator categories (encoded definitions with
+  /// label + picked/imported icon). The registry lets an empty
+  /// category persist in selectors and the drawer; assignments also
+  /// store the same encoded value in their existing text column.
+  late final ValueNotifier<List<String>> customFeedCategories =
+      createSetting<List<String>>(
+        key: 'customFeedCategories',
+        initialValue: const [],
+      );
+  late final ValueNotifier<List<String>> customCreatorCategories =
+      createSetting<List<String>>(
+        key: 'customCreatorCategories',
+        initialValue: const [],
+      );
   late final ValueNotifier<GridQuilt> quilt = createEnumSetting(
     key: 'quilt',
     initialValue: GridQuilt.square,

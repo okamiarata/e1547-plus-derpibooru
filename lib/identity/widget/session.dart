@@ -1210,7 +1210,9 @@ class CustomHostWebSessionSection extends StatelessWidget {
     return _StoredIdentityBuilder(
       identity: identity,
       builder: (context, shown, refresh) {
-        final bool connected = hasCustomHostSession(shown.headers);
+        final bool connected = isFListHost(shown.host)
+            ? hasFListSession(shown.headers)
+            : hasCustomHostSession(shown.headers);
         final bool guest = shown.username == null;
         final String name = isFListHost(shown.host)
             ? 'F-List'

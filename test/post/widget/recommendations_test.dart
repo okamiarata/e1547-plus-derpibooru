@@ -1,3 +1,4 @@
+import 'package:e1547/identity/identity.dart';
 import 'package:e1547/post/post.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,12 +13,18 @@ void main() {
   setUpAll(initializeTestApp);
 
   late TestEnvironment env;
+  late IdentityClient identities;
 
-  setUp(
-    () async => env = await TestEnvironment.start(denylist: ['blocked_tag']),
-  );
+  setUp(() async {
+    env = await TestEnvironment.start(denylist: ['blocked_tag']);
+    identities = IdentityClient(database: env.sqlite);
+    await identities.activate(env.client.identity.id);
+  });
 
-  tearDown(() => env.dispose());
+  tearDown(() async {
+    identities.dispose();
+    await env.dispose();
+  });
 
   void addWorks(Map<int, List<String>> works) {
     final Map<String, Object?> recorded = env.fake.state.posts.first;
@@ -53,7 +60,10 @@ void main() {
               ),
             ),
           ),
-          providers: [ListenableProvider<PostFilter>.value(value: filter)],
+          providers: [
+            ListenableProvider<PostFilter>.value(value: filter),
+            ChangeNotifierProvider<IdentityClient>.value(value: identities),
+          ],
         ),
       ),
     );
@@ -71,6 +81,37 @@ void main() {
       .widgetList<PostTileOverlay>(find.byType(PostTileOverlay))
       .map((e) => e.post.id)
       .toList();
+
+  test('artist upload queries are shaped per Gallery source', () {
+    final Post post = samplePost(
+      tags: const {
+        'artist': ['artist:someone', 'someone'],
+      },
+      uploaderId: 4242,
+      uploaderName: 'someone',
+    );
+    expect(artistUploadQueries(host: 'derpibooru.org', post: post), [
+      'artist:someone',
+    ]);
+    expect(artistUploadQueries(host: 'e621.net', post: post), [
+      'artist:someone',
+      'someone',
+    ]);
+    expect(artistUploadQueries(host: 'furaffinity.net', post: post), [
+      'uploader:someone',
+    ]);
+    expect(artistUploadQueries(host: 'deviantart.com', post: post), [
+      'user:someone',
+    ]);
+    expect(artistUploadQueries(host: 'sofurry.com', post: post), [
+      'user:someone',
+    ]);
+    expect(artistUploadQueries(host: 'pixiv.net', post: post), ['user:4242']);
+    expect(artistUploadQueries(host: 'bsky.app', post: post), ['user:someone']);
+    expect(artistUploadQueries(host: 'tailspace.com', post: post), [
+      'user:someone',
+    ]);
+  });
 
   displayTest('artist recommendations list the server results in their order', (
     tester,

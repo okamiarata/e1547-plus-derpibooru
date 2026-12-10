@@ -380,11 +380,11 @@ void main() {
     test('type tokens restrict the type checkboxes', () {
       final reading = furAffinitySearchParams('type:reading dragon');
       expect(reading['q'], '@keywords dragon');
-      // Type-only Reading feed: q=all, story+poetry, and with
+      // Type-only Reading feed: q=* wildcard (not literal 'all'), story+poetry, and with
       // NSFW off the Adult rating checkbox is omitted
       // ephemerally (account settings untouched).
       final feed = furAffinitySearchParams('type:reading', nsfwHidden: true);
-      expect(feed['q'], 'all');
+      expect(feed['q'], '*');
       expect(feed['type-story'], '1');
       expect(feed['type-poetry'], '1');
       expect(feed['rating-general'], '1');
@@ -401,9 +401,9 @@ void main() {
       expect(reading, isNot(contains('type-video')));
 
       // Image = illustration (type-art) + photography
-      // (type-photo) feeds combined, q=all and range=all.
+      // (type-photo) feeds combined, q=* wildcard (not literal 'all') and range=all.
       final image = furAffinitySearchParams('type:image');
-      expect(image['q'], 'all');
+      expect(image['q'], '*');
       expect(image['range'], 'all');
       expect(image.keys.where((k) => k.startsWith('type-')).toSet(), {
         'type-art',
@@ -413,9 +413,9 @@ void main() {
       expect(music.keys.where((k) => k.startsWith('type-')).toSet(), {
         'type-music',
       });
-      // Photo feed (Okami's URL): q=all, range=all, photo only.
+      // Photo feed (Okami's URL): q=* wildcard (not literal 'all'), range=all, photo only.
       final photo = furAffinitySearchParams('type:photo');
-      expect(photo['q'], 'all');
+      expect(photo['q'], '*');
       expect(photo['range'], 'all');
       expect(photo.keys.where((k) => k.startsWith('type-')).toSet(), {
         'type-photo',
@@ -424,10 +424,10 @@ void main() {
       expect(web.keys.where((k) => k.startsWith('type-')).toSet(), {
         'type-flash',
       });
-      // Video feed (Okami's URL): q=all, range=all, video only;
+      // Video feed (Okami's URL): q=* wildcard (not literal 'all'), range=all, video only;
       // NSFW off omits rating-adult ephemerally.
       final video = furAffinitySearchParams('type:video', nsfwHidden: true);
-      expect(video['q'], 'all');
+      expect(video['q'], '*');
       expect(video['range'], 'all');
       expect(video['order-by'], 'date');
       expect(video['order-direction'], 'desc');
@@ -437,6 +437,12 @@ void main() {
       expect(video.keys.where((k) => k.startsWith('type-')).toSet(), {
         'type-video',
       });
+    });
+
+    test('search pagination advances from the previous page', () {
+      expect(furAffinitySearchPageParams(1), {'page': 1});
+      expect(furAffinitySearchPageParams(2), {'page': 1, 'next_page': 'Next'});
+      expect(furAffinitySearchPageParams(3), {'page': 2, 'next_page': 'Next'});
     });
 
     test('score metatags are dropped', () {
@@ -583,7 +589,7 @@ void main() {
         furAffinityParseHtml('''
 <meta property="og:image" content="//t.furaffinity.net/1000@600-1.jpg">
 <div class="submission-area submission-video">
-  <iframe src="https://www.youtube.com/embed/abc123"></iframe>
+  <iframe src="https://www.youtube-nocookie.com/embed/abc123"></iframe>
 </div>
 <div class="submission-description-artist">
   <a href="/user/someauthor/">SomeAuthor</a>
@@ -594,7 +600,9 @@ void main() {
         id: 1000,
         baseUrl: baseUrl,
       );
-      expect(parsed.post.file, 'https://www.youtube.com/embed/abc123');
+      // Open launches the file externally: the watch page,
+      // never the embed URL (YouTube Error 153).
+      expect(parsed.post.file, 'https://www.youtube.com/watch?v=abc123');
       expect(parsed.post.ext, 'html');
       expect(parsed.post.preview, 'https://t.furaffinity.net/1000@600-1.jpg');
     });

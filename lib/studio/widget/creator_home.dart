@@ -461,8 +461,15 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
                                 'Due ${DateFormatting.named(work.dueDate!)}',
                           ),
                       ],
-                      for (final PublishedWorkKind kind
-                          in PublishedWorkKind.values)
+                      for (final PublishedWorkKind kind in <PublishedWorkKind>{
+                        ...PublishedWorkKind.values,
+                        for (final CustomCategoryDefinition definition
+                            in storedCustomCategories(context, creator: true))
+                          PublishedWorkKind.custom(definition),
+                        ...data.manual
+                            .map((entry) => entry.kind)
+                            .where((kind) => kind.isCustom),
+                      })
                         if (_recentManual(
                           data.manual,
                           kind,
@@ -676,6 +683,7 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
       PublishedWorkKind.artTrade => 'Art Trades',
       PublishedWorkKind.fanArt => 'Fan Arts',
       PublishedWorkKind.ych => 'YCH',
+      _ => kind.label,
     };
     return Row(
       children: [

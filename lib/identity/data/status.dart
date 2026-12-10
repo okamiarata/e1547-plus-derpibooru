@@ -107,6 +107,12 @@ IdentityStatus identityStatus(Identity identity) {
         ? IdentityStatus.ok
         : IdentityStatus.warning;
   }
+  if (isFListHost(identity.host)) {
+    if (identity.username == null) return IdentityStatus.ok;
+    return hasFListSession(identity.headers)
+        ? IdentityStatus.ok
+        : IdentityStatus.warning;
+  }
   if (isCustomHostWebsiteSessionHost(identity.host)) {
     // Guest is a complete setup; a named identity is complete
     // while its website session is stored, otherwise warning.

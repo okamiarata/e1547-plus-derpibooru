@@ -13,53 +13,78 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 
-/// Which mark a filter chip shows on the published-works pages.
-enum PublishedWorkFilter {
-  all('All'),
-  commission('Commissions'),
-  artwork('Artworks'),
-  artTrade('Art Trades'),
-  fanArt('Fan Arts'),
-  ych('YCH'),
-  uncategorized('Uncategorized');
+/// Which mark a published-works page shows: all, one built-in or
+/// user-created category, or uncategorized.
+class PublishedWorkFilter {
+  const PublishedWorkFilter._(
+    this.label, {
+    this.kind,
+    this.isUncategorized = false,
+  });
 
-  const PublishedWorkFilter(this.label);
+  static const PublishedWorkFilter all = PublishedWorkFilter._('All');
+  static const PublishedWorkFilter commission = PublishedWorkFilter._(
+    'Commissions',
+    kind: PublishedWorkKind.commission,
+  );
+  static const PublishedWorkFilter artwork = PublishedWorkFilter._(
+    'Artworks',
+    kind: PublishedWorkKind.artwork,
+  );
+  static const PublishedWorkFilter artTrade = PublishedWorkFilter._(
+    'Art Trades',
+    kind: PublishedWorkKind.artTrade,
+  );
+  static const PublishedWorkFilter fanArt = PublishedWorkFilter._(
+    'Fan Arts',
+    kind: PublishedWorkKind.fanArt,
+  );
+  static const PublishedWorkFilter ych = PublishedWorkFilter._(
+    'YCH',
+    kind: PublishedWorkKind.ych,
+  );
+  static const PublishedWorkFilter uncategorized = PublishedWorkFilter._(
+    'Uncategorized',
+    isUncategorized: true,
+  );
+
+  static const List<PublishedWorkFilter> values = [
+    all,
+    commission,
+    artwork,
+    artTrade,
+    fanArt,
+    ych,
+    uncategorized,
+  ];
 
   final String label;
+  final PublishedWorkKind? kind;
+  final bool isUncategorized;
 
-  /// The default filter for a page of [kind].
   static PublishedWorkFilter fromKind(PublishedWorkKind kind) => switch (kind) {
-    PublishedWorkKind.commission => PublishedWorkFilter.commission,
-    PublishedWorkKind.artwork => PublishedWorkFilter.artwork,
-    PublishedWorkKind.artTrade => PublishedWorkFilter.artTrade,
-    PublishedWorkKind.fanArt => PublishedWorkFilter.fanArt,
-    PublishedWorkKind.ych => PublishedWorkFilter.ych,
+    PublishedWorkKind.commission => commission,
+    PublishedWorkKind.artwork => artwork,
+    PublishedWorkKind.artTrade => artTrade,
+    PublishedWorkKind.fanArt => fanArt,
+    PublishedWorkKind.ych => ych,
+    _ => PublishedWorkFilter._(kind.label, kind: kind),
   };
 
-  /// Whether a post carrying [mark] (`null` = unmarked) passes
-  /// this filter.
-  bool matchesPost(PublishedWorkKind? mark) => switch (this) {
-    PublishedWorkFilter.all => true,
-    PublishedWorkFilter.commission => mark == PublishedWorkKind.commission,
-    PublishedWorkFilter.artwork => mark == PublishedWorkKind.artwork,
-    PublishedWorkFilter.artTrade => mark == PublishedWorkKind.artTrade,
-    PublishedWorkFilter.fanArt => mark == PublishedWorkKind.fanArt,
-    PublishedWorkFilter.ych => mark == PublishedWorkKind.ych,
-    PublishedWorkFilter.uncategorized => mark == null,
-  };
+  bool matchesPost(PublishedWorkKind? mark) =>
+      isUncategorized ? mark == null : kind == null || mark == kind;
 
-  /// Whether a manual entry of [kind] passes this filter. A
-  /// manual entry always has a kind, so none of them is ever
-  /// unmarked.
-  bool matchesManual(PublishedWorkKind kind) => switch (this) {
-    PublishedWorkFilter.all => true,
-    PublishedWorkFilter.commission => kind == PublishedWorkKind.commission,
-    PublishedWorkFilter.artwork => kind == PublishedWorkKind.artwork,
-    PublishedWorkFilter.artTrade => kind == PublishedWorkKind.artTrade,
-    PublishedWorkFilter.fanArt => kind == PublishedWorkKind.fanArt,
-    PublishedWorkFilter.ych => kind == PublishedWorkKind.ych,
-    PublishedWorkFilter.uncategorized => false,
-  };
+  bool matchesManual(PublishedWorkKind entryKind) =>
+      !isUncategorized && (kind == null || entryKind == kind);
+
+  @override
+  bool operator ==(Object other) =>
+      other is PublishedWorkFilter &&
+      other.kind == kind &&
+      other.isUncategorized == isUncategorized;
+
+  @override
+  int get hashCode => Object.hash(kind, isUncategorized);
 }
 
 /// The search tags listing [username]'s own uploads on [host]:
@@ -125,6 +150,7 @@ IconData publishedWorkKindIcon(PublishedWorkKind? kind) => switch (kind) {
   PublishedWorkKind.artTrade => Icons.swap_horiz,
   PublishedWorkKind.fanArt => Icons.favorite,
   PublishedWorkKind.ych => Icons.auto_awesome,
+  _ => customCategoryIconData(kind.custom?.iconName),
 };
 
 /// One identity's uploads plus the manual entries, as loaded by
@@ -401,6 +427,7 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
       PublishedWorkKind.artTrade => 'Art Trades',
       PublishedWorkKind.fanArt => 'Fan Arts',
       PublishedWorkKind.ych => 'YCH',
+      _ => widget.kind.label,
     };
     return AdaptiveScaffold(
       appBar: DefaultAppBar(
@@ -892,6 +919,7 @@ typedef _MarkMenuAction = ({
   bool toggleNsfw,
   StudioMedium? medium,
   bool setMedium,
+  bool createCategory,
 });
 
 /// The badge on a published post's tile: an outlined bookmark when
@@ -948,8 +976,25 @@ class _MarkBadge extends StatelessWidget {
       shape: const CircleBorder(),
       child: PopupMenuButton<_MarkMenuAction>(
         tooltip: 'Categorize ($current)',
-        onSelected: (action) {
-          if (action.setMedium) {
+        onSelected: (action) async {
+          if (action.createCategory) {
+            final CustomCategoryDefinition? created =
+                await createCustomCategory(
+                  context,
+                  creator: true,
+                  existingLabels: [
+                    ...PublishedWorkKind.values.map((kind) => kind.label),
+                    ...storedCustomCategories(
+                      context,
+                      creator: true,
+                    ).map((category) => category.label),
+                    if (mark?.isCustom == true) mark!.label,
+                  ],
+                );
+            if (created != null) {
+              onSelected(PublishedWorkKind.custom(created));
+            }
+          } else if (action.setMedium) {
             onMediumSelected?.call(action.medium);
           } else if (action.toggleNsfw) {
             onToggleNsfw?.call();
@@ -965,6 +1010,7 @@ class _MarkBadge extends StatelessWidget {
                 toggleNsfw: false,
                 medium: null,
                 setMedium: false,
+                createCategory: false,
               ),
               child: _MarkMenuRow(
                 icon: publishedWorkKindIcon(null),
@@ -972,20 +1018,49 @@ class _MarkBadge extends StatelessWidget {
                 selected: mark == null,
               ),
             ),
-          for (final PublishedWorkKind kind in PublishedWorkKind.values)
+          for (final PublishedWorkKind kind in <PublishedWorkKind>[
+            ...PublishedWorkKind.values,
+            for (final CustomCategoryDefinition definition
+                in storedCustomCategories(context, creator: true))
+              PublishedWorkKind.custom(definition),
+            if (mark?.isCustom == true &&
+                !storedCustomCategories(
+                  context,
+                  creator: true,
+                ).any((definition) => definition.encodedName == mark!.name))
+              mark!,
+          ])
             PopupMenuItem<_MarkMenuAction>(
               value: (
                 kind: kind,
                 toggleNsfw: false,
                 medium: null,
                 setMedium: false,
+                createCategory: false,
               ),
               child: _MarkMenuRow(
                 icon: publishedWorkKindIcon(kind),
+                iconWidget: kind.custom == null
+                    ? null
+                    : CustomCategoryIcon(category: kind.custom!, size: 20),
                 label: kind.label,
                 selected: mark == kind,
               ),
             ),
+          const PopupMenuItem<_MarkMenuAction>(
+            value: (
+              kind: null,
+              toggleNsfw: false,
+              medium: null,
+              setMedium: false,
+              createCategory: true,
+            ),
+            child: _MarkMenuRow(
+              icon: Icons.add,
+              label: 'Create new category…',
+              selected: false,
+            ),
+          ),
           const PopupMenuDivider(),
           PopupMenuItem<_MarkMenuAction>(
             value: (
@@ -993,6 +1068,7 @@ class _MarkBadge extends StatelessWidget {
               toggleNsfw: true,
               medium: null,
               setMedium: false,
+              createCategory: false,
             ),
             enabled: onToggleNsfw != null,
             child: _MarkMenuRow(
@@ -1012,6 +1088,7 @@ class _MarkBadge extends StatelessWidget {
               toggleNsfw: false,
               medium: null,
               setMedium: true,
+              createCategory: false,
             ),
             enabled: onMediumSelected != null,
             child: _MarkMenuRow(
@@ -1027,6 +1104,7 @@ class _MarkBadge extends StatelessWidget {
                 toggleNsfw: false,
                 medium: mediumOption,
                 setMedium: true,
+                createCategory: false,
               ),
               enabled: onMediumSelected != null,
               child: _MarkMenuRow(
@@ -1038,13 +1116,15 @@ class _MarkBadge extends StatelessWidget {
         ],
         child: Padding(
           padding: const EdgeInsets.all(6),
-          child: Icon(
-            publishedWorkKindIcon(mark),
-            size: 20,
-            color: mark == null
-                ? Theme.of(context).colorScheme.onSurfaceVariant
-                : Theme.of(context).colorScheme.primary,
-          ),
+          child: mark?.custom != null
+              ? CustomCategoryIcon(category: mark!.custom!, size: 20)
+              : Icon(
+                  publishedWorkKindIcon(mark),
+                  size: 20,
+                  color: mark == null
+                      ? Theme.of(context).colorScheme.onSurfaceVariant
+                      : Theme.of(context).colorScheme.primary,
+                ),
         ),
       ),
     );
@@ -1054,11 +1134,13 @@ class _MarkBadge extends StatelessWidget {
 class _MarkMenuRow extends StatelessWidget {
   const _MarkMenuRow({
     required this.icon,
+    this.iconWidget,
     required this.label,
     required this.selected,
   });
 
   final IconData icon;
+  final Widget? iconWidget;
 
   final String label;
 
@@ -1068,7 +1150,7 @@ class _MarkMenuRow extends StatelessWidget {
   Widget build(BuildContext context) {
     return Row(
       children: [
-        Icon(icon, size: 20),
+        iconWidget ?? Icon(icon, size: 20),
         const SizedBox(width: 12),
         Text(label),
         if (selected) ...[
@@ -1640,16 +1722,9 @@ class _AddManualDialogState extends State<_AddManualDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            DropdownButtonFormField<PublishedWorkKind>(
-              initialValue: _kind,
-              decoration: const InputDecoration(labelText: 'Category'),
-              items: [
-                for (final PublishedWorkKind kind in PublishedWorkKind.values)
-                  DropdownMenuItem(value: kind, child: Text(kind.label)),
-              ],
-              onChanged: (value) {
-                if (value != null) setState(() => _kind = value);
-              },
+            CreatorCategoryDropdown(
+              value: _kind,
+              onChanged: (value) => setState(() => _kind = value),
             ),
             const SizedBox(height: 16),
             DropdownButtonFormField<StudioMedium?>(

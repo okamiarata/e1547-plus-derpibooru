@@ -55,8 +55,8 @@ class RouterDrawerController extends ChangeNotifier {
     routes = {for (final e in destinations) e.path: e.builder};
   }
 
-  final List<RouterDrawerDestination> destinations;
-  late final Map<String, WidgetBuilder> routes;
+  List<RouterDrawerDestination> destinations;
+  late Map<String, WidgetBuilder> routes;
 
   final WidgetBuilder? drawerHeader;
 
@@ -69,6 +69,27 @@ class RouterDrawerController extends ChangeNotifier {
   /// controller itself does not watch those settings — so whoever
   /// changes such a setting calls this to refresh the menu.
   void refresh() => notifyListeners();
+
+  /// Replaces destinations when user-created categories change.
+  /// Routes are rebuilt with the drawer so a new category is both
+  /// visible and navigable without restarting the app.
+  void updateDestinations(List<RouterDrawerDestination> next) {
+    final List<String> currentPaths = destinations
+        .map((destination) => destination.path)
+        .toList();
+    final List<String> nextPaths = next
+        .map((destination) => destination.path)
+        .toList();
+    if (currentPaths.length == nextPaths.length &&
+        currentPaths.asMap().entries.every(
+          (entry) => entry.value == nextPaths[entry.key],
+        )) {
+      return;
+    }
+    destinations = next;
+    routes = {for (final e in destinations) e.path: e.builder};
+    notifyListeners();
+  }
 
   void setDrawerSelection<T extends Widget>() {
     NamedRouterDrawerDestination? target = destinations
@@ -184,7 +205,7 @@ bool _isDrawerSection(BuildContext context, ModalRoute<dynamic> route) {
   if (!route.isCurrent) return false;
   if (route.isFirst) return true;
   final RouterDrawerController? controller = context
-      .watch<RouterDrawerController?>();
+      .read<RouterDrawerController?>();
   return controller?.destinations.any(
         (destination) => destination.path == route.settings.name,
       ) ??

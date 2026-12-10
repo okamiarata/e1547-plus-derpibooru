@@ -91,6 +91,30 @@ void main() {
       );
     });
 
+    test('Yerf Copy/Browse go to the artist page', () {
+      final Post post = samplePost(id: 2083779749).copyWith(
+        file: 'https://yerf.metafur.org/grotabe/work.gif',
+        sources: const ['https://yerf.metafur.org/grotabe'],
+      );
+      expect(
+        postPageUrl(post: post, host: 'https://yerf.metafur.org'),
+        'https://yerf.metafur.org/grotabe',
+      );
+      final Post noSource = post.copyWith(sources: const []);
+      expect(
+        postPageUrl(post: noSource, host: 'yerf.metafur.org'),
+        'https://yerf.metafur.org/grotabe',
+      );
+      final parsed = parsePublishedPostUrl(
+        'https://yerf.metafur.org/grotabe/work.gif',
+      );
+      expect(parsed?.url, 'https://yerf.metafur.org/grotabe');
+      expect(
+        manualPublishedUrl(host: 'yerf.metafur.org', postId: parsed!.postId!),
+        'https://yerf.metafur.org/grotabe',
+      );
+    });
+
     test('saved URLs round-trip through parsePublishedPostUrl', () {
       for (final (String host, int id) in [
         ('derpibooru.org', 3942850),

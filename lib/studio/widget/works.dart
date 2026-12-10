@@ -1777,18 +1777,11 @@ class _AddWorkLinkDialogState extends State<_AddWorkLinkDialog> {
                 },
               ),
               const SizedBox(height: 16),
-              DropdownButtonFormField<PublishedWorkKind>(
-                initialValue: _kind,
-                decoration: const InputDecoration(
-                  labelText: 'Kind',
-                  border: OutlineInputBorder(),
-                ),
-                items: [
-                  for (final PublishedWorkKind kind in PublishedWorkKind.values)
-                    DropdownMenuItem(value: kind, child: Text(kind.label)),
-                ],
-                onChanged: (PublishedWorkKind? value) =>
-                    setState(() => _kind = value ?? PublishedWorkKind.artwork),
+              CreatorCategoryDropdown(
+                value: _kind,
+                labelText: 'Kind',
+                outlined: true,
+                onChanged: (value) => setState(() => _kind = value),
               ),
               if (_error != null) ...[
                 const SizedBox(height: 8),
@@ -1830,6 +1823,9 @@ class _AddWorkLinkDialogState extends State<_AddWorkLinkDialog> {
                               PublishedWorkKind.artwork => Icons.image,
                               PublishedWorkKind.fanArt => Icons.favorite,
                               PublishedWorkKind.ych => Icons.auto_awesome,
+                              _ => customCategoryIconData(
+                                entry.kind.custom?.iconName,
+                              ),
                             }),
                             title: Text(
                               'Post #${entry.postId} on ${entry.host}',

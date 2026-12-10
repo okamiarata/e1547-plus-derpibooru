@@ -113,10 +113,21 @@ class VideoButton extends StatelessWidget {
 }
 
 class VideoBar extends StatefulWidget {
-  const VideoBar({super.key, required this.player, this.showFullscreen = true});
+  const VideoBar({
+    super.key,
+    required this.player,
+    this.showFullscreen = true,
+    this.frameBound = true,
+  });
 
   final VideoPlayer player;
   final bool showFullscreen;
+
+  /// Whether the bar fades with the fullscreen frame. The
+  /// audio player's own bar stays visible: hiding it with
+  /// the frame left fullscreen audio with no player at all
+  /// (phone evidence 2026-12-09).
+  final bool frameBound;
 
   @override
   State<VideoBar> createState() => _VideoBarState();
@@ -192,73 +203,94 @@ class _VideoBarState extends State<VideoBar> {
 
   @override
   Widget build(BuildContext context) {
-    return SafeArea(
-      child: ScaffoldFrameChild(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const VideoServiceVolumeControl(),
-                  const SizedBox(width: 4),
-                  Text(videoTime(position)),
-                  Flexible(
-                    child: Slider(
-                      max: duration.inMilliseconds.toDouble(),
-                      value: position.inMilliseconds.toDouble().clamp(
-                        0.0,
-                        duration.inMilliseconds.toDouble(),
-                      ),
-                      secondaryTrackValue: buffer.inMilliseconds
-                          .toDouble()
-                          .clamp(0.0, duration.inMilliseconds.toDouble()),
-                      onChangeStart: (e) {
-                        seeking = true;
-                        ScaffoldFrame.maybeOf(
-                          context,
-                        )?.toggleFrame(shown: true);
-                      },
-                      onChanged: duration.inMilliseconds > 0
-                          ? (e) {
-                              setState(() {
-                                position = Duration(milliseconds: e ~/ 1);
-                              });
-                            }
-                          : null,
-                      onChangeEnd: (e) {
-                        seeking = false;
-                        widget.player.seek(Duration(milliseconds: e ~/ 1));
-                        ScaffoldFrame.maybeOf(
-                          context,
-                        )?.toggleFrame(shown: false);
-                      },
+    // The audio bar rides inside the ContentHero flight,
+    // whose shuttle sits in the Navigator overlay outside
+    // any Material: unstyled times inherited the fallback
+    // text style there and flashed huge and red while
+    // entering/leaving fullscreen (phone video
+    // 2026-12-09). Fixed size/scale keeps the layout from
+    // jumping through the transition and rotation.
+    final TextStyle timeStyle = TextStyle(
+      fontSize: 14,
+      height: 1,
+      color: Theme.of(context).colorScheme.onSurface,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    final double timeWidth = duration.inHours > 0 ? 56 : 40;
+    Widget time(Duration value) => SizedBox(
+      width: timeWidth,
+      child: Text(
+        videoTime(value),
+        style: timeStyle,
+        textScaler: TextScaler.noScaling,
+        textAlign: TextAlign.center,
+        maxLines: 1,
+        softWrap: false,
+      ),
+    );
+    final Widget bar = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const VideoServiceVolumeControl(),
+              const SizedBox(width: 4),
+              time(position),
+              Flexible(
+                child: Slider(
+                  max: duration.inMilliseconds.toDouble(),
+                  value: position.inMilliseconds.toDouble().clamp(
+                    0.0,
+                    duration.inMilliseconds.toDouble(),
+                  ),
+                  secondaryTrackValue: buffer.inMilliseconds.toDouble().clamp(
+                    0.0,
+                    duration.inMilliseconds.toDouble(),
+                  ),
+                  onChangeStart: (e) {
+                    seeking = true;
+                    ScaffoldFrame.maybeOf(context)?.toggleFrame(shown: true);
+                  },
+                  onChanged: duration.inMilliseconds > 0
+                      ? (e) {
+                          setState(() {
+                            position = Duration(milliseconds: e ~/ 1);
+                          });
+                        }
+                      : null,
+                  onChangeEnd: (e) {
+                    seeking = false;
+                    widget.player.seek(Duration(milliseconds: e ~/ 1));
+                    ScaffoldFrame.maybeOf(context)?.toggleFrame(shown: false);
+                  },
+                ),
+              ),
+              time(duration),
+              if (widget.showFullscreen) ...[
+                const SizedBox(width: 4),
+                InkWell(
+                  onTap: Navigator.of(context).maybePop,
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: Icon(
+                      Icons.fullscreen_exit,
+                      size: 24,
+                      color: Theme.of(context).iconTheme.color,
                     ),
                   ),
-                  Text(videoTime(duration)),
-                  if (widget.showFullscreen) ...[
-                    const SizedBox(width: 4),
-                    InkWell(
-                      onTap: Navigator.of(context).maybePop,
-                      child: Padding(
-                        padding: const EdgeInsets.all(4),
-                        child: Icon(
-                          Icons.fullscreen_exit,
-                          size: 24,
-                          color: Theme.of(context).iconTheme.color,
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ],
+                ),
+              ],
+            ],
+          ),
         ),
-      ),
+      ],
+    );
+    return SafeArea(
+      child: widget.frameBound ? ScaffoldFrameChild(child: bar) : bar,
     );
   }
 }
@@ -729,44 +761,73 @@ class MediaAudioPlayer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final VideoPlayer player = context.watch<VideoService>().getVideo(url);
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        AspectRatio(
-          aspectRatio: 1,
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () => player.state.playing ? player.pause() : player.play(),
-            child: Stack(
-              alignment: Alignment.center,
-              fit: StackFit.expand,
-              children: [
-                cover ??
-                    ColoredBox(
-                      color: Theme.of(
-                        context,
-                      ).colorScheme.surfaceContainerHighest,
-                      child: Center(
-                        child:
-                            fallback ??
-                            Icon(
-                              Icons.music_note,
-                              size: 96,
-                              color: dimTextColor(context),
+    // Reserve room for the playback bar whenever the height
+    // is bounded (landscape detail, fullscreen's square hero
+    // box): a width-sized square cover pushed the bar below
+    // the visible area, so no player showed (SoFurry phone
+    // evidence 2026-12-09). In an unbounded list the cover
+    // keeps the full width as before.
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final double width = constraints.hasBoundedWidth
+            ? constraints.maxWidth
+            : 400;
+        const double barReserve = 72;
+        final double coverSize = constraints.hasBoundedHeight
+            ? (constraints.maxHeight - barReserve).clamp(0.0, width)
+            : width;
+        return SizedBox(
+          width: width,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: SizedBox(
+                  width: coverSize,
+                  height: coverSize,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () =>
+                        player.state.playing ? player.pause() : player.play(),
+                    child: Stack(
+                      alignment: Alignment.center,
+                      fit: StackFit.expand,
+                      children: [
+                        cover ??
+                            ColoredBox(
+                              color: Theme.of(
+                                context,
+                              ).colorScheme.surfaceContainerHighest,
+                              child: Center(
+                                child:
+                                    fallback ??
+                                    Icon(
+                                      Icons.music_note,
+                                      size: 96,
+                                      color: dimTextColor(context),
+                                    ),
+                              ),
                             ),
-                      ),
+                        // Centered at natural size: as a direct
+                        // StackFit.expand child the button's circular
+                        // Material filled the whole cover (giant
+                        // black circle, phone evidence 2026-12-09).
+                        Center(child: VideoButton(player: player)),
+                      ],
                     ),
-                // Centered at natural size: as a direct
-                // StackFit.expand child the button's circular
-                // Material filled the whole cover (giant
-                // black circle, phone evidence 2026-12-09).
-                Center(child: VideoButton(player: player)),
-              ],
-            ),
+                  ),
+                ),
+              ),
+              VideoBar(
+                player: player,
+                showFullscreen: false,
+                frameBound: false,
+              ),
+            ],
           ),
-        ),
-        VideoBar(player: player, showFullscreen: false),
-      ],
+        );
+      },
     );
   }
 }

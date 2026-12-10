@@ -149,6 +149,83 @@ void main() {
       expect(parsed.posts[2].preview, isNull);
     });
 
+    test('normal image with description is not writing', () {
+      // Phone evidence 2026-12-09 (sofurry.com/s/nrXVYwje):
+      // utility classes such as text-sm and the description
+      // marked a normal image post writing/txt with Read,
+      // keeping its thumbnail instead of the full image.
+      final parsed = soFurryListPageFromHtml('''
+<html><body>
+<article class="card">
+  <img src="https://sofurryfiles.com/thumb/nrXVYwje.webp" alt="spaceman">
+  <a href="/s/nrXVYwje"><span class="text-sm">spaceman</span></a>
+  <p class="text-sm">i love drawing avians, writing about them</p>
+</article>
+</body></html>''');
+      expect(parsed.posts.single.ext, 'webp');
+      expect(parsed.posts.single.contentType, GalleryContentType.image);
+
+      final Post listTxt = parsed.posts.single.copyWith(ext: 'txt');
+      final Post detail = soFurryPostsFromDetail(
+        {
+          'submission': {
+            'id': 'nrXVYwje',
+            'title': 'spaceman birdhand',
+            'description': 'i love drawing avians',
+            'type': 11,
+            'rating': 20,
+            'author': {'handle': 'jrjresq'},
+            'thumbUrl': 'https://sofurryfiles.com/thumb/nrXVYwje.webp',
+            'content': [
+              {
+                'displayUrl': 'https://sofurryfiles.com/full/nrXVYwje.png',
+                'extension': 'png',
+                'meta': {'width': 1830, 'height': 2288},
+              },
+            ],
+          },
+        },
+        submissionId: 'nrXVYwje',
+        listPost: listTxt,
+      ).single;
+      expect(detail.ext, 'png');
+      expect(detail.contentType, GalleryContentType.image);
+      expect(mediaKindForName(detail.ext), MediaKind.image);
+      expect(detail.file, 'https://sofurryfiles.com/full/nrXVYwje.png');
+      expect(detail.sample, 'https://sofurryfiles.com/full/nrXVYwje.png');
+      expect(detail.description, isNot(contains('Writing submission')));
+      expect(soFurryAnnotateCategory([detail], 'writing').single.ext, 'png');
+
+      // Same for a GIF: never txt/Read, full GIF not thumbnail.
+      final Post gif = soFurryPostsFromDetail(
+        {
+          'submission': {
+            'id': 'gif1',
+            'title': 'A gif',
+            'description': 'animated',
+            'type': 11,
+            'rating': 0,
+            'author': {'handle': 'somewolf'},
+            'thumbUrl': 'https://sofurryfiles.com/thumb/gif1.webp',
+            'content': [
+              {
+                'displayUrl': 'https://sofurryfiles.com/full/gif1.gif',
+                'extension': 'gif',
+                'meta': {'width': 800, 'height': 600},
+              },
+            ],
+          },
+        },
+        submissionId: 'gif1',
+        listPost: listTxt,
+      ).single;
+      expect(gif.ext, 'gif');
+      expect(mediaKindForName(gif.ext), MediaKind.video);
+      expect(gif.file, 'https://sofurryfiles.com/full/gif1.gif');
+      expect(gif.sample, 'https://sofurryfiles.com/full/gif1.gif');
+      expect(soFurryAnnotateCategory([gif], 'writing').single.ext, 'gif');
+    });
+
     test('browse JSON aliases and relative media normalize', () {
       final parsed = soFurryListPageFromJson({
         'submissions': {

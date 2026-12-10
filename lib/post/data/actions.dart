@@ -221,7 +221,15 @@ extension PostContentType on PostSummary {
     // Animated GIFs belong to the existing Video category,
     // while PostType stays image so the image viewer plays
     // the animation instead of handing it to the video player.
-    if (ext == 'gif') return GalleryContentType.video;
+    // Yerf's frozen archive GIFs are still images, not videos.
+    if (ext == 'gif') {
+      final bool yerf = [
+        file,
+        sample,
+        preview,
+      ].any((url) => url != null && isYerfHost(url));
+      return yerf ? GalleryContentType.image : GalleryContentType.video;
+    }
     return switch (type) {
       PostType.image => GalleryContentType.image,
       PostType.video => GalleryContentType.video,

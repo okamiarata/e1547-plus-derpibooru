@@ -10,9 +10,11 @@ import 'package:e1547/shared/data/nsfw_switch.dart';
 /// Reads are HTML/JSON-LD pages, sequential and read-only:
 /// guest for public comics/posts, or the manually saved
 /// website session for the personal feed and saved comics.
-/// The site's `/api/` paths are never used (its robots.txt
-/// disallows them); cookies only go to tailspace.com, and
-/// there is no voting, saving, commenting or uploading.
+/// The site's `/api/` paths are not used for reads (its
+/// robots.txt disallows them); the sole exception, authorised
+/// by the user 2026-12-10 for like sync, is the like/bookmark
+/// toggle the site's own pages call. Cookies only go to
+/// tailspace.com, and there is no commenting or uploading.
 ///
 /// Comics are parent posts with one child post per page. The
 /// parent id is the site's numeric comic id (from the cover
@@ -59,6 +61,25 @@ String tailspaceSavedComicsUrl(String username, {int page = 1}) =>
 String tailspacePostUrl(String artist, int postId) =>
     '${tailspaceArtistUrl(artist)}/post/$postId';
 
+/// Page identity carried by a Tailspace comic-update feed link
+/// (`/c/<title>#page-<hash>`): the hash of the updated page
+/// image shown on the feed card. Opening that link must land
+/// on that page post, not on the comic parent (whose image is
+/// a different page/cover).
+String? tailspaceComicPageHash(String link) {
+  final Uri? uri = Uri.tryParse(link.trim());
+  if (uri == null || !isTailspaceHost(uri.host)) return null;
+  if (parseTailspaceLink(link)?.kind != 'comic') return null;
+  final String fragment = Uri.decodeComponent(uri.fragment);
+  if (!fragment.startsWith('page-')) return null;
+  final String hash = fragment.substring(5).trim();
+  return RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(hash) ? hash : null;
+}
+
+/// The comic (pool) link behind a comic-update feed link.
+String tailspaceComicLinkWithoutPage(String link) =>
+    Uri.parse(link.trim()).removeFragment().toString();
+
 /// Synthetic id offset for Tailspace posts (their numeric ids
 /// collide with comic ids).
 const int tailspacePostIdOffset = 200000000;
@@ -99,6 +120,59 @@ void registerTailspaceComicUrl(int comicId, String url) {
 }
 
 String? tailspaceComicUrlForId(int comicId) => _tailspaceComicUrls[comicId];
+
+/// Like-sync target for one app post id: a browse post toggles
+/// `/api/post-toggle-like` (`postId`), a comic parent/page
+/// toggles `/api/toggle-bookmark` (`comicId`) — the exact
+/// fetcher calls the site's own PostBody/ComicCard make.
+/// Null when no numeric site id is known yet.
+({String path, String field, int id})? tailspaceLikeTarget(
+  int postId, {
+  int? comicId,
+}) {
+  if (postId > tailspacePostIdOffset) {
+    return (
+      path: '/api/post-toggle-like.data',
+      field: 'postId',
+      id: postId - tailspacePostIdOffset,
+    );
+  }
+  final int? childComic = tailspaceDecodeChildPostId(postId)?.comicId;
+  final int? id =
+      childComic ??
+      comicId ??
+      (postId > 0 && postId < 50000000 ? postId : null);
+  if (id == null || id <= 0) return null;
+  return (path: '/api/toggle-bookmark.data', field: 'comicId', id: id);
+}
+
+/// Parsed like/bookmark toggle answer fields, when served.
+/// The `.data` answers are turbo-stream slot tables (HAR
+/// 2026-12-10): liked rides the success slot, likeCount the
+/// trailing slot after its key.
+({bool? liked, int? likeCount}) tailspaceLikeResult(Object? payload) {
+  if (payload is String) {
+    final RegExpMatch? match = RegExp(
+      r'"success",(true|false),"error",\{[^}]+\},"liked","likeCount",(\d+)',
+    ).firstMatch(payload);
+    if (match == null) return (liked: null, likeCount: null);
+    return (
+      liked: match.group(1) == 'true',
+      likeCount: int.tryParse(match.group(2)!),
+    );
+  }
+  if (payload is List) {
+    return tailspaceLikeResult(payload.toString());
+  }
+  if (payload is! Map) return (liked: null, likeCount: null);
+  final Object? liked =
+      payload['liked'] ?? payload['bookmarked'] ?? payload['isBookmarked'];
+  final Object? count = payload['likeCount'] ?? payload['likes'];
+  return (
+    liked: liked is bool ? liked : null,
+    likeCount: count is num ? count.toInt() : null,
+  );
+}
 
 int _tailspaceTitleHash(String title) {
   int hash = 0x811c9dc5;

@@ -55,7 +55,15 @@ void main() {
           loader: (pool, token) async => (
             pool: pool.copyWith(count: 2),
             posts: [
-              samplePost().copyWith(description: 'Work 1'),
+              samplePost(
+                file: 'https://yerf.metafur.org/mincmary/work.gif',
+                preview:
+                    'https://yerf.metafur.org/thumb/137/180/mincmary/work.gif',
+                ext: 'gif',
+              ).copyWith(
+                sample: 'https://yerf.metafur.org/mincmary/work.gif',
+                description: 'Work 1',
+              ),
               samplePost(id: 2).copyWith(description: 'Work 2'),
             ],
           ),
@@ -65,6 +73,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Mary Minch'), findsWidgets);
     expect(find.text('Work 1'), findsOneWidget);
+    final List<String> imageUrls = tester
+        .widgetList<Image>(find.byType(Image))
+        .map((image) => (image.image as NetworkImage).url)
+        .toList();
+    expect(imageUrls, contains('https://yerf.metafur.org/mincmary/work.gif'));
+    expect(
+      imageUrls,
+      isNot(
+        contains('https://yerf.metafur.org/thumb/137/180/mincmary/work.gif'),
+      ),
+    );
+    expect(find.byIcon(Icons.play_arrow), findsNothing);
     expect(find.textContaining('2 posts · Open artist'), findsOneWidget);
     await tester.tap(find.byIcon(Icons.grid_view));
     await tester.pumpAndSettle();
@@ -79,7 +99,15 @@ void main() {
           loader: (pool, token) async => (
             pool: pool.copyWith(count: 3),
             posts: [
-              samplePost().copyWith(description: 'Work 1'),
+              samplePost(
+                file: 'https://yerf.metafur.org/mincmary/work.gif',
+                preview:
+                    'https://yerf.metafur.org/thumb/137/180/mincmary/work.gif',
+                ext: 'gif',
+              ).copyWith(
+                sample: 'https://yerf.metafur.org/mincmary/work.gif',
+                description: 'Work 1',
+              ),
               samplePost(id: 2).copyWith(description: 'Work 2'),
               samplePost(id: 3).copyWith(description: 'Work 3'),
             ],

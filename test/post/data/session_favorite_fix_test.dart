@@ -165,6 +165,74 @@ void main() {
       expect(forms.single.url, 'https://sofurry.com/s/abc/like');
     });
 
+    test('icon-only heart form found via class/testid/svg title', () {
+      final List<WebSessionForm> forms = webSessionForms(
+        '<form method="post" action="/s/nrXVYwje">'
+        '<button type="submit" class="like-button" '
+        'data-testid="submission-like">'
+        '<svg><title>Like</title><path d="M0 0"/></svg>2'
+        '</button></form>',
+        baseUrl: 'https://sofurry.com/s/nrXVYwje',
+        keywords: const ['like', 'favorite'],
+        allowApiForms: true,
+      );
+      expect(forms, hasLength(1));
+      expect(pickWebSessionToggleForm(forms, want: true), isNotNull);
+    });
+
+    test('control outside form associated by form id is included', () {
+      final List<WebSessionForm> forms = webSessionForms(
+        '<form id="like-form" method="post" action="/s/abc"></form>'
+        '<button form="like-form" name="intent" value="like">'
+        '♥</button>',
+        baseUrl: 'https://sofurry.com/s/abc',
+        keywords: const ['like'],
+        allowApiForms: true,
+      );
+      expect(forms, hasLength(1));
+      expect(forms.single.fields['intent'], 'like');
+    });
+
+    test('diagnostic counts JS button and login page, no values', () {
+      final String diag = webSessionFavoriteDiagnostic(
+        '<form method="get" action="/search"></form>'
+        '<button aria-label="Like">♥</button>'
+        '<input type="password" value="secret-value">',
+        keywords: const ['like'],
+      );
+      expect(diag, contains('1 form(s) served (0 POST)'));
+      expect(diag, contains('1 like-looking button(s) outside any form'));
+      expect(diag, contains('password field'));
+      expect(diag, isNot(contains('secret-value')));
+    });
+
+    test('Tailspace data-action toggle served, /api/ excluded', () {
+      final List<WebSessionForm> forms = webSessionForms(
+        '<button data-action="/artist/JedaySkayVoker/post/4917/like" '
+        'aria-label="Like">♥</button>'
+        '<button data-action="/api/posts/4917/like" '
+        'aria-label="Like">♥</button>'
+        '<form method="post" data-url="/artist/JedaySkayVoker/post/4917/favorite">'
+        '<button aria-label="Favorite">♥</button></form>',
+        baseUrl: 'https://tailspace.com/artist/JedaySkayVoker/post/4917',
+        keywords: const ['like', 'favorite'],
+      );
+      expect(forms, hasLength(2));
+      expect(forms.every((f) => !f.url.contains('/api/')), isTrue);
+      expect(pickWebSessionToggleForm(forms, want: true), isNotNull);
+    });
+
+    test('diagnostic counts heart JS button and /api/ refs only', () {
+      final String diag = webSessionFavoriteDiagnostic(
+        '<button><svg class="lucide lucide-heart"></svg>0</button>'
+        '<script>fetch("/api/posts/4917/like")</script>',
+        keywords: const ['like'],
+      );
+      expect(diag, contains('1 heart-icon button(s) outside any form'));
+      expect(diag, contains('1 /api/ like reference(s)'));
+      expect(diag, isNot(contains('4917')));
+    });
+
     test('remove wording is picked for unlike', () {
       final List<WebSessionForm> forms = webSessionForms(
         '<form method="post" action="/s/abc">'
@@ -178,6 +246,23 @@ void main() {
         'unlike',
       );
     });
+  });
+
+  test('SoFurry like toggle url, csrf and result parse', () {
+    expect(
+      soFurryLikeUrl('nAMOVAVn'),
+      'https://sofurry.com/api/submission-like/nAMOVAVn',
+    );
+    expect(
+      soFurryCsrfToken('<meta name="csrf-token" content="tok123">'),
+      'tok123',
+    );
+    expect(soFurryCsrfToken('<html></html>'), isNull);
+    expect(soFurryLikeResult({'liked': true, 'likes': 91}), (
+      liked: true,
+      likes: 91,
+    ));
+    expect(soFurryLikeResult({'likes': 91}), isNull);
   });
 
   group('SoFurry turbo-stream detail', () {

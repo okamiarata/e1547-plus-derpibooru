@@ -74,7 +74,16 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
     String host = widget.host;
     String? username = widget.username;
     String? apikey = widget.apikey;
-    Map<String, String> headers = Map.of(identity?.headers ?? {});
+    // Re-read the stored row: the Edit form's snapshot can
+    // predate a website-session capture saved from that same
+    // page, and saving the form must not erase the session
+    // the manual check just stored (F-List, 2026-12-09).
+    final Identity? stored = identity == null
+        ? null
+        : await client.storedIdentity(identity.id);
+    Map<String, String> headers = Map.of(
+      stored?.headers ?? identity?.headers ?? {},
+    );
     Identity? savedIdentity;
     try {
       if (isAnthroArtHost(host) ||
@@ -86,7 +95,7 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
         username = null;
         headers.remove(HttpHeaders.authorizationHeader);
         headers.remove(philomenaApiKeyHeader);
-      } else if (isCustomHostWebsiteSessionHost(host)) {
+      } else if (isCustomHostWebsiteSessionHost(host) || isFListHost(host)) {
         // Optional website session: keep stored cookies while
         // signed in, drop stale auth/API-key headers, and let
         // Guest act as logout by clearing the session cookies.
@@ -94,6 +103,7 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
         headers.remove(philomenaApiKeyHeader);
         if (username == null) {
           headers.remove(HttpHeaders.cookieHeader);
+          headers.remove(customHostWebStorageSessionHeader);
         } else {
           username = username.trim().replaceFirst('@', '');
         }

@@ -14,7 +14,7 @@ bool manualKindShowsRequester(PublishedWorkKind kind) => switch (kind) {
   PublishedWorkKind.artTrade ||
   PublishedWorkKind.fanArt ||
   PublishedWorkKind.ych => true,
-  PublishedWorkKind.artwork => false,
+  _ => false,
 };
 
 /// Whether [kind] shows the depicted-characters section: fan art
@@ -641,20 +641,10 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
               children: [
                 Center(child: preview),
                 const SizedBox(height: 16),
-                DropdownButtonFormField<PublishedWorkKind>(
-                  initialValue: _kind,
-                  decoration: const InputDecoration(
-                    labelText: 'Category',
-                    border: OutlineInputBorder(),
-                  ),
-                  items: [
-                    for (final PublishedWorkKind kind
-                        in PublishedWorkKind.values)
-                      DropdownMenuItem(value: kind, child: Text(kind.label)),
-                  ],
-                  onChanged: (value) {
-                    if (value != null) setState(() => _kind = value);
-                  },
+                CreatorCategoryDropdown(
+                  value: _kind,
+                  outlined: true,
+                  onChanged: (value) => setState(() => _kind = value),
                 ),
                 const SizedBox(height: 16),
                 DropdownButtonFormField<StudioMedium?>(

@@ -436,9 +436,16 @@ furAffinitySearchPageInfo(Document doc) {
   );
   // Embedded video submissions (FA, Oct 2026) may carry no
   // downloadable file at all: the embed is the submission.
-  final String? embedSrc = absolutize(
+  // Store the canonical watch page, not the embed URL: Open
+  // launches the file externally and a directly opened
+  // YouTube embed answers Error 153 (phone evidence
+  // 2026-12-09).
+  final String? embedRaw = absolutize(
     embed?.attributes['src'] ?? embed?.attributes['data'],
   );
+  final String? embedSrc = embedRaw == null
+      ? null
+      : canonicalExternalVideoUrl(embedRaw);
 
   String? downloadHref;
   for (final Element link in doc.querySelectorAll('a')) {

@@ -20,6 +20,15 @@ MediaKind postMediaKind(PostSummary post) {
   // Reading posts carry a JPG cover/avatar: the ext wins, so
   // the corner sign is the book, never the image icon.
   if (post.ext == 'txt') return MediaKind.book;
+  // Yerf archive GIFs are still images: no play sign in pools.
+  if (post.ext == 'gif' &&
+      [
+        post.file,
+        post.sample,
+        post.preview,
+      ].any((url) => url != null && isYerfHost(url))) {
+    return MediaKind.image;
+  }
   final MediaKind kind = mediaKindForNames([
     post.ext,
     post.file,

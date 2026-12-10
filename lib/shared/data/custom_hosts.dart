@@ -1140,9 +1140,46 @@ bool isFListHost(String input) {
 }
 
 /// F-List website session: any stored cookie beyond the
-/// age-warning acknowledgement.
-bool hasFListSession(Map<String, String>? headers) =>
-    hasCustomHostSession(headers);
+/// age-warning acknowledgement. Its real cookie name falls
+/// outside the generic candidate pattern (phone evidence
+/// 2026-12-09: the manual check saved and toasted success,
+/// yet Edit account still said no session connected), and
+/// cookies only reach storage through that manual save
+/// after the logged-in home proved the login — so any
+/// non-warning, non-transport cookie counts here.
+bool hasFListSession(Map<String, String>? headers) {
+  if (headers == null) return false;
+  if (customHostWebStorageSessionFromHeaders(headers).isNotEmpty) {
+    return true;
+  }
+  String? cookie;
+  for (final MapEntry<String, String> entry in headers.entries) {
+    if (entry.key.toLowerCase() == 'cookie') cookie = entry.value;
+  }
+  if (cookie == null || cookie.isEmpty) return false;
+  for (final String pair in cookie.split(';')) {
+    final int split = pair.indexOf('=');
+    if (split <= 0) continue;
+    final String name = pair.substring(0, split).trim().toLowerCase();
+    final String value = pair.substring(split + 1).trim();
+    if (value.isEmpty ||
+        name == 'warning' ||
+        name.startsWith('cf_') ||
+        name.startsWith('__cf') ||
+        name.startsWith('_ga') ||
+        name.startsWith('_gid') ||
+        name.contains('csrf') ||
+        name.contains('xsrf') ||
+        name.contains('consent') ||
+        name.contains('locale') ||
+        name.contains('theme') ||
+        name.contains('language')) {
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
 
 bool hasCustomHostSession(Map<String, String>? headers) {
   if (headers == null) return false;
@@ -1316,8 +1353,27 @@ List<WebSessionForm> webSessionForms(
   final List<WebSessionForm> forms = [];
   String clean(String? v) => (v ?? '').replaceAll(RegExp(r'\s+'), ' ').trim();
   for (final Element form in doc.querySelectorAll('form')) {
-    final String action = clean(form.attributes['action']);
-    final Uri? resolved = action.isEmpty ? base : base.resolve(action);
+    String action = clean(form.attributes['action']);
+    if (action.isEmpty || action.toLowerCase().startsWith('javascript:')) {
+      // Some SPA shells serve the real same-site target in a
+      // data attribute instead of action; only a served
+      // path/URL counts, never a guessed route.
+      for (final String attr in const [
+        'data-action',
+        'data-url',
+        'data-href',
+      ]) {
+        final String v = clean(form.attributes[attr]);
+        if (v.startsWith('/') || v.startsWith('http')) {
+          action = v;
+          break;
+        }
+      }
+    }
+    final Uri? resolved =
+        action.isEmpty || action.toLowerCase().startsWith('javascript:')
+        ? base
+        : base.resolve(action);
     if (resolved == null) continue;
     final String host = resolved.host.toLowerCase();
     final String baseHost = base.host.toLowerCase();
@@ -1354,21 +1410,49 @@ List<WebSessionForm> webSessionForms(
         fields.putIfAbsent(name, () => button.attributes['value'] ?? '');
       }
     }
+    // Controls can live outside the <form> and point back at
+    // it with form="<id>" (React portals do this); they are
+    // still part of the served form.
+    final String formId = clean(form.attributes['id']);
+    final List<Element> associated = formId.isEmpty
+        ? const []
+        : doc
+              .querySelectorAll('[form]')
+              .where((el) => clean(el.attributes['form']) == formId)
+              .toList();
+    for (final Element el in associated) {
+      final String name = el.attributes['name'] ?? '';
+      if (name.isNotEmpty) {
+        fields.putIfAbsent(name, () => el.attributes['value'] ?? '');
+      }
+    }
     // Remix/React like buttons are often icon-only: the
-    // intent lives in aria-label/title/data-* or the submit
-    // button's name/value, not visible text.
+    // intent lives in aria-label/title/data-*/class/testid,
+    // an SVG <title>, or the submit button's name/value, not
+    // visible text (SoFurry serves a bare heart + count).
+    String attrsOf(Element el) => [
+      for (final String attr in const [
+        'aria-label',
+        'title',
+        'id',
+        'class',
+        'name',
+        'value',
+        'formaction',
+        'data-intent',
+        'data-action',
+        'data-testid',
+        'data-test',
+        'data-icon',
+        'data-state',
+      ])
+        el.attributes[attr] ?? '',
+    ].join(' ');
     final String extras = [
-      form.attributes['data-intent'] ?? '',
-      form.attributes['data-action'] ?? '',
-      for (final Element el in form.querySelectorAll(
-        'button, input, [aria-label], [title]',
-      ))
-        '${el.attributes['aria-label'] ?? ''} '
-            '${el.attributes['title'] ?? ''} '
-            '${el.attributes['data-intent'] ?? ''} '
-            '${el.attributes['data-action'] ?? ''} '
-            '${el.attributes['formaction'] ?? ''} '
-            '${el.attributes['value'] ?? ''}',
+      attrsOf(form),
+      for (final Element el in form.querySelectorAll('*')) attrsOf(el),
+      for (final Element el in associated) attrsOf(el),
+      for (final Element el in form.querySelectorAll('svg title')) el.text,
     ].join(' ');
     final String label = clean(
       '${form.text} ${form.attributes['aria-label'] ?? ''} '
@@ -1382,7 +1466,10 @@ List<WebSessionForm> webSessionForms(
     if (!keywords.any((k) => haystack.contains(k.toLowerCase()))) continue;
     // A submit button's formaction overrides the form action.
     Uri target = resolved;
-    for (final Element el in form.querySelectorAll('[formaction]')) {
+    for (final Element el in [
+      ...form.querySelectorAll('[formaction]'),
+      ...associated.where((el) => el.attributes.containsKey('formaction')),
+    ]) {
       final String fa = clean(el.attributes['formaction']);
       if (fa.isEmpty) continue;
       final Uri? r = base.resolve(fa);
@@ -1406,12 +1493,34 @@ List<WebSessionForm> webSessionForms(
   // Standalone same-site like/favorite links or formaction
   // buttons outside any <form> (server-rendered toggles).
   for (final Element el in doc.querySelectorAll(
-    'a[href], button[formaction]',
+    'a[href], button[formaction], input[formaction], '
+    '[data-action], [data-url], [data-href]',
   )) {
-    if (el.parent?.localName == 'form') continue;
-    final String raw = clean(
-      el.attributes['href'] ?? el.attributes['formaction'],
-    );
+    // Skip controls already covered by their enclosing form.
+    Element? ancestor = el.parent;
+    bool inForm = el.localName == 'form';
+    while (ancestor != null) {
+      if (ancestor.localName == 'form') {
+        inForm = true;
+        break;
+      }
+      ancestor = ancestor.parent;
+    }
+    if (inForm) continue;
+    String raw = clean(el.attributes['href'] ?? el.attributes['formaction']);
+    if (raw.isEmpty) {
+      for (final String attr in const [
+        'data-action',
+        'data-url',
+        'data-href',
+      ]) {
+        final String v = clean(el.attributes[attr]);
+        if (v.startsWith('/') || v.startsWith('http')) {
+          raw = v;
+          break;
+        }
+      }
+    }
     if (raw.isEmpty || raw.startsWith('#')) continue;
     final Uri? resolved = base.resolve(raw);
     if (resolved == null) continue;
@@ -1424,7 +1533,11 @@ List<WebSessionForm> webSessionForms(
     final String label = clean(
       '${el.text} ${el.attributes['aria-label'] ?? ''} '
       '${el.attributes['title'] ?? ''} '
-      '${el.attributes['data-intent'] ?? ''}',
+      '${el.attributes['class'] ?? ''} '
+      '${el.attributes['data-intent'] ?? ''} '
+      '${el.attributes['data-testid'] ?? ''} '
+      '${el.attributes['data-icon'] ?? ''} '
+      '${el.querySelectorAll('svg title').map((t) => t.text).join(' ')}',
     );
     final String haystack = '${resolved.path} ${resolved.query} $label'
         .toLowerCase();
@@ -1439,13 +1552,94 @@ List<WebSessionForm> webSessionForms(
     forms.add(
       WebSessionForm(
         url: resolved.toString(),
-        method: el.localName == 'button' ? 'post' : 'get',
+        method: el.localName == 'a' ? 'get' : 'post',
         fields: const {},
         label: label,
       ),
     );
   }
   return forms;
+}
+
+/// Safe counts describing why no like/favorite form was
+/// usable on a served detail page: how many forms arrived,
+/// whether a like-looking button exists outside any form
+/// (a JS-only fetcher toggle), and whether the page looks
+/// like a login/guest page. Counts only — never field
+/// values, cookies or tokens — so it can ride in the error
+/// the user screenshots back.
+String webSessionFavoriteDiagnostic(
+  String html, {
+  required List<String> keywords,
+}) {
+  final Document doc = parse(html);
+  final List<Element> forms = doc.querySelectorAll('form');
+  final int postForms = forms
+      .where((f) => (f.attributes['method'] ?? 'get').toLowerCase() == 'post')
+      .length;
+  bool likeLooking(Element el) {
+    final String hay = [
+      el.text,
+      for (final String attr in const [
+        'aria-label',
+        'title',
+        'id',
+        'class',
+        'name',
+        'value',
+        'data-intent',
+        'data-action',
+        'data-testid',
+        'data-icon',
+      ])
+        el.attributes[attr] ?? '',
+      for (final Element t in el.querySelectorAll('svg title')) t.text,
+    ].join(' ').toLowerCase();
+    return keywords.any((k) => hay.contains(k.toLowerCase()));
+  }
+
+  final int jsButtons = doc
+      .querySelectorAll('button')
+      .where(
+        (b) =>
+            b.parent?.localName != 'form' &&
+            !b.attributes.containsKey('formaction') &&
+            !b.attributes.containsKey('form') &&
+            likeLooking(b),
+      )
+      .length;
+  final bool loginPage = doc.querySelector('input[type="password"]') != null;
+  // Icon-only heart toggles (Lucide-style svg, no label) are
+  // the usual JS fetcher shape; count them separately so a
+  // screenshot distinguishes that from a guest page.
+  final int heartButtons = doc.querySelectorAll('button').where((b) {
+    Element? a = b.parent;
+    while (a != null) {
+      if (a.localName == 'form') return false;
+      a = a.parent;
+    }
+    final String hay = [
+      b.attributes['class'] ?? '',
+      b.attributes['data-icon'] ?? '',
+      b.attributes['data-lucide'] ?? '',
+      for (final Element svg in b.querySelectorAll('svg'))
+        '${svg.attributes['class'] ?? ''} ${svg.attributes['data-lucide'] ?? ''}',
+    ].join(' ').toLowerCase();
+    return hay.contains('heart');
+  }).length;
+  // Count only: a served /api/ like reference explains a
+  // JS-only toggle; Custom Hosts never submit to /api/.
+  final int apiLikeRefs = RegExp(
+    r"/api/[^'\s<>]*(like|favorite|favourite|bookmark)",
+    caseSensitive: false,
+  ).allMatches(html).length;
+  return 'Diagnostic: ${forms.length} form(s) served '
+      '($postForms POST), $jsButtons like-looking button(s) '
+      'outside any form, $heartButtons heart-icon button(s) '
+      'outside any form, $apiLikeRefs /api/ like reference(s) '
+      'in page (not used for Custom Hosts)'
+      '${loginPage ? ', page contains a '
+                'password field (guest/login page)' : ''}.';
 }
 
 /// Picks the form that performs [want] (true = add/like/save,

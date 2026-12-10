@@ -14,7 +14,10 @@ import 'package:path_to_regexp/path_to_regexp.dart';
 import 'package:url_launcher/url_launcher.dart' as urls;
 
 Future<void> launch(String url) async {
-  Uri uri = Uri.parse(url);
+  // External opens never go to an embed URL: YouTube/Vimeo
+  // embeds opened directly fail (YouTube Error 153); the
+  // canonical watch page is what the browser/app can play.
+  Uri uri = Uri.parse(canonicalExternalVideoUrl(url));
   if ((Platform.isAndroid || Platform.isIOS) &&
       ['e621.net', 'e926.net'].contains(uri.host)) {
     await tabs.launchUrl(

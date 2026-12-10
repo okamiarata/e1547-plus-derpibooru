@@ -523,10 +523,9 @@ void main() {
         () => client.update(id: 1, data: const {}),
         throwsUnsupportedError,
       );
-      await expectLater(
-        () async => client.artistRecommendations(id: 1),
-        throwsUnsupportedError,
-      );
+      // From-the-artist with no artist query is an honest
+      // empty row, still before any network.
+      expect(await client.artistRecommendations(id: 1), isEmpty);
       expect(adapter.requests, isEmpty);
     });
 
@@ -595,6 +594,61 @@ void main() {
       expect(parsedSync?.host, 'tailspace.com');
       expect(parsedSync?.kind, 'tailspace');
     });
+
+    test('comic update link resolves exact page, not parent', () async {
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) => options.uri.path.startsWith('/c/'),
+          (_) => _html(load('detail.html')),
+        ),
+      ]);
+      final Post? post = await fetchTailspacePostByLink(
+        _dio(adapter),
+        'https://tailspace.com/c/Till%20Tampering#page-bbb222',
+      );
+      expect(post?.id, tailspaceChildPostId(7739, 1));
+      expect(post?.file, endsWith('/bbb222.webp'));
+      expect(post?.relationships.parentId, 7739);
+      expect(
+        tailspaceComicPageHash(
+          'https://tailspace.com/c/Till%20Tampering#page-bbb222',
+        ),
+        'bbb222',
+      );
+      expect(
+        tailspaceComicLinkWithoutPage(
+          'https://tailspace.com/c/Till%20Tampering#page-bbb222',
+        ),
+        'https://tailspace.com/c/Till%20Tampering',
+      );
+    });
+  });
+
+  test('like sync targets post toggle and comic bookmark', () {
+    expect(tailspaceLikeTarget(tailspacePostSyntheticId(4926)), (
+      path: '/api/post-toggle-like.data',
+      field: 'postId',
+      id: 4926,
+    ));
+    expect(tailspaceLikeTarget(tailspaceChildPostId(7739, 1)), (
+      path: '/api/toggle-bookmark.data',
+      field: 'comicId',
+      id: 7739,
+    ));
+    expect(tailspaceLikeTarget(7739)?.id, 7739);
+    expect(tailspaceLikeTarget(60000000), isNull);
+    expect(tailspaceLikeTarget(60000000, comicId: 7739)?.id, 7739);
+    expect(tailspaceLikeResult({'liked': true, 'likeCount': 12}), (
+      liked: true,
+      likeCount: 12,
+    ));
+    expect(
+      tailspaceLikeResult(
+        '[{"_1":2},"data",{"_3":4,"_5":-5,"_1":6},"success",true,'
+        '"error",{"_7":4,"_8":9},"liked","likeCount",3]',
+      ),
+      (liked: true, likeCount: 3),
+    );
   });
 
   group('guards', () {

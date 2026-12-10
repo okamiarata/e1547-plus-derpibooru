@@ -7,6 +7,7 @@ import 'package:e1547/onboarding/onboarding.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/studio.dart';
 import 'package:e1547/task/task.dart';
 import 'package:e1547/user/user.dart';
 import 'package:flutter/material.dart';
@@ -35,65 +36,96 @@ class App extends StatelessWidget {
             drawerHeader: (context) => const UserDrawerHeader(),
           ),
         ],
-        builder: (context, child) => LogLevelScope(
-          child: ValueListenableBuilder<AppTheme>(
-            valueListenable: context.watch<Settings>().theme,
-            builder: (context, value, child) => ExcludeSemantics(
-              child: AnnotatedRegion<SystemUiOverlayStyle>(
-                value:
-                    value.data.appBarTheme.systemOverlayStyle ??
-                    const SystemUiOverlayStyle(),
-                child: SubValue<GlobalKey<NavigatorState>>(
-                  create: () => GlobalKey<NavigatorState>(),
-                  builder: (context, navigatorKey) => MaterialApp(
-                    title: AppInfo.instance.appName,
-                    theme: value.data,
-                    scrollBehavior: AndroidStretchScrollBehaviour(),
-                    localizationsDelegates: const [
-                      GlobalWidgetsLocalizations.delegate,
-                      GlobalMaterialLocalizations.delegate,
-                      GlobalCupertinoLocalizations.delegate,
-                      RelativeTimeLocalizations.delegate,
-                    ],
-                    navigatorKey: navigatorKey,
-                    navigatorObservers: [
-                      context.watch<AnyRouteObserver>(),
-                      RouteLoggerObserver(),
-                    ],
-                    routes: context.watch<RouterDrawerController>().routes,
-                    builder: (context, child) => ThemedSkeletons(
-                      child: WindowFrame(
-                        child: WindowShortcuts(
+        builder: (context, child) {
+          final Settings settings = context.watch<Settings>();
+          return ListenableBuilder(
+            listenable: Listenable.merge([
+              settings.customFeedCategories,
+              settings.customCreatorCategories,
+            ]),
+            builder: (context, _) {
+              final List<RouterDrawerDestination> destinations =
+                  rootDestinationsWithCustomCategories(
+                    feedCategories: decodeCustomCategories(
+                      settings.customFeedCategories.value,
+                    ),
+                    creatorCategories: decodeCustomCategories(
+                      settings.customCreatorCategories.value,
+                    ),
+                  );
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (context.mounted) {
+                  context.read<RouterDrawerController>().updateDestinations(
+                    destinations,
+                  );
+                }
+              });
+              return LogLevelScope(
+                child: ValueListenableBuilder<AppTheme>(
+                  valueListenable: context.watch<Settings>().theme,
+                  builder: (context, value, child) => ExcludeSemantics(
+                    child: AnnotatedRegion<SystemUiOverlayStyle>(
+                      value:
+                          value.data.appBarTheme.systemOverlayStyle ??
+                          const SystemUiOverlayStyle(),
+                      child: SubValue<GlobalKey<NavigatorState>>(
+                        create: () => GlobalKey<NavigatorState>(),
+                        builder: (context, navigatorKey) => MaterialApp(
+                          title: AppInfo.instance.appName,
+                          theme: value.data,
+                          scrollBehavior: AndroidStretchScrollBehaviour(),
+                          localizationsDelegates: const [
+                            GlobalWidgetsLocalizations.delegate,
+                            GlobalMaterialLocalizations.delegate,
+                            GlobalCupertinoLocalizations.delegate,
+                            RelativeTimeLocalizations.delegate,
+                          ],
                           navigatorKey: navigatorKey,
-                          child: SecureDisplay(
-                            child: LockScreen(
-                              child: LoadingShell(
-                                child: IdentityClientProvider(
-                                  child: NotificationHandler(
-                                    child: MultiProvider(
-                                      providers: [
-                                        TraitsClientProvider(),
-                                        ClientProvider(),
-                                        FileCacheProvider(),
-                                        TasksControllerProvider(),
-                                      ],
-                                      child: LoadingCore(
-                                        child: OnboardingGate(
-                                          child: AccountConnector(
-                                            navigatorKey: navigatorKey,
-                                            child: FollowConnector(
-                                              child: AppLinkHandler(
-                                                navigatorKey: navigatorKey,
-                                                child: NotificationOpener(
+                          navigatorObservers: [
+                            context.watch<AnyRouteObserver>(),
+                            RouteLoggerObserver(),
+                          ],
+                          routes: context
+                              .watch<RouterDrawerController>()
+                              .routes,
+                          builder: (context, child) => ThemedSkeletons(
+                            child: WindowFrame(
+                              child: WindowShortcuts(
+                                navigatorKey: navigatorKey,
+                                child: SecureDisplay(
+                                  child: LockScreen(
+                                    child: LoadingShell(
+                                      child: IdentityClientProvider(
+                                        child: NotificationHandler(
+                                          child: MultiProvider(
+                                            providers: [
+                                              TraitsClientProvider(),
+                                              ClientProvider(),
+                                              FileCacheProvider(),
+                                              TasksControllerProvider(),
+                                            ],
+                                            child: LoadingCore(
+                                              child: OnboardingGate(
+                                                child: AccountConnector(
                                                   navigatorKey: navigatorKey,
-                                                  child: FollowNotificationConnector(
-                                                    child: AppBubbleOverlay(
+                                                  child: FollowConnector(
+                                                    child: AppLinkHandler(
                                                       navigatorKey:
                                                           navigatorKey,
-                                                      child:
-                                                          PhilomenaWebViewHost(
-                                                            child: child!,
+                                                      child: NotificationOpener(
+                                                        navigatorKey:
+                                                            navigatorKey,
+                                                        child: FollowNotificationConnector(
+                                                          child: AppBubbleOverlay(
+                                                            navigatorKey:
+                                                                navigatorKey,
+                                                            child:
+                                                                PhilomenaWebViewHost(
+                                                                  child: child!,
+                                                                ),
                                                           ),
+                                                        ),
+                                                      ),
                                                     ),
                                                   ),
                                                 ),
@@ -113,10 +145,10 @@ class App extends StatelessWidget {
                     ),
                   ),
                 ),
-              ),
-            ),
-          ),
-        ),
+              );
+            },
+          );
+        },
       ),
     );
   }

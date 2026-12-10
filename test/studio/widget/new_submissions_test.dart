@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/follow/follow.dart';
 import 'package:e1547/identity/identity.dart';
+import 'package:e1547/pool/pool.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/query/query.dart';
 import 'package:e1547/studio/studio.dart';
@@ -26,6 +27,7 @@ void main() {
   late TagSubscriptionRepository tags;
   late FollowRepository follows;
   late IdentityRepository identities;
+  late IdentityClient identityClient;
 
   setUpAll(() async {
     await initializeTestApp();
@@ -39,6 +41,7 @@ void main() {
     tags = TagSubscriptionRepository(database: env.sqlite);
     follows = FollowRepository(database: env.sqlite);
     identities = IdentityRepository(env.sqlite);
+    identityClient = IdentityClient(database: env.sqlite);
   });
 
   tearDownAll(() => env.dispose());
@@ -50,8 +53,13 @@ void main() {
     PaintingBinding.instance.imageCache.clear();
   });
 
-  Widget wrap(Widget page) =>
-      env.app(page, providers: [Provider<AppStorage>.value(value: storage)]);
+  Widget wrap(Widget page) => env.app(
+    page,
+    providers: [
+      Provider<AppStorage>.value(value: storage),
+      ChangeNotifierProvider<IdentityClient>.value(value: identityClient),
+    ],
+  );
 
   /// Waits until [isSettled] is true (or the rounds run out):
   /// `env.settle` only tracks HTTP `_inFlight`, not Drift
@@ -330,5 +338,70 @@ void main() {
     await env.settle(tester);
 
     expect(find.byType(PostDetail), findsOneWidget);
+  });
+
+  displayTest('Tailspace update offers exact post or pool', (tester) async {
+    // Activate a fake-host identity only: seeding a real
+    // Tailspace identity would make the cross-source route build
+    // a live Tailspace client in this widget test.
+    await tester.runAsync(() async {
+      final Identity fakeIdentity = await identities.add(
+        IdentityRequest(host: env.client.identity.host),
+      );
+      await identityClient.activate(fakeIdentity.id);
+    });
+    final Post post = samplePost(id: 6056).copyWith(
+      description: 'A Tale of Tails - Chapter 8\n\n161 pages',
+      createdAt: DateTime.utc(2026, 12, 8),
+    );
+    const FeedItem item = FeedItem(
+      title: 'A Tale of Tails - Chapter 8',
+      link: 'https://tailspace.com/c/A%20Tale%20of%20Tails#page-pageNew',
+      summary: 'Comic update',
+      feedTitle: 'Tailspace feed',
+      feedUrl: 'tailspace://feed',
+    );
+    final List<String> resolvedLinks = [];
+    await tester.pumpWidget(
+      wrap(
+        Scaffold(
+          body: FeedItemCard(
+            item: item,
+            resolveLink: (String link, {String? furAffinityCookie}) async {
+              resolvedLinks.add(link);
+              return PublicationLinkResolved(
+                post: post,
+                host: 'tailspace.com',
+                kind: 'tailspace',
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    await env.settle(tester);
+    await tester.tap(find.text('Comic update'));
+    await tester.pumpAndSettle();
+    expect(find.text('Open post'), findsOneWidget);
+    expect(find.text('Open pool'), findsOneWidget);
+
+    await tester.tap(find.text('Open post'));
+    await env.settle(tester);
+    expect(resolvedLinks.single, item.link);
+    expect(find.byType(PostDetail), findsOneWidget);
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Comic update'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open pool'));
+    await pumpUntil(
+      tester,
+      () async =>
+          resolvedLinks.length == 2 &&
+          find.byType(TailspacePoolReaderPage).evaluate().isNotEmpty,
+    );
+    expect(resolvedLinks.last, 'https://tailspace.com/c/A%20Tale%20of%20Tails');
+    expect(find.byType(TailspacePoolReaderPage), findsOneWidget);
   });
 }

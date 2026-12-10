@@ -388,7 +388,10 @@ class _YerfArtistPoolPageState extends State<YerfArtistPoolPage> {
                           itemCount: posts.length,
                           itemBuilder: (context, i) {
                             final Post post = posts[i];
-                            final String? url = post.preview ?? post.sample;
+                            // Reader pages are large: sample/full, never the
+                            // small gallery thumbnail stretched wide.
+                            final String? url =
+                                post.sample ?? post.file ?? post.preview;
                             return InkWell(
                               onTap: () => pushPostListDetailGallery(
                                 context,
