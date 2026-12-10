@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:collection/collection.dart';
 import 'package:e1547/shared/data/nsfw_switch.dart';
 
@@ -49,11 +51,100 @@ bool isTailspaceHost(String host) {
   return name == 'tailspace.com';
 }
 
+/// Plain text of a Tailspace description.
+///
+/// Post descriptions are served as tiptap/ProseMirror JSON
+/// (`{"type":"doc","content":[{"type":"paragraph",...}]}`),
+/// as a JSON string in the feed and sometimes as a decoded
+/// map; showing that raw JSON on feed cards was phone
+/// evidence 2026-12-10 (capture 1000115323). Comic
+/// descriptions are plain text and pass through unchanged:
+/// only a value that parses as a tiptap doc is flattened.
+/// Paragraphs/headings keep a blank line, list items and
+/// hard breaks keep a line, mentions keep their label.
+String tailspaceDescriptionText(Object? value) {
+  Object? doc = value;
+  if (value is String) {
+    final String text = value.trim();
+    if (!text.startsWith('{')) return text;
+    try {
+      doc = jsonDecode(text);
+    } on Object {
+      return text;
+    }
+  }
+  if (doc is! Map) return value?.toString().trim() ?? '';
+  final Map<dynamic, dynamic> root = doc;
+  if (root['type'] != 'doc' && root['content'] is! List) {
+    return value is String ? value.trim() : '';
+  }
+  final StringBuffer out = StringBuffer();
+  void blockBreak() {
+    final String current = out.toString();
+    if (current.isEmpty || current.endsWith('\n\n')) return;
+    out.write(current.endsWith('\n') ? '\n' : '\n\n');
+  }
+
+  void walk(Object? node) {
+    if (node is List) {
+      for (final Object? child in node) {
+        walk(child);
+      }
+      return;
+    }
+    if (node is! Map) return;
+    final String type = '${node['type'] ?? ''}';
+    if (type == 'text') {
+      out.write('${node['text'] ?? ''}');
+      return;
+    }
+    if (type == 'hardBreak' || type == 'hard_break') {
+      out.write('\n');
+      return;
+    }
+    if (type == 'mention') {
+      final Object? attrs = node['attrs'];
+      if (attrs is Map) {
+        final Object? label = attrs['label'] ?? attrs['id'] ?? attrs['name'];
+        if (label != null && '$label'.isNotEmpty) out.write('@$label');
+      }
+      return;
+    }
+    const Set<String> blocks = {
+      'paragraph',
+      'heading',
+      'blockquote',
+      'listItem',
+      'list_item',
+      'codeBlock',
+      'code_block',
+    };
+    if (blocks.contains(type)) blockBreak();
+    walk(node['content']);
+    if (blocks.contains(type)) blockBreak();
+  }
+
+  walk(root['content']);
+  return out
+      .toString()
+      .replaceAll(RegExp(r'[ \t]+\n'), '\n')
+      .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+      .trim();
+}
+
 String tailspaceComicUrl(String title) =>
     '$tailspaceBaseUrl/c/${Uri.encodeComponent(title)}';
 
 String tailspaceArtistUrl(String name) =>
     '$tailspaceBaseUrl/artist/${Uri.encodeComponent(name)}';
+
+/// Public user profile (HAR 2026-12-10: `/user/<name>`,
+/// data from `/user/<name>.data`).
+String tailspaceArtistCollectionUrl(String artist, int collectionId) =>
+    '${tailspaceArtistUrl(artist)}?tab=gallery&collection=$collectionId';
+
+String tailspaceUserUrl(String username) =>
+    '$tailspaceBaseUrl/user/${Uri.encodeComponent(username)}';
 
 String tailspaceSavedComicsUrl(String username, {int page = 1}) =>
     '$tailspaceBaseUrl/user/${Uri.encodeComponent(username)}'
@@ -154,31 +245,109 @@ String? tailspaceComicUrlForId(int comicId) => _tailspaceComicUrls[comicId];
   return (path: '/api/toggle-bookmark.data', field: 'comicId', id: id);
 }
 
+/// Decodes the turbo-stream slot table Tailspace serves for
+/// `.data` routes: objects are `{"_<keySlot>": <valueSlot>}`,
+/// lists hold slot indexes, dates are `["D", <epochMs>]`, and
+/// negative slots are undefined/null.
+Object? decodeTailspaceSlots(List<dynamic> slots) {
+  final Map<int, Object?> memo = {};
+  Object? decodeSlot(int index) {
+    if (index < 0 || index >= slots.length) return null;
+    if (memo.containsKey(index)) return memo[index];
+    final Object? raw = slots[index];
+    Object? value;
+    if (raw is Map) {
+      final Map<String, Object?> map = {};
+      memo[index] = map;
+      for (final MapEntry<dynamic, dynamic> entry in raw.entries) {
+        final String keyRef = '${entry.key}';
+        final int? keySlot = keyRef.startsWith('_')
+            ? int.tryParse(keyRef.substring(1))
+            : null;
+        final Object? key = keySlot == null ? keyRef : decodeSlot(keySlot);
+        final Object? valueRef = entry.value;
+        map['$key'] = valueRef is int ? decodeSlot(valueRef) : valueRef;
+      }
+      value = map;
+    } else if (raw is List) {
+      if (raw.length == 2 && raw.first == 'D' && raw.last is num) {
+        value = DateTime.fromMillisecondsSinceEpoch(
+          (raw.last as num).toInt(),
+          isUtc: true,
+        );
+      } else {
+        final List<Object?> list = [];
+        memo[index] = list;
+        for (final Object? element in raw) {
+          list.add(element is int ? decodeSlot(element) : element);
+        }
+        value = list;
+      }
+    } else {
+      value = raw;
+    }
+    memo[index] = value;
+    return value;
+  }
+
+  return decodeSlot(0);
+}
+
 /// Parsed like/bookmark toggle answer fields, when served.
-/// The `.data` answers are turbo-stream slot tables (HAR
-/// 2026-12-10): liked rides the success slot, likeCount the
-/// trailing slot after its key.
-({bool? liked, int? likeCount}) tailspaceLikeResult(Object? payload) {
-  if (payload is String) {
-    final RegExpMatch? match = RegExp(
-      r'"success",(true|false),"error",\{[^}]+\},"liked","likeCount",(\d+)',
-    ).firstMatch(payload);
-    if (match == null) return (liked: null, likeCount: null);
-    return (
-      liked: match.group(1) == 'true',
-      likeCount: int.tryParse(match.group(2)!),
-    );
+/// The `.data` answers are turbo-stream slot tables (HARs
+/// 2026-12-10): post like answers
+/// `data: {success, error, data: {liked, likeCount}}` — note
+/// `success` stays true on unlike while `liked` goes false, so
+/// the two must not be conflated — and comic bookmark answers
+/// only `{success, error, data: null}`, with no bookmarked
+/// state or count to read back.
+({bool? liked, int? likeCount, bool? success}) tailspaceLikeResult(
+  Object? payload,
+) {
+  Object? decoded = payload;
+  if (decoded is String) {
+    try {
+      decoded = jsonDecode(decoded);
+    } on Object {
+      return (liked: null, likeCount: null, success: null);
+    }
   }
-  if (payload is List) {
-    return tailspaceLikeResult(payload.toString());
+  if (decoded is List) decoded = decodeTailspaceSlots(decoded);
+
+  bool? success;
+  Map<dynamic, dynamic>? toggle;
+  void visit(Object? value) {
+    if (value is Map) {
+      if (success == null && value['success'] is bool) {
+        success = value['success'] as bool;
+      }
+      if (toggle == null &&
+          (value.containsKey('liked') ||
+              value.containsKey('bookmarked') ||
+              value.containsKey('isBookmarked'))) {
+        toggle = value;
+      }
+      for (final Object? child in value.values) {
+        visit(child);
+      }
+    } else if (value is List) {
+      for (final Object? child in value) {
+        visit(child);
+      }
+    }
   }
-  if (payload is! Map) return (liked: null, likeCount: null);
+
+  visit(decoded);
+  final Map<dynamic, dynamic>? map =
+      toggle ?? (decoded is Map ? decoded : null);
+  if (map == null) return (liked: null, likeCount: null, success: success);
   final Object? liked =
-      payload['liked'] ?? payload['bookmarked'] ?? payload['isBookmarked'];
-  final Object? count = payload['likeCount'] ?? payload['likes'];
+      map['liked'] ?? map['bookmarked'] ?? map['isBookmarked'];
+  final Object? count = map['likeCount'] ?? map['likes'];
   return (
     liked: liked is bool ? liked : null,
     likeCount: count is num ? count.toInt() : null,
+    success: success,
   );
 }
 
@@ -216,7 +385,7 @@ class TailspaceLink {
     this.postId,
   });
 
-  /// `comic`, `artist` or `post`.
+  /// `comic`, `artist`, `user` or `post`.
   final String kind;
   final String? title;
   final String? username;
@@ -224,6 +393,7 @@ class TailspaceLink {
 
   String get url => switch (kind) {
     'artist' => tailspaceArtistUrl(username!),
+    'user' => tailspaceUserUrl(username!),
     'post' => tailspacePostUrl(username!, postId!),
     _ => tailspaceComicUrl(title!),
   };
@@ -243,6 +413,9 @@ TailspaceLink? parseTailspaceLink(String link) {
   if (segments.length == 2 && segments[0] == 'artist') {
     return TailspaceLink(kind: 'artist', username: segments[1]);
   }
+  if (segments.length == 2 && segments[0] == 'user') {
+    return TailspaceLink(kind: 'user', username: segments[1]);
+  }
   if (segments.length == 4 &&
       segments[0] == 'artist' &&
       segments[2] == 'post') {
@@ -254,13 +427,98 @@ TailspaceLink? parseTailspaceLink(String link) {
   return null;
 }
 
+/// Gallery search query for a Tailspace browse/home/favorites
+/// link (HARs 2026-12-10), or null when the link is not a
+/// Gallery surface. The personal feed (`/browse-feed`) is a
+/// Feeds surface, not Gallery, and account settings such as
+/// the tag blacklist never resolve in-app. Page parameters
+/// are dropped: Gallery pagination starts at page 1.
+String? tailspaceGalleryQueryFromLink(String link) {
+  final Uri? uri = Uri.tryParse(link.trim());
+  if (uri == null || uri.host.isEmpty) return null;
+  if (uri.scheme != 'http' && uri.scheme != 'https') return null;
+  if (!isTailspaceHost(uri.host)) return null;
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  if (segments.isNotEmpty && segments.last.endsWith('.data')) {
+    segments[segments.length - 1] = segments.last.substring(
+      0,
+      segments.last.length - '.data'.length,
+    );
+    if (segments.last.isEmpty) segments.removeLast();
+  }
+  if (segments.isEmpty) return 'tailspace:home';
+  if (segments.length == 2 &&
+      segments[0] == 'artist' &&
+      uri.queryParameters['collection'] != null) {
+    final int? collection = int.tryParse(uri.queryParameters['collection']!);
+    if (collection != null && collection > 0) {
+      return 'user:${segments[1]} collection:$collection';
+    }
+    return null;
+  }
+  if (segments.length >= 3 &&
+      segments[0] == 'user' &&
+      segments[2] == 'liked' &&
+      (segments.length == 3 ||
+          segments[3] == 'comics' ||
+          segments[3] == 'posts')) {
+    return 'fav:${segments[1]}';
+  }
+  if (segments.length != 1 ||
+      (segments[0] != 'browse' && segments[0] != 'browse-posts')) {
+    return null;
+  }
+  final bool posts = segments[0] == 'browse-posts';
+  final List<String> tokens = [];
+  final Map<String, List<String>> params = uri.queryParametersAll;
+  for (final String search in params['search'] ?? const <String>[]) {
+    final String word = search.trim().replaceAll(RegExp(r'\s+'), '_');
+    if (word.isNotEmpty) tokens.add(word);
+  }
+  for (final String tag in params['tag'] ?? const <String>[]) {
+    if (tag.trim().isNotEmpty) tokens.add('tag:${tag.trim()}');
+  }
+  for (final String tag in params['excludeTag'] ?? const <String>[]) {
+    if (tag.trim().isNotEmpty) tokens.add('-tag:${tag.trim()}');
+  }
+  for (final String category in params['c'] ?? const <String>[]) {
+    if (category.trim().isNotEmpty) {
+      tokens.add('category:${category.trim().toLowerCase()}');
+    }
+  }
+  final String? rating = params['rating']?.firstOrNull;
+  if (rating == 'safe' || params['sfwOnly']?.firstOrNull == 'true') {
+    tokens.add('rating:q');
+  } else if (rating == 'explicit') {
+    tokens.add('rating:e');
+  }
+  if (params['finishedOnly']?.firstOrNull == 'true') {
+    tokens.add('finished:true');
+  }
+  final String? order = switch (params['sort']?.firstOrNull) {
+    'trending' => 'order:trending',
+    'score-(popularity)' => 'order:popularity',
+    'average-score (quality)' => 'order:quality',
+    'your-score' => 'order:your_score',
+    'most-pages' => 'order:most_pages',
+    'fewest-pages' => 'order:fewest_pages',
+    'random' => 'order:random',
+    'most-liked' => 'order:most_liked',
+    _ => null,
+  };
+  tokens.add(order ?? (posts ? 'order:recent' : 'order:updated'));
+  return tokens.join(' ');
+}
+
 String tailspaceNormalizeTag(String value) => value
     .trim()
     .toLowerCase()
     .replaceAll(RegExp(r'[^a-z0-9]+'), '_')
     .replaceAll(RegExp(r'^_+|_+$'), '');
 
-enum TailspaceQueryKind { browse, artist, comic, children, favorites }
+enum TailspaceQueryKind { browse, home, artist, comic, children, favorites }
 
 /// Tag name -> numeric id learned from links Tailspace itself
 /// serves (detail chips, browse links): tag search is
@@ -281,7 +539,11 @@ class TailspaceSearchQuery {
     this.text = '',
     this.artist,
     this.comicId,
+    this.collectionId,
+    this.finishedOnly = false,
     this.tagIds = const [],
+    this.tagNames = const [],
+    this.categories = const [],
     this.rating,
     this.sort,
     this.excludeTagIds = const [],
@@ -292,17 +554,28 @@ class TailspaceSearchQuery {
   final String text;
   final String? artist;
   final int? comicId;
+  final int? collectionId;
+  final bool finishedOnly;
   final List<int> tagIds;
+  final List<String> tagNames;
   int? get tagId => tagIds.firstOrNull;
+
+  /// Comic categories (`Male`, `Female`, `Intersex`, `Mix`).
+  /// Selecting more than one sums them: browse repeats
+  /// `c=<Category>` once per selected category (HAR
+  /// 2026-12-10, one HAR per category).
+  final List<String> categories;
 
   /// `q` (Safe-ish only) or `e` (Explicit only, filtered
   /// client-side); never `s` — the source has no Safe tier.
   final String? rating;
   final String? sort;
 
-  /// Ephemeral repeated `excludeTag=<id>` for known ids, plus
-  /// unknown excluded names filtered locally. Never a written
-  /// account blacklist.
+  /// Ephemeral repeated `excludeTag=<id>` for known ids.
+  /// Unknown excluded names are sent to posts by name (HAR
+  /// 2026-12-10: `browse-posts.data?excludeTag=solo`) and
+  /// filtered locally for comics. Never a written account
+  /// blacklist.
   final List<int> excludeTagIds;
   int? get excludeTagId => excludeTagIds.firstOrNull;
   final List<String> excludeTagNames;
@@ -315,15 +588,23 @@ class TailspaceSearchQuery {
 /// `tag:<id>` uses the site tag filter and other `tag:` values
 /// fall back to text search (name-to-id lookup would need the
 /// disallowed `/api/`); `parent:<id>` lists comic pages;
-/// `rating:q` is Safe-ish only and `rating:e` Explicit only.
+/// `category:male|female|intersex|mix` filters comics and
+/// repeated categories sum (`category:male category:female`
+/// or `category:male,female`); `rating:q` is Safe-ish only
+/// and `rating:e` Explicit only.
 TailspaceSearchQuery tailspaceSearchQuery(String tags) {
   final List<String> words = [];
   String? artist;
   int? comicId;
+  int? collectionId;
+  bool finishedOnly = false;
   int? parentId;
   final List<int> tagIds = [];
+  final List<String> tagNames = [];
+  final List<String> categories = [];
   String? rating;
   String? sort;
+  bool home = false;
   final List<int> excludeTagIds = [];
   final List<String> excludeTagNames = [];
 
@@ -352,6 +633,13 @@ TailspaceSearchQuery tailspaceSearchQuery(String tags) {
         lower.startsWith('uploader:')) {
       final String name = value(token).replaceFirst('@', '');
       if (name.isNotEmpty) artist = name;
+    } else if (lower == 'finished:true' ||
+        lower == 'finished:only' ||
+        lower == 'status:finished' ||
+        lower == 'tailspace:finished') {
+      finishedOnly = true;
+    } else if (lower.startsWith('collection:') || lower.startsWith('folder:')) {
+      collectionId = int.tryParse(token.substring(token.indexOf(':') + 1));
     } else if (lower.startsWith('parent:')) {
       parentId = int.tryParse(token.substring('parent:'.length));
     } else if (lower.startsWith('id:')) {
@@ -363,14 +651,32 @@ TailspaceSearchQuery tailspaceSearchQuery(String tags) {
         tagIds.add(numeric);
       } else if (name.isNotEmpty) {
         final int? resolved = tailspaceTagIdForName(name);
-        if (resolved != null) tagIds.add(resolved);
-        if (resolved == null) {
-          throw TailspaceException(
-            'Tailspace tag "$name" has no known numeric id yet. '
-            'Open a comic or post carrying that tag first so its '
-            'served tag link can be learned, or search the word '
-            'as plain text.',
-          );
+        if (resolved != null) {
+          tagIds.add(resolved);
+        } else {
+          // HAR 2026-12-10: opening a post tag reads
+          // `browse-posts.data?tag=suit` — posts filter by
+          // tag name, comics by numeric id.
+          tagNames.add(name);
+        }
+      }
+    } else if (lower.startsWith('category:')) {
+      for (final String name
+          in lower.substring('category:'.length).split(',')) {
+        final String? category = switch (name.trim()) {
+          'male' => 'Male',
+          'female' => 'Female',
+          'intersex' => 'Intersex',
+          'mix' => 'Mix',
+          // All is the unfiltered default: no `c` parameter.
+          'all' || '' => null,
+          _ => throw TailspaceException(
+            'Tailspace comic category "$name" is not one of '
+            'male, female, intersex or mix.',
+          ),
+        };
+        if (category != null && !categories.contains(category)) {
+          categories.add(category);
         }
       }
     } else if (lower.startsWith('rating:')) {
@@ -381,7 +687,12 @@ TailspaceSearchQuery tailspaceSearchQuery(String tags) {
           '(rating:q) or Explicit (rating:e).',
         );
       }
-      if (name == 'q' || name == 'questionable') rating = 'q';
+      if (name == 'q' ||
+          name == 'questionable' ||
+          name == 'safe-ish' ||
+          name == 'safe_ish') {
+        rating = 'q';
+      }
       if (name == 'e' || name == 'explicit') rating = 'e';
     } else if (lower.startsWith('fav:')) {
       final String name = value(token).replaceFirst('@', '');
@@ -391,6 +702,8 @@ TailspaceSearchQuery tailspaceSearchQuery(String tags) {
           artist: name,
         );
       }
+    } else if (lower == 'tailspace:home') {
+      home = true;
     } else if (lower.startsWith('order:')) {
       final String name = lower.substring('order:'.length);
       sort = switch (name) {
@@ -401,9 +714,28 @@ TailspaceSearchQuery tailspaceSearchQuery(String tags) {
         'hot' ||
         'popular' => 'score-(popularity)',
         'quality' => 'average-score (quality)',
+        // HAR 2026-12-10: comics Your score is
+        // `browse.data?sort=your-score` (comics only).
+        'your_score' || 'your-score' || 'yourscore' => 'your-score',
+        // HAR 2026-12-10: Trending is a sort on both the
+        // comics browse and the posts browse
+        // (`browse-posts.data?sort=trending`).
         'trending' => 'trending',
-        'pages' || 'most_pages' => 'most-pages',
-        'fewest_pages' => 'fewest-pages',
+        // HAR 2026-12-10: posts Most liked is
+        // `browse-posts.data?sort=most-liked` (posts only).
+        'most_liked' || 'most-liked' || 'likes' || 'liked' => 'most-liked',
+        // HAR 2026-12-10: Updated is the comics browse
+        // default and Recent is the posts browse default;
+        // both send no `sort` parameter at all.
+        'updated' || 'recent' || 'new' || 'newest' => null,
+        // HAR 2026-12-10: comics Most pages is
+        // `browse.data?sort=most-pages` (comics only).
+        'pages' || 'most_pages' || 'most-pages' => 'most-pages',
+        // HAR 2026-12-10: comics Fewest pages is
+        // `browse.data?sort=fewest-pages` (comics only).
+        'fewest_pages' || 'fewest-pages' => 'fewest-pages',
+        // HAR 2026-12-10: comics Random is
+        // `browse.data?sort=random` (comics only).
         'random' => 'random',
         _ => null,
       };
@@ -424,10 +756,15 @@ TailspaceSearchQuery tailspaceSearchQuery(String tags) {
       comicId: comicId,
     );
   }
+  if (home) {
+    return const TailspaceSearchQuery(kind: TailspaceQueryKind.home);
+  }
   if (artist != null) {
     return TailspaceSearchQuery(
       kind: TailspaceQueryKind.artist,
       artist: artist,
+      collectionId: collectionId,
+      categories: categories,
       rating: rating,
     );
   }
@@ -435,6 +772,9 @@ TailspaceSearchQuery tailspaceSearchQuery(String tags) {
     kind: TailspaceQueryKind.browse,
     text: words.join(' '),
     tagIds: tagIds,
+    tagNames: tagNames,
+    finishedOnly: finishedOnly,
+    categories: categories,
     rating: rating,
     sort: sort,
     excludeTagIds: excludeTagIds,
@@ -442,48 +782,123 @@ TailspaceSearchQuery tailspaceSearchQuery(String tags) {
   );
 }
 
+/// Sort slugs verified on only one Tailspace surface. A
+/// merged Gallery search reads posts and comics together,
+/// so a comics-only sort must not be sent to
+/// `browse-posts` (and vice versa); that surface keeps its
+/// default order instead. Trending and the defaults are
+/// shared by both surfaces.
+const Set<String> _tailspaceComicsOnlySorts = {
+  'score-(popularity)',
+  'average-score (quality)',
+  'your-score',
+  'most-pages',
+  'fewest-pages',
+  'random',
+};
+const Set<String> _tailspacePostsOnlySorts = {'most-liked'};
+
+String? _tailspaceSortForSurface(String? sort, {required bool posts}) {
+  if (sort == null) return null;
+  if (posts && _tailspaceComicsOnlySorts.contains(sort)) return null;
+  if (!posts && _tailspacePostsOnlySorts.contains(sort)) return null;
+  return sort;
+}
+
+/// Posts rating filter (HAR 2026-12-10): Safe-ish is
+/// `rating=safe` and Explicit is `rating=explicit` on
+/// `browse-posts`, unlike comics' `sfwOnly=true`. NSFW off
+/// forces Safe-ish ephemerally, never an account setting.
+String? _tailspacePostsRating(TailspaceSearchQuery query) {
+  if (query.rating == 'q' || nsfwHiddenSwitch.value) return 'safe';
+  if (query.rating == 'e') return 'explicit';
+  return null;
+}
+
 Map<String, dynamic> tailspacePostsQueryParameters({
   required TailspaceSearchQuery query,
   required int page,
-}) => tailspaceBrowseQueryParameters(query: query, page: page);
+}) => {
+  if (page > 1) 'page': page,
+  if (query.text.isNotEmpty) 'search': query.text,
+  if (query.tagIds.isNotEmpty || query.tagNames.isNotEmpty)
+    'tag': [...query.tagIds, ...query.tagNames],
+  // Categories belong to the comics search only.
+  if (_tailspacePostsRating(query) != null)
+    'rating': _tailspacePostsRating(query),
+  if (_tailspaceSortForSurface(query.sort, posts: true) != null)
+    'sort': _tailspaceSortForSurface(query.sort, posts: true),
+  if (query.excludeTagIds.isNotEmpty || query.excludeTagNames.isNotEmpty)
+    'excludeTag': [...query.excludeTagIds, ...query.excludeTagNames],
+};
 
 Map<String, dynamic> tailspaceBrowseQueryParameters({
   required TailspaceSearchQuery query,
   required int page,
 }) => {
-  'page': page,
+  // HAR 2026-12-10: first browse page omits `page`; page 2+
+  // sends it explicitly.
+  if (page > 1) 'page': page,
   if (query.text.isNotEmpty) 'search': query.text,
   if (query.tagIds.isNotEmpty) 'tag': query.tagIds,
+  if (query.categories.isNotEmpty) 'c': query.categories,
+  if (query.finishedOnly) 'finishedOnly': 'true',
   // NSFW off: ephemeral sfwOnly=true query (never an account
   // setting); local explicit filter stays as backup.
   if (query.rating == 'q' || nsfwHiddenSwitch.value) 'sfwOnly': 'true',
-  if (query.sort != null) 'sort': query.sort,
+  if (_tailspaceSortForSurface(query.sort, posts: false) != null)
+    'sort': _tailspaceSortForSurface(query.sort, posts: false),
   if (query.excludeTagIds.isNotEmpty) 'excludeTag': query.excludeTagIds,
 };
 
-/// Browse/posts URL with repeated `tag=`/`excludeTag=`
-/// parameters (Okami: `browse?tag=5&tag=62`), never collapsed
-/// to one value or a list form.
+/// Browse/posts URL with repeated `tag=`/`excludeTag=`/`c=`
+/// parameters (Okami: `browse?tag=5&tag=62`; categories sum
+/// as `browse?c=Mix&c=Male`), never collapsed to one value
+/// or a list form.
 String tailspaceBrowseUrl(
   String base, {
   required TailspaceSearchQuery query,
   required int page,
 }) {
-  final List<String> parts = ['page=$page'];
+  final bool posts = Uri.parse(base).pathSegments.contains('browse-posts');
+  final List<String> parts = [if (page > 1) 'page=$page'];
   if (query.text.isNotEmpty) {
     parts.add('search=${Uri.encodeQueryComponent(query.text)}');
   }
   for (final int id in query.tagIds) {
     parts.add('tag=$id');
   }
-  if (query.rating == 'q' || nsfwHiddenSwitch.value) {
+  if (posts) {
+    for (final String name in query.tagNames) {
+      parts.add('tag=${Uri.encodeQueryComponent(name)}');
+    }
+  }
+  if (!posts && query.finishedOnly) parts.add('finishedOnly=true');
+  if (!posts) {
+    for (final String category in query.categories) {
+      parts.add('c=${Uri.encodeQueryComponent(category)}');
+    }
+  }
+  if (posts) {
+    final String? rating = _tailspacePostsRating(query);
+    if (rating != null) parts.add('rating=$rating');
+  } else if (query.rating == 'q' || nsfwHiddenSwitch.value) {
     parts.add('sfwOnly=true');
   }
-  if (query.sort != null) {
-    parts.add('sort=${Uri.encodeQueryComponent(query.sort!)}');
+  final String? sort = _tailspaceSortForSurface(query.sort, posts: posts);
+  if (sort != null) {
+    parts.add('sort=${Uri.encodeQueryComponent(sort)}');
   }
   for (final int id in query.excludeTagIds) {
     parts.add('excludeTag=$id');
   }
-  return '$base?${parts.join('&')}';
+  if (posts) {
+    // HAR 2026-12-10: posts exclude by tag name too
+    // (`browse-posts.data?excludeTag=solo`); comics keep
+    // numeric ids only and filter unknown names locally.
+    for (final String name in query.excludeTagNames) {
+      parts.add('excludeTag=${Uri.encodeQueryComponent(name)}');
+    }
+  }
+  return parts.isEmpty ? base : '$base?${parts.join('&')}';
 }

@@ -851,13 +851,70 @@ class UserClient {
       );
     }
     if (_isDeviantArt) {
-      // The RSS backend has no user list or user search endpoint
-      // (only galleries by username), so user lists cannot be
-      // loaded.
-      throw UnsupportedError(
-        'User lists are not available on DeviantArt in the app: the '
-        'backend has no user search endpoint.',
-      );
+      // Website artist/group search (HAR 2026-12-10, dragon):
+      // Deviants and Groups are profile search, so they serve
+      // the existing user search/autocomplete surface. Both
+      // categories are merged and de-duplicated by username;
+      // only username/avatar/id are read. No OAuth token or
+      // cookie is sent.
+      final String q =
+          (query?['search[name_matches]']?.toString() ??
+                  query?['q']?.toString() ??
+                  '')
+              .replaceAll('*', '')
+              .trim();
+      if (q.isEmpty) return [];
+      final int offset = ((page ?? 1) - 1) * deviantArtWebSearchPageSize;
+      final List<PartialUser> result = [];
+      final Set<String> seen = {};
+      for (final String category in const ['artists', 'groups']) {
+        final DeviantArtWebSearchCategory config =
+            deviantArtWebSearchCategories[category]!;
+        try {
+          final Response response = await dio.get(
+            'https://www.deviantart.com/_puppy/dabrowse/search/'
+            '${config.endpoint}',
+            queryParameters: {
+              'q': q,
+              'cursor': deviantArtWebSearchCursor(offset, config.contentGroup),
+            },
+            options: Options(
+              headers: {
+                'Accept': 'application/json',
+                'Referer':
+                    'https://www.deviantart.com${config.refererPath}'
+                    '?q=${Uri.encodeQueryComponent(q)}',
+              },
+            ),
+            cancelToken: cancelToken,
+          );
+          final Object? data = response.data;
+          final Object? users = data is Map
+              ? (data['users'] ?? data['groups'])
+              : null;
+          if (users is! List) continue;
+          for (final Object? item in users) {
+            final DeviantArtWebUser? user = deviantArtWebUserFromSearch(item);
+            if (user == null || !seen.add(user.username.toLowerCase())) {
+              continue;
+            }
+            result.add(
+              PartialUser(
+                id: user.id,
+                name: user.username,
+                avatarId: null,
+                avatarUrl: user.avatarUrl,
+              ),
+            );
+          }
+        } on DioException {
+          // Autocomplete must not break typing when the
+          // website search walls the app off.
+          continue;
+        }
+      }
+      final int max = (limit ?? result.length).clamp(0, result.length);
+      return result.take(max).toList();
     }
     if (_isYerf) {
       // Yerf has no user list endpoint in the app's sense: the

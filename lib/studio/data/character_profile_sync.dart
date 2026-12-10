@@ -338,9 +338,13 @@ CharacterProfileSyncResult parseFListCharacterHtml(
   final List<CharacterImage> images = [];
   final Set<String> seenImages = {};
   final String slug = name.toLowerCase().replaceAll(' ', '_');
+  // charimage/<id>.<ext> is the gallery file; inline
+  // description images render as charinline/<aa>/<bb>/<hash>
+  // (HAR character-open 2026-12-10).
   final RegExp charImagePattern = RegExp(
-    r'^https://static\.f-list\.net/images/charimage/\d+\.'
-    r'(?:jpg|jpeg|png|gif|webp)$',
+    r'^https://static\.f-list\.net/images/'
+    r'(?:charimage/\d+|charinline/[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]+)'
+    r'\.(?:jpg|jpeg|png|gif|webp)$',
     caseSensitive: false,
   );
   String? normalize(String raw) {
@@ -512,7 +516,14 @@ CharacterProfileSyncResult parseFListCharacterHtml(
     nsfwBlocks: sexual.isEmpty
         ? const []
         : [JournalBlock.heading('Sexual details'), JournalBlock.text(sexual)],
-    appearance: lines(['apparent age', 'build', 'height/length']),
+    appearance: lines([
+      'apparent age',
+      'build',
+      'height/length',
+      'eye color',
+      'fur/scale/skin color',
+    ]),
+    personality: info['personality'] ?? '',
     nsfwFetishes: fetishes,
     nsfwGenitals: info['genitals'] ?? '',
     nsfwAllowed: [
@@ -541,7 +552,22 @@ CharacterProfileSyncResult parseFListCharacterHtml(
 /// container's list items / links.
 Map<String, List<String>> _fListKinks(Document doc) {
   final Map<String, List<String>> result = {};
+  // Real profile structure (HAR character-open 2026-12-10):
+  // <td id="Character_FetishlistFave"><h3>Fave</h3>
+  // <a class="Character_Fetish ...">kink</a>… — an empty list
+  // (e.g. No with no kinks) must stay empty, never fall back
+  // to some other element whose text happens to be "No".
   for (final String key in const ['Fave', 'Yes', 'Maybe', 'No']) {
+    final Element? cell = doc.querySelector('#Character_Fetishlist$key');
+    if (cell != null) {
+      final List<String> items = [];
+      for (final Element item in cell.querySelectorAll('a.Character_Fetish')) {
+        final String text = item.text.trim().replaceFirst(RegExp(r'^\*'), '');
+        if (text.isNotEmpty && !items.contains(text)) items.add(text);
+      }
+      if (items.isNotEmpty) result[key] = items;
+      continue;
+    }
     for (final Element el in doc.querySelectorAll('div, td, th, span, b')) {
       if (el.text.trim() != key) continue;
       final Element? container = el.parent;
@@ -786,11 +812,21 @@ FListSearchResultsPage parseFListSearchHtml(String html, {String? baseUrl}) {
     avatar ??=
         'https://static.f-list.net/images/avatar/'
         '${Uri.encodeComponent(name.toLowerCase())}.png';
+    final List<String> browseInfo = [
+      for (final Element info in anchor.querySelectorAll(
+        '.CharacterBrowseInfo',
+      ))
+        if (info.text.trim().isNotEmpty) info.text.trim(),
+    ];
     final String text = anchor.text.trim();
     byName[key] = FListSearchResult(
       name: name,
       avatarUrl: avatar,
-      subtitle: text.isNotEmpty && text.toLowerCase() != key ? text : null,
+      subtitle: browseInfo.isNotEmpty
+          ? browseInfo.join(' · ')
+          : text.isNotEmpty && text.toLowerCase() != key
+          ? text
+          : null,
     );
   }
   String? nextUrl;
@@ -810,130 +846,221 @@ FListSearchResultsPage parseFListSearchHtml(String html, {String? baseUrl}) {
   );
 }
 
+/// A user's characters from one profile page (HAR
+/// flist-open-user 2026-12-10): opening a user lands on a
+/// character profile (`/c/<name>`); the sidebar
+/// #Character_InfoBox carries that character (.charname +
+/// .Character_PageAvatar) and .charbox lists the account's
+/// other characters as avatar+name profile links. Guestbook
+/// and other CharacterLinks are not the user's characters.
+List<FListSearchResult> parseFListUserCharactersHtml(
+  String html, {
+  required String name,
+}) {
+  final Document doc = parse(html);
+  final String title = doc.querySelector('title')?.text.trim() ?? '';
+  if (title.contains('Warning') || title.contains('Error 404')) {
+    throw CharacterProfileSyncException(
+      title.contains('Warning')
+          ? 'F-List showed its 18+ warning page instead of the '
+                'user profile. Reconnect the website session and '
+                'try again.'
+          : 'No character named "$name" on F-List.',
+    );
+  }
+  final Element? infoBox = doc.querySelector('#Character_InfoBox');
+  final String mainName =
+      infoBox?.querySelector('.charname')?.text.trim().isNotEmpty == true
+      ? infoBox!.querySelector('.charname')!.text.trim()
+      : name;
+  String? avatarOf(Element? scope) {
+    final String src =
+        scope?.querySelector('img')?.attributes['src']?.trim() ?? '';
+    if (!src.contains('/images/avatar/')) return null;
+    return Uri.parse('https://www.f-list.net/').resolve(src).toString();
+  }
+
+  final List<FListSearchResult> results = [
+    FListSearchResult(
+      name: mainName,
+      avatarUrl:
+          avatarOf(infoBox?.querySelector('.Character_PageAvatar')) ??
+          'https://static.f-list.net/images/avatar/'
+              '${Uri.encodeComponent(mainName.toLowerCase())}.png',
+      subtitle: 'User profile character',
+    ),
+  ];
+  final Set<String> seen = {mainName.toLowerCase()};
+  for (final Element anchor in doc.querySelectorAll('.charbox a[href]')) {
+    final String href = anchor.attributes['href'] ?? '';
+    final String? linked = parseFListProfileLink(
+      Uri.parse('https://www.f-list.net/').resolve(href).toString(),
+    );
+    if (linked == null || !seen.add(linked.toLowerCase())) continue;
+    // Link text carries the display casing; href may lowercase.
+    final String other = anchor.text.trim().isNotEmpty
+        ? anchor.text.trim()
+        : linked;
+    results.add(
+      FListSearchResult(
+        name: other,
+        avatarUrl:
+            avatarOf(anchor) ??
+            'https://static.f-list.net/images/avatar/'
+                '${Uri.encodeComponent(other.toLowerCase())}.png',
+        subtitle: 'Same user as $mainName',
+      ),
+    );
+  }
+  return results;
+}
+
+/// Loads a user's characters by character name or profile
+/// link, with the saved website session when connected
+/// (cookies only to f-list.net). Each result imports through
+/// the full profile importer, like search rows.
+Future<List<FListSearchResult>> fetchFListUserCharacters(
+  String input, {
+  Dio? dio,
+  String? cookieHeader,
+  String? userAgent,
+}) async {
+  final String trimmed = input.trim();
+  final String? name =
+      parseFListProfileLink(trimmed) ??
+      (trimmed.isNotEmpty && !trimmed.contains('/') ? trimmed : null);
+  if (name == null) {
+    throw const CharacterProfileSyncException(
+      'Type an F-List character name or paste a profile link '
+      '(https://www.f-list.net/c/character name).',
+    );
+  }
+  final Dio client = _fListClient(dio, userAgent);
+  try {
+    final Response<String> response = await client.get<String>(
+      fListProfileUrl(name),
+      options: Options(
+        responseType: ResponseType.plain,
+        headers: {HttpHeaders.cookieHeader: _fListCookieHeader(cookieHeader)},
+      ),
+    );
+    return parseFListUserCharactersHtml(response.data ?? '', name: name);
+  } on CharacterProfileSyncException {
+    rethrow;
+  } on DioException catch (e) {
+    throw CharacterProfileSyncException(_dioErrorMessage(e, name));
+  }
+}
+
+/// Your/My Characters (HARs flist-my-characters +
+/// flist-open-my-character 2026-12-10): character_list.php
+/// lists the signed-in account's own characters as
+/// a.ResultListing links `c/<name>` (no avatar in the row;
+/// opening one lands on its /c/<name> profile, importable
+/// like any other). Create character shares the class and
+/// is excluded by the profile-link check.
+const String fListMyCharactersUrl = 'https://www.f-list.net/character_list.php';
+
+List<FListSearchResult> parseFListMyCharactersHtml(String html) {
+  final Document doc = parse(html);
+  final String title = doc.querySelector('title')?.text.trim() ?? '';
+  if (title.contains('Warning') ||
+      html.contains('type="password"') ||
+      html.contains("type='password'")) {
+    throw const CharacterProfileSyncException(
+      'F-List Your characters need the saved website session. '
+      'Reconnect the F-List website session in Characters '
+      'sources and try again.',
+    );
+  }
+  final List<FListSearchResult> results = [];
+  final Set<String> seen = {};
+  for (final Element anchor in doc.querySelectorAll('a.ResultListing')) {
+    final String href = anchor.attributes['href'] ?? '';
+    final String? linked = parseFListProfileLink(
+      Uri.parse('https://www.f-list.net/').resolve(href).toString(),
+    );
+    if (linked == null || !seen.add(linked.toLowerCase())) continue;
+    final String name = anchor.text.trim().isNotEmpty
+        ? anchor.text.trim()
+        : linked;
+    results.add(
+      FListSearchResult(
+        name: name,
+        avatarUrl:
+            'https://static.f-list.net/images/avatar/'
+            '${Uri.encodeComponent(name.toLowerCase())}.png',
+        subtitle: 'Your character',
+      ),
+    );
+  }
+  return results;
+}
+
+Future<List<FListSearchResult>> fetchFListMyCharacters({
+  Dio? dio,
+  String? cookieHeader,
+  String? userAgent,
+}) async {
+  final Dio client = _fListClient(dio, userAgent);
+  try {
+    final Response<String> response = await client.get<String>(
+      fListMyCharactersUrl,
+      options: Options(
+        responseType: ResponseType.plain,
+        headers: {HttpHeaders.cookieHeader: _fListCookieHeader(cookieHeader)},
+      ),
+    );
+    return parseFListMyCharactersHtml(response.data ?? '');
+  } on CharacterProfileSyncException {
+    rethrow;
+  } on DioException catch (e) {
+    throw CharacterProfileSyncException(_dioErrorMessage(e, 'Your characters'));
+  }
+}
+
 /// The exact F-List character-search page (Okami, 2026-12-09).
 const String fListSearchUrl = 'https://www.f-list.net/search.php';
 
-/// Finds the site's own character-search form in [html]:
-/// returns its action URL, method, query field name and the
-/// form's default fields, or null when the page carries no
-/// search form (e.g. a login/warning page). The form is read
-/// from the served search.php page, never guessed: hidden
-/// fields and selected defaults ride along on submit, and the
-/// query goes into the best-scoring text field (search /
-/// character / name / query), so advanced-search forms with
-/// many filter fields still submit like the website does.
-({String action, String method, String field, Map<String, String> fields})?
-fListSearchForm(String html, {String? baseUrl}) {
-  final Document doc = parse(html);
-  final Uri base = Uri.parse(baseUrl ?? fListSearchUrl);
-  ({String action, String method, String field, Map<String, String> fields})?
-  best;
-  int bestScore = -1;
-  for (final Element form in doc.querySelectorAll('form')) {
-    final List<Element> inputs = form.querySelectorAll('input');
-    if (inputs.any(
-      (input) => (input.attributes['type'] ?? '').toLowerCase() == 'password',
-    )) {
-      continue;
-    }
-    final String action = form.attributes['action'] ?? '';
-    final String formHaystack =
-        '$action ${form.attributes['id'] ?? ''} '
-                '${form.attributes['class'] ?? ''} ${form.text}'
-            .toLowerCase();
-    if (formHaystack.contains('login') ||
-        formHaystack.contains('sign-in') ||
-        formHaystack.contains('signin')) {
-      continue;
-    }
-    int formScore = 0;
-    if (action.toLowerCase().contains('search.php')) formScore += 50;
-    if (formHaystack.contains('character search')) formScore += 40;
-    if (formHaystack.contains('search')) formScore += 20;
+/// The site's own character-search endpoint (HAR 2026-12-10,
+/// flist-search-stolas.har): search.php has no <form>; its JS
+/// POSTs offset/query/online_days here and renders the JSON
+/// `listing` (10 per page) with `total` and `error`.
+const String fListSearchEndpoint =
+    'https://www.f-list.net/json/searchCharacters2.json';
 
-    Element? fieldElement;
-    int fieldScore = -1;
-    void consider(Element element, String type) {
-      final String name = element.attributes['name'] ?? '';
-      if (name.isEmpty) return;
-      if (!const {'text', 'search', ''}.contains(type)) return;
-      final String id = element.attributes['id'] ?? '';
-      String label = '';
-      if (id.isNotEmpty) {
-        for (final Element candidate in doc.querySelectorAll('label')) {
-          if (candidate.attributes['for'] == id) label = candidate.text;
-        }
-      }
-      final String haystack =
-          '$name $id ${element.attributes['placeholder'] ?? ''} $label'
-              .toLowerCase();
-      int score = 0;
-      // search.php General section: a simple query goes to
-      // Name; Description / Custom kinks and the detail
-      // sections stay empty unless the query itself carries
-      // syntax for them.
-      if (label.trim().toLowerCase() == 'name' ||
-          haystack.contains('general name')) {
-        score += 120;
-      }
-      if (name.toLowerCase() == 'name') score += 110;
-      if (haystack.contains('search')) score += 100;
-      if (haystack.contains('character')) score += 90;
-      if (haystack.contains('name')) score += 80;
-      if (haystack.contains('description') ||
-          haystack.contains('custom kink')) {
-        score -= 60;
-      }
-      if (haystack.contains('query') || haystack.contains('keyword')) {
-        score += 70;
-      }
-      if (const {'q', 's'}.contains(name.toLowerCase())) score += 60;
-      if (score > fieldScore) {
-        fieldScore = score;
-        fieldElement = element;
-      }
-    }
-
-    for (final Element input in inputs) {
-      consider(input, (input.attributes['type'] ?? 'text').toLowerCase());
-    }
-    for (final Element area in form.querySelectorAll('textarea')) {
-      consider(area, 'text');
-    }
-    if (fieldElement == null) continue;
-    if (formScore == 0 && fieldScore < 70) continue;
-    final int score = formScore + fieldScore;
-    if (score <= bestScore) continue;
-
-    // Only hidden fields ride along: every optional filter
-    // (Description, Custom kinks, dates, Kinks, General/RP/
-    // Sexual/Contact details) stays empty for a simple query.
-    final Map<String, String> fields = {};
-    for (final Element input in inputs) {
-      final String name = input.attributes['name'] ?? '';
-      if (name.isEmpty) continue;
-      final String type = (input.attributes['type'] ?? 'text').toLowerCase();
-      if (type == 'hidden') fields[name] = input.attributes['value'] ?? '';
-    }
-    bestScore = score;
-    best = (
-      action: base.resolve(action.isEmpty ? base.path : action).toString(),
-      method: (form.attributes['method'] ?? 'get').toLowerCase(),
-      field: fieldElement!.attributes['name']!,
-      fields: fields,
+/// Builds the site's search query the way search.php's
+/// buildSearchQuery() does for its Name field: a plain query
+/// becomes `(name: (<escaped>))` with `:`, `(` and `)`
+/// backslash-escaped. A query that already carries advanced
+/// syntax (a field colon or grouping parentheses, per
+/// https://wiki.f-list.net/F-list_Search_Reference) is passed
+/// through unchanged. `kink:<words>` / `custom_fetish:<words>`
+/// (underscores become spaces) builds the site's kink field
+/// `(custom_fetish: (<words>))` (HAR flist-search-kink
+/// 2026-12-10; same endpoint/syntax in Gallery search).
+String fListSearchQuery(String query) {
+  final String trimmed = query.trim();
+  final RegExpMatch? kink = RegExp(
+    r'^(?:kink|custom_fetish):\s*\(?(.+?)\)?$',
+    caseSensitive: false,
+  ).firstMatch(trimmed);
+  if (kink != null) {
+    final String words = kink.group(1)!.replaceAll('_', ' ').trim();
+    final String escaped = words.replaceAllMapped(
+      RegExp(r'[:()]'),
+      (match) => '\\${match.group(0)}',
     );
+    return '(custom_fetish: ($escaped))';
   }
-  return best;
+  if (trimmed.contains(':') || trimmed.contains('(')) return trimmed;
+  final String escaped = trimmed.replaceAllMapped(
+    RegExp(r'[:()]'),
+    (match) => '\\${match.group(0)}',
+  );
+  return '(name: ($escaped))';
 }
 
-/// Searches F-List characters on the site's own search page
-/// (fListSearchUrl) with the saved website session, passing
-/// [query] through unchanged so the syntax from
-/// https://wiki.f-list.net/F-list_Search_Reference (fields,
-/// operators, filters) reaches the site exactly as typed.
-/// No other route is invented and no credentials are
-/// requested; exact profile import by name/link keeps
-/// working regardless.
 bool fListSearchUrlAllowed(String url) {
   final Uri? uri = Uri.tryParse(url);
   if (uri == null || uri.scheme != 'https') return false;
@@ -941,25 +1068,75 @@ bool fListSearchUrlAllowed(String url) {
     return false;
   }
   final String path = uri.path.toLowerCase();
-  return path == '/search.php' || path.contains('search');
+  return path == '/search.php' ||
+      path == '/json/searchcharacters2.json' ||
+      path.contains('search');
 }
 
-Future<FListSearchResultsPage> searchFListCharacters(
-  String query, {
-  Dio? dio,
-  String? nextUrl,
-  String? cookieHeader,
-}) async {
+/// Parses one searchCharacters2.json response into contact
+/// rows. [offset] is the page offset just loaded; the next
+/// page (offset + 10) is offered while it is below the
+/// site's `total`.
+FListSearchResultsPage parseFListSearchJson(
+  Object? data, {
+  required int offset,
+}) {
+  final Map<String, dynamic> json = data is String
+      ? (jsonDecode(data) as Map).cast<String, dynamic>()
+      : (data as Map).cast<String, dynamic>();
+  final String error = '${json['error'] ?? ''}'.trim();
+  if (error.isNotEmpty) {
+    throw CharacterProfileSyncException('F-List search failed: $error');
+  }
+  final List<dynamic> listing = json['listing'] as List<dynamic>? ?? const [];
+  final List<FListSearchResult> results = [];
+  final Set<String> seen = {};
+  for (final dynamic entry in listing) {
+    if (entry is! Map) continue;
+    final String name = '${entry['name'] ?? ''}'.trim();
+    if (name.isEmpty || !seen.add(name.toLowerCase())) continue;
+    final Map<dynamic, dynamic> properties =
+        entry['properties'] as Map<dynamic, dynamic>? ?? const {};
+    final List<String> subtitle = [
+      if ('${properties['species'] ?? ''}'.trim().isNotEmpty)
+        'Species: ${'${properties['species']}'.trim()}',
+      if (entry['last_online'] != null &&
+          '${entry['last_online']}'.trim().isNotEmpty &&
+          '${entry['last_online']}'.trim() != '0')
+        'Last Online: ${'${entry['last_online']}'.trim()}',
+    ];
+    results.add(
+      FListSearchResult(
+        name: name,
+        avatarUrl:
+            'https://static.f-list.net/images/avatar/'
+            '${Uri.encodeComponent(name.toLowerCase())}.png',
+        subtitle: subtitle.isEmpty ? null : subtitle.join(' · '),
+      ),
+    );
+  }
+  final int total = int.tryParse('${json['total'] ?? ''}') ?? results.length;
+  final int nextOffset = offset + 10;
+  return FListSearchResultsPage(
+    results: results,
+    nextUrl: listing.isNotEmpty && nextOffset < total
+        ? '$fListSearchEndpoint?offset=$nextOffset'
+        : null,
+  );
+}
+
+Dio _fListClient(Dio? dio, String? userAgent) {
   final Dio client =
       dio ??
       Dio(
         BaseOptions(
           headers: {
-            HttpHeaders.userAgentHeader: _browserUserAgent,
-            HttpHeaders.cookieHeader:
-                cookieHeader == null || cookieHeader.isEmpty
-                ? 'warning=1'
-                : 'warning=1; $cookieHeader',
+            // Present the agent the session was captured
+            // under when known, like other website sessions.
+            HttpHeaders.userAgentHeader:
+                (userAgent == null || userAgent.isEmpty)
+                ? _browserUserAgent
+                : userAgent,
           },
           connectTimeout: const Duration(seconds: 30),
           sendTimeout: const Duration(seconds: 30),
@@ -969,93 +1146,269 @@ Future<FListSearchResultsPage> searchFListCharacters(
   // Literal cookie transport: Cronet regenerates Cookie from
   // its own store and the saved session never reaches F-List.
   if (dio == null) client.httpClientAdapter = IOHttpClientAdapter();
-  Future<String> get(String url) async {
-    if (!fListSearchUrlAllowed(url)) {
+  return client;
+}
+
+String _fListCookieHeader(String? cookieHeader) =>
+    cookieHeader == null || cookieHeader.isEmpty
+    ? 'warning=1'
+    : 'warning=1; $cookieHeader';
+
+/// Searches F-List characters through the site's own
+/// searchCharacters2.json endpoint with the saved website
+/// session (cookies only to f-list.net). Plain queries go to
+/// the Name field exactly like search.php builds them;
+/// advanced syntax passes through unchanged. Pagination is
+/// the site's offset paging, 10 results per page, carried in
+/// [nextUrl].
+Future<FListSearchResultsPage> searchFListCharacters(
+  String query, {
+  Dio? dio,
+  String? nextUrl,
+  String? cookieHeader,
+  String? userAgent,
+}) async {
+  int offset = 0;
+  if (nextUrl != null) {
+    if (!fListSearchUrlAllowed(nextUrl)) {
       throw const CharacterProfileSyncException(
         'F-List search blocked a non-allowlisted URL.',
       );
     }
-    final Response<String> response = await client.get<String>(
-      url,
+    offset =
+        int.tryParse(Uri.parse(nextUrl).queryParameters['offset'] ?? '') ?? 0;
+  }
+  final Dio client = _fListClient(dio, userAgent);
+  try {
+    final Response<dynamic> response = await client.post<dynamic>(
+      fListSearchEndpoint,
+      data: {
+        'offset': '$offset',
+        'query': fListSearchQuery(query),
+        // search.php sends parseInt('') = NaN when its
+        // "Online since" field is empty (HAR-verified).
+        'online_days': 'NaN',
+      },
       options: Options(
-        responseType: ResponseType.plain,
+        contentType: Headers.formUrlEncodedContentType,
         headers: {
-          if (cookieHeader != null && cookieHeader.isNotEmpty)
-            HttpHeaders.cookieHeader: 'warning=1; $cookieHeader',
+          HttpHeaders.cookieHeader: _fListCookieHeader(cookieHeader),
+          'Referer': fListSearchUrl,
         },
       ),
     );
-    return response.data ?? '';
-  }
-
-  try {
-    if (nextUrl != null) {
-      return parseFListSearchHtml(await get(nextUrl), baseUrl: nextUrl);
-    }
-    final String page = await get(fListSearchUrl);
-    final form = fListSearchForm(page, baseUrl: fListSearchUrl);
-    if (form == null) {
-      final String lower = page.toLowerCase();
-      final bool warning =
-          lower.contains('f-list - warning') ||
-          lower.contains('may contain adult material');
-      final bool login =
-          lower.contains('type="password"') ||
-          lower.contains("type='password'");
-      throw CharacterProfileSyncException(
-        warning || login
-            ? 'F-List search.php answered with the '
-                  '${warning ? '18+ warning' : 'login'} page, so the '
-                  'saved website session was not accepted. '
-                  'Reconnect the F-List website session in '
-                  'Characters sources and try again; import by '
-                  'exact profile link still works.'
-            : cookieHeader == null || cookieHeader.isEmpty
-            ? 'F-List search.php did not expose character '
-                  'search without a session. Connect the F-List '
-                  'website session in Characters sources; '
-                  'import by exact profile link still works.'
-            : 'F-List search.php served no character-search '
-                  'form to your saved website session, so '
-                  'search could not run. Reconnect the website '
-                  'session and try again; import by exact '
-                  'profile link still works.',
-      );
-    }
-    if (!fListSearchUrlAllowed(form.action)) {
+    final Object? data = response.data;
+    if (data is String &&
+        (data.toLowerCase().contains('f-list - warning') ||
+            data.toLowerCase().contains('type="password"'))) {
       throw const CharacterProfileSyncException(
-        'F-List search blocked a non-allowlisted URL.',
+        'F-List search answered with the warning/login page, so '
+        'the saved website session was not accepted. Reconnect '
+        'the F-List website session in Characters sources and '
+        'try again; import by exact profile link still works.',
       );
     }
-    final Map<String, String> fields = {...form.fields, form.field: query};
-    final String html;
-    if (form.method == 'post') {
-      final Response<String> response = await client.post<String>(
-        form.action,
-        data: fields,
-        options: Options(
-          responseType: ResponseType.plain,
-          contentType: Headers.formUrlEncodedContentType,
-          headers: {
-            if (cookieHeader != null && cookieHeader.isNotEmpty)
-              HttpHeaders.cookieHeader: 'warning=1; $cookieHeader',
-          },
-        ),
-      );
-      html = response.data ?? '';
-    } else {
-      final Uri action = Uri.parse(form.action);
-      html = await get(
-        action
-            .replace(queryParameters: {...action.queryParameters, ...fields})
-            .toString(),
-      );
-    }
-    return parseFListSearchHtml(html, baseUrl: form.action);
+    return parseFListSearchJson(data, offset: offset);
   } on CharacterProfileSyncException {
     rethrow;
   } on DioException catch (e) {
     throw CharacterProfileSyncException(_dioErrorMessage(e, query));
+  }
+}
+
+/// F-List character lists (HARs 2026-12-10): recently
+/// created (`type=newest`) and recently updated
+/// (`type=edited`) characters from character_browse.php,
+/// 20 per page; plus the signed-in user's bookmarked
+/// characters (favorites) from the dedicated bookmarks.php
+/// section, whose JS loads getBookmarks.json 50 at a time
+/// by `offset`. The profile-summary bookmarks widget calls
+/// the same endpoint with amount=20 and carries no extra
+/// fields, so the dedicated section is the contract used.
+enum FListCharacterFeed {
+  created('newest', 'Recently created'),
+  updated('edited', 'Recently updated'),
+  bookmarks('bookmarks', 'Bookmarks');
+
+  const FListCharacterFeed(this.type, this.title);
+
+  final String type;
+  final String title;
+}
+
+const int fListBookmarksPageSize = 50;
+
+String fListCharacterFeedUrl(FListCharacterFeed feed, {int offset = 0}) =>
+    feed == FListCharacterFeed.bookmarks
+    ? 'https://www.f-list.net/json/getBookmarks.json'
+          '?offset=$offset&amount=$fListBookmarksPageSize'
+    : 'https://www.f-list.net/character_browse.php'
+          '?offset=$offset&type=${feed.type}';
+
+bool fListCharacterFeedUrlAllowed(String url, FListCharacterFeed feed) {
+  final Uri? uri = Uri.tryParse(url);
+  if (uri == null || uri.scheme != 'https') return false;
+  if (uri.host != 'f-list.net' && uri.host != 'www.f-list.net') {
+    return false;
+  }
+  final int? offset = int.tryParse(uri.queryParameters['offset'] ?? '');
+  if (offset == null || offset < 0) return false;
+  if (feed == FListCharacterFeed.bookmarks) {
+    return uri.path.toLowerCase() == '/json/getbookmarks.json' &&
+        uri.queryParameters['amount'] == '$fListBookmarksPageSize';
+  }
+  if (uri.path.toLowerCase() != '/character_browse.php') return false;
+  return uri.queryParameters['type'] == feed.type;
+}
+
+/// Parses one getBookmarks.json response into contact rows.
+/// Each entry carries `character_id`, display `name` and
+/// lowercase `friendlyname`; bookmarks.php links `c/<name>`
+/// and serves the avatar from `images/avatar/<name
+/// lowercased>.png`. `count` is the number returned on this
+/// page (not a total), so a next page exists only after a
+/// full page of [fListBookmarksPageSize].
+FListSearchResultsPage parseFListBookmarksJson(
+  Object? data, {
+  required int offset,
+}) {
+  final Object? decoded = data is String ? jsonDecode(data) : data;
+  if (decoded is! Map) {
+    throw const CharacterProfileSyncException(
+      'F-List bookmarks answered with an unreadable response.',
+    );
+  }
+  final Map<String, dynamic> json = decoded.cast<String, dynamic>();
+  final String error = '${json['error'] ?? ''}'.trim();
+  if (error.isNotEmpty) {
+    final String lower = error.toLowerCase();
+    if (lower.contains('log') ||
+        lower.contains('session') ||
+        lower.contains('account')) {
+      throw const CharacterProfileSyncException(
+        'F-List bookmarks need the saved website session. '
+        'Reconnect the F-List website session in Characters '
+        'sources and try again.',
+      );
+    }
+    throw CharacterProfileSyncException('F-List bookmarks failed: $error');
+  }
+  final List<dynamic> characters =
+      json['characters'] as List<dynamic>? ?? const [];
+  final List<FListSearchResult> results = [];
+  final Set<String> seen = {};
+  for (final dynamic entry in characters) {
+    if (entry is! Map) continue;
+    final String name = '${entry['name'] ?? ''}'.trim();
+    if (name.isEmpty || !seen.add(name.toLowerCase())) continue;
+    results.add(
+      FListSearchResult(
+        name: name,
+        avatarUrl:
+            'https://static.f-list.net/images/avatar/'
+            '${Uri.encodeComponent(name.toLowerCase())}.png',
+      ),
+    );
+  }
+  return FListSearchResultsPage(
+    results: results,
+    nextUrl: characters.length >= fListBookmarksPageSize
+        ? fListCharacterFeedUrl(
+            FListCharacterFeed.bookmarks,
+            offset: offset + fListBookmarksPageSize,
+          )
+        : null,
+  );
+}
+
+/// Loads one page of an F-List character feed with the saved
+/// website session when connected (cookies only to
+/// f-list.net). Results reuse the search result shape, so
+/// tapping one imports through the full profile importer.
+Future<FListSearchResultsPage> fetchFListCharacterFeed(
+  FListCharacterFeed feed, {
+  Dio? dio,
+  String? nextUrl,
+  String? cookieHeader,
+  String? userAgent,
+}) async {
+  final String url = nextUrl ?? fListCharacterFeedUrl(feed);
+  if (!fListCharacterFeedUrlAllowed(url, feed)) {
+    throw const CharacterProfileSyncException(
+      'F-List character feed blocked a non-allowlisted URL.',
+    );
+  }
+  final Dio client = _fListClient(dio, userAgent);
+  if (feed == FListCharacterFeed.bookmarks) {
+    final int offset =
+        int.tryParse(Uri.parse(url).queryParameters['offset'] ?? '') ?? 0;
+    try {
+      final Response<dynamic> response = await client.get<dynamic>(
+        url,
+        options: Options(
+          headers: {
+            HttpHeaders.cookieHeader: _fListCookieHeader(cookieHeader),
+            'Referer': 'https://www.f-list.net/bookmarks.php',
+          },
+        ),
+      );
+      final Object? data = response.data;
+      if (data is String &&
+          (data.toLowerCase().contains('f-list - warning') ||
+              data.toLowerCase().contains('type="password"'))) {
+        throw const CharacterProfileSyncException(
+          'F-List bookmarks answered with the warning/login '
+          'page, so the saved website session was not accepted. '
+          'Reconnect the F-List website session in Characters '
+          'sources and try again.',
+        );
+      }
+      return parseFListBookmarksJson(data, offset: offset);
+    } on CharacterProfileSyncException {
+      rethrow;
+    } on DioException catch (e) {
+      throw CharacterProfileSyncException(_dioErrorMessage(e, feed.title));
+    }
+  }
+  try {
+    final Response<String> response = await client.get<String>(
+      url,
+      options: Options(
+        responseType: ResponseType.plain,
+        headers: {HttpHeaders.cookieHeader: _fListCookieHeader(cookieHeader)},
+      ),
+    );
+    final String html = response.data ?? '';
+    final FListSearchResultsPage page = parseFListSearchHtml(
+      html,
+      baseUrl: url,
+    );
+    if (page.results.isEmpty) {
+      final String lower = html.toLowerCase();
+      if (lower.contains('f-list - warning') ||
+          lower.contains('may contain adult material') ||
+          lower.contains('type="password"') ||
+          lower.contains("type='password'")) {
+        throw const CharacterProfileSyncException(
+          'F-List character feed answered with the warning/login '
+          'page, so the saved website session was not accepted. '
+          'Reconnect the F-List website session in Characters '
+          'sources and try again.',
+        );
+      }
+    }
+    // Only follow the site's own next link for this same feed.
+    final String? next = page.nextUrl;
+    return FListSearchResultsPage(
+      results: page.results,
+      nextUrl: next != null && fListCharacterFeedUrlAllowed(next, feed)
+          ? next
+          : null,
+    );
+  } on CharacterProfileSyncException {
+    rethrow;
+  } on DioException catch (e) {
+    throw CharacterProfileSyncException(_dioErrorMessage(e, feed.title));
   }
 }
 

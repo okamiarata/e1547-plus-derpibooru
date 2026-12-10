@@ -12,6 +12,7 @@ import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/data/character_story.dart';
 import 'package:e1547/studio/data/feed.dart';
+import 'package:e1547/studio/data/flist_groups.dart';
 import 'package:e1547/studio/data/journal_block.dart';
 import 'package:e1547/studio/data/note.dart';
 import 'package:e1547/studio/data/repository.dart';
@@ -79,6 +80,13 @@ const String soFurrySourceLabel = 'SoFurry';
 
 const String mlpFictionsSource = 'mlpfictions';
 
+/// F-List group story threads import as fanfics (Okami,
+/// 2026-12-10): link-import only, through the saved F-List
+/// website session.
+const String fListSource = 'f-list';
+
+const String fListSourceLabel = 'F-List';
+
 const String mlpFictionsSourceLabel = 'MLP Fictions';
 
 /// Furry Search Engine search source key. Imported stories
@@ -95,6 +103,7 @@ String fanficSourceLabel(String? source) => switch (source) {
   wildDreamSource => wildDreamSourceLabel,
   wattpadSource => wattpadSourceLabel,
   mlpFictionsSource => mlpFictionsSourceLabel,
+  fListSource => fListSourceLabel,
   furrySearchEngineSource => 'Furry Search Engine',
   'epub' => 'EPUB',
   'pdf' => 'PDF',
@@ -124,6 +133,7 @@ class FanficSessions {
     this.soFurryWebsiteCookie,
     this.furAffinityHeaders,
     this.furAffinityUsername,
+    this.fListHeaders,
     this.flush,
   });
 
@@ -137,6 +147,10 @@ class FanficSessions {
   /// captured user agent), reused as-is.
   final Map<String, String>? furAffinityHeaders;
   final String? furAffinityUsername;
+
+  /// Saved F-List website-session headers, reused for group
+  /// story threads (cookies only to f-list.net).
+  final Map<String, String>? fListHeaders;
   final Future<void> Function()? flush;
 
   bool get deviantArtSignedIn => deviantArt?.hasSession ?? false;
@@ -1097,7 +1111,53 @@ bool isFanficImportInput(String input) =>
     parseWildDreamArticleId(input) != null ||
     parseWattpadStoryId(input) != null ||
     parseMlpFictionsStoryUrl(input) != null ||
-    parseFurrySearchEngineStoryId(input) != null;
+    parseFurrySearchEngineStoryId(input) != null ||
+    parseFListThreadId(input) != null;
+
+/// The stored identity of a Gallery writing import: the
+/// [source] + [externalId] pair [importFanfic] dedupes by,
+/// plus the canonical [sourceUrl] stored with the story.
+typedef GalleryWritingImportIdentity = ({
+  String source,
+  String externalId,
+  String sourceUrl,
+});
+
+/// The import identity for a Gallery writing [input] URL
+/// (DeviantArt literature/journal, SoFurry Writing or
+/// FurAffinity story/poetry), or null when the URL is not
+/// one of those writings. Pure parsing — no network — so
+/// Gallery can tell whether this exact writing is already
+/// imported before offering to open it.
+GalleryWritingImportIdentity? galleryWritingImportIdentityForUrl(String input) {
+  final String? deviantArtUrl = parseDeviantArtDeviationUrl(input);
+  if (deviantArtUrl != null) {
+    final int? deviationId = parseDeviantArtLink(deviantArtUrl)?.deviationId;
+    return (
+      source: deviantArtSource,
+      externalId: deviationId?.toString() ?? deviantArtUrl,
+      sourceUrl: deviantArtUrl,
+    );
+  }
+  final String? soFurryId =
+      parseSoFurrySubmissionId(input) ?? parseFurrySearchEngineStoryId(input);
+  if (soFurryId != null) {
+    return (
+      source: soFurrySource,
+      externalId: soFurryId,
+      sourceUrl: soFurryPostUrl(soFurryId),
+    );
+  }
+  final String? furAffinityId = parseFurAffinitySubmissionId(input);
+  if (furAffinityId != null) {
+    return (
+      source: furAffinitySource,
+      externalId: furAffinityId,
+      sourceUrl: 'https://www.furaffinity.net/view/$furAffinityId/',
+    );
+  }
+  return null;
+}
 
 const List<String> _mlpCategories = [
   'Romance',
@@ -1791,6 +1851,52 @@ FanficStory soFurryFanficFromSubmission(
 
 /// Fanfic client: import by link/ID and search, reusing the
 /// saved Gallery sessions in [sessions].
+/// An F-List group thread as an importable fanfic: title from
+/// #Thread_Subject, author from the first post, one chapter
+/// per post with its real FormattedBlock text.
+FanficStory fListThreadFanficStory(
+  FListGroupThread thread, {
+  List<FListGroupPost>? posts,
+}) {
+  final List<FListGroupPost> all = posts ?? thread.posts;
+  final List<FanficChapterMeta> chapters = [
+    for (int i = 0; i < all.length; i++)
+      FanficChapterMeta(
+        externalId: all[i].id,
+        title: all.length == 1
+            ? thread.title
+            : 'Part ${i + 1} — ${all[i].author}',
+        words: all[i].bodyText.split(RegExp(r'\s+')).length,
+        link: '${thread.url}#post_${all[i].id}',
+        blocks: fanficBlocksFromHtml(
+          all[i].bodyHtml,
+          baseUrl: 'https://www.f-list.net',
+        ),
+      ),
+  ];
+  return FanficStory(
+    externalId: thread.id,
+    title: thread.title,
+    author: all.isEmpty ? '' : all.first.author,
+    authorUrl: all.isEmpty || all.first.authorUrl.isEmpty
+        ? null
+        : all.first.authorUrl,
+    source: fListSource,
+    sourceUrl: thread.url,
+    rating: 'Adult',
+    ratingValue: 2,
+    synopsis: [
+      if (thread.groupName.isNotEmpty) thread.groupName,
+      if (thread.forumName.isNotEmpty) thread.forumName,
+    ].join(' — '),
+    coverUrl: all.isEmpty ? null : all.first.avatarUrl,
+    wordCount: chapters.fold(0, (sum, chapter) => sum + chapter.words),
+    tags: normalizeFanficTags(['f-list', thread.groupName, thread.forumName]),
+    chapters: chapters,
+    nsfwOverride: true,
+  );
+}
+
 class FanficClient {
   FanficClient({Dio? dio, this.sessions = const FanficSessions()})
     : _dio = dio ?? _defaultDio();
@@ -1810,6 +1916,8 @@ class FanficClient {
   /// DeviantArt deviation URL, or SoFurry submission URL),
   /// with chapter text and tags when the source serves them.
   Future<FanficStory> fetchStory(String input) async {
+    final String? fListThreadId = parseFListThreadId(input);
+    if (fListThreadId != null) return _fetchFListThread(fListThreadId);
     final String? mlpUrl = parseMlpFictionsStoryUrl(input);
     if (mlpUrl != null) return _fetchMlpFictions(mlpUrl);
     final String? fseId = parseFurrySearchEngineStoryId(input);
@@ -1828,7 +1936,7 @@ class FanficClient {
     if (id == null) {
       throw const FanficException(
         'Paste a Fimfiction, DeviantArt, SoFurry, FurAffinity, WildDream, Wattpad, MLP '
-        'Fictions or Furry Search Engine story URL.',
+        'Fictions, Furry Search Engine or F-List group thread URL.',
       );
     }
     return _fetchFimfiction(id);
@@ -1852,6 +1960,7 @@ class FanficClient {
       furAffinitySource => _fetchFurAffinity(externalId.split('#').first),
       wildDreamSource => _fetchWildDream(externalId.split('#').first),
       wattpadSource => _fetchWattpad(externalId.split('#').first),
+      fListSource => _fetchFListThread(externalId.split('#').first),
       _ => fetchStory(externalId),
     };
   }
@@ -1895,6 +2004,36 @@ class FanficClient {
       release();
     }
     return _fetchHtml(url);
+  }
+
+  /// F-List group story thread: posts become chapters in
+  /// served order (a story thread's parts), following thread
+  /// pagination offsets. Adult by definition, so the import
+  /// is NSFW-marked like F-List characters.
+  Future<FanficStory> _fetchFListThread(String id) async {
+    final List<FListGroupPost> posts = [];
+    FListGroupThread? first;
+    int offset = 0;
+    for (int page = 0; page < 20; page++) {
+      final FListGroupThread thread;
+      try {
+        thread = await fetchFListGroupThread(
+          _dio,
+          id,
+          headers: sessions.fListHeaders,
+          offset: offset,
+        );
+      } on FListGroupException catch (error) {
+        throw FanficException(error.message);
+      }
+      first ??= thread;
+      posts.addAll(thread.posts);
+      final int? next = thread.nextOffset;
+      if (next == null || next <= offset) break;
+      offset = next;
+    }
+    final FListGroupThread thread = first!;
+    return fListThreadFanficStory(thread, posts: posts);
   }
 
   Future<FanficStory> _fetchFurAffinity(String id) async {

@@ -12,20 +12,64 @@ import 'package:flutter/material.dart';
 /// Search uses the saved F-List website session when one is
 /// connected (cookies only to f-list.net); public profile
 /// import by link needs none.
-Future<CharacterProfileSyncResult?> showFListSearchPage(
+Future<CharacterProfileSyncResult?> showFListSearchPage(BuildContext context) =>
+    _showFListCharactersPage(context);
+
+/// Recently created / recently updated F-List characters
+/// (the site's character_browse.php feeds) and the
+/// signed-in user's bookmarked characters (favorites, from
+/// the dedicated bookmarks.php section), same contact rows
+/// and full-profile import as search.
+Future<CharacterProfileSyncResult?> showFListCharacterFeedPage(
   BuildContext context,
-) async {
+  FListCharacterFeed feed,
+) => _showFListCharactersPage(context, feed: feed);
+
+/// A user's characters (HAR flist-open-user 2026-12-10):
+/// type a character name or paste a profile link and the
+/// account's characters list as selectable/importable rows.
+Future<CharacterProfileSyncResult?> showFListUserPage(BuildContext context) =>
+    _showFListCharactersPage(context, userProfile: true);
+
+/// Your/My Characters of the signed-in F-List account
+/// (character_list.php), selectable/importable rows.
+Future<CharacterProfileSyncResult?> showFListMyCharactersPage(
+  BuildContext context,
+) => _showFListCharactersPage(context, myCharacters: true);
+
+Future<CharacterProfileSyncResult?> _showFListCharactersPage(
+  BuildContext context, {
+  FListCharacterFeed? feed,
+  bool userProfile = false,
+  bool myCharacters = false,
+}) async {
   // F-List characters are NSFW by definition: searching or
   // importing them with NSFW off asks first (activate/cancel).
   if (!await passNsfwGate(context)) return null;
   if (!context.mounted) return null;
   return Navigator.of(context).push<CharacterProfileSyncResult>(
-    MaterialPageRoute(builder: (context) => const FListSearchPage()),
+    MaterialPageRoute(builder: (context) => FListSearchPage(feed: feed)),
   );
 }
 
 class FListSearchPage extends StatefulWidget {
-  const FListSearchPage({super.key});
+  const FListSearchPage({
+    super.key,
+    this.feed,
+    this.userProfile = false,
+    this.myCharacters = false,
+  });
+
+  /// Null = character search; otherwise the created/updated
+  /// character feed or bookmarks, loaded on open.
+  final FListCharacterFeed? feed;
+
+  /// True = open a user by character name/profile link and
+  /// list that account's characters.
+  final bool userProfile;
+
+  /// True = Your/My Characters, loaded on open.
+  final bool myCharacters;
 
   @override
   State<FListSearchPage> createState() => _FListSearchPageState();
@@ -42,6 +86,14 @@ class _FListSearchPageState extends State<FListSearchPage> {
   String? _error;
 
   @override
+  void initState() {
+    super.initState();
+    if (widget.feed != null || widget.myCharacters) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _search());
+    }
+  }
+
+  @override
   void dispose() {
     _queryController.dispose();
     super.dispose();
@@ -49,8 +101,12 @@ class _FListSearchPageState extends State<FListSearchPage> {
 
   Future<void> _search({bool more = false}) async {
     final String query = _queryController.text.trim();
-    if (query.isEmpty && !more) {
-      setState(() => _error = 'Type a name or F-List search syntax first.');
+    if (widget.feed == null && query.isEmpty && !more) {
+      setState(
+        () => _error = widget.userProfile
+            ? 'Type a character name or paste a profile link first.'
+            : 'Type a name or F-List search syntax first.',
+      );
       return;
     }
     setState(() {
@@ -64,11 +120,38 @@ class _FListSearchPageState extends State<FListSearchPage> {
     });
     try {
       final Identity? fListIdentity = await _fListIdentity();
-      final FListSearchResultsPage page = await searchFListCharacters(
-        query,
-        nextUrl: more ? _nextUrl : null,
-        cookieHeader: customHostCookieHeader(fListIdentity?.headers),
-      );
+      final FListSearchResultsPage page = widget.myCharacters
+          ? FListSearchResultsPage(
+              results: await fetchFListMyCharacters(
+                cookieHeader: customHostCookieHeader(fListIdentity?.headers),
+                userAgent:
+                    fListIdentity?.headers?[philomenaBrowserUserAgentHeader],
+              ),
+            )
+          : widget.userProfile
+          ? FListSearchResultsPage(
+              results: await fetchFListUserCharacters(
+                query,
+                cookieHeader: customHostCookieHeader(fListIdentity?.headers),
+                userAgent:
+                    fListIdentity?.headers?[philomenaBrowserUserAgentHeader],
+              ),
+            )
+          : widget.feed == null
+          ? await searchFListCharacters(
+              query,
+              nextUrl: more ? _nextUrl : null,
+              cookieHeader: customHostCookieHeader(fListIdentity?.headers),
+              userAgent:
+                  fListIdentity?.headers?[philomenaBrowserUserAgentHeader],
+            )
+          : await fetchFListCharacterFeed(
+              widget.feed!,
+              nextUrl: more ? _nextUrl : null,
+              cookieHeader: customHostCookieHeader(fListIdentity?.headers),
+              userAgent:
+                  fListIdentity?.headers?[philomenaBrowserUserAgentHeader],
+            );
       if (!mounted) return;
       setState(() {
         _results = more ? [..._results, ...page.results] : page.results;
@@ -138,8 +221,17 @@ class _FListSearchPageState extends State<FListSearchPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: const TransparentAppBar(
-        child: DefaultAppBar(title: Text('Search F-List')),
+      appBar: TransparentAppBar(
+        child: DefaultAppBar(
+          title: Text(
+            widget.feed?.title ??
+                (widget.myCharacters
+                    ? 'Your characters'
+                    : widget.userProfile
+                    ? 'F-List user'
+                    : 'Search F-List'),
+          ),
+        ),
       ),
       drawer: const RouterDrawer(),
       body: ValueListenableBuilder<bool>(
@@ -160,48 +252,73 @@ class _FListSearchPageState extends State<FListSearchPage> {
           }
           return Column(
             children: [
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    TextField(
-                      controller: _queryController,
-                      decoration: const InputDecoration(
-                        labelText: 'Search F-List',
-                        hintText: 'Name, or F-List search syntax',
-                        prefixIcon: Icon(Icons.search),
-                        border: OutlineInputBorder(),
+              if (widget.feed == null && !widget.myCharacters)
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      TextField(
+                        controller: _queryController,
+                        decoration: InputDecoration(
+                          labelText: widget.userProfile
+                              ? 'F-List user'
+                              : 'Search F-List',
+                          hintText: widget.userProfile
+                              ? 'Character name or profile link'
+                              : 'Name, or F-List search syntax',
+                          prefixIcon: const Icon(Icons.search),
+                          border: const OutlineInputBorder(),
+                        ),
+                        textInputAction: TextInputAction.search,
+                        onSubmitted: (_) => _search(),
+                        enabled: !_loading,
                       ),
-                      textInputAction: TextInputAction.search,
-                      onSubmitted: (_) => _search(),
-                      enabled: !_loading,
-                    ),
-                    const SizedBox(height: 8),
-                    const Text(
-                      'Your query is sent to F-List unchanged — '
-                      'fields, operators and filters from the '
-                      'F-list Search Reference apply. '
-                      'https://wiki.f-list.net/F-list_Search_Reference',
-                    ),
-                    const SizedBox(height: 12),
-                    FilledButton.tonalIcon(
-                      onPressed: _loading ? null : () => _search(),
-                      icon: const Icon(Icons.search),
-                      label: Text(_loading ? 'Searching…' : 'Search'),
-                    ),
-                    if (_error != null) ...[
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 8),
                       Text(
-                        _error!,
-                        style: TextStyle(
-                          color: Theme.of(context).colorScheme.error,
+                        widget.userProfile
+                            ? 'Opens that character profile and lists '
+                                  'the user\'s characters to import.'
+                            : 'Your query is sent to F-List unchanged — '
+                                  'fields, operators and filters from the '
+                                  'F-list Search Reference apply. '
+                                  'https://wiki.f-list.net/F-list_Search_Reference',
+                      ),
+                      const SizedBox(height: 12),
+                      FilledButton.tonalIcon(
+                        onPressed: _loading ? null : () => _search(),
+                        icon: const Icon(Icons.search),
+                        label: Text(
+                          _loading
+                              ? 'Loading…'
+                              : widget.userProfile
+                              ? 'Open user'
+                              : 'Search',
                         ),
                       ),
+                      if (_error != null) ...[
+                        const SizedBox(height: 12),
+                        Text(
+                          _error!,
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
-              ),
+              if ((widget.feed != null || widget.myCharacters) &&
+                  _error != null)
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Text(
+                    _error!,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ),
               Expanded(child: _body()),
             ],
           );
@@ -215,11 +332,27 @@ class _FListSearchPageState extends State<FListSearchPage> {
       return const Center(child: CircularProgressIndicator());
     }
     if (_searched && _results.isEmpty && _error == null) {
-      return const Center(child: Text('No characters found on F-List.'));
+      return Center(
+        child: Text(
+          widget.feed == FListCharacterFeed.bookmarks
+              ? 'No bookmarked characters on F-List.'
+              : widget.myCharacters
+              ? 'No characters on your F-List account.'
+              : widget.userProfile
+              ? 'No characters on that user profile.'
+              : 'No characters found on F-List.',
+        ),
+      );
     }
     if (_results.isEmpty) {
-      return const Center(
-        child: Text('Search by name or F-List search syntax.'),
+      return Center(
+        child: Text(
+          widget.feed == null
+              ? widget.userProfile
+                    ? 'Open a user by character name or profile link.'
+                    : 'Search by name or F-List search syntax.'
+              : 'Loading F-List characters…',
+        ),
       );
     }
     return ListView.builder(

@@ -439,9 +439,8 @@ class IdentitySwitcherSheet extends StatelessWidget {
                 identities
                     .where(
                       (identity) =>
-                          !isFListHost(identity.host) &&
                           (settings.aiEnabled.value ||
-                              !isAiSourceHost(identity.host)),
+                          !isAiSourceHost(identity.host)),
                     )
                     .toList(),
                 pins,

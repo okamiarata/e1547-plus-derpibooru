@@ -258,7 +258,9 @@ String soFurryRatingName(Object? value) {
 }
 
 /// Whether a submission type/category value is Writing
-/// (category `20`, Short Story `21`, Book `22`).
+/// (category `20`, Short Story `21`, Book `22`, and the
+/// further story subtype `29` served with category `20`
+/// and a word count in browse HAR 2026-12-10).
 String _soFurryTypeText(Object? value) {
   if (value is Map) {
     return [
@@ -278,18 +280,24 @@ Set<String> _soFurryTypeTokens(Object? value) =>
 
 bool soFurryIsWriting(Object? type, [Object? category]) {
   bool matches(Object? value) {
-    if (value is num) return value == 20 || value == 21 || value == 22;
+    if (value is num) {
+      return value == 20 || value == 21 || value == 22 || value == 29;
+    }
     final Set<String> tokens = _soFurryTypeTokens(value);
     return tokens.intersection(const {
       '20',
       '21',
       '22',
+      '29',
       'writing',
       'story',
       'stories',
       'book',
       'books',
       'poetry',
+      'novel',
+      'chapter',
+      'journal',
       'text',
     }).isNotEmpty;
   }
@@ -298,15 +306,19 @@ bool soFurryIsWriting(Object? type, [Object? category]) {
 }
 
 /// Whether a submission type/category value is Music
-/// (category `40`, Track `41`, Album `42`).
+/// (category `40`, Track `41`, Album `42`/`49` in the
+/// browse HAR 2026-12-10).
 bool soFurryIsMusic(Object? type, [Object? category]) {
   bool matches(Object? value) {
-    if (value is num) return value == 40 || value == 41 || value == 42;
+    if (value is num) {
+      return value == 40 || value == 41 || value == 42 || value == 49;
+    }
     final Set<String> tokens = _soFurryTypeTokens(value);
     return tokens.intersection(const {
       '40',
       '41',
       '42',
+      '49',
       'music',
       'audio',
       'track',
@@ -317,14 +329,18 @@ bool soFurryIsMusic(Object? type, [Object? category]) {
   return matches(type) || matches(category);
 }
 
-/// Whether a submission type/category value is Video. The
-/// numeric SoFurry video code is not verified in this
-/// codebase, so this deliberately uses served names/slugs;
-/// callers also classify by the real file extension.
+/// Whether a submission type/category value is Video
+/// (category `50`, type `59` in the browse HAR 2026-12-10).
 bool soFurryIsVideo(Object? type, [Object? category]) {
   bool matches(Object? value) {
+    if (value is num) return value == 50 || value == 59;
     final Set<String> tokens = _soFurryTypeTokens(value);
-    return tokens.intersection(const {'video', 'animation'}).isNotEmpty;
+    return tokens.intersection(const {
+      '50',
+      '59',
+      'video',
+      'animation',
+    }).isNotEmpty;
   }
 
   return matches(type) || matches(category);
@@ -335,8 +351,11 @@ bool soFurryIsVideo(Object? type, [Object? category]) {
 /// Flash/3D viewers): thumbnail + planet sign, browser-only.
 bool soFurryIsWeb(Object? type, [Object? category]) {
   bool matches(Object? value) {
+    if (value is num) return value == 60 || value == 61;
     final Set<String> tokens = _soFurryTypeTokens(value);
     return tokens.intersection(const {
+      '60',
+      '61',
       'threedee',
       '3d',
       'game',
@@ -359,7 +378,7 @@ class SoFurrySearchQuery {
     this.submissionId,
     this.rating,
     this.writingOnly = false,
-    this.popular = false,
+    this.sortBy = 'latest',
     this.categories = const [],
     this.text = '',
   });
@@ -375,9 +394,13 @@ class SoFurrySearchQuery {
   /// `type:writing` — keep only Writing submissions.
   final bool writingOnly;
 
-  /// `order:rank` (the Hot section): the site's popular
-  /// submissions (`/popular`), never the follows feed.
-  final bool popular;
+  /// Browse sort served by the site (HAR 2026-12-10):
+  /// `latest`, `popularity`, `relevance`, `views` or
+  /// `likes`. Hot (`order:rank`) is `popularity`, never the
+  /// follows feed.
+  final String sortBy;
+
+  bool get popular => sortBy == 'popularity';
 
   /// Server-side browse categories (`category:video`,
   /// `category:artwork,photography`): `/browse?sort_by=latest`
@@ -399,7 +422,8 @@ class SoFurrySearchQuery {
 ///   together with `user:<handle>`): one folder
 /// - `id:<submission-id>`: one submission detail
 /// - `rating:s|q|e`, `type:writing`: client-side filters
-/// - `order:rank`: Hot = popular submissions (`/popular`)
+/// - `order:rank`: Hot = browse `sort_by=popularity`
+/// - `order:latest|relevance|views|likes`: browse sorts
 SoFurrySearchQuery soFurrySearchQuery(String tags) {
   String? handle;
   String? likesHandle;
@@ -407,7 +431,7 @@ SoFurrySearchQuery soFurrySearchQuery(String tags) {
   String? submissionId;
   String? rating;
   bool writingOnly = false;
-  bool popular = false;
+  String sortBy = 'latest';
   List<String> categories = const [];
   final List<String> words = [];
 
@@ -467,8 +491,19 @@ SoFurrySearchQuery soFurrySearchQuery(String tags) {
       categories = const ['threedee', 'games'];
     } else if (lower == 'order:rank' ||
         lower == 'order:popular' ||
+        lower == 'order:popularity' ||
         lower == 'order:score') {
-      popular = true;
+      sortBy = 'popularity';
+    } else if (lower == 'order:latest' || lower == 'order:new') {
+      sortBy = 'latest';
+    } else if (lower == 'order:relevance' ||
+        lower == 'order:relevancy' ||
+        lower == 'order:relevant') {
+      sortBy = 'relevance';
+    } else if (lower == 'order:views' || lower == 'order:view') {
+      sortBy = 'views';
+    } else if (lower == 'order:likes' || lower == 'order:like') {
+      sortBy = 'likes';
     } else if (lower.startsWith('order:')) {
       // Other orderings are not offered; lists are newest-first.
     } else if (!lower.contains(':')) {
@@ -524,7 +559,7 @@ SoFurrySearchQuery soFurrySearchQuery(String tags) {
       kind: SoFurryQueryKind.search,
       rating: rating,
       writingOnly: writingOnly,
-      popular: popular,
+      sortBy: sortBy,
       categories: categories,
       text: words.join(' '),
     );
@@ -533,7 +568,7 @@ SoFurrySearchQuery soFurrySearchQuery(String tags) {
     kind: SoFurryQueryKind.home,
     rating: rating,
     writingOnly: writingOnly,
-    popular: popular,
+    sortBy: sortBy,
     categories: categories,
   );
 }

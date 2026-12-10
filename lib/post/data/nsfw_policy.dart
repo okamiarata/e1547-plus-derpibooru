@@ -18,10 +18,11 @@
 ///   Everything site filter is untouched — this only hides
 ///   locally while NSFW is off.
 /// - DeviantArt: adult safety (rating e) and nude tags out.
-///   DeviantArt has no AI tag and its RSS/oEmbed/OAuth metadata
-///   exposes no AI classification (checked 2026-12-08): AI
-///   hiding there is only the user's local tag/artist marks,
-///   never the account's Mostrar/Suprimir IA setting.
+///   RSS/oEmbed/OAuth metadata exposes no AI classification,
+///   but website payloads carry `isAiGenerated` (HAR
+///   2026-12-10), mapped to the local `ai_generated` tag for
+///   the AI switch. The account's Mostrar/Suprimir IA setting
+///   is never changed.
 /// - FurAffinity: Adult rating (e) out; Mature stays.
 /// - Pixiv: R-18 and R-18G (both rating e) out.
 /// - Tailspace: Explicit (e) out; Safe-ish (q) stays.

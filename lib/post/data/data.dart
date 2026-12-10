@@ -11,6 +11,7 @@ export 'furaffinity.dart';
 export 'furaffinity_web.dart';
 export 'furpic.dart';
 export 'furry_ist.dart';
+export 'flist_gallery.dart';
 export 'fursuitdb.dart';
 export 'image.dart';
 export 'json.dart';

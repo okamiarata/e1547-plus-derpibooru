@@ -2,6 +2,7 @@
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
+import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -57,6 +58,58 @@ void main() {
     expect(
       items.last.imageUrl,
       'https://pics.tailspace.com/post-media/postToken.jpg',
+    );
+  });
+
+  test('post tiptap description flattens, comic text unchanged', () {
+    // Phone evidence 2026-12-10 (capture 1000115323): post
+    // cards showed raw tiptap JSON, comic updates were fine.
+    final TailspaceFeedPage? page = tailspaceFeedPageFromData(
+      jsonEncode({
+        'posts': [
+          {
+            'id': 43,
+            'postType': 'post',
+            'title': 'Tentacle mess',
+            'description':
+                '{"type":"doc","content":[{"type":"paragraph","content":'
+                '[{"type":"text","text":"Naughty, naughty tentacles! "},'
+                '{"type":"text","text":"Undressing the cute pony..."}]},'
+                '{"type":"paragraph","content":'
+                '[{"type":"text","text":"Second paragraph."}]}]}',
+            'rating': 'explicit',
+            'creator': {'username': 'artist1'},
+            'media': [
+              {'token': 'postToken', 'fileType': 'jpg'},
+            ],
+            'tags': ['example'],
+          },
+        ],
+        'hasMorePosts': false,
+      }),
+    );
+    expect(page, isNotNull);
+    expect(
+      page!.items.single.summary,
+      'Naughty, naughty tentacles! Undressing the cute pony...\n\n'
+      'Second paragraph.',
+    );
+    expect(page.items.single.summary, isNot(contains('"type"')));
+    // Plain comic/plain descriptions pass through unchanged.
+    expect(tailspaceDescriptionText('Comic update'), 'Comic update');
+    expect(
+      tailspaceDescriptionText({
+        'type': 'doc',
+        'content': [
+          {
+            'type': 'paragraph',
+            'content': [
+              {'type': 'text', 'text': 'Decoded map'},
+            ],
+          },
+        ],
+      }),
+      'Decoded map',
     );
   });
 

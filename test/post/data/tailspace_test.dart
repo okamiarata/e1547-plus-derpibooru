@@ -13,6 +13,7 @@ import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/data/links.dart';
 import 'package:e1547/studio/data/post_link.dart';
 import 'package:e1547/studio/data/tag_sync.dart';
+import 'package:e1547/studio/data/tailspace_feed.dart';
 import 'package:e1547/tag/tag.dart';
 import 'package:e1547/ticket/ticket.dart';
 import 'package:e1547/topic/topic.dart';
@@ -127,6 +128,25 @@ void main() {
       expect(posts[1].height, 1200);
     });
 
+    test('previous/next chapter links land in description', () {
+      final List<Post> posts = tailspaceComicPostsFromDetailHtml(
+        load('detail.html').replaceAll(
+          '</body>',
+          '<a href="/c/Chapter%201">Previous chapter</a>'
+              '<a href="/c/Chapter%203" aria-label="Next chapter">›</a>'
+              '</body>',
+        ),
+      );
+      expect(
+        posts.first.description,
+        contains('Previous chapter: https://tailspace.com/c/Chapter%201'),
+      );
+      expect(
+        posts.first.description,
+        contains('Next chapter: https://tailspace.com/c/Chapter%203'),
+      );
+    });
+
     test('Safe-ish detail is questionable, never safe', () {
       final List<Post> posts = tailspaceComicPostsFromDetailHtml(
         load('detail.html').replaceAll('Rating Explicit', 'Rating Safe-ish'),
@@ -197,6 +217,10 @@ void main() {
   group('search translation', () {
     test('browse, text, artist, id, parent, tag and rating', () {
       expect(tailspaceSearchQuery('').kind, TailspaceQueryKind.browse);
+      expect(
+        tailspaceSearchQuery('tailspace:home').kind,
+        TailspaceQueryKind.home,
+      );
       final TailspaceSearchQuery text = tailspaceSearchQuery('cute_cat');
       expect(text.kind, TailspaceQueryKind.browse);
       expect(text.text, 'cute cat');
@@ -212,10 +236,84 @@ void main() {
         TailspaceQueryKind.children,
       );
       expect(tailspaceSearchQuery('tag:42').tagId, 42);
-      // Unknown tag name: honest error, never an invented id.
+      // HAR 2026-12-10: opening a comic tag reads
+      // `browse.data?tag=127` (goat).
+      expect(tailspaceSearchQuery('tag:127').tagId, 127);
+      expect(tailspaceSearchQuery('tag:8').tagId, 8);
       expect(
-        () => tailspaceSearchQuery('tag:unknowntagxyz'),
-        throwsA(isA<TailspaceException>()),
+        tailspaceBrowseUrl(
+          'https://tailspace.com/browse',
+          query: tailspaceSearchQuery('finished:true'),
+          page: 1,
+        ),
+        contains('finishedOnly=true'),
+      );
+      // HAR 2026-12-10: a post folder/collection reads the
+      // artist gallery tab with `collection=<id>`.
+      final TailspaceSearchQuery collection = tailspaceSearchQuery(
+        'user:JedaySkayVoker collection:13',
+      );
+      expect(collection.kind, TailspaceQueryKind.artist);
+      expect(collection.collectionId, 13);
+      expect(
+        tailspaceArtistCollectionUrl('JedaySkayVoker', 13),
+        'https://tailspace.com/artist/JedaySkayVoker'
+        '?tab=gallery&collection=13',
+      );
+      // HAR 2026-12-10: feed post opens
+      // `/artist/<name>/post/<id>`.
+      final TailspaceLink? postLink = parseTailspaceLink(
+        'https://tailspace.com/artist/JedaySkayVoker/post/4917',
+      );
+      expect(postLink?.kind, 'post');
+      expect(postLink?.postId, 4917);
+      // Unknown tag name filters posts by name (HAR
+      // `browse-posts.data?tag=suit`), never an invented id.
+      expect(tailspaceSearchQuery('tag:suit').tagNames, ['suit']);
+      expect(
+        tailspaceBrowseUrl(
+          'https://tailspace.com/browse-posts',
+          query: tailspaceSearchQuery('tag:suit'),
+          page: 1,
+        ),
+        contains('tag=suit'),
+      );
+      // HAR 2026-12-10: posts include/exclude tags by name
+      // (`browse-posts.data?tag=solo` and
+      // `browse-posts.data?excludeTag=solo`).
+      expect(
+        tailspaceBrowseUrl(
+          'https://tailspace.com/browse-posts',
+          query: tailspaceSearchQuery('tag:solo'),
+          page: 1,
+        ),
+        'https://tailspace.com/browse-posts?tag=solo',
+      );
+      expect(tailspaceSearchQuery('-tag:solo').excludeTagNames, ['solo']);
+      expect(
+        tailspaceBrowseUrl(
+          'https://tailspace.com/browse-posts',
+          query: tailspaceSearchQuery('-tag:solo'),
+          page: 1,
+        ),
+        'https://tailspace.com/browse-posts?excludeTag=solo',
+      );
+      expect(
+        tailspacePostsQueryParameters(
+          query: tailspaceSearchQuery('-tag:solo'),
+          page: 1,
+        ),
+        containsPair('excludeTag', ['solo']),
+      );
+      // Comics exclude numeric ids only; an unknown name is
+      // not sent to comics browse.
+      expect(
+        tailspaceBrowseUrl(
+          'https://tailspace.com/browse',
+          query: tailspaceSearchQuery('-tag:solo'),
+          page: 1,
+        ),
+        'https://tailspace.com/browse',
       );
       // Learned from a served tag link, name resolves to id.
       registerTailspaceTagId('anal', 5);
@@ -262,6 +360,15 @@ void main() {
       expect(tailspaceSearchQuery('rating:e').rating, 'e');
       // Hot is popular: browse?sort=score-(popularity).
       expect(tailspaceSearchQuery('order:rank').sort, 'score-(popularity)');
+      // HAR 2026-12-10: comics Popularity is the same slug.
+      expect(
+        tailspaceBrowseUrl(
+          'https://tailspace.com/browse',
+          query: tailspaceSearchQuery('order:popularity'),
+          page: 1,
+        ),
+        'https://tailspace.com/browse?sort=score-%28popularity%29',
+      );
       expect(
         tailspaceBrowseQueryParameters(
           query: tailspaceSearchQuery('rating:q order:trending'),
@@ -270,11 +377,311 @@ void main() {
         containsPair('sfwOnly', 'true'),
       );
       expect(
+        tailspaceBrowseUrl(
+          'https://tailspace.com/browse',
+          query: tailspaceSearchQuery('order:trending'),
+          page: 1,
+        ),
+        'https://tailspace.com/browse?sort=trending',
+      );
+      expect(
+        tailspaceBrowseUrl(
+          'https://tailspace.com/browse',
+          query: tailspaceSearchQuery('order:trending'),
+          page: 2,
+        ),
+        'https://tailspace.com/browse?page=2&sort=trending',
+      );
+      expect(
         tailspaceBrowseQueryParameters(
           query: tailspaceSearchQuery('order:trending'),
           page: 1,
         ),
         containsPair('sort', 'trending'),
+      );
+      // HAR 2026-12-10: posts Trending is the same slug on
+      // browse-posts (`browse-posts.data?sort=trending`).
+      expect(
+        tailspaceBrowseUrl(
+          'https://tailspace.com/browse-posts',
+          query: tailspaceSearchQuery('order:trending'),
+          page: 1,
+        ),
+        'https://tailspace.com/browse-posts?sort=trending',
+      );
+      expect(
+        tailspaceBrowseUrl(
+          'https://tailspace.com/browse-posts',
+          query: tailspaceSearchQuery('order:trending'),
+          page: 2,
+        ),
+        'https://tailspace.com/browse-posts?page=2&sort=trending',
+      );
+      expect(
+        tailspacePostsQueryParameters(
+          query: tailspaceSearchQuery('order:trending'),
+          page: 1,
+        ),
+        containsPair('sort', 'trending'),
+      );
+      // Comics-only sorts/categories never reach posts.
+      expect(
+        tailspaceBrowseUrl(
+          'https://tailspace.com/browse-posts',
+          query: tailspaceSearchQuery('category:male order:quality'),
+          page: 1,
+        ),
+        'https://tailspace.com/browse-posts',
+      );
+      // HAR 2026-12-10: posts Most liked is
+      // `browse-posts.data?sort=most-liked`, posts only.
+      expect(tailspaceSearchQuery('order:most_liked').sort, 'most-liked');
+      expect(
+        tailspaceBrowseUrl(
+          'https://tailspace.com/browse-posts',
+          query: tailspaceSearchQuery('order:most_liked'),
+          page: 2,
+        ),
+        'https://tailspace.com/browse-posts?page=2&sort=most-liked',
+      );
+      expect(
+        tailspacePostsQueryParameters(
+          query: tailspaceSearchQuery('order:most_liked'),
+          page: 1,
+        ),
+        containsPair('sort', 'most-liked'),
+      );
+      expect(
+        tailspaceBrowseUrl(
+          'https://tailspace.com/browse',
+          query: tailspaceSearchQuery('order:most_liked'),
+          page: 1,
+        ),
+        'https://tailspace.com/browse',
+      );
+      // HAR 2026-12-10: posts rating is `rating=safe` /
+      // `rating=explicit`, not comics' `sfwOnly=true`;
+      // text search rides along (`search=dragon`).
+      expect(tailspaceSearchQuery('rating:safe-ish').rating, 'q');
+      expect(
+        tailspaceBrowseUrl(
+          'https://tailspace.com/browse-posts',
+          query: tailspaceSearchQuery('rating:q'),
+          page: 1,
+        ),
+        'https://tailspace.com/browse-posts?rating=safe',
+      );
+      expect(
+        tailspaceBrowseUrl(
+          'https://tailspace.com/browse-posts',
+          query: tailspaceSearchQuery('dragon rating:e'),
+          page: 1,
+        ),
+        'https://tailspace.com/browse-posts?search=dragon&rating=explicit',
+      );
+      expect(
+        tailspacePostsQueryParameters(
+          query: tailspaceSearchQuery('rating:e'),
+          page: 1,
+        ),
+        containsPair('rating', 'explicit'),
+      );
+      expect(
+        tailspaceBrowseUrl(
+          'https://tailspace.com/browse',
+          query: tailspaceSearchQuery('dragon'),
+          page: 1,
+        ),
+        'https://tailspace.com/browse?search=dragon',
+      );
+      // HAR 2026-12-10: Updated is the default browse order
+      // and sends no sort parameter.
+      expect(tailspaceSearchQuery('order:updated').sort, isNull);
+      expect(
+        tailspaceBrowseUrl(
+          'https://tailspace.com/browse',
+          query: tailspaceSearchQuery('order:updated'),
+          page: 1,
+        ),
+        'https://tailspace.com/browse',
+      );
+      // HAR 2026-12-10: posts Recent is likewise the
+      // browse-posts default; page 2 sends only `page=2`.
+      expect(tailspaceSearchQuery('order:recent').sort, isNull);
+      expect(
+        tailspaceBrowseUrl(
+          'https://tailspace.com/browse-posts',
+          query: tailspaceSearchQuery('order:recent'),
+          page: 2,
+        ),
+        'https://tailspace.com/browse-posts?page=2',
+      );
+      // The HAR named trending_27 actually captured Quality:
+      // sort=average-score (quality).
+      expect(
+        tailspaceSearchQuery('order:quality').sort,
+        'average-score (quality)',
+      );
+      expect(
+        tailspaceBrowseUrl(
+          'https://tailspace.com/browse',
+          query: tailspaceSearchQuery('order:quality'),
+          page: 1,
+        ),
+        'https://tailspace.com/browse?sort=average-score+%28quality%29',
+      );
+      // HAR 2026-12-10: comics Your score is
+      // `browse.data?sort=your-score`, comics only.
+      expect(tailspaceSearchQuery('order:your_score').sort, 'your-score');
+      expect(
+        tailspaceBrowseUrl(
+          'https://tailspace.com/browse',
+          query: tailspaceSearchQuery('order:your-score'),
+          page: 2,
+        ),
+        'https://tailspace.com/browse?page=2&sort=your-score',
+      );
+      expect(
+        tailspaceBrowseQueryParameters(
+          query: tailspaceSearchQuery('order:your_score'),
+          page: 1,
+        ),
+        containsPair('sort', 'your-score'),
+      );
+      expect(
+        tailspaceBrowseUrl(
+          'https://tailspace.com/browse-posts',
+          query: tailspaceSearchQuery('order:your_score'),
+          page: 1,
+        ),
+        'https://tailspace.com/browse-posts',
+      );
+      // HAR 2026-12-10: comics Most pages is
+      // `browse.data?sort=most-pages`, comics only.
+      expect(tailspaceSearchQuery('order:most_pages').sort, 'most-pages');
+      expect(
+        tailspaceBrowseUrl(
+          'https://tailspace.com/browse',
+          query: tailspaceSearchQuery('order:most-pages'),
+          page: 2,
+        ),
+        'https://tailspace.com/browse?page=2&sort=most-pages',
+      );
+      expect(
+        tailspaceBrowseQueryParameters(
+          query: tailspaceSearchQuery('order:most_pages'),
+          page: 1,
+        ),
+        containsPair('sort', 'most-pages'),
+      );
+      expect(
+        tailspaceBrowseUrl(
+          'https://tailspace.com/browse-posts',
+          query: tailspaceSearchQuery('order:most_pages'),
+          page: 1,
+        ),
+        'https://tailspace.com/browse-posts',
+      );
+      // HAR 2026-12-10: comics Fewest pages is
+      // `browse.data?sort=fewest-pages`, comics only.
+      expect(tailspaceSearchQuery('order:fewest_pages').sort, 'fewest-pages');
+      expect(
+        tailspaceBrowseUrl(
+          'https://tailspace.com/browse',
+          query: tailspaceSearchQuery('order:fewest-pages'),
+          page: 2,
+        ),
+        'https://tailspace.com/browse?page=2&sort=fewest-pages',
+      );
+      expect(
+        tailspaceBrowseQueryParameters(
+          query: tailspaceSearchQuery('order:fewest_pages'),
+          page: 1,
+        ),
+        containsPair('sort', 'fewest-pages'),
+      );
+      expect(
+        tailspaceBrowseUrl(
+          'https://tailspace.com/browse-posts',
+          query: tailspaceSearchQuery('order:fewest_pages'),
+          page: 1,
+        ),
+        'https://tailspace.com/browse-posts',
+      );
+      // HAR 2026-12-10: comics Random is
+      // `browse.data?sort=random`, comics only.
+      expect(tailspaceSearchQuery('order:random').sort, 'random');
+      expect(
+        tailspaceBrowseUrl(
+          'https://tailspace.com/browse',
+          query: tailspaceSearchQuery('order:random'),
+          page: 2,
+        ),
+        'https://tailspace.com/browse?page=2&sort=random',
+      );
+      expect(
+        tailspaceBrowseQueryParameters(
+          query: tailspaceSearchQuery('order:random'),
+          page: 1,
+        ),
+        containsPair('sort', 'random'),
+      );
+      // HAR 2026-12-10 page change: page 2 keeps the sort,
+      // `browse.data?sort=random&page=2`.
+      expect(
+        tailspaceBrowseQueryParameters(
+          query: tailspaceSearchQuery('order:random'),
+          page: 2,
+        ),
+        {'page': 2, 'sort': 'random'},
+      );
+      expect(
+        tailspaceBrowseUrl(
+          'https://tailspace.com/browse-posts',
+          query: tailspaceSearchQuery('order:random'),
+          page: 1,
+        ),
+        'https://tailspace.com/browse-posts',
+      );
+      // HAR 2026-12-10: each comic category is `c=<Name>`;
+      // selecting more sums them by repeating `c=` in
+      // selection order (Mix, then Male, Female, Intersex).
+      expect(tailspaceSearchQuery('category:male').categories, ['Male']);
+      expect(tailspaceSearchQuery('category:female').categories, ['Female']);
+      expect(tailspaceSearchQuery('category:intersex').categories, [
+        'Intersex',
+      ]);
+      expect(tailspaceSearchQuery('category:mix').categories, ['Mix']);
+      expect(tailspaceSearchQuery('category:all').categories, isEmpty);
+      expect(
+        tailspaceBrowseUrl(
+          'https://tailspace.com/browse',
+          query: tailspaceSearchQuery(
+            'category:mix category:male category:female '
+            'category:intersex category:male',
+          ),
+          page: 1,
+        ),
+        'https://tailspace.com/browse?c=Mix&c=Male&c=Female&c=Intersex',
+      );
+      expect(
+        tailspaceBrowseUrl(
+          'https://tailspace.com/browse',
+          query: tailspaceSearchQuery('category:male,female'),
+          page: 2,
+        ),
+        'https://tailspace.com/browse?page=2&c=Male&c=Female',
+      );
+      expect(
+        tailspaceBrowseQueryParameters(
+          query: tailspaceSearchQuery('category:male category:mix'),
+          page: 1,
+        ),
+        containsPair('c', ['Male', 'Mix']),
+      );
+      expect(
+        () => tailspaceSearchQuery('category:unknown'),
+        throwsA(isA<TailspaceException>()),
       );
     });
 
@@ -358,6 +765,18 @@ void main() {
         )?.kind,
         'post',
       );
+      // HAR 2026-12-10: own profile is `/user/<name>`
+      // (data `/user/<name>.data`); it opens the in-app user.
+      final TailspaceLink? profile = parseTailspaceLink(
+        'https://tailspace.com/user/AliceArtist',
+      );
+      expect(profile?.kind, 'user');
+      expect(profile?.username, 'AliceArtist');
+      expect(profile?.url, 'https://tailspace.com/user/AliceArtist');
+      final app_link.Link? profileLink = const app_link.TailspaceLinkParser()
+          .parse('https://tailspace.com/user/AliceArtist');
+      expect(profileLink?.type, app_link.LinkType.user);
+      expect(profileLink?.id, 'AliceArtist');
 
       final app_link.Link? appLink = const app_link.TailspaceLinkParser().parse(
         'https://tailspace.com/c/Till%20Tampering',
@@ -394,6 +813,21 @@ void main() {
       final comic = tailspaceListPageFromHtml(load('browse.html')).posts.first;
       expect(comic.pools, [comic.id]);
       expect(tailspacePoolFromPost(comic).postCount, greaterThan(0));
+    });
+    test('index keeps section order and dedupes comics/posts', () {
+      final result = tailspaceHomePageFromHtml(
+        '<h2>Featured</h2>${load('browse.html')}'
+        '<h2>Recent posts</h2>'
+        '<div><a href="/artist/Neo/post/4910">Requests</a>'
+        '<span>Neo</span></div>'
+        '<h2>Popular this week</h2>${load('browse.html')}',
+      );
+      expect(result.hasNextPage, isFalse);
+      expect(result.posts.map((post) => post.id), [
+        101,
+        102,
+        tailspacePostSyntheticId(4910),
+      ]);
     });
     test('post detail and link', () {
       final link = parseTailspaceLink(
@@ -759,13 +1193,92 @@ void main() {
     expect(tailspaceLikeResult({'liked': true, 'likeCount': 12}), (
       liked: true,
       likeCount: 12,
+      success: null,
     ));
+    // HAR 2026-12-10 post like: liked reuses the success slot.
     expect(
       tailspaceLikeResult(
         '[{"_1":2},"data",{"_3":4,"_5":-5,"_1":6},"success",true,'
-        '"error",{"_7":4,"_8":9},"liked","likeCount",3]',
+        '"error",{"_7":4,"_8":9},"liked","likeCount",1]',
       ),
-      (liked: true, likeCount: 3),
+      (liked: true, likeCount: 1, success: true),
+    );
+    // HAR 2026-12-10 post unlike: success stays true while
+    // liked goes false and the count drops to 0.
+    expect(
+      tailspaceLikeResult(
+        '[{"_1":2},"data",{"_3":4,"_5":-5,"_1":6},"success",true,'
+        '"error",{"_7":8,"_9":10},"liked",false,"likeCount",0]',
+      ),
+      (liked: false, likeCount: 0, success: true),
+    );
+    // HAR 2026-12-10 comic save/unsave: success only, no
+    // bookmarked state or count in the answer.
+    expect(
+      tailspaceLikeResult(
+        '[{"_1":2},"data",{"_3":4,"_5":-5,"_1":-7},"success",true,'
+        '"error"]',
+      ),
+      (liked: null, likeCount: null, success: true),
+    );
+  });
+
+  test('gallery links and feed link split by surface', () {
+    expect(
+      tailspaceGalleryQueryFromLink('https://tailspace.com/'),
+      'tailspace:home',
+    );
+    expect(
+      tailspaceGalleryQueryFromLink(
+        'https://tailspace.com/browse.data?search=dragon&sort=trending'
+        '&c=Mix&c=Male&tag=8&excludeTag=9&sfwOnly=true'
+        '&finishedOnly=true&page=2',
+      ),
+      'dragon tag:8 -tag:9 category:mix category:male '
+      'rating:q finished:true order:trending',
+    );
+    expect(
+      tailspaceGalleryQueryFromLink(
+        'https://tailspace.com/browse-posts?search=dragon'
+        '&rating=explicit&tag=suit&excludeTag=solo&sort=most-liked',
+      ),
+      'dragon tag:suit -tag:solo rating:e order:most_liked',
+    );
+    expect(
+      tailspaceGalleryQueryFromLink(
+        'https://tailspace.com/user/alice/liked/comics',
+      ),
+      'fav:alice',
+    );
+    expect(
+      tailspaceGalleryQueryFromLink(
+        'https://tailspace.com/artist/JedaySkayVoker'
+        '?tab=gallery&collection=13',
+      ),
+      'user:JedaySkayVoker collection:13',
+    );
+    // Personal feed is Feeds, account blacklist never resolves.
+    expect(
+      tailspaceGalleryQueryFromLink('https://tailspace.com/browse-feed'),
+      isNull,
+    );
+    expect(
+      tailspaceGalleryQueryFromLink(
+        'https://tailspace.com/me/account?section=tag-blacklisting',
+      ),
+      isNull,
+    );
+    expect(
+      tailspaceFeedUrlFromInput('https://tailspace.com/browse-feed'),
+      tailspaceFeedUrl,
+    );
+    expect(
+      tailspaceGalleryOnlyLinkLabel('https://tailspace.com/browse'),
+      'Tailspace comics browse',
+    );
+    expect(
+      tailspaceGalleryOnlyLinkLabel('https://tailspace.com/rss/comics'),
+      isNull,
     );
   });
 

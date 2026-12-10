@@ -234,7 +234,10 @@ const Set<String> _soFurryImageExts = {
 
 Object? _soFurryTypeValue(Map<String, dynamic> item) =>
     item['type'] ??
+    item['typeId'] ??
+    item['type_id'] ??
     item['submissionType'] ??
+    item['submissionTypeId'] ??
     item['submission_type'] ??
     item['contentType'] ??
     item['content_type'] ??
@@ -243,7 +246,76 @@ Object? _soFurryTypeValue(Map<String, dynamic> item) =>
     item['kind'];
 
 Object? _soFurryCategoryValue(Map<String, dynamic> item) =>
-    item['category'] ?? item['categoryName'] ?? item['category_name'];
+    item['category'] ??
+    item['categoryId'] ??
+    item['category_id'] ??
+    item['categoryName'] ??
+    item['category_name'];
+
+/// Explicit non-writing kind (artwork/photo/comic/video/
+/// music/web by name or served id): a description or a
+/// stray word count on such a post never makes it writing.
+bool _soFurryExplicitNonWriting(Map<String, dynamic> item) {
+  final Object? type = _soFurryTypeValue(item);
+  final Object? category = _soFurryCategoryValue(item);
+  if (soFurryIsMusic(type, category) ||
+      soFurryIsVideo(type, category) ||
+      soFurryIsWeb(type, category)) {
+    return true;
+  }
+  bool imageKind(Object? value) {
+    if (value is num) {
+      return const {10, 11, 12, 13, 19, 30, 31, 32, 39}.contains(value.round());
+    }
+    final Set<String> tokens = value
+        .toString()
+        .toLowerCase()
+        .split(RegExp(r'[^a-z0-9]+'))
+        .toSet();
+    return tokens.intersection(const {
+      'artwork',
+      'photo',
+      'photography',
+      'comic',
+      'image',
+      'picture',
+      '10',
+      '11',
+      '12',
+      '13',
+      '19',
+      '30',
+      '31',
+      '32',
+      '39',
+    }).isNotEmpty;
+  }
+
+  return imageKind(type) || imageKind(category);
+}
+
+/// Writing evidence for one item/submission: explicit
+/// story type/category (name or id), or a served word
+/// count with no explicit non-writing kind. Browse items
+/// carry `wordCount` only on stories (HAR 2026-12-10);
+/// writings with a custom cover were shown with the image
+/// badge because only the cover file was considered
+/// (phone evidence 2026-12-10, capture 1000115320).
+bool _soFurryWritingEvidence(
+  Map<String, dynamic> item, [
+  Map<String, dynamic> file = const {},
+]) {
+  if (_soFurryExplicitNonWriting(item)) return false;
+  if (soFurryIsWriting(_soFurryTypeValue(item), _soFurryCategoryValue(item))) {
+    return true;
+  }
+  final int? words =
+      _intOrNull(item['wordCount']) ??
+      _intOrNull(item['word_count']) ??
+      _intOrNull(_map(file['meta'])['wordCount']) ??
+      _intOrNull(file['wordCount']);
+  return words != null && words > 0;
+}
 
 /// A served content file that is itself a real image (image
 /// extension plus real dimensions, no writing body/word
@@ -487,9 +559,30 @@ Object? soFurryUnpack(Object? data) {
     final String text = root.trim();
     if (text.startsWith('[') || text.startsWith('{')) {
       try {
-        // Turbo-stream bodies may stream extra lines after
-        // the slot table; the table is the first line.
-        root = jsonDecode(text.split('\n').first);
+        // Turbo-stream bodies may stream deferred promises
+        // after the slot table as `P<slot>:[...]` lines. The
+        // deferred table continues the main slot numbering
+        // and resolves the `["P", slot]` placeholder (browse
+        // HAR 2026-12-10: resultsPromise only arrives there
+        // on the first page).
+        final List<String> lines = text.split('\n');
+        root = jsonDecode(lines.first);
+        if (root is List) {
+          final List<Object?> table = List<Object?>.of(root);
+          for (final String line in lines.skip(1)) {
+            final RegExpMatch? match = RegExp(
+              r'^P(\d+):(.*)$',
+            ).firstMatch(line.trim());
+            if (match == null) continue;
+            final int slot = int.parse(match.group(1)!);
+            final Object? deferred = jsonDecode(match.group(2)!);
+            if (deferred is! List || slot >= table.length) continue;
+            final int start = table.length;
+            table.addAll(deferred);
+            table[slot] = ['Z', start];
+          }
+          root = table;
+        }
       } on Object {
         return data;
       }
@@ -1108,16 +1201,25 @@ List<Object?>? _findSubmissionList(Object? value, int depth) {
   return null;
 }
 
-bool _anyHasNextPage(Object? value, int depth) {
-  if (depth > 10) return false;
+bool? _servedHasNextPage(Object? value, int depth) {
+  if (depth > 10) return null;
   if (value is Map) {
-    if (value['hasNextPage'] == true) return true;
-    return value.values.any((item) => _anyHasNextPage(item, depth + 1));
+    if (value['hasNextPage'] is bool) return value['hasNextPage'] as bool;
+    final int? current = _intOrNull(value['currentPage']);
+    final int? last = _intOrNull(value['lastPage']);
+    if (current != null && last != null) return current < last;
+    for (final Object? item in value.values) {
+      final bool? found = _servedHasNextPage(item, depth + 1);
+      if (found != null) return found;
+    }
   }
   if (value is List) {
-    return value.any((item) => _anyHasNextPage(item, depth + 1));
+    for (final Object? item in value) {
+      final bool? found = _servedHasNextPage(item, depth + 1);
+      if (found != null) return found;
+    }
   }
-  return false;
+  return null;
 }
 
 /// One parsed list page: the posts on it, whether a next page
@@ -1136,7 +1238,10 @@ bool _anyHasNextPage(Object? value, int depth) {
   }
   return (
     posts: posts,
-    hasNextPage: _anyHasNextPage(unpacked, 0) || posts.length >= 24,
+    // Browse serves 100/page with currentPage/lastPage
+    // (HAR 2026-12-10); that metadata wins over the old
+    // length guess, which invented a page after the last.
+    hasNextPage: _servedHasNextPage(unpacked, 0) ?? posts.length >= 24,
     foundList: items != null,
   );
 }
@@ -1518,10 +1623,11 @@ Post? soFurryPostFromItem(Map<String, dynamic> item) {
     final bool music =
         soFurryIsMusic(_soFurryTypeValue(item), _soFurryCategoryValue(item)) ||
         _soFurryAudioExts.contains(displayExt);
-    final bool realImage = _soFurryRealImageFile(first, displayExt);
+    // Explicit writing evidence beats a JPG cover file with
+    // dimensions; a GIF file stays a GIF, never writing.
     final bool writing =
-        !realImage &&
-        soFurryIsWriting(_soFurryTypeValue(item), _soFurryCategoryValue(item));
+        displayExt != 'gif' && _soFurryWritingEvidence(item, first);
+    final bool realImage = !writing && _soFurryRealImageFile(first, displayExt);
     final bool video =
         soFurryIsVideo(_soFurryTypeValue(item), _soFurryCategoryValue(item)) ||
         _soFurryVideoExts.contains(displayExt);
@@ -1545,6 +1651,9 @@ Post? soFurryPostFromItem(Map<String, dynamic> item) {
     final Map<String, dynamic> meta = _map(first['meta']);
     registerSoFurryPostRef(SoFurryPostRef(submissionId: submissionId));
     _registerSoFurryAvatar(handle, author);
+    _registerSoFurryAvatar(handle, {
+      'avatarUrl': item['authorAvatar'] ?? item['author_avatar'],
+    });
     return Post(
       id: soFurryPostId(submissionId),
       // A music/video list item whose only served URL is its
@@ -1718,10 +1827,7 @@ List<Post> soFurryPostsFromDetail(
   final String? handle =
       soFurryAuthorHandle(submission) ?? listPost?.uploaderName;
   _registerSoFurryAvatar(handle, author);
-  final bool writing = soFurryIsWriting(
-    _soFurryTypeValue(submission),
-    _soFurryCategoryValue(submission),
-  );
+  final bool writing = _soFurryWritingEvidence(submission);
   final bool music = soFurryIsMusic(
     _soFurryTypeValue(submission),
     _soFurryCategoryValue(submission),
@@ -1789,8 +1895,11 @@ List<Post> soFurryPostsFromDetail(
       display,
       _string(file['extension']) ?? '',
     ).toLowerCase();
-    final bool realImage = _soFurryRealImageFile(file, displayExt);
-    final bool fileWriting = writing && !realImage;
+    final bool fileWriting =
+        displayExt != 'gif' &&
+        (writing || _soFurryWritingEvidence(submission, file));
+    final bool realImage =
+        !fileWriting && _soFurryRealImageFile(file, displayExt);
     final bool fileVideo = video || _soFurryVideoExts.contains(displayExt);
     final bool fileMusic = music || _soFurryAudioExts.contains(displayExt);
     final bool fileWeb =
@@ -1807,7 +1916,8 @@ List<Post> soFurryPostsFromDetail(
     // description must not stay writing (2026-12-09).
     final bool detailKindKnown =
         _soFurryTypeValue(submission) != null ||
-        _soFurryCategoryValue(submission) != null;
+        _soFurryCategoryValue(submission) != null ||
+        _soFurryExplicitNonWriting(submission);
     final bool listWriting = listExt == 'txt' && !detailKindKnown && !realImage;
     final bool listMusic =
         _soFurryAudioExts.contains(listExt) && !detailKindKnown;
@@ -2241,66 +2351,49 @@ soFurryBrowsePage(
   Dio dio, {
   String text = '',
   int page = 1,
-  bool popular = false,
+  String sortBy = 'latest',
   String? category,
   SoFurrySession? session,
   String? websiteCookie,
   CancelToken? cancelToken,
 }) async {
   final Map<String, dynamic> params = {
-    // page=N is real here (1, 2, 3… as the web scrolls).
+    // page=N is real here (1, 2, 3… as the web scrolls);
+    // the site serves 100/page and ignores per_page
+    // (browse HAR 2026-12-10).
     'page': page,
-    'per_page': 24,
-    // Search is browse latest + &q=<text> (Dio URL-encodes).
+    // Search is browse + &q=<text> (Dio URL-encodes).
     if (text.isNotEmpty) 'q': text,
-    // Normal sections are browse latest, server-filtered by
-    // category (Okami, 2026-12-09): All is browse latest,
-    // Video/Music/Reading/Image/Web map to site categories.
-    if (!popular) 'sort_by': 'latest',
+    // All/category sections are browse, server-filtered by
+    // category and sorted by the site: latest, popularity
+    // (Hot), relevance, views or likes (HAR 2026-12-10).
+    'sort_by': sortBy,
     if (category != null) 'category': category,
     'max_rating': soFurryMaxRating(nsfwHidden: nsfwHiddenSwitch.value),
   };
-  // Hot is the site's popular section (/popular), which does
-  // not change with follows; the follows feed is /feed and
-  // belongs to Feeds, never to Hot.
-  final List<String> routes = popular
-      ? const [
-          '/popular.data',
-          '/popular',
-          '/api/browse',
-          '/browse.data',
-          '/api/submissions',
-        ]
-      : category != null || text.isNotEmpty
-      ? const [
-          '/browse.data',
-          '/browse',
-          '/api/browse',
-          '/api/submissions',
-          '/api/search',
-          '/search.data',
-        ]
-      : text.isEmpty
-      ? const [
-          '/api/browse',
-          '/browse.data',
-          '/api/submissions',
-          '/api/search',
-          '/search.data',
-        ]
-      : const [
-          '/api/search',
-          '/search.data',
-          '/api/browse',
-          '/browse.data',
-          '/api/submissions',
-        ];
+  // The scroll request itself is browse.data with the route
+  // named; without _routes the first answer defers
+  // resultsPromise to a second turbo-stream line.
+  final List<String> routes = const [
+    '/browse.data',
+    '/browse',
+    '/api/browse',
+    '/api/submissions',
+    '/api/search',
+    '/search.data',
+  ];
   for (final String route in routes) {
     try {
       final Object? payload = await soFurryJsonGet(
         dio,
         "$soFurryBaseUrl$route",
-        queryParameters: params,
+        queryParameters: route == '/browse.data'
+            ? {
+                ...params,
+                '_json': '1',
+                '_routes': 'features/browse/routes/browse',
+              }
+            : params,
         session: session,
         websiteCookie: websiteCookie,
         cancelToken: cancelToken,
@@ -2322,7 +2415,7 @@ soFurryBrowsePage(
   try {
     final Object? payload = await soFurryJsonGet(
       dio,
-      popular ? '$soFurryBaseUrl/popular' : '$soFurryBaseUrl/browse',
+      '$soFurryBaseUrl/browse',
       queryParameters: params,
       session: session,
       websiteCookie: websiteCookie,
@@ -2351,7 +2444,11 @@ soFurryBrowsePage(
     final Object? payload = await soFurryJsonGet(
       dio,
       '$soFurryBaseUrl${routes.first}',
-      queryParameters: params,
+      queryParameters: {
+        ...params,
+        '_json': '1',
+        '_routes': 'features/browse/routes/browse',
+      },
       session: session,
       websiteCookie: websiteCookie,
       cancelToken: cancelToken,

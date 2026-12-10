@@ -356,6 +356,41 @@ void main() {
       expect(isFanficImportInput('https://sofurry.com/s/m8DxgbYm'), isTrue);
     });
 
+    test('Gallery writing identity is the exact import identity', () {
+      final GalleryWritingImportIdentity? deviantArt =
+          galleryWritingImportIdentityForUrl(
+            'https://www.deviantart.com/ZarielAi/art/'
+            'Nymoras-Club-Prologue-1405462866?foo=bar',
+          );
+      expect(deviantArt?.source, deviantArtSource);
+      expect(deviantArt?.externalId, '1405462866');
+      expect(
+        deviantArt?.sourceUrl,
+        'https://www.deviantart.com/ZarielAi/art/'
+        'Nymoras-Club-Prologue-1405462866',
+      );
+      final GalleryWritingImportIdentity? journal =
+          galleryWritingImportIdentityForUrl(
+            'https://www.deviantart.com/someone/journal/Entry-43',
+          );
+      expect(journal?.source, deviantArtSource);
+      expect(journal?.externalId, '43');
+      final GalleryWritingImportIdentity? soFurry =
+          galleryWritingImportIdentityForUrl('https://sofurry.com/s/m8DxgbYm');
+      expect(soFurry?.source, soFurrySource);
+      expect(soFurry?.externalId, 'm8DxgbYm');
+      final GalleryWritingImportIdentity? furAffinity =
+          galleryWritingImportIdentityForUrl(
+            'https://www.furaffinity.net/view/49338772/',
+          );
+      expect(furAffinity?.source, furAffinitySource);
+      expect(furAffinity?.externalId, '49338772');
+      expect(
+        galleryWritingImportIdentityForUrl('https://example.com/art/x-1'),
+        isNull,
+      );
+    });
+
     test('Fimfiction HTML yields tags and chapter text', () {
       const String storyHtml =
           '<div class="story-tags"><ul> '

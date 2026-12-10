@@ -572,6 +572,7 @@ class DeviantArtApiClient {
           userId: current.userId,
           fallbackScopes: current.scopes,
           fallbackRefreshToken: current.refreshToken,
+          preserveFallbackScopes: true,
         );
         store.update(refreshed);
         return refreshed;
@@ -597,6 +598,7 @@ class DeviantArtApiClient {
     required String userId,
     required List<String> fallbackScopes,
     String? fallbackRefreshToken,
+    bool preserveFallbackScopes = false,
   }) {
     final String? accessToken = _string(token['access_token']);
     final String? refreshToken =
@@ -609,15 +611,22 @@ class DeviantArtApiClient {
     final Object? expiresIn = token['expires_in'];
     final int seconds = expiresIn is num ? expiresIn.toInt() : 3600;
     final String? scope = _string(token['scope']);
+    final List<String> grantedScopes = scope == null
+        ? fallbackScopes
+        : scope.split(RegExp(r'\s+')).where((s) => s.isNotEmpty).toList();
     return DeviantArtSession(
       username: username,
       userId: userId,
       accessToken: accessToken,
       refreshToken: refreshToken,
       expiresAt: DateTime.now().add(Duration(seconds: seconds)),
-      scopes: scope == null
-          ? fallbackScopes
-          : scope.split(RegExp(r'\s+')).where((s) => s.isNotEmpty).toList(),
+      // A refresh response may echo only part of the granted
+      // scope list; never let that erase permissions (such as
+      // `collection`) the stored session already proved. The
+      // API remains the authority if a scope was revoked.
+      scopes: preserveFallbackScopes
+          ? {...fallbackScopes, ...grantedScopes}.toList()
+          : grantedScopes,
     );
   }
 
@@ -683,6 +692,7 @@ class DeviantArtApiClient {
     String? contentType,
     CancelToken? cancelToken,
     void Function(int sent, int total)? onSendProgress,
+    bool sessionQuery = true,
   }) async {
     DeviantArtSession current = await ensureFreshSession();
     for (int attempt = 0; ; attempt++) {
@@ -691,8 +701,10 @@ class DeviantArtApiClient {
           '$apiBase/$path',
           data: data,
           queryParameters: {
-            'mature_content': 'true',
-            'with_session': 'true',
+            if (sessionQuery) ...{
+              'mature_content': 'true',
+              'with_session': 'true',
+            },
             ...?query,
           },
           cancelToken: cancelToken,
@@ -775,18 +787,22 @@ class DeviantArtApiClient {
   Future<Map<String, dynamic>> whoami({CancelToken? cancelToken}) =>
       _getJson('user/whoami', cancelToken: cancelToken);
 
-  /// A user's gallery (`gallery/all`), newest first.
+  /// A user's gallery (`gallery/all`). The official API
+  /// sorts all folders by `mode=newest` or `mode=popular`
+  /// only; omitted keeps the endpoint default for the
+  /// existing profile/UUID walks.
   Future<({List<Map<String, dynamic>> results, bool hasMore, int? nextOffset})>
   galleryAll({
     required String username,
     required int offset,
     required int limit,
+    String? mode,
     CancelToken? cancelToken,
   }) => _deviationPage(
     'gallery/all',
     offset: offset,
     limit: limit,
-    query: {'username': username},
+    query: {'username': username, 'mode': ?mode},
     cancelToken: cancelToken,
   );
 
@@ -838,8 +854,24 @@ class DeviantArtApiClient {
     cancelToken: cancelToken,
   );
 
+  /// Newest deviations overall (`browse/newest`): the
+  /// Gallery Home (Okami 2026-12-10: Home is new/general,
+  /// not the followed feed).
+  Future<({List<Map<String, dynamic>> results, bool hasMore, int? nextOffset})>
+  browseNewest({
+    required int offset,
+    required int limit,
+    CancelToken? cancelToken,
+  }) => _deviationPage(
+    'browse/newest',
+    offset: offset,
+    limit: limit,
+    cancelToken: cancelToken,
+  );
+
   /// The watched-deviants feed (`browse/deviantsyouwatch`,
-  /// `feed` scope): the signed-in home.
+  /// `feed` scope): Hot has no DeviantArt equivalent, so it
+  /// uses the followed feed (Okami 2026-12-10).
   Future<({List<Map<String, dynamic>> results, bool hasMore, int? nextOffset})>
   deviantsYouWatch({
     required int offset,
@@ -851,6 +883,36 @@ class DeviantArtApiClient {
     limit: limit,
     cancelToken: cancelToken,
   );
+
+  /// Followed entries (`browse/posts/deviantsyouwatch`,
+  /// HAR 2026-12-10): journals/status updates from followed
+  /// deviants — the Reading side of Hot and the Feeds
+  /// entries subscription. Results arrive wrapped as
+  /// `{journal: …}` / `{status: …}`; they are unwrapped to
+  /// deviation-shaped maps here so the shared post parser
+  /// and the feed conversion read one shape. The website's
+  /// session/CSRF route is never used.
+  Future<({List<Map<String, dynamic>> results, bool hasMore, int? nextOffset})>
+  postsDeviantsYouWatch({
+    required int offset,
+    required int limit,
+    CancelToken? cancelToken,
+  }) async {
+    final page = await _deviationPage(
+      'browse/posts/deviantsyouwatch',
+      offset: offset,
+      limit: limit,
+      cancelToken: cancelToken,
+    );
+    return (
+      results: [
+        for (final Map<String, dynamic> item in page.results)
+          ?deviantArtEntryDeviation(item),
+      ],
+      hasMore: page.hasMore,
+      nextOffset: page.nextOffset,
+    );
+  }
 
   /// Literature search (`browse/popular` scoped to the
   /// `literature` category path): the official-API equivalent
@@ -991,7 +1053,10 @@ class DeviantArtApiClient {
   /// `browse/userjournals` — journal first when
   /// [canonicalUrl] is a `/journal/` link — and the public
   /// page state is the last fallback for old deviations
-  /// beyond the bounded walks. Bounded; null when not found.
+  /// beyond the bounded walks. Status updates and tiers ride
+  /// neither walk (HAR 2026-12-10), so their exact page state
+  /// is tried first and the walks only run if it fails.
+  /// Bounded; null when not found.
   Future<String?> resolveDeviationUuid({
     required String username,
     required int numericId,
@@ -1030,14 +1095,24 @@ class DeviantArtApiClient {
       return deviantArtDeviationUuid(numericId);
     }
 
-    Future<String?> walkGallery() => walk(
-      (offset) => galleryAll(
-        username: username,
-        offset: offset,
-        limit: 50,
-        cancelToken: cancelToken,
-      ),
-    );
+    Future<String?> walkGallery() async {
+      try {
+        return await walk(
+          (offset) => galleryAll(
+            username: username,
+            offset: offset,
+            limit: 50,
+            cancelToken: cancelToken,
+          ),
+        );
+      } on DeviantArtException {
+        // A gallery failure (rate limit, a literature-only
+        // author, a transient API error) must not block the
+        // journals walk or the page-state fallback below.
+        return deviantArtDeviationUuid(numericId);
+      }
+    }
+
     Future<String?> walkJournals() async {
       try {
         return await walk(
@@ -1055,40 +1130,57 @@ class DeviantArtApiClient {
       }
     }
 
-    final bool isJournal =
-        canonicalUrl != null &&
-        Uri.tryParse(canonicalUrl)?.pathSegments.contains('journal') == true;
+    bool pageStateTried = false;
+    Future<String?> fromPageState() async {
+      if (canonicalUrl == null || pageStateTried) return null;
+      pageStateTried = true;
+      try {
+        final Response<String> response = await dio.get<String>(
+          canonicalUrl,
+          cancelToken: cancelToken,
+          options: Options(
+            responseType: ResponseType.plain,
+            headers: const {
+              'Accept': 'text/html,application/xhtml+xml',
+              'User-Agent':
+                  'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 '
+                  '(KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36',
+            },
+            validateStatus: (status) => status != null && status < 500,
+          ),
+        );
+        final String html = response.data ?? '';
+        if ((response.statusCode ?? 200) < 400 && html.isNotEmpty) {
+          final String? found = deviantArtDeviationUuidFromPageHtml(
+            html,
+            numericId,
+          );
+          if (found != null) {
+            registerDeviantArtDeviationUuid(numericId, found);
+            registerDeviantArtCanonicalUrl(numericId, canonicalUrl);
+            return found;
+          }
+        }
+      } on Object {
+        // Page state is a fallback only; null stays honest.
+      }
+      return null;
+    }
+
+    final List<String> canonicalSegments =
+        Uri.tryParse(canonicalUrl ?? '')?.pathSegments ?? const [];
+    final bool isJournal = canonicalSegments.contains('journal');
+    final bool isStatusOrTier =
+        canonicalSegments.contains('status-update') ||
+        canonicalSegments.contains('tier');
+    if (isStatusOrTier) {
+      uuid = await fromPageState();
+      if (uuid != null) return uuid;
+    }
     uuid = isJournal
         ? await walkJournals() ?? await walkGallery()
         : await walkGallery() ?? await walkJournals();
-    if (uuid != null || canonicalUrl == null) return uuid;
-    try {
-      final Response<String> response = await dio.get<String>(
-        canonicalUrl,
-        cancelToken: cancelToken,
-        options: Options(
-          responseType: ResponseType.plain,
-          headers: const {
-            'Accept': 'text/html,application/xhtml+xml',
-            'User-Agent':
-                'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 '
-                '(KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36',
-          },
-          validateStatus: (status) => status != null && status < 500,
-        ),
-      );
-      final String html = response.data ?? '';
-      if ((response.statusCode ?? 200) < 400 && html.isNotEmpty) {
-        uuid = deviantArtDeviationUuidFromPageHtml(html, numericId);
-        if (uuid != null) {
-          registerDeviantArtDeviationUuid(numericId, uuid);
-          registerDeviantArtCanonicalUrl(numericId, canonicalUrl);
-        }
-      }
-    } on Object {
-      // Page state is a fallback only; null stays honest.
-    }
-    return uuid;
+    return uuid ?? await fromPageState();
   }
 
   /// Faves/unfaves a deviation (`collections/fave` /
@@ -1102,13 +1194,20 @@ class DeviantArtApiClient {
       favourited ? 'collections/fave' : 'collections/unfave',
       data: {'deviationid': deviationId},
       contentType: Headers.formUrlEncodedContentType,
+      // The documented fave form is only `deviationid` (plus
+      // optional folder ids); the mature/session query pair is
+      // for reads and does not belong on this write.
+      sessionQuery: false,
     );
     final Object? data = response.data;
     if (data is Map && data['success'] == false) {
       final String? error = _string(data['error']);
+      final String? description =
+          _string(data['error_description']) ?? _string(data['error_message']);
       throw DeviantArtException(
-        'DeviantArt did not ${favourited ? 'add' : 'remove'} '
-        'the favourite${error == null ? '' : ' ($error)'}.',
+        description ??
+            'DeviantArt did not ${favourited ? 'add' : 'remove'} '
+                'the favourite${error == null ? '' : ' ($error)'}.',
         statusCode: response.statusCode,
         error: error,
       );
@@ -1197,6 +1296,41 @@ class DeviantArtApiClient {
 
 /// One DeviantArt folder (a collection or a gallery folder), as
 /// listed on the Pools page.
+/// One followed-entry result unwrapped to a deviation-shaped
+/// map, or `null` when it carries neither a journal, a status
+/// nor a deviation URL. Status objects name their fields
+/// differently (`body`/`ts`); they are normalized to the
+/// deviation names (`excerpt`/`published_time`) the parsers
+/// read, keeping the exact status-update URL.
+Map<String, dynamic>? deviantArtEntryDeviation(Map<String, dynamic> item) {
+  for (final String key in const ['journal', 'tier', 'deviation']) {
+    final Object? nested = item[key];
+    if (nested is Map) {
+      final Map<String, dynamic> map = Map<String, dynamic>.from(nested);
+      // Stamp the wrapper kind when the payload carries no
+      // type of its own, so Watch Journals/Status filtering
+      // can tell entries apart.
+      if (key != 'deviation') map['type'] ??= key;
+      return map;
+    }
+  }
+  final Object? status = item['status'];
+  if (status is Map) {
+    final Map<String, dynamic> map = Map<String, dynamic>.from(status);
+    return {
+      ...map,
+      'type': map['type'] ?? 'status',
+      'url': map['url'] ?? map['link'],
+      'title': map['title'] ?? '',
+      'excerpt': map['excerpt'] ?? map['body'] ?? map['text'],
+      'published_time': map['published_time'] ?? map['ts'] ?? map['timestamp'],
+      'deviationid': map['deviationid'] ?? map['statusid'] ?? map['id'],
+    };
+  }
+  if (item['url'] != null) return item;
+  return null;
+}
+
 class DeviantArtFolder {
   const DeviantArtFolder({
     required this.folderId,
@@ -1236,6 +1370,12 @@ class DeviantArtFolder {
   final String name;
   final int size;
   final String? previewUrl;
+
+  /// The profile's Featured folder. Its name is localized
+  /// (HAR 2026-12-10: `Destacados`, `specialType: featured`
+  /// on the website), so both names count.
+  bool get isFeatured =>
+      const {'featured', 'destacados'}.contains(name.trim().toLowerCase());
 }
 
 /// Deviation API ids (UUIDs) by numeric deviation id, learned

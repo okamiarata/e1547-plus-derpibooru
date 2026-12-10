@@ -81,6 +81,51 @@ void main() {
       samplePost(ext: 'jpg').matchesContentType(GalleryContentType.video),
       isFalse,
     );
+    expect(galleryContentTypeFromTags('type:video'), GalleryContentType.video);
+    expect(galleryContentTypeFromTags('wolf'), GalleryContentType.all);
+    expect(galleryContentTypesFromTags('type:music type:reading'), {
+      GalleryContentType.music,
+      GalleryContentType.reading,
+    });
+    // A mismatched search result is dropped, never relabelled
+    // to the selected chip; GIF belongs to Image and Video.
+    for (final GalleryContentType type in [
+      GalleryContentType.video,
+      GalleryContentType.music,
+      GalleryContentType.reading,
+      GalleryContentType.web,
+    ]) {
+      expect(
+        postMatchesGalleryContentTypes(samplePost(ext: 'jpg'), {type}),
+        isFalse,
+      );
+    }
+    expect(
+      postMatchesGalleryContentTypes(samplePost(ext: 'mp3'), {
+        GalleryContentType.music,
+      }),
+      isTrue,
+    );
+    expect(
+      postMatchesGalleryContentTypes(samplePost(ext: 'gif'), {
+        GalleryContentType.image,
+      }),
+      isTrue,
+    );
+    expect(
+      postMatchesGalleryContentTypes(samplePost(ext: 'gif'), {
+        GalleryContentType.video,
+      }),
+      isTrue,
+    );
+    // FA flash-only search returns some t-image figures; they
+    // stay in Web only under that explicit search context.
+    expect(
+      postMatchesGalleryContentTypes(samplePost(ext: 'jpg'), {
+        GalleryContentType.web,
+      }, furAffinityFlashSearch: true),
+      isTrue,
+    );
   });
 
   test('a post with a denied entry is blocked and denied', () {

@@ -219,9 +219,12 @@ void main() {
   group('against a stand-in server', () {
     late HttpServer server;
     late String base;
-    final List<({String method, String path, String body})> requests = [];
+    final List<({String method, String path, String query, String body})>
+    requests = [];
     int tokenCalls = 0;
     int galleryCalls = 0;
+    String tokenScope = 'basic browse gallery collection feed user';
+    bool galleryAlwaysFails = false;
 
     DeviantArtSessionStore storeWith({
       required DateTime expiresAt,
@@ -241,6 +244,8 @@ void main() {
       requests.clear();
       tokenCalls = 0;
       galleryCalls = 0;
+      tokenScope = 'basic browse gallery collection feed user';
+      galleryAlwaysFails = false;
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       base = 'http://127.0.0.1:${server.port}';
       server.listen((HttpRequest request) async {
@@ -248,6 +253,7 @@ void main() {
         requests.add((
           method: request.method,
           path: request.uri.path,
+          query: request.uri.query,
           body: body,
         ));
         final HttpResponse response = request.response;
@@ -265,15 +271,17 @@ void main() {
               'access_token': 'new-access-$tokenCalls',
               'refresh_token': 'new-refresh-$tokenCalls',
               'expires_in': 3600,
-              'scope': 'basic browse gallery collection feed user',
+              'scope': tokenScope,
             });
           case '/api/user/whoami':
             json({'userid': 'uuid-1', 'username': 'okamiarata'});
           case '/api/gallery/all':
             galleryCalls++;
-            // First call 401s (dead access token), then 429s
-            // once, then answers: refresh + backoff both run.
-            if (galleryCalls == 1) {
+            if (galleryAlwaysFails) {
+              json({'error': 'server_error'}, 500);
+            } else if (galleryCalls == 1) {
+              // First call 401s (dead access token), then 429s
+              // once, then answers: refresh + backoff both run.
               json({'error': 'invalid_token'}, 401);
             } else if (galleryCalls == 2) {
               json({'error': 'rate_limit'}, 429);
@@ -295,7 +303,7 @@ void main() {
               });
             }
           case '/api/browse/userjournals':
-            expect(request.uri.queryParameters['username'], 'okamiarata');
+            expect(request.uri.queryParameters['username'], isNotEmpty);
             json({
               'has_more': false,
               'results': [
@@ -309,7 +317,38 @@ void main() {
                 },
               ],
             });
+          case '/deviation-page':
+            const String uuid = '123e4567-e89b-12d3-a456-426614174000';
+            final String state = jsonEncode({
+              '@@entities': {
+                'deviationExtended': {
+                  '1405462866': {'deviationUuid': uuid},
+                },
+              },
+            });
+            response.headers.contentType = ContentType.html;
+            response.write(
+              '<script>window.__INITIAL_STATE__ = '
+              'JSON.parse(${jsonEncode(state)});</script>',
+            );
+            response.close();
+          case '/status-update':
+            const String uuid = '123e4567-e89b-12d3-a456-426614174001';
+            final String state = jsonEncode({
+              'deviation': {
+                'deviationId': 1417796900,
+                'type': 'status',
+                'extended': {'deviationUuid': uuid},
+              },
+            });
+            response.headers.contentType = ContentType.html;
+            response.write(
+              '<script>window.__INITIAL_STATE__ = '
+              'JSON.parse(${jsonEncode(state)});</script>',
+            );
+            response.close();
           case '/api/collections/fave':
+          case '/api/collections/unfave':
             if (body.contains('uuid-fail')) {
               json({'success': false, 'error': 'not_faved'});
             } else {
@@ -373,10 +412,14 @@ void main() {
       final DeviantArtSessionStore store = storeWith(
         expiresAt: DateTime.now().add(const Duration(hours: 1)),
       );
-      final page = await client(
-        store,
-      ).galleryAll(username: 'okamiarata', offset: 0, limit: 24);
+      final page = await client(store).galleryAll(
+        username: 'okamiarata',
+        offset: 0,
+        limit: 24,
+        mode: 'newest',
+      );
       expect(galleryCalls, 3);
+      expect(requests.last.query, contains('mode=newest'));
       expect(tokenCalls, 1);
       expect(page.results.single['deviationid'], 'uuid-9');
     });
@@ -388,7 +431,30 @@ void main() {
       await client(store).setFavourited('uuid-9', favourited: true);
       final request = requests.single;
       expect(request.path, '/api/collections/fave');
+      expect(request.query, isEmpty);
       expect(request.body, contains('deviationid=uuid-9'));
+    });
+
+    test('unfave posts the deviation id', () async {
+      final DeviantArtSessionStore store = storeWith(
+        expiresAt: DateTime.now().add(const Duration(hours: 1)),
+      );
+      await client(store).setFavourited('uuid-9', favourited: false);
+      final request = requests.single;
+      expect(request.path, '/api/collections/unfave');
+      expect(request.query, isEmpty);
+      expect(request.body, contains('deviationid=uuid-9'));
+    });
+
+    test('refresh scope echo does not erase collection', () async {
+      tokenScope = 'basic browse';
+      final DeviantArtSessionStore store = storeWith(
+        expiresAt: DateTime.now().subtract(const Duration(hours: 1)),
+        scopes: [...deviantArtReadScopes, deviantArtStashScope],
+      );
+      await client(store).whoami();
+      expect(store.session?.scopes, contains('collection'));
+      expect(store.session?.scopes, contains(deviantArtStashScope));
     });
 
     test('resolveDeviationUuid walks author gallery', () async {
@@ -422,6 +488,39 @@ void main() {
         deviantArtCanonicalUrl(43),
         'https://www.deviantart.com/okamiarata/journal/Entry-43',
       );
+    });
+
+    test('gallery failure still falls back to page-state UUID', () async {
+      galleryAlwaysFails = true;
+      final DeviantArtSessionStore store = storeWith(
+        expiresAt: DateTime.now().add(const Duration(hours: 1)),
+      );
+      final String? uuid = await client(store).resolveDeviationUuid(
+        username: 'ZarielAi',
+        numericId: 1405462866,
+        canonicalUrl: '$base/deviation-page',
+      );
+      expect(uuid, '123e4567-e89b-12d3-a456-426614174000');
+      expect(requests.map((r) => r.path), [
+        '/api/gallery/all',
+        '/api/browse/userjournals',
+        '/deviation-page',
+      ]);
+    });
+
+    test('status UUID comes from its page extended state first', () async {
+      final DeviantArtSessionStore store = storeWith(
+        expiresAt: DateTime.now().add(const Duration(hours: 1)),
+      );
+      final String? uuid = await client(store).resolveDeviationUuid(
+        username: 'Dragon-FangX',
+        numericId: 1417796900,
+        canonicalUrl: '$base/status-update',
+      );
+      expect(uuid, '123e4567-e89b-12d3-a456-426614174001');
+      // Status updates ride neither the gallery nor the
+      // journals walk (HAR 2026-12-10): page state only.
+      expect(requests.map((r) => r.path), ['/status-update']);
     });
 
     test('page state carries the deviation UUID', () {

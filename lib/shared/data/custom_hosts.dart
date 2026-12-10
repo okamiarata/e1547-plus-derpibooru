@@ -1120,14 +1120,14 @@ String? customHostBearerToken(Map<String, String>? headers) {
 /// Whether stored headers carry a plausible website session
 /// for a Custom Host source. This is local state only; the
 /// capture proof below is what lights the manual save button.
-/// F-List descriptor: Characters + optional website session
-/// only. Never a Gallery preset or Gallery switcher source,
-/// never a Custom Host, never an API key.
+/// F-List descriptor: Characters + Gallery image search +
+/// optional website session. Never a Custom Host, never an
+/// API key.
 class FListSourceDescriptor {
   const FListSourceDescriptor();
   bool get characters => true;
   bool get websiteSession => true;
-  bool get gallery => false;
+  bool get gallery => true;
   bool get customHost => false;
   bool get apiKey => false;
 }

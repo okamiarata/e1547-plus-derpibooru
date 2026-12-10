@@ -202,9 +202,11 @@ Future<void Function()> furAffinityRequestGate({
 ///   `rating:e` to Adult; `-rating:s` drops General instead. With
 ///   no rating token all three checkboxes are on (the account's own
 ///   content settings may still restrict what the site returns).
-/// - `order:id` -> date ascending, `order:id_desc` -> date
-///   descending (the default), `order:score`/`order:favcount` ->
-///   popularity descending, `*_asc` -> ascending. Any other
+/// - `order:id` -> date ascending, `order:id_desc`/`order:new`
+///   -> date descending (the default), `order:score`/
+///   `order:favcount`/`order:rank` (the Hot section) ->
+///   popularity descending, `order:relevancy`/`order:relevance`
+///   -> relevancy descending, `*_asc` -> ascending. Any other
 ///   `order:` value is ignored (the site has no equivalent).
 /// - `score:*` has no equivalent and is dropped.
 /// - `uploader:<name>` -> `@lower <name>` (the author scope).
@@ -274,15 +276,26 @@ Map<String, String> furAffinitySearchParams(
           orderBy = 'date';
           orderDirection = 'asc';
         case 'id_desc':
+        case 'new':
           orderBy = 'date';
           orderDirection = 'desc';
         case 'score':
         case 'favcount':
+        case 'rank':
           orderBy = 'popularity';
           orderDirection = 'desc';
         case 'score_asc':
         case 'favcount_asc':
+        case 'rank_asc':
           orderBy = 'popularity';
+          orderDirection = 'asc';
+        case 'relevancy':
+        case 'relevance':
+          orderBy = 'relevancy';
+          orderDirection = 'desc';
+        case 'relevancy_asc':
+        case 'relevance_asc':
+          orderBy = 'relevancy';
           orderDirection = 'asc';
       }
       continue;

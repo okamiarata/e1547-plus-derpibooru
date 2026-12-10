@@ -452,7 +452,8 @@ class FursuitDbLinkParser extends LinkParser {
   }
 }
 
-/// Tailspace links (`/c/<title>`, `/artist/<name>`). Custom Host
+/// Tailspace links (`/c/<title>`, `/artist/<name>`,
+/// `/user/<name>` profile). Custom Host
 /// compatibility only; comic URLs carry no numeric id, so the
 /// provisional registered id resolves through the post client.
 class TailspaceLinkParser extends LinkParser {
@@ -460,6 +461,14 @@ class TailspaceLinkParser extends LinkParser {
 
   @override
   Link? parse(String link) {
+    final String? galleryQuery = tailspaceGalleryQueryFromLink(link);
+    if (galleryQuery != null) {
+      return Link(
+        type: LinkType.post,
+        query: {'tags': galleryQuery},
+        host: 'https://tailspace.com',
+      );
+    }
     final TailspaceLink? parsed = parseTailspaceLink(link);
     if (parsed == null) return null;
     return switch (parsed.kind) {
@@ -468,7 +477,7 @@ class TailspaceLinkParser extends LinkParser {
         id: registerTailspaceComicLink(link),
         host: 'https://tailspace.com',
       ),
-      'artist' when parsed.username != null => Link(
+      'artist' || 'user' when parsed.username != null => Link(
         type: LinkType.user,
         id: parsed.username,
         host: 'https://tailspace.com',

@@ -14,6 +14,9 @@ class TopicsPage extends StatelessWidget {
     // Philomena nests topics under forums and has no topic search,
     // so the page shows the forums list instead of e621's topic
     // list (see PhilomenaForumsPage).
+    if (isFListHost(context.watch<Client>().host)) {
+      return const RouterDrawerEntry<TopicsPage>(child: FListGroupsPage());
+    }
     if (isPhilomenaHost(context.watch<Client>().host)) {
       return const RouterDrawerEntry<TopicsPage>(child: PhilomenaForumsPage());
     }

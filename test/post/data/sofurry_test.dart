@@ -58,8 +58,13 @@ void main() {
         isTrue,
       );
       expect(soFurrySearchQuery('').kind, SoFurryQueryKind.home);
-      // Hot is popular submissions, never the follows feed.
+      // Hot is browse popularity, never the follows feed.
       expect(soFurrySearchQuery('order:rank').popular, isTrue);
+      expect(soFurrySearchQuery('order:rank').sortBy, 'popularity');
+      expect(soFurrySearchQuery('order:latest').sortBy, 'latest');
+      expect(soFurrySearchQuery('order:relevancy').sortBy, 'relevance');
+      expect(soFurrySearchQuery('order:views').sortBy, 'views');
+      expect(soFurrySearchQuery('order:likes').sortBy, 'likes');
       expect(soFurrySearchQuery('category:video').categories, ['video']);
       expect(soFurrySearchQuery('category:artwork,photography').categories, [
         'artwork',
@@ -117,6 +122,63 @@ void main() {
       expect(isSoFurryPartialPost(parsed.posts.first), isTrue);
       expect(parsed.posts.last.rating, Rating.e);
       expect(parsed.posts.last.ext, 'txt');
+    });
+
+    test('browse deferred promise, pagination meta, numeric kinds', () {
+      // HAR 2026-12-10: first browse.data defers
+      // resultsPromise as P10; scroll answers submissions
+      // with perPage/currentPage/lastPage (100/page).
+      final String deferred = [
+        jsonEncode([
+          {'_1': 2},
+          'features/browse/routes/browse',
+          {'_3': 4},
+          'data',
+          {'_5': 6},
+          'resultsPromise',
+          ['P', 6],
+        ]),
+        'P6:${jsonEncode([
+          {'_8': 9},
+          'submissions',
+          {'_10': 11, '_21': 22, '_23': 24, '_25': 26, '_27': 28},
+          'data',
+          [12],
+          {'_13': 14, '_15': 16, '_17': 18, '_19': 20},
+          'id',
+          'clip59',
+          'title',
+          'Clip',
+          'typeId',
+          59,
+          'categoryId',
+          50,
+          'total',
+          1,
+          'perPage',
+          100,
+          'currentPage',
+          1,
+          'lastPage',
+          1,
+        ])}',
+      ].join('\n');
+      final parsed = soFurryListPageFromJson(deferred);
+      expect(parsed.foundList, isTrue);
+      expect(parsed.hasNextPage, isFalse);
+      expect(parsed.posts.single.ext, 'mp4');
+
+      final last = soFurryListPageFromJson({
+        'submissions': {
+          'data': [item('album49', type: 49), item('model61', type: 61)],
+          'perPage': 100,
+          'currentPage': 3,
+          'lastPage': 3,
+        },
+      });
+      expect(last.hasNextPage, isFalse);
+      expect(last.posts[0].ext, 'mp3');
+      expect(last.posts[1].ext, 'html');
     });
 
     test('browse HTML sibling thumbnails map like author grid', () {
@@ -224,6 +286,122 @@ void main() {
       expect(gif.file, 'https://sofurryfiles.com/full/gif1.gif');
       expect(gif.sample, 'https://sofurryfiles.com/full/gif1.gif');
       expect(soFurryAnnotateCategory([gif], 'writing').single.ext, 'gif');
+    });
+
+    test('writing with custom cover is reading, image/GIF stay media', () {
+      // Phone evidence 2026-12-10 (capture 1000115320): the
+      // first writings carried a custom cover and showed the
+      // image badge; later writings showed the book.
+      final parsed = soFurryListPageFromJson({
+        'submissions': {
+          'data': [
+            {
+              'id': 'coverstory',
+              'title': 'Cover story',
+              'type': 'story',
+              'category': 'story',
+              'typeId': 29,
+              'categoryId': 20,
+              'wordCount': 4200,
+              'rating': 20,
+              'thumbUrl': 'https://sofurryfiles.com/thumb/coverstory.webp',
+              'coverUrl': 'https://sofurryfiles.com/cover/coverstory.jpg',
+              'author': {'handle': 'somewolf'},
+              'content': [
+                {
+                  'displayUrl': 'https://sofurryfiles.com/cover/coverstory.jpg',
+                  'extension': 'jpg',
+                  'meta': {'width': 1200, 'height': 1600},
+                },
+              ],
+            },
+            {
+              'id': 'idsonly',
+              'title': 'Ids only',
+              'typeId': 29,
+              'categoryId': 20,
+              'wordCount': 900,
+              'rating': 0,
+              'thumbUrl': 'https://sofurryfiles.com/thumb/idsonly.webp',
+              'author': {'handle': 'somewolf'},
+            },
+            {
+              'id': 'realart',
+              'title': 'Real art',
+              'type': 'artwork',
+              'category': 'artwork',
+              'typeId': 11,
+              'categoryId': 10,
+              'rating': 0,
+              'author': {'handle': 'somewolf'},
+              'content': [
+                {
+                  'displayUrl': 'https://sofurryfiles.com/full/realart.png',
+                  'extension': 'png',
+                  'meta': {'width': 1830, 'height': 2288},
+                },
+              ],
+            },
+            {
+              'id': 'realgif',
+              'title': 'Real gif',
+              'type': 'artwork',
+              'category': 'artwork',
+              'rating': 0,
+              'author': {'handle': 'somewolf'},
+              'content': [
+                {
+                  'displayUrl': 'https://sofurryfiles.com/full/realgif.gif',
+                  'extension': 'gif',
+                  'meta': {'width': 800, 'height': 600},
+                },
+              ],
+            },
+          ],
+        },
+      });
+      expect(parsed.posts[0].ext, 'txt');
+      expect(parsed.posts[0].contentType, GalleryContentType.reading);
+      expect(
+        parsed.posts[0].preview,
+        'https://sofurryfiles.com/thumb/coverstory.webp',
+      );
+      expect(parsed.posts[1].ext, 'txt');
+      expect(parsed.posts[1].contentType, GalleryContentType.reading);
+      expect(parsed.posts[2].ext, 'png');
+      expect(parsed.posts[2].contentType, GalleryContentType.image);
+      expect(parsed.posts[2].file, 'https://sofurryfiles.com/full/realart.png');
+      expect(parsed.posts[3].ext, 'gif');
+      expect(parsed.posts[3].file, 'https://sofurryfiles.com/full/realgif.gif');
+
+      // Detail of a cover story stays writing too.
+      final Post detail = soFurryPostsFromDetail(
+        {
+          'submission': {
+            'id': 'coverstory',
+            'title': 'Cover story',
+            'type': 'story',
+            'category': 'story',
+            'typeId': 29,
+            'categoryId': 20,
+            'wordCount': 4200,
+            'rating': 20,
+            'author': {'handle': 'somewolf'},
+            'coverUrl': 'https://sofurryfiles.com/cover/coverstory.jpg',
+            'content': [
+              {
+                'displayUrl': 'https://sofurryfiles.com/cover/coverstory.jpg',
+                'extension': 'jpg',
+                'meta': {'width': 1200, 'height': 1600},
+              },
+            ],
+          },
+        },
+        submissionId: 'coverstory',
+        listPost: parsed.posts[0],
+      ).single;
+      expect(detail.ext, 'txt');
+      expect(detail.contentType, GalleryContentType.reading);
     });
 
     test('browse JSON aliases and relative media normalize', () {
@@ -731,7 +909,11 @@ void main() {
       final PostClient posts = client(adapter);
       final List<Post> home = await posts.page();
       expect(home.single.uploaderName, 'somewolf');
-      expect(adapter.requests.last.uri.path, '/api/browse');
+      expect(adapter.requests.last.uri.path, '/browse.data');
+      expect(
+        adapter.requests.last.uri.queryParameters['_routes'],
+        'features/browse/routes/browse',
+      );
       final List<Post> found = await posts.page(query: {'tags': 'wolf'});
       expect(found.single.id, home.single.id);
       // Search is browse latest + &q=<text>.
@@ -740,10 +922,12 @@ void main() {
       expect(adapter.requests.last.uri.queryParameters['sort_by'], 'latest');
     });
 
-    test('Hot order:rank reads /popular, not the follows feed', () async {
+    test('Hot order:rank reads browse popularity, not follows', () async {
       final _FakeAdapter adapter = _FakeAdapter([
         (
-          (options) => options.uri.path == '/popular.data',
+          (options) =>
+              options.uri.path == '/browse.data' &&
+              options.uri.queryParameters['sort_by'] == 'popularity',
           (_) => _json({
             'submissions': {
               'data': [item('aaa111')],
@@ -755,14 +939,19 @@ void main() {
       final PostClient posts = client(adapter);
       final List<Post> hot = await posts.page(query: {'tags': 'order:rank'});
       expect(hot.single.uploaderName, 'somewolf');
-      expect(adapter.requests.last.uri.path, '/popular.data');
+      expect(adapter.requests.last.uri.path, '/browse.data');
+      expect(
+        adapter.requests.last.uri.queryParameters['sort_by'],
+        'popularity',
+      );
     });
 
     test('Hot Web partial category keeps tile, continuation quiet', () async {
       final _FakeAdapter adapter = _FakeAdapter([
         (
           (options) =>
-              options.uri.path == '/popular.data' &&
+              options.uri.path == '/browse.data' &&
+              options.uri.queryParameters['sort_by'] == 'popularity' &&
               options.uri.queryParameters['category'] == 'threedee' &&
               options.uri.queryParameters['page'] == '1',
           (_) => _json({
@@ -848,11 +1037,12 @@ void main() {
       final Uri uri = adapter.requests.last.uri;
       expect(uri.queryParameters, {
         'page': '1',
-        'per_page': '24',
         'q': 'Yiff',
         'sort_by': 'latest',
         'category': 'artwork',
         'max_rating': '20',
+        '_json': '1',
+        '_routes': 'features/browse/routes/browse',
       });
     });
 
@@ -912,7 +1102,7 @@ void main() {
         ]);
         final PostClient posts = client(adapter, identity: signedIn);
         final List<Post> home = await posts.page();
-        expect(adapter.requests.first.uri.path, '/api/browse');
+        expect(adapter.requests.first.uri.path, '/browse.data');
         expect(adapter.requests.first.headers['Authorization'], isNull);
         final Post detail = await posts.get(id: home.single.id);
         expect(adapter.requests.last.uri.path, '/s/aaa111.data');

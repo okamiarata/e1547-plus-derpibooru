@@ -98,7 +98,7 @@ void main() {
   test('f-list descriptor and search allowlist', () {
     expect(fListSourceDescriptor.characters, isTrue);
     expect(fListSourceDescriptor.websiteSession, isTrue);
-    expect(fListSourceDescriptor.gallery, isFalse);
+    expect(fListSourceDescriptor.gallery, isTrue);
     expect(fListSearchUrlAllowed('https://www.f-list.net/search/'), isTrue);
     expect(fListSearchUrlAllowed('https://evil.example/search'), isFalse);
   });

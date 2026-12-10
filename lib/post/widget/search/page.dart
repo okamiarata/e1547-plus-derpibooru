@@ -37,7 +37,9 @@ class PostsPage extends StatelessWidget {
         child: ChangeNotifierProvider(
           create: (_) => PostParamsController(initial: params),
           child: ChangeNotifierProvider(
-            create: (_) => GalleryContentTypeController(),
+            create: (_) => GalleryContentTypeController(
+              galleryContentTypeFromTags(params?.tags),
+            ),
             child: ChangeNotifierProvider(
               create: (_) => PostDisplayController(),
               child: PostPageHistoryConnector(

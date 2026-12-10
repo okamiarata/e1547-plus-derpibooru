@@ -80,6 +80,33 @@ void main() {
     expect(colorOf(tester, Icons.arrow_upward), isNull);
   });
 
+  group('DeviantArt', () {
+    setUp(() async {
+      await env.dispose();
+      env = await TestEnvironment.start(
+        credentials: const Credentials(username: 'tester', password: 'key'),
+        host: 'https://www.deviantart.com',
+      );
+    });
+
+    displayTest('a failed favourite shows the specific reason', (tester) async {
+      await tapOn(
+        tester,
+        FavoriteButton(post: samplePost(id: 1405462866, ext: 'txt')),
+        Icons.favorite,
+      );
+
+      expect(
+        find.textContaining('Faving on DeviantArt needs sign-in'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Failed to add Post #1405462866 to favorites'),
+        findsNothing,
+      );
+    });
+  });
+
   group('Commissions.gg', () {
     setUp(() async {
       await env.dispose();

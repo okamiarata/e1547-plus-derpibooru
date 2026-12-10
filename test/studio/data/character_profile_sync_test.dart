@@ -92,73 +92,351 @@ void main() {
       expect(page.nextUrl, 'https://www.f-list.net/search?page=2');
     });
 
-    test('discovers the site search form without guessing', () {
-      final form = fListSearchForm('''
-<html><body>
-<form action="/find" method="post" id="character-search">
-  <input type="text" name="search">
-  <input type="submit" value="Search">
-</form>
-<form action="/login" method="post">
-  <input type="text" name="name">
-  <input type="password" name="password">
-</form>
-</body></html>''');
-      expect(form?.action, 'https://www.f-list.net/find');
-      expect(form?.method, 'post');
-      expect(form?.field, 'search');
+    test('builds the Name query like search.php', () {
+      // HAR 2026-12-10: typing stolas in Name POSTs
+      // query=(name: (stolas)) to searchCharacters2.json.
+      expect(fListSearchQuery('stolas'), '(name: (stolas))');
+      expect(fListSearchQuery('a:b(c)'), 'a:b(c)');
+      expect(fListSearchQuery('(species: (owl))'), '(species: (owl))');
+      // HAR flist-search-kink 2026-12-10.
       expect(
-        fListSearchForm('<form action="/login"><input name="name"></form>'),
-        isNull,
+        fListSearchQuery('(custom_fetish: (Anthro Characters))'),
+        '(custom_fetish: (Anthro Characters))',
       );
-    });
-    test('advanced search.php form keeps defaults and query field', () {
-      final form = fListSearchForm(
-        '<form action="search.php" method="post"> '
-        '<input type="hidden" name="token" value="abc"> '
-        '<label for="charname">Character name</label> '
-        '<input type="text" id="charname" name="character_name"> '
-        '<input type="text" name="species"> '
-        '<select name="gender"><option value="">Any</option> '
-        '<option value="male" selected>Male</option></select> '
-        '<input type="checkbox" name="online" value="1" checked> '
-        '<input type="submit" value="Search"></form>',
-        baseUrl: fListSearchUrl,
+      expect(
+        fListSearchQuery('kink:anthro_characters'),
+        '(custom_fetish: (anthro characters))',
       );
-      expect(form?.action, fListSearchUrl);
-      expect(form?.method, 'post');
-      expect(form?.field, 'character_name');
-      expect(form?.fields['token'], 'abc');
-      expect(form?.fields.containsKey('gender'), isFalse);
-      expect(form?.fields.containsKey('online'), isFalse);
+      expect(
+        fListSearchQuery('custom_fetish:(Anthro Characters)'),
+        '(custom_fetish: (Anthro Characters))',
+      );
     });
 
-    test('search runs on search.php with the saved session', () async {
+    test('search POSTs to searchCharacters2.json with session', () async {
       final List<RequestOptions> requests = [];
       final Dio dio = Dio()
         ..httpClientAdapter = _FakeAdapter((options) {
           requests.add(options);
-          if (options.method == 'GET') {
-            return _html(
-              '<form action="search.php" method="post"> '
-              '<input type="hidden" name="token" value="abc"> '
-              '<input type="text" name="character_name"> '
-              '<input type="submit" value="Search"></form>',
-            );
-          }
-          return _html('<div><a href="/c/stolas">Stolas</a></div>');
+          return _json({
+            'listing': [
+              {
+                'id': '1234567',
+                'name': 'Stolas Prince',
+                'last_online': '2 hours ago',
+                'properties': {'species': 'Owl', 'gender': 1},
+              },
+            ],
+            'total': 25,
+            'error': '',
+          });
         });
       final page = await searchFListCharacters(
         'stolas',
         dio: dio,
         cookieHeader: 'session=test',
       );
-      expect(page.results.map((r) => r.name), ['stolas']);
-      expect(requests.first.uri.toString(), fListSearchUrl);
-      expect(requests.first.headers['cookie'], contains('session=test'));
-      expect(requests.last.method, 'POST');
-      expect(requests.last.data['character_name'], 'stolas');
-      expect(requests.last.data['token'], 'abc');
+      expect(page.results.map((r) => r.name), ['Stolas Prince']);
+      expect(
+        page.results.single.avatarUrl,
+        'https://static.f-list.net/images/avatar/stolas%20prince.png',
+      );
+      expect(
+        page.results.single.subtitle,
+        'Species: Owl · Last Online: 2 hours ago',
+      );
+      expect(page.nextUrl, '$fListSearchEndpoint?offset=10');
+      expect(requests.single.method, 'POST');
+      expect(requests.single.uri.toString(), fListSearchEndpoint);
+      expect(requests.single.headers['cookie'], contains('session=test'));
+      expect(requests.single.data['offset'], '0');
+      expect(requests.single.data['query'], '(name: (stolas))');
+      expect(requests.single.data['online_days'], 'NaN');
+
+      final page2 = await searchFListCharacters(
+        'stolas',
+        dio: dio,
+        nextUrl: '$fListSearchEndpoint?offset=10',
+        cookieHeader: 'session=test',
+      );
+      expect(requests.last.data['offset'], '10');
+      expect(page2.nextUrl, '$fListSearchEndpoint?offset=20');
+    });
+
+    test('search error from the site is surfaced', () {
+      expect(
+        () => parseFListSearchJson({
+          'listing': [],
+          'total': 0,
+          'error': 'Bad query',
+        }, offset: 0),
+        throwsA(isA<CharacterProfileSyncException>()),
+      );
+    });
+  });
+
+  group('F-List character feeds', () {
+    // HAR 2026-12-10: character_browse.php?type=newest|edited,
+    // offset paging, 20 ListedCharacter rows per page.
+    const String feedHtml =
+        '<html><body>'
+        '<a href="?offset=20&type=newest">Previous 20</a>'
+        '<a href="c/stolas%20prince" class="ListedCharacter">'
+        '<img src="https://static.f-list.net/images/avatar/'
+        'stolas prince.png"/>'
+        "<span class='ResultListingName'>Stolas Prince</span><br/>"
+        "<span class='CharacterBrowseInfo'>"
+        '<strong>Gender:</strong> Male</span>'
+        "<span class='CharacterBrowseInfo'>"
+        '<strong>Species:</strong> Owl</span>'
+        '</a>'
+        '<a href="?offset=60&type=newest">Next 20</a>'
+        '</body></html>';
+
+    test('feed URLs and allowlist match the HAR contract', () {
+      expect(
+        fListCharacterFeedUrl(FListCharacterFeed.created),
+        'https://www.f-list.net/character_browse.php'
+        '?offset=0&type=newest',
+      );
+      expect(
+        fListCharacterFeedUrl(FListCharacterFeed.updated, offset: 40),
+        'https://www.f-list.net/character_browse.php'
+        '?offset=40&type=edited',
+      );
+      expect(
+        fListCharacterFeedUrlAllowed(
+          'https://www.f-list.net/character_browse.php'
+          '?offset=60&type=newest',
+          FListCharacterFeed.created,
+        ),
+        isTrue,
+      );
+      expect(
+        fListCharacterFeedUrlAllowed(
+          'https://www.f-list.net/character_browse.php'
+          '?offset=60&type=edited',
+          FListCharacterFeed.created,
+        ),
+        isFalse,
+      );
+      expect(
+        fListCharacterFeedUrlAllowed(
+          'https://example.com/character_browse.php'
+          '?offset=0&type=newest',
+          FListCharacterFeed.created,
+        ),
+        isFalse,
+      );
+    });
+
+    test('parses ListedCharacter rows with browse info', () {
+      final page = parseFListSearchHtml(
+        feedHtml,
+        baseUrl: fListCharacterFeedUrl(FListCharacterFeed.created, offset: 40),
+      );
+      expect(page.results.map((r) => r.name), ['stolas prince']);
+      expect(page.results.single.subtitle, 'Gender: Male · Species: Owl');
+      expect(
+        page.nextUrl,
+        'https://www.f-list.net/character_browse.php'
+        '?offset=60&type=newest',
+      );
+    });
+
+    test('fetch uses the saved session and same-feed next link', () async {
+      final List<RequestOptions> requests = [];
+      final Dio dio = Dio()
+        ..httpClientAdapter = _FakeAdapter((options) {
+          requests.add(options);
+          return _html(feedHtml);
+        });
+      final page = await fetchFListCharacterFeed(
+        FListCharacterFeed.created,
+        dio: dio,
+        cookieHeader: 'session=test',
+      );
+      expect(page.results.single.name, 'stolas prince');
+      expect(
+        requests.single.uri.toString(),
+        fListCharacterFeedUrl(FListCharacterFeed.created),
+      );
+      expect(requests.single.headers['cookie'], contains('session=test'));
+      expect(page.nextUrl, contains('offset=60'));
+    });
+    test('bookmarks use dedicated amount=50 contract', () async {
+      // HARs 2026-12-10: dedicated bookmarks.php loads
+      // getBookmarks.json?offset=N&amount=50; the profile
+      // summary widget uses amount=20 on the same endpoint
+      // with no extra fields.
+      expect(
+        fListCharacterFeedUrl(FListCharacterFeed.bookmarks),
+        'https://www.f-list.net/json/getBookmarks.json'
+        '?offset=0&amount=50',
+      );
+      expect(
+        fListCharacterFeedUrlAllowed(
+          fListCharacterFeedUrl(FListCharacterFeed.bookmarks, offset: 50),
+          FListCharacterFeed.bookmarks,
+        ),
+        isTrue,
+      );
+      expect(
+        fListCharacterFeedUrlAllowed(
+          'https://www.f-list.net/json/getBookmarks.json'
+          '?offset=0&amount=20',
+          FListCharacterFeed.bookmarks,
+        ),
+        isFalse,
+      );
+      expect(
+        fListCharacterFeedUrlAllowed(
+          'https://example.com/json/getBookmarks.json'
+          '?offset=0&amount=50',
+          FListCharacterFeed.bookmarks,
+        ),
+        isFalse,
+      );
+
+      final List<RequestOptions> requests = [];
+      final Dio dio = Dio()
+        ..httpClientAdapter = _FakeAdapter((options) {
+          requests.add(options);
+          return _json({
+            'characters': [
+              {
+                'character_id': '1234567',
+                'name': 'Stolas Prince',
+                'friendlyname': 'stolas prince',
+              },
+              {
+                'character_id': '7654321',
+                'name': 'Stolas Prince',
+                'friendlyname': 'stolas prince',
+              },
+            ],
+            'count': 2,
+            'error': '',
+          });
+        });
+      final page = await fetchFListCharacterFeed(
+        FListCharacterFeed.bookmarks,
+        dio: dio,
+        cookieHeader: 'session=test',
+      );
+      expect(page.results.map((r) => r.name), ['Stolas Prince']);
+      expect(
+        page.results.single.avatarUrl,
+        'https://static.f-list.net/images/avatar/stolas%20prince.png',
+      );
+      expect(
+        page.results.single.link,
+        'https://www.f-list.net/c/Stolas%20Prince/',
+      );
+      // count is this page's size, not a total: a short page
+      // has no next page.
+      expect(page.nextUrl, isNull);
+      expect(requests.single.method, 'GET');
+      expect(
+        requests.single.uri.toString(),
+        fListCharacterFeedUrl(FListCharacterFeed.bookmarks),
+      );
+      expect(requests.single.headers['cookie'], contains('session=test'));
+      expect(
+        requests.single.headers['Referer'],
+        'https://www.f-list.net/bookmarks.php',
+      );
+    });
+
+    test('bookmarks full page paginates and login error prompts session', () {
+      final page = parseFListBookmarksJson({
+        'characters': [
+          for (int i = 0; i < fListBookmarksPageSize; i++)
+            {
+              'character_id': '$i',
+              'name': 'Character $i',
+              'friendlyname': 'character $i',
+            },
+        ],
+        'count': fListBookmarksPageSize,
+        'error': '',
+      }, offset: 50);
+      expect(page.results, hasLength(fListBookmarksPageSize));
+      expect(
+        page.nextUrl,
+        fListCharacterFeedUrl(FListCharacterFeed.bookmarks, offset: 100),
+      );
+      expect(
+        () => parseFListBookmarksJson({
+          'characters': [],
+          'count': 0,
+          'error': 'You must be logged in.',
+        }, offset: 0),
+        throwsA(
+          isA<CharacterProfileSyncException>().having(
+            (e) => e.message,
+            'message',
+            contains('website session'),
+          ),
+        ),
+      );
+    });
+  });
+
+  group('F-List user profile', () {
+    test('lists profile character plus same-user charbox rows', () {
+      // HAR flist-open-user 2026-12-10: /c/<name> sidebar
+      // #Character_InfoBox .charname/.Character_PageAvatar,
+      // .charbox avatar+name links to the account's other
+      // characters; guestbook CharacterLinks stay out.
+      const String html = '''
+<html><head><title>F-list - Main One</title></head><body>
+<div id="Character_InfoBox">
+ <span class="charname">Main One</span><br/>
+ <div class="Character_PageAvatar">
+ <img src="https://static.f-list.net/images/avatar/main one.png"
+  width="100" height="100"/></div>
+ <div class="statbox"><span class="taglabel">Gender</span>: Female<br/>
+ <div class="charbox">
+  <a href="/c/other one"><img
+   src="https://static.f-list.net/images/avatar/other one.png"/>Other One</a><br/>
+  <a href="/c/third"><img
+   src="https://static.f-list.net/images/avatar/third.png"/>Third</a><br/>
+  <a href="/c/main one">Main One</a>
+ </div></div>
+</div>
+<div class="Character_GuestbookPost">
+ <a class="ImageLink CharacterLink" href="/c/visitor">Visitor</a>
+</div>
+</body></html>
+''';
+      final results = parseFListUserCharactersHtml(html, name: 'main one');
+      expect(results.map((r) => r.name), ['Main One', 'Other One', 'Third']);
+      expect(results.first.subtitle, 'User profile character');
+      expect(results[1].subtitle, 'Same user as Main One');
+      expect(
+        results[1].avatarUrl,
+        'https://static.f-list.net/images/avatar/other%20one.png',
+      );
+      expect(results[1].link, 'https://www.f-list.net/c/Other%20One/');
+    });
+    test('your characters list parses ResultListing profile links', () {
+      // HAR flist-my-characters 2026-12-10: character_list.php
+      // a.ResultListing href=c/<name>; Create character shares
+      // the class and must stay out.
+      const String html = '''
+<html><head><title>F-list - Your characters</title></head><body>
+<h2>Your characters</h2>
+<a href="c/Main One" class="ResultListing"><span>Main One</span><br /></a>
+<a href="c/second" class="ResultListing"><span>Second</span><br /></a>
+<a class="ResultListing" href="/character_create.php">Create character</a>
+</body></html>
+''';
+      final results = parseFListMyCharactersHtml(html);
+      expect(results.map((r) => r.name), ['Main One', 'Second']);
+      expect(results.first.subtitle, 'Your character');
+      expect(results.first.link, 'https://www.f-list.net/c/Main%20One/');
+      expect(fListMyCharactersUrl, 'https://www.f-list.net/character_list.php');
     });
   });
 
@@ -349,6 +627,48 @@ void main() {
         'https://static.f-list.net/images/avatar/never_the_problem.png',
         'https://static.f-list.net/images/charimage/999.jpg',
       ]);
+    });
+
+    test('real fetish cells, charinline, colors, personality', () {
+      // Structure from HAR character-open 2026-12-10: fetish
+      // lists are td#Character_Fetishlist<Key> with an h3 and
+      // a.Character_Fetish links; an empty No cell stays empty
+      // even when other page text reads "No".
+      const String html = """
+<html><head><title>F-list - Never</title></head><body>
+<span class="taglabel">Species</span>: Goetia<br/>
+<span class="taglabel">Eye color:</span> Red<br/>
+<span class="taglabel">Fur/scale/skin color:</span> Grey<br/>
+<span class="taglabel">Personality:</span> Dramatic<br/>
+<div id="tabs-1"><div class='FormattedBlock'>Overview.</div></div>
+<img src="https://static.f-list.net/images/charinline/e4/da/abcdef0123.jpg"/>
+<table><tr>
+<td id="Character_FetishlistFave" class="Character_Fetishlist"><h3>Fave</h3><a class="Character_Fetish Character_CustomFetish">Drama</a><br/></td>
+<td id="Character_FetishlistYes" class="Character_Fetishlist"><h3>Yes</h3><a class="Character_Fetish Character_ListedFetish">Hugs</a><br/></td>
+<td id="Character_FetishlistMaybe" class="Character_Fetishlist"><h3>Maybe</h3><a class="Character_Fetish Character_CustomFetish">Rain</a><br/></td>
+<td id="Character_FetishlistNo" class="Character_Fetishlist"><h3>No</h3></td>
+</tr></table>
+<div><div>No</div><ul><li>Not a kink list</li></ul></div>
+</body></html>""";
+      final CharacterProfileSyncResult result = parseFListCharacterHtml(
+        html,
+        'never the problem',
+      );
+      expect(result.nsfwFetishes, contains('Fave: Drama'));
+      expect(result.nsfwFetishes, contains('Yes: Hugs'));
+      expect(result.nsfwFetishes, contains('Maybe: Rain'));
+      expect(result.nsfwFetishes, isNot(contains('Not a kink list')));
+      expect(result.nsfwAllowed, 'Drama, Hugs');
+      expect(result.nsfwNotAllowed, isEmpty);
+      expect(result.appearance, contains('Eye color: Red'));
+      expect(result.appearance, contains('Fur/scale/skin color: Grey'));
+      expect(result.personality, 'Dramatic');
+      expect(
+        result.images.map((i) => i.path),
+        contains(
+          'https://static.f-list.net/images/charinline/e4/da/abcdef0123.jpg',
+        ),
+      );
     });
 
     test('kink text outside Fave/Yes/Maybe/No stays out', () {
@@ -910,6 +1230,14 @@ void main() {
     });
   });
 }
+
+ResponseBody _json(Object body) => ResponseBody.fromString(
+  jsonEncode(body),
+  200,
+  headers: {
+    Headers.contentTypeHeader: ['application/json'],
+  },
+);
 
 ResponseBody _html(String body) => ResponseBody.fromString(
   body,

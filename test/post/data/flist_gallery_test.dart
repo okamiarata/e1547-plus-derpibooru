@@ -1,0 +1,85 @@
+import 'package:e1547/post/post.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  group('F-List Gallery', () {
+    test('query translation matches the image search', () {
+      expect(fListGallerySearchQuery('stolas'), '(name: (stolas))');
+      expect(
+        fListGallerySearchQuery('artist:stolas_prince'),
+        '(name: (stolas prince))',
+      );
+      expect(fListGallerySearchQuery('(species: (owl))'), '(species: (owl))');
+      // HAR flist-gallery-kink 2026-12-10: same syntax.
+      expect(
+        fListGallerySearchQuery('(custom_fetish: (Anthro Characters))'),
+        '(custom_fetish: (Anthro Characters))',
+      );
+      expect(
+        fListGallerySearchQuery('kink:anthro_characters'),
+        '(custom_fetish: (anthro characters))',
+      );
+      expect(fListGallerySearchQuery('type:image stolas'), '(name: (stolas))');
+      expect(fListGallerySearchQuery('type:video stolas'), isNull);
+      expect(fListGallerySearchQuery(''), '');
+    });
+
+    test('character ids and image posts parse from HAR shapes', () {
+      expect(
+        fListGalleryCharacterIds({
+          'listing': [
+            {'id': '3612899', 'name': 'Stolas'},
+            {'id': '2443247', 'name': 'Stolas Prince'},
+          ],
+          'total': 169,
+          'error': '',
+        }),
+        ['3612899', '2443247'],
+      );
+      final List<Post> posts = fListGalleryPostsFromImages({
+        'count': 1,
+        'images': [
+          {
+            'image_id': '12345678',
+            'extension': 'jpg',
+            'width': '800',
+            'height': '600',
+            'name': 'Stolas Prince',
+            'description': 'A prince',
+          },
+        ],
+        'error': '',
+      });
+      expect(posts.single.id, 12345678);
+      expect(
+        posts.single.file,
+        'https://static.f-list.net/images/charimage/12345678.jpg',
+      );
+      expect(
+        posts.single.preview,
+        'https://static.f-list.net/images/charthumb/12345678.jpg',
+      );
+      expect(posts.single.rating, Rating.e);
+      expect(posts.single.uploaderName, 'Stolas Prince');
+      expect(
+        posts.single.sources.single,
+        'https://www.f-list.net/c/Stolas%20Prince/',
+      );
+    });
+
+    test('general browser thumbs parse to posts', () {
+      final List<Post> posts = fListGalleryPostsFromBrowseHtml(
+        '<div class="thumb-l1"><a href="https://www.f-list.net/c/'
+        'Stolas Prince/"><img class="ThumbnailImage" src="https://'
+        'static.f-list.net/images/charthumb/12345678.png"/></a></div>',
+      );
+      expect(posts.single.id, 12345678);
+      expect(posts.single.ext, 'png');
+      expect(posts.single.uploaderName, 'Stolas Prince');
+      expect(
+        posts.single.file,
+        'https://static.f-list.net/images/charimage/12345678.png',
+      );
+    });
+  });
+}

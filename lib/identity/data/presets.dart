@@ -84,6 +84,11 @@ class SourcePreset {
   /// browse/search/author/likes/folder/detail JSON, optional
   /// PAT or OAuth PKCE sign-in).
   bool get isSoFurry => isSoFurryHost(host);
+
+  /// Whether the site is F-List (Characters search/feeds/
+  /// import plus Gallery image search; optional website
+  /// session, no API key).
+  bool get isFList => isFListHost(host);
 }
 
 /// The sites offered in the picker, in picker order.
@@ -159,6 +164,9 @@ const List<SourcePreset> sourcePresets = [
   // (public app id, no secret embedded), sent first on
   // detail/browse. See SOFURRY.md.
   SourcePreset(name: 'SoFurry', host: 'https://sofurry.com'),
+  // F-List: Characters search/feeds/import and Gallery image
+  // search over character profiles; optional website session.
+  SourcePreset(name: 'F-List', host: 'https://www.f-list.net'),
 ];
 
 /// The preset for [host] (a full URL or a bare hostname), or `null`

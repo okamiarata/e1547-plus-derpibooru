@@ -1,8 +1,9 @@
 /// HTTP headers a media URL needs before its CDN will serve it.
 ///
 /// Fandom's `static.wikia.nocookie.net`, Pixiv's
-/// `i.pximg.net` and FurAffinity's `t.`/`d.`/`a.` CDN hosts
-/// reject or throttle hotlinks without a Referer. The article
+/// `i.pximg.net`, FurAffinity's `t.`/`d.`/`a.` CDN hosts and
+/// Tailspace's `pics.tailspace.com` reject or throttle
+/// hotlinks without a Referer. The article
 /// URL is the best referer when the caller knows it; otherwise
 /// the owning site's origin is enough for the CDN check. Other
 /// hosts get no invented headers.
@@ -54,6 +55,16 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
     // left black tiles until the post was opened (the detail
     // preview is a different `@600` URL that had not failed).
     fallback = 'https://www.furaffinity.net/';
+  } else if (host == 'pics.tailspace.com') {
+    // Comic pages/post media are only ever hotlinked from
+    // tailspace.com pages (feed HAR 2026-12-10: Referer
+    // https://tailspace.com/, no Cookie to this host).
+    // Bare app requests for a whole 161-page pool/detail
+    // came back as warning tiles (phone evidence
+    // 2026-12-10, captures 1000115324/1000115325), while
+    // the single feed-card image loaded. Referer only:
+    // the website session cookie is never sent here.
+    fallback = 'https://tailspace.com/';
   } else if (host == 'ych.commishes.com' || host == 'www.ych.commishes.com') {
     fallback = 'https://ych.commishes.com/';
   } else if (host == 'preview.redd.it' ||

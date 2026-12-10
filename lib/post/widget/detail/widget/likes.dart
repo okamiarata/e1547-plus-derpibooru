@@ -21,7 +21,8 @@ bool supportsPostFavorite(String host) =>
     !isFursuitDbHost(host) &&
     !isFurPicHost(host) &&
     !isCustomHostGalleryHost(host) &&
-    !isWildDreamHost(host);
+    !isWildDreamHost(host) &&
+    !isFListHost(host);
 
 class LikeDisplay extends StatelessWidget {
   const LikeDisplay({super.key, required this.post});
@@ -48,7 +49,8 @@ class LikeDisplay extends StatelessWidget {
         !isFursuitDbHost(host) &&
         !isReadOnlyCustomHostGalleryHost(host) &&
         !isWildDreamHost(host) &&
-        !isSoFurryHost(host);
+        !isSoFurryHost(host) &&
+        !isFListHost(host);
 
     return Column(
       children: [
@@ -259,12 +261,14 @@ class FavoriteButton extends StatelessWidget {
                 final Object? error = result.error;
                 final String detail =
                     !(isFurAffinityHost(client.identity.host) ||
+                        isDeviantArtHost(client.identity.host) ||
                         isSoFurryHost(client.identity.host) ||
                         isTailspaceHost(client.identity.host))
                     ? ''
                     : switch (error) {
                         UnsupportedError(:final message) =>
                           message?.toString() ?? '',
+                        DeviantArtException(:final message) => message,
                         FormatException(:final message) => message,
                         DioException(:final message) => message ?? '',
                         _ => '',

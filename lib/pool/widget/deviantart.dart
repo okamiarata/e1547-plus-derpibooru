@@ -118,8 +118,8 @@ class _DeviantArtCollectionsPageState extends State<DeviantArtCollectionsPage> {
       ),
       onTap: () => _openSearch(
         collection
-            ? 'collection:${folder.folderId}'
-            : 'galleryfolder:${folder.folderId}',
+            ? 'user:$_username collection:${folder.folderId}'
+            : 'user:$_username galleryfolder:${folder.folderId}',
       ),
     );
   }

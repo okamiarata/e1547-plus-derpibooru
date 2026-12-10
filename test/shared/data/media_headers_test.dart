@@ -47,6 +47,22 @@ void main() {
       );
     });
 
+    test('Tailspace pics get site referer, never a session cookie', () {
+      // Phone evidence 2026-12-10 (captures 1000115324/
+      // 1000115325): Open post/Open pool pages were warning
+      // tiles; the feed HAR shows pics requests with
+      // Referer https://tailspace.com/ and no Cookie.
+      for (final String url in [
+        'https://pics.tailspace.com/comics/6056/page.jpg',
+        'https://pics.tailspace.com/comics/6056/page-mini.webp',
+        'https://pics.tailspace.com/post-media/token.jpg',
+      ]) {
+        expect(mediaHttpHeaders(url), {
+          'Referer': 'https://tailspace.com/',
+        }, reason: url);
+      }
+    });
+
     test('other hosts get no invented headers', () {
       expect(mediaHttpHeaders('https://example.com/a.jpg'), isNull);
       expect(mediaHttpHeaders('https://www.furaffinity.net/view/123/'), isNull);

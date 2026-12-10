@@ -92,6 +92,19 @@ void main() {
 
     await openAddDialog(tester);
 
+    // Source feeds are grouped in collapsible menus; Tailspace
+    // stays hidden without a manually added Custom Host identity
+    // (never a preset/recommendation).
+    expect(find.text('FurAffinity Feeds'), findsOneWidget);
+    expect(find.text('DeviantArt Feeds'), findsOneWidget);
+    expect(find.text('SoFurry Feeds'), findsOneWidget);
+    expect(find.text('Tailspace Feeds'), findsNothing);
+    await tester.tap(find.text('DeviantArt Feeds'));
+    await tester.pumpAndSettle();
+    expect(find.text('DeviantArt Watch'), findsOneWidget);
+    await tester.tap(find.text('DeviantArt Feeds'));
+    await tester.pumpAndSettle();
+
     // Fixed cards and resolver cards, above the manual form.
     expect(find.text('Flayrah'), findsOneWidget);
     expect(find.text('Horse Music Herald'), findsOneWidget);

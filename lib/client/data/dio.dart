@@ -84,6 +84,7 @@ Dio createDefaultDio(
       isFursuitDbHost(identity.host) ||
       isReadOnlyCustomHostGalleryHost(identity.host) ||
       isWildDreamHost(identity.host) ||
+      isFListHost(identity.host) ||
       isSoFurryHost(identity.host)) {
     // A Bluesky identity never carries a Basic Authorization
     // header (sign-in is the app-password session above); drop a
@@ -110,6 +111,7 @@ Dio createDefaultDio(
             : isPhilomenaHost(identity.host) ||
                   isFurAffinityHost(identity.host) ||
                   isPixivHost(identity.host) ||
+                  isFListHost(identity.host) ||
                   isCustomHostWebsiteSessionHost(identity.host)
             ? philomenaBrowserUserAgent(identity.headers) ??
                   AppInfo.instance.userAgent
@@ -156,6 +158,7 @@ Dio createDefaultDio(
       // own store and the detail page would answer as guest
       // (no like form), the Philomena failure above.
       isSoFurryHost(identity.host) ||
+      isFListHost(identity.host) ||
       isFursuitDbHost(identity.host)) {
     dio.httpClientAdapter = IOHttpClientAdapter();
   } else {
@@ -252,6 +255,23 @@ Dio createDefaultDio(
           }
           options.headers.remove(soFurryWebsiteCookieHeader);
           options.headers.remove(customHostWebStorageSessionHeader);
+          handler.next(options);
+        },
+      ),
+    );
+  }
+  if (isFListHost(identity.host)) {
+    // F-List session cookies only ever go to f-list.net (and
+    // www), never to static.f-list.net or linked hosts.
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          options.headers.remove(HttpHeaders.authorizationHeader);
+          options.headers.remove(customHostWebStorageSessionHeader);
+          final String host = options.uri.host.toLowerCase();
+          if (host != 'f-list.net' && host != 'www.f-list.net') {
+            options.headers.remove(HttpHeaders.cookieHeader);
+          }
           handler.next(options);
         },
       ),

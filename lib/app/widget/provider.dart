@@ -150,6 +150,9 @@ class ClientProvider
         },
         keys: (context) => [
           context.watch<IdentityClient>().identity,
+          // Explicit session reconnect rebuilds the client even
+          // when the captured cookies equal the stored ones.
+          context.watch<IdentityClient>().sessionRevision,
           context.watch<TraitsClient>(), // notifier is created per identity
           context.watch<AppStorage>().queryCache,
         ],

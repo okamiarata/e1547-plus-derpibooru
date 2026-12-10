@@ -219,20 +219,42 @@ Post? furAffinityPostFromFigure(Element figure) {
     // Figure type class: t-text/t-story writing reads as a
     // book, t-video as video (play badge), t-audio/t-music as
     // music, t-flash as web; the thumbnail stays as cover.
-    final String figureClass = figure.attributes['class'] ?? '';
-    final String ext = switch (figureClass) {
-      final String c
-          when c.contains('t-text') ||
-              c.contains('t-story') ||
-              c.contains('t-poetry') ||
-              c.contains('t-writing') =>
-        'txt',
-      final String c when c.contains('t-video') => 'mp4',
-      final String c when c.contains('t-audio') || c.contains('t-music') =>
-        'mp3',
-      final String c when c.contains('t-flash') => 'swf',
-      _ => 'jpg',
+    // Match whole class tokens only: figures also carry
+    // `u-<username>`, and a substring test turned usernames
+    // containing e.g. `t-video` into video posts. Image
+    // figures keep the thumbnail URL's real image extension
+    // (notably GIF) instead of a blanket JPG.
+    final Set<String> figureClasses = figure.classes.toSet();
+    final String thumbExt = _extensionOf(thumb);
+    const Set<String> imageExts = {
+      'jpg',
+      'jpeg',
+      'png',
+      'gif',
+      'webp',
+      'bmp',
+      'avif',
     };
+    // An explicit image/photo figure is never reclassified
+    // as music/video/text/flash by another token or by the
+    // search chip that returned it (phone evidence
+    // 2026-12-10: images under Music with a music badge).
+    final String ext =
+        figureClasses.contains('t-image') || figureClasses.contains('t-photo')
+        ? (imageExts.contains(thumbExt) ? thumbExt : 'jpg')
+        : figureClasses.any(
+            const {'t-text', 't-story', 't-poetry', 't-writing'}.contains,
+          )
+        ? 'txt'
+        : figureClasses.contains('t-video')
+        ? 'mp4'
+        : figureClasses.contains('t-audio') || figureClasses.contains('t-music')
+        ? 'mp3'
+        : figureClasses.contains('t-flash')
+        ? 'swf'
+        : imageExts.contains(thumbExt)
+        ? thumbExt
+        : 'jpg';
     registerAuthorAvatar(
       host: 'furaffinity.net',
       username: author,
@@ -493,15 +515,76 @@ furAffinitySearchPageInfo(Document doc) {
         : downloadHref;
   }
 
+  // The page's own content-type class is the strongest type
+  // evidence (`page-content-type-image|music|text|...` in
+  // the captured fixtures): an image page stays image even
+  // with an unrelated iframe/download, and a music page
+  // stays music even though its cover is an image.
+  final Set<String> pageClasses =
+      doc.querySelector('#submission_page')?.classes.toSet() ?? const {};
+  final String? pageContentType = switch (pageClasses) {
+    _ when pageClasses.contains('page-content-type-image') => 'image',
+    _ when pageClasses.contains('page-content-type-music') => 'music',
+    _ when pageClasses.contains('page-content-type-text') => 'text',
+    _ when pageClasses.contains('page-content-type-video') => 'video',
+    _ when pageClasses.contains('page-content-type-flash') => 'flash',
+    _ => null,
+  };
+  final bool isImage = pageContentType == 'image';
   final bool isText =
-      doc.querySelector('div.submission-area.submission-writing') != null;
+      pageContentType == 'text' ||
+      (pageContentType == null &&
+          doc.querySelector('div.submission-area.submission-writing') != null);
   final bool isAudio =
-      doc.querySelector('div.submission-area.submission-music') != null;
+      pageContentType == 'music' ||
+      (pageContentType == null &&
+          doc.querySelector('div.submission-area.submission-music') != null);
+  final bool isFlash =
+      pageContentType == 'flash' ||
+      (pageContentType == null &&
+          doc.querySelector('div.submission-area.submission-flash') != null);
+  const Set<String> directVideoExts = {
+    'mp4',
+    'webm',
+    'mov',
+    'mkv',
+    'avi',
+    'm3u8',
+  };
+  final bool directDownload =
+      downloadUrl != null &&
+      directVideoExts.contains(_extensionOf(downloadUrl));
+  final String? embedHost = embedSrc == null
+      ? null
+      : Uri.tryParse(embedSrc)?.host.toLowerCase();
+  final bool knownVideoEmbed =
+      embedSrc != null &&
+      (embedSrc != embedRaw ||
+          const {
+            'youtube.com',
+            'www.youtube.com',
+            'm.youtube.com',
+            'music.youtube.com',
+            'youtube-nocookie.com',
+            'www.youtube-nocookie.com',
+            'vimeo.com',
+            'www.vimeo.com',
+            'player.vimeo.com',
+          }.contains(embedHost));
+  // An arbitrary iframe/object in the submission area is not
+  // proof of a video submission: image pages can carry one,
+  // and classifying by its mere presence turned images into
+  // videos. The submission-video area, a real <video>/og:video
+  // source, a direct-video download, or a known video embed
+  // are the evidence.
   final bool isVideo =
-      doc.querySelector('div.submission-area.submission-video') != null ||
-      video != null ||
-      embed != null ||
-      videoSrc != null;
+      pageContentType == 'video' ||
+      (pageContentType == null &&
+          (doc.querySelector('div.submission-area.submission-video') != null ||
+              video != null ||
+              videoSrc != null ||
+              directDownload ||
+              knownVideoEmbed));
 
   String? file;
   String? fullview;
@@ -510,17 +593,36 @@ furAffinitySearchPageInfo(Document doc) {
         ? 'https:$fullviewSrc'
         : fullviewSrc;
   }
-  if (isText || isAudio) {
-    // Stories and music are document-backed: the file is the
-    // download, the rendered page thumbnail (stories) or cover
-    // (music) is the preview. Music plays in the audio viewer
-    // (PostType.audio) with that cover as its visual.
+  const Set<String> imageExts = {
+    'jpg',
+    'jpeg',
+    'png',
+    'gif',
+    'webp',
+    'bmp',
+    'avif',
+  };
+  if (isText || isAudio || isFlash) {
+    // Stories, music and flash are document-backed: the file
+    // is the download, the rendered page thumbnail (stories)
+    // or cover (music) is the preview. Music plays in the
+    // audio viewer (PostType.audio) with that cover.
     file = downloadUrl;
+  } else if (isImage) {
+    // An image page's file is its image, never an unrelated
+    // audio/video download or embed found on the page.
+    file =
+        fullview ??
+        (downloadUrl != null && imageExts.contains(_extensionOf(downloadUrl))
+            ? downloadUrl
+            : preview);
   } else if (isVideo) {
-    // Video submissions may have no `#submissionImg` fullview:
-    // the Download link is the file, with the served <video>
-    // source as fallback and its poster as cover.
-    file = downloadUrl ?? videoSrc ?? embedSrc;
+    // Video submissions may have no `#submissionImg` fullview.
+    // Prefer a direct-video download/source; an embed-only
+    // submission keeps its canonical watch page. A JPG/GIF
+    // download on a video page is only a cover, never the
+    // playable file.
+    file = directDownload ? downloadUrl : videoSrc ?? embedSrc ?? downloadUrl;
   } else {
     file = fullview ?? downloadUrl;
   }
@@ -531,20 +633,30 @@ furAffinitySearchPageInfo(Document doc) {
     );
   }
   String ext = isText ? 'txt' : _extensionOf(file);
-  final bool directVideo = const {
-    'mp4',
-    'webm',
-    'mov',
-    'mkv',
-    'avi',
-    'm3u8',
-  }.contains(ext);
+  if (isImage && !imageExts.contains(ext)) {
+    ext = 'jpg';
+  } else if (isAudio &&
+      !const {
+        'mp3',
+        'wav',
+        'ogg',
+        'oga',
+        'flac',
+        'm4a',
+        'aac',
+        'opus',
+      }.contains(ext)) {
+    ext = 'mp3';
+  } else if (isFlash && ext != 'swf') {
+    ext = 'html';
+  }
+  final bool directVideo = directVideoExts.contains(ext);
   if (isVideo && !directVideo) {
     // A direct FA file with an odd extension still plays;
     // an external embed (YouTube/Vimeo/...) is web content
     // with cover + Open, never a fake mp4 the player
     // chokes on (phone evidence 2026-12-09).
-    ext = file.contains('furaffinity.net') ? 'mp4' : 'html';
+    ext = file == embedSrc ? 'html' : 'mp4';
   }
 
   final Element? artistNode = doc.querySelector(
@@ -679,7 +791,10 @@ furAffinitySearchPageInfo(Document doc) {
   // audio, video or flash file rendered as a broken image.
   final String? cover =
       preview ??
-      (isText || isAudio || isVideo || ext == 'swf'
+      (fullview != null && imageExts.contains(_extensionOf(fullview))
+          ? fullview
+          : null) ??
+      (isText || isAudio || isVideo || isFlash || ext == 'swf'
           ? (author.isEmpty ? null : furAffinityAvatarUrl(author))
           : file);
   return (

@@ -17,6 +17,45 @@ import 'package:html/parser.dart' show parse;
 const String tailspaceFeedUrl = 'tailspace://feed';
 const String tailspaceFeedTitle = 'Tailspace feed';
 
+/// Virtual feed URL for a pasted Tailspace personal-feed link
+/// (`/browse-feed`, HAR 2026-12-10), or null for any other
+/// input. Only the personal feed is a Feeds surface; browse,
+/// home, favorites and detail links are Gallery surfaces.
+String? tailspaceFeedUrlFromInput(String input) {
+  final Uri? uri = Uri.tryParse(input.trim());
+  if (uri == null || !isTailspaceHost(uri.host)) return null;
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  if (segments.length == 1 &&
+      (segments[0] == 'browse-feed' || segments[0] == 'browse-feed.data')) {
+    return tailspaceFeedUrl;
+  }
+  return null;
+}
+
+/// Label for a pasted Tailspace link that only serves
+/// Gallery, so the custom-feed form can answer honestly
+/// instead of subscribing a dead HTML feed. The public RSS
+/// route stays subscribable as a plain feed URL.
+String? tailspaceGalleryOnlyLinkLabel(String input) {
+  final Uri? uri = Uri.tryParse(input.trim());
+  if (uri == null || !isTailspaceHost(uri.host)) return null;
+  if (tailspaceFeedUrlFromInput(input) != null) return null;
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  if (segments.isEmpty) return 'Tailspace home';
+  return switch (segments.first) {
+    'browse' || 'browse.data' => 'Tailspace comics browse',
+    'browse-posts' || 'browse-posts.data' => 'Tailspace posts browse',
+    'c' => 'Tailspace comic',
+    'artist' => 'Tailspace artist/post',
+    'user' => 'Tailspace profile/favorites',
+    _ => null,
+  };
+}
+
 String _clean(String? text) =>
     (text ?? '').replaceAll(RegExp(r'\s+'), ' ').trim();
 
@@ -178,7 +217,9 @@ List<FeedItem> tailspaceFeedItemsFromHtml(String html) {
       FeedItem(
         title: title,
         link: post.sources.first,
-        summary: rest.isEmpty ? null : rest.join('\n'),
+        summary: rest.isEmpty
+            ? null
+            : tailspaceDescriptionText(rest.join('\n')),
         imageUrl: post.preview,
         published: post.createdAt.millisecondsSinceEpoch == 0
             ? null
@@ -201,54 +242,6 @@ class TailspaceFeedPage {
 
   final List<FeedItem> items;
   final bool hasMore;
-}
-
-/// Decodes the turbo-stream slot table Tailspace serves for
-/// `.data` routes: objects are `{"_<keySlot>": <valueSlot>}`,
-/// lists hold slot indexes, dates are `["D", <epochMs>]`, and
-/// negative slots are undefined/null.
-Object? _decodeTailspaceSlots(List<dynamic> slots) {
-  final Map<int, Object?> memo = {};
-  Object? decodeSlot(int index) {
-    if (index < 0 || index >= slots.length) return null;
-    if (memo.containsKey(index)) return memo[index];
-    final Object? raw = slots[index];
-    Object? value;
-    if (raw is Map) {
-      final Map<String, Object?> map = {};
-      memo[index] = map;
-      for (final MapEntry<dynamic, dynamic> entry in raw.entries) {
-        final String keyRef = '${entry.key}';
-        final int? keySlot = keyRef.startsWith('_')
-            ? int.tryParse(keyRef.substring(1))
-            : null;
-        final Object? key = keySlot == null ? keyRef : decodeSlot(keySlot);
-        final Object? valueRef = entry.value;
-        map['$key'] = valueRef is int ? decodeSlot(valueRef) : valueRef;
-      }
-      value = map;
-    } else if (raw is List) {
-      if (raw.length == 2 && raw.first == 'D' && raw.last is num) {
-        value = DateTime.fromMillisecondsSinceEpoch(
-          (raw.last as num).toInt(),
-          isUtc: true,
-        );
-      } else {
-        final List<Object?> list = [];
-        memo[index] = list;
-        for (final Object? element in raw) {
-          list.add(element is int ? decodeSlot(element) : element);
-        }
-        value = list;
-      }
-    } else {
-      value = raw;
-    }
-    memo[index] = value;
-    return value;
-  }
-
-  return decodeSlot(0);
 }
 
 Map<String, Object?>? _tailspaceFeedDataMap(Object? value) {
@@ -388,7 +381,8 @@ FeedItem? _tailspaceFeedItemFromPost(
 
   final int? postId = _tailspaceInt(post['id']);
   String? title = _tailspaceString(post['title']);
-  String? summary = _tailspaceString(post['description']);
+  final String descriptionText = tailspaceDescriptionText(post['description']);
+  String? summary = descriptionText.isEmpty ? null : descriptionText;
   String? imageUrl;
   int? linkPostId = postId;
   final Map<String, Object?>? galleryImport = _tailspaceMap(
@@ -441,7 +435,7 @@ TailspaceFeedPage? tailspaceFeedPageFromData(String payload) {
   Object? decoded;
   try {
     final Object? json = jsonDecode(payload);
-    decoded = json is List ? _decodeTailspaceSlots(json) : json;
+    decoded = json is List ? decodeTailspaceSlots(json) : json;
   } on Object {
     return null;
   }

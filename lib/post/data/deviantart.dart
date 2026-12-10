@@ -291,6 +291,11 @@ Post deviantArtPostFromOEmbed(
             : listPost?.file ?? '')
       : (listPost?.file ?? url ?? '');
   final String ratingValue = deviantArtRating(json['safety']?.toString());
+  final int? deviationId =
+      listPost?.id ?? parseDeviantArtLink(canonicalUrl)?.deviationId;
+  if (deviationId != null && deviationId > 0) {
+    registerDeviantArtCanonicalUrl(deviationId, canonicalUrl);
+  }
   registerAuthorAvatar(
     host: 'deviantart.com',
     username: json['author_name']?.toString() ?? listPost?.uploaderName,
@@ -537,7 +542,12 @@ Post? deviantArtPostFromApiDeviation(Map<String, dynamic> json) {
           : _extensionOf(file ?? ''),
       size: _intOf(video?['filesize']) ?? _intOf(content['filesize']) ?? 0,
       variants: null,
-      tags: const {'general': []},
+      tags: {
+        'general': [
+          if (json['is_ai_generated'] == true || json['isAiGenerated'] == true)
+            'ai_generated',
+        ],
+      },
       uploaderId: 0,
       uploaderName: username.isEmpty ? null : username,
       createdAt: published == null
@@ -574,6 +584,88 @@ Post? deviantArtPostFromApiDeviation(Map<String, dynamic> json) {
 /// items.
 List<Post> deviantArtPostsFromApiPage(List<Map<String, dynamic>> results) =>
     results.map(deviantArtPostFromApiDeviation).whereType<Post>().toList();
+
+/// One parsed DeviantArt website-search deviation (status
+/// updates and subscription tiers, HAR 2026-12-10), or `null`
+/// when it cannot be parsed. These are text deviations in the
+/// existing Reading surface: `ext` is `txt`, the cover falls
+/// back to the author's avatar, and the exact
+/// `/status-update/` or `/tier/` URL is preserved for detail,
+/// Read and like. The media token in the payload is never
+/// read or stored.
+Post? deviantArtPostFromWebSearchDeviation(Map<String, dynamic> json) {
+  try {
+    final String url = json['url']?.toString() ?? '';
+    final DeviantArtLink? parsed = parseDeviantArtLink(url);
+    final Object? rawId = json['deviationId'];
+    final int? id =
+        parsed?.deviationId ??
+        (rawId is num ? rawId.toInt() : int.tryParse(rawId?.toString() ?? ''));
+    if (id == null) return null;
+    if (url.isNotEmpty) registerDeviantArtCanonicalUrl(id, url);
+    final Map<String, dynamic> author =
+        json['author'] as Map<String, dynamic>? ?? const {};
+    final String username =
+        author['username']?.toString() ?? parsed?.username ?? '';
+    final String? avatar = _nonEmpty(author['usericon']);
+    registerAuthorAvatar(
+      host: 'deviantart.com',
+      username: username,
+      avatarUrl: avatar,
+    );
+    final Map<String, dynamic> stats =
+        json['stats'] as Map<String, dynamic>? ?? const {};
+    final int favourites = _intOf(stats['favourites']) ?? 0;
+    final Map<String, dynamic> textContent =
+        json['textContent'] as Map<String, dynamic>? ?? const {};
+    final String title = json['title']?.toString() ?? '';
+    final String excerpt = _plainText(textContent['excerpt']?.toString());
+    return Post(
+      id: id,
+      file: null,
+      sample: avatar,
+      preview: avatar,
+      width: 400,
+      height: 400,
+      ext: 'txt',
+      size: 0,
+      variants: null,
+      // Website metadata only (HAR 2026-12-10): the local AI
+      // filter reads this tag; the account's own AI setting
+      // is never changed.
+      tags: {
+        'general': [if (json['isAiGenerated'] == true) 'ai_generated'],
+      },
+      uploaderId: 0,
+      uploaderName: username.isEmpty ? null : username,
+      createdAt:
+          DateTime.tryParse(json['publishedTime']?.toString() ?? '') ??
+          DateTime.fromMillisecondsSinceEpoch(0),
+      updatedAt: null,
+      score: favourites,
+      vote: null,
+      isDeleted: json['isDeleted'] == true,
+      rating: json['isMature'] == true ? Rating.q : Rating.s,
+      favCount: favourites,
+      isFavorited: json['isFavourited'] == true,
+      commentCount: _intOf(stats['comments']) ?? 0,
+      description: excerpt.isEmpty ? title : excerpt,
+      sources: [url],
+      pools: const [],
+      relationships: const Relationships(
+        parentId: null,
+        hasChildren: false,
+        hasActiveChildren: null,
+        children: [],
+      ),
+    );
+  } on Object catch (e) {
+    _logger.debug('Skipping unparseable DeviantArt web deviation', {
+      'error': e,
+    });
+    return null;
+  }
+}
 
 /// Merges `deviation/metadata` onto an API list post: tags
 /// (all `general`), the real description and fresh stats.

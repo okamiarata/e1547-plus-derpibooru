@@ -19,13 +19,21 @@ Pool tailspacePoolFromPost(Post post) {
   final int pages = parsed > post.relationships.children.length
       ? parsed
       : post.relationships.children.length;
+  // From a page child (feed Open post), the pool is the
+  // comic parent, never the child page id: the reader
+  // queries `parent:<pool.id>`, and `parent:<child id>`
+  // answered "No posts" for a 161-page comic (phone
+  // evidence 2026-12-10, captures 1000115326/1000115327).
+  final int comicId =
+      post.relationships.parentId ??
+      (post.pools?.isNotEmpty ?? false ? post.pools!.first : post.id);
   return Pool(
-    id: post.id,
-    name: title.isEmpty ? 'Tailspace comic ${post.id}' : title,
+    id: comicId,
+    name: title.isEmpty ? 'Tailspace comic $comicId' : title,
     createdAt: post.createdAt,
     updatedAt: post.updatedAt ?? post.createdAt,
     description: post.uploaderName ?? '',
-    postIds: [post.id],
+    postIds: [comicId],
     postCount: pages,
     active: true,
   );

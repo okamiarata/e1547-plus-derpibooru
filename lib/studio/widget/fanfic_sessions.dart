@@ -166,12 +166,19 @@ Future<FanficSessions> resolveFanficSessions(BuildContext context) async {
     hasFurAffinitySession,
     activeId,
   );
+  final Identity? fListIdentity = _choose(
+    all,
+    isFListHost,
+    hasFListSession,
+    activeId,
+  );
 
   return FanficSessions(
     deviantArt: deviantArtStore,
     soFurry: soFurryStore,
     furAffinityHeaders: furAffinityIdentity?.headers,
     furAffinityUsername: furAffinityIdentity?.username,
+    fListHeaders: fListIdentity?.headers,
     deviantArtUsername:
         deviantArtStore?.session?.username ?? deviantArtIdentity?.username,
     soFurryUsername:

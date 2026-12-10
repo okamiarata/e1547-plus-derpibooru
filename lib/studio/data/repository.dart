@@ -629,6 +629,28 @@ class CharacterRepository {
     return CharacterStory.fromRow(rows.first.data);
   }
 
+  /// The already-imported story for a fanfic [source] +
+  /// canonical [sourceUrl] pair, or null. Fallback for
+  /// imports stored before their external id took its
+  /// current form, so Gallery still opens the exact story.
+  Future<CharacterStory?> findStoryBySourceUrl(
+    String source,
+    String sourceUrl,
+  ) async {
+    final List<QueryRow> rows = await database
+        .customSelect(
+          'SELECT * FROM character_stories_table '
+          'WHERE source = ? AND source_url = ? ORDER BY id ASC',
+          variables: [
+            Variable.withString(source),
+            Variable.withString(sourceUrl),
+          ],
+        )
+        .get();
+    if (rows.isEmpty) return null;
+    return CharacterStory.fromRow(rows.first.data);
+  }
+
   /// Inserts [story] and returns its new id.
   Future<int> insertStory(CharacterStory story) async {
     final DateTime now = DateTime.now();

@@ -44,7 +44,9 @@ class HomePage extends StatelessWidget {
             initial: PostParams(tags: client.traits.value.homeTags),
           ),
           builder: (context, _) => ChangeNotifierProvider(
-            create: (_) => GalleryContentTypeController(),
+            create: (_) => GalleryContentTypeController(
+              galleryContentTypeFromTags(client.traits.value.homeTags),
+            ),
             child: SubValueListener(
               listenable: context.watch<PostParamsController>(),
               listener: (PostParams value) => client.traits.value = client

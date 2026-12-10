@@ -92,6 +92,10 @@ class PostClient {
   /// -> page number -> cursor. Page 1 has no cursor.
   final Map<String, Map<int, String?>> _blueskyCursors = {};
 
+  /// DeviantArt Todo gallery totals by username, discovered
+  /// once per client for the Más antiguos reverse window.
+  final Map<String, int> _deviantArtGalleryTotals = {};
+
   /// Post ids already returned per Bluesky walk, deduped across
   /// pages like the Twitter/FA walks. Cleared on page 1.
   final Map<String, Set<int>> _blueskySeenIds = {};
@@ -175,6 +179,14 @@ class PostClient {
   /// global browse/search; optional PAT/OAuth sign-in sent
   /// first on detail/browse (see `sofurry.dart`).
   bool get _isSoFurry => isSoFurryHost(identity.host);
+
+  /// F-List Gallery: experimental image search over character
+  /// profiles (see `flist_gallery.dart`); the same identity
+  /// serves Characters search/feeds/import.
+  bool get _isFList => isFListHost(identity.host);
+
+  final Map<int, Post> _fListPosts = {};
+  final Map<String, Set<int>> _fListSeenIds = {};
 
   /// db.fursuit.me posts by id (suits and child photos),
   /// cached when a list or detail page is fetched: the detail
@@ -890,28 +902,32 @@ class PostClient {
         );
       }
     }
-    // A type: token filtered server-side, so its results
-    // are that type even when the figure class lags the
-    // new embedded-video submissions (t-image figures):
-    // annotate instead of letting the local content-type
-    // filter drop most of the page.
-    final String? forcedExt = switch (tags) {
-      final String t when t.contains('type:video') => 'mp4',
-      final String t when t.contains('type:reading') => 'txt',
-      final String t when t.contains('type:music') => 'mp3',
-      final String t when t.contains('type:web') => 'swf',
-      _ => null,
-    };
-    final List<Post> posts = parsedPosts;
-    if (forcedExt == null) return dedupeFaPosts(seen, posts);
-    return dedupeFaPosts(
-      seen,
-      posts
-          .map(
-            (post) => post.ext == 'gif' ? post : post.copyWith(ext: forcedExt),
-          )
-          .toList(),
+    // A type: token only filters; it must not reclassify
+    // every returned figure. Phone evidence 2026-12-10:
+    // annotating type:video results as mp4 put a play badge
+    // on plain t-image submissions, and type:music put a
+    // music badge on images. The figure class / thumbnail
+    // URL parsed above is the type evidence, opening the
+    // detail resolves real video/embed/GIF, and figures the
+    // search returned despite the type checkboxes are
+    // dropped here rather than relabelled to the chip.
+    final Set<GalleryContentType> requestedTypes = galleryContentTypesFromTags(
+      tags,
     );
+    final List<Post> matchingPosts = requestedTypes.isEmpty
+        ? parsedPosts
+        : parsedPosts
+              .where(
+                (post) => postMatchesGalleryContentTypes(
+                  post,
+                  requestedTypes,
+                  furAffinityFlashSearch:
+                      requestedTypes.length == 1 &&
+                      requestedTypes.contains(GalleryContentType.web),
+                ),
+              )
+              .toList();
+    return dedupeFaPosts(seen, matchingPosts);
   }
 
   /// Toggles the favorite state of a FurAffinity submission.
@@ -1079,6 +1095,14 @@ class PostClient {
   }
 
   Future<Post> get({required int id, CancelToken? cancelToken}) async {
+    if (_isFList) {
+      final Post? cached = _fListPosts[id];
+      if (cached != null) return cached;
+      throw UnsupportedError(
+        'That F-List image is not loaded yet. Open it from a '
+        'Gallery search first.',
+      );
+    }
     if (_isSoFurry) {
       return _getSoFurry(id, cancelToken: cancelToken);
     }
@@ -1377,6 +1401,14 @@ class PostClient {
     QueryMap? query,
     CancelToken? cancelToken,
   }) async {
+    if (_isFList) {
+      return _searchFList(
+        page: page,
+        limit: limit,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
     if (_isSoFurry) {
       return _searchSoFurry(
         page: page,
@@ -2717,16 +2749,18 @@ class PostClient {
   /// that gallery, `fav:<name>` is their favourites
   /// (collections), `collection:<folderid>` (with optional
   /// `user:<name>`, default own) is one collection folder,
-  /// `galleryfolder:<folderid>` one gallery folder, and an
-  /// empty query is the watched-deviants feed — the signed-in
-  /// home. Text search stays on the RSS backend either way
-  /// (the API has no general text search): `sort:time <terms>
-  /// meta:all`, results not chronological despite the prefix.
+  /// `galleryfolder:<folderid>` one gallery folder. Home
+  /// (empty query) is new/general (`browse/newest`); Hot
+  /// (lone `order:rank`) has no equivalent and uses the
+  /// watched-deviants feed. Text search stays on the RSS
+  /// backend either way (the API has no general text
+  /// search): `sort:time <terms> meta:all`, results not
+  /// chronological despite the prefix.
   ///
   /// As guest everything is RSS: `user:<name>` gallery, text
-  /// search, and an empty query is the identity's own gallery
-  /// when it has a username, else no posts. `fav:`/folder
-  /// queries as guest fail honestly — they need the API.
+  /// search, and an empty query is new/general. Hot as guest
+  /// fails honestly — the followed feed needs the API.
+  /// `fav:`/folder queries as guest fail honestly too.
   Future<List<Post>> _searchDeviantArt({
     int? page,
     int? limit,
@@ -2737,11 +2771,17 @@ class PostClient {
     final int pageNumber = page ?? 1;
     final DeviantArtSession? session = deviantArtSession.session;
 
-    // Structured API queries: fav:, collection:, galleryfolder:.
+    // Structured API queries: fav:, collection:,
+    // galleryfolder:, the Todo gallery and profile tabs.
     String? favUser;
     String? collectionFolder;
     String? galleryFolder;
     String? namedUser;
+    bool galleryAll = false;
+    bool profileEntries = false;
+    bool profileShop = false;
+    bool profileSubscriptions = false;
+    String galleryOrder = 'relevance';
     for (final String token in tags.split(RegExp(r'\s+'))) {
       if (token.startsWith('fav:') && token.length > 4) {
         favUser = token.substring(4);
@@ -2751,18 +2791,176 @@ class PostClient {
         galleryFolder = token.substring(14);
       } else if (token.startsWith('user:') && token.length > 5) {
         namedUser = token.substring(5);
+      } else if (token == 'deviantart:gallery-all') {
+        galleryAll = true;
+      } else if (token == 'deviantart:profile-entries') {
+        profileEntries = true;
+      } else if (token == 'deviantart:profile-shop') {
+        profileShop = true;
+      } else if (token == 'deviantart:profile-subscriptions') {
+        profileSubscriptions = true;
+      } else if (token.startsWith('order:')) {
+        galleryOrder = token.substring('order:'.length);
       }
     }
-    if (favUser != null || collectionFolder != null || galleryFolder != null) {
+    if (favUser != null ||
+        collectionFolder != null ||
+        galleryFolder != null ||
+        galleryAll ||
+        profileEntries ||
+        profileShop ||
+        profileSubscriptions) {
       if (session == null) {
         throw const DeviantArtSessionExpiredException(
-          'DeviantArt collections and favourites need sign-in. '
-          '$deviantArtSignInHelp',
+          'DeviantArt collections, favourites and profile '
+          'tabs need sign-in. $deviantArtSignInHelp',
         );
       }
       final int apiLimit = _deviantArtApiLimit(limit);
       final int offset = (pageNumber - 1) * apiLimit;
+      final String profileUser = namedUser ?? session.username;
       try {
+        if (galleryAll) {
+          // Todo sort (HAR 2026-12-10): Relevancia/default
+          // is personalized on the website and popular in
+          // the official API; Novedades is newest. Más
+          // antiguos has no official mode, so it reverses
+          // the matching tail window of the newest order.
+          if (galleryOrder == 'oldest') {
+            final int total = await _deviantArtGalleryTotal(
+              profileUser,
+              cancelToken: cancelToken,
+            );
+            final window = deviantArtOldestGalleryWindow(
+              total: total,
+              page: pageNumber,
+              limit: apiLimit,
+            );
+            if (window == null) return const [];
+            final pageResult = await _deviantArt.galleryAll(
+              username: profileUser,
+              offset: window.offset,
+              limit: window.limit,
+              mode: 'newest',
+              cancelToken: cancelToken,
+            );
+            return _cacheDeviantArtApiPosts(
+              pageResult.results.reversed.toList(),
+            );
+          }
+          final pageResult = await _deviantArt.galleryAll(
+            username: profileUser,
+            offset: offset,
+            limit: apiLimit,
+            mode: galleryOrder == 'newest' ? 'newest' : 'popular',
+            cancelToken: cancelToken,
+          );
+          return _cacheDeviantArtApiPosts(pageResult.results);
+        }
+        if (profileEntries || profileShop || profileSubscriptions) {
+          // Profile tabs (HAR 2026-12-10) have no official
+          // per-user endpoint of their own: filter a bounded
+          // official-API scan locally, never the website's
+          // profile-init session/CSRF route. Entries merge
+          // the user's journals with journal/status marks
+          // from their Todo gallery; Shop filters sale marks
+          // from Todo; Subscriptions filters that deviant's
+          // tiers from the followed-entries feed, so it can
+          // honestly come back sparse when not followed.
+          final int wanted = pageNumber * apiLimit;
+          final List<Map<String, dynamic>> filtered = [];
+          final Set<Object> seen = {};
+          void keep(Map<String, dynamic> item) {
+            final Object key =
+                item['deviationid'] ?? item['url'] ?? filtered.length;
+            if (seen.add(key)) filtered.add(item);
+          }
+
+          if (profileSubscriptions) {
+            int scanOffset = 0;
+            while (filtered.length < wanted && scanOffset < 1000) {
+              final pageResult = await _deviantArt.postsDeviantsYouWatch(
+                offset: scanOffset,
+                limit: 50,
+                cancelToken: cancelToken,
+              );
+              for (final Map<String, dynamic> item in pageResult.results) {
+                if (deviantArtDeviationIsTier(item) &&
+                    _deviantArtAuthorIs(item, profileUser)) {
+                  keep(item);
+                }
+              }
+              if (!pageResult.hasMore || pageResult.results.isEmpty) break;
+              scanOffset =
+                  pageResult.nextOffset ??
+                  scanOffset + pageResult.results.length;
+            }
+          } else {
+            int scanOffset = 0;
+            while (filtered.length < wanted && scanOffset < 1000) {
+              final pageResult = await _deviantArt.galleryAll(
+                username: profileUser,
+                offset: scanOffset,
+                limit: 50,
+                mode: 'newest',
+                cancelToken: cancelToken,
+              );
+              for (final Map<String, dynamic> item in pageResult.results) {
+                if (profileShop
+                    ? deviantArtDeviationIsShop(item)
+                    : deviantArtDeviationIsJournal(item) ||
+                          deviantArtDeviationIsStatus(item)) {
+                  keep(item);
+                }
+              }
+              if (!pageResult.hasMore || pageResult.results.isEmpty) break;
+              scanOffset =
+                  pageResult.nextOffset ??
+                  scanOffset + pageResult.results.length;
+            }
+            if (profileEntries) {
+              int journalOffset = 0;
+              while (journalOffset < 1000) {
+                final pageResult = await _deviantArt.userJournals(
+                  username: profileUser,
+                  offset: journalOffset,
+                  limit: 50,
+                  cancelToken: cancelToken,
+                );
+                for (final Map<String, dynamic> item in pageResult.results) {
+                  keep(item);
+                }
+                if (!pageResult.hasMore ||
+                    pageResult.results.isEmpty ||
+                    filtered.length >= wanted) {
+                  break;
+                }
+                journalOffset =
+                    pageResult.nextOffset ??
+                    journalOffset + pageResult.results.length;
+              }
+              filtered.sort((a, b) {
+                final int at = a['published_time'] is num
+                    ? (a['published_time'] as num).toInt()
+                    : 0;
+                final int bt = b['published_time'] is num
+                    ? (b['published_time'] as num).toInt()
+                    : 0;
+                return bt.compareTo(at);
+              });
+            }
+          }
+          return _cacheDeviantArtApiPosts(
+            offset >= filtered.length
+                ? const []
+                : filtered.sublist(
+                    offset,
+                    offset + apiLimit > filtered.length
+                        ? filtered.length
+                        : offset + apiLimit,
+                  ),
+          );
+        }
         final pageResult = favUser != null
             ? await _deviantArt.collectionsAll(
                 username: favUser,
@@ -2773,14 +2971,14 @@ class PostClient {
             : collectionFolder != null
             ? await _deviantArt.collectionFolder(
                 folderId: collectionFolder,
-                username: namedUser ?? session.username,
+                username: profileUser,
                 offset: offset,
                 limit: apiLimit,
                 cancelToken: cancelToken,
               )
             : await _deviantArt.galleryFolder(
                 folderId: galleryFolder!,
-                username: namedUser ?? session.username,
+                username: profileUser,
                 offset: offset,
                 limit: apiLimit,
                 cancelToken: cancelToken,
@@ -2789,6 +2987,355 @@ class PostClient {
       } on DeviantArtException catch (e) {
         throw UnsupportedError(e.message);
       }
+    }
+
+    // Hot (lone `order:rank`) has no DeviantArt equivalent:
+    // it uses the followed-deviants feed (Okami 2026-12-10).
+    // Home (empty query, below) is new/general instead.
+    final List<String> tagTokens = tags
+        .split(RegExp(r'\s+'))
+        .where((token) => token.isNotEmpty)
+        .toList();
+    if (tagTokens.contains('order:rank') &&
+        tagTokens.every(
+          (token) =>
+              token == 'order:rank' ||
+              token.startsWith('type:') ||
+              token == 'deviantart:group-deviations' ||
+              token == 'deviantart:watch-all' ||
+              token == 'deviantart:shop' ||
+              token == 'deviantart:watch-grouped' ||
+              token == 'deviantart:watch-journals' ||
+              token == 'deviantart:watch-status' ||
+              token == 'deviantart:watch-exclusives' ||
+              token == 'deviantart:watch-originals' ||
+              token == 'deviantart:watch-crafts' ||
+              token == 'deviantart:watch-merch' ||
+              token == 'deviantart:watch-premium',
+        )) {
+      if (session == null) {
+        throw const DeviantArtSessionExpiredException(
+          'DeviantArt Hot uses your followed-deviants feed '
+          'and needs sign-in. $deviantArtSignInHelp',
+        );
+      }
+      // Reading is the followed-entries feed (journals/status
+      // updates, HAR 2026-12-10), not a text filter over the
+      // deviations feed — that feed is image/film only.
+      final bool reading = deviantArtHasReadingType(tags);
+      // Group deviations (Watch category, HAR 2026-12-10)
+      // have no official endpoint of their own: filter group
+      // authors out of the followed feed, scanning a bounded
+      // window so a sparse category still fills a page. The
+      // website's session/CSRF message-centre route is never
+      // used; if the official feed carries no group authors,
+      // this honestly returns what it found (possibly empty).
+      // Watch Shop defaults to subscription tiers (HAR
+      // 2026-12-10, `messagetype=tiers`): like group
+      // deviations it has no official endpoint of its own,
+      // so tiers are filtered from the followed-entries API
+      // they already ride, bounded the same way.
+      // Watch grouped by artist (HAR 2026-12-10): the
+      // website stacks deviations and saves that as an
+      // account setting; here the official followed feed
+      // is grouped locally over a bounded scan, newest
+      // deviation per artist, without writing the setting.
+      if (tagTokens.contains('deviantart:watch-grouped')) {
+        final int apiLimit = _deviantArtApiLimit(limit);
+        final int wanted = pageNumber * apiLimit;
+        final List<Map<String, dynamic>> scanned = [];
+        int offset = 0;
+        try {
+          while (offset < 1000 &&
+              deviantArtGroupDeviationsByArtist(scanned).length < wanted) {
+            final pageResult = await _deviantArt.deviantsYouWatch(
+              offset: offset,
+              limit: 50,
+              cancelToken: cancelToken,
+            );
+            scanned.addAll(pageResult.results);
+            if (!pageResult.hasMore || pageResult.results.isEmpty) break;
+            offset =
+                pageResult.nextOffset ?? offset + pageResult.results.length;
+          }
+        } on DeviantArtException catch (e) {
+          throw UnsupportedError(e.message);
+        }
+        final List<Map<String, dynamic>> grouped = [
+          for (final DeviantArtArtistStack stack
+              in deviantArtGroupDeviationsByArtist(scanned))
+            stack.deviation,
+        ];
+        final int start = (pageNumber - 1) * apiLimit;
+        return _cacheDeviantArtApiPosts(
+          start >= grouped.length
+              ? const []
+              : grouped.sublist(
+                  start,
+                  start + apiLimit > grouped.length
+                      ? grouped.length
+                      : start + apiLimit,
+                ),
+        );
+      }
+      final bool shop = tagTokens.contains('deviantart:shop');
+      // Watch Journals/Status (Entries submenu, HAR
+      // 2026-12-10) filter the followed-entries API the
+      // same bounded way Shop filters tiers from it.
+      final bool watchJournals = tagTokens.contains(
+        'deviantart:watch-journals',
+      );
+      final bool watchStatus = tagTokens.contains('deviantart:watch-status');
+      // Watch Shop Exclusives (HAR 2026-12-10) are
+      // deviations offered for sale: like group deviations
+      // they filter the followed-deviations feed, bounded
+      // the same way, by their sale marks.
+      final bool watchExclusives = tagTokens.contains(
+        'deviantart:watch-exclusives',
+      );
+      // Watch Shop Originals (HAR 2026-12-10) filter the
+      // same followed-deviations feed by their `originals`
+      // sale block.
+      final bool watchOriginals = tagTokens.contains(
+        'deviantart:watch-originals',
+      );
+      // Watch Shop Crafts/Merch (HAR 2026-12-10) filter
+      // the same followed-deviations feed by their sale
+      // marks.
+      final bool watchCrafts = tagTokens.contains('deviantart:watch-crafts');
+      final bool watchMerch = tagTokens.contains('deviantart:watch-merch');
+      // Watch Shop Premium Downloads (HAR 2026-12-10)
+      // filter the same followed-deviations feed by their
+      // `pcp` sale block.
+      final bool watchPremium = tagTokens.contains('deviantart:watch-premium');
+      if (tagTokens.contains('deviantart:group-deviations') ||
+          shop ||
+          watchJournals ||
+          watchStatus ||
+          watchExclusives ||
+          watchOriginals ||
+          watchCrafts ||
+          watchMerch ||
+          watchPremium) {
+        final int apiLimit = _deviantArtApiLimit(limit);
+        final int wanted = pageNumber * apiLimit;
+        final List<Map<String, dynamic>> filtered = [];
+        int offset = 0;
+        try {
+          while (filtered.length < wanted && offset < 1000) {
+            final pageResult = shop || watchJournals || watchStatus
+                ? await _deviantArt.postsDeviantsYouWatch(
+                    offset: offset,
+                    limit: 50,
+                    cancelToken: cancelToken,
+                  )
+                : await _deviantArt.deviantsYouWatch(
+                    offset: offset,
+                    limit: 50,
+                    cancelToken: cancelToken,
+                  );
+            filtered.addAll(
+              pageResult.results.where(
+                shop
+                    ? deviantArtDeviationIsTier
+                    : watchJournals
+                    ? deviantArtDeviationIsJournal
+                    : watchStatus
+                    ? deviantArtDeviationIsStatus
+                    : watchExclusives
+                    ? deviantArtDeviationIsExclusive
+                    : watchOriginals
+                    ? deviantArtDeviationIsOriginal
+                    : watchCrafts
+                    ? deviantArtDeviationIsCraft
+                    : watchMerch
+                    ? deviantArtDeviationIsMerch
+                    : watchPremium
+                    ? deviantArtDeviationIsPremiumDownload
+                    : deviantArtDeviationIsGroup,
+              ),
+            );
+            if (!pageResult.hasMore || pageResult.results.isEmpty) break;
+            offset =
+                pageResult.nextOffset ?? offset + pageResult.results.length;
+          }
+        } on DeviantArtException catch (e) {
+          throw UnsupportedError(e.message);
+        }
+        final int start = (pageNumber - 1) * apiLimit;
+        return _cacheDeviantArtApiPosts(
+          start >= filtered.length
+              ? const []
+              : filtered.sublist(
+                  start,
+                  start + apiLimit > filtered.length
+                      ? filtered.length
+                      : start + apiLimit,
+                ),
+        );
+      }
+      final List<Post> followed;
+      if (tagTokens.contains('deviantart:watch-all') && !reading) {
+        // Watch All merges the two official followed feeds
+        // (deviations + entries), newest first. Each side is
+        // fetched to the same depth so paging stays stable.
+        final int apiLimit = _deviantArtApiLimit(limit);
+        final int depth = pageNumber * apiLimit;
+        try {
+          final deviations = await _deviantArt.deviantsYouWatch(
+            offset: 0,
+            limit: depth > 50 ? 50 : depth,
+            cancelToken: cancelToken,
+          );
+          final entries = await _deviantArt.postsDeviantsYouWatch(
+            offset: 0,
+            limit: depth > 50 ? 50 : depth,
+            cancelToken: cancelToken,
+          );
+          final List<Post> merged = _cacheDeviantArtApiPosts([
+            ...deviations.results,
+            ...entries.results,
+          ])..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+          final int start = (pageNumber - 1) * apiLimit;
+          followed = start >= merged.length
+              ? const []
+              : merged.sublist(
+                  start,
+                  start + apiLimit > merged.length
+                      ? merged.length
+                      : start + apiLimit,
+                );
+        } on DeviantArtException catch (e) {
+          throw UnsupportedError(e.message);
+        }
+      } else {
+        followed = await _deviantArtApiPage(
+          pageNumber: pageNumber,
+          limit: limit,
+          cancelToken: cancelToken,
+          fetch: (offset, apiLimit) => reading
+              ? _deviantArt.postsDeviantsYouWatch(
+                  offset: offset,
+                  limit: apiLimit,
+                  cancelToken: cancelToken,
+                )
+              : _deviantArt.deviantsYouWatch(
+                  offset: offset,
+                  limit: apiLimit,
+                  cancelToken: cancelToken,
+                ),
+        );
+      }
+      if (deviantArtHasReadingType(tags)) {
+        return followed.where((post) => post.ext == 'txt').toList();
+      }
+      if (deviantArtHasVideoType(tags)) {
+        return followed
+            .where(
+              (post) => const {
+                'mp4',
+                'webm',
+                'mov',
+                'mkv',
+                'avi',
+                'm3u8',
+                'gif',
+              }.contains(post.ext),
+            )
+            .toList();
+      }
+      if (deviantArtHasImageType(tags)) {
+        return followed
+            .where(
+              (post) => const {
+                'jpg',
+                'jpeg',
+                'png',
+                'gif',
+                'webp',
+              }.contains(post.ext),
+            )
+            .toList();
+      }
+      return followed;
+    }
+
+    // Website search categories with no RSS equivalent (HAR
+    // 2026-12-10): subscriptions/status are text deviations
+    // in the existing Reading surface; artists/groups are
+    // profile search, served by the user search/autocomplete
+    // surface instead of pretending profiles are posts.
+    String? webCategory;
+    for (final String token in tags.split(RegExp(r'\s+'))) {
+      if (token.startsWith('deviantart:')) {
+        webCategory = token.substring('deviantart:'.length);
+      }
+    }
+    if (webCategory == 'forums' ||
+        webCategory == 'misc' ||
+        webCategory == 'watch-saved' ||
+        webCategory == 'watch-deleted') {
+      throw UnsupportedError(switch (webCategory) {
+        'forums' =>
+          'DeviantArt Watch Forums has no official-API '
+              'equivalent, so FluffyHoof cannot read forum '
+              'threads from your followed feed yet.',
+        'misc' =>
+          'DeviantArt Watch Miscellaneous (profile edits '
+              'and username changes) has no official-API '
+              'equivalent, so FluffyHoof cannot read it yet.',
+        'watch-saved' =>
+          'DeviantArt Watch Saved is a message-centre '
+              'folder with no official-API equivalent, so '
+              'FluffyHoof cannot read your saved Watch '
+              'items yet.',
+        _ =>
+          'DeviantArt Watch Deleted is a message-centre '
+              'folder with no official-API equivalent, so '
+              'FluffyHoof cannot read your deleted Watch '
+              'items yet.',
+      });
+    }
+    if (webCategory == 'artists' || webCategory == 'groups') {
+      throw UnsupportedError(
+        'DeviantArt ${webCategory == 'groups' ? 'group' : 'artist'} '
+        'search is profile search in the app: type '
+        'user:<name> and pick a suggestion, or open the exact '
+        'profile link.',
+      );
+    }
+    if (webCategory == 'subscriptions' || webCategory == 'status') {
+      return _fetchDeviantArtWebSearch(
+        category: webCategory!,
+        query: deviantArtSearchQuery(tags).q,
+        pageNumber: pageNumber,
+        cancelToken: cancelToken,
+      );
+    }
+
+    // Followed entries filtered by one deviant
+    // (`/watch/<user>/posts`, HAR 2026-12-10): with a session
+    // that deviant's journals come from their official
+    // userjournals route, not a text search. Guest keeps the
+    // RSS Reading routes below.
+    final DeviantArtSearchQuery earlyTranslated = deviantArtSearchQuery(tags);
+    if (session != null &&
+        deviantArtHasReadingType(tags) &&
+        !deviantArtHasImageType(tags) &&
+        !deviantArtHasVideoType(tags) &&
+        earlyTranslated.galleryUser != null) {
+      final String galleryUser = earlyTranslated.galleryUser!;
+      return _deviantArtApiPage(
+        pageNumber: pageNumber,
+        limit: limit,
+        cancelToken: cancelToken,
+        fetch: (offset, apiLimit) => _deviantArt.userJournals(
+          username: galleryUser,
+          offset: offset,
+          limit: apiLimit,
+          cancelToken: cancelToken,
+        ),
+      );
     }
 
     final bool deviantArtImage = deviantArtHasImageType(tags);
@@ -2864,7 +3411,7 @@ class PostClient {
           cancelToken: cancelToken,
         );
         for (final folder in folders) {
-          if (folder.name.toLowerCase() == 'featured') {
+          if (folder.isFeatured) {
             featuredId = folder.folderId;
             break;
           }
@@ -2936,13 +3483,16 @@ class PostClient {
         },
       );
     }
-    if (session != null && translated.q.trim().isEmpty) {
-      // The signed-in home: deviations from watched deviants.
+    if (session != null &&
+        translated.q.trim().isEmpty &&
+        translated.galleryUser == null) {
+      // Home is new/general (Okami 2026-12-10), not the
+      // followed feed — that is Hot, above.
       return _deviantArtApiPage(
         pageNumber: pageNumber,
         limit: limit,
         cancelToken: cancelToken,
-        fetch: (offset, apiLimit) => _deviantArt.deviantsYouWatch(
+        fetch: (offset, apiLimit) => _deviantArt.browseNewest(
           offset: offset,
           limit: apiLimit,
           cancelToken: cancelToken,
@@ -2959,11 +3509,11 @@ class PostClient {
         'offset': offset,
       };
     } else if (translated.q.trim().isEmpty) {
-      final String? username = identity.username?.trim();
-      if (username == null || username.isEmpty) return [];
+      // Guest Home is new/general too, not the identity's own
+      // gallery.
       params = {
-        'q': 'gallery:$username',
         'type': 'deviation',
+        'q': 'sort:time meta:all',
         'offset': offset,
       };
     } else {
@@ -2979,6 +3529,60 @@ class PostClient {
   int _deviantArtApiLimit(int? limit) {
     final int value = limit ?? 24;
     return value < 1 ? 24 : (value > 50 ? 50 : value);
+  }
+
+  bool _deviantArtAuthorIs(Map<String, dynamic> deviation, String username) {
+    for (final String key in const ['author', 'originator', 'user']) {
+      final Object? nested = deviation[key];
+      if (nested is Map &&
+          nested['username']?.toString().toLowerCase() ==
+              username.toLowerCase()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Total Todo deviations for [username], discovered by
+  /// probing the newest order (the API serves no total)
+  /// and cached per client for Más antiguos paging.
+  Future<int> _deviantArtGalleryTotal(
+    String username, {
+    CancelToken? cancelToken,
+  }) async {
+    final int? cached = _deviantArtGalleryTotals[username.toLowerCase()];
+    if (cached != null) return cached;
+    Future<bool> hasAt(int offset) async {
+      final page = await _deviantArt.galleryAll(
+        username: username,
+        offset: offset,
+        limit: 1,
+        mode: 'newest',
+        cancelToken: cancelToken,
+      );
+      return page.results.isNotEmpty;
+    }
+
+    int total = 0;
+    if (await hasAt(0)) {
+      int lo = 0;
+      int hi = 1;
+      while (await hasAt(hi)) {
+        lo = hi;
+        hi *= 2;
+      }
+      while (lo + 1 < hi) {
+        final int mid = (lo + hi) ~/ 2;
+        if (await hasAt(mid)) {
+          lo = mid;
+        } else {
+          hi = mid;
+        }
+      }
+      total = hi;
+    }
+    _deviantArtGalleryTotals[username.toLowerCase()] = total;
+    return total;
   }
 
   Future<List<Post>> _deviantArtApiPage({
@@ -3019,14 +3623,11 @@ class PostClient {
         'Faving on DeviantArt needs sign-in. $deviantArtSignInHelp',
       );
     }
-    final List<String> scopes = deviantArtSession.session?.scopes ?? const [];
-    if (scopes.isNotEmpty && !scopes.contains('collection')) {
-      throw UnsupportedError(
-        'Your DeviantArt session does not include the '
-        'collection permission faving needs. Reconnect '
-        'DeviantArt in Edit account, then try again.',
-      );
-    }
+    // Do not pre-block on the stored scope list: a refresh
+    // response can echo only part of the granted scopes, so
+    // the list can lack `collection` while the token itself
+    // still carries it. Let the official API decide; a real
+    // authorization rejection is mapped below.
     String? uuid = deviantArtDeviationUuid(postId);
     if (uuid == null) {
       final Post? listPost = _deviantArtListPosts[postId];
@@ -3058,7 +3659,79 @@ class PostClient {
     try {
       await _deviantArt.setFavourited(uuid, favourited: favourited);
     } on DeviantArtException catch (e) {
+      final String error = (e.error ?? '').toLowerCase();
+      if (error.contains('unauthorized') ||
+          error.contains('insufficient') ||
+          error.contains('scope') ||
+          e.statusCode == 403) {
+        throw UnsupportedError(
+          'DeviantArt rejected the favourite for this session '
+          '(${e.message}) Reconnect DeviantArt in Edit account '
+          'so the collection permission is granted, then try again.',
+        );
+      }
       throw UnsupportedError(e.message);
+    }
+  }
+
+  /// One website-search page for subscriptions/status (HAR
+  /// 2026-12-10): 24 text deviations, cursor by offset. No
+  /// OAuth token or cookie is sent — the identity Dio already
+  /// strips both for DeviantArt — so a login wall answers as
+  /// an honest error instead of a false empty page.
+  Future<List<Post>> _fetchDeviantArtWebSearch({
+    required String category,
+    required String query,
+    required int pageNumber,
+    CancelToken? cancelToken,
+  }) async {
+    final DeviantArtWebSearchCategory config =
+        deviantArtWebSearchCategories[category]!;
+    final int offset = (pageNumber - 1) * deviantArtWebSearchPageSize;
+    try {
+      final Response response = await dio.get(
+        'https://www.deviantart.com/_puppy/dabrowse/search/'
+        '${config.endpoint}',
+        queryParameters: {
+          'q': query,
+          'cursor': deviantArtWebSearchCursor(offset, config.contentGroup),
+        },
+        options: Options(
+          headers: {
+            'Accept': 'application/json',
+            'Referer':
+                'https://www.deviantart.com${config.refererPath}'
+                '?q=${Uri.encodeQueryComponent(query)}',
+          },
+        ),
+        cancelToken: cancelToken,
+      );
+      final Object? data = response.data;
+      final Object? deviations = data is Map ? data['deviations'] : null;
+      if (deviations is! List) {
+        throw UnsupportedError(
+          'DeviantArt did not serve $category search results '
+          'to the app. Try again later.',
+        );
+      }
+      final List<Post> posts = [
+        for (final Object? item in deviations)
+          if (item is Map)
+            ?deviantArtPostFromWebSearchDeviation(item.cast<String, dynamic>()),
+      ];
+      for (final Post post in posts) {
+        _deviantArtListPosts[post.id] = post;
+      }
+      return posts;
+    } on DioException catch (e) {
+      final int? status = e.response?.statusCode;
+      throw UnsupportedError(
+        status == null
+            ? 'Could not reach DeviantArt $category search: '
+                  '${e.message ?? e.type.name}.'
+            : 'DeviantArt answered HTTP $status for $category '
+                  'search. Try again later.',
+      );
     }
   }
 
@@ -3936,7 +4609,7 @@ class PostClient {
         translated.kind == SoFurryQueryKind.search) {
       final String key =
           'browse|${translated.text}|${translated.rating}|'
-          '${translated.writingOnly}|${translated.popular}|'
+          '${translated.writingOnly}|${translated.sortBy}|'
           '${translated.categories.join(',')}';
       final Set<int> seen = _soFurrySeenIds.putIfAbsent(key, () => {});
       if (pageNumber <= 1) seen.clear();
@@ -3954,7 +4627,7 @@ class PostClient {
             dio,
             text: translated.text,
             page: pageNumber,
-            popular: translated.popular && translated.text.isEmpty,
+            sortBy: translated.sortBy,
             category: category,
             session: soFurrySession.session,
             websiteCookie: soFurryWebsiteCookie(identity.headers),
@@ -4093,6 +4766,85 @@ class PostClient {
         .where((post) => !translated.writingOnly || post.ext == 'txt')
         .where((post) => seen.add(post.id))
         .toList();
+  }
+
+  // ----------------------------------------------------------------
+  // F-List Gallery
+  // ----------------------------------------------------------------
+
+  /// F-List image search (HAR 2026-12-10): one Gallery page is
+  /// one character-search page (10 characters, offset paging)
+  /// plus every image of those characters. The saved website
+  /// session rides only to f-list.net; guest reads send just
+  /// the age-warning acknowledgement.
+  Future<List<Post>> _searchFList({
+    int? page,
+    int? limit,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final String? searchQuery = fListGallerySearchQuery(query?['tags'] ?? '');
+    if (searchQuery == null) return [];
+    final int pageNumber = page ?? 1;
+    final Set<int> seen = _fListSeenIds.putIfAbsent(searchQuery, () => {});
+    if (pageNumber <= 1) seen.clear();
+    final String? cookie = customHostCookieHeader(identity.headers);
+    final Map<String, String> headers = {
+      HttpHeaders.cookieHeader: cookie == null || cookie.isEmpty
+          ? 'warning=1'
+          : 'warning=1; $cookie',
+      'Referer': 'https://www.f-list.net/experimental/search.php',
+    };
+    try {
+      if (searchQuery.isEmpty) {
+        // General image browser: 50 per page by offset.
+        final Response<dynamic> browse = await dio.get<dynamic>(
+          'https://www.f-list.net/experimental/gallery.php',
+          queryParameters: {'offset': (pageNumber - 1) * 50},
+          options: Options(responseType: ResponseType.plain, headers: headers),
+          cancelToken: cancelToken,
+        );
+        final List<Post> posts = fListGalleryPostsFromBrowseHtml(
+          '${browse.data ?? ''}',
+        );
+        for (final Post post in posts) {
+          _fListPosts[post.id] = post;
+        }
+        return posts.where((post) => seen.add(post.id)).toList();
+      }
+      final Response<dynamic> search = await dio.post<dynamic>(
+        'https://www.f-list.net/json/searchCharacters2.json',
+        data: {
+          'offset': '${(pageNumber - 1) * 10}',
+          'query': searchQuery,
+          'online_days': 'NaN',
+        },
+        options: Options(
+          contentType: Headers.formUrlEncodedContentType,
+          headers: headers,
+        ),
+        cancelToken: cancelToken,
+      );
+      final List<String> ids = fListGalleryCharacterIds(search.data);
+      if (ids.isEmpty) return [];
+      final Response<dynamic> images = await dio.get<dynamic>(
+        'https://www.f-list.net/json/getCharacterImages.json',
+        queryParameters: {'ids[]': ids},
+        options: Options(headers: headers),
+        cancelToken: cancelToken,
+      );
+      final List<Post> posts = fListGalleryPostsFromImages(images.data);
+      for (final Post post in posts) {
+        _fListPosts[post.id] = post;
+      }
+      return posts.where((post) => seen.add(post.id)).toList();
+    } on DioException catch (e) {
+      throw UnsupportedError(
+        'F-List gallery did not answer (${e.type.name}). '
+        'Reconnect the F-List website session in Characters '
+        'sources and try again.',
+      );
+    }
   }
 
   // ----------------------------------------------------------------
@@ -4652,6 +5404,14 @@ class PostClient {
         }
         final result = tailspaceLikeResult(payload);
         if (status < 400) {
+          if (result.success == false) {
+            throw UnsupportedError(
+              'Tailspace answered the like toggle without '
+              'success, so the app is not claiming it worked. '
+              'Check it on Tailspace; your website session is '
+              'connected.',
+            );
+          }
           if (result.liked != null && result.liked != favorite) {
             throw UnsupportedError(
               'Tailspace answered the like toggle with the '
@@ -4683,11 +5443,18 @@ class PostClient {
       );
     }
     if (cached != null) {
+      // Only a post like moves the like count. A comic
+      // bookmark answer carries no count, and the parent's
+      // favCount is its stars total, which saving/unsaving
+      // must not nudge.
+      final bool postLike = target?.path == '/api/post-toggle-like.data';
       _tailspacePosts[postId] = cached.copyWith(
         isFavorited: favorite,
         favCount:
             likeCount ??
-            (cached.favCount + (favorite ? 1 : -1)).clamp(0, 1 << 31),
+            (postLike
+                ? (cached.favCount + (favorite ? 1 : -1)).clamp(0, 1 << 31)
+                : cached.favCount),
       );
     }
   }
@@ -4853,6 +5620,22 @@ class PostClient {
       return children.sublist(start).take(perPage).toList();
     }
 
+    if (translated.kind == TailspaceQueryKind.home) {
+      if (pageNumber > 1) return [];
+      final String html = await tailspaceHtmlGet(
+        dio,
+        '$tailspaceBaseUrl/',
+        cancelToken: cancelToken,
+      );
+      final List<Post> posts = tailspaceHomePageFromHtml(html).posts;
+      for (final Post post in posts) {
+        final Post? cached = _tailspacePosts[post.id];
+        if (cached == null || isTailspacePartialPost(cached)) {
+          _tailspacePosts[post.id] = post;
+        }
+      }
+      return posts;
+    }
     if (translated.kind == TailspaceQueryKind.favorites) {
       // Favorites are both halves of Tailspace's liked content:
       // liked posts and saved comics (pools). Reading only
@@ -4918,40 +5701,52 @@ class PostClient {
     if (artistPage && pageNumber > 1) return [];
     final String key =
         '${translated.kind}|${translated.text}|${translated.artist}|'
-        '${translated.tagIds.join(',')}|${translated.rating}|${translated.sort}';
+        '${translated.tagIds.join(',')}|${translated.categories.join(',')}|${translated.collectionId}|'
+        '${translated.rating}|${translated.sort}';
     final Set<int> seen = _tailspaceSeenIds.putIfAbsent(key, () => {});
     if (pageNumber <= 1) seen.clear();
     final List<Post> merged = [];
     if (artistPage) {
       final String html = await tailspaceHtmlGet(
         dio,
-        tailspaceArtistUrl(translated.artist!),
+        translated.collectionId == null
+            ? tailspaceArtistUrl(translated.artist!)
+            : tailspaceArtistCollectionUrl(
+                translated.artist!,
+                translated.collectionId!,
+              ),
         cancelToken: cancelToken,
       );
       merged.addAll(tailspacePostsPageFromHtml(html).posts);
       merged.addAll(tailspaceListPageFromHtml(html).posts);
     } else {
       // Posts first, then comics: sequential guest reads.
-      final String postsHtml = await tailspaceHtmlGet(
-        dio,
-        tailspaceBrowseUrl(
-          '$tailspaceBaseUrl/browse-posts',
-          query: translated,
-          page: pageNumber,
-        ),
-        cancelToken: cancelToken,
-      );
-      merged.addAll(tailspacePostsPageFromHtml(postsHtml).posts);
-      final String comicsHtml = await tailspaceHtmlGet(
-        dio,
-        tailspaceBrowseUrl(
-          '$tailspaceBaseUrl/browse',
-          query: translated,
-          page: pageNumber,
-        ),
-        cancelToken: cancelToken,
-      );
-      merged.addAll(tailspaceListPageFromHtml(comicsHtml).posts);
+      // Categories belong to the comics search only, so a
+      // categorized search never asks browse-posts for `c=`.
+      if (translated.categories.isEmpty) {
+        final String postsHtml = await tailspaceHtmlGet(
+          dio,
+          tailspaceBrowseUrl(
+            '$tailspaceBaseUrl/browse-posts',
+            query: translated,
+            page: pageNumber,
+          ),
+          cancelToken: cancelToken,
+        );
+        merged.addAll(tailspacePostsPageFromHtml(postsHtml).posts);
+      }
+      if (translated.tagNames.isEmpty) {
+        final String comicsHtml = await tailspaceHtmlGet(
+          dio,
+          tailspaceBrowseUrl(
+            '$tailspaceBaseUrl/browse',
+            query: translated,
+            page: pageNumber,
+          ),
+          cancelToken: cancelToken,
+        );
+        merged.addAll(tailspaceListPageFromHtml(comicsHtml).posts);
+      }
     }
     final ({List<Post> posts, bool hasNextPage}) parsed = (
       posts: merged,
@@ -4974,6 +5769,18 @@ class PostClient {
               .expand((tags) => tags)
               .map(tailspaceNormalizeTag)
               .any(translated.excludeTagNames.contains),
+        )
+        // Browse filters categories server-side (`c=`); an
+        // artist page has no such parameter, so its comics
+        // are filtered by the category tag their cards carry
+        // and its posts drop out.
+        .where(
+          (post) =>
+              translated.categories.isEmpty ||
+              !artistPage ||
+              post.tags.values
+                  .expand((tags) => tags)
+                  .any(translated.categories.contains),
         )
         .where((post) => seen.add(post.id))
         .toList();

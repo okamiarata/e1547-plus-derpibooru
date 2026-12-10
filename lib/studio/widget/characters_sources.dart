@@ -256,16 +256,48 @@ class _CharactersSourcesSheetState extends State<_CharactersSourcesSheet> {
                 url: 'https://www.f-list.net',
                 title: 'F-List',
                 subtitle: connected
-                    ? 'Website session connected — search uses '
-                          'it; import by public profile link too.'
+                    ? 'Website session connected — search, '
+                          'created/updated feeds and bookmarks '
+                          'use it; import by public profile '
+                          'link too.'
                     : 'Import by public profile link works '
-                          'guest; character search may require '
-                          'the website session.',
+                          'guest; character search and '
+                          'bookmarks may require the website '
+                          'session.',
                 trailing: Wrap(
                   children: [
                     TextButton(
                       onPressed: () => showFListSearchPage(context),
                       child: const Text('Search'),
+                    ),
+                    TextButton(
+                      onPressed: () => showFListCharacterFeedPage(
+                        context,
+                        FListCharacterFeed.created,
+                      ),
+                      child: const Text('Created'),
+                    ),
+                    TextButton(
+                      onPressed: () => showFListCharacterFeedPage(
+                        context,
+                        FListCharacterFeed.updated,
+                      ),
+                      child: const Text('Updated'),
+                    ),
+                    TextButton(
+                      onPressed: () => showFListCharacterFeedPage(
+                        context,
+                        FListCharacterFeed.bookmarks,
+                      ),
+                      child: const Text('Bookmarks'),
+                    ),
+                    TextButton(
+                      onPressed: () => showFListUserPage(context),
+                      child: const Text('User'),
+                    ),
+                    TextButton(
+                      onPressed: () => showFListMyCharactersPage(context),
+                      child: const Text('My characters'),
                     ),
                     TextButton(
                       onPressed: () => showCharacterProfileSyncDialog(context),

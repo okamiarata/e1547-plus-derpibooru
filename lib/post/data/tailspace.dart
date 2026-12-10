@@ -282,6 +282,37 @@ Element? _cardRoot(Element anchor) {
   return (posts: posts, hasNextPage: hasNextPage);
 }
 
+/// Tailspace index (`/`): Featured, Recent posts, Popular
+/// this week, Recently updated and Picked for you in served
+/// section order. The index is finite; no pagination request
+/// was captured in the 2026-12-10 HAR, so none is invented.
+({List<Post> posts, bool hasNextPage}) tailspaceHomePageFromHtml(
+  String html, {
+  String baseUrl = tailspaceBaseUrl,
+}) {
+  final List<Post> comics = tailspaceListPageFromHtml(
+    html,
+    baseUrl: baseUrl,
+  ).posts;
+  final List<Post> posts = tailspacePostsPageFromHtml(
+    html,
+    baseUrl: baseUrl,
+  ).posts;
+  int position(Post post) {
+    final String? source = post.sources.firstOrNull;
+    if (source == null) return html.length;
+    final String path = Uri.tryParse(source)?.path ?? source;
+    final int at = html.indexOf('href="$path"');
+    return at < 0 ? html.length : at;
+  }
+
+  final List<Post> merged = [...comics, ...posts]
+    ..sort((a, b) => position(a).compareTo(position(b)));
+  final Set<int> seen = {};
+  merged.retainWhere((post) => seen.add(post.id));
+  return (posts: merged, hasNextPage: false);
+}
+
 Post? tailspacePostFromCard(
   Element root,
   Element anchor, {
@@ -478,11 +509,32 @@ List<Post> tailspaceComicPostsFromDetailHtml(
       _parseDate(json['datePublished']) ??
       DateTime.fromMillisecondsSinceEpoch(1);
   final DateTime? updatedAt = _parseDate(json['dateModified']);
+  // Chapter navigation (HAR 2026-12-10): previous/next
+  // chapter are sibling comics (`previousComic`/`nextComic`
+  // in the `.data` payload), linked as `/c/<title>` anchors.
+  String? previousChapter;
+  String? nextChapter;
+  for (final Element anchor in doc.querySelectorAll('a[href]')) {
+    final String href = (anchor.attributes['href'] ?? '').trim();
+    final TailspaceLink? link = parseTailspaceLink(
+      href.startsWith('http') ? href : '$baseUrl$href',
+    );
+    if (link == null || link.kind != 'comic') continue;
+    final String label =
+        '${anchor.attributes['aria-label'] ?? ''} ${anchor.text}'.toLowerCase();
+    if (label.contains('previous') || label.contains('prev')) {
+      previousChapter ??= link.url;
+    } else if (label.contains('next')) {
+      nextChapter ??= link.url;
+    }
+  }
   final String description = [
     title,
-    _clean('${json['description'] ?? ''}'),
+    tailspaceDescriptionText(json['description']),
     if (category != null) 'Category: $category',
     'Rating: ${safeIsh ? 'Safe-ish' : 'Explicit'}',
+    if (previousChapter != null) 'Previous chapter: $previousChapter',
+    if (nextChapter != null) 'Next chapter: $nextChapter',
   ].where((part) => part.isNotEmpty).join('\n\n');
   final List<String> sources = [
     canonical,
@@ -766,8 +818,10 @@ Post tailspacePostDetailFromHtml(
   if (title.isEmpty) {
     title = listPost?.description.split('\n').first ?? 'Tailspace post';
   }
-  String body = _clean('${json?['description'] ?? json?['articleBody'] ?? ''}');
-  if (body.isEmpty) body = _clean(meta('og:description'));
+  String body = tailspaceDescriptionText(
+    json?['description'] ?? json?['articleBody'],
+  );
+  if (body.isEmpty) body = tailspaceDescriptionText(meta('og:description'));
   if (body.isEmpty) {
     body = _clean(doc.querySelector('article')?.text ?? doc.body?.text);
   }

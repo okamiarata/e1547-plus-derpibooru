@@ -747,6 +747,7 @@ Future<bool> saveDesktopWebSession({
     headers[customHostWebStorageSessionHeader] = encodedStorage;
   }
   await client.replace(stored.copyWith(headers: headers));
+  client.refreshSessionIfActive(identity.id);
   // FurAffinity needs BOTH `a` and `b` (a lone `b` is the
   // anonymous mint on the login form — see
   // [furAffinityCaptureHasSession]); other hosts keep the

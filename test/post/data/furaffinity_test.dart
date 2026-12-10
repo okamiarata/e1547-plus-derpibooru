@@ -149,7 +149,7 @@ void main() {
       );
     });
 
-    test('t-video, t-audio and t-flash figures keep their type', () {
+    test('every figure type keeps its own classification', () {
       String figure(int id, String type) =>
           '''
 <figure id="sid-$id" class="r-general $type">
@@ -165,7 +165,12 @@ void main() {
               figure(2, 't-text') +
               figure(3, 't-audio') +
               figure(4, 't-flash') +
-              figure(5, 't-video'),
+              figure(5, 't-video') +
+              figure(6, 't-photo') +
+              figure(7, 't-music') +
+              figure(8, 't-story') +
+              figure(9, 't-poetry') +
+              figure(10, 't-writing'),
         ),
         baseUrl: baseUrl,
       );
@@ -175,7 +180,48 @@ void main() {
         'mp3',
         'swf',
         'mp4',
+        'jpg',
+        'mp3',
+        'txt',
+        'txt',
+        'txt',
       ]);
+    });
+
+    test('image figure class wins over username and keeps GIF thumb', () {
+      final page = furAffinityListPage(
+        furAffinityParseHtml('''
+<figure id="sid-6" class="r-adult t-image u-art-video faplus-0">
+  <b><u><a href="/view/6/"><img src="//t.furaffinity.net/6@400-1.jpg" data-width="400" data-height="200"></a></u></b>
+  <figcaption>
+    <p><a href="/view/6/">Still image</a></p>
+    <p><a href="/user/art-video/">Art Video</a></p>
+  </figcaption>
+</figure>
+<figure id="sid-7" class="r-general t-image u-someauthor">
+  <b><u><a href="/view/7/"><img src="//t.furaffinity.net/7@400-1.gif" data-width="400" data-height="200"></a></u></b>
+  <figcaption>
+    <p><a href="/view/7/">Animated GIF</a></p>
+    <p><a href="/user/someauthor/">SomeAuthor</a></p>
+  </figcaption>
+</figure>
+<figure id="sid-8" class="r-general t-image u-art-music">
+  <b><u><a href="/view/8/"><img src="//t.furaffinity.net/8@400-1.png" data-width="400" data-height="200"></a></u></b>
+  <figcaption>
+    <p><a href="/view/8/">Still image</a></p>
+    <p><a href="/user/art-music/">Art Music</a></p>
+  </figcaption>
+</figure>
+<figure id="sid-9" class="r-general t-image t-audio t-video t-text t-flash">
+  <b><u><a href="/view/9/"><img src="//t.furaffinity.net/9@400-1.webp" data-width="400" data-height="200"></a></u></b>
+  <figcaption>
+    <p><a href="/view/9/">Explicit image</a></p>
+    <p><a href="/user/someauthor/">SomeAuthor</a></p>
+  </figcaption>
+</figure>'''),
+        baseUrl: baseUrl,
+      );
+      expect(page.posts.map((post) => post.ext), ['jpg', 'gif', 'png', 'webp']);
     });
 
     test('search page parses 72 figures with thumb dimensions', () {
@@ -398,6 +444,25 @@ void main() {
       expect(params['q'], '@lower annetpeas @keywords dragon !cat');
       expect(params['order-by'], 'popularity');
       expect(params['order-direction'], 'desc');
+    });
+
+    test('Hot and relevancy orders map to the site sort', () {
+      // HotPage sends order:rank alone; HAR 2026-12-10 confirms
+      // the site sort is order-by=popularity, descending.
+      final hot = furAffinitySearchParams('order:rank');
+      expect(hot['q'], '*');
+      expect(hot['order-by'], 'popularity');
+      expect(hot['order-direction'], 'desc');
+      expect(hot['range'], 'all');
+
+      final relevancy = furAffinitySearchParams('dragon order:relevancy');
+      expect(relevancy['q'], '@keywords dragon');
+      expect(relevancy['order-by'], 'relevancy');
+      expect(relevancy['order-direction'], 'desc');
+
+      final newest = furAffinitySearchParams('dragon order:new');
+      expect(newest['order-by'], 'date');
+      expect(newest['order-direction'], 'desc');
     });
 
     test('type tokens restrict the type checkboxes', () {
@@ -628,6 +693,115 @@ void main() {
       expect(parsed.post.file, 'https://www.youtube.com/watch?v=abc123');
       expect(parsed.post.ext, 'html');
       expect(parsed.post.preview, 'https://t.furaffinity.net/1000@600-1.jpg');
+    });
+
+    test('image submission with an unrelated iframe stays image', () {
+      final parsed = furAffinitySubmissionPage(
+        furAffinityParseHtml('''
+<div class="submission-area submission-image">
+  <img id="submissionImg" data-fullview-src="//d.furaffinity.net/art/someauthor/1002/still.png">
+  <iframe src="https://example.com/widget"></iframe>
+</div>
+<a href="//d.furaffinity.net/download/art/someauthor/1002/still.png">Download</a>
+<div class="submission-description-artist">
+  <a href="/user/someauthor/">SomeAuthor</a>
+</div>
+<a href="/fav/1002/?key=test">+Fav</a>
+<div class="submission-description-text">A still</div>
+'''),
+        id: 1002,
+        baseUrl: baseUrl,
+      );
+      expect(parsed.post.ext, 'png');
+      expect(parsed.post.file, endsWith('/still.png'));
+    });
+
+    test('GIF submission keeps gif extension', () {
+      final parsed = furAffinitySubmissionPage(
+        furAffinityParseHtml('''
+<div class="submission-area submission-image">
+  <img id="submissionImg" data-fullview-src="//d.furaffinity.net/art/someauthor/1003/animated.gif">
+</div>
+<a href="//d.furaffinity.net/download/art/someauthor/1003/animated.gif">Download</a>
+<div class="submission-description-artist">
+  <a href="/user/someauthor/">SomeAuthor</a>
+</div>
+<a href="/fav/1003/?key=test">+Fav</a>
+<div class="submission-description-text">A GIF</div>
+'''),
+        id: 1003,
+        baseUrl: baseUrl,
+      );
+      expect(parsed.post.ext, 'gif');
+      expect(parsed.post.file, endsWith('/animated.gif'));
+    });
+
+    test('page content type wins over unrelated detail evidence', () {
+      String page({
+        required int id,
+        required String type,
+        required String area,
+        required String download,
+      }) =>
+          '''
+<div id="submission_page" class="page-content-type-$type">
+  <div class="submission-area $area">
+    <img id="submissionImg" data-fullview-src="//d.furaffinity.net/art/someauthor/$id/cover.png">
+    <iframe src="https://www.youtube.com/embed/abc123"></iframe>
+  </div>
+</div>
+<a href="//d.furaffinity.net/download/art/someauthor/$id/$download">Download</a>
+<div class="submission-description-artist">
+  <a href="/user/someauthor/">SomeAuthor</a>
+</div>
+<a href="/fav/$id/?key=test">+Fav</a>
+<div class="submission-description-text">Typed</div>
+''';
+      final image = furAffinitySubmissionPage(
+        furAffinityParseHtml(
+          page(
+            id: 1004,
+            type: 'image',
+            area: 'submission-image',
+            download: 'song.mp3',
+          ),
+        ),
+        id: 1004,
+        baseUrl: baseUrl,
+      ).post;
+      expect(image.ext, 'png');
+      expect(image.file, endsWith('/cover.png'));
+
+      final music = furAffinitySubmissionPage(
+        furAffinityParseHtml(
+          page(
+            id: 1005,
+            type: 'music',
+            area: 'submission-music',
+            download: 'song.flac',
+          ),
+        ),
+        id: 1005,
+        baseUrl: baseUrl,
+      ).post;
+      expect(music.ext, 'flac');
+      expect(music.file, endsWith('/song.flac'));
+      expect(music.preview, endsWith('/cover.png'));
+
+      final flash = furAffinitySubmissionPage(
+        furAffinityParseHtml(
+          page(
+            id: 1006,
+            type: 'flash',
+            area: 'submission-flash',
+            download: 'game.swf',
+          ),
+        ),
+        id: 1006,
+        baseUrl: baseUrl,
+      ).post;
+      expect(flash.ext, 'swf');
+      expect(flash.file, endsWith('/game.swf'));
     });
 
     test('video download found by d-host href without label', () {

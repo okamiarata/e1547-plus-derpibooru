@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:dio/dio.dart';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/identity/identity.dart';
@@ -302,6 +303,41 @@ class _FeedsPageState extends State<FeedsPage> {
         if (feed.url == furAffinityFeedUrl) {
           return _loadFurAffinityFeed(feed);
         }
+        if (isDeviantArtWatchFeedUrl(feed.url)) {
+          // Followed entries (journals/status updates) through
+          // the official API with the saved Gallery session —
+          // never the website session/CSRF route.
+          try {
+            final List<Identity> identities = await context
+                .read<IdentityClient>()
+                .all();
+            Identity? identity;
+            for (final Identity e in identities) {
+              if (!isDeviantArtHost(e.host)) continue;
+              if (hasDeviantArtSession(e.headers)) {
+                identity = e;
+                break;
+              }
+              identity ??= e;
+            }
+            final List<FeedItem> items = await fetchDeviantArtWatchFeed(
+              feed.url,
+              headers: identity?.headers,
+            );
+            return _FeedLoad(
+              feed: feed,
+              items: [
+                for (final FeedItem item in items)
+                  if (item.nsfw == feed.nsfw)
+                    item
+                  else
+                    item.copyWith(nsfw: feed.nsfw),
+              ],
+            );
+          } on Object catch (error) {
+            return _FeedLoad(feed: feed, error: '$error');
+          }
+        }
         if (soFurryFeedVariantForUrl(feed.url) != null) {
           final IdentityClient identityClient = context.read<IdentityClient>();
           try {
@@ -375,6 +411,37 @@ class _FeedsPageState extends State<FeedsPage> {
                 }
               }
             } on Object catch (_) {}
+            return _FeedLoad(feed: feed, error: '$error');
+          }
+        }
+        final String? fListPage = fListGroupsFeedPageUrl(feed.url);
+        if (fListPage != null) {
+          final IdentityClient identityClient = context.read<IdentityClient>();
+          try {
+            final List<Identity> identities = await identityClient.all();
+            Identity? identity;
+            for (final Identity e in identities) {
+              if (!isFListHost(e.host)) continue;
+              if (identity == null ||
+                  (e.username != null && hasFListSession(e.headers))) {
+                identity = e;
+              }
+            }
+            final Dio dio = Dio();
+            try {
+              final FListGroupListing listing = await fetchFListGroupListing(
+                dio,
+                fListPage,
+                headers: identity?.headers,
+              );
+              return _FeedLoad(
+                feed: feed,
+                items: fListGroupFeedItems(listing, feedUrl: feed.url),
+              );
+            } finally {
+              dio.close();
+            }
+          } on Object catch (error) {
             return _FeedLoad(feed: feed, error: '$error');
           }
         }
@@ -1236,6 +1303,8 @@ class _FeedsPageState extends State<FeedsPage> {
         ? 'furaffinity'
         : soFurryFeedVariantForUrl(load.feed.url) != null
         ? 'sofurry:${soFurryFeedVariantForUrl(load.feed.url)!.id}'
+        : fListGroupsFeedPageUrl(load.feed.url) != null
+        ? 'flist-groups'
         : null;
     return Card(
       child: Padding(
@@ -1309,6 +1378,8 @@ class _FeedsPageState extends State<FeedsPage> {
         ? 'https://sofurry.com'
         : load.feed.url == furAffinityFeedUrl
         ? 'https://furaffinity.net'
+        : fListGroupsFeedPageUrl(load.feed.url) != null
+        ? 'https://www.f-list.net'
         : null;
     if (host != null) {
       Navigator.of(context).push(
@@ -2464,6 +2535,12 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
   /// sign-in note until it answers).
   bool? _faSignedIn;
 
+  /// Whether a manually added Tailspace Custom Host identity
+  /// exists. Tailspace is never a preset/recommendation: its
+  /// feed group only appears for that existing account (and
+  /// only while custom hosts are enabled). Null while checking.
+  bool? _hasTailspaceIdentity;
+
   String? _error;
 
   bool _busy = false;
@@ -2485,6 +2562,20 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
         if (mounted) setState(() => _faSignedIn = signedIn);
       });
     }
+    _checkTailspaceIdentity();
+  }
+
+  Future<void> _checkTailspaceIdentity() async {
+    bool found = false;
+    try {
+      final List<Identity> identities = await context
+          .read<IdentityClient>()
+          .all();
+      found = identities.any((identity) => isTailspaceHost(identity.host));
+    } on Object catch (_) {
+      found = false;
+    }
+    if (mounted) setState(() => _hasTailspaceIdentity = found);
   }
 
   @override
@@ -2507,6 +2598,124 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
     final String? telegramUrl = telegramFeedUrlFrom(url);
     if (telegramUrl != null) {
       await _subscribe(telegramUrl, _category, nsfw: _nsfw);
+      return;
+    }
+    // An F-List group/forum link becomes its Groups feed.
+    final String? fListPage = fListGroupUrlFromInput(url);
+    if (fListPage != null && parseFListThreadId(fListPage) == null) {
+      await _subscribeVirtual(
+        fListGroupsFeedUrl(fListPage),
+        _category,
+        nsfw: true,
+        title: 'F-List Groups',
+      );
+      return;
+    }
+    // DeviantArt Watch links become their virtual feeds
+    // (official API, saved Gallery session): entries,
+    // deviations, group deviations and Watch All.
+    final String? deviantArtQuery = parseDeviantArtLink(url)?.query;
+    final ({String url, String title})? watchFeed = switch (deviantArtQuery) {
+      'order:rank type:reading' => (
+        url: deviantArtEntriesFeedUrl,
+        title: deviantArtEntriesFeedTitle,
+      ),
+      'order:rank deviantart:group-deviations' => (
+        url: deviantArtGroupDeviationsFeedUrl,
+        title: deviantArtGroupDeviationsFeedTitle,
+      ),
+      'order:rank deviantart:watch-all' => (
+        url: deviantArtWatchAllFeedUrl,
+        title: deviantArtWatchAllFeedTitle,
+      ),
+      'order:rank deviantart:shop' => (
+        url: deviantArtShopFeedUrl,
+        title: deviantArtShopFeedTitle,
+      ),
+      'order:rank type:reading deviantart:watch-journals' => (
+        url: deviantArtJournalsFeedUrl,
+        title: deviantArtJournalsFeedTitle,
+      ),
+      'order:rank type:reading deviantart:watch-status' => (
+        url: deviantArtStatusFeedUrl,
+        title: deviantArtStatusFeedTitle,
+      ),
+      'order:rank deviantart:watch-exclusives' => (
+        url: deviantArtExclusivesFeedUrl,
+        title: deviantArtExclusivesFeedTitle,
+      ),
+      'order:rank deviantart:watch-originals' => (
+        url: deviantArtOriginalsFeedUrl,
+        title: deviantArtOriginalsFeedTitle,
+      ),
+      'order:rank deviantart:watch-crafts' => (
+        url: deviantArtCraftsFeedUrl,
+        title: deviantArtCraftsFeedTitle,
+      ),
+      'order:rank deviantart:watch-merch' => (
+        url: deviantArtMerchFeedUrl,
+        title: deviantArtMerchFeedTitle,
+      ),
+      'order:rank deviantart:watch-premium' => (
+        url: deviantArtPremiumDownloadsFeedUrl,
+        title: deviantArtPremiumDownloadsFeedTitle,
+      ),
+      'order:rank' => (
+        url: deviantArtDeviationsFeedUrl,
+        title: deviantArtDeviationsFeedTitle,
+      ),
+      _ => null,
+    };
+    if (watchFeed != null) {
+      await _subscribeVirtual(
+        watchFeed.url,
+        _category,
+        nsfw: _nsfw,
+        title: watchFeed.title,
+      );
+      return;
+    }
+    // Watch surfaces with no official-API equivalent
+    // (Forums, Miscellaneous, Saved and Deleted folders,
+    // HAR 2026-12-10) are recognized here so pasting their
+    // link answers honestly instead of subscribing a dead
+    // HTML feed.
+    final String? watchUnsupported = switch (deviantArtQuery) {
+      'order:rank deviantart:forums' => 'DeviantArt Watch Forums',
+      'order:rank deviantart:misc' => 'DeviantArt Watch Miscellaneous',
+      'order:rank deviantart:watch-saved' => 'DeviantArt Watch Saved',
+      'order:rank deviantart:watch-deleted' => 'DeviantArt Watch Deleted',
+      _ => null,
+    };
+    if (watchUnsupported != null) {
+      setState(
+        () => _error =
+            '$watchUnsupported has no official-API equivalent, '
+            'so FluffyHoof cannot subscribe to it yet.',
+      );
+      return;
+    }
+    // A Tailspace personal-feed link becomes its virtual feed
+    // (Custom Host website session); other Tailspace links are
+    // Gallery surfaces and answer honestly here.
+    if (tailspaceFeedUrlFromInput(url) != null) {
+      await _subscribeVirtual(
+        tailspaceFeedUrl,
+        _category,
+        nsfw: _nsfw,
+        title: tailspaceFeedTitle,
+      );
+      return;
+    }
+    final String? tailspaceGalleryOnly = tailspaceGalleryOnlyLinkLabel(url);
+    if (tailspaceGalleryOnly != null) {
+      setState(
+        () => _error =
+            '$tailspaceGalleryOnly is a Gallery surface on your '
+            'manually added Tailspace Custom Host, not a feed. '
+            'Only the Tailspace personal feed can be subscribed '
+            'here.',
+      );
       return;
     }
     // A reddit.com subreddit link becomes its native Atom feed.
@@ -2632,6 +2841,22 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
     }
   }
 
+  Future<void> _addFListGroups() async {
+    final String? page = fListGroupUrlFromInput(_resolverController.text);
+    if (page == null || parseFListThreadId(page) != null) {
+      setState(
+        () => _error = 'Enter an F-List group name or group/forum link.',
+      );
+      return;
+    }
+    await _subscribeVirtual(
+      fListGroupsFeedUrl(page),
+      _category,
+      nsfw: true,
+      title: 'F-List Groups',
+    );
+  }
+
   /// The open resolver's input: resolve it to a feed URL, then
   /// subscribe with the resolver's preset category. An input
   /// that resolves to nothing shows an error instead.
@@ -2738,6 +2963,14 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
+    bool customHostsEnabled = false;
+    try {
+      customHostsEnabled = context.read<Settings>().customHostsEnabled.value;
+    } on Object catch (_) {
+      customHostsEnabled = false;
+    }
+    final bool showTailspaceFeedGroup =
+        customHostsEnabled && _hasTailspaceIdentity == true;
     return AlertDialog(
       title: Row(
         children: [
@@ -2766,74 +2999,285 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
           // until the account is signed in. Choosing any source
           // opens its field, NSFW mark, category and Add button
           // directly below that source's card.
-          _RecommendationCard(
+          _FeedSourceGroup(
+            title: 'FurAffinity Feeds',
             icon: Icons.pets,
-            title: furAffinityFeedRecommendation.name,
-            description: furAffinityFeedRecommendation.description,
-            note: _faSignedIn == true
-                ? furAffinityFeedRecommendation.note
-                : 'Sign in to FurAffinity first',
-            selected: _selectedSource == 'furaffinity',
-            onTap: _busy
-                ? null
-                : () => _selectSource(
-                    'furaffinity',
-                    category: furAffinityFeedRecommendation.category,
-                  ),
-          ),
-          if (_selectedSource == 'furaffinity')
-            _sourceOptions(
-              onAdd: _addFurAffinity,
-              addLabel: _faSignedIn == true ? 'Add' : 'Sign in',
-            ),
-          _RecommendationCard(
-            icon: Icons.auto_stories,
-            title: 'Tailspace feed',
-            description:
-                'Personal feed from your manually added Tailspace '
-                'Custom Host (website session required).',
-            note: 'Custom Host only — not a preset',
-            selected: _selectedSource == 'tailspace',
-            onTap: _busy
-                ? null
-                : () => _selectSource(
-                    'tailspace',
-                    category: FeedCategory.general,
-                  ),
-          ),
-          if (_selectedSource == 'tailspace')
-            _sourceOptions(
-              onAdd: () => _subscribeVirtual(
-                tailspaceFeedUrl,
-                _category,
-                nsfw: _nsfw,
-                title: tailspaceFeedTitle,
+            initiallyExpanded: _selectedSource == 'furaffinity',
+            children: [
+              _RecommendationCard(
+                icon: Icons.pets,
+                title: furAffinityFeedRecommendation.name,
+                description: furAffinityFeedRecommendation.description,
+                note: _faSignedIn == true
+                    ? furAffinityFeedRecommendation.note
+                    : 'Sign in to FurAffinity first',
+                selected: _selectedSource == 'furaffinity',
+                onTap: _busy
+                    ? null
+                    : () => _selectSource(
+                        'furaffinity',
+                        category: furAffinityFeedRecommendation.category,
+                      ),
               ),
-            ),
-          for (final SoFurryFeedVariant variant in soFurryFeedVariants) ...[
-            _RecommendationCard(
-              icon: Icons.pets,
-              title: variant.title,
-              description: variant.description,
-              note: 'Website session required — personalized by your follows',
-              selected: _selectedSource == 'sofurry:${variant.id}',
-              onTap: _busy
-                  ? null
-                  : () => _selectSource(
-                      'sofurry:${variant.id}',
-                      category: FeedCategory.general,
-                    ),
-            ),
-            if (_selectedSource == 'sofurry:${variant.id}')
-              _sourceOptions(
-                onAdd: () => _subscribeVirtual(
-                  variant.url,
-                  _category,
-                  nsfw: _nsfw,
-                  title: variant.title,
+              if (_selectedSource == 'furaffinity')
+                _sourceOptions(
+                  onAdd: _addFurAffinity,
+                  addLabel: _faSignedIn == true ? 'Add' : 'Sign in',
                 ),
+            ],
+          ),
+          if (showTailspaceFeedGroup)
+            _FeedSourceGroup(
+              title: 'Tailspace Feeds',
+              icon: Icons.auto_stories,
+              initiallyExpanded: _selectedSource == 'tailspace',
+              children: [
+                _RecommendationCard(
+                  icon: Icons.auto_stories,
+                  title: 'Tailspace feed',
+                  description:
+                      'Personal feed from your manually added Tailspace '
+                      'Custom Host (website session required).',
+                  note: 'Custom Host only — not a preset',
+                  selected: _selectedSource == 'tailspace',
+                  onTap: _busy
+                      ? null
+                      : () => _selectSource(
+                          'tailspace',
+                          category: FeedCategory.general,
+                        ),
+                ),
+                if (_selectedSource == 'tailspace')
+                  _sourceOptions(
+                    onAdd: () => _subscribeVirtual(
+                      tailspaceFeedUrl,
+                      _category,
+                      nsfw: _nsfw,
+                      title: tailspaceFeedTitle,
+                    ),
+                  ),
+              ],
+            ),
+          _FeedSourceGroup(
+            title: 'DeviantArt Feeds',
+            icon: Icons.auto_stories,
+            initiallyExpanded:
+                _selectedSource?.startsWith('deviantart-') ?? false,
+            children: [
+              _RecommendationCard(
+                icon: Icons.auto_stories,
+                title: deviantArtEntriesFeedTitle,
+                description:
+                    'Journals and status updates from deviants you '
+                    'follow on DeviantArt.',
+                note: 'Read in the app with your DeviantArt sign-in — no RSS.',
+                selected: _selectedSource == 'deviantart-entries',
+                onTap: _busy
+                    ? null
+                    : () => _selectSource(
+                        'deviantart-entries',
+                        category: FeedCategory.general,
+                      ),
               ),
-          ],
+              if (_selectedSource == 'deviantart-entries')
+                _sourceOptions(
+                  onAdd: () => _subscribeVirtual(
+                    deviantArtEntriesFeedUrl,
+                    _category,
+                    nsfw: _nsfw,
+                    title: deviantArtEntriesFeedTitle,
+                  ),
+                ),
+              for (final ({
+                    String id,
+                    String url,
+                    String title,
+                    String description,
+                  })
+                  watch
+                  in const [
+                    (
+                      id: 'deviantart-watch-all',
+                      url: deviantArtWatchAllFeedUrl,
+                      title: deviantArtWatchAllFeedTitle,
+                      description:
+                          'Deviations and entries from deviants you '
+                          'follow on DeviantArt.',
+                    ),
+                    (
+                      id: 'deviantart-deviations',
+                      url: deviantArtDeviationsFeedUrl,
+                      title: deviantArtDeviationsFeedTitle,
+                      description:
+                          'Deviations from deviants you follow on '
+                          'DeviantArt.',
+                    ),
+                    (
+                      id: 'deviantart-shop',
+                      url: deviantArtShopFeedUrl,
+                      title: deviantArtShopFeedTitle,
+                      description:
+                          'Subscription tiers from deviants you '
+                          'follow on DeviantArt.',
+                    ),
+                    (
+                      id: 'deviantart-exclusives',
+                      url: deviantArtExclusivesFeedUrl,
+                      title: deviantArtExclusivesFeedTitle,
+                      description:
+                          'Exclusives offered for sale by deviants '
+                          'you follow on DeviantArt.',
+                    ),
+                    (
+                      id: 'deviantart-originals',
+                      url: deviantArtOriginalsFeedUrl,
+                      title: deviantArtOriginalsFeedTitle,
+                      description:
+                          'Originals offered for sale by deviants '
+                          'you follow on DeviantArt.',
+                    ),
+                    (
+                      id: 'deviantart-crafts',
+                      url: deviantArtCraftsFeedUrl,
+                      title: deviantArtCraftsFeedTitle,
+                      description:
+                          'Crafts offered for sale by deviants '
+                          'you follow on DeviantArt.',
+                    ),
+                    (
+                      id: 'deviantart-merch',
+                      url: deviantArtMerchFeedUrl,
+                      title: deviantArtMerchFeedTitle,
+                      description:
+                          'Merch offered for sale by deviants '
+                          'you follow on DeviantArt.',
+                    ),
+                    (
+                      id: 'deviantart-premium-downloads',
+                      url: deviantArtPremiumDownloadsFeedUrl,
+                      title: deviantArtPremiumDownloadsFeedTitle,
+                      description:
+                          'Premium downloads offered for sale by '
+                          'deviants you follow on DeviantArt.',
+                    ),
+                    (
+                      id: 'deviantart-journals',
+                      url: deviantArtJournalsFeedUrl,
+                      title: deviantArtJournalsFeedTitle,
+                      description:
+                          'Journals from deviants you follow on '
+                          'DeviantArt.',
+                    ),
+                    (
+                      id: 'deviantart-status',
+                      url: deviantArtStatusFeedUrl,
+                      title: deviantArtStatusFeedTitle,
+                      description:
+                          'Status updates from deviants you follow '
+                          'on DeviantArt.',
+                    ),
+                    (
+                      id: 'deviantart-grouped-artist',
+                      url: deviantArtGroupedArtistFeedUrl,
+                      title: deviantArtGroupedArtistFeedTitle,
+                      description:
+                          'Deviations from deviants you follow on '
+                          'DeviantArt, grouped by artist.',
+                    ),
+                    (
+                      id: 'deviantart-group-deviations',
+                      url: deviantArtGroupDeviationsFeedUrl,
+                      title: deviantArtGroupDeviationsFeedTitle,
+                      description:
+                          'Group deviations from your DeviantArt '
+                          'followed feed.',
+                    ),
+                  ]) ...[
+                _RecommendationCard(
+                  icon: Icons.auto_stories,
+                  title: watch.title,
+                  description: watch.description,
+                  note:
+                      'Read in the app with your DeviantArt sign-in — no RSS.',
+                  selected: _selectedSource == watch.id,
+                  onTap: _busy
+                      ? null
+                      : () => _selectSource(
+                          watch.id,
+                          category: FeedCategory.general,
+                        ),
+                ),
+                if (_selectedSource == watch.id)
+                  _sourceOptions(
+                    onAdd: () => _subscribeVirtual(
+                      watch.url,
+                      _category,
+                      nsfw: _nsfw,
+                      title: watch.title,
+                    ),
+                  ),
+              ],
+            ],
+          ),
+          _FeedSourceGroup(
+            title: 'SoFurry Feeds',
+            icon: Icons.pets,
+            initiallyExpanded: _selectedSource?.startsWith('sofurry:') ?? false,
+            children: [
+              for (final SoFurryFeedVariant variant in soFurryFeedVariants) ...[
+                _RecommendationCard(
+                  icon: Icons.pets,
+                  title: variant.title,
+                  description: variant.description,
+                  note:
+                      'Website session required — personalized by your follows',
+                  selected: _selectedSource == 'sofurry:${variant.id}',
+                  onTap: _busy
+                      ? null
+                      : () => _selectSource(
+                          'sofurry:${variant.id}',
+                          category: FeedCategory.general,
+                        ),
+                ),
+                if (_selectedSource == 'sofurry:${variant.id}')
+                  _sourceOptions(
+                    onAdd: () => _subscribeVirtual(
+                      variant.url,
+                      _category,
+                      nsfw: _nsfw,
+                      title: variant.title,
+                    ),
+                  ),
+              ],
+            ],
+          ),
+          _RecommendationCard(
+            icon: Icons.forum_outlined,
+            title: 'F-List Groups',
+            description:
+                'Threads from one F-List group or forum, read with '
+                'your saved website session.',
+            note: 'Adult directory — marked NSFW',
+            selected: _selectedSource == 'flist-groups',
+            onTap: _busy
+                ? null
+                : () => _selectSource(
+                    'flist-groups',
+                    category: FeedCategory.community,
+                  ),
+          ),
+          if (_selectedSource == 'flist-groups')
+            _sourceOptions(
+              field: TextField(
+                controller: _resolverController,
+                decoration: const InputDecoration(
+                  labelText: 'Group name or group/forum link',
+                  border: OutlineInputBorder(),
+                ),
+                onSubmitted: (_) => _addFListGroups(),
+              ),
+              onAdd: _addFListGroups,
+            ),
           for (final FeedRecommendation recommendation in recommendedFeeds) ...[
             _RecommendationCard(
               icon: _feedCategoryIcon(recommendation.category),
@@ -2944,6 +3388,45 @@ IconData _resolverIcon(FeedResolverKind kind) => switch (kind) {
   FeedResolverKind.soundCloud => Icons.audiotrack,
   FeedResolverKind.reddit => Icons.forum_outlined,
 };
+
+/// One collapsible source group in the add-feed dialog
+/// (FurAffinity / Tailspace / DeviantArt / SoFurry feeds), so
+/// the recommendation list does not grow unbounded. The cards
+/// and their inline NSFW/category/Add options live inside the
+/// group unchanged; nothing is duplicated outside it.
+class _FeedSourceGroup extends StatelessWidget {
+  const _FeedSourceGroup({
+    required this.title,
+    required this.icon,
+    required this.initiallyExpanded,
+    required this.children,
+  });
+
+  final String title;
+
+  final IconData icon;
+
+  final bool initiallyExpanded;
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      child: ExpansionTile(
+        key: PageStorageKey<String>('feed-source-group:$title'),
+        leading: Icon(icon),
+        title: Text(title),
+        initiallyExpanded: initiallyExpanded,
+        shape: const Border(),
+        collapsedShape: const Border(),
+        childrenPadding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+        children: children,
+      ),
+    );
+  }
+}
 
 /// One recommendation card in the add-feed dialog: icon, name,
 /// short description and, when present, a note line (recency

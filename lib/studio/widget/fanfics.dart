@@ -295,6 +295,40 @@ class FanficPreviewCard extends StatelessWidget {
   }
 }
 
+/// Browser-download-style confirmation for a writing just
+/// imported into Fanfics: a floating snackbar whose **Ver**
+/// action opens the exact imported story ([storyId]).
+void showFanficImportedSnackBar({
+  required ScaffoldMessengerState messenger,
+  required NavigatorState navigator,
+  required int storyId,
+}) {
+  messenger.hideCurrentSnackBar();
+  messenger.showSnackBar(
+    SnackBar(
+      behavior: SnackBarBehavior.floating,
+      duration: const Duration(seconds: 8),
+      content: const Row(
+        children: [
+          Icon(Icons.download_done),
+          SizedBox(width: 12),
+          Expanded(child: Text('Writing importado a Fanfics')),
+        ],
+      ),
+      action: SnackBarAction(
+        label: 'Ver',
+        onPressed: () {
+          navigator.push(
+            MaterialPageRoute<void>(
+              builder: (context) => StoryDetailPage(storyId: storyId),
+            ),
+          );
+        },
+      ),
+    ),
+  );
+}
+
 /// The import dialog (Stories page): import by link or
 /// search by title, returning the imported story id.
 Future<int?> showFanficImportDialog(

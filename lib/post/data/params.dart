@@ -149,8 +149,69 @@ abstract class PostParams with _$PostParams {
 
 enum PostDisplayType { grid, comic, timeline }
 
+/// The content-type chip a persisted search already asks for.
+///
+/// Home tags survive restarts, so a stored `type:video` search
+/// must reopen with Video selected — not All over video-only
+/// results (phone evidence 2026-12-10).
+GalleryContentType galleryContentTypeFromTags(String? tags) {
+  final Set<GalleryContentType> types = galleryContentTypesFromTags(tags);
+  return types.isEmpty ? GalleryContentType.all : types.first;
+}
+
+/// Every content type a search explicitly asks for (the
+/// Gallery chip sends one; a typed query may union several).
+Set<GalleryContentType> galleryContentTypesFromTags(String? tags) {
+  final Set<String> tokens = (tags ?? '')
+      .toLowerCase()
+      .split(RegExp(r'\s+'))
+      .where((token) => token.isNotEmpty)
+      .toSet();
+  return {
+    if (tokens.contains('type:image') ||
+        tokens.contains('category:artwork,photography'))
+      GalleryContentType.image,
+    if (tokens.contains('type:video') || tokens.contains('category:video'))
+      GalleryContentType.video,
+    if (tokens.contains('type:music') || tokens.contains('category:music'))
+      GalleryContentType.music,
+    if (tokens.contains('type:reading') || tokens.contains('category:writing'))
+      GalleryContentType.reading,
+    if (tokens.contains('type:web') ||
+        tokens.contains('category:threedee,games'))
+      GalleryContentType.web,
+  };
+}
+
+/// Whether [post] belongs to any of [types]. A GIF is an
+/// image submission as well as a Video-chip animation, so
+/// Image accepts it; every other type is exact. Used to
+/// drop mismatched figures a source search returned anyway
+/// instead of reclassifying them to the selected chip.
+bool postMatchesGalleryContentTypes(
+  PostSummary post,
+  Set<GalleryContentType> types, {
+  bool furAffinityFlashSearch = false,
+}) {
+  if (types.isEmpty) return true;
+  if (types.contains(GalleryContentType.image) && post.ext == 'gif') {
+    return true;
+  }
+  // FurAffinity's flash-only search legitimately returns some
+  // `t-image` figures (HAR 2026-12-10: 6 of 72 on page 2).
+  // Keep them in Web without relabelling their image ext; the
+  // submission detail resolves the real Flash file.
+  if (furAffinityFlashSearch &&
+      types.contains(GalleryContentType.web) &&
+      post.contentType == GalleryContentType.image) {
+    return true;
+  }
+  return types.contains(post.contentType);
+}
+
 class GalleryContentTypeController extends ValueNotifier<GalleryContentType> {
-  GalleryContentTypeController() : super(GalleryContentType.all);
+  GalleryContentTypeController([GalleryContentType? initial])
+    : super(initial ?? GalleryContentType.all);
 }
 
 class PostDisplayController extends ValueNotifier<PostDisplayType> {

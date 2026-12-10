@@ -1,4 +1,5 @@
 import 'package:e1547/client/client.dart';
+import 'package:e1547/identity/identity.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/query/query.dart';
 import 'package:e1547/shared/shared.dart';
@@ -172,10 +173,15 @@ class PostFilter extends FilterController<Post>
             ai: false,
           ));
 
-  /// Hidden by a user AI mark while the AI switch is off.
+  /// Hidden by AI metadata/tags or a user AI mark while the
+  /// AI switch is off. This is local only: it never changes
+  /// a source account's AI setting (DeviantArt HAR
+  /// 2026-12-10: website payloads carry `isAiGenerated`,
+  /// mapped to the local `ai_generated` tag).
   bool aiHidden(PostSummary post) =>
       aiHiddenSwitch.value &&
-      (ContentMarks.instance.postMarked(
+      (hasAiTag(post.allTags) ||
+          ContentMarks.instance.postMarked(
             host: client.identity.host,
             tags: post.allTags,
             artist: post.uploaderName,

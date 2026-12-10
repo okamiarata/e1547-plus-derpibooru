@@ -15,6 +15,31 @@ class IdentityClient extends IdentityRepository with ChangeNotifier {
 
   bool _disposed = false;
 
+  /// Bumped when the user explicitly reconnects the active
+  /// identity's website session. The captured cookies can be
+  /// identical to the stored ones, so the identity compares
+  /// equal and the watch stream never notifies — the live
+  /// client and its cached queries (a guest "No posts" Home,
+  /// a comic served without pages) would otherwise survive
+  /// the reconnect until a manual reload. The client provider
+  /// keys on this revision, so bumping it rebuilds the client
+  /// with a fresh query generation.
+  int sessionRevision = 0;
+
+  /// Forces a client rebuild after an explicit session
+  /// reconnect/disconnect of the active identity, even when
+  /// the stored headers did not change.
+  void refreshSession() {
+    sessionRevision++;
+    if (!_disposed) notifyListeners();
+  }
+
+  /// [refreshSession] when [id] is the active identity;
+  /// a no-op for a non-active identity or before activation.
+  void refreshSessionIfActive(int id) {
+    if (_identity?.id == id) refreshSession();
+  }
+
   Future<void> _headerPersistQueue = Future<void>.value();
 
   Future<void> activate(int? id) async {

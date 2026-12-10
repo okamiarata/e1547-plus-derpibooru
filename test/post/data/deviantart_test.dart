@@ -453,6 +453,431 @@ void main() {
         username: 'okamiarata',
         query: null,
       ));
+      // Profile tabs linked from a deviant landing page (HAR
+      // 2026-12-10): Gallery/About open the user page,
+      // Favourites opens the fav:<user> collections search.
+      for (final String tab in ['gallery', 'about']) {
+        expect(
+          parseDeviantArtLink('https://www.deviantart.com/WillowAether/$tab'),
+          (
+            kind: 'gallery',
+            deviationId: null,
+            username: 'WillowAether',
+            query: null,
+          ),
+        );
+      }
+      expect(
+        parseDeviantArtLink(
+          'https://www.deviantart.com/WillowAether/favourites',
+        ),
+        (
+          kind: 'search',
+          deviationId: null,
+          username: null,
+          query: 'fav:WillowAether',
+        ),
+      );
+      // One gallery folder (HAR 2026-12-10): Featured and
+      // ordinary folders open the gallery-folder search with
+      // the owner named. No sort token: Relevancia /
+      // Novedades / Más antiguos belongs only to the Todo
+      // folder, not ordinary folders.
+      for (final String folder in [
+        'https://www.deviantart.com/kuhakuo/gallery/86287308/featured',
+        'https://www.deviantart.com/kuhakuo/gallery/92070527/adopts',
+      ]) {
+        final String folderId = folder.split('/')[5];
+        expect(parseDeviantArtLink(folder), (
+          kind: 'search',
+          deviationId: null,
+          username: null,
+          query: 'user:kuhakuo galleryfolder:$folderId',
+        ));
+      }
+      // Todo sort (HAR 2026-12-10): default and Relevancia
+      // served the same personalized first page; Novedades
+      // is newest and Más antiguos oldest. Ordinary folders
+      // above carry no sort token.
+      for (final (String suffix, String order) in [
+        ('', 'relevance'),
+        ('?order=relevance', 'relevance'),
+        ('?order=newest', 'newest'),
+        ('?order=oldest', 'oldest'),
+      ]) {
+        expect(
+          parseDeviantArtLink(
+            'https://www.deviantart.com/kuhakuo/gallery/all$suffix',
+          ),
+          (
+            kind: 'search',
+            deviationId: null,
+            username: null,
+            query: 'user:kuhakuo deviantart:gallery-all order:$order',
+          ),
+        );
+      }
+      expect(deviantArtOldestGalleryWindow(total: 13056, page: 1, limit: 24), (
+        offset: 13032,
+        limit: 24,
+      ));
+      expect(
+        deviantArtOldestGalleryWindow(total: 13056, page: 544, limit: 24),
+        (offset: 0, limit: 24),
+      );
+      expect(
+        deviantArtOldestGalleryWindow(total: 10, page: 2, limit: 24),
+        isNull,
+      );
+      // Profile tabs (HAR 2026-12-10): Entradas, Tienda and
+      // Suscripciones ride internal tokens; Favourites All
+      // and a numeric favourites folder reuse collections.
+      expect(parseDeviantArtLink('https://www.deviantart.com/kuhakuo/posts'), (
+        kind: 'search',
+        deviationId: null,
+        username: null,
+        query: 'user:kuhakuo type:reading deviantart:profile-entries',
+      ));
+      expect(parseDeviantArtLink('https://www.deviantart.com/kuhakuo/shop'), (
+        kind: 'search',
+        deviationId: null,
+        username: null,
+        query: 'user:kuhakuo deviantart:profile-shop',
+      ));
+      expect(
+        parseDeviantArtLink('https://www.deviantart.com/kuhakuo/subscriptions'),
+        (
+          kind: 'search',
+          deviationId: null,
+          username: null,
+          query:
+              'user:kuhakuo type:reading '
+              'deviantart:profile-subscriptions',
+        ),
+      );
+      expect(
+        parseDeviantArtLink(
+          'https://www.deviantart.com/kuhakuo/favourites/all',
+        ),
+        (
+          kind: 'search',
+          deviationId: null,
+          username: null,
+          query: 'fav:kuhakuo',
+        ),
+      );
+      expect(
+        parseDeviantArtLink(
+          'https://www.deviantart.com/kuhakuo/favourites/94318861/featured',
+        ),
+        (
+          kind: 'search',
+          deviationId: null,
+          username: null,
+          query: 'user:kuhakuo collection:94318861',
+        ),
+      );
+      // Featured is localized (HAR: Destacados).
+      expect(
+        const DeviantArtFolder(
+          folderId: '1',
+          name: 'Destacados',
+          size: 3,
+        ).isFeatured,
+        isTrue,
+      );
+      expect(
+        const DeviantArtFolder(
+          folderId: '2',
+          name: 'Adopts',
+          size: 3,
+        ).isFeatured,
+        isFalse,
+      );
+      // Followed-deviants feed link (HAR 2026-12-10) opens
+      // Hot, which rides that feed through the official API.
+      expect(
+        parseDeviantArtLink('https://www.deviantart.com/watch/deviations'),
+        (
+          kind: 'search',
+          deviationId: null,
+          username: null,
+          query: 'order:rank',
+        ),
+      );
+      // Followed entries (HAR 2026-12-10) open Reading/Hot;
+      // filtered by one deviant, deviations open that user
+      // and posts their Reading uploads.
+      // Watch categories (HAR 2026-12-10): All merges the
+      // official followed feeds, Deviations is Hot, and
+      // Group deviations filter group authors from it.
+      expect(
+        parseDeviantArtLink('https://www.deviantart.com/notifications/watch'),
+        (
+          kind: 'search',
+          deviationId: null,
+          username: null,
+          query: 'order:rank deviantart:watch-all',
+        ),
+      );
+      expect(
+        parseDeviantArtLink(
+          'https://www.deviantart.com/notifications/watch/deviations',
+        )?.query,
+        'order:rank',
+      );
+      expect(
+        parseDeviantArtLink(
+          'https://www.deviantart.com/notifications/watch/groupdeviations',
+        )?.query,
+        'order:rank deviantart:group-deviations',
+      );
+      expect(
+        deviantArtDeviationIsGroup({
+          'author': {'username': 'club', 'type': 'group'},
+        }),
+        isTrue,
+      );
+      expect(
+        deviantArtDeviationIsGroup({
+          'author': {'username': 'someone', 'type': 'regular'},
+        }),
+        isFalse,
+      );
+      // Watch Entries/Shop (HAR 2026-12-10): entries default
+      // to journals, shop to subscription tiers.
+      expect(
+        parseDeviantArtLink(
+          'https://www.deviantart.com/notifications/watch/posts',
+        )?.query,
+        'order:rank type:reading',
+      );
+      expect(
+        parseDeviantArtLink(
+          'https://www.deviantart.com/notifications/watch/shop',
+        )?.query,
+        'order:rank deviantart:shop',
+      );
+      expect(
+        parseDeviantArtLink(
+          'https://www.deviantart.com/notifications/watch/subscriptions',
+        )?.query,
+        'order:rank deviantart:shop',
+      );
+      // Watch Shop Exclusives (HAR 2026-12-10) filter
+      // sale-marked deviations from the followed feed.
+      expect(
+        parseDeviantArtLink(
+          'https://www.deviantart.com/notifications/watch/exclusives',
+        )?.query,
+        'order:rank deviantart:watch-exclusives',
+      );
+      expect(deviantArtDeviationIsExclusive({'isAdoptable': true}), isTrue);
+      expect(
+        deviantArtDeviationIsExclusive({'thumbSaleType': 'fixed'}),
+        isTrue,
+      );
+      expect(
+        deviantArtDeviationIsExclusive({'isAdoptable': false, 'type': 'art'}),
+        isFalse,
+      );
+      // Watch Shop Originals (HAR 2026-12-10) filter
+      // deviations carrying an `originals` sale block.
+      expect(
+        parseDeviantArtLink(
+          'https://www.deviantart.com/notifications/watch/originals',
+        )?.query,
+        'order:rank deviantart:watch-originals',
+      );
+      expect(
+        deviantArtDeviationIsOriginal({
+          'originals': {'isOpen': true},
+        }),
+        isTrue,
+      );
+      expect(
+        deviantArtDeviationIsOriginal({'isOriginalsDelivery': true}),
+        isTrue,
+      );
+      expect(
+        deviantArtDeviationIsOriginal({'type': 'art', 'originals': null}),
+        isFalse,
+      );
+      // Watch Shop Crafts/Merch (HAR 2026-12-10) filter
+      // sale-marked deviations; `onSaleAs` kinds do not
+      // cross between submenus.
+      expect(
+        parseDeviantArtLink(
+          'https://www.deviantart.com/notifications/watch/crafts',
+        )?.query,
+        'order:rank deviantart:watch-crafts',
+      );
+      expect(
+        parseDeviantArtLink(
+          'https://www.deviantart.com/notifications/watch/merch',
+        )?.query,
+        'order:rank deviantart:watch-merch',
+      );
+      expect(
+        deviantArtDeviationIsMerch({
+          'onSaleAs': ['merch'],
+        }),
+        isTrue,
+      );
+      expect(deviantArtDeviationIsMerch({'hasMerch': true}), isTrue);
+      expect(
+        deviantArtDeviationIsExclusive({
+          'onSaleAs': ['merch'],
+        }),
+        isFalse,
+      );
+      expect(
+        deviantArtDeviationIsExclusive({
+          'onSaleAs': ['in_tier', 'exclusive'],
+        }),
+        isTrue,
+      );
+      expect(
+        deviantArtDeviationIsCraft({
+          'onSaleAs': ['crafts'],
+        }),
+        isTrue,
+      );
+      expect(deviantArtDeviationIsCraft({'type': 'art'}), isFalse);
+      // Watch Shop Premium Downloads (HAR 2026-12-10):
+      // `pcpdeviations`, each with a `pcp` block and
+      // `onSaleAs: [pcp]`; `isDownloadable` is not the mark
+      // and the kind does not cross into Merch.
+      expect(
+        parseDeviantArtLink(
+          'https://www.deviantart.com/notifications/watch/premiumdownloads',
+        )?.query,
+        'order:rank deviantart:watch-premium',
+      );
+      expect(
+        deviantArtDeviationIsPremiumDownload({
+          'pcp': {'downloadPrice': 240},
+          'isDownloadable': false,
+        }),
+        isTrue,
+      );
+      expect(
+        deviantArtDeviationIsPremiumDownload({
+          'onSaleAs': ['pcp'],
+        }),
+        isTrue,
+      );
+      expect(
+        deviantArtDeviationIsPremiumDownload({
+          'isDownloadable': true,
+          'type': 'art',
+        }),
+        isFalse,
+      );
+      expect(
+        deviantArtDeviationIsMerch({
+          'onSaleAs': ['pcp'],
+        }),
+        isFalse,
+      );
+      expect(
+        parseDeviantArtLink(
+          'https://www.deviantart.com/notifications/watch/forums',
+        )?.query,
+        'order:rank deviantart:forums',
+      );
+      expect(
+        parseDeviantArtLink(
+          'https://www.deviantart.com/notifications/watch/miscellaneous',
+        )?.query,
+        'order:rank deviantart:misc',
+      );
+      // Watch Saved/Deleted filters (HAR 2026-12-10) ride
+      // `folder=saved` / `folder=archived` on the Watch
+      // link; both are account folders with no official
+      // equivalent, never the unfiltered followed feed.
+      expect(
+        parseDeviantArtLink(
+          'https://www.deviantart.com/notifications/watch?folder=saved',
+        )?.query,
+        'order:rank deviantart:watch-saved',
+      );
+      expect(
+        parseDeviantArtLink(
+          'https://www.deviantart.com/notifications/watch?folder=archived',
+        )?.query,
+        'order:rank deviantart:watch-deleted',
+      );
+      expect(
+        parseDeviantArtLink(
+          'https://www.deviantart.com/notifications/watch/deviations?folder=saved',
+        )?.query,
+        'order:rank deviantart:watch-saved',
+      );
+      // Watch Entries submenu (HAR 2026-12-10): Journals
+      // and Status are filtered halves of the entries feed.
+      expect(
+        parseDeviantArtLink(
+          'https://www.deviantart.com/notifications/watch/journals',
+        )?.query,
+        'order:rank type:reading deviantart:watch-journals',
+      );
+      expect(
+        parseDeviantArtLink(
+          'https://www.deviantart.com/notifications/watch/status',
+        )?.query,
+        'order:rank type:reading deviantart:watch-status',
+      );
+      expect(deviantArtDeviationIsJournal({'type': 'journal'}), isTrue);
+      expect(
+        deviantArtDeviationIsStatus({
+          'url': 'https://www.deviantart.com/ana/status-update/Hi-1',
+        }),
+        isTrue,
+      );
+      expect(deviantArtDeviationIsStatus({'type': 'journal'}), isFalse);
+      expect(deviantArtDeviationIsTier({'type': 'tier'}), isTrue);
+      expect(
+        deviantArtDeviationIsTier({
+          'url': 'https://www.deviantart.com/someone/tier/Gold-123',
+        }),
+        isTrue,
+      );
+      expect(
+        deviantArtDeviationIsTier({
+          'type': 'journal',
+          'url': 'https://www.deviantart.com/someone/journal/News-123',
+        }),
+        isFalse,
+      );
+      expect(parseDeviantArtLink('https://www.deviantart.com/watch/posts'), (
+        kind: 'search',
+        deviationId: null,
+        username: null,
+        query: 'order:rank type:reading',
+      ));
+      expect(
+        parseDeviantArtLink(
+          'https://www.deviantart.com/watch/Furry-Pawz/deviations',
+        ),
+        (
+          kind: 'gallery',
+          deviationId: null,
+          username: 'Furry-Pawz',
+          query: null,
+        ),
+      );
+      expect(
+        parseDeviantArtLink(
+          'https://www.deviantart.com/watch/Furry-Pawz/posts',
+        ),
+        (
+          kind: 'search',
+          deviationId: null,
+          username: null,
+          query: 'user:Furry-Pawz type:reading',
+        ),
+      );
       // Journal deviations use /journal/, not /art/ (HAR
       // 2026-12-10): same numeric id, canonical URL preserved.
       const String journal =
@@ -498,6 +923,56 @@ void main() {
           username: null,
           query: 'literature',
         ),
+      );
+      // Website search categories (HAR 2026-12-10, dragon):
+      // Deviations is normal Gallery search, Journals is
+      // Reading, and the rest ride deviantart:<category> tokens
+      // mapped to existing surfaces, never new Gallery
+      // categories or a username.
+      expect(
+        parseDeviantArtLink(
+          'https://www.deviantart.com/search/deviations?q=dragon',
+        )?.query,
+        'dragon',
+      );
+      expect(
+        parseDeviantArtLink(
+          'https://www.deviantart.com/search/subscriptions?q=dragon',
+        )?.query,
+        'dragon deviantart:subscriptions',
+      );
+      expect(
+        parseDeviantArtLink(
+          'https://www.deviantart.com/search/artists?q=dragon',
+        )?.query,
+        'dragon deviantart:artists',
+      );
+      expect(
+        parseDeviantArtLink(
+          'https://www.deviantart.com/search/groups?q=dragon',
+        )?.query,
+        'dragon deviantart:groups',
+      );
+      expect(
+        parseDeviantArtLink(
+          'https://www.deviantart.com/search/status-updates?q=dragon',
+        )?.query,
+        'dragon deviantart:status',
+      );
+      // Status updates and subscription tiers are deviations
+      // with exact links, like journals.
+      expect(
+        parseDeviantArtLink(
+          'https://www.deviantart.com/someone/status-update/'
+          'Dragon-news-123456789',
+        )?.deviationId,
+        123456789,
+      );
+      expect(
+        parseDeviantArtLink(
+          'https://www.deviantart.com/someone/tier/Dragon-tier-987654321',
+        )?.deviationId,
+        987654321,
       );
       // fav.me short links carry no recoverable id.
       expect(parseDeviantArtLink('https://fav.me/dlu5s4u'), isNull);
@@ -607,6 +1082,54 @@ void main() {
         ),
       );
     });
+
+    test('website search cursor and profile/deviation parsers', () {
+      // Scroll cursor from the HAR: offset 24, group 2.
+      expect(
+        deviantArtWebSearchCursor(24, 2),
+        'eyJvZmZzZXQiOjI0LCJ2ZXNwYV9jb250ZW50X2dyb3VwIjoyfQ',
+      );
+      expect(
+        deviantArtWebUserFromSearch({
+          'user': {
+            'userId': 42,
+            'username': 'DragonGroup',
+            'usericon': 'https://example.com/avatar.png',
+            'isGroup': true,
+          },
+          'description': 'ignored',
+        }),
+        (
+          id: 42,
+          username: 'DragonGroup',
+          avatarUrl: 'https://example.com/avatar.png',
+          isGroup: true,
+        ),
+      );
+      final Post? status = deviantArtPostFromWebSearchDeviation({
+        'deviationId': 123456789,
+        'type': 'status',
+        'url':
+            'https://www.deviantart.com/someone/status-update/'
+            'Dragon-news-123456789',
+        'title': 'Dragon news',
+        'isMature': false,
+        'isAiGenerated': true,
+        'isFavourited': true,
+        'publishedTime': '2026-12-10T12:00:00Z',
+        'author': {
+          'username': 'someone',
+          'usericon': 'https://example.com/avatar.png',
+        },
+        'stats': {'favourites': 7, 'comments': 2},
+        'textContent': {'excerpt': '<p>Hello dragon</p>'},
+      });
+      expect(status?.ext, 'txt');
+      expect(status?.description, 'Hello dragon');
+      expect(status?.isFavorited, isTrue);
+      expect(status?.allTags, contains('ai_generated'));
+      expect(status?.sources.single, contains('/status-update/'));
+    });
   });
 
   group('preset and status', () {
@@ -633,10 +1156,12 @@ void main() {
   });
 
   group('PostClient without network', () {
-    test('returns no posts for an empty query with no username', () async {
+    test('Hot as guest needs sign-in for the followed feed', () async {
       final PostClient client = deviantArtClient();
-      expect(await client.page(query: {'tags': ''}), isEmpty);
-      expect(await client.page(query: {'tags': 'order:score'}), isEmpty);
+      expect(
+        () => client.page(query: {'tags': 'order:rank'}),
+        throwsA(isA<DeviantArtSessionExpiredException>()),
+      );
     });
 
     test('throws a readable error for an uncached detail', () async {

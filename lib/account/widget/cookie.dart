@@ -632,6 +632,10 @@ Future<bool> saveCapturedCookiesToIdentity({
       savedHeaders[customHostWebStorageSessionHeader] != encodedStorage) {
     return false;
   }
+  // Reconnecting the active identity must refresh Home/pools
+  // even when the captured cookies equal the stored ones
+  // (identity compares equal, so nothing else rebuilds).
+  client.refreshSessionIfActive(target.id);
   return true;
 }
 

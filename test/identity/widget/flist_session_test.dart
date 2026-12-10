@@ -140,6 +140,29 @@ void main() {
     final Identity? storedActive = await identities.storedIdentity(active.id);
     expect(storedActive?.headers?[HttpHeaders.cookieHeader], isNull);
     expect(identities.identity.id, active.id);
+    // Non-active save must not rebuild the Gallery client.
+    expect(identities.sessionRevision, 0);
+  });
+
+  test('reconnecting the active identity bumps session revision', () async {
+    // Same cookies as stored: identity compares equal, so only
+    // the revision forces Home/pools to refresh (Tailspace
+    // reconnect evidence 2026-12-10: Home stayed "No posts"
+    // until manual reload).
+    await identities.replace(
+      active.copyWith(headers: {HttpHeaders.cookieHeader: 'session=abc'}),
+    );
+    await identities.replaceSilently(
+      active.copyWith(headers: {HttpHeaders.cookieHeader: 'session=abc'}),
+    );
+    final bool saved = await saveCapturedCookiesToIdentity(
+      client: identities,
+      target: active,
+      cookies: [Cookie('session', 'abc')],
+      captureAllCookies: true,
+    );
+    expect(saved, isTrue);
+    expect(identities.sessionRevision, 1);
   });
 
   test('a deleted target saves nothing instead of using the active', () async {

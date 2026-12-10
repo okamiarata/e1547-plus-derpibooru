@@ -96,7 +96,9 @@ typedef DeviantArtLink = ({
 /// Hosts: deviantart.com (incl. www.), fav.me, sta.sh. Paths:
 /// `/<user>/art/<slug>-<id>` and `/<user>/journal/<slug>-<id>`
 /// (the id is the trailing number after the last `-`), `/<user>`
-/// (a gallery). Query strings and fragments are ignored.
+/// (a gallery), and the profile tabs the website links to
+/// (`/<user>/gallery`, `/<user>/about`, `/<user>/favourites` —
+/// HAR 2026-12-10). Query strings and fragments are ignored.
 DeviantArtLink? parseDeviantArtLink(String link) {
   final Uri? uri = Uri.tryParse(link.trim());
   if (uri == null || uri.host.isEmpty) return null;
@@ -114,30 +116,70 @@ DeviantArtLink? parseDeviantArtLink(String link) {
       if (query.isEmpty) return null;
       return (kind: 'search', deviationId: null, username: null, query: query);
     }
-    // Website journal search is its own route
-    // (`/search/journals?q=...`): in the app it is the Reading
-    // filter over the same terms, so journals join normal
-    // literature there instead of opening as a username.
-    if (segments.length == 2 && segments[1] == 'journals') {
+    // Website search categories (HAR 2026-12-10, dragon):
+    // All and Deviations are the normal Gallery search;
+    // Journals is the Reading filter, so journals join normal
+    // literature there. Subscriptions (paid tiers), Deviants
+    // (artists), Groups and Status updates are not new Gallery
+    // categories: they ride a `deviantart:<category>` token the
+    // DeviantArt client maps to its existing surfaces (text
+    // posts for tiers/statuses, profile search for
+    // artists/groups) instead of opening as a username.
+    if (segments.length == 2) {
+      final String? suffix = switch (segments[1]) {
+        'deviations' => '',
+        'journals' => 'type:reading',
+        'subscriptions' => 'deviantart:subscriptions',
+        'artists' => 'deviantart:artists',
+        'groups' => 'deviantart:groups',
+        'status-updates' => 'deviantart:status',
+        _ => null,
+      };
+      if (suffix == null) return null;
       return (
         kind: 'search',
         deviationId: null,
         username: null,
-        query: [
-          query,
-          'type:reading',
-        ].where((part) => part.isNotEmpty).join(' '),
+        query: [query, suffix].where((part) => part.isNotEmpty).join(' '),
       );
     }
     return null;
+  }
+  // Followed feed filtered by one deviant (HAR 2026-12-10):
+  // `/watch/<user>/deviations` is that deviant's uploads and
+  // `/watch/<user>/posts` their text entries, so both open
+  // the existing user surface (Reading for posts).
+  if (segments.length == 3 &&
+      segments[0] == 'watch' &&
+      _normalizedHostName(uri.host) == 'deviantart.com') {
+    if (segments[2] == 'deviations') {
+      return (
+        kind: 'gallery',
+        deviationId: null,
+        username: segments[1],
+        query: null,
+      );
+    }
+    if (segments[2] == 'posts') {
+      return (
+        kind: 'search',
+        deviationId: null,
+        username: null,
+        query: 'user:${segments[1]} type:reading',
+      );
+    }
   }
   // `/<user>/art/<slug>-<id>` and the journal form
   // `/<user>/journal/<slug>-<id>` (extra segments, e.g. a
   // trailing `/` handled by pathSegments, are ignored — the id
   // is what matters). Journals are deviations too: the HAR
-  // like for one carries the same numeric item id.
+  // like for one carries the same numeric item id. Status
+  // updates and subscription tiers are deviations in the
+  // website search too (`/<user>/status-update/<slug>-<id>`,
+  // `/<user>/tier/<slug>-<id>`, HAR 2026-12-10), so their
+  // exact links resolve the same way.
   if (segments.length >= 3 &&
-      (segments[1] == 'art' || segments[1] == 'journal')) {
+      const {'art', 'journal', 'status-update', 'tier'}.contains(segments[1])) {
     final String last = segments[2];
     final int dash = last.lastIndexOf('-');
     final int? id = int.tryParse(dash >= 0 ? last.substring(dash + 1) : last);
@@ -148,6 +190,342 @@ DeviantArtLink? parseDeviantArtLink(String link) {
       username: segments[0],
       query: null,
     );
+  }
+  // Watch categories (HAR 2026-12-10): the notifications
+  // centre links Deviations and Group deviations under
+  // `/notifications/watch/...`. Deviations is Hot's followed
+  // feed; group deviations ride an internal token the client
+  // filters from that same official feed. The website's
+  // session/CSRF message-centre route is never used.
+  // Watch Saved/Deleted filters (HAR 2026-12-10): the
+  // website folders are `folder=saved` and
+  // `folder=archived` (Deleted) on the Watch link, whatever
+  // category is open. They are message-centre account
+  // folders with no official-API equivalent (Saved items
+  // are not favourites), so they ride tokens the client
+  // and Feeds answer honestly instead of opening the
+  // unfiltered followed feed as if it were the folder.
+  // The website's session/CSRF route is never used.
+  if ((segments.length == 2 || segments.length == 3) &&
+      segments[0] == 'notifications' &&
+      segments[1] == 'watch' &&
+      _normalizedHostName(uri.host) == 'deviantart.com' &&
+      const {'saved', 'archived'}.contains(uri.queryParameters['folder'])) {
+    return (
+      kind: 'search',
+      deviationId: null,
+      username: null,
+      query: uri.queryParameters['folder'] == 'saved'
+          ? 'order:rank deviantart:watch-saved'
+          : 'order:rank deviantart:watch-deleted',
+    );
+  }
+  if (segments.length == 2 &&
+      segments[0] == 'notifications' &&
+      segments[1] == 'watch' &&
+      _normalizedHostName(uri.host) == 'deviantart.com') {
+    // Watch All (HAR 2026-12-10 captured only its images):
+    // deviations plus entries from followed deviants, merged
+    // by the client from the two official feeds.
+    return (
+      kind: 'search',
+      deviationId: null,
+      username: null,
+      query: 'order:rank deviantart:watch-all',
+    );
+  }
+  if (segments.length == 3 &&
+      segments[0] == 'notifications' &&
+      segments[1] == 'watch' &&
+      _normalizedHostName(uri.host) == 'deviantart.com') {
+    if (segments[2] == 'deviations') {
+      return (
+        kind: 'search',
+        deviationId: null,
+        username: null,
+        query: 'order:rank',
+      );
+    }
+    if (segments[2] == 'groupdeviations') {
+      return (
+        kind: 'search',
+        deviationId: null,
+        username: null,
+        query: 'order:rank deviantart:group-deviations',
+      );
+    }
+    // Watch Entries defaults to journals (HAR 2026-12-10,
+    // `messagetype=journals` under `/notifications/watch/posts`):
+    // the same followed-entries Reading/Hot surface as
+    // `/watch/posts`. Watch Shop defaults to subscription
+    // tiers (`messagetype=tiers`); tiers ride the official
+    // followed-entries API, filtered by the client.
+    if (segments[2] == 'posts') {
+      return (
+        kind: 'search',
+        deviationId: null,
+        username: null,
+        query: 'order:rank type:reading',
+      );
+    }
+    // Watch Entries submenu (HAR 2026-12-10): Journals and
+    // Status updates are the two halves of the followed
+    // entries feed, filtered by the client.
+    if (segments[2] == 'journals') {
+      return (
+        kind: 'search',
+        deviationId: null,
+        username: null,
+        query: 'order:rank type:reading deviantart:watch-journals',
+      );
+    }
+    if (segments[2] == 'status') {
+      return (
+        kind: 'search',
+        deviationId: null,
+        username: null,
+        query: 'order:rank type:reading deviantart:watch-status',
+      );
+    }
+    // Watch Forums (HAR 2026-12-10, `messagetype=forums`):
+    // forum threads, with no official-API equivalent. The
+    // token lets the client answer honestly instead of
+    // opening `notifications` as a username; the website's
+    // session/CSRF message-centre route is never used.
+    if (segments[2] == 'forums') {
+      return (
+        kind: 'search',
+        deviationId: null,
+        username: null,
+        query: 'order:rank deviantart:forums',
+      );
+    }
+    // Watch Miscellaneous (HAR 2026-12-10,
+    // `messagetype=misc`): profile edits and username
+    // changes, likewise with no official-API equivalent.
+    if (segments[2] == 'miscellaneous') {
+      return (
+        kind: 'search',
+        deviationId: null,
+        username: null,
+        query: 'order:rank deviantart:misc',
+      );
+    }
+    // Watch Shop submenu: Subscriptions is Shop's default
+    // (tiers, HAR 2026-12-10; its HAR captured only images
+    // and telemetry, no data request), so its link opens
+    // the same Shop surface.
+    if (segments[2] == 'shop' || segments[2] == 'subscriptions') {
+      return (
+        kind: 'search',
+        deviationId: null,
+        username: null,
+        query: 'order:rank deviantart:shop',
+      );
+    }
+    // Watch Shop submenu: Exclusives (HAR 2026-12-10; its
+    // HAR captured only images and telemetry, no data
+    // request). Exclusives are deviations offered for sale,
+    // filtered by the client from the official followed
+    // feed — never the website's session/CSRF route.
+    if (segments[2] == 'exclusives') {
+      return (
+        kind: 'search',
+        deviationId: null,
+        username: null,
+        query: 'order:rank deviantart:watch-exclusives',
+      );
+    }
+    // Watch Shop submenu: Originals (HAR 2026-12-10,
+    // `messagetype=originals` under
+    // `/notifications/watch/originals`): deviations whose
+    // original is offered for sale, filtered by the client
+    // from the official followed feed the same way.
+    if (segments[2] == 'originals') {
+      return (
+        kind: 'search',
+        deviationId: null,
+        username: null,
+        query: 'order:rank deviantart:watch-originals',
+      );
+    }
+    // Watch Shop submenu: Crafts and Merch (HAR
+    // 2026-12-10; both HARs captured only images and
+    // telemetry, no data request). Both are deviations
+    // offered for sale, filtered by the client from the
+    // official followed feed the same way.
+    if (segments[2] == 'crafts') {
+      return (
+        kind: 'search',
+        deviationId: null,
+        username: null,
+        query: 'order:rank deviantart:watch-crafts',
+      );
+    }
+    if (segments[2] == 'merch') {
+      return (
+        kind: 'search',
+        deviationId: null,
+        username: null,
+        query: 'order:rank deviantart:watch-merch',
+      );
+    }
+    // Watch Shop submenu: Premium Downloads (HAR
+    // 2026-12-10, `messagetype=pcpdeviations` under
+    // `/notifications/watch/premiumdownloads`): deviations
+    // sold as premium downloads, filtered by the client
+    // from the official followed feed the same way.
+    if (segments[2] == 'premiumdownloads') {
+      return (
+        kind: 'search',
+        deviationId: null,
+        username: null,
+        query: 'order:rank deviantart:watch-premium',
+      );
+    }
+  }
+  // The Todo (all) gallery folder and its sort menu (HAR
+  // 2026-12-10): `/<user>/gallery/all`, with
+  // `?order=relevance` for Relevancia and `?order=oldest`
+  // for Más antiguos. No order parameter served the same
+  // first page as relevance, with effective order
+  // `personalized`, so the default is relevance too;
+  // Novedades is `order=newest`. This sort belongs only
+  // to Todo, not ordinary folders. The website's
+  // session/CSRF gallection route is never used.
+  if (segments.length == 3 &&
+      segments[1] == 'gallery' &&
+      segments[2] == 'all' &&
+      _normalizedHostName(uri.host) == 'deviantart.com') {
+    final String order = switch (uri.queryParameters['order']) {
+      'newest' => 'newest',
+      'oldest' => 'oldest',
+      _ => 'relevance',
+    };
+    return (
+      kind: 'search',
+      deviationId: null,
+      username: null,
+      query: 'user:${segments[0]} deviantart:gallery-all order:$order',
+    );
+  }
+  // One gallery folder (HAR 2026-12-10, opening a deviant's
+  // folder): `/<user>/gallery/<folderid>/<slug>` — Featured
+  // and ordinary folders alike. It opens the existing
+  // gallery-folder search with the owner named, read through
+  // the official `gallery/{folderid}` API; the website's
+  // session/CSRF gallection route is never used. No sort
+  // token is added here: that menu is Todo-only.
+  if (segments.length >= 3 &&
+      segments[1] == 'gallery' &&
+      int.tryParse(segments[2]) != null &&
+      _normalizedHostName(uri.host) == 'deviantart.com') {
+    return (
+      kind: 'search',
+      deviationId: null,
+      username: null,
+      query: 'user:${segments[0]} galleryfolder:${segments[2]}',
+    );
+  }
+  // Profile Favourites (HAR 2026-12-10): All is the
+  // existing `fav:<user>` collections search; a numeric
+  // folder opens that collection with its owner named.
+  if (segments.length >= 3 &&
+      segments[1] == 'favourites' &&
+      _normalizedHostName(uri.host) == 'deviantart.com') {
+    if (segments[2] == 'all') {
+      return (
+        kind: 'search',
+        deviationId: null,
+        username: null,
+        query: 'fav:${segments[0]}',
+      );
+    }
+    if (int.tryParse(segments[2]) != null) {
+      return (
+        kind: 'search',
+        deviationId: null,
+        username: null,
+        query: 'user:${segments[0]} collection:${segments[2]}',
+      );
+    }
+  }
+  if (segments.length == 2 &&
+      _normalizedHostName(uri.host) == 'deviantart.com') {
+    // The followed-deviants feed (HAR 2026-12-10): Hot has no
+    // DeviantArt equivalent and uses this feed through the
+    // official API, so its website link opens Hot.
+    if (segments[0] == 'watch' && segments[1] == 'deviations') {
+      return (
+        kind: 'search',
+        deviationId: null,
+        username: null,
+        query: 'order:rank',
+      );
+    }
+    // Followed entries (HAR 2026-12-10): journals, status
+    // updates and tiers from followed deviants. They are the
+    // Reading side of Hot, read through the official
+    // posts/deviantsyouwatch API — never the website's
+    // session/CSRF route.
+    if (segments[0] == 'watch' && segments[1] == 'posts') {
+      return (
+        kind: 'search',
+        deviationId: null,
+        username: null,
+        query: 'order:rank type:reading',
+      );
+    }
+    // Profile tabs (HAR 2026-12-10): Inicio, Galería,
+    // Favoritos, Entradas, Tienda, Sobre and Suscripciones.
+    // Gallery/About open the same in-app user page as the
+    // bare profile; Favourites is the existing `fav:<user>`
+    // collections search. Entries/Shop/Subscriptions ride
+    // internal tokens the client filters from official-API
+    // surfaces; the website's profile-init session/CSRF
+    // routes are never used.
+    switch (segments[1]) {
+      case 'gallery':
+      case 'about':
+        return (
+          kind: 'gallery',
+          deviationId: null,
+          username: segments[0],
+          query: null,
+        );
+      case 'favourites':
+        return (
+          kind: 'search',
+          deviationId: null,
+          username: null,
+          query: 'fav:${segments[0]}',
+        );
+      case 'posts':
+        return (
+          kind: 'search',
+          deviationId: null,
+          username: null,
+          query:
+              'user:${segments[0]} type:reading '
+              'deviantart:profile-entries',
+        );
+      case 'shop':
+        return (
+          kind: 'search',
+          deviationId: null,
+          username: null,
+          query: 'user:${segments[0]} deviantart:profile-shop',
+        );
+      case 'subscriptions':
+        return (
+          kind: 'search',
+          deviationId: null,
+          username: null,
+          query:
+              'user:${segments[0]} type:reading '
+              'deviantart:profile-subscriptions',
+        );
+    }
   }
   if (segments.length == 1) {
     // A bare username — but only on deviantart.com itself:
@@ -306,6 +684,370 @@ List<String> deviantArtReadingSearchQueries(String tags) =>
 /// handling as Image and Reading.
 List<String> deviantArtVideoSearchQueries(String tags) =>
     _deviantArtTypeSearchQueries(tags, 'video', deviantArtVideoSearchTerms);
+
+/// Website search categories that have no RSS/OAuth equivalent
+/// (HAR 2026-12-10, dragon): paid subscription tiers and
+/// status updates are text deviations, while artists and
+/// groups are profile search. All/Deviations and Journals keep
+/// using the RSS routes above; these four ride the website
+/// search JSON the HAR captured, 24 results per page, with a
+/// base64 cursor carrying the offset and content group.
+typedef DeviantArtWebSearchCategory = ({
+  String endpoint,
+  String refererPath,
+  int contentGroup,
+});
+
+const Map<String, DeviantArtWebSearchCategory> deviantArtWebSearchCategories = {
+  'subscriptions': (
+    endpoint: 'subscriptions',
+    refererPath: '/search/subscriptions',
+    contentGroup: 2,
+  ),
+  'status': (
+    endpoint: 'statuses',
+    refererPath: '/search/status-updates',
+    contentGroup: 0,
+  ),
+  'artists': (
+    endpoint: 'artists',
+    refererPath: '/search/artists',
+    contentGroup: 0,
+  ),
+  'groups': (
+    endpoint: 'groups',
+    refererPath: '/search/groups',
+    contentGroup: 2,
+  ),
+};
+
+/// Deviations/users per website-search page in the HAR.
+const int deviantArtWebSearchPageSize = 24;
+
+/// The website-search cursor for [offset] (page 1 is offset 0,
+/// the scroll request in the HAR is offset 24).
+String deviantArtWebSearchCursor(int offset, int contentGroup) => base64Encode(
+  utf8.encode(
+    jsonEncode({'offset': offset, 'vespa_content_group': contentGroup}),
+  ),
+).replaceAll('=', '');
+
+/// One DeviantArt profile from website artist/group search.
+/// Only the public listing fields are read — never the
+/// details/profile personal fields the payload also carries.
+typedef DeviantArtWebUser = ({
+  int id,
+  String username,
+  String? avatarUrl,
+  bool isGroup,
+});
+
+DeviantArtWebUser? deviantArtWebUserFromSearch(Object? raw) {
+  if (raw is! Map) return null;
+  final Object? nested = raw['user'];
+  final Map<dynamic, dynamic> user = nested is Map ? nested : raw;
+  final String username = user['username']?.toString().trim() ?? '';
+  if (username.isEmpty) return null;
+  final Object? id = user['userId'];
+  final String? avatar = user['usericon']?.toString().trim();
+  return (
+    id: id is num ? id.toInt() : int.tryParse(id?.toString() ?? '') ?? 0,
+    username: username,
+    avatarUrl: avatar == null || avatar.isEmpty ? null : avatar,
+    isGroup: user['isGroup'] == true,
+  );
+}
+
+/// Whether an official-API deviation belongs to a group
+/// author. The website Watch payload marks this on the
+/// originator (`isGroup`, HAR 2026-12-10); the official API
+/// deviation author carries the same fact as `type: group`
+/// (or an `is_group` flag in some shapes). Reading every
+/// served spelling keeps the group-deviations filter honest
+/// without adopting the website's session/CSRF route.
+bool deviantArtDeviationIsGroup(Map<String, dynamic> deviation) {
+  bool marked(Map<dynamic, dynamic> map) =>
+      map['isGroup'] == true ||
+      map['is_group'] == true ||
+      map['type']?.toString().toLowerCase() == 'group';
+  if (marked(deviation)) return true;
+  for (final String key in const ['author', 'originator', 'user']) {
+    final Object? nested = deviation[key];
+    if (nested is Map && marked(nested)) return true;
+  }
+  return false;
+}
+
+/// Whether a deviation is a subscription tier. Watch Shop
+/// defaults to tiers (`messagetype=tiers`, deviation
+/// `type: tier`, `/<user>/tier/...` links, HAR 2026-12-10);
+/// tiers also ride the official followed-entries API, so
+/// Shop filters them from there instead of using the
+/// website's session/CSRF message-centre route.
+bool deviantArtDeviationIsTier(Map<String, dynamic> deviation) {
+  if (deviation['type']?.toString().toLowerCase() == 'tier') return true;
+  if (deviation['tier'] is Map) return true;
+  final Uri? uri = Uri.tryParse(deviation['url']?.toString() ?? '');
+  return uri != null &&
+      uri.pathSegments.length >= 2 &&
+      uri.pathSegments[1] == 'tier';
+}
+
+/// Whether an entry deviation is a journal / status update
+/// (Watch Entries submenu, HAR 2026-12-10:
+/// `/notifications/watch/journals` and
+/// `/notifications/watch/status`). Both ride the official
+/// followed-entries API; the type stamp or the exact link
+/// segment tells them apart.
+bool deviantArtDeviationIsJournal(Map<String, dynamic> deviation) =>
+    deviation['type']?.toString().toLowerCase() == 'journal' ||
+    (Uri.tryParse(
+          deviation['url']?.toString() ?? '',
+        )?.pathSegments.contains('journal') ??
+        false);
+
+bool deviantArtDeviationIsStatus(Map<String, dynamic> deviation) =>
+    const {
+      'status',
+      'status-update',
+    }.contains(deviation['type']?.toString().toLowerCase()) ||
+    (Uri.tryParse(
+          deviation['url']?.toString() ?? '',
+        )?.pathSegments.contains('status-update') ??
+        false);
+
+/// Whether a deviation is an Exclusive offered for sale
+/// (Watch Shop submenu, HAR 2026-12-10; that HAR captured
+/// only images and telemetry). The website payload marks
+/// these `isAdoptable` with a `thumbSaleType`/`thumbSaleState`
+/// (seen across the Watch/Home HARs); the official API may
+/// serve the same fact in snake_case or not at all, so
+/// every served spelling is read and an unmarked deviation
+/// is simply not an Exclusive here. The website's
+/// session/CSRF message-centre route is never used, so
+/// this filter can honestly come back sparse.
+bool deviantArtDeviationIsExclusive(Map<String, dynamic> deviation) {
+  if (deviation['isAdoptable'] == true ||
+      deviation['is_adoptable'] == true ||
+      deviation['isExclusive'] == true ||
+      deviation['is_exclusive'] == true ||
+      deviation['exclusive'] == true) {
+    return true;
+  }
+  for (final String key in const ['thumbSaleType', 'thumb_sale_type']) {
+    final String value = deviation[key]?.toString().trim() ?? '';
+    if (value.isNotEmpty && value.toLowerCase() != 'none') return true;
+  }
+  if (_deviantArtOnSaleAs(deviation, const {'exclusive'})) return true;
+  return const {
+    'exclusive',
+    'adoptable',
+  }.contains(deviation['type']?.toString().toLowerCase());
+}
+
+/// Whether a deviation is an Original offered for sale
+/// (Watch Shop submenu, HAR 2026-12-10:
+/// `messagetype=originals`, 24 results, total 51). The
+/// website deviation carries an `originals` block
+/// (`isOpen`, price, order counts) plus
+/// `isOriginalsDelivery`; the official API may serve the
+/// same fact in snake_case or not at all, so every served
+/// spelling is read. The website's session/CSRF
+/// message-centre route is never used, so this filter can
+/// honestly come back sparse.
+bool deviantArtDeviationIsOriginal(Map<String, dynamic> deviation) {
+  if (deviation['originals'] is Map) return true;
+  if (deviation['isOriginalsDelivery'] == true ||
+      deviation['is_originals_delivery'] == true ||
+      deviation['isOriginal'] == true ||
+      deviation['is_original'] == true) {
+    return true;
+  }
+  return deviation['type']?.toString().toLowerCase() == 'originals';
+}
+
+/// Whether the website payload lists this deviation for
+/// sale as one of [kinds] (`onSaleAs`, HAR 2026-12-10:
+/// `exclusive`, `merch`, `premium_gallery`, `in_tier`).
+/// The official API may serve it in snake_case or not at
+/// all; an unmarked deviation simply does not match.
+bool _deviantArtOnSaleAs(Map<String, dynamic> deviation, Set<String> kinds) {
+  for (final String key in const ['onSaleAs', 'on_sale_as']) {
+    final Object? raw = deviation[key];
+    if (raw is List) {
+      if (raw.any((v) => kinds.contains(v.toString().toLowerCase()))) {
+        return true;
+      }
+    } else if (raw != null &&
+        kinds.contains(raw.toString().trim().toLowerCase())) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// Whether a deviation is Merch offered for sale (Watch
+/// Shop submenu, HAR 2026-12-10; that HAR captured only
+/// images and telemetry). The website deviation marks
+/// these `hasMerch` and lists them `onSaleAs: [merch]`;
+/// the official API may serve the same fact in snake_case
+/// or not at all. The website's session/CSRF route is
+/// never used, so this filter can honestly come back
+/// sparse.
+bool deviantArtDeviationIsMerch(Map<String, dynamic> deviation) {
+  if (deviation['hasMerch'] == true ||
+      deviation['has_merch'] == true ||
+      deviation['merch'] is Map) {
+    return true;
+  }
+  if (_deviantArtOnSaleAs(deviation, const {'merch', 'merchandise'})) {
+    return true;
+  }
+  return const {
+    'merch',
+    'merchandise',
+  }.contains(deviation['type']?.toString().toLowerCase());
+}
+
+/// Whether a deviation is a Craft offered for sale (Watch
+/// Shop submenu, HAR 2026-12-10; that HAR captured only
+/// images and telemetry, so no sale mark is proven for
+/// this submenu yet). Every plausible served spelling is
+/// read; without one in the official feed this honestly
+/// comes back sparse or empty instead of pretending the
+/// whole followed feed is Crafts. The website's
+/// session/CSRF route is never used.
+bool deviantArtDeviationIsCraft(Map<String, dynamic> deviation) {
+  if (deviation['crafts'] is Map ||
+      deviation['craft'] is Map ||
+      deviation['isCraft'] == true ||
+      deviation['is_craft'] == true) {
+    return true;
+  }
+  if (_deviantArtOnSaleAs(deviation, const {'craft', 'crafts', 'handmade'})) {
+    return true;
+  }
+  return const {
+    'craft',
+    'crafts',
+  }.contains(deviation['type']?.toString().toLowerCase());
+}
+
+/// Whether a deviation is a Premium Download offered for
+/// sale (Watch Shop submenu, HAR 2026-12-10:
+/// `messagetype=pcpdeviations`, 24 results, total 7014).
+/// Every result carried a `pcp` sale block and was listed
+/// `onSaleAs: [pcp]`, while `isDownloadable` stayed false,
+/// so that flag is not the mark. The official API may
+/// serve the same fact in snake_case or not at all. The
+/// website's session/CSRF route is never used, so this
+/// filter can honestly come back sparse.
+bool deviantArtDeviationIsPremiumDownload(Map<String, dynamic> deviation) {
+  if (deviation['pcp'] is Map ||
+      deviation['isPremiumDownload'] == true ||
+      deviation['is_premium_download'] == true) {
+    return true;
+  }
+  if (_deviantArtOnSaleAs(deviation, const {
+    'pcp',
+    'premium',
+    'premium_download',
+    'premium_downloads',
+  })) {
+    return true;
+  }
+  return const {
+    'pcp',
+    'pcpdeviations',
+    'premium_download',
+    'premium_downloads',
+  }.contains(deviation['type']?.toString().toLowerCase());
+}
+
+/// Whether a deviation belongs on a deviant's profile
+/// Shop tab (HAR 2026-12-10: sale sections over image
+/// deviations). It is the union of the sale marks the
+/// Watch Shop submenus already read; the official API may
+/// serve none of them, so this can honestly come back
+/// sparse. The website's profile-init route is never used.
+bool deviantArtDeviationIsShop(Map<String, dynamic> deviation) =>
+    deviantArtDeviationIsTier(deviation) ||
+    deviantArtDeviationIsExclusive(deviation) ||
+    deviantArtDeviationIsOriginal(deviation) ||
+    deviantArtDeviationIsCraft(deviation) ||
+    deviantArtDeviationIsMerch(deviation) ||
+    deviantArtDeviationIsPremiumDownload(deviation) ||
+    _deviantArtOnSaleAs(deviation, const {
+      'exclusive',
+      'original',
+      'originals',
+      'craft',
+      'crafts',
+      'merch',
+      'pcp',
+      'premium_gallery',
+      'in_tier',
+    });
+
+/// The newest-first API window covering one oldest-first
+/// page of the Todo gallery, or `null` past the end. The
+/// official API sorts all folders by newest or popular
+/// only, so Más antiguos reads the matching tail window
+/// of the newest order and reverses it locally.
+({int offset, int limit})? deviantArtOldestGalleryWindow({
+  required int total,
+  required int page,
+  required int limit,
+}) {
+  if (total <= 0 || page < 1 || limit < 1) return null;
+  final int start = (page - 1) * limit;
+  if (start >= total) return null;
+  final int count = limit < total - start ? limit : total - start;
+  return (offset: total - start - count, limit: count);
+}
+
+/// One Watch stack grouped by artist: the newest deviation
+/// seen for that artist plus how many of the scanned
+/// deviations belong to them.
+typedef DeviantArtArtistStack = ({Map<String, dynamic> deviation, int count});
+
+/// Groups official-API deviations by author, newest first
+/// (the input order), for the Watch "group by artist"
+/// filter (HAR 2026-12-10: the website stacks deviations
+/// with `stacked=true` and saves that as an account
+/// setting). FluffyHoof never writes that setting and never
+/// uses the website's session/CSRF route: it groups the
+/// official followed feed locally, so the stack count
+/// only covers the scanned window, unlike the website's
+/// full stack counts. Deviations without an author username
+/// stay as their own stack.
+List<DeviantArtArtistStack> deviantArtGroupDeviationsByArtist(
+  List<Map<String, dynamic>> deviations,
+) {
+  final List<DeviantArtArtistStack> stacks = [];
+  final Map<String, int> indexByArtist = {};
+  for (final Map<String, dynamic> deviation in deviations) {
+    String username = '';
+    for (final String key in const ['author', 'originator', 'user']) {
+      final Object? nested = deviation[key];
+      if (nested is Map) {
+        username = nested['username']?.toString().trim().toLowerCase() ?? '';
+        if (username.isNotEmpty) break;
+      }
+    }
+    final int? index = username.isEmpty ? null : indexByArtist[username];
+    if (index == null) {
+      if (username.isNotEmpty) indexByArtist[username] = stacks.length;
+      stacks.add((deviation: deviation, count: 1));
+    } else {
+      stacks[index] = (
+        deviation: stacks[index].deviation,
+        count: stacks[index].count + 1,
+      );
+    }
+  }
+  return stacks;
+}
 
 /// DeviantArt rating from an RSS `media:rating` / oEmbed `safety`
 /// value (`nonadult`, `mature`, ...). Returns `'s'`, `'q'` or
@@ -515,13 +1257,14 @@ Iterable<Object?> deviantArtPageStatePayloads(String html) sync* {
 }
 
 /// The API UUID of deviation [numericId] from its page state
-/// (`@@entities.deviationExtended.<id>.deviationUuid` in the
-/// 2026-12-10 HAR), or `null`. This is the fallback for
-/// deviations the author's gallery walk cannot reach —
-/// journals and old literature especially — so detail,
-/// comments, import and like can still use the official API.
-/// Only the UUID is read; nothing else from the state is
-/// retained or logged.
+/// (`@@entities.deviationExtended.<id>.deviationUuid`, or the
+/// deviation object's own `extended.deviationUuid` — the
+/// status-update shape in the 2026-12-10 HAR), or `null`. This
+/// is the fallback for deviations the author's gallery walk
+/// cannot reach — journals, status updates and old literature
+/// especially — so detail, comments, import and like can
+/// still use the official API. Only the UUID is read; nothing
+/// else from the state is retained or logged.
 String? deviantArtDeviationUuidFromPageHtml(String html, int numericId) {
   final RegExp uuidPattern = RegExp(
     r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-'
@@ -543,7 +1286,12 @@ String? deviantArtDeviationUuidFromPageHtml(String html, int numericId) {
         }
       }
       final Object? deviationId = value['deviationId'];
-      final String? uuid = value['deviationUuid']?.toString();
+      final Object? ownExtended = value['extended'];
+      final String? uuid =
+          value['deviationUuid']?.toString() ??
+          (ownExtended is Map
+              ? ownExtended['deviationUuid']?.toString()
+              : null);
       if ((deviationId == numericId ||
               deviationId?.toString() == '$numericId') &&
           uuid != null &&
