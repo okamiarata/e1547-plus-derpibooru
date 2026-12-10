@@ -1462,19 +1462,35 @@ class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (item.imageUrl != null)
+            if (item.imageUrl != null || item.kind != FeedItemKind.article)
               InkWell(
                 // Cover tap opens the feed item, not the image.
                 onTap: _openReader,
-                child: CachedNetworkImage(
-                  imageUrl: item.imageUrl!,
-                  httpHeaders: mediaHttpHeaders(item.imageUrl!),
-                  height: 180,
-                  width: double.infinity,
-                  fit: BoxFit.cover,
-                  cacheManager: context.read<BaseCacheManager>(),
-                  placeholder: (context, url) => _headerFallback(item),
-                  errorWidget: (context, url, error) => _headerFallback(item),
+                child: MediaKindOverlay(
+                  kind: switch (mediaKindForNames([
+                    item.mediaUrl,
+                    item.imageUrl,
+                  ])) {
+                    MediaKind.file => switch (item.kind) {
+                      FeedItemKind.video => MediaKind.video,
+                      FeedItemKind.audio => MediaKind.audio,
+                      FeedItemKind.article => MediaKind.image,
+                    },
+                    final MediaKind kind => kind,
+                  },
+                  child: item.imageUrl == null
+                      ? _headerFallback(item)
+                      : CachedNetworkImage(
+                          imageUrl: item.imageUrl!,
+                          httpHeaders: mediaHttpHeaders(item.imageUrl!),
+                          height: 180,
+                          width: double.infinity,
+                          fit: BoxFit.cover,
+                          cacheManager: context.read<BaseCacheManager>(),
+                          placeholder: (context, url) => _headerFallback(item),
+                          errorWidget: (context, url, error) =>
+                              _headerFallback(item),
+                        ),
                 ),
               ),
             Padding(

@@ -19,6 +19,7 @@ class PoolSubscriptionRecord {
     required this.title,
     this.artist,
     this.cover,
+    this.coverExt,
     this.count,
     this.url,
   });
@@ -28,6 +29,10 @@ class PoolSubscriptionRecord {
   final String title;
   final String? artist;
   final String? cover;
+
+  /// Extension of the pool's first page, so a JPG thumbnail of
+  /// a video page still shows the play sign on the cover.
+  final String? coverExt;
   final int? count;
   final String? url;
 
@@ -37,6 +42,7 @@ class PoolSubscriptionRecord {
     'title': title,
     'artist': artist,
     'cover': cover,
+    'coverExt': coverExt,
     'count': count,
     'url': url,
   };
@@ -52,6 +58,7 @@ class PoolSubscriptionRecord {
       title: '${raw['title'] ?? poolKey}',
       artist: raw['artist'] as String?,
       cover: raw['cover'] as String?,
+      coverExt: raw['coverExt'] as String?,
       count: raw['count'] as int?,
       url: raw['url'] as String?,
     );
@@ -266,6 +273,7 @@ class ContentMarks {
     String? title,
     String? artist,
     String? cover,
+    String? coverExt,
     int? count,
     String? url,
   }) async {
@@ -280,6 +288,7 @@ class ContentMarks {
         title: (title == null || title.isEmpty) ? poolKey : title,
         artist: artist,
         cover: cover,
+        coverExt: coverExt,
         count: count,
         url: url,
       );

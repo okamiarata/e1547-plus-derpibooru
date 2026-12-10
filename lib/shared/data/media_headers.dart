@@ -6,6 +6,34 @@
 /// URL is the best referer when the caller knows it; otherwise
 /// the owning site's origin is enough for the CDN check. Other
 /// hosts get no invented headers.
+///
+/// Session-gated media (YCH.Commishes thumbnails) also needs
+/// the website session the list/detail page was read with:
+/// the HTML arrives signed in, but a bare image request is
+/// answered with the Explicit/Questionable placeholder.
+/// Callers register that session per exact host; it is only
+/// ever sent back to that host (or its www. variant), never
+/// to a sibling subdomain, and never logged.
+final Map<String, Map<String, String>> _mediaSessionHeaders = {};
+
+void registerMediaSessionHeaders(
+  String host, {
+  String? cookie,
+  String? userAgent,
+}) {
+  final String name = host.trim().toLowerCase();
+  if (name.isEmpty) return;
+  final Map<String, String> headers = {
+    if (cookie != null && cookie.isNotEmpty) 'Cookie': cookie,
+    if (userAgent != null && userAgent.isNotEmpty) 'User-Agent': userAgent,
+  };
+  if (headers.isEmpty) {
+    _mediaSessionHeaders.remove(name);
+  } else {
+    _mediaSessionHeaders[name] = headers;
+  }
+}
+
 Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
   final Uri? uri = Uri.tryParse(url.trim());
   if (uri == null || uri.host.isEmpty) return null;
@@ -26,6 +54,8 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
     // left black tiles until the post was opened (the detail
     // preview is a different `@600` URL that had not failed).
     fallback = 'https://www.furaffinity.net/';
+  } else if (host == 'ych.commishes.com' || host == 'www.ych.commishes.com') {
+    fallback = 'https://ych.commishes.com/';
   } else if (host == 'preview.redd.it' ||
       host == 'i.redd.it' ||
       host == 'external-preview.redd.it' ||
@@ -34,12 +64,16 @@ Map<String, String>? mediaHttpHeaders(String url, {String? referer}) {
     // grid burst (black tiles waiting forever on device).
     fallback = 'https://www.reddit.com/';
   }
-  if (fallback == null) return null;
-  final String value = referer != null && referer.trim().isNotEmpty
+  final Map<String, String>? session =
+      _mediaSessionHeaders[host] ??
+      _mediaSessionHeaders[host.replaceFirst(RegExp(r'^www\.'), '')];
+  if (fallback == null && session == null) return null;
+  final String? value = referer != null && referer.trim().isNotEmpty
       ? referer.trim()
       : fallback;
   return {
-    'Referer': value,
+    if (value != null) 'Referer': value,
+    ...?session,
     if (fallback == 'https://www.reddit.com/')
       'User-Agent':
           'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 '

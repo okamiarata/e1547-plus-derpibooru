@@ -264,6 +264,7 @@ Future<void> showSyntheticPoolAbout({
                     title: title,
                     artist: artist,
                     cover: cover,
+                    coverExt: pages?.firstOrNull?.ext,
                     count: count,
                     url: shareUrl,
                   ),

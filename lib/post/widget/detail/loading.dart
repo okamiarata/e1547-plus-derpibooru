@@ -52,9 +52,17 @@ class PostLoadingPage extends StatelessWidget {
           onError: Text(
             error == null
                 ? 'Failed to load post'
+                : isNetworkError(error)
+                ? 'Failed to load post: '
+                      '${networkErrorMessage(error, host: client.identity.host)}'
                 : 'Failed to load post: $error',
           ),
-          onRetry: query.invalidate,
+          onRetry: () {
+            // A cached miss must not replay forever: forget it
+            // so Try again asks the original source again.
+            client.posts.postLoader.forget(id);
+            query.invalidate();
+          },
           onEmpty: const Text('Post not found'),
           child: (context) => PostDetail(post: state.data!),
         );
@@ -77,9 +85,8 @@ void pushPostLoadingPage(BuildContext context, int id) {
       builder: (context) => PostRouteScope(
         params: null,
         filter: filter,
-        child: client == null
-            ? PostLoadingPage(id)
-            : Provider<Client>.value(value: client, child: PostLoadingPage(id)),
+        client: client,
+        child: PostLoadingPage(id),
       ),
     ),
   );

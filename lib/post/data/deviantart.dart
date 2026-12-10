@@ -93,16 +93,35 @@ Post? deviantArtPostFromRssItem(XmlElement item) {
     );
 
     String? file;
+    String? poster;
     String? preview;
     int width = 400;
     int height = 400;
-    final XmlElement? content = _child(item, 'media:content');
-    if (content != null) {
-      final String? url = content.getAttribute('url');
-      if (url != null && url.isNotEmpty) {
+    bool isVideo = false;
+    XmlElement? content;
+    for (final XmlElement candidate in _children(item, 'media:content')) {
+      final String? url = candidate.getAttribute('url');
+      if (url == null || url.isEmpty) continue;
+      final bool candidateVideo = _isDeviantArtVideoContent(
+        medium: candidate.getAttribute('medium'),
+        type: candidate.getAttribute('type'),
+        url: url,
+      );
+      if (candidateVideo) {
+        content = candidate;
         file = url;
-        width = int.tryParse(content.getAttribute('width') ?? '') ?? 400;
-        height = int.tryParse(content.getAttribute('height') ?? '') ?? 400;
+        isVideo = true;
+        width = int.tryParse(candidate.getAttribute('width') ?? '') ?? width;
+        height = int.tryParse(candidate.getAttribute('height') ?? '') ?? height;
+      } else {
+        poster ??= url;
+        if (!isVideo) {
+          content ??= candidate;
+          file ??= url;
+          width = int.tryParse(candidate.getAttribute('width') ?? '') ?? width;
+          height =
+              int.tryParse(candidate.getAttribute('height') ?? '') ?? height;
+        }
       }
     }
     int bestThumbWidth = 0;
@@ -115,22 +134,48 @@ Post? deviantArtPostFromRssItem(XmlElement item) {
         preview = url;
       }
     }
-    // Text deviation (literature): no media file. It still
-    // shows in Gallery as text (ext txt, book sign), cover =
-    // thumbnail, else the author's avatar; the tile falls
-    // back to the source icon.
-    preview ??= file ?? avatarUrl;
+    // Text deviation (literature/journal): category says so
+    // even when media:content carries a cover image, and a
+    // missing media file means text too. It shows in Gallery
+    // as reading (ext txt, book sign), cover = thumbnail,
+    // else content cover, else the author's avatar; the tile
+    // falls back to the source icon.
+    final XmlElement? category = _child(item, 'media:category');
+    final bool isText =
+        !isVideo &&
+        (file == null ||
+            _isDeviantArtTextCategory(
+              category?.innerText,
+              category?.getAttribute('label'),
+            ) ||
+            (content?.getAttribute('medium')?.toLowerCase() == 'document'));
+    registerAuthorAvatar(
+      host: 'deviantart.com',
+      username: author,
+      avatarUrl: avatarUrl,
+    );
+    preview ??= poster ?? (isVideo ? avatarUrl : file) ?? avatarUrl;
+    final String? sample = isText
+        ? (file ?? avatarUrl)
+        : isVideo
+        ? preview
+        : file;
+    if (isText) file = null;
 
     final String description = _plainText(_childText(item, 'description'));
 
     return Post(
       id: id,
       file: file,
-      sample: file,
+      sample: sample,
       preview: preview,
       width: width,
       height: height,
-      ext: file == null ? 'txt' : _extensionOf(file),
+      ext: isText
+          ? 'txt'
+          : isVideo
+          ? _videoExtensionOf(file ?? '')
+          : _extensionOf(file ?? ''),
       size: 0,
       variants: null,
       // Tags ride in media:keywords when the feed carries
@@ -222,21 +267,51 @@ Post deviantArtPostFromOEmbed(
   final int comments = _intOf(attributes['comments']) ?? 0;
 
   // Literature oEmbed is not type photo: it is a text post,
-  // never a fake jpg with thumbnail dimensions.
+  // never a fake jpg with thumbnail dimensions. Video oEmbed
+  // is likewise not photo, but must stay video (play badge and
+  // playable file), not collapse into reading.
+  final String oEmbedType = (json['type']?.toString() ?? 'photo').toLowerCase();
+  final bool isVideo =
+      oEmbedType == 'video' ||
+      _isVideoExtension(listPost?.ext) ||
+      _isVideoExtension(_extensionOf(url ?? ''));
   final bool isText =
-      listPost?.ext == 'txt' ||
-      (json['type']?.toString() ?? 'photo') != 'photo';
-  final String file = isText ? '' : (listPost?.file ?? url ?? '');
+      !isVideo && (listPost?.ext == 'txt' || oEmbedType != 'photo');
+  final String file = isText
+      ? ''
+      : isVideo
+      ? (_isVideoExtension(_extensionOf(listPost?.file ?? ''))
+            ? listPost!.file!
+            : _isVideoExtension(_extensionOf(url ?? ''))
+            ? url!
+            : listPost?.file ?? '')
+      : (listPost?.file ?? url ?? '');
   final String ratingValue = deviantArtRating(json['safety']?.toString());
+  registerAuthorAvatar(
+    host: 'deviantart.com',
+    username: json['author_name']?.toString() ?? listPost?.uploaderName,
+    avatarUrl:
+        json['author_avatar']?.toString() ??
+        json['avatar_url']?.toString() ??
+        json['usericon']?.toString(),
+  );
 
   return Post(
     id: listPost?.id ?? parseDeviantArtLink(canonicalUrl)?.deviationId ?? 0,
     file: file.isEmpty ? null : file,
-    sample: file.isEmpty ? null : file,
-    preview: listPost?.preview ?? thumbnailUrl,
+    sample: isVideo
+        ? (thumbnailUrl ?? listPost?.preview ?? listPost?.sample)
+        : file.isEmpty
+        ? null
+        : file,
+    preview: thumbnailUrl ?? listPost?.preview ?? (isText ? url : null),
     width: isText ? 0 : width,
     height: isText ? 0 : height,
-    ext: isText ? 'txt' : _extensionOf(file),
+    ext: isText
+        ? 'txt'
+        : isVideo
+        ? _videoExtensionOf(file)
+        : _extensionOf(file),
     size: 0,
     variants: null,
     tags: {'general': tags},
@@ -394,7 +469,11 @@ Post? deviantArtPostFromApiDeviation(Map<String, dynamic> json) {
         json['content'] as Map<String, dynamic>? ?? const {};
     final Map<String, dynamic> preview =
         json['preview'] as Map<String, dynamic>? ?? const {};
-    final String? file = _nonEmpty(content['src']);
+    final Map<String, dynamic>? video = _bestDeviantArtVideo(json['videos']);
+    final String? videoFile = _nonEmpty(video?['src']);
+    final bool isVideo = videoFile != null;
+    final String? contentFile = _nonEmpty(content['src']);
+    final String? file = videoFile ?? contentFile;
     String? previewUrl = _nonEmpty(preview['src']);
     if (previewUrl == null && json['thumbs'] is List) {
       int bestWidth = 0;
@@ -408,8 +487,29 @@ Post? deviantArtPostFromApiDeviation(Map<String, dynamic> json) {
         }
       }
     }
-    // Text deviation: cover = preview/thumbs, else avatar.
-    previewUrl ??= file ?? _nonEmpty(author['usericon']);
+    // Text deviation (literature/journal category, or an
+    // excerpt with no content): cover = preview/thumbs,
+    // else content cover, else avatar. The category wins
+    // even when content.src carries a cover image.
+    final bool isText =
+        !isVideo &&
+        (file == null ||
+            _isDeviantArtTextCategory(
+              json['category_path']?.toString(),
+              json['category']?.toString(),
+            ));
+    registerAuthorAvatar(
+      host: 'deviantart.com',
+      username: username,
+      avatarUrl: _nonEmpty(author['usericon']),
+    );
+    previewUrl ??=
+        (isVideo ? contentFile : file) ?? _nonEmpty(author['usericon']);
+    final String? sampleUrl = isText
+        ? (file ?? _nonEmpty(author['usericon']))
+        : isVideo
+        ? previewUrl
+        : file;
     final Map<String, dynamic> stats =
         json['stats'] as Map<String, dynamic>? ?? const {};
     final int favourites = _intOf(stats['favourites']) ?? 0;
@@ -419,13 +519,17 @@ Post? deviantArtPostFromApiDeviation(Map<String, dynamic> json) {
     final String excerpt = _plainText(json['excerpt']?.toString());
     return Post(
       id: id,
-      file: file,
-      sample: file,
+      file: isText ? null : file,
+      sample: sampleUrl,
       preview: previewUrl,
       width: _intOf(content['width']) ?? _intOf(preview['width']) ?? 400,
       height: _intOf(content['height']) ?? _intOf(preview['height']) ?? 400,
-      ext: file == null ? 'txt' : _extensionOf(file),
-      size: _intOf(content['filesize']) ?? 0,
+      ext: isText
+          ? 'txt'
+          : isVideo
+          ? _videoExtensionOf(file ?? '')
+          : _extensionOf(file ?? ''),
+      size: _intOf(video?['filesize']) ?? _intOf(content['filesize']) ?? 0,
       variants: null,
       tags: const {'general': []},
       uploaderId: 0,
@@ -501,6 +605,68 @@ Post deviantArtPostWithMetadata(Post post, Map<String, dynamic> metadata) {
     pools: post.pools,
     relationships: post.relationships,
   );
+}
+
+const Set<String> _deviantArtVideoExtensions = {
+  'mp4',
+  'webm',
+  'mov',
+  'mkv',
+  'avi',
+  'm3u8',
+};
+
+bool _isVideoExtension(String? ext) =>
+    ext != null && _deviantArtVideoExtensions.contains(ext.toLowerCase());
+
+String _videoExtensionOf(String url) {
+  final String ext = _extensionOf(url);
+  return _isVideoExtension(ext) ? ext : 'mp4';
+}
+
+bool _isDeviantArtVideoContent({
+  required String? medium,
+  required String? type,
+  required String url,
+}) =>
+    medium?.toLowerCase() == 'video' ||
+    (type?.toLowerCase().startsWith('video/') ?? false) ||
+    _isVideoExtension(_extensionOf(url));
+
+Map<String, dynamic>? _bestDeviantArtVideo(Object? raw) {
+  if (raw is! List) return null;
+  Map<String, dynamic>? best;
+  int bestQuality = -1;
+  int bestSize = -1;
+  for (final Object? item in raw) {
+    if (item is! Map) continue;
+    final Map<String, dynamic> video = item.cast<String, dynamic>();
+    if (_nonEmpty(video['src']) == null) continue;
+    final int quality =
+        int.tryParse(
+          RegExp(
+                r'\d+',
+              ).firstMatch(video['quality']?.toString() ?? '')?.group(0) ??
+              '',
+        ) ??
+        0;
+    final int size = _intOf(video['filesize']) ?? 0;
+    if (quality > bestQuality || (quality == bestQuality && size > bestSize)) {
+      best = video;
+      bestQuality = quality;
+      bestSize = size;
+    }
+  }
+  return best;
+}
+
+/// Whether a DeviantArt category path/label is a reading
+/// category (literature or journals).
+bool _isDeviantArtTextCategory(String? path, String? label) {
+  final String value = '${path ?? ''} ${label ?? ''}'.toLowerCase();
+  return value.contains('literature') ||
+      value.contains('journal') ||
+      value.split(RegExp(r'[^a-z]+')).contains('poetry');
 }
 
 String? _nonEmpty(Object? value) {

@@ -496,6 +496,56 @@ void main() {
       expect(posts.single.preview, contains('/image/thumb/6466427/'));
     });
 
+    test('YCH.Commishes explicit cards get adult thumb + explicit tag', () {
+      // Signed-in list HTML may omit ?adult=plz (the browser
+      // cookie unlocks it); a bare image request then gets
+      // the Explicit placeholder (phone evidence 2026-12-09).
+      final CustomHostSource commishes = source(
+        CustomHostSourceId.ychCommishes,
+      );
+      const String html =
+          '<a class="auction-card" '
+          'href="/auction/show/65DO8/good-view-ych/">'
+          '<img src="https://ych.commishes.com/image/thumb/6466428/" '
+          'class="preview">'
+          '<span class="title">Good View YCH</span>'
+          '<span>Explicit Promoted furry</span></a>';
+      final List<Post> posts = customHostListPageFromHtml(
+        commishes,
+        html,
+        pageUrl: 'https://ych.commishes.com/category/furry',
+      );
+      expect(posts, hasLength(1));
+      expect(posts.single.preview, contains('adult=plz'));
+      expect(posts.single.file, contains('adult=plz'));
+      expect(posts.single.rating, Rating.e);
+      // NSFW-off local hiding keys on this tag.
+      expect(posts.single.allTags, contains('explicit'));
+
+      final Post? detail = customHostPostFromDetailHtml(
+        commishes,
+        '<html><head>'
+        '<meta property="og:title" content="Good View YCH">'
+        '<meta property="og:image" '
+        'content="https://ych.commishes.com/image/6466428/">'
+        '</head><body><main><p>Explicit furry</p></main>'
+        '</body></html>',
+        url: 'https://ych.commishes.com/auction/show/65DO8/good-view-ych/',
+      );
+      expect(detail, isNotNull);
+      expect(detail!.file, contains('adult=plz'));
+      expect(detail.allTags, contains('explicit'));
+
+      final page = ychCommishesCategoryFromPayload(
+        commishes,
+        '[{"id":6466429,"title":"A","artist":"bob",'
+        '"rating":"explicit","slug":"65DO9"}]',
+        pageUrl: 'https://ych.commishes.com/category/furry',
+      );
+      expect(page.posts.single.preview, contains('adult=plz'));
+      expect(page.posts.single.allTags, contains('explicit'));
+    });
+
     test('YCH.art detail without a date completes with nsfw tag', () {
       final CustomHostSource ych = source(CustomHostSourceId.ychArt);
       const String html = '''

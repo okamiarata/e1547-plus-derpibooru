@@ -163,6 +163,11 @@ extension PostDenying on PostSummary {
 enum PostType { image, video, audio, unsupported }
 
 extension PostTyping on PostSummary {
+  /// Finite aspect ratio: list partials can carry 0x0, and
+  /// 0/0 = NaN poisoned image display sizes (log evidence
+  /// 2026-12-09: Infinity/NaN toInt in ImageSizeInfo).
+  double get safeAspectRatio => width > 0 && height > 0 ? width / height : 1;
+
   PostType get type {
     switch (ext) {
       case 'mp4':
@@ -213,6 +218,10 @@ enum GalleryContentType { all, image, video, music, reading, web }
 extension PostContentType on PostSummary {
   GalleryContentType get contentType {
     if (ext == 'txt') return GalleryContentType.reading;
+    // Animated GIFs belong to the existing Video category,
+    // while PostType stays image so the image viewer plays
+    // the animation instead of handing it to the video player.
+    if (ext == 'gif') return GalleryContentType.video;
     return switch (type) {
       PostType.image => GalleryContentType.image,
       PostType.video => GalleryContentType.video,

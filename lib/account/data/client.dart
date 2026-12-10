@@ -888,6 +888,11 @@ class AccountClient with Disposable {
 
   Future<Account?> get({CancelToken? cancelToken}) async {
     if (identity.username == null ||
+        // No e621-shaped /users/<name>.json account endpoint
+        // on these hosts (log 2026-12-09: DA 404 there).
+        isDeviantArtHost(identity.host) ||
+        isYerfHost(identity.host) ||
+        isTwitterHost(identity.host) ||
         isRedditHost(identity.host) ||
         isAnthroArtHost(identity.host) ||
         isFursuitDbHost(identity.host) ||

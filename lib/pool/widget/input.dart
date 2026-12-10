@@ -233,11 +233,14 @@ class PoolNameFilter extends StatelessWidget {
                         ),
                         child: AspectRatio(
                           aspectRatio: 1,
-                          child: CachedNetworkImage(
-                            imageUrl: value.thumbnail!,
-                            errorWidget: defaultErrorBuilder,
-                            fit: BoxFit.cover,
-                            cacheManager: context.read<BaseCacheManager>(),
+                          child: MediaKindOverlay(
+                            kind: mediaKindForName(value.thumbnail),
+                            child: CachedNetworkImage(
+                              imageUrl: value.thumbnail!,
+                              errorWidget: defaultErrorBuilder,
+                              fit: BoxFit.cover,
+                              cacheManager: context.read<BaseCacheManager>(),
+                            ),
                           ),
                         ),
                       ),

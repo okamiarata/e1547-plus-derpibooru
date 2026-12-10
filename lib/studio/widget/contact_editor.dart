@@ -760,6 +760,14 @@ class _ContactEditDialogState extends State<ContactEditDialog> {
                 'contact:$newId',
                 _nsfw,
               );
+              if (!widget.asSelf && context.mounted) {
+                await chooseImportFolder(
+                  context,
+                  section: 'contacts',
+                  label: 'Contact List',
+                  itemId: '$newId',
+                );
+              }
             } else {
               await repository.update(saved);
               if (saved.id != null)

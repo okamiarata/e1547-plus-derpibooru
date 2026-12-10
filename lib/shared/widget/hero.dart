@@ -11,7 +11,14 @@ class FittedContent {
 
   Rect? locate(Size box) {
     final double? aspect = aspectRatio;
-    if (aspect == null || aspect <= 0 || box.isEmpty) return null;
+    if (aspect == null ||
+        !aspect.isFinite ||
+        aspect <= 0 ||
+        box.isEmpty ||
+        !box.width.isFinite ||
+        !box.height.isFinite) {
+      return null;
+    }
     final Size input = Size(aspect, 1);
     final FittedSizes sizes = applyBoxFit(fit, input, box);
     final Size shown = input * (sizes.destination.width / sizes.source.width);

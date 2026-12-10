@@ -15,5 +15,31 @@ void main() {
       translateE621QueryToPhilomena('order:rank hotwindow:2weeks'),
       'first_seen_at.gt:2 weeks ago',
     );
+    for (final String unit in philomenaHotWindowUnits) {
+      expect(
+        translateE621QueryToPhilomena('order:rank hotwindow:5$unit'),
+        'first_seen_at.gt:5 $unit ago',
+      );
+    }
+  });
+
+  test('Hot window tags replace the window and keep other tags', () {
+    expect(
+      philomenaHotWindowTags(null, number: 5, unit: 'years'),
+      'order:rank hotwindow:5years',
+    );
+    expect(
+      philomenaHotWindowTags(
+        'pony order:score hotwindow:30years -explicit',
+        number: 5,
+        unit: 'years',
+      ),
+      'pony -explicit order:rank hotwindow:5years',
+    );
+    expect(philomenaHotWindowFromTags('pony order:rank hotwindow:5years'), (
+      number: 5,
+      unit: 'years',
+    ));
+    expect(philomenaHotWindowFromTags('pony'), isNull);
   });
 }

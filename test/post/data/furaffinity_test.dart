@@ -96,6 +96,58 @@ void main() {
   });
 
   group('list pages', () {
+    test('a t-text figure reads as txt with canonical source', () {
+      final ({List<Post> posts, String? nextUrl}) page = furAffinityListPage(
+        furAffinityParseHtml('''
+<figure id="sid-123" class="r-general t-text">
+  <b><u><a href="/view/123/"><img src="//t.furaffinity.net/123@400-1.jpg" data-width="400" data-height="200"></a></u></b>
+  <figcaption>
+    <p><a href="/view/123/">A Story</a></p>
+    <p><a href="/user/someauthor/">SomeAuthor</a></p>
+  </figcaption>
+</figure>'''),
+        baseUrl: baseUrl,
+      );
+      expect(page.posts, hasLength(1));
+      expect(page.posts.single.ext, 'txt');
+      expect(page.posts.single.sources, [
+        'https://www.furaffinity.net/view/123/',
+      ]);
+      expect(
+        authorAvatarFor(host: 'furaffinity.net', username: 'someauthor'),
+        isNotNull,
+      );
+    });
+
+    test('t-video, t-audio and t-flash figures keep their type', () {
+      String figure(int id, String type) =>
+          '''
+<figure id="sid-$id" class="r-general $type">
+  <b><u><a href="/view/$id/"><img src="//t.furaffinity.net/$id@400-1.jpg" data-width="400" data-height="200"></a></u></b>
+  <figcaption>
+    <p><a href="/view/$id/">Title $id</a></p>
+    <p><a href="/user/someauthor/">SomeAuthor</a></p>
+  </figcaption>
+</figure>''';
+      final page = furAffinityListPage(
+        furAffinityParseHtml(
+          figure(1, 't-image') +
+              figure(2, 't-text') +
+              figure(3, 't-audio') +
+              figure(4, 't-flash') +
+              figure(5, 't-video'),
+        ),
+        baseUrl: baseUrl,
+      );
+      expect(page.posts.map((post) => post.ext), [
+        'jpg',
+        'txt',
+        'mp3',
+        'swf',
+        'mp4',
+      ]);
+    });
+
     test('search page parses 72 figures with thumb dimensions', () {
       final ({List<Post> posts, String? nextUrl}) page = furAffinityListPage(
         furAffinityParseHtml(loadFixture('search.html')),
@@ -265,7 +317,7 @@ void main() {
       expect(params['rating-general'], '1');
       expect(params['rating-mature'], '1');
       expect(params['rating-adult'], '1');
-      // The site's form always sends all six type checkboxes on
+      // The site's form always sends all seven type checkboxes on
       // (round 24 FA diff vs Ceylo).
       expect(params['type-art'], '1');
       expect(params['type-music'], '1');
@@ -273,6 +325,7 @@ void main() {
       expect(params['type-story'], '1');
       expect(params['type-photo'], '1');
       expect(params['type-poetry'], '1');
+      expect(params['type-video'], '1');
     });
 
     test('rating tokens restrict the checkboxes', () {
@@ -292,6 +345,68 @@ void main() {
       expect(params['q'], '@lower annetpeas @keywords dragon !cat');
       expect(params['order-by'], 'popularity');
       expect(params['order-direction'], 'desc');
+    });
+
+    test('type tokens restrict the type checkboxes', () {
+      final reading = furAffinitySearchParams('type:reading dragon');
+      expect(reading['q'], '@keywords dragon');
+      // Type-only Reading feed: q=all, story+poetry, and with
+      // NSFW off the Adult rating checkbox is omitted
+      // ephemerally (account settings untouched).
+      final feed = furAffinitySearchParams('type:reading', nsfwHidden: true);
+      expect(feed['q'], 'all');
+      expect(feed['type-story'], '1');
+      expect(feed['type-poetry'], '1');
+      expect(feed['rating-general'], '1');
+      expect(feed['rating-mature'], '1');
+      expect(feed, isNot(contains('rating-adult')));
+      expect(feed['range'], 'all');
+      expect(feed, isNot(contains('mode')));
+      expect(reading['type-story'], '1');
+      expect(reading['type-poetry'], '1');
+      expect(reading, isNot(contains('type-art')));
+      expect(reading, isNot(contains('type-music')));
+      expect(reading, isNot(contains('type-flash')));
+      expect(reading, isNot(contains('type-photo')));
+      expect(reading, isNot(contains('type-video')));
+
+      // Image = illustration (type-art) + photography
+      // (type-photo) feeds combined, q=all and range=all.
+      final image = furAffinitySearchParams('type:image');
+      expect(image['q'], 'all');
+      expect(image['range'], 'all');
+      expect(image.keys.where((k) => k.startsWith('type-')).toSet(), {
+        'type-art',
+        'type-photo',
+      });
+      final music = furAffinitySearchParams('type:music');
+      expect(music.keys.where((k) => k.startsWith('type-')).toSet(), {
+        'type-music',
+      });
+      // Photo feed (Okami's URL): q=all, range=all, photo only.
+      final photo = furAffinitySearchParams('type:photo');
+      expect(photo['q'], 'all');
+      expect(photo['range'], 'all');
+      expect(photo.keys.where((k) => k.startsWith('type-')).toSet(), {
+        'type-photo',
+      });
+      final web = furAffinitySearchParams('type:web');
+      expect(web.keys.where((k) => k.startsWith('type-')).toSet(), {
+        'type-flash',
+      });
+      // Video feed (Okami's URL): q=all, range=all, video only;
+      // NSFW off omits rating-adult ephemerally.
+      final video = furAffinitySearchParams('type:video', nsfwHidden: true);
+      expect(video['q'], 'all');
+      expect(video['range'], 'all');
+      expect(video['order-by'], 'date');
+      expect(video['order-direction'], 'desc');
+      expect(video['rating-general'], '1');
+      expect(video['rating-mature'], '1');
+      expect(video, isNot(contains('rating-adult')));
+      expect(video.keys.where((k) => k.startsWith('type-')).toSet(), {
+        'type-video',
+      });
     });
 
     test('score metatags are dropped', () {
@@ -383,7 +498,9 @@ void main() {
         'https://d.furaffinity.net/download/art/botsu1x/stories/'
         '1781809267/1781809267.botsu1x_prepared_with_the_fall_out___1_.docx',
       );
-      expect(text.ext, 'docx');
+      // Writing reads as txt (book/Read) whatever document
+      // format FA serves; the file URL keeps the real format.
+      expect(text.ext, 'txt');
       expect(text.favCount, 2);
       expect(text.tags['general']!.length, 12);
 
@@ -397,10 +514,38 @@ void main() {
         'https://d.furaffinity.net/download/art/vixyyfox/stories/'
         '1781832277/1781832277.vixyyfox_3000_-redfurythings.pdf',
       );
-      expect(pdf.ext, 'pdf');
+      expect(pdf.ext, 'txt');
       expect(pdf.favCount, 5);
       expect(pdf.commentCount, 8);
       expect(pdf.tags['general']!.length, 7);
+    });
+
+    test('video submission uses download file and poster cover', () {
+      final parsed = furAffinitySubmissionPage(
+        furAffinityParseHtml('''
+<div class="submission-area submission-video">
+  <video poster="//t.furaffinity.net/999@600-1.jpg">
+    <source src="//d.furaffinity.net/art/someauthor/999/movie.webm">
+  </video>
+</div>
+<a href="//d.furaffinity.net/download/art/someauthor/999/movie.mp4">Download</a>
+<div class="submission-description-artist">
+  <a href="/user/someauthor/">SomeAuthor</a>
+</div>
+<a href="/fav/999/?key=test">+Fav</a>
+<div class="submission-description-text">A video</div>
+'''),
+        id: 999,
+        baseUrl: baseUrl,
+      );
+      expect(
+        parsed.post.file,
+        'https://d.furaffinity.net/download/art/someauthor/999/movie.mp4',
+      );
+      expect(parsed.post.ext, 'mp4');
+      expect(parsed.post.preview, 'https://t.furaffinity.net/999@600-1.jpg');
+      expect(parsed.post.sample, parsed.post.preview);
+      expect(parsed.post.uploaderName, 'someauthor');
     });
 
     test('commented submissions map fav and comment counts', () {

@@ -86,6 +86,14 @@ class _CustomRequestsPageState extends State<CustomRequestsPage> {
     if (saved.id == null) {
       final int newId = await _repository.insertTemplate(saved);
       await ContentMarks.instance.setElementNsfw('template:$newId', result.$2);
+      if (mounted) {
+        await chooseImportFolder(
+          context,
+          section: 'custom-templates',
+          label: 'Custom Templates',
+          itemId: '$newId',
+        );
+      }
     } else {
       await _repository.updateTemplate(saved);
       if (saved.id != null)
@@ -176,7 +184,15 @@ class _CustomRequestsPageState extends State<CustomRequestsPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: const TransparentAppBar(
-        child: DefaultAppBar(title: Text('Custom Templates')),
+        child: DefaultAppBar(
+          title: Text('Custom Templates'),
+          actions: [
+            SectionFoldersButton(
+              section: 'custom-templates',
+              label: 'Custom Templates',
+            ),
+          ],
+        ),
       ),
       // Sections keep the menu button: the drawer lives on this page.
       drawer: const RouterDrawer(),

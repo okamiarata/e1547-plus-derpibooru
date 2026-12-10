@@ -47,10 +47,34 @@ extension PostQuerying on PostClient {
               ? existing
               : incoming
         : isSoFurryHost(identity.host)
-        ? (existing, incoming) =>
-              isSoFurryPartialPost(incoming) && !isSoFurryPartialPost(existing)
-              ? existing
-              : incoming
+        ? (existing, incoming) {
+            if (isSoFurryPartialPost(incoming) &&
+                !isSoFurryPartialPost(existing)) {
+              return existing;
+            }
+            // Detail must not erase the list thumbnail or
+            // downgrade a known video/music post to its JPG
+            // cover (SoFurry phone evidence 2026-12-09).
+            final String? preview =
+                soFurryImagePreview(incoming.preview) ??
+                soFurryImagePreview(existing.preview) ??
+                soFurryImagePreview(existing.sample);
+            final String? sample =
+                soFurryImagePreview(incoming.sample) ??
+                preview ??
+                soFurryImagePreview(existing.sample);
+            final bool keepExt =
+                existing.contentType != GalleryContentType.image &&
+                incoming.contentType == GalleryContentType.image;
+            return incoming.copyWith(
+              preview: preview,
+              sample: sample,
+              ext: keepExt ? existing.ext : incoming.ext,
+              file: keepExt && incoming.type == PostType.image
+                  ? existing.file
+                  : incoming.file,
+            );
+          }
         : isPixivHost(identity.host)
         ? (existing, incoming) =>
               isPixivPartialPost(incoming) && !isPixivPartialPost(existing)

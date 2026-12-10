@@ -302,15 +302,25 @@ class PostRowTile extends StatelessWidget {
   Widget build(BuildContext context) => RelationPreviewCard(
     size: size,
     onTap: onTap,
-    child: PostTileOverlay(
-      post: post,
-      child: PostImageWidget(
-        post: post,
-        size: PostImageSize.preview,
-        fit: BoxFit.cover,
-        showProgress: false,
-        withLowRes: false,
-      ),
+    child: Stack(
+      fit: StackFit.expand,
+      children: [
+        PostTileOverlay(
+          post: post,
+          child: PostImageWidget(
+            post: post,
+            size: PostImageSize.preview,
+            fit: BoxFit.cover,
+            showProgress: false,
+            withLowRes: false,
+          ),
+        ),
+        Positioned(
+          top: 0,
+          right: 0,
+          child: MediaKindBadge(kind: postMediaKind(post)),
+        ),
+      ],
     ),
   );
 }

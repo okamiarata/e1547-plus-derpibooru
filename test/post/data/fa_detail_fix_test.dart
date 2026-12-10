@@ -84,7 +84,7 @@ void main() {
   group('full detail replaces the list partial', () {
     test('list figure is partial, submission fetch is full', () async {
       final Dio dio = scriptedDio((options) async {
-        if (options.uri.path == '/browse/') {
+        if (options.uri.path == '/search/') {
           return ok(options, loadFixture('search.html'));
         }
         return ok(options, viewHtml(favorited: false));
@@ -295,11 +295,11 @@ void main() {
   });
 
   group('home recent vs watched', () {
-    test('empty Gallery home is /browse/, watched is /msg/', () async {
+    test('empty Gallery home is all-types search, watched is /msg/', () async {
       final List<Uri> requests = [];
       final Dio dio = scriptedDio((options) async {
         requests.add(options.uri);
-        if (options.uri.path == '/browse/') {
+        if (options.uri.path == '/search/') {
           return ok(options, loadFixture('search.html'));
         }
         return ok(options, loadFixture('feed.html'));
@@ -310,16 +310,31 @@ void main() {
         query: const {'tags': ''},
       );
       final List<Post> watched = await client.furAffinityHomeFeed();
-      expect(requests.first.path, '/browse/');
+      // /browse/ is one visual category only; the home search
+      // sends every type checkbox so writing/music/flash/photo
+      // appear alongside artwork.
+      expect(requests.first.path, '/search/');
       expect(requests.first.queryParameters['page'], '1');
-      expect(requests.first.queryParameters['rating_general'], '1');
-      expect(requests.first.queryParameters['rating_mature'], '1');
-      expect(requests.first.queryParameters['rating_adult'], '1');
+      expect(requests.first.queryParameters['q'], 'all');
+      for (final String type in [
+        'art',
+        'music',
+        'flash',
+        'story',
+        'photo',
+        'poetry',
+      ]) {
+        expect(requests.first.queryParameters['type-$type'], '1');
+      }
+      expect(requests.first.queryParameters['rating-general'], '1');
+      expect(requests.first.queryParameters['rating-mature'], '1');
+      expect(requests.first.queryParameters['rating-adult'], '1');
       expect(requests.last.path, '/msg/submissions/new@72');
+      expect(home.map((p) => p.ext), contains('txt'));
       expect(home.map((p) => p.id), isNot(watched.map((p) => p.id)));
     });
 
-    test('browse pagination dedupes overlapping pages', () async {
+    test('home pagination dedupes overlapping pages', () async {
       final Dio dio = scriptedDio(
         (options) async => ok(options, loadFixture('search.html')),
       );

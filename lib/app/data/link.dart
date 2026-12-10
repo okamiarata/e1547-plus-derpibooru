@@ -685,6 +685,13 @@ class DeviantArtLinkParser extends LinkParser {
         host: 'https://deviantart.com',
       );
     }
+    if (parsed.kind == 'search' && parsed.query != null) {
+      return Link(
+        type: LinkType.post,
+        query: {'tags': parsed.query!},
+        host: 'https://deviantart.com',
+      );
+    }
     if (parsed.username != null) {
       return Link(
         type: LinkType.user,

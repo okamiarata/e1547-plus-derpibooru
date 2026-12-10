@@ -2557,12 +2557,13 @@ class FanficClient {
     String query,
     int page,
   ) async {
-    final Map<String, String> params = furAffinitySearchParams(query)
-      ..removeWhere((key, _) => key.startsWith('type-'))
-      ..['type-story'] = '1'
-      ..['type-poetry'] = '1'
-      ..['page'] = '$page'
-      ..['perpage'] = '72';
+    final Map<String, String> params =
+        furAffinitySearchParams(query, nsfwHidden: nsfwHiddenSwitch.value)
+          ..removeWhere((key, _) => key.startsWith('type-'))
+          ..['type-story'] = '1'
+          ..['type-poetry'] = '1'
+          ..['page'] = '$page'
+          ..['perpage'] = '72';
     final String url = Uri.https(
       'www.furaffinity.net',
       '/search/',

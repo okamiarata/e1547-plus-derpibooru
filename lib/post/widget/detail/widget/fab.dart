@@ -8,6 +8,7 @@ import 'package:e1547/studio/data/published.dart';
 import 'package:e1547/studio/data/reference.dart';
 import 'package:e1547/studio/data/studio_repository.dart';
 import 'package:e1547/studio/widget/creator_comics.dart';
+import 'package:e1547/studio/widget/section_folders.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -225,11 +226,23 @@ class PostDetailQuickSave extends StatelessWidget {
   }) async {
     final List<StudioReference> references = await repository.allReferences();
     if (!context.mounted) return;
-    if (references.any((reference) => reference.path == url)) {
-      _snack(context, 'Already in References');
+    final StudioReference? existing = references
+        .where((reference) => reference.path == url)
+        .firstOrNull;
+    if (existing != null) {
+      if (existing.id != null) {
+        await chooseImportFolder(
+          context,
+          section: 'references',
+          label: 'References',
+          itemId: '${existing.id}',
+          moveExisting: true,
+        );
+      }
+      if (context.mounted) _snack(context, 'Already in References');
       return;
     }
-    await repository.insertReference(
+    final int referenceId = await repository.insertReference(
       StudioReference(
         title: title,
         path: url,
@@ -239,7 +252,13 @@ class PostDetailQuickSave extends StatelessWidget {
       ),
     );
     if (!context.mounted) return;
-    _snack(context, 'Saved to References');
+    await chooseImportFolder(
+      context,
+      section: 'references',
+      label: 'References',
+      itemId: '$referenceId',
+    );
+    if (context.mounted) _snack(context, 'Saved to References');
   }
 
   Future<void> _saveAsKind(
@@ -254,11 +273,23 @@ class PostDetailQuickSave extends StatelessWidget {
       kind: kind,
     );
     if (!context.mounted) return;
-    if (saved.any((entry) => entry.host == host && entry.postId == post.id)) {
-      _snack(context, 'Already saved as ${kind.label}');
+    final ManualPublishedWork? existing = saved
+        .where((entry) => entry.host == host && entry.postId == post.id)
+        .firstOrNull;
+    if (existing != null) {
+      if (existing.id != null) {
+        await chooseImportFolder(
+          context,
+          section: publishedFolderSection(kind),
+          label: kind.label,
+          itemId: '${existing.id}',
+          moveExisting: true,
+        );
+      }
+      if (context.mounted) _snack(context, 'Already saved as ${kind.label}');
       return;
     }
-    await repository.insertManualPublished(
+    final int entryId = await repository.insertManualPublished(
       ManualPublishedWork(
         host: host,
         postId: post.id,
@@ -270,7 +301,13 @@ class PostDetailQuickSave extends StatelessWidget {
       ),
     );
     if (!context.mounted) return;
-    _snack(context, 'Saved as ${kind.label}');
+    await chooseImportFolder(
+      context,
+      section: publishedFolderSection(kind),
+      label: kind.label,
+      itemId: '$entryId',
+    );
+    if (context.mounted) _snack(context, 'Saved as ${kind.label}');
   }
 
   Future<void> _saveToComics(

@@ -518,6 +518,14 @@ class _ManualWorkEditorPageState extends State<ManualWorkEditorPage> {
       if (_imageRemoved && _localFileName != null) {
         await widget.repository.deleteLocalManualFile(_localFileName);
       }
+      if (existing == null && mounted) {
+        await chooseImportFolder(
+          context,
+          section: publishedFolderSection(_kind),
+          label: _kind.label,
+          itemId: '$id',
+        );
+      }
       if (widget.onComicLinkSaved != null && _comicOptionsLoaded) {
         await widget.onComicLinkSaved!(
           id,

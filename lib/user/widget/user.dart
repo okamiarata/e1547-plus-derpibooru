@@ -32,9 +32,11 @@ class UserPage extends StatelessWidget {
     final UserStats? stats = user.stats;
     final PostParams uploads = userUploadsParams(host: client.host, user: user);
     final PostParams favorites = PostParams(tags: 'fav:${user.name}');
-    void open(PostParams params) => Navigator.of(
-      context,
-    ).push(MaterialPageRoute(builder: (context) => PostsPage(params: params)));
+    void open(PostParams params) => Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => preserveClientRoute(context, PostsPage(params: params)),
+      ),
+    );
     return UserHistoryConnector(
       user: user,
       child: FilterControllerProvider<PostFilter, Post>(
@@ -323,7 +325,10 @@ class _UserProfileActions extends StatelessWidget {
             callback: () {
               Navigator.of(context).push(
                 MaterialPageRoute(
-                  builder: (context) => UserReportScreen(user: user),
+                  builder: (_) => preserveClientRoute(
+                    context,
+                    UserReportScreen(user: user),
+                  ),
                 ),
               );
             },

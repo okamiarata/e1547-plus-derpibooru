@@ -34,6 +34,25 @@ bool isCustomHostPartialPost(Post post) =>
 String _clean(Object? text) =>
     (text?.toString() ?? '').replaceAll(RegExp(r'\s+'), ' ').trim();
 
+/// Element text with word boundaries preserved: minified
+/// cards concatenate sibling spans ("YCHExplicit"), which
+/// defeats the rating word regexes.
+String _spacedText(Element root) {
+  final List<String> parts = [];
+  void walk(Node node) {
+    if (node is Text) {
+      final String text = _clean(node.text);
+      if (text.isNotEmpty) parts.add(text);
+    }
+    for (final Node child in node.nodes) {
+      walk(child);
+    }
+  }
+
+  walk(root);
+  return parts.join(' ');
+}
+
 String _extensionOf(String? url) {
   final String path = Uri.tryParse(url ?? '')?.path.toLowerCase() ?? '';
   final int dot = path.lastIndexOf('.');
@@ -209,7 +228,7 @@ Rating _ratingFor(CustomHostSource source, String text) {
     return Rating.s;
   }
   if (RegExp(
-    r'\b(explicit|adult 18\+|18\+|nsfw|sexual nudity|porn)\b',
+    r'\b(explicit|shock|adult 18\+|18\+|nsfw|sexual nudity|porn)\b',
   ).hasMatch(lower)) {
     return Rating.e;
   }
@@ -241,6 +260,35 @@ Map<String, List<String>> _tagMap(Map<String, Iterable<String>> values) {
   return result;
 }
 
+/// YCH.Commishes serves Explicit/Questionable placeholder
+/// thumbnails unless the media URL carries its adult
+/// acknowledgement (`?adult=plz`, as its own cards serve)
+/// or the request carries the website session. The list
+/// HTML read signed in may omit the parameter because the
+/// browser cookie unlocks it; the app's image loader has
+/// no cookie by default, so normalize every Commishes
+/// /image/ URL here (list, detail, embedded, category
+/// JSON) and register the session for image requests in
+/// [customHostHtmlGet]. NSFW-off hiding stays local via
+/// the explicit/shock tags below; nothing is written to
+/// the account.
+String? _commishesMediaUrl(CustomHostSource source, String? url) {
+  if (url == null || source.id != CustomHostSourceId.ychCommishes) {
+    return url;
+  }
+  final Uri? uri = Uri.tryParse(url);
+  if (uri == null) return url;
+  final String host = uri.host.toLowerCase();
+  if ((host != 'ych.commishes.com' && host != 'www.ych.commishes.com') ||
+      !uri.path.startsWith('/image/') ||
+      uri.queryParameters.containsKey('adult')) {
+    return url;
+  }
+  return uri
+      .replace(queryParameters: {...uri.queryParameters, 'adult': 'plz'})
+      .toString();
+}
+
 Post _post({
   required CustomHostSource source,
   required String url,
@@ -256,26 +304,38 @@ Post _post({
   int score = 0,
   int commentCount = 0,
 }) {
-  // YCH.art NSFW-off filtering keys on the `nsfw` tag: an
-  // explicit-rated YCH post must always carry it.
-  final Map<String, List<String>> effectiveTags =
-      source.id == CustomHostSourceId.ychArt && rating == Rating.e
-      ? {
+  // NSFW-off filtering keys on tags: YCH.art on `nsfw`,
+  // YCH.Commishes on `explicit`/`shock`. An explicit-rated
+  // post from either must always carry its mark, even when
+  // the card text that proved the rating is not kept as a
+  // tag (Commishes cards read "Explicit" in the root text
+  // only). Local hiding only; the account is untouched.
+  final String? nsfwMark = rating != Rating.e
+      ? null
+      : switch (source.id) {
+          CustomHostSourceId.ychArt => 'nsfw',
+          CustomHostSourceId.ychCommishes => 'explicit',
+          _ => null,
+        };
+  final Map<String, List<String>> effectiveTags = nsfwMark == null
+      ? tags
+      : {
           ...tags,
           'general': [
             ...?tags['general'],
-            if (!(tags['general'] ?? const []).contains('nsfw')) 'nsfw',
+            if (!(tags['general'] ?? const []).contains(nsfwMark)) nsfwMark,
           ],
-        }
-      : tags;
+        };
+  final String? effectiveFile = _commishesMediaUrl(source, file);
+  final String? effectivePreview = _commishesMediaUrl(source, preview ?? file);
   return Post(
     id: registerCustomHostPostUrl(source, url),
-    file: file,
-    sample: file,
-    preview: preview ?? file,
+    file: effectiveFile,
+    sample: effectiveFile,
+    preview: effectivePreview,
     width: width > 0 ? width : 640,
     height: height > 0 ? height : 640,
-    ext: _extensionOf(file),
+    ext: _extensionOf(effectiveFile),
     size: 0,
     variants: null,
     tags: effectiveTags,
@@ -822,7 +882,7 @@ List<Post> customHostListPageFromHtml(
         if (text.isNotEmpty && text.length <= 60) general.add(text);
       }
     }
-    final String rootText = _clean(root.text);
+    final String rootText = _spacedText(root);
     final Element? img = root.querySelector('img');
     final int width = int.tryParse(img?.attributes['width'] ?? '') ?? 640;
     final int height = int.tryParse(img?.attributes['height'] ?? '') ?? 640;
@@ -977,7 +1037,7 @@ Post? customHostPostFromDetailHtml(
       if (text.isNotEmpty && text.length <= 60) general.add(text);
     }
   }
-  final String scopeText = _clean(scope.text);
+  final String scopeText = _spacedText(scope);
   if (source.id == CustomHostSourceId.vgen) {
     // Sensitive Content categories drive the NSFW-off rule:
     // keep the exact category text as tags.
@@ -1633,6 +1693,16 @@ Future<String> customHostHtmlGet(
         cookie != null &&
         cookie.isNotEmpty &&
         customHostCookieAllowed(source, uri);
+    // Image requests for this source's own host carry the
+    // same session (YCH.Commishes placeholders otherwise);
+    // registered per exact host, never sent elsewhere.
+    if (sendCookie) {
+      registerMediaSessionHeaders(
+        source.host,
+        cookie: cookie,
+        userAgent: userAgent,
+      );
+    }
     final Response response;
     try {
       response = await dio.get(

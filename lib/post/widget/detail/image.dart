@@ -216,7 +216,7 @@ class PostDetailImageDisplay extends StatelessWidget {
   Widget build(BuildContext context) {
     if (post is Ghost) {
       return AspectRatio(
-        aspectRatio: post.width / post.height,
+        aspectRatio: post.safeAspectRatio,
         child: const Bone(
           width: double.infinity,
           height: double.infinity,
@@ -234,21 +234,54 @@ class PostDetailImageDisplay extends StatelessWidget {
             tag: post.link,
             content: FittedContent(
               fit: BoxFit.contain,
-              aspectRatio: post.width > 0 && post.height > 0
-                  ? post.width / post.height
-                  : 1,
+              aspectRatio: post.safeAspectRatio,
             ),
             child: ImageCacheSizeProvider(
               size: context.watch<ImageCacheSize?>()?.size,
-              child: switch (post.type) {
-                PostType.video || PostType.audio => PostDetailVideo(post: post),
-                PostType.unsupported => PostAudioCover(
-                  post: post,
-                  fit: BoxFit.contain,
-                  fallbackIcon: Icons.public,
-                ),
-                PostType.image => PostDetailImage(post: post),
-              },
+              // Reading/music/web covers get their own square
+              // box: under the detail list's unbounded height
+              // an infinity-sized cover collapsed to a lone
+              // icon/play sign at the top-left on black
+              // (SoFurry phone evidence 2026-12-09). Music
+              // gets the complete audio player (cover, play,
+              // playback bar), not a loose play sign.
+              child: post.ext == 'txt'
+                  ? AspectRatio(
+                      aspectRatio: 1,
+                      child: PostAudioCover(
+                        post: post,
+                        fit: BoxFit.contain,
+                        fallbackIcon: Icons.menu_book,
+                      ),
+                    )
+                  : switch (post.type) {
+                      PostType.audio =>
+                        post.file == null
+                            ? AspectRatio(
+                                aspectRatio: 1,
+                                child: PostAudioCover(
+                                  post: post,
+                                  fit: BoxFit.contain,
+                                ),
+                              )
+                            : MediaAudioPlayer(
+                                url: post.file!,
+                                cover: PostAudioCover(
+                                  post: post,
+                                  fit: BoxFit.contain,
+                                ),
+                              ),
+                      PostType.video => PostDetailVideo(post: post),
+                      PostType.unsupported => AspectRatio(
+                        aspectRatio: 1,
+                        child: PostAudioCover(
+                          post: post,
+                          fit: BoxFit.contain,
+                          fallbackIcon: mediaKindIcon(postMediaKind(post)),
+                        ),
+                      ),
+                      PostType.image => PostDetailImage(post: post),
+                    },
             ),
           ),
         ),

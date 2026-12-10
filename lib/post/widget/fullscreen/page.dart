@@ -22,17 +22,42 @@ class PostFullscreen extends StatelessWidget {
               switch (post.type) {
                 case PostType.image:
                   return _PostFullscreenImage(post: post);
-                case PostType.video:
                 case PostType.audio:
+                  // Complete audio viewer: cover thumbnail ->
+                  // profile -> source icon, play and bar,
+                  // never a black screen with a loose play.
+                  return Center(
+                    child: ContentHero(
+                      tag: post.link,
+                      content: const FittedContent(
+                        fit: BoxFit.contain,
+                        aspectRatio: 1,
+                      ),
+                      child: post.file == null
+                          ? AspectRatio(
+                              aspectRatio: 1,
+                              child: PostAudioCover(
+                                post: post,
+                                fit: BoxFit.contain,
+                              ),
+                            )
+                          : MediaAudioPlayer(
+                              url: post.file!,
+                              cover: PostAudioCover(
+                                post: post,
+                                fit: BoxFit.contain,
+                              ),
+                            ),
+                    ),
+                  );
+                case PostType.video:
                   VideoPlayer? player = post.getVideo(context);
                   return Center(
                     child: ContentHero(
                       tag: post.link,
                       content: FittedContent(
                         fit: BoxFit.contain,
-                        aspectRatio: post.type == PostType.audio
-                            ? 1
-                            : post.width / post.height,
+                        aspectRatio: post.safeAspectRatio,
                       ),
                       child: player != null
                           ? VideoGestures(
@@ -43,9 +68,15 @@ class PostFullscreen extends StatelessWidget {
                     ),
                   );
                 case PostType.unsupported:
-                  // this never occurs, ImageOverlay will display instead.
-                  throw StateError(
-                    'PostFullscreen received an unsupported image!',
+                  return Center(
+                    child: AspectRatio(
+                      aspectRatio: 1,
+                      child: PostAudioCover(
+                        post: post,
+                        fit: BoxFit.contain,
+                        fallbackIcon: Icons.public,
+                      ),
+                    ),
                   );
               }
             },

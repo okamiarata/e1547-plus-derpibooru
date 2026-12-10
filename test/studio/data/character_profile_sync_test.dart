@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:dio/dio.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -42,6 +43,14 @@ void main() {
         parseFListProfileLink('https://www.f-list.net/c/sabrina%20lunus'),
         'sabrina lunus',
       );
+      expect(
+        parseFListProfileLink('https://www.f-list.net/c/stolas%20prince/'),
+        'stolas prince',
+      );
+      expect(
+        fListProfileUrl('stolas prince'),
+        'https://www.f-list.net/c/stolas%20prince/',
+      );
     });
 
     test('rejects anything that is not a profile link', () {
@@ -55,7 +64,7 @@ void main() {
     test('builds the canonical profile URL', () {
       expect(
         fListProfileUrl('sabrina lunus'),
-        'https://www.f-list.net/c/sabrina%20lunus',
+        'https://www.f-list.net/c/sabrina%20lunus/',
       );
     });
   });
@@ -79,7 +88,7 @@ void main() {
         page.results[0].avatarUrl,
         'https://static.f-list.net/images/avatar/taiji.png',
       );
-      expect(page.results[1].link, 'https://www.f-list.net/c/sabrina%20lunus');
+      expect(page.results[1].link, 'https://www.f-list.net/c/sabrina%20lunus/');
       expect(page.nextUrl, 'https://www.f-list.net/search?page=2');
     });
 
@@ -103,6 +112,54 @@ void main() {
         isNull,
       );
     });
+    test('advanced search.php form keeps defaults and query field', () {
+      final form = fListSearchForm(
+        '<form action="search.php" method="post"> '
+        '<input type="hidden" name="token" value="abc"> '
+        '<label for="charname">Character name</label> '
+        '<input type="text" id="charname" name="character_name"> '
+        '<input type="text" name="species"> '
+        '<select name="gender"><option value="">Any</option> '
+        '<option value="male" selected>Male</option></select> '
+        '<input type="checkbox" name="online" value="1" checked> '
+        '<input type="submit" value="Search"></form>',
+        baseUrl: fListSearchUrl,
+      );
+      expect(form?.action, fListSearchUrl);
+      expect(form?.method, 'post');
+      expect(form?.field, 'character_name');
+      expect(form?.fields['token'], 'abc');
+      expect(form?.fields.containsKey('gender'), isFalse);
+      expect(form?.fields.containsKey('online'), isFalse);
+    });
+
+    test('search runs on search.php with the saved session', () async {
+      final List<RequestOptions> requests = [];
+      final Dio dio = Dio()
+        ..httpClientAdapter = _FakeAdapter((options) {
+          requests.add(options);
+          if (options.method == 'GET') {
+            return _html(
+              '<form action="search.php" method="post"> '
+              '<input type="hidden" name="token" value="abc"> '
+              '<input type="text" name="character_name"> '
+              '<input type="submit" value="Search"></form>',
+            );
+          }
+          return _html('<div><a href="/c/stolas">Stolas</a></div>');
+        });
+      final page = await searchFListCharacters(
+        'stolas',
+        dio: dio,
+        cookieHeader: 'session=test',
+      );
+      expect(page.results.map((r) => r.name), ['stolas']);
+      expect(requests.first.uri.toString(), fListSearchUrl);
+      expect(requests.first.headers['cookie'], contains('session=test'));
+      expect(requests.last.method, 'POST');
+      expect(requests.last.data['character_name'], 'stolas');
+      expect(requests.last.data['token'], 'abc');
+    });
   });
 
   group('parseFListCharacterHtml', () {
@@ -113,7 +170,7 @@ void main() {
       );
       expect(result.name, 'taiji');
       expect(result.source, 'f-list.net');
-      expect(result.link, 'https://www.f-list.net/c/taiji');
+      expect(result.link, 'https://www.f-list.net/c/taiji/');
       expect(result.genderIdentity, 'Male');
       expect(result.species, 'Kangaroo');
       expect(result.sexuality, 'Pansexual');
@@ -852,4 +909,28 @@ void main() {
       );
     });
   });
+}
+
+ResponseBody _html(String body) => ResponseBody.fromString(
+  body,
+  200,
+  headers: {
+    Headers.contentTypeHeader: ['text/html'],
+  },
+);
+
+class _FakeAdapter implements HttpClientAdapter {
+  _FakeAdapter(this.handler);
+
+  final ResponseBody Function(RequestOptions options) handler;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<List<int>>? requestStream,
+    Future<void>? cancelFuture,
+  ) async => handler(options);
+
+  @override
+  void close({bool force = false}) {}
 }

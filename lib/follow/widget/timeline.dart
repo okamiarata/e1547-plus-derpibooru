@@ -1147,7 +1147,12 @@ class _NewComicsPageState extends State<NewComicsPage> {
           .all();
       for (int i = 0; i < records.length; i++) {
         final PoolSubscriptionRecord r = records[i];
-        if (r.cover != null && r.cover!.isNotEmpty) continue;
+        if (r.cover != null &&
+            r.cover!.isNotEmpty &&
+            r.coverExt != null &&
+            r.coverExt!.isNotEmpty) {
+          continue;
+        }
         Identity? identity;
         for (final Identity e in identities) {
           final String h = Uri.tryParse(e.host)?.host ?? e.host;
@@ -1167,7 +1172,8 @@ class _NewComicsPageState extends State<NewComicsPage> {
           ),
         );
         try {
-          String? cover;
+          String? cover = r.cover;
+          String? coverExt = r.coverExt;
           String title = r.title;
           int? count = r.count;
           if (r.poolKey.startsWith('pool:')) {
@@ -1181,6 +1187,7 @@ class _NewComicsPageState extends State<NewComicsPage> {
                   ids: [pool.postIds.first],
                 );
                 cover = first.firstOrNull?.preview ?? first.firstOrNull?.sample;
+                coverExt = first.firstOrNull?.ext;
               }
             } on Object {
               final List<Post> first = await client.posts.page(
@@ -1189,6 +1196,7 @@ class _NewComicsPageState extends State<NewComicsPage> {
                 query: {'tags': '${r.poolKey} order:pool'},
               );
               cover = first.firstOrNull?.preview ?? first.firstOrNull?.sample;
+              coverExt = first.firstOrNull?.ext;
             }
           } else if (r.poolKey.startsWith('comic:') ||
               r.poolKey.startsWith('series:')) {
@@ -1198,12 +1206,14 @@ class _NewComicsPageState extends State<NewComicsPage> {
               query: {'tags': '${r.poolKey.replaceAll(' ', '_')} order:id'},
             );
             cover = first.firstOrNull?.preview ?? first.firstOrNull?.sample;
+            coverExt = first.firstOrNull?.ext;
             title = poolSubscriptionTitle(r.poolKey);
           } else {
             final int id = int.tryParse(r.poolKey.split(':').last) ?? 0;
             if (id > 0) {
               final List<Post> first = await client.posts.byIds(ids: [id]);
               cover = first.firstOrNull?.preview ?? first.firstOrNull?.sample;
+              coverExt = first.firstOrNull?.ext;
               final String desc =
                   first.firstOrNull?.description.split('\n').first.trim() ?? '';
               if (desc.isNotEmpty && desc.length <= 120) title = desc;
@@ -1216,6 +1226,7 @@ class _NewComicsPageState extends State<NewComicsPage> {
               title: title,
               artist: r.artist,
               cover: cover,
+              coverExt: coverExt,
               count: count,
               url: r.url,
             );
@@ -1384,23 +1395,29 @@ class _NewComicsPageState extends State<NewComicsPage> {
                                           ),
                                         ),
                                         Expanded(
-                                          child: r.cover == null
-                                              ? const Center(
-                                                  child: Icon(
-                                                    Icons.auto_stories,
-                                                  ),
-                                                )
-                                              : Image.network(
-                                                  r.cover!,
-                                                  fit: BoxFit.cover,
-                                                  width: double.infinity,
-                                                  errorBuilder: (_, _, _) =>
-                                                      const Center(
-                                                        child: Icon(
-                                                          Icons.broken_image,
+                                          child: MediaKindOverlay(
+                                            kind: mediaKindForNames([
+                                              r.coverExt,
+                                              r.cover,
+                                            ]),
+                                            child: r.cover == null
+                                                ? const Center(
+                                                    child: Icon(
+                                                      Icons.auto_stories,
+                                                    ),
+                                                  )
+                                                : Image.network(
+                                                    r.cover!,
+                                                    fit: BoxFit.cover,
+                                                    width: double.infinity,
+                                                    errorBuilder: (_, _, _) =>
+                                                        const Center(
+                                                          child: Icon(
+                                                            Icons.broken_image,
+                                                          ),
                                                         ),
-                                                      ),
-                                                ),
+                                                  ),
+                                          ),
                                         ),
                                         Padding(
                                           padding: const EdgeInsets.all(8),
@@ -1458,15 +1475,20 @@ class _NewComicsPageState extends State<NewComicsPage> {
                                         ),
                                       ),
                                       Expanded(
-                                        child: item.post.preview == null
-                                            ? const Center(
-                                                child: Icon(Icons.auto_stories),
-                                              )
-                                            : Image.network(
-                                                item.post.preview!,
-                                                fit: BoxFit.cover,
-                                                width: double.infinity,
-                                              ),
+                                        child: MediaKindOverlay(
+                                          kind: postMediaKind(item.post),
+                                          child: item.post.preview == null
+                                              ? const Center(
+                                                  child: Icon(
+                                                    Icons.auto_stories,
+                                                  ),
+                                                )
+                                              : Image.network(
+                                                  item.post.preview!,
+                                                  fit: BoxFit.cover,
+                                                  width: double.infinity,
+                                                ),
+                                        ),
                                       ),
                                       Padding(
                                         padding: const EdgeInsets.all(8),

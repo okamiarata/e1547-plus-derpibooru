@@ -223,7 +223,17 @@ class _WorksPageState extends State<WorksPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: TransparentAppBar(
-        child: DefaultAppBar(title: Text(widget.title)),
+        child: DefaultAppBar(
+          title: Text(widget.title),
+          actions: [
+            SectionFoldersButton(
+              section: widget.kinds.contains(StudioWorkKind.project)
+                  ? 'projects'
+                  : 'requests',
+              label: widget.title,
+            ),
+          ],
+        ),
       ),
       // Sections keep the menu button: the drawer lives on this page.
       drawer: const RouterDrawer(),
@@ -2488,6 +2498,14 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
       if (work.id == null) {
         final int newId = await _repository.insertWork(work);
         await ContentMarks.instance.setElementNsfw('work:$newId', _nsfw);
+        if (mounted) {
+          await chooseImportFolder(
+            context,
+            section: _kind == StudioWorkKind.project ? 'projects' : 'requests',
+            label: _kind == StudioWorkKind.project ? 'Projects' : 'Requests',
+            itemId: '$newId',
+          );
+        }
       } else {
         await _repository.updateWork(work);
         if (work.id != null)

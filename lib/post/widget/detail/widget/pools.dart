@@ -7,17 +7,21 @@ import 'package:e1547/shared/shared.dart';
 import 'package:e1547/tag/tag.dart';
 import 'package:flutter/material.dart';
 
-Widget _poolCover(String? url) => url == null
+Widget _poolCover(String? url, {MediaKind kind = MediaKind.image}) =>
+    url == null
     ? const Icon(Icons.auto_stories)
     : ClipRRect(
         borderRadius: BorderRadius.circular(4),
-        child: Image.network(
-          url,
-          width: 56,
-          height: 56,
-          fit: BoxFit.cover,
-          headers: mediaHttpHeaders(url),
-          errorBuilder: (_, _, _) => const Icon(Icons.auto_stories),
+        child: MediaKindOverlay(
+          kind: kind,
+          child: Image.network(
+            url,
+            width: 56,
+            height: 56,
+            fit: BoxFit.cover,
+            headers: mediaHttpHeaders(url),
+            errorBuilder: (_, _, _) => const Icon(Icons.auto_stories),
+          ),
         ),
       );
 
@@ -54,7 +58,10 @@ class PoolDisplay extends StatelessWidget {
         children: [
           const RelationHeader(title: 'Pools'),
           ListTile(
-            leading: _poolCover(post.preview ?? post.sample),
+            leading: _poolCover(
+              post.preview ?? post.sample,
+              kind: postMediaKind(post),
+            ),
             title: Text(pool.name, maxLines: 2),
             subtitle: Text(
               pool.postCount > 0
@@ -90,7 +97,10 @@ class PoolDisplay extends StatelessWidget {
         children: [
           const RelationHeader(title: 'Pools'),
           ListTile(
-            leading: _poolCover(post.preview ?? post.sample),
+            leading: _poolCover(
+              post.preview ?? post.sample,
+              kind: postMediaKind(post),
+            ),
             title: Text(
               post.description.split('\n').first.trim().isEmpty
                   ? 'FurAffinity pool'
@@ -230,9 +240,11 @@ class PoolRelationTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final Client client = context.watch<Client>();
-    void open() => Navigator.of(
-      context,
-    ).push(MaterialPageRoute(builder: (context) => PoolLoadingPage(id)));
+    void open() => Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => preserveClientRoute(context, PoolLoadingPage(id)),
+      ),
+    );
 
     return QueryBuilder(
       query: client.pools.useGet(id: id),

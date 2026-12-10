@@ -38,12 +38,16 @@ class PostDetail extends StatelessWidget {
                 tag: PostLinking.getPostLink(summary.id),
                 content: FittedContent(
                   fit: BoxFit.contain,
-                  aspectRatio: summary.width / summary.height,
+                  aspectRatio: summary.safeAspectRatio,
                 ),
-                child: PostImageWidget(
-                  post: summary,
-                  size: PostImageSize.sample,
-                  fit: BoxFit.cover,
+                child: MediaKindOverlay(
+                  kind: postMediaKind(summary),
+                  prominentVideo: true,
+                  child: PostImageWidget(
+                    post: summary,
+                    size: PostImageSize.sample,
+                    fit: BoxFit.cover,
+                  ),
                 ),
               ),
             ),
@@ -59,7 +63,10 @@ class PostDetail extends StatelessWidget {
                 } else {
                   Navigator.of(context).push(
                     DismissRoute<void>(
-                      builder: (context) => PostFullscreen(post: post),
+                      builder: (_) => preserveClientRoute(
+                        context,
+                        PostFullscreen(post: post),
+                      ),
                     ),
                   );
                 }

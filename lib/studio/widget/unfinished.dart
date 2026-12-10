@@ -58,7 +58,12 @@ class _UnfinishedPageState extends State<UnfinishedPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: const TransparentAppBar(
-        child: DefaultAppBar(title: Text('Unfinished')),
+        child: DefaultAppBar(
+          title: Text('Unfinished'),
+          actions: [
+            SectionFoldersButton(section: 'unfinished', label: 'Unfinished'),
+          ],
+        ),
       ),
       // Sections keep the menu button: the drawer lives on this page.
       drawer: const RouterDrawer(),

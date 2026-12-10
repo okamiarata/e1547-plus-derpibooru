@@ -93,6 +93,10 @@ class _ContactListPageState extends State<ContactListPage> {
         child: DefaultAppBar(
           title: const Text('Contact List'),
           actions: [
+            const SectionFoldersButton(
+              section: 'contacts',
+              label: 'Contact List',
+            ),
             IconButton(
               icon: const Icon(Icons.add),
               tooltip: 'Add a contact',

@@ -196,11 +196,13 @@ class _PostDetailGalleryState extends State<PostDetailGallery>
   ) {
     final params = context.read<PostParamsController>();
     final filter = context.read<PostFilter?>();
+    final Client? client = context.read<Client?>();
     Navigator.of(context).push(
       DismissRoute<void>(
         builder: (context) => PostRouteScope(
           params: params,
           filter: filter,
+          client: client,
           child: PostFullscreenGallery(
             initialPostId: post.id,
             onPageSettled: pageController.jumpToPage,
@@ -225,12 +227,8 @@ void pushPostGallery(
         child: PostRouteScope(
           params: null,
           filter: filter,
-          child: client == null
-              ? PostDetailGallery(initialPostId: initialPostId)
-              : Provider<Client>.value(
-                  value: client,
-                  child: PostDetailGallery(initialPostId: initialPostId),
-                ),
+          client: client,
+          child: PostDetailGallery(initialPostId: initialPostId),
         ),
       ),
     ),

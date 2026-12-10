@@ -86,7 +86,10 @@ class _DeviantArtCollectionsPageState extends State<DeviantArtCollectionsPage> {
   void _openSearch(String tags) {
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (context) => PostsPage(params: PostParams(tags: tags)),
+        builder: (_) => preserveClientRoute(
+          context,
+          PostsPage(params: PostParams(tags: tags)),
+        ),
       ),
     );
   }
@@ -96,14 +99,17 @@ class _DeviantArtCollectionsPageState extends State<DeviantArtCollectionsPage> {
     return ListTile(
       leading: previewUrl == null
           ? Icon(collection ? Icons.favorite_border : Icons.folder_outlined)
-          : CachedNetworkImage(
-              imageUrl: previewUrl,
-              cacheManager: DefaultCacheManager(),
-              width: 48,
-              height: 48,
-              fit: BoxFit.cover,
-              errorWidget: (context, url, error) => Icon(
-                collection ? Icons.favorite_border : Icons.folder_outlined,
+          : MediaKindOverlay(
+              kind: mediaKindForName(previewUrl),
+              child: CachedNetworkImage(
+                imageUrl: previewUrl,
+                cacheManager: DefaultCacheManager(),
+                width: 48,
+                height: 48,
+                fit: BoxFit.cover,
+                errorWidget: (context, url, error) => Icon(
+                  collection ? Icons.favorite_border : Icons.folder_outlined,
+                ),
               ),
             ),
       title: Text(folder.name),

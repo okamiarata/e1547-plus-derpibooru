@@ -1276,7 +1276,7 @@ class _PostBlockTileState extends State<_PostBlockTile> {
 /// the feed's post card).
 double _postAspect(Post post) {
   if (post.height <= 0) return 1;
-  return max(post.width / post.height, 0.9);
+  return max(post.safeAspectRatio, 0.9);
 }
 
 /// A compact post card: icon + title + subtitle, no raw URL.
@@ -1695,7 +1695,16 @@ class _FolderBlockTile extends StatelessWidget {
                     ),
                   ),
             child: ListTile(
-              leading: const Icon(Icons.folder_outlined),
+              leading: folder?.cover == null
+                  ? const Icon(Icons.folder_outlined)
+                  : SizedBox(
+                      width: 56,
+                      height: 56,
+                      child: CoverImage(
+                        image: folder!.cover!,
+                        interactive: false,
+                      ),
+                    ),
               title: Text(folder?.title ?? 'Folder'),
               subtitle: Text(
                 'Folder · ${folder?.section ?? section ?? ''} · '

@@ -687,9 +687,8 @@ class PostClient {
   /// of the FurAffinity feed source, which derives its per-author
   /// cursors from this stream, and of the viewer Timeline on
   /// FurAffinity. It is NOT the Gallery home: the empty Gallery
-  /// search is global Recent Submissions (see
-  /// [_furAffinityRecentSubmissions]), like every other source's
-  /// home. Signed-in guards included: FurAffinity has no guest
+  /// search is the all-types search route, like every other
+  /// source's home. Signed-in guards included: FurAffinity has no guest
   /// browsing, so a guest or session-less call throws
   /// [UnsupportedError] instead of returning an empty feed that
   /// looks like "no results".
@@ -712,49 +711,16 @@ class PostClient {
     );
   }
 
-  /// Global Recent Submissions (`/browse/`), the empty Gallery
-  /// home on FurAffinity. Browse paginates by page number; new
-  /// submissions landing mid-scroll shift the windows, so pages
-  /// are deduped by submission id like search. The rating flags
-  /// follow the same rule as search — all three unless the
-  /// account's own site settings restrict them — so the home
-  /// never silently hides Mature/Adult from an account allowed
-  /// to see them.
-  Future<List<Post>> _furAffinityRecentSubmissions({
-    int? page,
-    int? limit,
-    CancelToken? cancelToken,
-  }) async {
-    final int browsePage = page ?? 1;
-    final Set<int> seen = _faSearchSeenIds.putIfAbsent(
-      'recent-submissions',
-      () => {},
-    );
-    if (browsePage == 1) seen.clear();
-    final Document doc = await _faGetDocument(
-      '/browse/',
-      queryParameters: {
-        'cat': 0,
-        'atype': 0,
-        'species': 0,
-        'rating_general': 1,
-        'rating_mature': 1,
-        'rating_adult': 1,
-        'per_page': min(limit ?? 48, 72),
-        'page': browsePage,
-      },
-      cancelToken: cancelToken,
-    );
-    return dedupeFaPosts(
-      seen,
-      furAffinityListPage(doc, baseUrl: _faBaseUrl).posts,
-    );
-  }
-
   /// FurAffinity search: `GET /search/` with the translated query.
   ///
-  /// An empty query is the Gallery home instead: global Recent
-  /// Submissions (`/browse/`), paginated by page number. Watched
+  /// An empty query is the Gallery home: the same search route
+  /// with every type checkbox on (art, music, flash, story,
+  /// photo, poetry, video), newest first. `/browse/` cannot serve as
+  /// the all-types home: its single `cat` select is one category
+  /// (visual art by default), so writing/music/video/flash never
+  /// appeared and the Reading/Music/Web chips filtered a visual
+  /// page down to "No posts". A `type:` token from the content
+  /// type bar narrows the checkboxes server-side. Watched
   /// submissions stay in the Timeline and the Feeds FurAffinity
   /// feed ([furAffinityHomeFeed]).
   Future<List<Post>> _searchFurAffinity({
@@ -764,13 +730,6 @@ class PostClient {
     CancelToken? cancelToken,
   }) async {
     final String tags = query?['tags'] ?? '';
-    if (tags.trim().isEmpty) {
-      return _furAffinityRecentSubmissions(
-        page: page,
-        limit: limit,
-        cancelToken: cancelToken,
-      );
-    }
     // Search pages are numbered, not linked: new submissions
     // landing mid-scroll shift results between pages, so the
     // page is deduped by submission id against the earlier pages
@@ -781,7 +740,7 @@ class PostClient {
     final Document doc = await _faGetDocument(
       '/search/',
       queryParameters: {
-        ...furAffinitySearchParams(tags),
+        ...furAffinitySearchParams(tags, nsfwHidden: nsfwHiddenSwitch.value),
         'page': searchPage,
         // The search form's page size is 72.
         'perpage': min(limit ?? 72, 72),
@@ -1042,7 +1001,9 @@ class PostClient {
           // The detail endpoint can return a blurred mature
           // variant even with mature_content=true; never let it
           // degrade media already listed through OAuth.
-          if (listPost != null && listPost.file != null) {
+          if (listPost != null &&
+              listPost.file != null &&
+              listPost.ext == post.ext) {
             post = post.copyWith(
               file: listPost.file,
               sample: listPost.sample,
@@ -1236,7 +1197,8 @@ class PostClient {
     if (_isFurAffinity) {
       // FurAffinity list items have no file URL (the thumb stands
       // in for it), so the file-null filter would drop the whole
-      // page: only Flash posts are filtered out here.
+      // page. Flash stays too: it shows as web content
+      // (thumbnail + planet, opens externally).
       return _search(
         page: page,
         limit: limit,
@@ -1555,9 +1517,9 @@ class PostClient {
       .toList();
 
   /// FurAffinity list filter: list items have no file URL by design
-  /// (the thumb stands in for it), so only Flash posts are dropped.
-  List<Post> _filterFurAffinity(List<Post> posts) =>
-      posts.whereNot((post) => post.ext == 'swf').toList();
+  /// (the thumb stands in for it), and every served type stays —
+  /// image/photography, writing, music and flash alike.
+  List<Post> _filterFurAffinity(List<Post> posts) => posts;
 
   /// Twitter pages keep text-only tweets (no file): only Flash
   /// posts are filtered out, like [_filterFurAffinity].
@@ -1575,7 +1537,11 @@ class PostClient {
       for (final int id in ids) {
         try {
           found.add(await get(id: id, cancelToken: cancelToken));
-        } on Object catch (_) {
+        } on Object catch (e) {
+          // A network/DNS failure is not an unavailable post:
+          // surface it instead of returning an empty batch that
+          // the loader would cache as a permanent miss.
+          if (isNetworkError(e)) rethrow;
           continue;
         }
       }
@@ -1586,7 +1552,11 @@ class PostClient {
       for (final int id in ids) {
         try {
           found.add(await get(id: id, cancelToken: cancelToken));
-        } on Object catch (_) {
+        } on Object catch (e) {
+          // A network/DNS failure is not an unavailable post:
+          // surface it instead of returning an empty batch that
+          // the loader would cache as a permanent miss.
+          if (isNetworkError(e)) rethrow;
           continue;
         }
       }
@@ -1611,7 +1581,11 @@ class PostClient {
       for (final int id in ids) {
         try {
           found.add(await get(id: id, cancelToken: cancelToken));
-        } on Object catch (_) {
+        } on Object catch (e) {
+          // A network/DNS failure is not an unavailable post:
+          // surface it instead of returning an empty batch that
+          // the loader would cache as a permanent miss.
+          if (isNetworkError(e)) rethrow;
           continue;
         }
       }
@@ -1625,7 +1599,11 @@ class PostClient {
       for (final int id in ids) {
         try {
           found.add(await get(id: id, cancelToken: cancelToken));
-        } on Object catch (_) {
+        } on Object catch (e) {
+          // A network/DNS failure is not an unavailable post:
+          // surface it instead of returning an empty batch that
+          // the loader would cache as a permanent miss.
+          if (isNetworkError(e)) rethrow;
           continue;
         }
       }
@@ -1641,7 +1619,11 @@ class PostClient {
       for (final int id in ids) {
         try {
           found.add(await get(id: id, cancelToken: cancelToken));
-        } on Object catch (_) {
+        } on Object catch (e) {
+          // A network/DNS failure is not an unavailable post:
+          // surface it instead of returning an empty batch that
+          // the loader would cache as a permanent miss.
+          if (isNetworkError(e)) rethrow;
           continue;
         }
       }
@@ -2583,6 +2565,66 @@ class PostClient {
       } on DeviantArtException catch (e) {
         throw UnsupportedError(e.message);
       }
+    }
+
+    final bool deviantArtImage = deviantArtHasImageType(tags);
+    final bool deviantArtReading = deviantArtHasReadingType(tags);
+    final bool deviantArtVideo = deviantArtHasVideoType(tags);
+    if (deviantArtImage || deviantArtReading || deviantArtVideo) {
+      // Existing Gallery Image/Reading/Video on DeviantArt use
+      // Okami's predefined searches merged (2026-12-09), not
+      // one AND query: run each route's RSS page and
+      // interleave them, dropping duplicates. Text search
+      // stays on RSS signed in or guest, exactly like a typed
+      // search.
+      final int offset = (pageNumber - 1) * deviantArtRssPageSize;
+      final List<List<Post>> pages = [];
+      final List<String> queries = [
+        if (deviantArtImage) ...deviantArtImageSearchQueries(tags),
+        if (deviantArtReading) ...deviantArtReadingSearchQueries(tags),
+        if (deviantArtVideo) ...deviantArtVideoSearchQueries(tags),
+      ];
+      for (final String q in queries) {
+        pages.add(
+          await _fetchDeviantArtRss({
+            'type': 'deviation',
+            'q': 'sort:time $q meta:all',
+            'offset': offset,
+          }, cancelToken: cancelToken),
+        );
+      }
+      final List<Post> merged = [];
+      final Set<int> seen = {};
+      final int longest = pages.fold(
+        0,
+        (value, page) => page.length > value ? page.length : value,
+      );
+      for (int i = 0; i < longest; i++) {
+        for (final List<Post> page in pages) {
+          if (i < page.length && seen.add(page[i].id)) {
+            merged.add(page[i]);
+          }
+        }
+      }
+      if (deviantArtReading && !deviantArtImage && !deviantArtVideo) {
+        return merged.where((post) => post.ext == 'txt').toList();
+      }
+      if (deviantArtVideo && !deviantArtImage && !deviantArtReading) {
+        return merged
+            .where(
+              (post) => const {
+                'mp4',
+                'webm',
+                'mov',
+                'mkv',
+                'avi',
+                'm3u8',
+                'gif',
+              }.contains(post.ext),
+            )
+            .toList();
+      }
+      return merged;
     }
 
     final DeviantArtSearchQuery translated = deviantArtSearchQuery(tags);
@@ -3573,18 +3615,10 @@ class PostClient {
           categoryError = error;
         }
       }
-      if (merged.isEmpty && categoryError != null) {
-        throw categoryError;
-      }
-      final parsed = (
-        posts: merged,
-        hasNextPage: merged.isNotEmpty,
-        foundList: true,
-      );
-      for (final Post post in parsed.posts) {
+      for (final Post post in merged) {
         _soFurryPosts[post.id] = post;
       }
-      return parsed.posts
+      final List<Post> pagePosts = merged
           .where(
             (post) =>
                 translated.rating == null ||
@@ -3593,6 +3627,16 @@ class PostClient {
           .where((post) => !translated.writingOnly || post.ext == 'txt')
           .where((post) => seen.add(post.id))
           .toList();
+      if (pagePosts.isEmpty && categoryError != null) {
+        // A continuation page that fails (or only repeats
+        // what is already shown) must not banner over the
+        // results already on screen (Hot Web, 2026-12-09:
+        // one tile + browse/search error). The first page
+        // still reports the honest error.
+        if (pageNumber > 1 && seen.isNotEmpty) return const [];
+        throw categoryError;
+      }
+      return pagePosts;
     }
     final String tab = switch (translated.kind) {
       SoFurryQueryKind.likes => 'likes',
@@ -3601,7 +3645,7 @@ class PostClient {
     };
     final String key =
         '$tab|$handle|${translated.folderId}|${translated.rating}|'
-        '${translated.writingOnly}';
+        '${translated.writingOnly}|${translated.categories.join(',')}';
     final Set<int> seen = _soFurrySeenIds.putIfAbsent(key, () => {});
     if (pageNumber <= 1) seen.clear();
     // /api/profile is a sofurry.com web route (gallery-dl
@@ -3664,10 +3708,31 @@ class PostClient {
       }
     }
     parsed ??= await profileTabPage();
-    for (final Post post in parsed.posts) {
+    // The type chip on an author/likes/folder grid carries
+    // its category locally (the profile route has no
+    // category parameter): keep only posts the parser
+    // classified as that kind, so a JPG cover never reads
+    // as music/reading/web just because the chip is on.
+    List<Post> profilePosts = parsed.posts;
+    if (translated.categories.isNotEmpty) {
+      final Set<GalleryContentType> wanted = {
+        for (final String category in translated.categories)
+          switch (category) {
+            'video' => GalleryContentType.video,
+            'music' => GalleryContentType.music,
+            'writing' => GalleryContentType.reading,
+            'threedee' || 'games' => GalleryContentType.web,
+            _ => GalleryContentType.image,
+          },
+      };
+      profilePosts = profilePosts
+          .where((post) => wanted.contains(post.contentType))
+          .toList();
+    }
+    for (final Post post in profilePosts) {
       _soFurryPosts[post.id] = post;
     }
-    return parsed.posts
+    return profilePosts
         .where(
           (post) =>
               translated.rating == null ||
@@ -3867,14 +3932,17 @@ class PostClient {
 
   /// Website-session like/favorite through a form the site
   /// itself served on the detail page. No guessed endpoints,
-  /// never `/api/`, cookies only to the site's own hosts, and
-  /// success is only reported when the re-read detail page
-  /// confirms the new state (opposite toggle or state marker).
+  /// cookies only to the site's own hosts, and success is
+  /// only reported when the re-read detail page confirms the
+  /// new state (opposite toggle or state marker). Same-site
+  /// `/api/` form actions are accepted only for official
+  /// presets ([allowApiForms], SoFurry), never Custom Hosts.
   Future<void> _webFormSetFavorite({
     required String detailUrl,
     required bool want,
     required String siteName,
     String? cookie,
+    bool allowApiForms = false,
     Future<bool?> Function()? verifyState,
     List<String> keywords = const [
       'like',
@@ -3882,6 +3950,8 @@ class PostClient {
       'favourite',
       'bookmark',
       'save',
+      'heart',
+      'upvote',
     ],
   }) async {
     Future<String> fetchDetail() async {
@@ -3911,16 +3981,17 @@ class PostClient {
       html,
       baseUrl: detailUrl,
       keywords: keywords,
+      allowApiForms: allowApiForms,
     );
     final WebSessionForm? form = pickWebSessionToggleForm(forms, want: want);
     if (form == null) {
       throw UnsupportedError(
         'Your $siteName website session is connected, but the '
-        'detail page served no verifiable '
+        'detail page served no server-rendered '
         '${want ? 'like/favorite' : 'unlike/unfavorite'} form '
-        'the app can submit safely (no guessed routes, never '
-        '/api/). Use the button on $siteName instead; reading '
-        'with your session still works.',
+        'or toggle link the app can submit safely (no guessed '
+        'routes). Use the button on $siteName instead; '
+        'reading with your session still works.',
       );
     }
     final Response response = form.isPost
@@ -3966,6 +4037,7 @@ class PostClient {
       after,
       baseUrl: detailUrl,
       keywords: keywords,
+      allowApiForms: allowApiForms,
     );
     final WebSessionForm? opposite = pickWebSessionToggleForm(
       afterForms,
@@ -4036,6 +4108,10 @@ class PostClient {
       detailUrl: soFurryPostUrl(ref.submissionId),
       want: like,
       siteName: 'SoFurry',
+      // Official preset: a same-site /api/ action is only
+      // submitted when SoFurry itself served it as the
+      // detail page's like form; never guessed.
+      allowApiForms: true,
       cookie: cookie,
       verifyState: () async {
         final Response response = await dio.get(

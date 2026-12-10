@@ -1,4 +1,3 @@
-import 'package:e1547/app/app.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
@@ -8,8 +7,6 @@ IconData _postUnavailableIcon(BuildContext context) =>
     context.watch<Client>().hasLogin ? Icons.hide_image_outlined : Icons.lock;
 
 const IconData _postDeletedIcon = Icons.delete;
-
-const IconData _postUnsupportedIcon = Icons.open_in_new;
 
 /// FurAffinity list items have no full file URL by design: the
 /// thumbnail in `sample`/`preview` is the image to show until the
@@ -22,6 +19,14 @@ bool _hasFurAffinityThumbnail(BuildContext context, PostSummary post) =>
 
 IconData? postFileIcon(BuildContext context, PostSummary post) {
   if (post.isDeleted) return _postDeletedIcon;
+  // Reading/audio posts legitimately have no image file:
+  // their tile shows cover -> author profile -> source icon,
+  // never the unavailable/broken-image placeholder.
+  if (post.ext == 'txt' ||
+      post.type == PostType.audio ||
+      post.type == PostType.unsupported) {
+    return null;
+  }
   if (post.file == null) {
     return _hasFurAffinityThumbnail(context, post)
         ? null
@@ -51,16 +56,15 @@ class PostImageOverlay extends StatelessWidget {
       }
 
       if (!_hasFurAffinityThumbnail(context, post)) {
-        // A text-only post (Bluesky/Twitter/Reddit) is not
-        // unavailable: it simply has no image. Show its text,
-        // no placeholder.
-        if (post.ext == 'txt') {
-          return Padding(
-            padding: const EdgeInsets.all(16),
-            child: Text(
-              post.description.isEmpty ? 'Text post' : post.description,
-            ),
-          );
+        // A text-only post (DeviantArt/SoFurry/FurAffinity
+        // reading, Bluesky/Twitter/Reddit) is not unavailable:
+        // it simply has no image file. Show its cover/profile/
+        // source visual; the text itself is in the description
+        // and Read flow below.
+        if (post.ext == 'txt' ||
+            post.type == PostType.audio ||
+            post.type == PostType.unsupported) {
+          return builder(context);
         }
         return IconMessage(
           title: const Text('Post is unavailable'),
@@ -77,19 +81,9 @@ class PostImageOverlay extends StatelessWidget {
       );
     }
 
-    if (post.file != null && post.type == PostType.unsupported) {
-      return IconMessage(
-        title: Text('${post.ext} files are not supported'),
-        icon: const Icon(_postUnsupportedIcon),
-        action: Padding(
-          padding: const EdgeInsets.all(4),
-          child: TextButton(
-            onPressed: () async => launch(post.file!),
-            child: const Text('Open'),
-          ),
-        ),
-      );
-    }
+    // Web/Flash/3D posts show their cover with the planet
+    // sign; the detail actions carry the Open-in-browser
+    // button. Never a bare unsupported message over black.
 
     return builder(context);
   }

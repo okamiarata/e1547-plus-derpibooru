@@ -13,6 +13,29 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 
+/// Kind of a post for badges/play signs, classified by the real
+/// file/extension first so a video with a JPG thumbnail (or a
+/// container this platform cannot play) still reads as video.
+MediaKind postMediaKind(PostSummary post) {
+  // Reading posts carry a JPG cover/avatar: the ext wins, so
+  // the corner sign is the book, never the image icon.
+  if (post.ext == 'txt') return MediaKind.book;
+  final MediaKind kind = mediaKindForNames([
+    post.ext,
+    post.file,
+    post.sample,
+    post.preview,
+  ]);
+  return kind == MediaKind.file
+      ? switch (post.type) {
+          PostType.video => MediaKind.video,
+          PostType.audio => MediaKind.audio,
+          PostType.image => MediaKind.image,
+          PostType.unsupported => MediaKind.web,
+        }
+      : kind;
+}
+
 class PostImageTile extends StatelessWidget {
   const PostImageTile({
     super.key,
@@ -24,6 +47,7 @@ class PostImageTile extends StatelessWidget {
     this.onTap,
     this.bottomBar,
     this.rectangular = false,
+    this.prominentVideo = false,
   });
 
   final Post post;
@@ -36,6 +60,10 @@ class PostImageTile extends StatelessWidget {
 
   /// Square corners (pool reader pages): no cut corners.
   final bool rectangular;
+
+  /// Large reader page: a video also gets a centered play sign,
+  /// not only the corner badge.
+  final bool prominentVideo;
 
   @override
   Widget build(BuildContext context) {
@@ -72,12 +100,18 @@ class PostImageTile extends StatelessWidget {
                       tag: post.link,
                       content: FittedContent(
                         fit: fit ?? BoxFit.cover,
-                        aspectRatio: post.width / post.height,
+                        aspectRatio: post.safeAspectRatio,
                       ),
                       child: _videoPreview(post)
                           ? PostVideoThumbnail(
                               post: post,
                               fit: fit ?? BoxFit.cover,
+                            )
+                          : post.type == PostType.video && !_hasImageCover(post)
+                          ? PostAudioCover(
+                              post: post,
+                              fit: fit ?? BoxFit.cover,
+                              fallbackIcon: Icons.play_arrow,
                             )
                           : post.type == PostType.audio
                           ? PostAudioCover(post: post, fit: fit ?? BoxFit.cover)
@@ -91,7 +125,7 @@ class PostImageTile extends StatelessWidget {
                           ? PostAudioCover(
                               post: post,
                               fit: fit ?? BoxFit.cover,
-                              fallbackIcon: Icons.public,
+                              fallbackIcon: mediaKindIcon(postMediaKind(post)),
                             )
                           : PostImageWidget(
                               post: post,
@@ -108,6 +142,25 @@ class PostImageTile extends StatelessWidget {
               ],
             ),
             Positioned(top: 0, right: 0, child: PostImageTag(post: post)),
+            if (prominentVideo && postMediaKind(post) == MediaKind.video)
+              const Positioned.fill(
+                child: IgnorePointer(
+                  child: Center(
+                    child: Material(
+                      color: Colors.black38,
+                      shape: CircleBorder(),
+                      child: Padding(
+                        padding: EdgeInsets.all(10),
+                        child: Icon(
+                          Icons.play_arrow,
+                          color: Colors.white,
+                          size: 54,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             if (onTap != null)
               Material(
                 type: MaterialType.transparency,
@@ -127,20 +180,7 @@ class PostImageTag extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (post.ext == 'gif') {
-      return const ColoredBox(
-        color: Colors.black12,
-        child: Icon(Icons.gif, color: Colors.white),
-      );
-    }
-    return MediaKindBadge(
-      kind: switch (post.type) {
-        PostType.video => MediaKind.video,
-        PostType.audio => MediaKind.audio,
-        PostType.image => MediaKind.image,
-        _ => mediaKindForName(post.ext),
-      },
-    );
+    return MediaKindBadge(kind: postMediaKind(post));
   }
 }
 
@@ -246,6 +286,31 @@ class PostInfoBar extends StatelessWidget {
 /// widget cannot decode those, so the tile shows a paused video
 /// thumbnail instead. Posts with a static preview keep the image
 /// path.
+bool _hasImageCover(PostSummary post) {
+  bool imageLike(String? url) {
+    if (url == null || url.isEmpty) return false;
+    final String path = Uri.tryParse(url)?.path.toLowerCase() ?? '';
+    return !const {
+      '.mp3',
+      '.ogg',
+      '.oga',
+      '.opus',
+      '.wav',
+      '.flac',
+      '.m4a',
+      '.aac',
+      '.mp4',
+      '.webm',
+      '.mov',
+      '.mkv',
+      '.avi',
+      '.m3u8',
+    }.any(path.endsWith);
+  }
+
+  return imageLike(post.preview) || imageLike(post.sample);
+}
+
 bool _videoPreview(PostSummary post) {
   final String? preview = post.preview;
   return post.type == PostType.video &&
@@ -257,6 +322,7 @@ void defaultPushPostDetail(BuildContext context, Post post) {
   int? cacheSize = context.read<ImageCacheSize>().size;
   final params = context.read<PostParamsController?>();
   final filter = context.read<PostFilter?>();
+  final Client? client = context.read<Client?>();
   // FurAffinity list items carry only the thumb: opening the detail
   // must fetch the full submission first (full file, real size,
   // tags, fav state), so push the loading page instead of the
@@ -273,6 +339,7 @@ void defaultPushPostDetail(BuildContext context, Post post) {
         child: PostRouteScope(
           params: params,
           filter: filter,
+          client: client,
           child: params != null
               ? PostDetailGallery(initialPostId: post.id)
               : PostDetail(post: post),
@@ -369,7 +436,7 @@ class _PostComicTileState extends State<PostComicTile> {
   Widget build(BuildContext context) {
     final Post post = widget.post;
     final double aspect =
-        _intrinsicAspect ?? (post.height > 0 ? post.width / post.height : 1);
+        _intrinsicAspect ?? (post.height > 0 ? post.safeAspectRatio : 1);
     return AspectRatio(
       aspectRatio: aspect,
       child: PostImageTile(
@@ -379,6 +446,7 @@ class _PostComicTileState extends State<PostComicTile> {
             : PostImageSize.file,
         fit: BoxFit.contain,
         rectangular: true,
+        prominentVideo: true,
         withLowRes: true,
         showProgress: false,
         onTap: () => defaultPushPostDetail(context, post),
@@ -535,10 +603,11 @@ class PostFeedTile extends StatelessWidget {
     Widget image() {
       final params = context.read<PostParamsController?>();
       final filter = context.read<PostFilter?>();
+      final Client? client = context.read<Client?>();
       return ConstrainedBox(
         constraints: const BoxConstraints(maxHeight: 400),
         child: AspectRatio(
-          aspectRatio: max(post.width / post.height, 0.9),
+          aspectRatio: max(post.safeAspectRatio, 0.9),
           child: PostImageTile(
             post: post,
             onTap: () => Navigator.of(context).push(
@@ -548,6 +617,7 @@ class PostFeedTile extends StatelessWidget {
                   child: PostRouteScope(
                     params: params,
                     filter: filter,
+                    client: client,
                     child: params != null
                         ? PostFullscreenGallery(initialPostId: post.id)
                         : PostFullscreen(post: post),

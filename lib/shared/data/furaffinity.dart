@@ -212,11 +212,30 @@ Future<void Function()> furAffinityRequestGate({
 /// - A leading `~` (e621 OR) is dropped: the site has no per-token
 ///   OR, and `@keywords` ANDs its tokens, so an OR search becomes
 ///   an AND search (documented approximation, see FURAFFINITY.md).
+/// - `type:image|video|music|reading|web|all` (the Gallery
+///   content-type bar) restricts the search form's type
+///   checkboxes: image is art+photo, reading is story+poetry,
+///   video is video, web is flash. Without a type token all
+///   seven checkboxes stay on, so writing, music, video,
+///   photography and flash are never silently dropped.
 /// - Any other `name:value` metatag (`id:`, `pool:`, `fav:`,
 ///   `status:`, `parent:`) is dropped: it matches nothing on the
 ///   site, and leaving it in `q` would empty the search.
-Map<String, String> furAffinitySearchParams(String tags) {
+Map<String, String> furAffinitySearchParams(
+  String tags, {
+  bool nsfwHidden = false,
+}) {
   final Set<String> ratings = {'general', 'mature', 'adult'};
+  const Set<String> allTypes = {
+    'art',
+    'music',
+    'flash',
+    'story',
+    'photo',
+    'poetry',
+    'video',
+  };
+  Set<String>? types;
   String orderBy = 'date';
   String orderDirection = 'desc';
   String? author;
@@ -268,6 +287,22 @@ Map<String, String> furAffinitySearchParams(String tags) {
       }
       continue;
     }
+    if (body.startsWith('type:')) {
+      final Set<String> selected = switch (body.substring(5)) {
+        'image' => {'art', 'photo'},
+        'video' => {'video'},
+        'music' => {'music'},
+        'reading' => {'story', 'poetry'},
+        'web' => {'flash'},
+        'all' => allTypes,
+        final String single when allTypes.contains(single) => {single},
+        _ => const <String>{},
+      };
+      if (selected.isNotEmpty) {
+        types = {...?types, ...selected};
+      }
+      continue;
+    }
     if (body.startsWith('score:')) continue;
     if (body.startsWith('uploader:')) {
       author = body.substring('uploader:'.length);
@@ -284,27 +319,27 @@ Map<String, String> furAffinitySearchParams(String tags) {
   if (keywords.isNotEmpty) {
     operators.add('@keywords ${keywords.join(' ')}');
   }
+  // NSFW off: Adult is excluded ephemerally in this request
+  // only; the account's own site settings are never touched.
+  if (nsfwHidden) ratings.remove('adult');
+  final bool typeFeed = operators.isEmpty;
   return {
-    'q': operators.join(' '),
+    // A type-only feed (Okami's Reading URL, 2026-12-09) is
+    // `q=all` with the type checkboxes and page/perpage/order/
+    // rating params; a keyword search keeps @keywords/@lower.
+    'q': typeFeed ? 'all' : operators.join(' '),
     'order-by': orderBy,
     'order-direction': orderDirection,
-    // No date restriction: the site's form defaults to a range,
-    // but a tag search must not silently hide old submissions.
+    // No date restriction (the photo feed sends range=all too):
+    // the site's form defaults to a range, but a feed/search
+    // must not silently hide old submissions.
     'range': 'all',
-    'mode': 'extended',
+    if (!typeFeed) 'mode': 'extended',
     for (final String rating in ratings) 'rating-$rating': '1',
-    // The site's search form always sends all six type checkboxes
-    // on by default; without them the search misses submissions
-    // (round 24 FA diff vs Ceylo).
-    for (final String type in [
-      'art',
-      'music',
-      'flash',
-      'story',
-      'photo',
-      'poetry',
-    ])
-      'type-$type': '1',
+    // The site's search form sends its type checkboxes; without
+    // them the search misses submissions (round 24 FA diff vs
+    // Ceylo). Default is all seven; a type: token narrows them.
+    for (final String type in types ?? allTypes) 'type-$type': '1',
   };
 }
 

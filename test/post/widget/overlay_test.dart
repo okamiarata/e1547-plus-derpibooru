@@ -50,6 +50,17 @@ void main() {
       expect(find.byIcon(Icons.lock), findsOneWidget);
       expect(find.text('image'), findsNothing);
 
+      // Reading posts have no image file by design: the tile
+      // shows their cover/profile/source visual, never the
+      // unavailable placeholder.
+      await show(
+        tester,
+        shown.copyWith(file: null, sample: null, preview: null, ext: 'txt'),
+      );
+      expect(find.text('image'), findsOneWidget);
+      expect(find.byIcon(Icons.lock), findsNothing);
+      expect(find.byIcon(Icons.hide_image_outlined), findsNothing);
+
       // A censored post on another source can still carry sample
       // and preview URLs; thumbnail presence alone must not expose it.
       await show(

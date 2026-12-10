@@ -1280,13 +1280,18 @@ class WebSessionForm {
 
 /// Finds forms whose action, label or field values mention one
 /// of [keywords], resolving relative actions against [baseUrl]
-/// and keeping only same-host (or www) non-`/api/` targets.
-/// Hidden fields (CSRF tokens included) ride along verbatim;
-/// they are never logged or shown.
+/// and keeping only same-host (or www) targets. `/api/`
+/// actions are excluded for Custom Host compatibility;
+/// [allowApiForms] is only for official presets (SoFurry)
+/// where the site itself served that form on its detail page
+/// — still never a guessed endpoint. Hidden fields (CSRF
+/// tokens included) ride along verbatim; they are never
+/// logged or shown.
 List<WebSessionForm> webSessionForms(
   String html, {
   required String baseUrl,
   required List<String> keywords,
+  bool allowApiForms = false,
 }) {
   final Uri base = Uri.parse(baseUrl);
   final Document doc = parse(html);
@@ -1300,7 +1305,9 @@ List<WebSessionForm> webSessionForms(
     final String baseHost = base.host.toLowerCase();
     final bool sameSite =
         host == baseHost || host == 'www.$baseHost' || baseHost == 'www.$host';
-    if (!sameSite || resolved.path.startsWith('/api/')) continue;
+    if (!sameSite || (!allowApiForms && resolved.path.startsWith('/api/'))) {
+      continue;
+    }
     final Map<String, String> fields = {};
     for (final Element input in form.querySelectorAll('input[name]')) {
       final String name = input.attributes['name'] ?? '';
@@ -1310,6 +1317,18 @@ List<WebSessionForm> webSessionForms(
         if (!input.attributes.containsKey('checked')) continue;
       }
       fields[name] = input.attributes['value'] ?? '';
+    }
+    for (final Element select in form.querySelectorAll('select[name]')) {
+      final String name = select.attributes['name'] ?? '';
+      final Element? chosen =
+          select.querySelector('option[selected]') ??
+          select.querySelector('option');
+      if (name.isNotEmpty && chosen != null) {
+        fields.putIfAbsent(
+          name,
+          () => chosen.attributes['value'] ?? chosen.text.trim(),
+        );
+      }
     }
     for (final Element button in form.querySelectorAll('button[name]')) {
       final String name = button.attributes['name'] ?? '';
@@ -1321,6 +1340,8 @@ List<WebSessionForm> webSessionForms(
     // intent lives in aria-label/title/data-* or the submit
     // button's name/value, not visible text.
     final String extras = [
+      form.attributes['data-intent'] ?? '',
+      form.attributes['data-action'] ?? '',
       for (final Element el in form.querySelectorAll(
         'button, input, [aria-label], [title]',
       ))
@@ -1328,7 +1349,8 @@ List<WebSessionForm> webSessionForms(
             '${el.attributes['title'] ?? ''} '
             '${el.attributes['data-intent'] ?? ''} '
             '${el.attributes['data-action'] ?? ''} '
-            '${el.attributes['formaction'] ?? ''}',
+            '${el.attributes['formaction'] ?? ''} '
+            '${el.attributes['value'] ?? ''}',
     ].join(' ');
     final String label = clean(
       '${form.text} ${form.attributes['aria-label'] ?? ''} '
@@ -1349,7 +1371,7 @@ List<WebSessionForm> webSessionForms(
       if (r != null &&
           (r.host.toLowerCase() == baseHost ||
               r.host.toLowerCase() == 'www.$baseHost') &&
-          !r.path.startsWith('/api/')) {
+          (allowApiForms || !r.path.startsWith('/api/'))) {
         target = r;
       }
       break;
@@ -1378,7 +1400,7 @@ List<WebSessionForm> webSessionForms(
     final String host = resolved.host.toLowerCase();
     final String baseHost = base.host.toLowerCase();
     if (!(host == baseHost || host == 'www.$baseHost') ||
-        resolved.path.startsWith('/api/')) {
+        (!allowApiForms && resolved.path.startsWith('/api/'))) {
       continue;
     }
     final String label = clean(

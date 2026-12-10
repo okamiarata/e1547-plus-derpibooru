@@ -104,12 +104,20 @@ class _JournalPageState extends State<JournalPage> {
       return;
     }
     if (!mounted) return;
-    await Navigator.of(context).push(
+    final Object? result = await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (context) =>
             NoteEditorPage(note: note, initialType: type ?? note?.type),
       ),
     );
+    if (note == null && result is int && mounted) {
+      await chooseImportFolder(
+        context,
+        section: 'notes',
+        label: 'Journal / Notes',
+        itemId: '$result',
+      );
+    }
     _refresh();
   }
 
@@ -163,7 +171,12 @@ class _JournalPageState extends State<JournalPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: const TransparentAppBar(
-        child: DefaultAppBar(title: Text('Journal / Notes')),
+        child: DefaultAppBar(
+          title: Text('Journal / Notes'),
+          actions: [
+            SectionFoldersButton(section: 'notes', label: 'Journal / Notes'),
+          ],
+        ),
       ),
       // Sections keep the menu button: the drawer lives on this page.
       drawer: const RouterDrawer(),
@@ -566,9 +579,28 @@ class _NoteCardState extends State<NoteCard> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    note.title,
-                    style: Theme.of(context).textTheme.titleMedium,
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          note.title,
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                      ),
+                      if (note.id != null)
+                        IconButton(
+                          icon: const Icon(Icons.folder_outlined),
+                          tooltip: 'Move to folder',
+                          onPressed: () => chooseImportFolder(
+                            context,
+                            section: 'notes',
+                            label: 'Journal / Notes',
+                            itemId: '${note.id}',
+                            moveExisting: true,
+                            notifyWhenEmpty: true,
+                          ),
+                        ),
+                    ],
                   ),
                   if (preview.isNotEmpty) ...[
                     const SizedBox(height: 4),
@@ -888,6 +920,17 @@ class _JournalEntryCardState extends State<JournalEntryCard> {
                                 'journal:${note.id}',
                                 next,
                               );
+                            case 'folder':
+                              if (note.id != null) {
+                                await chooseImportFolder(
+                                  context,
+                                  section: 'notes',
+                                  label: 'Journal / Notes',
+                                  itemId: '${note.id}',
+                                  moveExisting: true,
+                                  notifyWhenEmpty: true,
+                                );
+                              }
                             case 'edit':
                               await _editMark();
                             case 'browser':
@@ -944,6 +987,14 @@ class _JournalEntryCardState extends State<JournalEntryCard> {
                                     ? 'Unmark NSFW'
                                     : 'Mark NSFW',
                               ),
+                              contentPadding: EdgeInsets.zero,
+                            ),
+                          ),
+                          const PopupMenuItem<String>(
+                            value: 'folder',
+                            child: ListTile(
+                              leading: Icon(Icons.folder_outlined),
+                              title: Text('Move to folder'),
                               contentPadding: EdgeInsets.zero,
                             ),
                           ),
@@ -1642,18 +1693,16 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
         createdAt: widget.note?.createdAt,
         updatedAt: widget.note?.updatedAt,
       );
+      final int savedId;
       if (note.id == null) {
-        final int newId = await _repository.insertNote(note);
-        await ContentMarks.instance.setElementNsfw('journal:$newId', _nsfw);
+        savedId = await _repository.insertNote(note);
+        await ContentMarks.instance.setElementNsfw('journal:$savedId', _nsfw);
       } else {
+        savedId = note.id!;
         await _repository.updateNote(note);
-        if (note.id != null)
-          await ContentMarks.instance.setElementNsfw(
-            'journal:${note.id}',
-            _nsfw,
-          );
+        await ContentMarks.instance.setElementNsfw('journal:$savedId', _nsfw);
       }
-      if (mounted) Navigator.of(context).pop(true);
+      if (mounted) Navigator.of(context).pop(savedId);
     } on Object catch (e) {
       if (!mounted) return;
       setState(() {

@@ -22,9 +22,12 @@ void pushPostComments(BuildContext context, Post post) {
   final String host = context.read<Client>().identity.host;
   Navigator.of(context).push(
     MaterialPageRoute(
-      builder: (context) => isThreadCommentsHost(host)
-          ? ThreadCommentsPage(post: post)
-          : PostCommentsPage(postId: post.id),
+      builder: (_) => preserveClientRoute(
+        context,
+        isThreadCommentsHost(host)
+            ? ThreadCommentsPage(post: post)
+            : PostCommentsPage(postId: post.id),
+      ),
     ),
   );
 }
@@ -343,7 +346,8 @@ class ThreadCommentTile extends StatelessWidget {
             post: media,
             onTap: () => Navigator.of(context).push(
               DismissRoute<void>(
-                builder: (context) => PostFullscreen(post: media),
+                builder: (_) =>
+                    preserveClientRoute(context, PostFullscreen(post: media)),
               ),
             ),
           ),

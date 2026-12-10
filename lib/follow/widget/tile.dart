@@ -153,11 +153,14 @@ class FollowTile extends StatelessWidget {
                         Expanded(
                           child: Hero(
                             tag: PostLinking.getPostLink(follow.latest!),
-                            child: CachedNetworkImage(
-                              imageUrl: follow.thumbnail!,
-                              errorWidget: defaultErrorBuilder,
-                              fit: BoxFit.cover,
-                              cacheManager: context.read<BaseCacheManager>(),
+                            child: MediaKindOverlay(
+                              kind: mediaKindForName(follow.thumbnail),
+                              child: CachedNetworkImage(
+                                imageUrl: follow.thumbnail!,
+                                errorWidget: defaultErrorBuilder,
+                                fit: BoxFit.cover,
+                                cacheManager: context.read<BaseCacheManager>(),
+                              ),
                             ),
                           ),
                         ),

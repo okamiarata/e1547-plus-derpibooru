@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 
 /// Corner kind badge shared by Gallery/Creator/Fiction/Feeds
 /// tiles (Okami, 2026-12-09): folder, image, video play,
-/// audio music, PDF/EPUB book, any other file clip.
-enum MediaKind { folder, image, video, audio, book, file }
+/// audio music, PDF/EPUB book, web planet, any other file clip.
+enum MediaKind { folder, image, video, audio, book, web, file }
 
 IconData mediaKindIcon(MediaKind kind) => switch (kind) {
   MediaKind.folder => Icons.folder,
@@ -11,27 +11,66 @@ IconData mediaKindIcon(MediaKind kind) => switch (kind) {
   MediaKind.video => Icons.play_arrow,
   MediaKind.audio => Icons.music_note,
   MediaKind.book => Icons.menu_book,
+  MediaKind.web => Icons.public,
   MediaKind.file => Icons.attach_file,
 };
 
+String _mediaExtension(String? name) {
+  final String raw = (name ?? '').trim().toLowerCase();
+  if (raw.isEmpty) return '';
+  final String path = Uri.tryParse(raw)?.path ?? raw;
+  final String last = path.split('/').last;
+  final String ext = last.contains('.') ? last.split('.').last : last;
+  return ext.length <= 5 ? ext : '';
+}
+
 MediaKind mediaKindForName(String? name) {
-  final String path = (Uri.tryParse(name ?? '')?.path ?? name ?? '')
-      .toLowerCase();
-  String ext = path.contains('.') ? path.split('.').last : '';
-  if (ext.length > 5) ext = '';
-  return switch (ext) {
-    'png' ||
-    'jpg' ||
-    'jpeg' ||
-    'gif' ||
-    'webp' ||
-    'bmp' ||
-    'avif' => MediaKind.image,
-    'mp4' || 'webm' || 'mov' || 'mkv' || 'avi' => MediaKind.video,
-    'mp3' || 'ogg' || 'wav' || 'flac' || 'm4a' || 'aac' => MediaKind.audio,
+  return switch (_mediaExtension(name)) {
+    'png' || 'jpg' || 'jpeg' || 'webp' || 'bmp' || 'avif' => MediaKind.image,
+    'mp4' ||
+    'webm' ||
+    'mov' ||
+    'mkv' ||
+    'avi' ||
+    'm3u8' ||
+    'gif' => MediaKind.video,
+    'mp3' ||
+    'ogg' ||
+    'oga' ||
+    'opus' ||
+    'wav' ||
+    'flac' ||
+    'm4a' ||
+    'aac' => MediaKind.audio,
     'pdf' || 'epub' || 'txt' => MediaKind.book,
+    'swf' ||
+    'glb' ||
+    'gltf' ||
+    'obj' ||
+    'stl' ||
+    'fbx' ||
+    'html' => MediaKind.web,
     _ => MediaKind.file,
   };
+}
+
+/// Classifies the first candidate that carries a recognizable
+/// media type. This matters when a video post's thumbnail is a
+/// JPG but its full file is MP4/WebM: checking only the cover
+/// would hide the play sign.
+MediaKind mediaKindForNames(Iterable<String?> names) {
+  MediaKind fallback = MediaKind.file;
+  for (final String? name in names) {
+    final MediaKind kind = mediaKindForName(name);
+    if (kind == MediaKind.video ||
+        kind == MediaKind.audio ||
+        kind == MediaKind.book ||
+        kind == MediaKind.web) {
+      return kind;
+    }
+    if (kind == MediaKind.image) fallback = kind;
+  }
+  return fallback;
 }
 
 class MediaKindBadge extends StatelessWidget {
@@ -42,11 +81,92 @@ class MediaKindBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) => IgnorePointer(
     child: ColoredBox(
-      color: Colors.black26,
+      color: Colors.black38,
       child: Padding(
         padding: const EdgeInsets.all(2),
         child: Icon(mediaKindIcon(kind), color: Colors.white, size: 18),
       ),
     ),
+  );
+}
+
+/// Shared thumbnail/page overlay: the kind badge stays in the
+/// corner and, for large reader pages, a video also gets a
+/// centered play sign before it is selected. The overlay never
+/// intercepts taps, so the existing tile/page tap is unchanged.
+class MediaKindOverlay extends StatelessWidget {
+  const MediaKindOverlay({
+    super.key,
+    required this.kind,
+    required this.child,
+    this.prominentVideo = false,
+    this.showBadge = true,
+  });
+
+  final MediaKind kind;
+  final Widget child;
+  final bool prominentVideo;
+  final bool showBadge;
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    fit: StackFit.passthrough,
+    clipBehavior: Clip.none,
+    children: [
+      child,
+      if (showBadge)
+        Positioned(top: 0, right: 0, child: MediaKindBadge(kind: kind)),
+      if (prominentVideo && kind == MediaKind.video)
+        const Positioned.fill(
+          child: IgnorePointer(
+            child: Center(
+              child: Material(
+                color: Colors.black38,
+                shape: CircleBorder(),
+                child: Padding(
+                  padding: EdgeInsets.all(10),
+                  child: Icon(Icons.play_arrow, color: Colors.white, size: 54),
+                ),
+              ),
+            ),
+          ),
+        ),
+    ],
+  );
+}
+
+/// Folder/comic card caption: title and marks (NSFW/AI) stay
+/// in the default text color; only the files/subfolders
+/// counts take the active theme accent (Okami, 2026-12-09).
+class FolderCountsText extends StatelessWidget {
+  const FolderCountsText({
+    super.key,
+    required this.title,
+    required this.fileCount,
+    required this.subfolderCount,
+    this.suffix = '',
+  });
+
+  final String title;
+  final int fileCount;
+  final int subfolderCount;
+
+  /// Marks after the counts, e.g. ' · NSFW · AI'.
+  final String suffix;
+
+  @override
+  Widget build(BuildContext context) => Text.rich(
+    TextSpan(
+      children: [
+        TextSpan(text: '$title\n'),
+        TextSpan(
+          text: '$fileCount files · $subfolderCount subfolders',
+          style: TextStyle(color: Theme.of(context).colorScheme.primary),
+        ),
+        if (suffix.isNotEmpty) TextSpan(text: suffix),
+      ],
+    ),
+    maxLines: 3,
+    overflow: TextOverflow.ellipsis,
   );
 }

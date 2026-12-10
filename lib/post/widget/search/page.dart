@@ -147,6 +147,58 @@ class GalleryContentTypeBar extends StatelessWidget {
                 // All=browse latest, Image=artwork+photography,
                 // Reading=writing, Web=threedee+games.
                 final client = context.read<Client>();
+                if (isFurAffinityHost(client.identity.host)) {
+                  // FurAffinity filters server-side by the search
+                  // form's type checkboxes (a visual-only home
+                  // page filtered locally showed Reading/Music
+                  // as "No posts"): Image=art+photo,
+                  // Reading=story+poetry, Video=video,
+                  // Web=flash.
+                  final params = context.read<PostParamsController>();
+                  final List<String> tags = (params.value.tags ?? '')
+                      .split(RegExp(r'\s+'))
+                      .where((t) => t.isNotEmpty && !t.startsWith('type:'))
+                      .toList();
+                  final String? token = switch (type) {
+                    GalleryContentType.all => null,
+                    GalleryContentType.image => 'type:image',
+                    GalleryContentType.video => 'type:video',
+                    GalleryContentType.music => 'type:music',
+                    GalleryContentType.reading => 'type:reading',
+                    GalleryContentType.web => 'type:web',
+                  };
+                  if (token != null) tags.add(token);
+                  params.update(
+                    (value) => value.copyWith(tags: tags.join(' ')),
+                  );
+                }
+                if (isDeviantArtHost(client.identity.host)) {
+                  // Existing DeviantArt Image/Reading/Video use
+                  // Okami's predefined searches (2026-12-09),
+                  // expanded server-side from their type
+                  // tokens; other types keep the local filter.
+                  final params = context.read<PostParamsController>();
+                  final List<String> tags = (params.value.tags ?? '')
+                      .split(RegExp(r'\s+'))
+                      .where(
+                        (t) =>
+                            t.isNotEmpty &&
+                            t.toLowerCase() != 'type:image' &&
+                            t.toLowerCase() != 'type:reading' &&
+                            t.toLowerCase() != 'type:video',
+                      )
+                      .toList();
+                  if (type == GalleryContentType.image) {
+                    tags.add('type:image');
+                  } else if (type == GalleryContentType.reading) {
+                    tags.add('type:reading');
+                  } else if (type == GalleryContentType.video) {
+                    tags.add('type:video');
+                  }
+                  params.update(
+                    (value) => value.copyWith(tags: tags.join(' ')),
+                  );
+                }
                 if (isSoFurryHost(client.identity.host)) {
                   final params = context.read<PostParamsController>();
                   final List<String> tags = (params.value.tags ?? '')

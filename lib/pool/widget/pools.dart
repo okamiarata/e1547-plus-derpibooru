@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:e1547/client/client.dart';
 import 'package:e1547/pool/pool.dart';
 import 'package:e1547/post/post.dart';
@@ -90,7 +92,13 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
           actions: [ContextDrawerButton()],
         ),
         drawer: const RouterDrawer(),
-        body: LimitedWidthLayout(child: const FurAffinityPoolsPage()),
+        body: LimitedWidthLayout(
+          child: FurAffinityPoolsPage(
+            key: ValueKey(
+              '${client.identity.host}|${client.identity.username}',
+            ),
+          ),
+        ),
       );
     }
     if (isSoFurryHost(client.host)) {
@@ -464,160 +472,500 @@ class GalleryGrid extends StatelessWidget {
   }
 }
 
+/// Loads one page of FurAffinity favorites for [FurAffinityPoolsPage].
+typedef FurAffinityFavoritesLoader =
+    Future<List<Post>> Function(int page, CancelToken cancelToken);
+
+/// Loads one FurAffinity submission detail for [FurAffinityPoolsPage].
+typedef FurAffinityDetailLoader =
+    Future<Post> Function(int id, CancelToken cancelToken);
+
+class _FurAffinityPoolScanPaused implements Exception {
+  const _FurAffinityPoolScanPaused();
+}
+
 /// FurAffinity synthetic pools: parent/children chains found
 /// in the account's favorites, each opening the chain pool
 /// reader (About/subscribe/marks/Send to Comics included).
+///
+/// Favorite list rows are partials (no parent/children), so each
+/// favorite needs a detail fetch, and FurAffinity page requests
+/// are serialized and paced to one start per second. Scanning
+/// three favorites pages can therefore take minutes: the scan
+/// runs in bounded, resumable slices, shows pools and progress
+/// as it goes, and always ends a slice as pools found, an honest
+/// empty/partial state, or an error with Try again — never as a
+/// bare spinner. Leaving the page or tapping Stop cancels the
+/// in-flight request and stops the scan from monopolizing the
+/// FurAffinity request gate.
 class FurAffinityPoolsPage extends StatefulWidget {
-  const FurAffinityPoolsPage({super.key});
+  const FurAffinityPoolsPage({
+    super.key,
+    this.scanBudget = const Duration(seconds: 45),
+    this.maxFavoritesPages = 3,
+    this.favoritesLoader,
+    this.detailLoader,
+  });
+
+  /// How long one scan slice may run before pausing with a
+  /// Continue scanning action.
+  final Duration scanBudget;
+
+  /// Favorites pages scanned per complete scan.
+  final int maxFavoritesPages;
+
+  /// Injectable loaders for tests; production reads through the
+  /// signed-in FurAffinity client (cookies stay in the app).
+  final FurAffinityFavoritesLoader? favoritesLoader;
+  final FurAffinityDetailLoader? detailLoader;
+
   @override
   State<FurAffinityPoolsPage> createState() => _FurAffinityPoolsPageState();
 }
 
 class _FurAffinityPoolsPageState extends State<FurAffinityPoolsPage> {
-  late final Future<({List<Post> pools, int scanned, bool exhausted})> _future =
-      _load();
+  bool _started = false;
+  bool _loading = false;
+  bool _complete = false;
+  bool _exhausted = false;
+  bool _paused = false;
+  bool _stopped = false;
+  Object? _error;
 
-  /// Favorite list rows are partials (no parent/children), so
-  /// each favorite is detail-fetched sequentially (the FA
-  /// client's own pacing/session applies; cookies stay in the
-  /// app) and its prev/next chain walked back to the true
-  /// root. Scans up to three favorites pages per open.
-  Future<({List<Post> pools, int scanned, bool exhausted})> _load() async {
-    final Client client = context.read<Client>();
-    final Map<int, Post> details = {};
-    Future<Post?> detail(int id) async {
-      final Post? cached = details[id];
-      if (cached != null) return cached;
-      try {
-        final Post post = await client.posts.get(id: id);
-        details[id] = post;
-        return post;
-      } on FurAffinityChallengeException {
-        rethrow;
-      } on Object {
-        return null;
-      }
+  final List<Post> _pools = [];
+  final Set<int> _roots = {};
+  final Map<int, Post> _details = {};
+  int _scanned = 0;
+  int _failed = 0;
+  int _nextPage = 1;
+  List<Post> _pendingFavorites = const [];
+  int _favoriteIndex = 0;
+  Post? _chainPost;
+  Set<int> _chainWalked = {};
+
+  CancelToken? _cancelToken;
+  int _generation = 0;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    _startScan();
+  }
+
+  @override
+  void dispose() {
+    _generation++;
+    _cancelToken?.cancel('FurAffinity pools page closed.');
+    super.dispose();
+  }
+
+  void _resetScan() {
+    _pools.clear();
+    _roots.clear();
+    _details.clear();
+    _scanned = 0;
+    _failed = 0;
+    _nextPage = 1;
+    _pendingFavorites = const [];
+    _favoriteIndex = 0;
+    _chainPost = null;
+    _chainWalked = {};
+    _complete = false;
+    _exhausted = false;
+  }
+
+  Future<T> _bounded<T>(
+    Future<T> Function() request,
+    DateTime deadline,
+    CancelToken token,
+  ) async {
+    final Duration remaining = deadline.difference(DateTime.now());
+    if (remaining <= Duration.zero) {
+      throw const _FurAffinityPoolScanPaused();
     }
+    const Duration requestCap = Duration(seconds: 20);
+    final bool budgetBound = remaining <= requestCap;
+    final Duration cap = budgetBound ? remaining : requestCap;
+    // Guard the underlying future so a completion after the
+    // timeout is handled instead of surfacing as unhandled.
+    final Future<({T? value, Object? error, StackTrace? stack})> guarded =
+        Future<T>.sync(request).then(
+          (value) => (value: value, error: null, stack: null),
+          onError: (Object error, StackTrace stack) =>
+              (value: null, error: error, stack: stack),
+        );
+    final ({T? value, Object? error, StackTrace? stack}) result = await guarded
+        .timeout(
+          cap,
+          onTimeout: () {
+            token.cancel('FurAffinity pool scan slice ended.');
+            if (budgetBound) {
+              throw const _FurAffinityPoolScanPaused();
+            }
+            throw TimeoutException(
+              'FurAffinity did not answer within '
+              '${requestCap.inSeconds} seconds.',
+              requestCap,
+            );
+          },
+        );
+    if (result.error != null) {
+      Error.throwWithStackTrace(result.error!, result.stack!);
+    }
+    return result.value as T;
+  }
 
-    final Set<int> roots = {};
-    final List<Post> pools = [];
-    int scanned = 0;
-    bool exhausted = false;
-    for (int page = 1; page <= 3 && !exhausted; page++) {
-      final List<Post> favorites = await client.posts.favorites(page: page);
-      if (favorites.isEmpty) {
-        exhausted = true;
-        break;
-      }
-      for (final Post favorite in favorites) {
-        scanned++;
-        final Post? post = await detail(favorite.id);
-        if (post == null) continue;
+  Future<Post> _detail(
+    int id,
+    FurAffinityDetailLoader loader,
+    DateTime deadline,
+    CancelToken token,
+  ) async {
+    final Post? cached = _details[id];
+    if (cached != null) return cached;
+    final Post post = await _bounded(() => loader(id, token), deadline, token);
+    _details[id] = post;
+    return post;
+  }
+
+  bool _isSessionFailure(Object error) =>
+      error is FurAffinityChallengeException ||
+      error is FurAffinitySignedOutException ||
+      error is FurAffinityClientClosedException;
+
+  void _finishChain() {
+    final Post root = _chainPost!;
+    if (_roots.add(root.id)) _pools.add(root);
+    _chainPost = null;
+    _chainWalked = {};
+    _scanned++;
+    _favoriteIndex++;
+  }
+
+  Future<void> _startScan({bool restart = false}) async {
+    if (_loading) return;
+    if (restart) _resetScan();
+    final int generation = ++_generation;
+    final CancelToken token = CancelToken();
+    _cancelToken = token;
+    final Client? client =
+        widget.favoritesLoader == null || widget.detailLoader == null
+        ? context.read<Client>()
+        : null;
+    final FurAffinityFavoritesLoader favoritesLoader =
+        widget.favoritesLoader ??
+        (page, cancelToken) =>
+            client!.posts.favorites(page: page, cancelToken: cancelToken);
+    final FurAffinityDetailLoader detailLoader =
+        widget.detailLoader ??
+        (id, cancelToken) =>
+            client!.posts.get(id: id, cancelToken: cancelToken);
+    setState(() {
+      _loading = true;
+      _error = null;
+      _paused = false;
+      _stopped = false;
+    });
+    final DateTime deadline = DateTime.now().add(widget.scanBudget);
+    // Stop/dispose bump the generation; a budget pause cancels
+    // the token itself and must not read as stale.
+    bool stale() => generation != _generation;
+    try {
+      while (!_complete) {
+        if (stale()) return;
+        if (!DateTime.now().isBefore(deadline)) {
+          throw const _FurAffinityPoolScanPaused();
+        }
+        // Walk prev links to the true first page.
+        if (_chainPost != null) {
+          final int? parentId = _chainPost!.relationships.parentId;
+          if (parentId == null ||
+              _chainWalked.contains(parentId) ||
+              _chainWalked.length >= 200) {
+            setState(_finishChain);
+            continue;
+          }
+          try {
+            final Post prev = await _detail(
+              parentId,
+              detailLoader,
+              deadline,
+              token,
+            );
+            if (stale()) return;
+            setState(() {
+              _chainWalked.add(parentId);
+              _chainPost = prev;
+            });
+          } on _FurAffinityPoolScanPaused {
+            rethrow;
+          } on Object catch (error) {
+            if (_isSessionFailure(error)) rethrow;
+            // Keep the earliest page reached as the pool root.
+            _failed++;
+            setState(_finishChain);
+          }
+          continue;
+        }
+        if (_favoriteIndex >= _pendingFavorites.length) {
+          if (_nextPage > widget.maxFavoritesPages) {
+            setState(() => _complete = true);
+            break;
+          }
+          final List<Post> favorites = await _bounded(
+            () => favoritesLoader(_nextPage, token),
+            deadline,
+            token,
+          );
+          if (stale()) return;
+          if (favorites.isEmpty) {
+            setState(() {
+              _exhausted = true;
+              _complete = true;
+            });
+            break;
+          }
+          setState(() {
+            _pendingFavorites = favorites;
+            _favoriteIndex = 0;
+            _nextPage++;
+          });
+          continue;
+        }
+        final Post favorite = _pendingFavorites[_favoriteIndex];
+        final Post post;
+        try {
+          post = await _detail(favorite.id, detailLoader, deadline, token);
+        } on _FurAffinityPoolScanPaused {
+          rethrow;
+        } on Object catch (error) {
+          if (_isSessionFailure(error)) rethrow;
+          if (stale()) return;
+          setState(() {
+            _failed++;
+            _scanned++;
+            _favoriteIndex++;
+          });
+          continue;
+        }
+        if (stale()) return;
         final bool inChain =
             (post.pools?.isNotEmpty ?? false) ||
             post.relationships.parentId != null ||
             post.relationships.children.isNotEmpty;
-        if (!inChain) continue;
-        // Walk prev links to the true first page.
-        Post rootPost = post;
-        final Set<int> walked = {post.id};
-        while (rootPost.relationships.parentId != null &&
-            walked.add(rootPost.relationships.parentId!) &&
-            walked.length < 200) {
-          final Post? prev = await detail(rootPost.relationships.parentId!);
-          if (prev == null) break;
-          rootPost = prev;
+        if (!inChain) {
+          setState(() {
+            _scanned++;
+            _favoriteIndex++;
+          });
+          continue;
         }
-        if (roots.add(rootPost.id)) pools.add(rootPost);
+        setState(() {
+          _chainPost = post;
+          _chainWalked = {post.id};
+        });
+      }
+      // A scan where every detail failed is an error, not an
+      // honest empty result.
+      if (_complete && _pools.isEmpty && _scanned > 0 && _failed >= _scanned) {
+        _error =
+            'FurAffinity favorites loaded, but none of the '
+            '$_scanned submissions could be read.';
+      }
+    } on _FurAffinityPoolScanPaused {
+      if (!stale()) _paused = true;
+    } on Object catch (error) {
+      if (!stale()) _error = error;
+    } finally {
+      if (generation == _generation && mounted) {
+        setState(() => _loading = false);
       }
     }
-    return (pools: pools, scanned: scanned, exhausted: exhausted);
+  }
+
+  void _stopScan() {
+    _generation++;
+    _cancelToken?.cancel('FurAffinity pool scan stopped.');
+    setState(() {
+      _loading = false;
+      _stopped = true;
+      _paused = false;
+    });
+  }
+
+  String get _statusText {
+    final String found =
+        '${_pools.length} pool${_pools.length == 1 ? '' : 's'} found';
+    if (_loading) {
+      return 'Scanning FurAffinity favorites… $_scanned scanned, '
+          '$found. Requests are paced for FurAffinity, so this '
+          'can take a while.';
+    }
+    if (_error != null) {
+      return 'Failed to load FurAffinity pools: $_error'
+          '${_scanned > 0 ? ' ($_scanned scanned, $found so far.)' : ''}';
+    }
+    if (_paused) {
+      return 'Scan paused so it does not load forever: '
+          '$_scanned favorites scanned, $found so far. '
+          'Continue scanning to check more favorites.';
+    }
+    if (_stopped) {
+      return 'Scan stopped: $_scanned favorites scanned, '
+          '$found so far. Continue scanning to check more '
+          'favorites.';
+    }
+    if (_complete) {
+      return 'Scan complete: $_scanned favorites scanned'
+          '${_exhausted ? '' : ' (first ${widget.maxFavoritesPages} pages)'}, '
+          '$found.'
+          '${_failed > 0 ? ' $_failed submissions could not be read.' : ''}';
+    }
+    return 'FurAffinity pools from your favorites.';
+  }
+
+  Widget _statusBar(BuildContext context) {
+    final List<Widget> actions = [
+      if (_loading)
+        TextButton(onPressed: _stopScan, child: const Text('Stop'))
+      else if (_error != null)
+        TextButton(
+          onPressed: () => _startScan(),
+          child: const Text('Try again'),
+        )
+      else if (_paused || _stopped)
+        TextButton(
+          onPressed: () => _startScan(),
+          child: const Text('Continue scanning'),
+        )
+      else if (_complete)
+        TextButton(
+          onPressed: () => _startScan(restart: true),
+          child: const Text('Scan again'),
+        ),
+    ];
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            children: [
+              if (_loading) ...[
+                const SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+                const SizedBox(width: 12),
+              ],
+              Expanded(child: Text(_statusText)),
+              ...actions,
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _emptyBody() {
+    if (_loading) {
+      return const Center(child: HexagonalLoadingIndicator());
+    }
+    final String message;
+    if (_error != null) {
+      message = 'No FurAffinity pools loaded yet. Use Try again above.';
+    } else if (_paused || _stopped) {
+      message =
+          'No multi-page pools found yet in the $_scanned '
+          'favorites scanned. Continue scanning to check more.';
+    } else {
+      message =
+          'No multi-page pools found in the '
+          '$_scanned favorites scanned'
+          '${_exhausted ? '' : ' (first ${widget.maxFavoritesPages} pages)'}. '
+          'Favorite a comic page and its parent/children '
+          'pool appears here; every post detail also '
+          'links its Pool.';
+    }
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Text(message, textAlign: TextAlign.center),
+      ),
+    );
+  }
+
+  Widget _poolGrid() {
+    return GridView.builder(
+      padding: const EdgeInsets.all(12),
+      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+        maxCrossAxisExtent: 220,
+        childAspectRatio: 0.72,
+        crossAxisSpacing: 12,
+        mainAxisSpacing: 12,
+      ),
+      itemCount: _pools.length,
+      itemBuilder: (context, i) {
+        final Post post = _pools[i];
+        final int root =
+            post.pools?.firstOrNull ?? post.relationships.parentId ?? post.id;
+        final String title = post.description.split('\n').first.trim();
+        return Card(
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => SyntheticChainPoolPage(
+                  title: title.isEmpty ? 'FurAffinity pool' : title,
+                  rootId: root,
+                  poolKey: 'parent:$root',
+                  shareUrl: 'https://www.furaffinity.net/view/$root/',
+                ),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: MediaKindOverlay(
+                    kind: postMediaKind(post),
+                    child: post.preview == null
+                        ? const Center(child: Icon(Icons.auto_stories))
+                        : Image.network(
+                            post.preview!,
+                            fit: BoxFit.cover,
+                            width: double.infinity,
+                            errorBuilder: (context, error, stack) =>
+                                const Center(child: Icon(Icons.auto_stories)),
+                          ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: Text(
+                    title.isEmpty ? 'FurAffinity pool' : title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<({List<Post> pools, int scanned, bool exhausted})>(
-      future: _future,
-      builder: (context, snapshot) {
-        if (snapshot.hasError) {
-          return Center(child: Text('${snapshot.error}'));
-        }
-        final List<Post>? pools = snapshot.data?.pools;
-        if (pools == null) {
-          return const Center(child: HexagonalLoadingIndicator());
-        }
-        if (pools.isEmpty) {
-          return Center(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Text(
-                'No multi-page pools found in the '
-                '${snapshot.data!.scanned} favorites scanned'
-                '${snapshot.data!.exhausted ? '' : ' (first 3 pages)'}. '
-                'Favorite a comic page and its parent/children '
-                'pool appears here; every post detail also '
-                'links its Pool.',
-                textAlign: TextAlign.center,
-              ),
-            ),
-          );
-        }
-        return GridView.builder(
-          padding: const EdgeInsets.all(12),
-          gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-            maxCrossAxisExtent: 220,
-            childAspectRatio: 0.72,
-            crossAxisSpacing: 12,
-            mainAxisSpacing: 12,
-          ),
-          itemCount: pools.length,
-          itemBuilder: (context, i) {
-            final Post post = pools[i];
-            final int root =
-                post.pools?.firstOrNull ??
-                post.relationships.parentId ??
-                post.id;
-            final String title = post.description.split('\n').first.trim();
-            return Card(
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => SyntheticChainPoolPage(
-                      title: title.isEmpty ? 'FurAffinity pool' : title,
-                      rootId: root,
-                      poolKey: 'parent:$root',
-                      shareUrl: 'https://www.furaffinity.net/view/$root/',
-                    ),
-                  ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: post.preview == null
-                          ? const Center(child: Icon(Icons.auto_stories))
-                          : Image.network(
-                              post.preview!,
-                              fit: BoxFit.cover,
-                              width: double.infinity,
-                            ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.all(8),
-                      child: Text(
-                        title.isEmpty ? 'FurAffinity pool' : title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          },
-        );
-      },
+    return Column(
+      children: [
+        _statusBar(context),
+        Expanded(child: _pools.isEmpty ? _emptyBody() : _poolGrid()),
+      ],
     );
   }
 }

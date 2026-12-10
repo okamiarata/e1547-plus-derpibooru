@@ -37,8 +37,6 @@ final _logger = Logger('SoFurry');
 int? _intOrNull(Object? value) =>
     value is num ? value.round() : int.tryParse(value?.toString() ?? '');
 
-int _int(Object? value) => _intOrNull(value) ?? 0;
-
 String? _string(Object? value) {
   if (value is! String) return null;
   final String trimmed = value.trim();
@@ -116,6 +114,56 @@ String? soFurryImagePreview(String? url) {
   ];
   return media.any(path.endsWith) ? null : url;
 }
+
+const Set<String> _soFurryVideoExts = {
+  'mp4',
+  'webm',
+  'mov',
+  'mkv',
+  'avi',
+  'm3u8',
+  'gif',
+};
+const Set<String> _soFurryAudioExts = {
+  'mp3',
+  'ogg',
+  'oga',
+  'opus',
+  'wav',
+  'flac',
+  'm4a',
+  'aac',
+};
+const Set<String> _soFurryWebExts = {
+  'swf',
+  'glb',
+  'gltf',
+  'obj',
+  'stl',
+  'fbx',
+  'html',
+};
+const Set<String> _soFurryImageExts = {
+  'jpg',
+  'jpeg',
+  'png',
+  'webp',
+  'bmp',
+  'avif',
+};
+
+Object? _soFurryTypeValue(Map<String, dynamic> item) =>
+    item['type'] ??
+    item['submissionType'] ??
+    item['submission_type'] ??
+    item['contentType'] ??
+    item['content_type'] ??
+    item['mediaType'] ??
+    item['media_type'] ??
+    item['kind'];
+
+Object? _soFurryCategoryValue(Map<String, dynamic> item) =>
+    item['category'] ?? item['categoryName'] ?? item['category_name'];
 
 const List<String> _thumbKeys = [
   'thumbUrl',
@@ -250,7 +298,14 @@ String? soFurryAvatarForHandle(String? handle) =>
 void _registerSoFurryAvatar(String? handle, Map<String, dynamic> author) {
   if (handle == null || handle.isEmpty) return;
   final String? avatar = _firstMediaUrl(author, _avatarKeys);
-  if (avatar != null) _soFurryAvatars[handle.toLowerCase()] = avatar;
+  if (avatar != null) {
+    _soFurryAvatars[handle.toLowerCase()] = avatar;
+    registerAuthorAvatar(
+      host: 'sofurry.com',
+      username: handle,
+      avatarUrl: avatar,
+    );
+  }
 }
 
 /// Expands a SoFurry `.data` payload.
@@ -694,11 +749,22 @@ List<Post> soFurryPostsFromDetailHtml(
           ),
         );
     final String? handle = htmlHandle ?? base.uploaderName;
+    final bool mediaBase =
+        _soFurryVideoExts.contains(base.ext.toLowerCase()) ||
+        _soFurryAudioExts.contains(base.ext.toLowerCase()) ||
+        base.ext == 'txt';
     return [
       base.copyWith(
-        file: image,
-        sample: image,
-        preview: base.preview ?? image,
+        file: mediaBase ? base.file : image,
+        sample: mediaBase
+            ? (soFurryImagePreview(base.sample) ??
+                  soFurryImagePreview(base.preview) ??
+                  soFurryImagePreview(image))
+            : image,
+        preview:
+            soFurryImagePreview(base.preview) ??
+            soFurryImagePreview(base.sample) ??
+            soFurryImagePreview(image),
         width:
             int.tryParse(dims?.group(1) ?? '') ??
             (base.width != 400 ? base.width : 400),
@@ -995,6 +1061,9 @@ bool _anyHasNextPage(Object? value, int depth) {
     }
     String? thumb = elementMediaUrl(anchor);
     String? title;
+    for (final element in card.querySelectorAll('video[poster]')) {
+      thumb ??= soFurryMediaUrl(element.attributes['poster']);
+    }
     for (final element in card.querySelectorAll(
       'img, picture source, [style*="background"]',
     )) {
@@ -1086,9 +1155,19 @@ bool _anyHasNextPage(Object? value, int depth) {
     final String hints = [
       card.attributes['class'] ?? '',
       card.attributes['data-type'] ?? '',
+      card.attributes['data-category'] ?? '',
       card.attributes['aria-label'] ?? '',
       anchor.attributes['class'] ?? '',
       anchor.attributes['aria-label'] ?? '',
+      for (final element in card.querySelectorAll('*')) ...[
+        element.localName ?? '',
+        element.attributes['class'] ?? '',
+        element.attributes['data-type'] ?? '',
+        element.attributes['data-category'] ?? '',
+        element.attributes['aria-label'] ?? '',
+        element.attributes['title'] ?? '',
+        element.attributes['href'] ?? '',
+      ],
     ].join(' ').toLowerCase();
     final String? type =
         RegExp(r'\b(story|stories|book|writing|text)\b').hasMatch(hints) ||
@@ -1099,6 +1178,11 @@ bool _anyHasNextPage(Object? value, int depth) {
         ? 'Writing'
         : RegExp(r'\b(music|audio|song)\b').hasMatch(hints)
         ? 'Music'
+        : RegExp(r'\b(video|animation|play)\b').hasMatch(hints) ||
+              card.querySelector('video') != null
+        ? 'Video'
+        : RegExp(r'\b(threedee|3d|flash|game|games|web)\b').hasMatch(hints)
+        ? 'Web'
         : null;
     final DateTime? cardDate =
         parseServedDate(
@@ -1222,23 +1306,52 @@ Post? soFurryPostFromItem(Map<String, dynamic> item) {
         _firstMediaUrl(first, _displayKeys) ??
         _firstMediaUrl(item, _displayKeys);
     final String? cover = _firstMediaUrl(item, _coverKeys);
-    final bool music = soFurryIsMusic(item['type'], item['category']);
-    final bool writing = soFurryIsWriting(item['type'], item['category']);
-    // Audio cover chain: song thumbnail/cover, else the
-    // author's avatar; the tile falls back to the source icon.
+    final String displayExt = _extensionOf(
+      display,
+      _string(first['extension']) ?? '',
+    ).toLowerCase();
+    final bool music =
+        soFurryIsMusic(_soFurryTypeValue(item), _soFurryCategoryValue(item)) ||
+        _soFurryAudioExts.contains(displayExt);
+    final bool writing = soFurryIsWriting(
+      _soFurryTypeValue(item),
+      _soFurryCategoryValue(item),
+    );
+    final bool video =
+        soFurryIsVideo(_soFurryTypeValue(item), _soFurryCategoryValue(item)) ||
+        _soFurryVideoExts.contains(displayExt);
+    final bool web =
+        !writing &&
+        !music &&
+        !video &&
+        (soFurryIsWeb(_soFurryTypeValue(item), _soFurryCategoryValue(item)) ||
+            _soFurryWebExts.contains(displayExt));
+    // Media cover chain: thumbnail/cover, else author's
+    // avatar; tile falls back to source icon. Sample/preview
+    // stay image-only so detail cannot replace the grid
+    // thumbnail with an MP4/MP3 (phone evidence 2026-12-09).
     final String? thumb =
         soFurryImagePreview(_firstMediaUrl(item, _thumbKeys)) ??
         soFurryImagePreview(cover) ??
-        (music
+        soFurryImagePreview(display) ??
+        ((music || video || writing || web)
             ? _firstMediaUrl(author, _avatarKeys)
-            : soFurryImagePreview(display));
+            : null);
     final Map<String, dynamic> meta = _map(first['meta']);
     registerSoFurryPostRef(SoFurryPostRef(submissionId: submissionId));
     _registerSoFurryAvatar(handle, author);
     return Post(
       id: soFurryPostId(submissionId),
-      file: display ?? cover ?? thumb,
-      sample: cover ?? display ?? thumb,
+      // A music/video list item whose only served URL is its
+      // JPG cover has no playable file yet: never hand the
+      // cover to the player (black detail, phone evidence
+      // 2026-12-09). The detail fetch fills the real file.
+      file: music
+          ? (_soFurryAudioExts.contains(displayExt) ? display : null)
+          : video
+          ? (_soFurryVideoExts.contains(displayExt) ? display : null)
+          : display ?? cover ?? thumb,
+      sample: soFurryImagePreview(cover) ?? thumb,
       preview: thumb,
       width:
           _intOrNull(meta['width']) ??
@@ -1252,9 +1365,15 @@ Post? soFurryPostFromItem(Map<String, dynamic> item) {
           400,
       ext: writing
           ? 'txt'
+          : video && !_soFurryVideoExts.contains(displayExt)
+          ? 'mp4'
+          : music && !_soFurryAudioExts.contains(displayExt)
+          ? 'mp3'
+          : web && !_soFurryWebExts.contains(displayExt)
+          ? 'html'
           : _extensionOf(
               display ?? cover,
-              _string(first['extension']) ?? (music ? 'mp3' : 'png'),
+              _string(first['extension']) ?? 'png',
             ),
       size: _stat(item, const ['size', 'fileSize', 'bytes']),
       variants: null,
@@ -1338,11 +1457,17 @@ bool? soFurryLikedState(Object? payload, {String? submissionId}) {
   for (final String key in const [
     'liked',
     'isLiked',
+    'likedByMe',
+    'isLikedByViewer',
     'favorited',
     'isFavorited',
+    'favourited',
+    'isFavourited',
     'viewerLiked',
     'viewerHasLiked',
     'hasLiked',
+    'viewerFavorited',
+    'viewerHasFavorited',
   ]) {
     final Object? value = submission[key];
     if (value is bool) return value;
@@ -1395,10 +1520,25 @@ List<Post> soFurryPostsFromDetail(
       soFurryAuthorHandle(submission) ?? listPost?.uploaderName;
   _registerSoFurryAvatar(handle, author);
   final bool writing = soFurryIsWriting(
-    submission['type'],
-    submission['category'],
+    _soFurryTypeValue(submission),
+    _soFurryCategoryValue(submission),
   );
-  final bool music = soFurryIsMusic(submission['type'], submission['category']);
+  final bool music = soFurryIsMusic(
+    _soFurryTypeValue(submission),
+    _soFurryCategoryValue(submission),
+  );
+  final bool video = soFurryIsVideo(
+    _soFurryTypeValue(submission),
+    _soFurryCategoryValue(submission),
+  );
+  final bool web =
+      !writing &&
+      !music &&
+      !video &&
+      soFurryIsWeb(
+        _soFurryTypeValue(submission),
+        _soFurryCategoryValue(submission),
+      );
   final String title = _string(submission['title']) ?? '';
   final String body = _htmlToText(_string(submission['description']));
   final List<Object?> content = _list(submission['content']);
@@ -1430,11 +1570,49 @@ List<Post> soFurryPostsFromDetail(
     final Map<String, dynamic> file = files.isEmpty ? const {} : files[index];
     final Map<String, dynamic> meta = _map(file['meta']);
     final String? display = _firstMediaUrl(file, _displayKeys);
+    final String displayExt = _extensionOf(
+      display,
+      _string(file['extension']) ?? '',
+    ).toLowerCase();
+    final bool fileVideo = video || _soFurryVideoExts.contains(displayExt);
+    final bool fileMusic = music || _soFurryAudioExts.contains(displayExt);
+    final bool fileWeb =
+        !writing &&
+        !fileMusic &&
+        !fileVideo &&
+        (web || _soFurryWebExts.contains(displayExt));
+    // A detail payload that lost its type must not downgrade
+    // a list-classified reading/music/video/web post to its
+    // JPG cover (phone evidence 2026-12-09).
+    final String listExt = listPost?.ext.toLowerCase() ?? '';
+    final bool listWriting = listExt == 'txt';
+    final bool listMusic = _soFurryAudioExts.contains(listExt);
+    final bool listVideo = _soFurryVideoExts.contains(listExt);
+    final bool listWeb = _soFurryWebExts.contains(listExt);
     final String? cover = _firstMediaUrl(submission, _coverKeys);
-    final String? thumb =
-        soFurryImagePreview(_firstMediaUrl(submission, _thumbKeys)) ??
-        soFurryImagePreview(cover) ??
-        (music ? _firstMediaUrl(author, _avatarKeys) : null);
+    final bool nonImage =
+        writing ||
+        fileMusic ||
+        fileVideo ||
+        fileWeb ||
+        listExt == 'txt' ||
+        listMusic ||
+        listVideo ||
+        listWeb;
+    // Non-image kinds keep the list thumbnail first: the
+    // detail cover is often only the author avatar, and
+    // replacing the grid thumbnail with it (or with nothing)
+    // is the reported black/icon-only detail.
+    final String? thumb = nonImage
+        ? soFurryImagePreview(listPost?.preview) ??
+              soFurryImagePreview(listPost?.sample) ??
+              soFurryImagePreview(_firstMediaUrl(submission, _thumbKeys)) ??
+              soFurryImagePreview(cover) ??
+              _firstMediaUrl(author, _avatarKeys)
+        : soFurryImagePreview(_firstMediaUrl(submission, _thumbKeys)) ??
+              soFurryImagePreview(cover) ??
+              soFurryImagePreview(listPost?.preview) ??
+              soFurryImagePreview(listPost?.sample);
     final String text = writing ? writingText(file) : '';
     final int? wordCount = _intOrNull(meta['wordCount']);
     final String fileTitle = _string(file['title']) ?? '';
@@ -1461,13 +1639,24 @@ List<Post> soFurryPostsFromDetail(
     posts.add(
       Post(
         id: index == 0 ? soFurryPostId(id) : soFurryChildPostId(id, index),
-        file: display ?? cover ?? thumb ?? listPost?.file,
-        sample: cover ?? display ?? thumb ?? listPost?.sample,
-        preview:
-            soFurryImagePreview(listPost?.preview) ??
-            thumb ??
-            soFurryImagePreview(cover) ??
-            soFurryImagePreview(display),
+        // Playable file only for music/video: a JPG cover is
+        // never the file, and the list file survives a detail
+        // payload that serves only the cover.
+        file:
+            (fileMusic || fileVideo || listMusic || listVideo) &&
+                _soFurryImageExts.contains(displayExt)
+            ? listPost?.file
+            : display ?? cover ?? thumb ?? listPost?.file,
+        sample: nonImage
+            ? thumb ??
+                  soFurryImagePreview(listPost?.sample) ??
+                  soFurryImagePreview(listPost?.preview) ??
+                  soFurryImagePreview(cover)
+            : soFurryImagePreview(cover) ??
+                  thumb ??
+                  soFurryImagePreview(listPost?.sample) ??
+                  soFurryImagePreview(listPost?.preview),
+        preview: thumb ?? soFurryImagePreview(display),
         width:
             _intOrNull(meta['width']) ??
             _intOrNull(file['width']) ??
@@ -1484,13 +1673,19 @@ List<Post> soFurryPostsFromDetail(
                 ? listPost.height
                 : null) ??
             400,
-        ext: writing
+        ext: writing || listWriting
             ? 'txt'
+            : (fileVideo || listVideo) &&
+                  !_soFurryVideoExts.contains(displayExt)
+            ? (listVideo ? listPost!.ext : 'mp4')
+            : (fileMusic || listMusic) &&
+                  !_soFurryAudioExts.contains(displayExt)
+            ? (listMusic ? listPost!.ext : 'mp3')
+            : (fileWeb || listWeb) && !_soFurryWebExts.contains(displayExt)
+            ? (listWeb ? listPost!.ext : 'html')
             : _extensionOf(
                 display ?? cover,
-                _string(file['extension']) ??
-                    listPost?.ext ??
-                    (music ? 'mp3' : 'png'),
+                _string(file['extension']) ?? listPost?.ext ?? 'png',
               ),
         size: _stat(submission, const ['size', 'fileSize', 'bytes']) != 0
             ? _stat(submission, const ['size', 'fileSize', 'bytes'])
@@ -1766,6 +1961,49 @@ SoFurryException _soFurryStatusError(int status, {bool signedIn = false}) =>
 /// loaded but home/search had no route at all). Throws
 /// [soFurryBrowseFailedHelp] when no route answers with a
 /// list — never a bare failure for an empty query.
+/// The ext a server-side browse category proves, even when
+/// the card itself only carries a JPG cover: the corner sign
+/// must read video/music/book/planet from the first grid,
+/// never the image icon (phone evidence 2026-12-09).
+String? soFurryCategoryExt(String? category) => switch (category) {
+  'video' => 'mp4',
+  'music' => 'mp3',
+  'writing' => 'txt',
+  'threedee' || 'games' => 'html',
+  _ => null,
+};
+
+bool _soFurryExtMatches(String ext, String categoryExt) =>
+    switch (categoryExt) {
+      'mp4' => _soFurryVideoExts.contains(ext.toLowerCase()),
+      'mp3' => _soFurryAudioExts.contains(ext.toLowerCase()),
+      'html' => _soFurryWebExts.contains(ext.toLowerCase()),
+      _ => ext == categoryExt,
+    };
+
+/// Annotates [posts] read under [category] with the kind the
+/// category proves. Shared by browse/Hot and by author/
+/// likes/folder reads, where the chip category is applied
+/// locally after the profile page answers.
+List<Post> soFurryAnnotateCategory(List<Post> posts, String? category) {
+  final String? ext = soFurryCategoryExt(category);
+  if (ext == null) return posts;
+  return [
+    for (final Post post in posts)
+      _soFurryExtMatches(post.ext, ext) ? post : post.copyWith(ext: ext),
+  ];
+}
+
+({List<Post> posts, bool hasNextPage, bool foundList})
+_soFurryAnnotateBrowseCategory(
+  ({List<Post> posts, bool hasNextPage, bool foundList}) parsed,
+  String? category,
+) => (
+  posts: soFurryAnnotateCategory(parsed.posts, category),
+  hasNextPage: parsed.hasNextPage,
+  foundList: parsed.foundList,
+);
+
 Future<({List<Post> posts, bool hasNextPage, bool foundList})>
 soFurryBrowsePage(
   Dio dio, {
@@ -1839,7 +2077,9 @@ soFurryBrowsePage(
       final parsed = payload is String
           ? soFurryListPageFromHtml(payload)
           : soFurryListPageFromJson(payload);
-      if (parsed.foundList) return parsed;
+      if (parsed.foundList) {
+        return _soFurryAnnotateBrowseCategory(parsed, category);
+      }
     } on SoFurryException {
       // Try the next route; the last failure is reported
       // below as one readable browse/search error.
@@ -1859,10 +2099,37 @@ soFurryBrowsePage(
     );
     if (payload is String) {
       final parsed = soFurryListPageFromHtml(payload);
-      if (parsed.foundList) return parsed;
+      if (parsed.foundList) {
+        return _soFurryAnnotateBrowseCategory(parsed, category);
+      }
     } else {
       final parsed = soFurryListPageFromJson(payload);
-      if (parsed.foundList) return parsed;
+      if (parsed.foundList) {
+        return _soFurryAnnotateBrowseCategory(parsed, category);
+      }
+    }
+  } on SoFurryException {
+    // Fall through to the retry below.
+  }
+  // Hot/category reads fail transiently on the phone while
+  // the same route answers a moment later (2026-12-09):
+  // one retry of the primary surface before the honest
+  // error, never a loop.
+  try {
+    final Object? payload = await soFurryJsonGet(
+      dio,
+      '$soFurryBaseUrl${routes.first}',
+      queryParameters: params,
+      session: session,
+      websiteCookie: websiteCookie,
+      cancelToken: cancelToken,
+      preferSession: true,
+    );
+    final parsed = payload is String
+        ? soFurryListPageFromHtml(payload)
+        : soFurryListPageFromJson(payload);
+    if (parsed.foundList) {
+      return _soFurryAnnotateBrowseCategory(parsed, category);
     }
   } on SoFurryException {
     // Fall through to the readable error.

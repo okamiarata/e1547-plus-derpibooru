@@ -68,6 +68,28 @@ Post? furAffinityPostFromFigure(Element figure) {
 
     final String ratingValue =
         furAffinityRating(figure.attributes['class']) ?? 's';
+    // Figure type class: t-text/t-story writing reads as a
+    // book, t-video as video (play badge), t-audio/t-music as
+    // music, t-flash as web; the thumbnail stays as cover.
+    final String figureClass = figure.attributes['class'] ?? '';
+    final String ext = switch (figureClass) {
+      final String c
+          when c.contains('t-text') ||
+              c.contains('t-story') ||
+              c.contains('t-poetry') ||
+              c.contains('t-writing') =>
+        'txt',
+      final String c when c.contains('t-video') => 'mp4',
+      final String c when c.contains('t-audio') || c.contains('t-music') =>
+        'mp3',
+      final String c when c.contains('t-flash') => 'swf',
+      _ => 'jpg',
+    };
+    registerAuthorAvatar(
+      host: 'furaffinity.net',
+      username: author,
+      avatarUrl: furAffinityAvatarUrl(author),
+    );
     return Post(
       id: id,
       // A list figure carries no full file URL and no dimensions of
@@ -79,7 +101,7 @@ Post? furAffinityPostFromFigure(Element figure) {
       preview: thumb,
       width: width,
       height: height,
-      ext: 'jpg',
+      ext: ext,
       size: 0,
       variants: null,
       // Tags are not on the figure: the detail fetch fills them.
@@ -100,7 +122,7 @@ Post? furAffinityPostFromFigure(Element figure) {
       isFavorited: false,
       commentCount: 0,
       description: title,
-      sources: const [],
+      sources: ['https://www.furaffinity.net/view/$id/'],
       pools: const [],
       relationships: const Relationships(
         parentId: null,
@@ -247,13 +269,22 @@ furAffinitySearchPageInfo(Document doc) {
       doc.querySelector('img#submissionImg') ??
       doc.querySelector('img[data-fullview-src]') ??
       doc.querySelector('.submission-area img');
-  final String? previewSrc = img?.attributes['data-preview-src'];
+  final Element? video = doc.querySelector('.submission-area video');
+  final String? previewSrc =
+      img?.attributes['data-preview-src'] ?? video?.attributes['poster'];
   final String? fullviewSrc = img?.attributes['data-fullview-src'];
-  final String? preview = previewSrc == null || previewSrc.isEmpty
-      ? null
-      : previewSrc.startsWith('//')
-      ? 'https:$previewSrc'
-      : previewSrc;
+  String? absolutize(String? value) {
+    if (value == null || value.isEmpty) return null;
+    if (value.startsWith('//')) return 'https:$value';
+    if (value.startsWith('/')) return '$baseUrl$value';
+    return value;
+  }
+
+  final String? preview = absolutize(previewSrc);
+  final String? videoSrc = absolutize(
+    video?.attributes['src'] ??
+        video?.querySelector('source')?.attributes['src'],
+  );
 
   String? downloadHref;
   for (final Element link in doc.querySelectorAll('a')) {
@@ -275,6 +306,9 @@ furAffinitySearchPageInfo(Document doc) {
       doc.querySelector('div.submission-area.submission-writing') != null;
   final bool isAudio =
       doc.querySelector('div.submission-area.submission-music') != null;
+  final bool isVideo =
+      doc.querySelector('div.submission-area.submission-video') != null ||
+      video != null;
 
   String? file;
   String? fullview;
@@ -289,18 +323,25 @@ furAffinitySearchPageInfo(Document doc) {
     // (music) is the preview. Music plays in the audio viewer
     // (PostType.audio) with that cover as its visual.
     file = downloadUrl;
+  } else if (isVideo) {
+    // Video submissions may have no `#submissionImg` fullview:
+    // the Download link is the file, with the served <video>
+    // source as fallback and its poster as cover.
+    file = downloadUrl ?? videoSrc;
   } else {
     file = fullview ?? downloadUrl;
   }
-  // Video submissions have no `#submissionImg` fullview: fall back
-  // to the Download link when it points at a video file.
   file ??= downloadUrl;
   if (file == null || file.isEmpty) {
     throw const FormatException(
       'FurAffinity: submission page has no file URL.',
     );
   }
-  final String ext = _extensionOf(file);
+  String ext = isText ? 'txt' : _extensionOf(file);
+  if (isVideo &&
+      !const {'mp4', 'webm', 'mov', 'mkv', 'avi', 'm3u8'}.contains(ext)) {
+    ext = 'mp4';
+  }
 
   final Element? artistNode = doc.querySelector(
     '.submission-description-artist',
@@ -310,6 +351,11 @@ furAffinitySearchPageInfo(Document doc) {
   final String author =
       RegExp(r'/user/(.+)/').firstMatch(authorHref)?.group(1) ?? '';
 
+  registerAuthorAvatar(
+    host: 'furaffinity.net',
+    username: author,
+    avatarUrl: author.isEmpty ? null : furAffinityAvatarUrl(author),
+  );
   final Element? dateNode = doc.querySelector(
     '.submission-description-header span.popup_date',
   );
@@ -419,12 +465,20 @@ furAffinitySearchPageInfo(Document doc) {
   final int poolRoot = firstId ?? prevId ?? id;
   final bool inSequence = prevId != null || nextId != null || firstId != null;
 
+  // Writing/music/video/flash without a served cover: the
+  // author's profile image stands in, never the document,
+  // audio, video or flash file rendered as a broken image.
+  final String? cover =
+      preview ??
+      (isText || isAudio || isVideo || ext == 'swf'
+          ? (author.isEmpty ? null : furAffinityAvatarUrl(author))
+          : file);
   return (
     post: Post(
       id: id,
       file: file,
-      sample: preview ?? file,
-      preview: preview ?? file,
+      sample: cover,
+      preview: cover,
       width: width,
       height: height,
       ext: ext,
@@ -446,7 +500,7 @@ furAffinitySearchPageInfo(Document doc) {
       isFavorited: isFavorited,
       commentCount: commentCount,
       description: description,
-      sources: const [],
+      sources: ['$baseUrl/view/$id/'],
       pools: inSequence ? [poolRoot] : const [],
       relationships: Relationships(
         parentId: prevId,

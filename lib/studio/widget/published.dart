@@ -406,6 +406,10 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
       appBar: DefaultAppBar(
         title: Text(title),
         actions: [
+          SectionFoldersButton(
+            section: publishedFolderSection(widget.kind),
+            label: title,
+          ),
           IconButton(
             icon: const Icon(Icons.add),
             tooltip: 'Add manually',

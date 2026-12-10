@@ -58,6 +58,89 @@ void main() {
     expect(find.byIcon(Icons.public), findsOneWidget);
   });
 
+  test('media kind from bare extension, URL query and candidates', () {
+    expect(mediaKindForName('mov'), MediaKind.video);
+    expect(mediaKindForName('MKV'), MediaKind.video);
+    expect(
+      mediaKindForName('https://cdn.example/a/clip.webm?token=x#t=1'),
+      MediaKind.video,
+    );
+    expect(mediaKindForName('opus'), MediaKind.audio);
+    expect(mediaKindForName('swf'), MediaKind.web);
+    expect(mediaKindForName('pdf'), MediaKind.book);
+    // A JPG thumbnail must not hide that the full file is video.
+    expect(
+      mediaKindForNames(['jpg', 'https://cdn.example/full.mp4']),
+      MediaKind.video,
+    );
+    expect(postMediaKind(samplePost(ext: 'mov')), MediaKind.video);
+  });
+
+  testWidgets('video containers show play before selection', (tester) async {
+    for (final String ext in ['mp4', 'webm', 'mov', 'mkv', 'avi']) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: PostImageTag(post: samplePost(ext: ext)),
+          ),
+        ),
+      );
+      expect(find.byIcon(Icons.play_arrow), findsOneWidget, reason: ext);
+    }
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: PostImageTag(post: samplePost(ext: 'pdf')),
+        ),
+      ),
+    );
+    expect(find.byIcon(Icons.menu_book), findsOneWidget);
+  });
+
+  testWidgets('reading cover falls back to author profile, book badge', (
+    tester,
+  ) async {
+    registerAuthorAvatar(
+      host: 'deviantart.com',
+      username: 'someauthor',
+      avatarUrl: 'https://a.deviantart.net/avatars/s/o/someauthor.png',
+    );
+    final Post post = samplePost(ext: 'txt').copyWith(
+      sample: null,
+      preview: null,
+      uploaderName: 'SomeAuthor',
+      sources: ['https://www.deviantart.com/someauthor/art/Chapter-1'],
+    );
+    expect(postMediaKind(post), MediaKind.book);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [
+              PostImageTag(post: post),
+              SizedBox(
+                width: 120,
+                height: 120,
+                child: PostAudioCover(
+                  post: post,
+                  fallbackIcon: Icons.menu_book,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    expect(find.byIcon(Icons.menu_book), findsOneWidget);
+    final Image image = tester.widget<Image>(find.byType(Image));
+    expect(
+      (image.image as NetworkImage).url,
+      'https://a.deviantart.net/avatars/s/o/someauthor.png',
+    );
+    expect(find.byIcon(Icons.broken_image), findsNothing);
+    expect(find.byIcon(Icons.warning_amber_outlined), findsNothing);
+  });
+
   test('reference thumbnail round-trips and clears', () {
     final StudioReference reference = StudioReference(
       title: 'Song',

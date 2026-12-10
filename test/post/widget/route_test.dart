@@ -186,6 +186,52 @@ void main() {
     expect(view.state.items?.map((post) => post.id), [1000]);
   });
 
+  displayTest('a cross-source pool page opens with the override client, '
+      'not the active source', (tester) async {
+    final Client override = Client(
+      identity: Identity(id: 2, host: fake.url, username: null, headers: null),
+      traits: traits,
+      storage: AppStorage(
+        preferences: await SharedPreferences.getInstance(),
+        temporaryFiles: '.',
+        queryCache: CachedQuery.asNewInstance()
+          ..config(
+            config: const GlobalQueryConfig(
+              cacheDuration: Duration(milliseconds: 1),
+            ),
+          ),
+        sqlite: sqlite,
+      ),
+    );
+    int overrideRequests = 0;
+    override.dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          overrideRequests++;
+          handler.next(options);
+        },
+      ),
+    );
+    final filter = PostFilter(override);
+    addTearDown(filter.dispose);
+    await pushDetail(
+      tester,
+      filter,
+      opener: (context) => Provider<Client>.value(
+        value: override,
+        child: Builder(
+          builder: (context) => TextButton(
+            onPressed: () =>
+                defaultPushPostDetail(context, samplePost(id: 1000)),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    );
+    expect(find.byType(PostDetail), findsOneWidget);
+    expect(overrideRequests, greaterThan(0));
+  });
+
   void seedDeniedChild() {
     traits.value = traits.value.copyWith(denylist: ['bad_tag']);
     client.posts.postCache.set(

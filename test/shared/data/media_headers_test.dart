@@ -25,6 +25,28 @@ void main() {
       );
     });
 
+    test('YCH.Commishes session stays on its own host', () {
+      registerMediaSessionHeaders(
+        'ych.commishes.com',
+        cookie: 'session=secret',
+        userAgent: 'TestBrowser',
+      );
+      addTearDown(() => registerMediaSessionHeaders('ych.commishes.com'));
+      expect(
+        mediaHttpHeaders('https://ych.commishes.com/image/thumb/1/?adult=plz'),
+        {
+          'Referer': 'https://ych.commishes.com/',
+          'Cookie': 'session=secret',
+          'User-Agent': 'TestBrowser',
+        },
+      );
+      // Sibling subdomain never receives the session.
+      expect(
+        mediaHttpHeaders('https://portfolio.commishes.com/image/1.jpg'),
+        isNull,
+      );
+    });
+
     test('other hosts get no invented headers', () {
       expect(mediaHttpHeaders('https://example.com/a.jpg'), isNull);
       expect(mediaHttpHeaders('https://www.furaffinity.net/view/123/'), isNull);

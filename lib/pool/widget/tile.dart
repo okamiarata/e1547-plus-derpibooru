@@ -174,11 +174,16 @@ class PoolCover extends StatelessWidget {
                   withLowRes: false,
                 ),
               ),
+              Positioned(
+                top: 0,
+                right: 0,
+                child: MediaKindBadge(kind: postMediaKind(post)),
+              ),
             ],
           ),
           post.file == null
               ? emptyRatio
-              : (post.width / post.height).clamp(0.6, 1.4),
+              : (post.safeAspectRatio).clamp(0.6, 1.4),
         );
       },
     );
@@ -219,17 +224,27 @@ class GalleryTile extends StatelessWidget {
             builder: (context, state) {
               final Post? post = state.data;
               if (post == null) return empty;
-              return PostTileOverlay(
-                post: post,
-                child: _philomenaCoverIsVideo(post)
-                    ? PostVideoThumbnail(post: post, fit: BoxFit.cover)
-                    : PostImageWidget(
-                        post: post,
-                        size: PostImageSize.preview,
-                        fit: BoxFit.cover,
-                        showProgress: false,
-                        withLowRes: false,
-                      ),
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  PostTileOverlay(
+                    post: post,
+                    child: _philomenaCoverIsVideo(post)
+                        ? PostVideoThumbnail(post: post, fit: BoxFit.cover)
+                        : PostImageWidget(
+                            post: post,
+                            size: PostImageSize.preview,
+                            fit: BoxFit.cover,
+                            showProgress: false,
+                            withLowRes: false,
+                          ),
+                  ),
+                  Positioned(
+                    top: 0,
+                    right: 0,
+                    child: MediaKindBadge(kind: postMediaKind(post)),
+                  ),
+                ],
               );
             },
           );
@@ -370,11 +385,16 @@ class PhilomenaPoolCover extends StatelessWidget {
                         withLowRes: false,
                       ),
               ),
+              Positioned(
+                top: 0,
+                right: 0,
+                child: MediaKindBadge(kind: postMediaKind(post)),
+              ),
             ],
           ),
           post.file == null
               ? emptyRatio
-              : (post.width / post.height).clamp(0.6, 1.4),
+              : (post.safeAspectRatio).clamp(0.6, 1.4),
         );
       },
     );

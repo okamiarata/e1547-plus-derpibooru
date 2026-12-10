@@ -134,7 +134,8 @@ FeedItem soFurryPostToFeedItem(
       : soFurryBaseUrl;
   final String? author = post.uploaderName;
   final String title = post.description.split('\n').first.trim();
-  final String? image = post.sample ?? post.preview;
+  final String? image =
+      soFurryImagePreview(post.sample) ?? soFurryImagePreview(post.preview);
   final StringBuffer content = StringBuffer();
   if (image != null && image.isNotEmpty) {
     content.write('<p><img src="${_escapeHtml(image)}" alt=""></p>');
@@ -154,6 +155,11 @@ FeedItem soFurryPostToFeedItem(
     summary: author == null || author.isEmpty ? null : 'by $author',
     content: content.isEmpty ? null : content.toString(),
     imageUrl: image,
+    kind: post.type == PostType.video
+        ? FeedItemKind.video
+        : post.type == PostType.audio
+        ? FeedItemKind.audio
+        : FeedItemKind.article,
     published: post.createdAt.millisecondsSinceEpoch == 0
         ? null
         : post.createdAt,

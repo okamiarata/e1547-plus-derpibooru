@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
+import 'package:e1547/shared/data/dio.dart';
 import 'package:e1547/shared/data/sha256.dart';
 import 'package:e1547/studio/data/character.dart';
 import 'package:e1547/studio/data/journal_block.dart';
@@ -256,7 +257,7 @@ String? parseFListProfileLink(String link) {
 
 /// The canonical public profile URL for an f-list character.
 String fListProfileUrl(String name) =>
-    'https://www.f-list.net/c/${Uri.encodeComponent(name)}';
+    'https://www.f-list.net/c/${Uri.encodeComponent(name)}/';
 
 /// Parses a fetched f-list profile page (raw HTML) into a sync
 /// result, using the live page structure verified 2026-12-03:
@@ -809,75 +810,130 @@ FListSearchResultsPage parseFListSearchHtml(String html, {String? baseUrl}) {
   );
 }
 
+/// The exact F-List character-search page (Okami, 2026-12-09).
+const String fListSearchUrl = 'https://www.f-list.net/search.php';
+
 /// Finds the site's own character-search form in [html]:
-/// returns its action URL, method and query field name, or
-/// null when the page carries no search form (e.g. a login
-/// page). The route is discovered from the served page, never
-/// guessed.
-({String action, String method, String field})? fListSearchForm(
-  String html, {
-  String? baseUrl,
-}) {
+/// returns its action URL, method, query field name and the
+/// form's default fields, or null when the page carries no
+/// search form (e.g. a login/warning page). The form is read
+/// from the served search.php page, never guessed: hidden
+/// fields and selected defaults ride along on submit, and the
+/// query goes into the best-scoring text field (search /
+/// character / name / query), so advanced-search forms with
+/// many filter fields still submit like the website does.
+({String action, String method, String field, Map<String, String> fields})?
+fListSearchForm(String html, {String? baseUrl}) {
   final Document doc = parse(html);
-  final Uri base = Uri.parse(baseUrl ?? 'https://www.f-list.net/');
+  final Uri base = Uri.parse(baseUrl ?? fListSearchUrl);
+  ({String action, String method, String field, Map<String, String> fields})?
+  best;
+  int bestScore = -1;
   for (final Element form in doc.querySelectorAll('form')) {
-    final String action = form.attributes['action'] ?? '';
-    final String haystack =
-        '$action ${form.attributes['id'] ?? ''} '
-                '${form.attributes['class'] ?? ''}'
-            .toLowerCase();
-    Element? field;
-    for (final Element input in form.querySelectorAll('input')) {
-      final String name = (input.attributes['name'] ?? '').toLowerCase();
-      final String type = (input.attributes['type'] ?? 'text').toLowerCase();
-      if (type == 'password' || type == 'hidden' || type == 'submit') {
-        continue;
-      }
-      if (const {
-            'search',
-            'q',
-            'query',
-            'keywords',
-            'keyword',
-            'name',
-            'character',
-          }.contains(name) ||
-          (haystack.contains('search') &&
-              (type == 'text' || type == 'search') &&
-              name.isNotEmpty)) {
-        field = input;
-        break;
-      }
-    }
-    if (field == null) continue;
-    if (!haystack.contains('search') &&
-        !const {
-          'search',
-          'q',
-          'query',
-        }.contains((field.attributes['name'] ?? '').toLowerCase())) {
+    final List<Element> inputs = form.querySelectorAll('input');
+    if (inputs.any(
+      (input) => (input.attributes['type'] ?? '').toLowerCase() == 'password',
+    )) {
       continue;
     }
-    return (
+    final String action = form.attributes['action'] ?? '';
+    final String formHaystack =
+        '$action ${form.attributes['id'] ?? ''} '
+                '${form.attributes['class'] ?? ''} ${form.text}'
+            .toLowerCase();
+    if (formHaystack.contains('login') ||
+        formHaystack.contains('sign-in') ||
+        formHaystack.contains('signin')) {
+      continue;
+    }
+    int formScore = 0;
+    if (action.toLowerCase().contains('search.php')) formScore += 50;
+    if (formHaystack.contains('character search')) formScore += 40;
+    if (formHaystack.contains('search')) formScore += 20;
+
+    Element? fieldElement;
+    int fieldScore = -1;
+    void consider(Element element, String type) {
+      final String name = element.attributes['name'] ?? '';
+      if (name.isEmpty) return;
+      if (!const {'text', 'search', ''}.contains(type)) return;
+      final String id = element.attributes['id'] ?? '';
+      String label = '';
+      if (id.isNotEmpty) {
+        for (final Element candidate in doc.querySelectorAll('label')) {
+          if (candidate.attributes['for'] == id) label = candidate.text;
+        }
+      }
+      final String haystack =
+          '$name $id ${element.attributes['placeholder'] ?? ''} $label'
+              .toLowerCase();
+      int score = 0;
+      // search.php General section: a simple query goes to
+      // Name; Description / Custom kinks and the detail
+      // sections stay empty unless the query itself carries
+      // syntax for them.
+      if (label.trim().toLowerCase() == 'name' ||
+          haystack.contains('general name')) {
+        score += 120;
+      }
+      if (name.toLowerCase() == 'name') score += 110;
+      if (haystack.contains('search')) score += 100;
+      if (haystack.contains('character')) score += 90;
+      if (haystack.contains('name')) score += 80;
+      if (haystack.contains('description') ||
+          haystack.contains('custom kink')) {
+        score -= 60;
+      }
+      if (haystack.contains('query') || haystack.contains('keyword')) {
+        score += 70;
+      }
+      if (const {'q', 's'}.contains(name.toLowerCase())) score += 60;
+      if (score > fieldScore) {
+        fieldScore = score;
+        fieldElement = element;
+      }
+    }
+
+    for (final Element input in inputs) {
+      consider(input, (input.attributes['type'] ?? 'text').toLowerCase());
+    }
+    for (final Element area in form.querySelectorAll('textarea')) {
+      consider(area, 'text');
+    }
+    if (fieldElement == null) continue;
+    if (formScore == 0 && fieldScore < 70) continue;
+    final int score = formScore + fieldScore;
+    if (score <= bestScore) continue;
+
+    // Only hidden fields ride along: every optional filter
+    // (Description, Custom kinks, dates, Kinks, General/RP/
+    // Sexual/Contact details) stays empty for a simple query.
+    final Map<String, String> fields = {};
+    for (final Element input in inputs) {
+      final String name = input.attributes['name'] ?? '';
+      if (name.isEmpty) continue;
+      final String type = (input.attributes['type'] ?? 'text').toLowerCase();
+      if (type == 'hidden') fields[name] = input.attributes['value'] ?? '';
+    }
+    bestScore = score;
+    best = (
       action: base.resolve(action.isEmpty ? base.path : action).toString(),
       method: (form.attributes['method'] ?? 'get').toLowerCase(),
-      field: field.attributes['name']!,
+      field: fieldElement!.attributes['name']!,
+      fields: fields,
     );
   }
-  return null;
+  return best;
 }
 
-/// Searches F-List characters with the site's own search,
-/// passing [query] through unchanged so the syntax from
+/// Searches F-List characters on the site's own search page
+/// (fListSearchUrl) with the saved website session, passing
+/// [query] through unchanged so the syntax from
 /// https://wiki.f-list.net/F-list_Search_Reference (fields,
 /// operators, filters) reaches the site exactly as typed.
-///
-/// The search route is discovered from the public homepage's
-/// navigation/form at runtime — no endpoint is invented and
-/// no credentials are requested. When the public pages do
-/// not expose a search form (login wall), this throws a
-/// readable error instead of pretending to search; exact
-/// profile import by name/link keeps working regardless.
+/// No other route is invented and no credentials are
+/// requested; exact profile import by name/link keeps
+/// working regardless.
 bool fListSearchUrlAllowed(String url) {
   final Uri? uri = Uri.tryParse(url);
   if (uri == null || uri.scheme != 'https') return false;
@@ -885,7 +941,7 @@ bool fListSearchUrlAllowed(String url) {
     return false;
   }
   final String path = uri.path.toLowerCase();
-  return path == '/' || path.contains('search');
+  return path == '/search.php' || path.contains('search');
 }
 
 Future<FListSearchResultsPage> searchFListCharacters(
@@ -921,7 +977,13 @@ Future<FListSearchResultsPage> searchFListCharacters(
     }
     final Response<String> response = await client.get<String>(
       url,
-      options: Options(responseType: ResponseType.plain),
+      options: Options(
+        responseType: ResponseType.plain,
+        headers: {
+          if (cookieHeader != null && cookieHeader.isNotEmpty)
+            HttpHeaders.cookieHeader: 'warning=1; $cookieHeader',
+        },
+      ),
     );
     return response.data ?? '';
   }
@@ -930,60 +992,54 @@ Future<FListSearchResultsPage> searchFListCharacters(
     if (nextUrl != null) {
       return parseFListSearchHtml(await get(nextUrl), baseUrl: nextUrl);
     }
-    final String home = await get('https://www.f-list.net/');
-    var form = fListSearchForm(home);
-    String formBase = 'https://www.f-list.net/';
+    final String page = await get(fListSearchUrl);
+    final form = fListSearchForm(page, baseUrl: fListSearchUrl);
     if (form == null) {
-      // Follow the homepage's own search navigation link.
-      final Document doc = parse(home);
-      for (final Element anchor in doc.querySelectorAll('a[href]')) {
-        final String href = anchor.attributes['href'] ?? '';
-        final String label = anchor.text.trim().toLowerCase();
-        if (!href.toLowerCase().contains('search') &&
-            !label.contains('search')) {
-          continue;
-        }
-        final String url = Uri.parse(
-          'https://www.f-list.net/',
-        ).resolve(href).toString();
-        final String page = await get(url);
-        form = fListSearchForm(page, baseUrl: url);
-        if (form != null) {
-          formBase = url;
-          break;
-        }
-        final FListSearchResultsPage direct = parseFListSearchHtml(
-          page,
-          baseUrl: url,
-        );
-        if (direct.results.isNotEmpty) return direct;
-      }
-    }
-    if (form == null) {
+      final String lower = page.toLowerCase();
+      final bool warning =
+          lower.contains('f-list - warning') ||
+          lower.contains('may contain adult material');
+      final bool login =
+          lower.contains('type="password"') ||
+          lower.contains("type='password'");
       throw CharacterProfileSyncException(
-        cookieHeader == null || cookieHeader.isEmpty
-            ? 'F-List did not expose character search without '
-                  'a session. Connect the F-List website session '
-                  'in Characters sources; import by exact '
-                  'profile link still works.'
-            : 'F-List served no character-search form to your '
-                  'saved website session, so search could not '
-                  'run. Import by exact profile link still works.',
+        warning || login
+            ? 'F-List search.php answered with the '
+                  '${warning ? '18+ warning' : 'login'} page, so the '
+                  'saved website session was not accepted. '
+                  'Reconnect the F-List website session in '
+                  'Characters sources and try again; import by '
+                  'exact profile link still works.'
+            : cookieHeader == null || cookieHeader.isEmpty
+            ? 'F-List search.php did not expose character '
+                  'search without a session. Connect the F-List '
+                  'website session in Characters sources; '
+                  'import by exact profile link still works.'
+            : 'F-List search.php served no character-search '
+                  'form to your saved website session, so '
+                  'search could not run. Reconnect the website '
+                  'session and try again; import by exact '
+                  'profile link still works.',
       );
     }
+    if (!fListSearchUrlAllowed(form.action)) {
+      throw const CharacterProfileSyncException(
+        'F-List search blocked a non-allowlisted URL.',
+      );
+    }
+    final Map<String, String> fields = {...form.fields, form.field: query};
     final String html;
     if (form.method == 'post') {
-      if (!fListSearchUrlAllowed(form.action)) {
-        throw const CharacterProfileSyncException(
-          'F-List search blocked a non-allowlisted URL.',
-        );
-      }
       final Response<String> response = await client.post<String>(
         form.action,
-        data: {form.field: query},
+        data: fields,
         options: Options(
           responseType: ResponseType.plain,
           contentType: Headers.formUrlEncodedContentType,
+          headers: {
+            if (cookieHeader != null && cookieHeader.isNotEmpty)
+              HttpHeaders.cookieHeader: 'warning=1; $cookieHeader',
+          },
         ),
       );
       html = response.data ?? '';
@@ -991,13 +1047,11 @@ Future<FListSearchResultsPage> searchFListCharacters(
       final Uri action = Uri.parse(form.action);
       html = await get(
         action
-            .replace(
-              queryParameters: {...action.queryParameters, form.field: query},
-            )
+            .replace(queryParameters: {...action.queryParameters, ...fields})
             .toString(),
       );
     }
-    return parseFListSearchHtml(html, baseUrl: formBase);
+    return parseFListSearchHtml(html, baseUrl: form.action);
   } on CharacterProfileSyncException {
     rethrow;
   } on DioException catch (e) {
@@ -1053,6 +1107,9 @@ Future<List<CharacterImage>> _probeFListInlineImages(
 }
 
 String _dioErrorMessage(DioException e, String name) {
+  if (isNetworkError(e)) {
+    return networkErrorMessage(e, host: 'f-list.net');
+  }
   final int? status = e.response?.statusCode;
   if (status == 404) {
     return 'No character named "$name" on F-List.';

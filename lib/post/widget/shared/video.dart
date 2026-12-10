@@ -219,7 +219,7 @@ class _VideoBarState extends State<VideoBar> {
                           context,
                         )?.toggleFrame(shown: true);
                       },
-                      onChanged: position.inMilliseconds > 0
+                      onChanged: duration.inMilliseconds > 0
                           ? (e) {
                               setState(() {
                                 position = Duration(milliseconds: e ~/ 1);
@@ -539,7 +539,7 @@ class PostVideoWidget extends StatelessWidget {
         bool initialized = snapshot.data ?? player.isInitialized;
         if (!initialized) return placeholder();
         return AspectRatio(
-          aspectRatio: post.width / post.height,
+          aspectRatio: post.safeAspectRatio,
           child: Video(
             controller: player.controller,
             fill: Colors.transparent,
@@ -586,7 +586,7 @@ class PostVideoThumbnail extends StatelessWidget {
           );
         }
         return AspectRatio(
-          aspectRatio: post.width / post.height,
+          aspectRatio: post.safeAspectRatio,
           child: Video(
             controller: player.controller,
             fill: Colors.transparent,
@@ -619,8 +619,10 @@ bool _isImageLikeUrl(String? url) {
   }.any(path.endsWith);
 }
 
-/// The visual of an audio post, like the video still: song
-/// thumbnail, then author profile image, then source icon.
+/// The visual of an audio/reading post, like the video
+/// still: cover/thumbnail, then author profile image, then
+/// source icon, then the kind icon. A failed cover advances
+/// down the chain instead of showing a broken image.
 class PostAudioCover extends StatelessWidget {
   const PostAudioCover({
     super.key,
@@ -635,12 +637,20 @@ class PostAudioCover extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final String? sourceHost = post.sources.isEmpty
+        ? null
+        : Uri.tryParse(post.sources.first)?.host;
     final List<String> covers = [
       if (_isImageLikeUrl(post.preview)) post.preview!,
       if (_isImageLikeUrl(post.sample) && post.sample != post.preview)
         post.sample!,
+      if (authorAvatarFor(host: sourceHost, username: post.uploaderName)
+          case final String avatar)
+        if (avatar != post.preview && avatar != post.sample) avatar,
       if (soFurryAvatarForHandle(post.uploaderName) case final String avatar)
-        avatar,
+        if (avatar != post.preview && avatar != post.sample) avatar,
+      if (tailspaceAvatarForArtist(post.uploaderName) case final String avatar)
+        if (avatar != post.preview && avatar != post.sample) avatar,
     ];
     Widget fallback() => ColoredBox(
       color: Theme.of(context).colorScheme.surfaceContainerHighest,
@@ -650,17 +660,41 @@ class PostAudioCover extends StatelessWidget {
             : Icon(fallbackIcon, size: 96, color: dimTextColor(context)),
       ),
     );
-    Widget coverAt(int index) => index >= covers.length
+    Widget coverAt(int index, double width, double height) =>
+        index >= covers.length
         ? fallback()
         : Image.network(
             covers[index],
             fit: fit ?? BoxFit.cover,
-            width: double.infinity,
-            height: double.infinity,
+            // Finite display size always: width/height
+            // infinity under the detail list's unbounded
+            // height made ImageSizeInfo compute Infinity/NaN
+            // bytes (log evidence 2026-12-09, ~690 errors).
+            width: width,
+            height: height,
             headers: mediaHttpHeaders(covers[index]),
-            errorBuilder: (_, _, _) => coverAt(index + 1),
+            errorBuilder: (_, _, _) => coverAt(index + 1, width, height),
           );
-    return coverAt(0);
+    // A surface behind a contained cover: never a black
+    // void around a thumbnail/avatar (2026-12-09).
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final double width = constraints.hasBoundedWidth
+            ? constraints.maxWidth
+            : 400;
+        final double height = constraints.hasBoundedHeight
+            ? constraints.maxHeight
+            : width;
+        return SizedBox(
+          width: width,
+          height: height,
+          child: ColoredBox(
+            color: Theme.of(context).colorScheme.surfaceContainerHighest,
+            child: coverAt(0, width, height),
+          ),
+        );
+      },
+    );
   }
 }
 

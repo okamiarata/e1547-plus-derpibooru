@@ -89,6 +89,18 @@ void main() {
     ]);
   });
 
+  test('forget lets an explicit retry ask again after a miss', () async {
+    expect(await loader.fetch(9), isNull);
+    server.add(9);
+    expect(await loader.fetch(9), isNull);
+    loader.forget(9);
+    expect(await loader.fetch(9), 'item 9');
+    expect(loads, [
+      [9],
+      [9],
+    ]);
+  });
+
   test(
     'a failed load fails its keys and lets them be requested again',
     () async {

@@ -23,6 +23,47 @@ bool isClosedClientError(DioException error) {
   return text.contains('was closed') || text.contains('is closed');
 }
 
+/// Whether [error] means the source could not be reached at
+/// all (DNS, unreachable address, timeout, aborted socket or a
+/// temporary 5xx), as opposed to the source answering that a
+/// post is removed/filtered/sign-in gated. Cronet surfaces DNS
+/// failures as `DioExceptionType.unknown` with the Chromium
+/// `ERR_*` name in the message, so the text is checked too.
+bool isNetworkError(Object error) {
+  if (error is SocketException) return true;
+  final String text = '$error'.toLowerCase();
+  if (error is DioException) {
+    if (error.type == DioExceptionType.cancel) return false;
+    if (error.type == DioExceptionType.connectionTimeout ||
+        error.type == DioExceptionType.sendTimeout ||
+        error.type == DioExceptionType.receiveTimeout ||
+        error.type == DioExceptionType.connectionError) {
+      return true;
+    }
+    final int? status = error.response?.statusCode;
+    if (status != null && status >= 500) return true;
+  }
+  return text.contains('err_name_not_resolved') ||
+      text.contains('err_address_unreachable') ||
+      text.contains('err_internet_disconnected') ||
+      text.contains('err_connection') ||
+      text.contains('err_timed_out') ||
+      text.contains('failed host lookup') ||
+      text.contains('no address associated with hostname') ||
+      text.contains('software caused connection abort') ||
+      text.contains('connection abort') ||
+      text.contains('network is unreachable');
+}
+
+/// User-facing copy for [isNetworkError]: never blame removal,
+/// filtering or sign-in when the request never reached the
+/// source.
+String networkErrorMessage(Object error, {String? host}) {
+  final String where = host == null || host.isEmpty ? 'the source' : host;
+  return 'Could not reach $where (network/DNS). '
+      'Check the connection and try again.';
+}
+
 bool isCloudflareChallenge(Response? response) {
   if (response == null) return false;
   // Set on managed (403) and legacy JS (503) challenges alike.

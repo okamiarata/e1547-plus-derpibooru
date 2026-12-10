@@ -69,6 +69,7 @@ void main() {
   test('gallery content types classify by extension', () {
     expect(samplePost(ext: 'jpg').contentType, GalleryContentType.image);
     expect(samplePost(ext: 'mp4').contentType, GalleryContentType.video);
+    expect(samplePost(ext: 'gif').contentType, GalleryContentType.video);
     expect(samplePost(ext: 'mp3').contentType, GalleryContentType.music);
     expect(samplePost(ext: 'txt').contentType, GalleryContentType.reading);
     expect(samplePost(ext: 'swf').contentType, GalleryContentType.web);

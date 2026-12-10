@@ -1135,12 +1135,13 @@ class _CreatorComicsPageState extends State<CreatorComicsPage> {
                                     ),
                                     Padding(
                                       padding: const EdgeInsets.all(8),
-                                      child: Text(
-                                        '${comic.title}\n${comic.pageCount} files · ${comic.chapters.length} subfolders'
-                                        '${comic.nsfw ? ' · NSFW' : ''}'
-                                        '${comic.ai ? ' · AI' : ''}',
-                                        maxLines: 3,
-                                        overflow: TextOverflow.ellipsis,
+                                      child: FolderCountsText(
+                                        title: comic.title,
+                                        fileCount: comic.pageCount,
+                                        subfolderCount: comic.chapters.length,
+                                        suffix:
+                                            '${comic.nsfw ? ' · NSFW' : ''}'
+                                            '${comic.ai ? ' · AI' : ''}',
                                       ),
                                     ),
                                     if (widget.scope == 'fiction')
@@ -1754,12 +1755,13 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
                 Expanded(
                   child: Padding(
                     padding: const EdgeInsets.all(8),
-                    child: Text(
-                      '${chapter.title}\n${chapter.pageCount} files · ${chapter.children.length} subfolders'
-                      '${chapter.nsfw ? ' · NSFW' : ''}'
-                      '${chapter.ai ? ' · AI' : ''}',
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
+                    child: FolderCountsText(
+                      title: chapter.title,
+                      fileCount: chapter.pageCount,
+                      subfolderCount: chapter.children.length,
+                      suffix:
+                          '${chapter.nsfw ? ' · NSFW' : ''}'
+                          '${chapter.ai ? ' · AI' : ''}',
                     ),
                   ),
                 ),
@@ -1799,12 +1801,14 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
                     top: 0,
                     right: 0,
                     child: MediaKindBadge(
-                      kind: mediaKindForName(
-                        page.fileName ??
-                            page.fullUrl ??
-                            page.imageUrl ??
-                            page.postUrl,
-                      ),
+                      kind: mediaKindForNames([
+                        page.fileName,
+                        page.fullUrl,
+                        page.sampleUrl,
+                        page.imageUrl,
+                        page.previewUrl,
+                        page.postUrl,
+                      ]),
                     ),
                   ),
                 ],
@@ -2351,7 +2355,18 @@ class _ComicPoolReaderPageState extends State<_ComicPoolReaderPage> {
           return InteractiveViewer(
             minScale: 1,
             maxScale: 5,
-            child: Center(child: _readerImage(page)),
+            child: MediaKindOverlay(
+              kind: mediaKindForNames([
+                page.fileName,
+                page.fullUrl,
+                page.sampleUrl,
+                page.imageUrl,
+                page.previewUrl,
+                page.postUrl,
+              ]),
+              prominentVideo: true,
+              child: Center(child: _readerImage(page)),
+            ),
           );
         },
       ),

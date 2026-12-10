@@ -33,6 +33,24 @@ void main() {
     expect(items.single.feedUrl, soFurryFeedUrl);
   });
 
+  test('video feed item keeps kind and image thumbnail', () {
+    final items = soFurryFeedItemsFromPayload({
+      'submissions': {
+        'data': [
+          {
+            ...item('clip1'),
+            'type': 'video',
+            'content': [
+              {'displayUrl': 'https://sofurryfiles.com/clip1.mp4'},
+            ],
+          },
+        ],
+      },
+    });
+    expect(items.single.kind, FeedItemKind.video);
+    expect(items.single.imageUrl, contains('thumb/clip1.webp'));
+  });
+
   test('missing website session is an actionable error', () async {
     await expectLater(
       fetchSoFurryFeed(cookie: null),

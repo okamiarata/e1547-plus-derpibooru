@@ -487,19 +487,24 @@ Dio createDefaultDio(
           options.uri.queryParameters['mode'] != 'r18' &&
           hasPixivSession({HttpHeaders.cookieHeader: current ?? ''})) {
         // Signed reads challenged while guest passes (phone
-        // 2026-12-09): retry public reads without PHPSESSID.
-        // The stored session is kept untouched for
-        // R18/bookmarks; nothing is persisted from this retry.
-        final Map<String, String> cookies = parseCookieHeader(current)
-          ..remove('PHPSESSID');
-        stripped = cookies.entries
-            .map((entry) => '${entry.key}=${entry.value}')
-            .join('; ');
+        // 2026-12-09): retry public reads as a real guest —
+        // no captured cookies at all and the app agent, the
+        // transport that passed before sign-in. Keeping the
+        // WebView agent/captured cookies replayed the exact
+        // challenged fingerprint. The stored session is kept
+        // untouched for R18/bookmarks; nothing is persisted
+        // from this retry.
+        stripped = '';
         guestFallback = true;
       }
       if (stripped == null) return null;
       final RequestOptions retryOptions = options.copyWith(
-        headers: {...options.headers, HttpHeaders.cookieHeader: stripped},
+        headers: {
+          ...options.headers,
+          HttpHeaders.cookieHeader: stripped,
+          if (guestFallback)
+            HttpHeaders.userAgentHeader: AppInfo.instance.userAgent,
+        },
         extra: {...options.extra, 'pixivTransportRetry': true},
       );
       final Response response;
@@ -516,23 +521,21 @@ Dio createDefaultDio(
       final int status = response.statusCode ?? 0;
       if (status < 200 || status >= 400 || pixivResponseChallenged(response)) {
         // Transport-stripped signed read still challenged:
-        // public reads fall back to guest (no PHPSESSID, no
-        // transport), stored session untouched (phone
-        // 2026-12-09: saved session + challenge-page).
+        // public reads fall back to a real guest transport
+        // (no captured cookies, app agent), stored session
+        // untouched (phone 2026-12-09: saved session +
+        // challenge-page immediately after saving).
         if (!guestFallback &&
             options.method.toUpperCase() == 'GET' &&
             !options.uri.path.contains('bookmarks') &&
             options.uri.queryParameters['mode'] != 'r18') {
-          final Map<String, String> cookies = parseCookieHeader(stripped)
-            ..remove('PHPSESSID');
           try {
             final Response guest = await dio.fetch(
               options.copyWith(
                 headers: {
                   ...options.headers,
-                  HttpHeaders.cookieHeader: cookies.entries
-                      .map((entry) => '${entry.key}=${entry.value}')
-                      .join('; '),
+                  HttpHeaders.cookieHeader: '',
+                  HttpHeaders.userAgentHeader: AppInfo.instance.userAgent,
                 },
                 extra: {...options.extra, 'pixivTransportRetry': true},
               ),

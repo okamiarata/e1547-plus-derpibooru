@@ -208,10 +208,24 @@ String soFurryRatingName(Object? value) {
 
 /// Whether a submission type/category value is Writing
 /// (category `20`, Short Story `21`, Book `22`).
+String _soFurryTypeText(Object? value) {
+  if (value is Map) {
+    return [
+      value['name'],
+      value['slug'],
+      value['label'],
+      value['type'],
+      value['category'],
+      value['id'],
+    ].where((item) => item != null).join(' ').toLowerCase();
+  }
+  return value?.toString().trim().toLowerCase() ?? '';
+}
+
 bool soFurryIsWriting(Object? type, [Object? category]) {
   bool matches(Object? value) {
     if (value is num) return value == 20 || value == 21 || value == 22;
-    final String text = value?.toString().trim().toLowerCase() ?? '';
+    final String text = _soFurryTypeText(value);
     return text == '20' ||
         text == '21' ||
         text == '22' ||
@@ -230,13 +244,46 @@ bool soFurryIsWriting(Object? type, [Object? category]) {
 bool soFurryIsMusic(Object? type, [Object? category]) {
   bool matches(Object? value) {
     if (value is num) return value == 40 || value == 41 || value == 42;
-    final String text = value?.toString().trim().toLowerCase() ?? '';
+    final String text = _soFurryTypeText(value);
     return text == '40' ||
         text == '41' ||
         text == '42' ||
         text.contains('music') ||
         text.contains('audio') ||
         text.contains('track');
+  }
+
+  return matches(type) || matches(category);
+}
+
+/// Whether a submission type/category value is Video. The
+/// numeric SoFurry video code is not verified in this
+/// codebase, so this deliberately uses served names/slugs;
+/// callers also classify by the real file extension.
+bool soFurryIsVideo(Object? type, [Object? category]) {
+  bool matches(Object? value) {
+    final String text = _soFurryTypeText(value);
+    return text == 'video' ||
+        text.contains('video') ||
+        text.contains('animation');
+  }
+
+  return matches(type) || matches(category);
+}
+
+/// Whether a submission type/category value is Web content
+/// (the site's `threedee` and `games` browse categories,
+/// Flash/3D viewers): thumbnail + planet sign, browser-only.
+bool soFurryIsWeb(Object? type, [Object? category]) {
+  bool matches(Object? value) {
+    final String text = _soFurryTypeText(value);
+    return text.contains('threedee') ||
+        text.contains('three dee') ||
+        text.contains('3d') ||
+        text.contains('game') ||
+        text.contains('flash') ||
+        text == 'web' ||
+        text.contains('web content');
   }
 
   return matches(type) || matches(category);
@@ -345,8 +392,19 @@ SoFurrySearchQuery soFurrySearchQuery(String tags) {
           .split(',')
           .where((c) => c.isNotEmpty)
           .toList();
-    } else if (lower == 'type:writing' || lower == 'type:story') {
+    } else if (lower == 'type:writing' ||
+        lower == 'type:story' ||
+        lower == 'type:reading') {
       writingOnly = true;
+      categories = const ['writing'];
+    } else if (lower == 'type:image') {
+      categories = const ['artwork', 'photography'];
+    } else if (lower == 'type:video') {
+      categories = const ['video'];
+    } else if (lower == 'type:music' || lower == 'type:audio') {
+      categories = const ['music'];
+    } else if (lower == 'type:web') {
+      categories = const ['threedee', 'games'];
     } else if (lower == 'order:rank' ||
         lower == 'order:popular' ||
         lower == 'order:score') {
@@ -364,6 +422,7 @@ SoFurrySearchQuery soFurrySearchQuery(String tags) {
       submissionId: submissionId,
       rating: rating,
       writingOnly: writingOnly,
+      categories: categories,
     );
   }
   if (folderId != null) {
@@ -379,6 +438,7 @@ SoFurrySearchQuery soFurrySearchQuery(String tags) {
       folderId: folderId,
       rating: rating,
       writingOnly: writingOnly,
+      categories: categories,
     );
   }
   if (likesHandle != null) {
@@ -387,6 +447,7 @@ SoFurrySearchQuery soFurrySearchQuery(String tags) {
       handle: likesHandle,
       rating: rating,
       writingOnly: writingOnly,
+      categories: categories,
     );
   }
   if (handle != null) {
@@ -395,6 +456,7 @@ SoFurrySearchQuery soFurrySearchQuery(String tags) {
       handle: handle,
       rating: rating,
       writingOnly: writingOnly,
+      categories: categories,
     );
   }
   if (words.isNotEmpty) {

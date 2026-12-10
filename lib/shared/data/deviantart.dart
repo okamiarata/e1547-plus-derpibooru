@@ -81,7 +81,12 @@ const String deviantArtRssHelp =
     'occasionally unavailable). Try again later.';
 
 /// A parsed DeviantArt link: a deviation or a user gallery.
-typedef DeviantArtLink = ({String kind, int? deviationId, String? username});
+typedef DeviantArtLink = ({
+  String kind,
+  int? deviationId,
+  String? username,
+  String? query,
+});
 
 /// Parses a DeviantArt link into a deviation id or a username, or
 /// `null` when the link is not a DeviantArt deviation/gallery link.
@@ -100,6 +105,12 @@ DeviantArtLink? parseDeviantArtLink(String link) {
       .where((segment) => segment.isNotEmpty)
       .toList();
   if (segments.isEmpty) return null;
+  if (segments.length == 1 && segments[0] == 'search') {
+    if (_normalizedHostName(uri.host) != 'deviantart.com') return null;
+    final String? query = uri.queryParameters['q']?.trim();
+    if (query == null || query.isEmpty) return null;
+    return (kind: 'search', deviationId: null, username: null, query: query);
+  }
   // `/<user>/art/<slug>-<id>` (extra segments, e.g. a trailing
   // `/` handled by pathSegments, are ignored — the id is what
   // matters).
@@ -108,14 +119,24 @@ DeviantArtLink? parseDeviantArtLink(String link) {
     final int dash = last.lastIndexOf('-');
     final int? id = int.tryParse(dash >= 0 ? last.substring(dash + 1) : last);
     if (id == null) return null;
-    return (kind: 'deviation', deviationId: id, username: segments[0]);
+    return (
+      kind: 'deviation',
+      deviationId: id,
+      username: segments[0],
+      query: null,
+    );
   }
   if (segments.length == 1) {
     // A bare username — but only on deviantart.com itself:
     // fav.me/sta.sh short links are a single deviation code, not
     // a gallery, and the id cannot be recovered from it.
     if (_normalizedHostName(uri.host) != 'deviantart.com') return null;
-    return (kind: 'gallery', deviationId: null, username: segments[0]);
+    return (
+      kind: 'gallery',
+      deviationId: null,
+      username: segments[0],
+      query: null,
+    );
   }
   return null;
 }
@@ -183,6 +204,82 @@ DeviantArtSearchQuery deviantArtSearchQuery(String tags) {
   }
   return (q: terms.join(' '), galleryUser: null);
 }
+
+/// DeviantArt image searches Okami named for the Gallery Image
+/// filter (2026-12-09): photography, body art and artisan
+/// designers. They are separate `search?q=...` routes, so the
+/// client runs each and merges them instead of AND-ing the terms
+/// into one query.
+const List<String> deviantArtImageSearchTerms = [
+  'photography',
+  'body art',
+  'artisan designers',
+];
+
+/// DeviantArt writing search Okami named for the existing
+/// Gallery Reading filter (2026-12-09).
+const List<String> deviantArtReadingSearchTerms = ['literature'];
+
+/// DeviantArt video search for the existing Gallery Video
+/// filter. Results are locally restricted to parsed video
+/// deviations, since the text term can also match images.
+const List<String> deviantArtVideoSearchTerms = ['video', 'gif'];
+
+bool _deviantArtHasType(String tags, String type) => tags
+    .split(RegExp(r'\s+'))
+    .any((token) => token.toLowerCase() == 'type:$type');
+
+/// Whether [tags] carries the Gallery Image token for
+/// DeviantArt (`type:image`).
+bool deviantArtHasImageType(String tags) => _deviantArtHasType(tags, 'image');
+
+/// Whether [tags] carries the Gallery Reading token for
+/// DeviantArt (`type:reading`).
+bool deviantArtHasReadingType(String tags) =>
+    _deviantArtHasType(tags, 'reading');
+
+/// Whether [tags] carries the Gallery Video token for
+/// DeviantArt (`type:video`).
+bool deviantArtHasVideoType(String tags) => _deviantArtHasType(tags, 'video');
+
+List<String> _deviantArtTypeSearchQueries(
+  String tags,
+  String type,
+  List<String> terms,
+) {
+  final String rest = tags
+      .split(RegExp(r'\s+'))
+      .where((token) => token.toLowerCase() != 'type:$type')
+      .join(' ');
+  final DeviantArtSearchQuery translated = deviantArtSearchQuery(rest);
+  final String base = translated.galleryUser != null
+      ? 'by:${translated.galleryUser}'
+      : translated.q;
+  return [
+    for (final String term in terms)
+      [base, term].where((part) => part.trim().isNotEmpty).join(' '),
+  ];
+}
+
+/// The RSS `q` values for a DeviantArt Image search: the user's
+/// other terms scoped to each image route in
+/// [deviantArtImageSearchTerms]. A lone `user:<name>` becomes
+/// the `by:<name>` author scope here, since this is a text
+/// search, not that user's gallery.
+List<String> deviantArtImageSearchQueries(String tags) =>
+    _deviantArtTypeSearchQueries(tags, 'image', deviantArtImageSearchTerms);
+
+/// The RSS `q` values for a DeviantArt Reading search, scoped
+/// to [deviantArtReadingSearchTerms] with the same term/author
+/// handling as Image.
+List<String> deviantArtReadingSearchQueries(String tags) =>
+    _deviantArtTypeSearchQueries(tags, 'reading', deviantArtReadingSearchTerms);
+
+/// The RSS `q` values for a DeviantArt Video search, scoped
+/// to [deviantArtVideoSearchTerms] with the same term/author
+/// handling as Image and Reading.
+List<String> deviantArtVideoSearchQueries(String tags) =>
+    _deviantArtTypeSearchQueries(tags, 'video', deviantArtVideoSearchTerms);
 
 /// DeviantArt rating from an RSS `media:rating` / oEmbed `safety`
 /// value (`nonadult`, `mature`, ...). Returns `'s'`, `'q'` or

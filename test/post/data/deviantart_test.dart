@@ -152,6 +152,140 @@ void main() {
     });
   });
 
+  group('literature mapping', () {
+    test('RSS literature category reads as txt with avatar fallback', () {
+      final List<Post> posts = deviantArtRssFeed('''
+<rss><channel><item>
+<title>Chapter One</title>
+<link>https://www.deviantart.com/someauthor/art/Chapter-One-123456789</link>
+<pubDate>Sat, 11 Apr 2026 07:44:48 PDT</pubDate>
+<media:credit>SomeAuthor</media:credit>
+<media:credit>https://a.deviantart.net/avatars/s/o/someauthor.png</media:credit>
+<media:rating>nonadult</media:rating>
+<media:category label="Literature">literature/fanfiction</media:category>
+<media:content url="https://images.example/cover.jpg" width="400" height="600" medium="image"/>
+<media:thumbnail url="https://images.example/thumb.jpg" width="300"/>
+</item></channel></rss>''');
+      expect(posts, hasLength(1));
+      final Post post = posts.single;
+      expect(post.ext, 'txt');
+      expect(post.file, isNull);
+      expect(post.preview, 'https://images.example/thumb.jpg');
+      expect(post.sample, 'https://images.example/cover.jpg');
+      expect(
+        authorAvatarFor(host: 'deviantart.com', username: 'SomeAuthor'),
+        'https://a.deviantart.net/avatars/s/o/someauthor.png',
+      );
+    });
+
+    test('API literature category reads as txt with avatar fallback', () {
+      final Post? post = deviantArtPostFromApiDeviation({
+        'url':
+            'https://www.deviantart.com/someauthor/art/Chapter-Two-987654321',
+        'title': 'Chapter Two',
+        'category': 'Literature',
+        'category_path': 'literature/fanfiction',
+        'author': {
+          'username': 'SomeAuthor',
+          'usericon': 'https://a.deviantart.net/avatars/s/o/someauthor.png',
+        },
+        'content': {'src': 'https://images.example/cover.jpg'},
+        'preview': {'src': 'https://images.example/thumb.jpg'},
+        'excerpt': 'Once upon a time',
+      });
+      expect(post, isNotNull);
+      expect(post!.ext, 'txt');
+      expect(post.file, isNull);
+      expect(post.preview, 'https://images.example/thumb.jpg');
+      expect(post.sample, 'https://images.example/cover.jpg');
+    });
+  });
+
+  group('video mapping', () {
+    test('RSS video content reads as mp4 with poster preview', () {
+      final List<Post> posts = deviantArtRssFeed('''
+<rss><channel><item>
+<title>Risking it with Chrysalis</title>
+<link>https://www.deviantart.com/rattlepaw/art/Risking-it-with-Chrysalis-1419064565</link>
+<pubDate>Mon, 07 Dec 2026 20:59:17 PST</pubDate>
+<media:credit>Rattlepaw</media:credit>
+<media:credit>https://a.deviantart.net/avatars/r/a/rattlepaw.jpg</media:credit>
+<media:rating>adult</media:rating>
+<media:category label="Film &amp; Animation">film</media:category>
+<media:content url="https://images.example/poster.jpg" width="1080" height="1080" medium="image"/>
+<media:content url="https://cdn.example/movie.mp4?token=x" width="1080" height="1080" medium="video" type="video/mp4"/>
+<media:thumbnail url="https://images.example/thumb.jpg" width="300"/>
+</item></channel></rss>''');
+      final Post post = posts.single;
+      expect(post.ext, 'mp4');
+      expect(post.file, 'https://cdn.example/movie.mp4?token=x');
+      expect(post.preview, 'https://images.example/thumb.jpg');
+      expect(post.sample, 'https://images.example/thumb.jpg');
+      expect(post.rating, Rating.e);
+    });
+
+    test('oEmbed video stays video, not reading', () {
+      final Post post = deviantArtPostFromOEmbed(
+        {
+          'type': 'video',
+          'title': 'Risking it with Chrysalis',
+          'url': 'https://cdn.example/movie.mp4',
+          'thumbnail_url': 'https://images.example/poster.jpg',
+          'width': 1080,
+          'height': 1080,
+          'safety': 'adult',
+          'tags': 'chrysalis, video',
+        },
+        listPost: null,
+        canonicalUrl:
+            'https://www.deviantart.com/rattlepaw/art/Risking-it-with-Chrysalis-1419064565',
+      );
+      expect(post.ext, 'mp4');
+      expect(post.file, 'https://cdn.example/movie.mp4');
+      expect(post.preview, 'https://images.example/poster.jpg');
+      expect(post.sample, 'https://images.example/poster.jpg');
+    });
+
+    test('API videos array picks best quality with poster', () {
+      final Post? post = deviantArtPostFromApiDeviation({
+        'url':
+            'https://www.deviantart.com/rattlepaw/art/Risking-it-with-Chrysalis-1419064565',
+        'title': 'Risking it with Chrysalis',
+        'category': 'Film & Animation',
+        'category_path': 'film',
+        'author': {
+          'username': 'Rattlepaw',
+          'usericon': 'https://a.deviantart.net/avatars/r/a/rattlepaw.jpg',
+        },
+        'content': {
+          'src': 'https://images.example/poster.jpg',
+          'width': 1080,
+          'height': 1080,
+        },
+        'preview': {'src': 'https://images.example/thumb.jpg'},
+        'videos': [
+          {
+            'src': 'https://cdn.example/movie-360.mp4',
+            'quality': '360p',
+            'filesize': 100,
+          },
+          {
+            'src': 'https://cdn.example/movie-1080.mp4',
+            'quality': '1080p',
+            'filesize': 200,
+          },
+        ],
+        'is_mature': true,
+      });
+      expect(post, isNotNull);
+      expect(post!.ext, 'mp4');
+      expect(post.file, 'https://cdn.example/movie-1080.mp4');
+      expect(post.preview, 'https://images.example/thumb.jpg');
+      expect(post.sample, 'https://images.example/thumb.jpg');
+      expect(post.size, 200);
+    });
+  });
+
   group('oEmbed detail mapping', () {
     test('merges tags, stats and dimensions onto the list post', () {
       final Post listPost = deviantArtRssFeed(loadXml('rss-gallery.xml')).first;
@@ -269,13 +403,52 @@ void main() {
           'https://www.deviantart.com/okamiarata/art/'
           'Our-Little-Light-In-A-World-Of-Darkness-1320447918',
         ),
-        (kind: 'deviation', deviationId: 1320447918, username: 'okamiarata'),
+        (
+          kind: 'deviation',
+          deviationId: 1320447918,
+          username: 'okamiarata',
+          query: null,
+        ),
       );
       expect(parseDeviantArtLink('https://deviantart.com/okamiarata'), (
         kind: 'gallery',
         deviationId: null,
         username: 'okamiarata',
+        query: null,
       ));
+      expect(
+        parseDeviantArtLink('https://www.deviantart.com/search?q=photography'),
+        (
+          kind: 'search',
+          deviationId: null,
+          username: null,
+          query: 'photography',
+        ),
+      );
+      expect(
+        parseDeviantArtLink('https://www.deviantart.com/search?q=body+art'),
+        (kind: 'search', deviationId: null, username: null, query: 'body art'),
+      );
+      expect(
+        parseDeviantArtLink(
+          'https://www.deviantart.com/search?q=artisan+designers',
+        ),
+        (
+          kind: 'search',
+          deviationId: null,
+          username: null,
+          query: 'artisan designers',
+        ),
+      );
+      expect(
+        parseDeviantArtLink('https://www.deviantart.com/search?q=literature'),
+        (
+          kind: 'search',
+          deviationId: null,
+          username: null,
+          query: 'literature',
+        ),
+      );
       // fav.me short links carry no recoverable id.
       expect(parseDeviantArtLink('https://fav.me/dlu5s4u'), isNull);
       expect(parseDeviantArtLink('https://e621.net/posts/1'), isNull);
@@ -321,6 +494,52 @@ void main() {
         galleryUser: null,
       ));
       expect(deviantArtSearchQuery('order:score'), (q: '', galleryUser: null));
+    });
+
+    test('expands Image to Okami image category searches', () {
+      expect(deviantArtHasImageType('type:image'), isTrue);
+      expect(deviantArtHasImageType('wolf'), isFalse);
+      expect(deviantArtImageSearchQueries('type:image'), [
+        'photography',
+        'body art',
+        'artisan designers',
+      ]);
+      expect(deviantArtImageSearchQueries('wolf type:image'), [
+        'wolf photography',
+        'wolf body art',
+        'wolf artisan designers',
+      ]);
+      expect(deviantArtImageSearchQueries('user:okamiarata type:image'), [
+        'by:okamiarata photography',
+        'by:okamiarata body art',
+        'by:okamiarata artisan designers',
+      ]);
+    });
+
+    test('expands Video to the video search', () {
+      expect(deviantArtHasVideoType('type:video'), isTrue);
+      expect(deviantArtHasVideoType('wolf'), isFalse);
+      expect(deviantArtVideoSearchQueries('type:video'), ['video', 'gif']);
+      expect(deviantArtVideoSearchQueries('wolf type:video'), [
+        'wolf video',
+        'wolf gif',
+      ]);
+      expect(deviantArtVideoSearchQueries('user:rattlepaw type:video'), [
+        'by:rattlepaw video',
+        'by:rattlepaw gif',
+      ]);
+    });
+
+    test('expands Reading to the literature search', () {
+      expect(deviantArtHasReadingType('type:reading'), isTrue);
+      expect(deviantArtHasReadingType('wolf'), isFalse);
+      expect(deviantArtReadingSearchQueries('type:reading'), ['literature']);
+      expect(deviantArtReadingSearchQueries('wolf type:reading'), [
+        'wolf literature',
+      ]);
+      expect(deviantArtReadingSearchQueries('user:okamiarata type:reading'), [
+        'by:okamiarata literature',
+      ]);
     });
   });
 

@@ -93,10 +93,26 @@ void main() {
     await marks.togglePoolSubscription(
       host: 'tailspace.com',
       poolKey: 'tailspace:7',
+      cover: 'https://cdn.example/cover.jpg',
+      coverExt: 'mp4',
     );
     expect(
       marks.isPoolSubscribed(host: 'tailspace.com', poolKey: 'tailspace:7'),
       isTrue,
+    );
+    expect(
+      marks
+          .poolSubscription(host: 'tailspace.com', poolKey: 'tailspace:7')
+          ?.coverExt,
+      'mp4',
+    );
+    expect(
+      PoolSubscriptionRecord.fromJson(
+        marks
+            .poolSubscription(host: 'tailspace.com', poolKey: 'tailspace:7')!
+            .toJson(),
+      )?.coverExt,
+      'mp4',
     );
     await marks.togglePool(
       host: 'tailspace.com',

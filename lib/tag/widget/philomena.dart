@@ -104,8 +104,10 @@ class _PhilomenaTagInfoBody extends StatelessWidget {
             child: InkWell(
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute(
-                  builder: (context) =>
-                      UserLoadingPage.name(info.associatedUserName!),
+                  builder: (_) => preserveClientRoute(
+                    context,
+                    UserLoadingPage.name(info.associatedUserName!),
+                  ),
                 ),
               ),
               child: Text(

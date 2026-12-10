@@ -554,6 +554,52 @@ String _normalizedHostName(String host) {
 bool isPhilomenaHost(String host) =>
     philomenaHosts.contains(_normalizedHostName(host));
 
+/// Units accepted by the Philomena Hot window control. The
+/// internal `hotwindow:<n><unit>` token is translated to
+/// `first_seen_at.gt:<n> <unit> ago` in the search query.
+const List<String> philomenaHotWindowUnits = [
+  'years',
+  'months',
+  'weeks',
+  'hours',
+  'minutes',
+];
+
+final RegExp _philomenaHotWindowPattern = RegExp(
+  r'^hotwindow:(\d+)(years|months|weeks|hours|minutes)$',
+);
+
+/// The Hot window encoded in [tags], if any.
+({int number, String unit})? philomenaHotWindowFromTags(String? tags) {
+  for (final String token in (tags ?? '').split(RegExp(r'\s+'))) {
+    final RegExpMatch? match = _philomenaHotWindowPattern.firstMatch(token);
+    if (match != null) {
+      return (number: int.parse(match.group(1)!), unit: match.group(2)!);
+    }
+  }
+  return null;
+}
+
+/// [tags] with its sort/Hot window replaced by Wilson-score
+/// Hot within [number] [unit], preserving every other tag.
+/// This is the one place that builds the internal Hot token,
+/// so the control, the Tags field and the Philomena query
+/// cannot drift apart (Okami, 2026-12-09: the field showed
+/// 5 years while Tags/results still used 30 years).
+String philomenaHotWindowTags(
+  String? tags, {
+  required int number,
+  required String unit,
+}) {
+  final List<String> kept = (tags ?? '')
+      .split(RegExp(r'\s+'))
+      .where((token) => token.isNotEmpty)
+      .where((token) => !token.startsWith('order:'))
+      .where((token) => !_philomenaHotWindowPattern.hasMatch(token))
+      .toList();
+  return [...kept, 'order:rank', 'hotwindow:$number$unit'].join(' ');
+}
+
 /// Optional Philomena content-filter id sent with every request,
 /// per host.
 ///
@@ -658,9 +704,7 @@ String _translatePhilomenaToken(String token) {
   }
   // Hot window: `hotwindow:30years` ->
   // `first_seen_at.gt:30 years ago` (configurable number+unit).
-  final RegExpMatch? hotWindow = RegExp(
-    r'^hotwindow:(\d+)(years|months|weeks|hours|minutes)$',
-  ).firstMatch(body);
+  final RegExpMatch? hotWindow = _philomenaHotWindowPattern.firstMatch(body);
   if (hotWindow != null) {
     return 'first_seen_at.gt:${hotWindow.group(1)} '
         '${hotWindow.group(2)} ago';

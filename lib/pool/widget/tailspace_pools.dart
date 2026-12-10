@@ -153,10 +153,13 @@ class _TailspacePoolsPageState extends State<TailspacePoolsPage> {
                         child: InkWell(
                           onTap: () => Navigator.of(context).push(
                             MaterialPageRoute(
-                              builder: (context) => TailspacePoolReaderPage(
-                                pool: pool,
-                                cover: post.preview,
-                                url: post.sources.firstOrNull,
+                              builder: (_) => preserveClientRoute(
+                                context,
+                                TailspacePoolReaderPage(
+                                  pool: pool,
+                                  cover: post.preview,
+                                  url: post.sources.firstOrNull,
+                                ),
                               ),
                             ),
                           ),
@@ -164,18 +167,22 @@ class _TailspacePoolsPageState extends State<TailspacePoolsPage> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Expanded(
-                                child: post.preview == null
-                                    ? const Center(
-                                        child: Icon(Icons.auto_stories),
-                                      )
-                                    : Image.network(
-                                        post.preview!,
-                                        fit: BoxFit.cover,
-                                        width: double.infinity,
-                                        errorBuilder: (_, _, _) => const Center(
-                                          child: Icon(Icons.broken_image),
+                                child: MediaKindOverlay(
+                                  kind: postMediaKind(post),
+                                  child: post.preview == null
+                                      ? const Center(
+                                          child: Icon(Icons.auto_stories),
+                                        )
+                                      : Image.network(
+                                          post.preview!,
+                                          fit: BoxFit.cover,
+                                          width: double.infinity,
+                                          errorBuilder: (_, _, _) =>
+                                              const Center(
+                                                child: Icon(Icons.broken_image),
+                                              ),
                                         ),
-                                      ),
+                                ),
                               ),
                               Padding(
                                 padding: const EdgeInsets.all(8),
@@ -416,11 +423,19 @@ class _SyntheticChainPoolPageState extends State<SyntheticChainPoolPage> {
                 final String? url =
                     posts[i].sample ?? posts[i].file ?? posts[i].preview;
                 if (url == null) {
-                  return ListTile(title: Text(posts[i].description));
+                  return ListTile(
+                    leading: Icon(mediaKindIcon(postMediaKind(posts[i]))),
+                    title: Text(posts[i].description),
+                    onTap: () => pushResolvedPostDetail(context, posts[i]),
+                  );
                 }
                 return InkWell(
                   onTap: () => pushResolvedPostDetail(context, posts[i]),
-                  child: Image.network(url, fit: BoxFit.contain),
+                  child: MediaKindOverlay(
+                    kind: postMediaKind(posts[i]),
+                    prominentVideo: true,
+                    child: Image.network(url, fit: BoxFit.contain),
+                  ),
                 );
               },
             );
@@ -435,10 +450,16 @@ class _SyntheticChainPoolPageState extends State<SyntheticChainPoolPage> {
             ),
             itemCount: posts.length,
             itemBuilder: (context, i) => posts[i].preview == null
-                ? const Card(child: Icon(Icons.article_outlined))
+                ? Card(child: Icon(mediaKindIcon(postMediaKind(posts[i]))))
                 : InkWell(
                     onTap: () => pushResolvedPostDetail(context, posts[i]),
-                    child: Image.network(posts[i].preview!, fit: BoxFit.cover),
+                    child: MediaKindOverlay(
+                      kind: postMediaKind(posts[i]),
+                      child: Image.network(
+                        posts[i].preview!,
+                        fit: BoxFit.cover,
+                      ),
+                    ),
                   ),
           );
         },

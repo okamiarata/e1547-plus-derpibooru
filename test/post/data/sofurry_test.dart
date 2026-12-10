@@ -58,6 +58,15 @@ void main() {
         'artwork',
         'photography',
       ]);
+      // Type chips map to the site categories, also on an
+      // author grid (never dropped to the all-types home).
+      expect(soFurrySearchQuery('type:music').categories, ['music']);
+      expect(soFurrySearchQuery('type:video').categories, ['video']);
+      expect(soFurrySearchQuery('type:reading').categories, ['writing']);
+      expect(soFurrySearchQuery('type:web').categories, ['threedee', 'games']);
+      expect(soFurrySearchQuery('user:somewolf type:music').categories, [
+        'music',
+      ]);
     });
 
     test('plain words are global text search', () {
@@ -183,7 +192,139 @@ void main() {
       expect(parsed.posts.single.ext, 'mp3');
       expect(parsed.posts.single.type, PostType.audio);
       expect(parsed.posts.single.preview, contains('avatar.webp'));
+      expect(parsed.posts.single.sample, contains('avatar.webp'));
       expect(parsed.posts.single.file, contains('song1.mp3'));
+    });
+
+    test('video list/detail keep play classification and thumbnail', () {
+      final html = soFurryListPageFromHtml('''
+<html><body><article class="card video">
+  <img src="https://sofurryfiles.com/thumb/clip1.webp" alt="Clip">
+  <span class="play-icon" aria-label="Video"></span>
+  <a href="/s/clip1">Clip</a>
+</article></body></html>''');
+      expect(html.posts.single.ext, 'mp4');
+      expect(html.posts.single.type, PostType.video);
+      expect(html.posts.single.preview, contains('thumb/clip1.webp'));
+      expect(html.posts.single.sample, html.posts.single.preview);
+
+      final list = soFurryListPageFromJson({
+        'submissions': {
+          'data': [
+            {
+              'id': 'clip2',
+              'title': 'Clip two',
+              'type': {'slug': 'video'},
+              'rating': 0,
+              'thumbUrl': 'https://sofurryfiles.com/thumb/clip2.webp',
+              'author': {'handle': 'somewolf'},
+            },
+          ],
+        },
+      }).posts.single;
+      expect(list.ext, 'mp4');
+      expect(list.type, PostType.video);
+
+      final detail = soFurryPostsFromDetail(
+        {
+          'submission': {
+            'id': 'clip2',
+            'title': 'Clip two',
+            'type': 'video',
+            'rating': 0,
+            'author': {'handle': 'somewolf'},
+            'content': [
+              {
+                'displayUrl': 'https://sofurryfiles.com/clip2.mp4',
+                'extension': 'mp4',
+              },
+            ],
+          },
+        },
+        submissionId: 'clip2',
+        listPost: list,
+      ).single;
+      expect(detail.ext, 'mp4');
+      expect(detail.file, contains('clip2.mp4'));
+      expect(detail.preview, contains('thumb/clip2.webp'));
+      expect(detail.sample, contains('thumb/clip2.webp'));
+    });
+
+    test('reading/music/web classify from list, thumbnail survives', () {
+      final parsed = soFurryListPageFromJson({
+        'submissions': {
+          'data': [
+            {
+              'id': 'story9',
+              'title': 'A story',
+              'type': 'writing',
+              'rating': 0,
+              'thumbUrl': 'https://sofurryfiles.com/thumb/story9.webp',
+              'author': {'handle': 'somewolf'},
+            },
+            {
+              'id': 'song9',
+              'title': 'A song',
+              'type': 'music',
+              'rating': 0,
+              'thumbUrl': 'https://sofurryfiles.com/thumb/song9.webp',
+              'coverUrl': 'https://sofurryfiles.com/cover/song9.jpg',
+              'author': {'handle': 'somewolf'},
+            },
+            {
+              'id': 'game9',
+              'title': 'A game',
+              'category': 'games',
+              'rating': 0,
+              'thumbUrl': 'https://sofurryfiles.com/thumb/game9.webp',
+              'author': {'handle': 'somewolf'},
+            },
+          ],
+        },
+      });
+      expect(parsed.posts[0].ext, 'txt');
+      expect(parsed.posts[0].contentType, GalleryContentType.reading);
+      expect(parsed.posts[1].ext, 'mp3');
+      expect(parsed.posts[1].type, PostType.audio);
+      // Cover-only music has no playable file yet.
+      expect(parsed.posts[1].file, isNull);
+      expect(parsed.posts[1].preview, contains('thumb/song9.webp'));
+      expect(parsed.posts[2].ext, 'html');
+      expect(parsed.posts[2].contentType, GalleryContentType.web);
+      expect(parsed.posts[2].preview, contains('thumb/game9.webp'));
+
+      // Category annotation proves the kind even when the
+      // card only carries a JPG cover.
+      final annotated = soFurryAnnotateCategory([
+        parsed.posts[0].copyWith(ext: 'jpg'),
+      ], 'threedee');
+      expect(annotated.single.ext, 'html');
+      expect(soFurryCategoryExt('writing'), 'txt');
+      expect(soFurryCategoryExt('music'), 'mp3');
+      expect(soFurryCategoryExt('video'), 'mp4');
+
+      // Detail that lost its type keeps list kind + thumbnail.
+      final detail = soFurryPostsFromDetail(
+        {
+          'submission': {
+            'id': 'story9',
+            'title': 'A story',
+            'rating': 0,
+            'author': {
+              'handle': 'somewolf',
+              'avatarUrl': 'https://sofurryfiles.com/avatar.webp',
+            },
+            'content': [
+              {'displayUrl': 'https://sofurryfiles.com/cover/story9.jpg'},
+            ],
+          },
+        },
+        submissionId: 'story9',
+        listPost: parsed.posts[0],
+      ).single;
+      expect(detail.ext, 'txt');
+      expect(detail.preview, contains('thumb/story9.webp'));
+      expect(detail.sample, contains('thumb/story9.webp'));
     });
 
     test('detail maps writing text, folders and children', () {
@@ -473,6 +614,36 @@ void main() {
       final List<Post> hot = await posts.page(query: {'tags': 'order:rank'});
       expect(hot.single.uploaderName, 'somewolf');
       expect(adapter.requests.last.uri.path, '/popular.data');
+    });
+
+    test('Hot Web partial category keeps tile, continuation quiet', () async {
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) =>
+              options.uri.path == '/popular.data' &&
+              options.uri.queryParameters['category'] == 'threedee' &&
+              options.uri.queryParameters['page'] == '1',
+          (_) => _json({
+            'submissions': {
+              'data': [item('game1')],
+              'hasNextPage': true,
+            },
+          }),
+        ),
+      ]);
+      final PostClient posts = client(adapter);
+      final List<Post> hot = await posts.page(
+        query: {'tags': 'order:rank category:threedee,games'},
+      );
+      expect(hot, hasLength(1));
+      expect(hot.single.ext, 'html');
+      expect(hot.single.contentType, GalleryContentType.web);
+      // Page 2 fails/repeats: no banner over shown results.
+      final List<Post> next = await posts.page(
+        page: 2,
+        query: {'tags': 'order:rank category:threedee,games'},
+      );
+      expect(next, isEmpty);
     });
 
     test('category reads browse latest server-side, merged', () async {

@@ -27,6 +27,12 @@ class QueryLoader<K, V> {
   Future<V> require(K key) async =>
       await fetch(key) ?? (throw QueryMissingException(key));
 
+  /// Forgets that [key] was missing from an earlier load, so an
+  /// explicit Try again really asks the source again instead of
+  /// replaying the cached miss forever (a wrong-host or filtered
+  /// empty answer must not poison the post for the whole run).
+  void forget(K key) => _missing.remove(key);
+
   Future<V?> _queue(K key) async {
     final List<K> keys = _queued ??= [];
     keys.add(key);
