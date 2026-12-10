@@ -57,6 +57,33 @@ void main() {
     });
   });
 
+  testWidgets('audio player button stays natural size, one volume', (
+    tester,
+  ) async {
+    final VideoService videos = fakeVideoService();
+    addTearDown(videos.dispose);
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: videos,
+        child: const MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 400,
+              child: MediaAudioPlayer(
+                url: 'https://example.com/song.mp3',
+                cover: ColoredBox(color: Colors.red),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final Size button = tester.getSize(find.byType(VideoButton));
+    expect(button.width, lessThan(160));
+    expect(button.height, lessThan(160));
+    expect(find.byType(VideoServiceVolumeControl), findsOneWidget);
+  });
+
   testWidgets('a video bar rebuilt with another player shows that player', (
     tester,
   ) async {

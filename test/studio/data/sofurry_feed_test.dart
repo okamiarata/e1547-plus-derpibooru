@@ -33,6 +33,45 @@ void main() {
     expect(items.single.feedUrl, soFurryFeedUrl);
   });
 
+  test('served relative and named dates become published', () {
+    final DateTime now = DateTime(2026, 12, 9, 21, 30);
+    expect(
+      parseServedDate('3 hours ago', now: now),
+      DateTime(2026, 12, 9, 18, 30),
+    );
+    expect(
+      parseServedDate('an hour ago', now: now),
+      DateTime(2026, 12, 9, 20, 30),
+    );
+    expect(
+      parseServedDate('Today at 3:04 PM', now: now),
+      DateTime(2026, 12, 9, 15, 4),
+    );
+    expect(parseServedDate('Wednesday', now: now), DateTime(2026, 12, 2));
+    expect(
+      parseServedDate('Dec 1 at 10:00 AM', now: now),
+      DateTime(2026, 12, 1, 10),
+    );
+    final items = soFurryFeedItemsFromPayload({
+      'submissions': {
+        'data': [
+          {...item('rel1'), 'publishedAt': '2 days ago'},
+          {...item('epoch1'), 'publishedAt': '1764583200'},
+          {
+            ...item('nested1'),
+            'publishedAt': {'iso': '2026-12-01T10:00:00Z'},
+          },
+          {...item('undated1'), 'publishedAt': null},
+        ],
+      },
+    });
+    expect(items[0].published, isNotNull);
+    expect(items[1].published!.toUtc(), DateTime.utc(2025, 12, 1, 10));
+    expect(items[2].published!.toUtc(), DateTime.utc(2026, 12, 1, 10));
+    expect(items[3].published, isNull);
+    expect(items[3].discoveredAt, isNotNull);
+  });
+
   test('video feed item keeps kind and image thumbnail', () {
     final items = soFurryFeedItemsFromPayload({
       'submissions': {

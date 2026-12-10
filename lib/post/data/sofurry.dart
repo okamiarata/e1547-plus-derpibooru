@@ -34,6 +34,86 @@ import 'package:html/parser.dart' show parse;
 
 final _logger = Logger('SoFurry');
 
+/// A SoFurry author folder, treated in the app as a synthetic
+/// pool (Okami, 2026-12-09). Its identity is the folder id
+/// string plus owner handle — never a numeric pool id: the
+/// old hashed `pools` entry rendered as a warning tile with a
+/// fake `#898628302` title because no such pool exists.
+class SoFurryFolderPool {
+  const SoFurryFolderPool({
+    required this.id,
+    required this.username,
+    required this.title,
+    required this.url,
+    this.count,
+    this.cover,
+    this.description = '',
+  });
+
+  final String id;
+  final String username;
+  final String title;
+  final String url;
+  final int? count;
+  final String? cover;
+  final String description;
+
+  String get poolKey => 'sf-folder:$username:$id';
+
+  SoFurryFolderPool copyWith({
+    String? title,
+    int? count,
+    String? cover,
+    String? description,
+  }) => SoFurryFolderPool(
+    id: id,
+    username: username,
+    title: title ?? this.title,
+    url: url,
+    count: count ?? this.count,
+    cover: cover ?? this.cover,
+    description: description ?? this.description,
+  );
+}
+
+/// Parses a SoFurry folder URL
+/// (`/u/<handle>/gallery?folder=<id>`), or null otherwise.
+SoFurryFolderPool? parseSoFurryFolderUrl(
+  String url, {
+  String? title,
+  int? count,
+  String? cover,
+}) {
+  final SoFurryLink? link = parseSoFurryLink(url);
+  if (link == null || link.kind != 'folder') return null;
+  final String name = (title ?? '').trim();
+  return SoFurryFolderPool(
+    id: link.folderId!,
+    username: link.handle!,
+    title: name.isEmpty ? 'SoFurry folder' : name,
+    url: link.url,
+    count: count,
+    cover: cover,
+  );
+}
+
+final Map<int, List<SoFurryFolderPool>> _soFurryFoldersByPost = {};
+
+/// Folders a fetched submission belongs to, recorded when its
+/// detail was parsed (the Post model has no folder field, and
+/// overloading `pools` invented a numeric pool that does not
+/// exist — the warning tile Okami reported).
+List<SoFurryFolderPool> soFurryFoldersForPost(int postId) =>
+    _soFurryFoldersByPost[postId] ?? const [];
+
+/// Records [folders] for [postId] (detail parser; tests).
+void registerSoFurryFoldersForPost(
+  int postId,
+  List<SoFurryFolderPool> folders,
+) {
+  _soFurryFoldersByPost[postId] = folders;
+}
+
 int? _intOrNull(Object? value) =>
     value is num ? value.round() : int.tryParse(value?.toString() ?? '');
 
@@ -225,6 +305,24 @@ String _htmlToText(String? html) {
 }
 
 DateTime _date(Object? value) {
+  if (value is Map) {
+    for (final String key in const [
+      'iso',
+      'iso8601',
+      'date',
+      'datetime',
+      'timestamp',
+      'epoch',
+      'unix',
+      'value',
+      'text',
+      'label',
+    ]) {
+      final DateTime nested = _date(_map(value)[key]);
+      if (nested.millisecondsSinceEpoch != 0) return nested;
+    }
+    return DateTime.fromMillisecondsSinceEpoch(0);
+  }
   if (value is num) {
     // Seconds or milliseconds since epoch.
     final int ms = value > 100000000000
@@ -232,8 +330,46 @@ DateTime _date(Object? value) {
         : (value * 1000).round();
     return DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true);
   }
-  return DateTime.tryParse(value?.toString() ?? '') ??
-      DateTime.fromMillisecondsSinceEpoch(0);
+  final String text = value?.toString().trim() ?? '';
+  final num? epoch = num.tryParse(text);
+  if (epoch != null && epoch > 100000000) return _date(epoch);
+  return parseServedDate(text) ?? DateTime.fromMillisecondsSinceEpoch(0);
+}
+
+const List<String> _soFurryDateKeys = [
+  'publishedAt',
+  'published_at',
+  'published',
+  'createdAt',
+  'created_at',
+  'created',
+  'submittedAt',
+  'submitted_at',
+  'uploadedAt',
+  'uploaded_at',
+  'uploadDate',
+  'datePublished',
+  'dateCreated',
+  'postedAt',
+  'posted_at',
+  'timestamp',
+  'time',
+  'date',
+];
+
+DateTime _soFurryDate(Map<String, dynamic> item) {
+  for (final String key in _soFurryDateKeys) {
+    final DateTime date = _date(item[key]);
+    if (date.millisecondsSinceEpoch != 0) return date;
+  }
+  for (final String key in const ['dates', 'timestamps', 'meta', 'stats']) {
+    final Map<String, dynamic> nested = _map(item[key]);
+    for (final String dateKey in _soFurryDateKeys) {
+      final DateTime date = _date(nested[dateKey]);
+      if (date.millisecondsSinceEpoch != 0) return date;
+    }
+  }
+  return DateTime.fromMillisecondsSinceEpoch(0);
 }
 
 Rating _rating(Object? value) => switch (soFurryRatingName(value)) {
@@ -713,6 +849,20 @@ List<Post> soFurryPostsFromDetailHtml(
       if (RegExp(r'/tags?/').hasMatch(anchor.attributes['href'] ?? ''))
         anchor.text.trim(),
   ].where((t) => t.isNotEmpty && t.length <= 60).toSet().toList();
+  final List<SoFurryFolderPool> htmlFolders = [];
+  for (final anchor in document.querySelectorAll('a[href]')) {
+    final String href = anchor.attributes['href'] ?? '';
+    final SoFurryFolderPool? folder = parseSoFurryFolderUrl(
+      href.startsWith('http')
+          ? href
+          : Uri.parse(soFurryBaseUrl).resolve(href).toString(),
+      title: anchor.text.replaceAll(RegExp(r'\s+'), ' ').trim(),
+    );
+    if (folder != null &&
+        !htmlFolders.any((f) => f.poolKey == folder.poolKey)) {
+      htmlFolders.add(folder);
+    }
+  }
   if (image != null && image.isNotEmpty) {
     final Post base =
         listPost ??
@@ -749,6 +899,9 @@ List<Post> soFurryPostsFromDetailHtml(
           ),
         );
     final String? handle = htmlHandle ?? base.uploaderName;
+    if (htmlFolders.isNotEmpty) {
+      registerSoFurryFoldersForPost(base.id, htmlFolders);
+    }
     final bool mediaBase =
         _soFurryVideoExts.contains(base.ext.toLowerCase()) ||
         _soFurryAudioExts.contains(base.ext.toLowerCase()) ||
@@ -1184,14 +1337,25 @@ bool _anyHasNextPage(Object? value, int depth) {
         : RegExp(r'\b(threedee|3d|flash|game|games|web)\b').hasMatch(hints)
         ? 'Web'
         : null;
+    String? servedDateAttr() {
+      for (final element in [card, ...card.querySelectorAll('*')]) {
+        for (final String attr in const [
+          'datetime',
+          'data-date',
+          'data-created-at',
+          'data-published-at',
+          'data-timestamp',
+          'title',
+        ]) {
+          final String? value = element.attributes[attr];
+          if (value != null && parseServedDate(value) != null) return value;
+        }
+      }
+      return card.querySelector('time')?.text;
+    }
+
     final DateTime? cardDate =
-        parseServedDate(
-          card.querySelector('time[datetime]')?.attributes['datetime'] ??
-              card.querySelector('[datetime]')?.attributes['datetime'] ??
-              card.attributes['data-date'] ??
-              card.attributes['data-created-at'],
-        ) ??
-        parseServedDate(cardText);
+        parseServedDate(servedDateAttr()) ?? parseServedDate(cardText);
     final Post? post = soFurryPostFromItem({
       'id': id,
       if (cardDate != null) 'publishedAt': cardDate.toIso8601String(),
@@ -1383,17 +1547,7 @@ Post? soFurryPostFromItem(Map<String, dynamic> item) {
       },
       uploaderId: handle == null ? 0 : soFurryUserId(handle),
       uploaderName: handle ?? authorDisplay,
-      createdAt: _date(
-        item['publishedAt'] ??
-            item['published_at'] ??
-            item['createdAt'] ??
-            item['created_at'] ??
-            item['submittedAt'] ??
-            item['submitted_at'] ??
-            item['datePublished'] ??
-            item['timestamp'] ??
-            item['date'],
-      ),
+      createdAt: _soFurryDate(item),
       updatedAt: null,
       score: _stat(item, const ['views', 'viewCount', 'score']),
       vote: null,
@@ -1548,9 +1702,25 @@ List<Post> soFurryPostsFromDetail(
   final List<Map<String, dynamic>> folders = [
     for (final Object? item in _list(submission['folders'])) _map(item),
   ];
-  final List<int> poolIds = [
+  final List<SoFurryFolderPool> folderPools = [
     for (final Map<String, dynamic> folder in folders)
-      if (folder['id'] != null) soFurryChildPostId('folder:${folder['id']}', 0),
+      if (handle != null && folder['id'] != null)
+        SoFurryFolderPool(
+          id: folder['id'].toString(),
+          username: handle,
+          title:
+              _string(folder['name']) ??
+              _string(folder['title']) ??
+              'SoFurry folder',
+          url: soFurryFolderUrl(handle, folder['id'].toString()),
+          count: _intOrNull(
+            folder['count'] ?? folder['submissionCount'] ?? folder['size'],
+          ),
+          cover:
+              _firstMediaUrl(folder, _coverKeys) ??
+              _firstMediaUrl(folder, _thumbKeys),
+          description: _htmlToText(_string(folder['description'])),
+        ),
   ];
 
   String writingText(Map<String, dynamic> file) {
@@ -1620,22 +1790,19 @@ List<Post> soFurryPostsFromDetail(
         'Writing submission on SoFurry'
         '${wordCount == null ? '' : ' ($wordCount words)'}'
         ' — the full text opens from the source link.';
-    final String folderNote = folders.isEmpty
-        ? ''
-        : 'Folder: ${folders.map((f) => _string(f['name']) ?? f['id']).join(', ')}'
-              ' — search folder:${handle ?? '<handle>'}'
-              '/${folders.first['id']} to open it.';
     final List<String> descriptionParts = [
       if (title.isNotEmpty) title,
       if (fileTitle.isNotEmpty && fileTitle != title) fileTitle,
       if (body.isNotEmpty && body != title) body,
       if (text.isNotEmpty) text,
       if (writing && text.isEmpty) writingNote,
-      if (folders.isNotEmpty) folderNote,
     ];
-    registerSoFurryPostRef(
+    final int postId = registerSoFurryPostRef(
       SoFurryPostRef(submissionId: id, contentIndex: index),
     );
+    if (folderPools.isNotEmpty) {
+      registerSoFurryFoldersForPost(postId, folderPools);
+    }
     posts.add(
       Post(
         id: index == 0 ? soFurryPostId(id) : soFurryChildPostId(id, index),
@@ -1701,9 +1868,7 @@ List<Post> soFurryPostsFromDetail(
         uploaderId: handle == null ? 0 : soFurryUserId(handle),
         uploaderName: handle,
         createdAt: _dateOrFallback(
-          submission['publishedAt'] ??
-              submission['createdAt'] ??
-              submission['date'],
+          _soFurryDate(submission),
           listPost?.createdAt,
         ),
         updatedAt: null,
@@ -1747,7 +1912,7 @@ List<Post> soFurryPostsFromDetail(
           soFurryPostUrl(id),
           if (handle != null) soFurryUserUrl(handle),
         ],
-        pools: poolIds,
+        pools: const [],
         relationships: Relationships(
           parentId: index == 0 ? null : soFurryPostId(id),
           hasChildren: index == 0 && childIds.isNotEmpty,

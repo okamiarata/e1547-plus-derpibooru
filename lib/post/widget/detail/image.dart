@@ -95,9 +95,9 @@ class PostDetailImageActions extends StatelessWidget {
 
     Widget muteButton() {
       return CrossFade.builder(
-        showChild:
-            (post.type == PostType.video || post.type == PostType.audio) &&
-            post.file != null,
+        // Audio's own player bar already carries the volume
+        // control; this outer mute duplicated it.
+        showChild: post.type == PostType.video && post.file != null,
         builder: (context) => const Card(
           elevation: 0,
           color: Colors.black12,

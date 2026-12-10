@@ -950,6 +950,21 @@ class DeviantArtApiClient {
     cancelToken: cancelToken,
   );
 
+  /// Comments on a deviation (`comments/deviation/{id}`,
+  /// `browse` scope). Official OAuth only: guest RSS/oEmbed
+  /// carry counts, never comment bodies, and the public
+  /// client has no client-credentials grant.
+  Future<Map<String, dynamic>> deviationComments(
+    String deviationId, {
+    required int offset,
+    required int limit,
+    CancelToken? cancelToken,
+  }) => _getJson(
+    'comments/deviation/$deviationId',
+    query: {'offset': offset, 'limit': limit, 'maxdepth': 10},
+    cancelToken: cancelToken,
+  );
+
   /// Faves/unfaves a deviation (`collections/fave` /
   /// `collections/unfave`, `collection` scope).
   Future<void> setFavourited(

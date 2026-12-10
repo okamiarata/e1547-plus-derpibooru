@@ -27,6 +27,26 @@ final _logger = Logger('Tailspace');
 final Map<String, String> _tailspaceAvatars = {};
 String? tailspaceAvatarForArtist(String? artist) =>
     artist == null ? null : _tailspaceAvatars[artist.toLowerCase()];
+
+/// Parsed Tailspace posts shared across client instances.
+///
+/// A feed/link resolution parses the comic detail (parent +
+/// every page child) with a throwaway Dio, then the detail page
+/// opens under the saved Tailspace identity's own client. Without
+/// a shared cache that second client knows the child ids from
+/// the parent but none of their thumbnails, so every Children
+/// preview refetches the whole comic in parallel (and can fail
+/// as a warning tile). Detail parses are authoritative and
+/// overwrite; list partials never downgrade a detail post.
+final Map<int, Post> tailspacePostCache = {};
+
+void registerTailspaceCachedPost(Post post, {bool force = false}) {
+  final Post? existing = tailspacePostCache[post.id];
+  if (force || existing == null || isTailspacePartialPost(existing)) {
+    tailspacePostCache[post.id] = post;
+  }
+}
+
 void _registerTailspaceAvatar(String? artist, String? avatar) {
   if (artist != null &&
       artist.isNotEmpty &&
@@ -430,6 +450,7 @@ List<Post> tailspaceComicPostsFromDetailHtml(
       );
 
   final List<String> pageHashes = [];
+  final Map<String, String> pageMiniUrls = {};
   final Set<String> seenHashes = {};
   // Real page dimensions when the page markup carries them:
   // the reader must not fall back to a square 400x400 box.
@@ -437,7 +458,8 @@ List<Post> tailspaceComicPostsFromDetailHtml(
   for (final img in doc.querySelectorAll('img')) {
     final String src = img.attributes['src'] ?? '';
     final RegExpMatch? match = RegExp(
-      'pics\\.tailspace\\.com/comics/$comicId/([A-Za-z0-9_-]+)-mini\\.(?:jpg|webp)',
+      'pics\\.tailspace\\.com/comics/$comicId/'
+      '([A-Za-z0-9_-]+)-mini\\.(?:jpg|webp)',
     ).firstMatch(src);
     final int? w = int.tryParse(img.attributes['width'] ?? '');
     final int? h = int.tryParse(img.attributes['height'] ?? '');
@@ -446,11 +468,18 @@ List<Post> tailspaceComicPostsFromDetailHtml(
     }
   }
   final RegExp pagePattern = RegExp(
-    'pics\\.tailspace\\.com/comics/$comicId/([A-Za-z0-9_-]+)-mini\\.(?:jpg|webp)',
+    'https?://pics[.]tailspace[.]com/comics/$comicId/'
+    r'([A-Za-z0-9_-]+)-mini\.(?:jpg|webp)(?:\?[^"\s<>]+)?',
   );
   for (final RegExpMatch match in pagePattern.allMatches(html)) {
     final String hash = match.group(1)!;
-    if (seenHashes.add(hash)) pageHashes.add(hash);
+    if (seenHashes.add(hash)) {
+      pageHashes.add(hash);
+      // Keep the exact served mini URL: reconstructing
+      // `-mini.jpg` 404s for pages served as `-mini.webp`,
+      // which showed as warning thumbnails in Children.
+      pageMiniUrls[hash] = match.group(0)!;
+    }
   }
 
   final String cover = image.isNotEmpty
@@ -491,16 +520,14 @@ List<Post> tailspaceComicPostsFromDetailHtml(
     ),
   );
 
-  return [
+  final List<Post> posts = [
     parent,
     for (int i = 0; i < pageHashes.length; i++)
       _post(
         id: childIds[i],
-        file: 'https://pics.tailspace.com/comics/$comicId/${pageHashes[i]}.jpg',
-        sample:
-            'https://pics.tailspace.com/comics/$comicId/${pageHashes[i]}.jpg',
-        preview:
-            'https://pics.tailspace.com/comics/$comicId/${pageHashes[i]}-mini.jpg',
+        file: pageMiniUrls[pageHashes[i]]!.replaceFirst('-mini.', '.'),
+        sample: pageMiniUrls[pageHashes[i]]!.replaceFirst('-mini.', '.'),
+        preview: pageMiniUrls[pageHashes[i]],
         tags: tags,
         uploaderName: artistName,
         createdAt: createdAt,
@@ -521,6 +548,10 @@ List<Post> tailspaceComicPostsFromDetailHtml(
         height: pageSizes[pageHashes[i]]?.height ?? 0,
       ),
   ];
+  for (final Post post in posts) {
+    registerTailspaceCachedPost(post, force: true);
+  }
+  return posts;
 }
 
 Post tailspacePostFromDetailHtml(

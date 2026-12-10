@@ -50,3 +50,61 @@ abstract final class PhilomenaComment {
     ),
   );
 }
+
+abstract final class DeviantArtComment {
+  /// Maps an official-API comment (`comments/deviation/{uuid}`,
+  /// `thread` entries) onto [Comment]. Comment/user ids are
+  /// UUIDs there; a stable int is derived from the UUID hex so
+  /// the int-keyed comment cache keeps working.
+  static Comment fromJson(dynamic json, {required int postId}) {
+    final Map<dynamic, dynamic> map = json as Map<dynamic, dynamic>;
+    final Map<dynamic, dynamic> user = map['user'] is Map
+        ? map['user'] as Map
+        : const {};
+    final DateTime posted = _posted(map['posted']);
+    final String? hidden = map['hidden']?.toString();
+    return Comment(
+      id: _uuidInt(map['commentid']?.toString()),
+      postId: postId,
+      body: _plain(map['body']?.toString() ?? ''),
+      createdAt: posted,
+      updatedAt: posted,
+      creatorId: _uuidInt(user['userid']?.toString()),
+      creatorName: user['username']?.toString() ?? 'Anonymous',
+      score: map['likes'] is num ? (map['likes'] as num).toInt() : 0,
+      vote: null,
+      warning: null,
+      hidden: hidden != null && hidden.isNotEmpty && hidden != 'null',
+      avatarUrl: user['usericon']?.toString(),
+    );
+  }
+
+  static int _uuidInt(String? uuid) {
+    final String hex = (uuid ?? '').replaceAll('-', '');
+    if (hex.length < 15) return hex.hashCode & 4503599627370495;
+    return int.tryParse(hex.substring(0, 15), radix: 16) ??
+        (hex.hashCode & 4503599627370495);
+  }
+
+  static DateTime _posted(Object? value) {
+    if (value is num) {
+      return DateTime.fromMillisecondsSinceEpoch(
+        value.toInt() * 1000,
+        isUtc: true,
+      );
+    }
+    return DateTime.tryParse(value?.toString() ?? '') ??
+        DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+  }
+
+  static String _plain(String body) => body
+      .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n')
+      .replaceAll(RegExp(r'</p>\s*<p[^>]*>', caseSensitive: false), '\n\n')
+      .replaceAll(RegExp(r'<[^>]+>'), '')
+      .replaceAll('&amp;', '&')
+      .replaceAll('&lt;', '<')
+      .replaceAll('&gt;', '>')
+      .replaceAll('&quot;', '"')
+      .replaceAll('&#39;', "'")
+      .trim();
+}

@@ -208,9 +208,9 @@ Future<List<FeedItem>> fetchSoFurryFeed({
 }) async {
   if (cookie == null || cookie.isEmpty) {
     throw const SoFurryException(
-      'Sign in on SoFurry first: open your named SoFurry '
-      'account, connect the website session and save it '
-      'manually with the checkmark.',
+      'Sign in on SoFurry first: add your named SoFurry '
+      'source/account, connect the website session and save '
+      'it manually with the checkmark.',
     );
   }
   final SoFurryFeedVariant feed = variant ?? soFurryFeedVariants.first;

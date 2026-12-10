@@ -196,6 +196,56 @@ void main() {
       );
     });
 
+    test('DeviantArt text_content tiptap body extracts', () {
+      final String sentence = List.filled(
+        12,
+        'The guard at the gate had asked the same question.',
+      ).join(' ');
+      final String markup = jsonEncode({
+        'type': 'doc',
+        'content': [
+          {
+            'type': 'paragraph',
+            'content': [
+              {'type': 'text', 'text': sentence},
+            ],
+          },
+          {
+            'type': 'paragraph',
+            'content': [
+              {'type': 'text', 'text': 'Second paragraph here.'},
+            ],
+          },
+        ],
+      });
+      final blocks = deviantArtLiteratureBlocksFromPayload({
+        'text_content': {
+          'excerpt': 'Short excerpt only.',
+          'body': {'type': 'tiptap', 'features': markup},
+        },
+      });
+      final String text = blocks.map((b) => b.text).join('\n');
+      expect(text, contains(sentence));
+      expect(text, contains('Second paragraph here.'));
+      expect(text, isNot(contains('Short excerpt')));
+      // Same body inside page INITIAL_STATE markup.
+      final String state = jsonEncode({
+        'deviation': {
+          'textContent': {
+            'html': {'markup': markup, 'type': 'tiptap'},
+          },
+        },
+      });
+      final htmlBlocks = deviantArtLiteratureBlocksFromHtml(
+        '<html><body><script>window.__INITIAL_STATE__ = '
+        'JSON.parse(${jsonEncode(state)});</script></body></html>',
+      );
+      expect(
+        htmlBlocks.map((b) => b.text).join('\n'),
+        contains('Second paragraph here.'),
+      );
+    });
+
     test('SoFurry Writing payload imports text, tags, Adult', () {
       final FanficStory fanfic = soFurryFanficFromSubmission({
         'id': 'm8DxgbYm',

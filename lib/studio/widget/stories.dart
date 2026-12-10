@@ -15,7 +15,10 @@ import 'package:flutter/material.dart';
 /// the Card format returns). NSFW stories disappear
 /// while Settings' `hideNsfwPublished` is on.
 class StoriesPage extends StatefulWidget {
-  const StoriesPage({super.key, this.initialMark});
+  const StoriesPage({super.key, this.initialMark, this.autoAdd = false});
+
+  /// Open the add menu on arrival (Fiction Home selector).
+  final bool autoAdd;
 
   /// Drawer entry view: 'favorites', 'read' or 'watchLater'.
   final String? initialMark;
@@ -100,6 +103,11 @@ class _StoriesPageState extends State<StoriesPage> {
     super.initState();
     CharacterRepository.version.addListener(_refresh);
     StudioRepository.version.addListener(_refresh);
+    if (widget.autoAdd) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _showAddMenu();
+      });
+    }
   }
 
   @override

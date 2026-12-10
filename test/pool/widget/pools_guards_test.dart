@@ -42,9 +42,15 @@ void main() {
     );
     tearDown(() => env.dispose());
 
-    displayTest('Pools explains instead of failing', (tester) async {
+    displayTest('Pools lists artist pools instead of failing', (tester) async {
       await openPools(tester);
-      expect(find.textContaining('Yerf has no pools'), findsOneWidget);
+      // Each artist's posts are a synthetic pool (2026-12-09).
+      expect(find.byType(YerfPoolsPage), findsOneWidget);
+      // The artist index fetch is in flight against the test
+      // host; let its connect timeout fire so no timer is
+      // left pending at teardown.
+      await tester.pump(const Duration(seconds: 13));
+      expect(find.textContaining('Yerf has no pools'), findsNothing);
       expect(find.textContaining('Failed to load pools'), findsNothing);
     });
   });

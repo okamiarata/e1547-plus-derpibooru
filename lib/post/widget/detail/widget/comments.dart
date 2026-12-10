@@ -47,7 +47,13 @@ class CommentDisplay extends StatelessWidget {
         isFursuitDbHost(client.identity.host) ||
         isReadOnlyCustomHostGalleryHost(client.identity.host) ||
         isWildDreamHost(client.identity.host) ||
-        isSoFurryHost(client.identity.host)) {
+        isSoFurryHost(client.identity.host) ||
+        isPixivHost(client.identity.host) ||
+        isYerfHost(client.identity.host) ||
+        // DeviantArt comments are OAuth-only; guest RSS/oEmbed
+        // carry counts but no bodies, so no dead-end button.
+        (isDeviantArtHost(client.identity.host) &&
+            !client.deviantArtSession.hasSession)) {
       return const SizedBox();
     }
     if (post.commentCount <= 0) return const SizedBox();
@@ -96,7 +102,10 @@ class SliverPostCommentSection extends StatelessWidget {
         isFursuitDbHost(client.identity.host) ||
         isReadOnlyCustomHostGalleryHost(client.identity.host) ||
         isWildDreamHost(client.identity.host) ||
-        isSoFurryHost(client.identity.host)) {
+        isSoFurryHost(client.identity.host) ||
+        isYerfHost(client.identity.host) ||
+        (isDeviantArtHost(client.identity.host) &&
+            !client.deviantArtSession.hasSession)) {
       return const SliverToBoxAdapter(child: SizedBox.shrink());
     }
     return FilterControllerProvider(

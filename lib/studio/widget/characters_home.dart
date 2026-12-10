@@ -155,8 +155,8 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
       // on this first route and the menu is unreachable.
       drawer: const RouterDrawer(),
       floatingActionButton: FloatingActionButton(
-        onPressed: () => showAddCharacterMenu(context),
-        tooltip: 'Add character',
+        onPressed: () => showAddFictionMenu(context),
+        tooltip: 'Add to Fiction',
         child: const Icon(Icons.add),
       ),
       body: LimitedWidthLayout.builder(
@@ -206,9 +206,9 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
                         ),
                         const SizedBox(height: 16),
                         FilledButton.icon(
-                          onPressed: () => showAddCharacterMenu(context),
+                          onPressed: () => showAddFictionMenu(context),
                           icon: const Icon(Icons.add),
-                          label: const Text('Add character'),
+                          label: const Text('Add to Fiction'),
                         ),
                       ],
                     ),
@@ -565,5 +565,72 @@ class _LoreCard extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// Fiction Home global add selector: every Fiction section,
+/// each reusing its existing add flow (Character menu,
+/// Stories/Fanfics add menu, Fiction Comics new-comic flow,
+/// Lore/Wiki add menu) instead of Character only.
+Future<void> showAddFictionMenu(BuildContext context) async {
+  final String? choice = await showDialog<String>(
+    context: context,
+    builder: (context) => SimpleDialog(
+      title: const Text('Add to Fiction'),
+      children: [
+        SimpleDialogOption(
+          onPressed: () => Navigator.of(context).pop('character'),
+          child: const ListTile(
+            leading: Icon(Icons.pets),
+            title: Text('Character'),
+          ),
+        ),
+        SimpleDialogOption(
+          onPressed: () => Navigator.of(context).pop('stories'),
+          child: const ListTile(
+            leading: Icon(Icons.menu_book),
+            title: Text('Stories / Fanfics'),
+          ),
+        ),
+        SimpleDialogOption(
+          onPressed: () => Navigator.of(context).pop('comics'),
+          child: const ListTile(
+            leading: Icon(Icons.auto_stories),
+            title: Text('Comics'),
+          ),
+        ),
+        SimpleDialogOption(
+          onPressed: () => Navigator.of(context).pop('lore'),
+          child: const ListTile(
+            leading: Icon(Icons.library_books),
+            title: Text('Lore / Wiki'),
+          ),
+        ),
+      ],
+    ),
+  );
+  if (!context.mounted) return;
+  switch (choice) {
+    case 'character':
+      await showAddCharacterMenu(context);
+    case 'stories':
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (context) => const StoriesPage(autoAdd: true),
+        ),
+      );
+    case 'comics':
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (context) =>
+              const CreatorComicsPage(scope: 'fiction', autoAdd: true),
+        ),
+      );
+    case 'lore':
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (context) => const LoreWikiPage(autoAdd: true),
+        ),
+      );
   }
 }

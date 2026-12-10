@@ -66,6 +66,9 @@ Post? deviantArtPostFromRssItem(XmlElement item) {
   try {
     final String link = _childText(item, 'link') ?? '';
     final DeviantArtLink? parsed = parseDeviantArtLink(link);
+    if (parsed?.deviationId != null) {
+      registerDeviantArtCanonicalUrl(parsed!.deviationId!, link);
+    }
     final int? id = parsed?.deviationId;
     if (id == null || parsed?.kind != 'deviation') return null;
     final String username = parsed?.username ?? '';
@@ -461,6 +464,7 @@ Post? deviantArtPostFromApiDeviation(Map<String, dynamic> json) {
     if (uuid != null && uuid.isNotEmpty) {
       registerDeviantArtDeviationUuid(id, uuid);
     }
+    if (url.isNotEmpty) registerDeviantArtCanonicalUrl(id, url);
     final Map<String, dynamic> author =
         json['author'] as Map<String, dynamic>? ?? const {};
     final String username =

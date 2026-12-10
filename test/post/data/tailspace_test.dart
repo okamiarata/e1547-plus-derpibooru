@@ -104,7 +104,13 @@ void main() {
         'https://pics.tailspace.com/comics/7739/aaa111-mini.jpg',
       );
       expect(firstPage.relationships.parentId, 7739);
-      expect(posts[2].file, endsWith('/bbb222.jpg'));
+      // Served mini extension is preserved: reconstructing
+      // -mini.jpg for a -mini.webp page 404s in Children.
+      expect(posts[2].preview, endsWith('/bbb222-mini.webp'));
+      expect(posts[2].file, endsWith('/bbb222.webp'));
+      // Detail parse populates the shared cache, so a second
+      // client (feed detail override) knows child thumbnails.
+      expect(tailspacePostCache[childIds.first]?.preview, firstPage.preview);
       expect(tailspaceDecodeChildPostId(childIds.first)?.comicId, 7739);
       expect(tailspaceDecodeChildPostId(childIds.first)?.pageIndex, 0);
     });

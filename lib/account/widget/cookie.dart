@@ -128,6 +128,14 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
   // still does not mint it, the check simply never lights.
   bool _redditOldRedirected = false;
 
+  // External identity-provider round-trip (Google sign-in):
+  // the WebView left for the provider and came back to the
+  // capture host. Part of the manual-save proof when the
+  // returned SPA renders blank (Commissions.gg grey screen,
+  // 2026-12-09); still never saves or closes by itself.
+  bool _sawExternalAuth = false;
+  bool _reloadedAfterAuth = false;
+
   @override
   void initState() {
     super.initState();
@@ -156,6 +164,13 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
           onNavigationRequest: (NavigationRequest request) {
             final Uri? uri = Uri.tryParse(request.url);
             if (uri == null) return NavigationDecision.navigate;
+            final String navHost = uri.host.toLowerCase();
+            if (navHost == 'accounts.google.com' ||
+                navHost == 'appleid.apple.com' ||
+                (navHost.endsWith('.google.com') &&
+                    uri.path.contains('/oauth'))) {
+              _sawExternalAuth = true;
+            }
             final String captureHost =
                 Uri.tryParse(
                   widget.initialUrl ?? normalizeHostUrl(_targetHost),
@@ -434,7 +449,20 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
             expectedUsername: widget.expectedUsername,
             webStorage: _webStorage,
             host: host,
+            returnedFromExternalAuth: _sawExternalAuth,
           );
+          // Grey/blank SPA after the provider round-trip:
+          // reload the returned page once so it can render
+          // (and prove the login visibly). Navigation only.
+          if (_sawExternalAuth &&
+              !_reloadedAfterAuth &&
+              html.trim().isEmpty &&
+              url != null &&
+              bareCustomHostName(Uri.tryParse(url)?.host ?? '') ==
+                  bareCustomHostName(host)) {
+            _reloadedAfterAuth = true;
+            await controller.loadRequest(Uri.parse(url));
+          }
         } else if (widget.captureUrls != null) {
           // Nitter challenge resolver: results loaded (no bot
           // check page) and the instance set cookies to keep.

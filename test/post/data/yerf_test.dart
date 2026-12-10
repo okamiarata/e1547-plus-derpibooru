@@ -40,7 +40,7 @@ void main() {
 
   group('artist gallery mapping', () {
     test('maps an artist page with dates and descriptions', () {
-      final (:posts, :hasNextPage) = yerfListPageFromHtml(
+      final (:posts, :hasNextPage, totalPages: _) = yerfListPageFromHtml(
         loadHtml('artist-mincmary.html'),
         baseUrl: yerfBaseUrl,
       );
@@ -72,7 +72,7 @@ void main() {
     });
 
     test('maps gif works and later dates', () {
-      final (:posts, :hasNextPage) = yerfListPageFromHtml(
+      final (:posts, :hasNextPage, totalPages: _) = yerfListPageFromHtml(
         loadHtml('artist-mincmary.html'),
         baseUrl: yerfBaseUrl,
       );
@@ -96,7 +96,7 @@ void main() {
 
   group('front page mapping', () {
     test('maps featured works without dates or descriptions', () {
-      final (:posts, :hasNextPage) = yerfListPageFromHtml(
+      final (:posts, :hasNextPage, totalPages: _) = yerfListPageFromHtml(
         loadHtml('front.html'),
         baseUrl: yerfBaseUrl,
       );

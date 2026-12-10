@@ -95,6 +95,36 @@ void main() {
     });
   });
 
+  group('folders as pools', () {
+    test('submission folder link parses title, artist and pool key', () {
+      final List<FurAffinityFolder> folders = furAffinityFoldersFromDocument(
+        furAffinityParseHtml(
+          '<div><h2>Folders</h2> '
+          '<a href="/gallery/trejaan/folder/104358/'
+          'The-Season-of-Two-Fleets/">'
+          '<strong>Writing</strong> - The Season of Two Fleets</a></div>',
+        ),
+        baseUrl: baseUrl,
+      );
+      expect(folders, hasLength(1));
+      expect(folders.single.id, 104358);
+      expect(folders.single.username, 'trejaan');
+      expect(folders.single.title, 'The Season of Two Fleets');
+      expect(folders.single.poolKey, 'fa-folder:trejaan:104358');
+    });
+
+    test('gallery folder list carries submission counts', () {
+      final List<FurAffinityFolder> folders = furAffinityFoldersFromDocument(
+        furAffinityParseHtml(loadFixture('gallery.html')),
+        baseUrl: baseUrl,
+      );
+      expect(folders.length, greaterThan(10));
+      expect(folders.first.title, 'Chuvareu');
+      expect(folders.first.count, 26);
+      expect(folders.first.username, 'tiaamaito');
+    });
+  });
+
   group('list pages', () {
     test('a t-text figure reads as txt with canonical source', () {
       final ({List<Post> posts, String? nextUrl}) page = furAffinityListPage(
@@ -361,7 +391,7 @@ void main() {
       expect(feed['rating-mature'], '1');
       expect(feed, isNot(contains('rating-adult')));
       expect(feed['range'], 'all');
-      expect(feed, isNot(contains('mode')));
+      expect(feed['mode'], 'extended');
       expect(reading['type-story'], '1');
       expect(reading['type-poetry'], '1');
       expect(reading, isNot(contains('type-art')));
@@ -546,6 +576,47 @@ void main() {
       expect(parsed.post.preview, 'https://t.furaffinity.net/999@600-1.jpg');
       expect(parsed.post.sample, parsed.post.preview);
       expect(parsed.post.uploaderName, 'someauthor');
+    });
+
+    test('embedded video without download reads as web cover', () {
+      final parsed = furAffinitySubmissionPage(
+        furAffinityParseHtml('''
+<meta property="og:image" content="//t.furaffinity.net/1000@600-1.jpg">
+<div class="submission-area submission-video">
+  <iframe src="https://www.youtube.com/embed/abc123"></iframe>
+</div>
+<div class="submission-description-artist">
+  <a href="/user/someauthor/">SomeAuthor</a>
+</div>
+<a href="/fav/1000/?key=test">+Fav</a>
+<div class="submission-description-text">An embed</div>
+'''),
+        id: 1000,
+        baseUrl: baseUrl,
+      );
+      expect(parsed.post.file, 'https://www.youtube.com/embed/abc123');
+      expect(parsed.post.ext, 'html');
+      expect(parsed.post.preview, 'https://t.furaffinity.net/1000@600-1.jpg');
+    });
+
+    test('video download found by d-host href without label', () {
+      final parsed = furAffinitySubmissionPage(
+        furAffinityParseHtml('''
+<div class="submission-area submission-video"></div>
+<a href="//d.furaffinity.net/download/art/someauthor/1001/movie.mp4">
+  <i></i>
+</a>
+<div class="submission-description-artist">
+  <a href="/user/someauthor/">SomeAuthor</a>
+</div>
+<a href="/fav/1001/?key=test">+Fav</a>
+<div class="submission-description-text">A video</div>
+'''),
+        id: 1001,
+        baseUrl: baseUrl,
+      );
+      expect(parsed.post.ext, 'mp4');
+      expect(parsed.post.file, contains('movie.mp4'));
     });
 
     test('commented submissions map fav and comment counts', () {

@@ -378,9 +378,9 @@ class SliverPostList extends StatelessWidget {
       // SoFurry already filtered server-side by browse
       // category; re-filtering loaded pages would drop
       // category content (e.g. Video, 3D, games).
-      final bool serverFiltered = isSoFurryHost(
-        context.watch<Client>().identity.host,
-      );
+      final String host = context.watch<Client>().identity.host;
+      final bool serverFiltered =
+          isSoFurryHost(host) || isFurAffinityHost(host);
       final GalleryContentType filter = serverFiltered
           ? GalleryContentType.all
           : context.watch<GalleryContentTypeController?>()?.value ??

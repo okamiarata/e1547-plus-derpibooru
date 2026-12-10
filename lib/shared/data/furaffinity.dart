@@ -334,7 +334,7 @@ Map<String, String> furAffinitySearchParams(
     // the site's form defaults to a range, but a feed/search
     // must not silently hide old submissions.
     'range': 'all',
-    if (!typeFeed) 'mode': 'extended',
+    'mode': 'extended',
     for (final String rating in ratings) 'rating-$rating': '1',
     // The site's search form sends its type checkboxes; without
     // them the search misses submissions (round 24 FA diff vs

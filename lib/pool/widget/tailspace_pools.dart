@@ -1,10 +1,11 @@
+import 'dart:async';
+
 import 'package:e1547/client/client.dart';
 import 'package:e1547/pool/pool.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/query/query.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
-import 'package:e1547/studio/widget/references.dart';
 import 'package:flutter/material.dart';
 
 /// Synthesize a Pool from a Tailspace comic card post.
@@ -323,11 +324,21 @@ class TailspacePoolReaderPage extends StatelessWidget {
   }
 }
 
+/// Loads one post of a synthetic chain pool.
+typedef SyntheticChainLoader =
+    Future<Post> Function(int id, CancelToken cancelToken);
+
 /// Synthetic pool reader for parent/children chains without a
 /// server pool object (FurAffinity prev/next): follows the
 /// children chain sequentially, grid/reader toggle, About with
 /// local Subscribe + NSFW/AI marks. Parent/Children stay on
 /// the post detail; this is the Pool view.
+///
+/// Each page is a paced FurAffinity detail fetch, so a long
+/// chain can take minutes: pages appear as they load, the load
+/// pauses after a bounded slice with Continue, Stop cancels,
+/// and a failed page ends in the pages so far plus Try again —
+/// never a bare spinner (phone evidence 2026-12-09).
 class SyntheticChainPoolPage extends StatefulWidget {
   const SyntheticChainPoolPage({
     super.key,
@@ -335,33 +346,236 @@ class SyntheticChainPoolPage extends StatefulWidget {
     required this.rootId,
     required this.poolKey,
     this.shareUrl,
+    this.loadBudget = const Duration(seconds: 45),
+    this.loader,
   });
   final String title;
   final int rootId;
   final String poolKey;
   final String? shareUrl;
+
+  /// How long one load slice may run before pausing with the
+  /// pages loaded so far and a Continue action.
+  final Duration loadBudget;
+  final SyntheticChainLoader? loader;
   @override
   State<SyntheticChainPoolPage> createState() => _SyntheticChainPoolPageState();
 }
 
 class _SyntheticChainPoolPageState extends State<SyntheticChainPoolPage> {
-  late Future<List<Post>> _future = _load();
+  final List<Post> _posts = [];
+  final Set<int> _seen = {};
+  int? _next;
+  bool _started = false;
+  bool _loading = false;
+  bool _complete = false;
+  bool _paused = false;
+  bool _stopped = false;
+  Object? _error;
   bool _reader = true;
-  Future<List<Post>> _load() async {
-    final Client client = context.read<Client>();
-    final List<Post> posts = [];
-    final Set<int> seen = {};
-    int? next = widget.rootId;
-    while (next != null && seen.add(next) && posts.length < 200) {
-      final Post post = await client.posts.get(id: next);
-      posts.add(post);
-      next = post.relationships.children.firstOrNull;
+  CancelToken? _cancelToken;
+  int _generation = 0;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    _next = widget.rootId;
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _generation++;
+    _cancelToken?.cancel('Pool reader closed.');
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    if (_loading || _complete) return;
+    final int generation = ++_generation;
+    final CancelToken token = CancelToken();
+    _cancelToken = token;
+    final Client? client = widget.loader == null
+        ? context.read<Client>()
+        : null;
+    final SyntheticChainLoader loader =
+        widget.loader ??
+        (id, cancelToken) async {
+          // Reuse a full detail already in cache instead of a
+          // paced refetch; list partials still need the detail
+          // for the next link.
+          final Post? cached = client!.posts.postCache.get(id);
+          if (cached != null && !isFurAffinityPartialPost(cached)) {
+            return cached;
+          }
+          final Post post = await client.posts.get(
+            id: id,
+            cancelToken: cancelToken,
+          );
+          client.posts.postCache.set(post);
+          return post;
+        };
+    setState(() {
+      _loading = true;
+      _error = null;
+      _paused = false;
+      _stopped = false;
+    });
+    final DateTime deadline = DateTime.now().add(widget.loadBudget);
+    bool stale() => generation != _generation;
+    try {
+      // Folder shortcut: when the root submission belongs to a
+      // FurAffinity folder, one folder page (72 submissions)
+      // replaces dozens of paced detail fetches.
+      if (widget.loader == null && _posts.isEmpty) {
+        final FurAffinityFolder? folder = furAffinityFoldersForPost(
+          widget.rootId,
+        ).firstOrNull;
+        if (folder != null &&
+            client != null &&
+            isFurAffinityHost(client.host)) {
+          final result = await client.posts
+              .furAffinityFolderPool(folder: folder, cancelToken: token)
+              .timeout(
+                widget.loadBudget,
+                onTimeout: () {
+                  token.cancel('Pool load slice ended.');
+                  throw TimeoutException('paused');
+                },
+              );
+          if (stale()) return;
+          setState(() {
+            _posts.addAll(result.posts);
+            _next = null;
+            _complete = true;
+          });
+          return;
+        }
+      }
+      while (_next != null && _posts.length < 200) {
+        if (stale()) return;
+        if (!_seen.add(_next!)) {
+          _next = null;
+          break;
+        }
+        final Duration remaining = deadline.difference(DateTime.now());
+        if (remaining <= Duration.zero) {
+          _seen.remove(_next);
+          _paused = true;
+          return;
+        }
+        const Duration requestCap = Duration(seconds: 20);
+        final bool budgetBound = remaining <= requestCap;
+        final int id = _next!;
+        final Post post;
+        try {
+          post = await loader(id, token).timeout(
+            budgetBound ? remaining : requestCap,
+            onTimeout: () {
+              token.cancel('Pool load slice ended.');
+              throw TimeoutException(
+                budgetBound
+                    ? 'paused'
+                    : 'The source did not answer within '
+                          '${requestCap.inSeconds} seconds.',
+              );
+            },
+          );
+        } on TimeoutException {
+          _seen.remove(id);
+          if (budgetBound) {
+            _paused = true;
+            return;
+          }
+          rethrow;
+        }
+        if (stale()) return;
+        setState(() {
+          _posts.add(post);
+          _next = post.relationships.children.firstOrNull;
+        });
+      }
+      _complete = true;
+    } on TimeoutException catch (error) {
+      if (!stale()) {
+        if (error.message == 'paused') {
+          _paused = true;
+        } else {
+          _error = error;
+        }
+      }
+    } on Object catch (error) {
+      if (!stale()) _error = error;
+    } finally {
+      if (generation == _generation && mounted) {
+        setState(() => _loading = false);
+      }
     }
-    return posts;
+  }
+
+  void _stop() {
+    _generation++;
+    _cancelToken?.cancel('Pool load stopped.');
+    setState(() {
+      _loading = false;
+      _stopped = true;
+      _paused = false;
+    });
+  }
+
+  Widget _statusBar() {
+    final String text;
+    final List<Widget> actions = [];
+    if (_loading) {
+      text =
+          'Loading pool… ${_posts.length} page'
+          '${_posts.length == 1 ? '' : 's'} loaded. Requests are '
+          'paced for the source, so a long pool can take a while.';
+      actions.add(TextButton(onPressed: _stop, child: const Text('Stop')));
+    } else if (_error != null) {
+      text =
+          'Could not load this pool: $_error '
+          '(${_posts.length} pages loaded so far.)';
+      actions.add(TextButton(onPressed: _load, child: const Text('Try again')));
+    } else if (_paused || _stopped) {
+      text =
+          'Pool load ${_paused ? 'paused' : 'stopped'}: '
+          '${_posts.length} pages loaded so far.';
+      actions.add(
+        TextButton(onPressed: _load, child: const Text('Continue loading')),
+      );
+    } else {
+      return const SizedBox.shrink();
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            children: [
+              if (_loading) ...[
+                const SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+                const SizedBox(width: 12),
+              ],
+              Expanded(child: Text(text)),
+              ...actions,
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final List<Post> posts = _posts;
     return Scaffold(
       appBar: DefaultAppBar(
         title: Text(widget.title),
@@ -374,6 +588,9 @@ class _SyntheticChainPoolPageState extends State<SyntheticChainPoolPage> {
               title: widget.title,
               shareUrl: widget.shareUrl,
               poolKey: widget.poolKey,
+              cover: posts.firstOrNull?.preview,
+              count: posts.isEmpty ? null : posts.length,
+              pages: posts.isEmpty ? null : posts,
             ),
           ),
           IconButton(
@@ -383,86 +600,99 @@ class _SyntheticChainPoolPageState extends State<SyntheticChainPoolPage> {
           ),
         ],
       ),
-      body: FutureBuilder<List<Post>>(
-        future: _future,
-        builder: (context, snapshot) {
-          if (snapshot.hasError) {
-            return Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Text(
-                      'Could not load this comic from its source. '
-                      'Check the connection/session for that source '
-                      'and retry.',
-                      textAlign: TextAlign.center,
-                    ),
+      body: Column(
+        children: [
+          _statusBar(),
+          Expanded(
+            child: posts.isEmpty
+                ? _loading
+                      ? const Center(child: HexagonalLoadingIndicator())
+                      : Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Text(
+                              _error == null
+                                  ? 'No pages loaded yet.'
+                                  : 'No pages could be loaded. '
+                                        'Use Try again above.',
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                        )
+                : _reader
+                ? ListView.builder(
+                    itemCount: posts.length,
+                    itemBuilder: (context, i) {
+                      final String? url =
+                          posts[i].sample ?? posts[i].file ?? posts[i].preview;
+                      if (url == null) {
+                        return ListTile(
+                          leading: Icon(mediaKindIcon(postMediaKind(posts[i]))),
+                          title: Text(posts[i].description),
+                          onTap: () => pushPostListDetailGallery(
+                            context,
+                            posts: posts,
+                            initialIndex: i,
+                          ),
+                        );
+                      }
+                      return InkWell(
+                        onTap: () => pushPostListDetailGallery(
+                          context,
+                          posts: posts,
+                          initialIndex: i,
+                        ),
+                        child: MediaKindOverlay(
+                          kind: postMediaKind(posts[i]),
+                          prominentVideo: true,
+                          child: Image.network(
+                            url,
+                            fit: BoxFit.contain,
+                            headers: mediaHttpHeaders(url),
+                            errorBuilder: (_, _, _) => Icon(
+                              mediaKindIcon(postMediaKind(posts[i])),
+                              size: 64,
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  )
+                : GridView.builder(
+                    padding: const EdgeInsets.all(12),
+                    gridDelegate:
+                        const SliverGridDelegateWithMaxCrossAxisExtent(
+                          maxCrossAxisExtent: 220,
+                          childAspectRatio: 0.8,
+                          crossAxisSpacing: 12,
+                          mainAxisSpacing: 12,
+                        ),
+                    itemCount: posts.length,
+                    itemBuilder: (context, i) => posts[i].preview == null
+                        ? Card(
+                            child: Icon(mediaKindIcon(postMediaKind(posts[i]))),
+                          )
+                        : InkWell(
+                            onTap: () => pushPostListDetailGallery(
+                              context,
+                              posts: posts,
+                              initialIndex: i,
+                            ),
+                            child: MediaKindOverlay(
+                              kind: postMediaKind(posts[i]),
+                              child: Image.network(
+                                posts[i].preview!,
+                                fit: BoxFit.cover,
+                                headers: mediaHttpHeaders(posts[i].preview!),
+                                errorBuilder: (_, _, _) => Icon(
+                                  mediaKindIcon(postMediaKind(posts[i])),
+                                ),
+                              ),
+                            ),
+                          ),
                   ),
-                  FilledButton.tonal(
-                    onPressed: () => setState(() => _future = _load()),
-                    child: const Text('Retry'),
-                  ),
-                ],
-              ),
-            );
-          }
-          final List<Post>? posts = snapshot.data;
-          if (posts == null) {
-            return const Center(child: HexagonalLoadingIndicator());
-          }
-          if (_reader) {
-            // Reader loads sample/full, never the stretched
-            // thumbnail (mleonheart parent comic evidence);
-            // grid keeps the thumbnail. Tap opens detail/
-            // Gallery viewer.
-            return ListView.builder(
-              itemCount: posts.length,
-              itemBuilder: (context, i) {
-                final String? url =
-                    posts[i].sample ?? posts[i].file ?? posts[i].preview;
-                if (url == null) {
-                  return ListTile(
-                    leading: Icon(mediaKindIcon(postMediaKind(posts[i]))),
-                    title: Text(posts[i].description),
-                    onTap: () => pushResolvedPostDetail(context, posts[i]),
-                  );
-                }
-                return InkWell(
-                  onTap: () => pushResolvedPostDetail(context, posts[i]),
-                  child: MediaKindOverlay(
-                    kind: postMediaKind(posts[i]),
-                    prominentVideo: true,
-                    child: Image.network(url, fit: BoxFit.contain),
-                  ),
-                );
-              },
-            );
-          }
-          return GridView.builder(
-            padding: const EdgeInsets.all(12),
-            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-              maxCrossAxisExtent: 220,
-              childAspectRatio: 0.8,
-              crossAxisSpacing: 12,
-              mainAxisSpacing: 12,
-            ),
-            itemCount: posts.length,
-            itemBuilder: (context, i) => posts[i].preview == null
-                ? Card(child: Icon(mediaKindIcon(postMediaKind(posts[i]))))
-                : InkWell(
-                    onTap: () => pushResolvedPostDetail(context, posts[i]),
-                    child: MediaKindOverlay(
-                      kind: postMediaKind(posts[i]),
-                      child: Image.network(
-                        posts[i].preview!,
-                        fit: BoxFit.cover,
-                      ),
-                    ),
-                  ),
-          );
-        },
+          ),
+        ],
       ),
     );
   }

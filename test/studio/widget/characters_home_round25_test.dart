@@ -124,6 +124,16 @@ void main() {
     expect(find.text('Cherryton lore'), findsOneWidget);
   });
 
+  testWidgets('add button offers every Fiction section', (tester) async {
+    await pumpHome(tester);
+    await tester.tap(find.byTooltip('Add to Fiction'));
+    await env.settle(tester, animating: true);
+    expect(find.text('Character'), findsOneWidget);
+    expect(find.text('Stories / Fanfics'), findsWidgets);
+    expect(find.text('Comics'), findsOneWidget);
+    expect(find.text('Lore / Wiki'), findsWidgets);
+  });
+
   testWidgets('tapping a story opens its detail page', (tester) async {
     await pumpHome(tester);
 

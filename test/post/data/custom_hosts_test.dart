@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:e1547/app/data/link.dart' as app_link;
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/post/post.dart';
@@ -446,6 +447,101 @@ void main() {
           pageUrl: 'https://www.commissions.gg/?tab=commission',
         ),
         isEmpty,
+      );
+    });
+
+    test('Commissions.gg RSC flight listings parse', () {
+      final CustomHostSource gg = source(CustomHostSourceId.commissionsGg);
+      // Listings live only in __next_f flight chunks (phone
+      // evidence 2026-12-09: no readable listings).
+      final String flight = jsonEncode([
+        '3:',
+        [
+          r'$',
+          'div',
+          null,
+          {
+            'children': [
+              {
+                'detailId': '0123456789abcdef01234567',
+                'username': 'edeneclipsevt',
+                'title': 'Full-Body Render',
+                'image': 'https://bucket.commissions.gg/x.jpg',
+                'rating': 'sfw',
+              },
+            ],
+          },
+        ],
+      ]);
+      final String html =
+          '<html><body><script>self.__next_f.push([1,'
+          '${jsonEncode(flight)}])</script></body></html>';
+      final List<Post> posts = customHostListPageFromHtml(
+        gg,
+        html,
+        pageUrl: 'https://www.commissions.gg/commissions/illustrations',
+      );
+      expect(posts, hasLength(1));
+      expect(posts.single.uploaderName, 'edeneclipsevt');
+      expect(posts.single.description, contains('Full-Body Render'));
+      expect(
+        posts.single.sources.single,
+        contains('detailId=0123456789abcdef01234567'),
+      );
+    });
+
+    test('Commissions.gg background-image cards parse', () {
+      final CustomHostSource gg = source(CustomHostSourceId.commissionsGg);
+      const String html =
+          '<a href="/edeneclipsevt?detailId=0123456789abcdef01234567">'
+          '<div style="background-image:url('
+          "'https://bucket.commissions.gg/cover.jpg')\"></div>"
+          '<span>Full-Body Render</span></a>';
+      final List<Post> posts = customHostListPageFromHtml(
+        gg,
+        html,
+        pageUrl: 'https://www.commissions.gg/commissions/illustrations',
+      );
+      expect(posts, hasLength(1));
+      expect(posts.single.file, 'https://bucket.commissions.gg/cover.jpg');
+    });
+
+    test('Google round-trip lights check on blank return page', () {
+      // Grey SPA after Google sign-in: no markers render,
+      // but the provider round-trip + session cookie on the
+      // source host is proof. Without the round-trip the
+      // same blank page proves nothing (guest-safe).
+      const Map<String, String> cookies = {
+        '__Secure-next-auth.session-token': 'abc123',
+      };
+      expect(
+        customHostCaptureSessionReady(
+          cookies: cookies,
+          pageHtml: '',
+          pageUrl: 'https://www.commissions.gg/',
+          host: 'https://www.commissions.gg',
+          returnedFromExternalAuth: true,
+        ),
+        isTrue,
+      );
+      expect(
+        customHostCaptureSessionReady(
+          cookies: cookies,
+          pageHtml: '',
+          pageUrl: 'https://www.commissions.gg/',
+          host: 'https://www.commissions.gg',
+        ),
+        isFalse,
+      );
+      expect(
+        customHostCaptureSessionReady(
+          cookies: cookies,
+          pageHtml: '',
+          pageUrl: 'https://accounts.google.com/signin',
+          host: 'https://www.commissions.gg',
+          returnedFromExternalAuth: true,
+        ),
+        isFalse,
       );
     });
 

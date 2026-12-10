@@ -60,15 +60,18 @@ class VideoButton extends StatelessWidget {
                       );
                     }
                   },
-                  icon: Center(
+                  // No Center here: it expands to the
+                  // loosest bounds and stretched the
+                  // circular Material over the whole cover.
+                  icon: SizedBox(
+                    width: size,
+                    height: size,
                     child: CrossFade(
                       showChild: showPlayButton,
                       duration: const Duration(milliseconds: 100),
-                      secondChild: const Center(
-                        child: Padding(
-                          padding: EdgeInsets.all(8),
-                          child: HexagonalLoadingIndicator(),
-                        ),
+                      secondChild: const Padding(
+                        padding: EdgeInsets.all(8),
+                        child: HexagonalLoadingIndicator(),
                       ),
                       child: SubValue<StreamSubscription<bool>>(
                         create: () {
@@ -520,12 +523,18 @@ class PostVideoWidget extends StatelessWidget {
     VideoPlayer? player = post.getVideo(context);
 
     Widget placeholder() {
-      return PostImageWidget(
-        post: post,
-        size: PostImageSize.sample,
-        fit: BoxFit.cover,
-        showProgress: false,
-        lowResCacheSize: context.watch<ImageCacheSize?>()?.size,
+      // Expand to the aspect box: the bare image kept its
+      // intrinsic thumbnail size, a small still centered in
+      // a black void while the detail loaded (2026-12-09).
+      return AspectRatio(
+        aspectRatio: post.safeAspectRatio,
+        child: PostImageWidget(
+          post: post,
+          size: PostImageSize.sample,
+          fit: BoxFit.cover,
+          showProgress: false,
+          lowResCacheSize: context.watch<ImageCacheSize?>()?.size,
+        ),
       );
     }
 
@@ -747,7 +756,11 @@ class MediaAudioPlayer extends StatelessWidget {
                             ),
                       ),
                     ),
-                VideoButton(player: player),
+                // Centered at natural size: as a direct
+                // StackFit.expand child the button's circular
+                // Material filled the whole cover (giant
+                // black circle, phone evidence 2026-12-09).
+                Center(child: VideoButton(player: player)),
               ],
             ),
           ),

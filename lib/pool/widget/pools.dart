@@ -79,6 +79,18 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
         body: LimitedWidthLayout(child: const DeviantArtCollectionsPage()),
       );
     }
+    if (isYerfHost(client.host)) {
+      // Yerf has no pools: each artist's posts are a
+      // synthetic pool (Okami, 2026-12-09).
+      return AdaptiveScaffold(
+        appBar: const DefaultAppBar(
+          title: Text('Pools'),
+          actions: [ContextDrawerButton()],
+        ),
+        drawer: const RouterDrawer(),
+        body: LimitedWidthLayout(child: const YerfPoolsPage()),
+      );
+    }
     if (isTailspaceHost(client.host)) {
       return const TailspacePoolsPage();
     }
@@ -102,9 +114,9 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
       );
     }
     if (isSoFurryHost(client.host)) {
-      // SoFurry has no pools: the Pools page lists the
-      // account's own folders instead (guest sees the honest
-      // sign-in/search message).
+      // SoFurry author folders are synthetic pools: the Pools
+      // page lists the account's own folders (guest sees the
+      // honest sign-in/search message).
       return AdaptiveScaffold(
         appBar: const DefaultAppBar(
           title: Text('Pools'),
@@ -116,10 +128,7 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
     }
     // Sources without pools say so honestly instead of running a
     // pool query that can only fail ("Failed to load pools").
-    final String? noPoolsMessage = isYerfHost(client.host)
-        ? 'Yerf has no pools. It is a frozen artist archive; '
-              'browse an artist gallery instead.'
-        : isPixivHost(client.host)
+    final String? noPoolsMessage = isPixivHost(client.host)
         ? 'Pixiv has no pools. Multi-page works page through '
               'their children in the detail view.'
         : isRedditHost(client.host)
@@ -534,6 +543,8 @@ class _FurAffinityPoolsPageState extends State<FurAffinityPoolsPage> {
 
   final List<Post> _pools = [];
   final Set<int> _roots = {};
+  final List<({FurAffinityFolder folder, Post cover})> _folders = [];
+  final Set<int> _folderIds = {};
   final Map<int, Post> _details = {};
   int _scanned = 0;
   int _failed = 0;
@@ -564,6 +575,8 @@ class _FurAffinityPoolsPageState extends State<FurAffinityPoolsPage> {
   void _resetScan() {
     _pools.clear();
     _roots.clear();
+    _folders.clear();
+    _folderIds.clear();
     _details.clear();
     _scanned = 0;
     _failed = 0;
@@ -751,10 +764,21 @@ class _FurAffinityPoolsPageState extends State<FurAffinityPoolsPage> {
           continue;
         }
         if (stale()) return;
+        for (final FurAffinityFolder folder in furAffinityFoldersForPost(
+          post.id,
+        )) {
+          if (_folderIds.add(folder.id)) {
+            _folders.add((folder: folder, cover: post));
+          }
+        }
+        // A folder pool already lists every page in a couple of
+        // paced requests; walking the prev/next chain detail by
+        // detail would only duplicate it slowly.
         final bool inChain =
-            (post.pools?.isNotEmpty ?? false) ||
-            post.relationships.parentId != null ||
-            post.relationships.children.isNotEmpty;
+            furAffinityFoldersForPost(post.id).isEmpty &&
+            ((post.pools?.isNotEmpty ?? false) ||
+                post.relationships.parentId != null ||
+                post.relationships.children.isNotEmpty);
         if (!inChain) {
           setState(() {
             _scanned++;
@@ -769,7 +793,11 @@ class _FurAffinityPoolsPageState extends State<FurAffinityPoolsPage> {
       }
       // A scan where every detail failed is an error, not an
       // honest empty result.
-      if (_complete && _pools.isEmpty && _scanned > 0 && _failed >= _scanned) {
+      if (_complete &&
+          _pools.isEmpty &&
+          _folders.isEmpty &&
+          _scanned > 0 &&
+          _failed >= _scanned) {
         _error =
             'FurAffinity favorites loaded, but none of the '
             '$_scanned submissions could be read.';
@@ -797,7 +825,7 @@ class _FurAffinityPoolsPageState extends State<FurAffinityPoolsPage> {
 
   String get _statusText {
     final String found =
-        '${_pools.length} pool${_pools.length == 1 ? '' : 's'} found';
+        '${_pools.length + _folders.length} pool${_pools.length + _folders.length == 1 ? '' : 's'} found';
     if (_loading) {
       return 'Scanning FurAffinity favorites… $_scanned scanned, '
           '$found. Requests are paced for FurAffinity, so this '
@@ -879,16 +907,16 @@ class _FurAffinityPoolsPageState extends State<FurAffinityPoolsPage> {
       message = 'No FurAffinity pools loaded yet. Use Try again above.';
     } else if (_paused || _stopped) {
       message =
-          'No multi-page pools found yet in the $_scanned '
+          'No pools found yet in the $_scanned '
           'favorites scanned. Continue scanning to check more.';
     } else {
       message =
-          'No multi-page pools found in the '
+          'No pools found in the '
           '$_scanned favorites scanned'
           '${_exhausted ? '' : ' (first ${widget.maxFavoritesPages} pages)'}. '
           'Favorite a comic page and its parent/children '
-          'pool appears here; every post detail also '
-          'links its Pool.';
+          'or folder pool appears here; every post detail '
+          'also links its Pool.';
     }
     return Center(
       child: Padding(
@@ -907,9 +935,70 @@ class _FurAffinityPoolsPageState extends State<FurAffinityPoolsPage> {
         crossAxisSpacing: 12,
         mainAxisSpacing: 12,
       ),
-      itemCount: _pools.length,
+      itemCount: _folders.length + _pools.length,
       itemBuilder: (context, i) {
-        final Post post = _pools[i];
+        if (i < _folders.length) {
+          final ({FurAffinityFolder folder, Post cover}) entry = _folders[i];
+          final FurAffinityFolder folder = entry.folder;
+          final Post cover = entry.cover;
+          return Card(
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => preserveClientRoute(
+                    context,
+                    FurAffinityFolderPoolPage(folder: folder),
+                  ),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: MediaKindOverlay(
+                      kind: postMediaKind(cover),
+                      child: cover.preview == null
+                          ? const Center(child: Icon(Icons.folder_outlined))
+                          : Image.network(
+                              cover.preview!,
+                              fit: BoxFit.cover,
+                              width: double.infinity,
+                              headers: mediaHttpHeaders(cover.preview!),
+                              errorBuilder: (context, error, stack) =>
+                                  const Center(
+                                    child: Icon(Icons.folder_outlined),
+                                  ),
+                            ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          folder.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        Text(
+                          folder.count == null
+                              ? 'Folder · ${folder.username}'
+                              : 'Folder · ${folder.count} pages · '
+                                    '${folder.username}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+        final Post post = _pools[i - _folders.length];
         final int root =
             post.pools?.firstOrNull ?? post.relationships.parentId ?? post.id;
         final String title = post.description.split('\n').first.trim();
@@ -964,8 +1053,306 @@ class _FurAffinityPoolsPageState extends State<FurAffinityPoolsPage> {
     return Column(
       children: [
         _statusBar(context),
-        Expanded(child: _pools.isEmpty ? _emptyBody() : _poolGrid()),
+        Expanded(
+          child: _pools.isEmpty && _folders.isEmpty
+              ? _emptyBody()
+              : _poolGrid(),
+        ),
       ],
+    );
+  }
+}
+
+/// Loads one FurAffinity folder pool for
+/// [FurAffinityFolderPoolPage].
+typedef FurAffinityFolderLoader =
+    Future<({FurAffinityFolder folder, List<Post> posts})> Function(
+      FurAffinityFolder folder,
+      CancelToken cancelToken,
+    );
+
+/// A FurAffinity folder as a synthetic pool: pages in chapter
+/// order (the folder lists newest first), reader/grid toggle,
+/// selectable artist, About with local Subscribe + NSFW/AI
+/// marks + Send to Comics.
+class FurAffinityFolderPoolPage extends StatefulWidget {
+  const FurAffinityFolderPoolPage({
+    super.key,
+    required this.folder,
+    this.loader,
+    this.loadTimeout = const Duration(seconds: 90),
+  });
+
+  final FurAffinityFolder folder;
+  final FurAffinityFolderLoader? loader;
+  final Duration loadTimeout;
+
+  @override
+  State<FurAffinityFolderPoolPage> createState() =>
+      _FurAffinityFolderPoolPageState();
+}
+
+class _FurAffinityFolderPoolPageState extends State<FurAffinityFolderPoolPage> {
+  late FurAffinityFolder _folder = widget.folder;
+  List<Post>? _posts;
+  Object? _error;
+  bool _reader = true;
+  bool _started = false;
+  CancelToken? _cancelToken;
+  int _generation = 0;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _generation++;
+    _cancelToken?.cancel('Folder pool reader closed.');
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final int generation = ++_generation;
+    final CancelToken token = CancelToken();
+    _cancelToken = token;
+    setState(() {
+      _posts = null;
+      _error = null;
+    });
+    try {
+      final FurAffinityFolderLoader loader =
+          widget.loader ??
+          (folder, cancelToken) => context
+              .read<Client>()
+              .posts
+              .furAffinityFolderPool(folder: folder, cancelToken: cancelToken);
+      final ({FurAffinityFolder folder, List<Post> posts}) result =
+          await loader(widget.folder, token).timeout(
+            widget.loadTimeout,
+            onTimeout: () {
+              token.cancel('Folder pool load timed out.');
+              throw TimeoutException(
+                'FurAffinity did not answer within '
+                '${widget.loadTimeout.inSeconds} seconds.',
+              );
+            },
+          );
+      if (!mounted || generation != _generation) return;
+      setState(() {
+        _folder = result.folder;
+        _posts = result.posts;
+      });
+    } on Object catch (error) {
+      if (!mounted || generation != _generation) return;
+      setState(() => _error = error);
+    }
+  }
+
+  void _openArtist() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => preserveClientRoute(
+          context,
+          PostsPage(params: PostParams(tags: 'uploader:${_folder.username}')),
+        ),
+      ),
+    );
+  }
+
+  Widget _header() {
+    return ListTile(
+      leading: const Icon(Icons.folder_outlined),
+      title: Text(_folder.title),
+      subtitle: Text(
+        [
+          _folder.username,
+          if (_posts != null) '${_posts!.length} pages',
+          if (_folder.description.isNotEmpty) _folder.description,
+        ].join(' · '),
+      ),
+      trailing: const Icon(Icons.arrow_right),
+      onTap: _openArtist,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final List<Post>? posts = _posts;
+    return Scaffold(
+      appBar: DefaultAppBar(
+        title: Text(_folder.title),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.info_outline),
+            tooltip: 'About',
+            onPressed: () => showSyntheticPoolAbout(
+              context: context,
+              title: _folder.title,
+              description: _folder.description,
+              shareUrl: _folder.url,
+              poolKey: _folder.poolKey,
+              artist: _folder.username,
+              cover: posts?.firstOrNull?.preview,
+              count: posts?.length ?? _folder.count,
+              pages: posts,
+            ),
+          ),
+          IconButton(
+            icon: Icon(_reader ? Icons.grid_view : Icons.auto_stories),
+            tooltip: _reader ? 'Grid' : 'Pool reader',
+            onPressed: () => setState(() => _reader = !_reader),
+          ),
+        ],
+      ),
+      body: _error != null
+          ? Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Text(
+                      'Could not load this FurAffinity folder pool: '
+                      '$_error',
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                  FilledButton.tonal(
+                    onPressed: _load,
+                    child: const Text('Retry'),
+                  ),
+                ],
+              ),
+            )
+          : posts == null
+          ? const Center(child: HexagonalLoadingIndicator())
+          : Column(
+              children: [
+                _header(),
+                const Divider(height: 1),
+                Expanded(
+                  child: posts.isEmpty
+                      ? const Center(child: Text('This folder is empty.'))
+                      : _reader
+                      ? ListView.builder(
+                          itemCount: posts.length,
+                          itemBuilder: (context, i) {
+                            final Post post = posts[i];
+                            final String? url = post.preview ?? post.sample;
+                            return InkWell(
+                              onTap: () => pushPostListDetailGallery(
+                                context,
+                                posts: posts,
+                                initialIndex: i,
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  if (url != null)
+                                    MediaKindOverlay(
+                                      kind: postMediaKind(post),
+                                      prominentVideo: true,
+                                      child: Image.network(
+                                        url,
+                                        fit: BoxFit.contain,
+                                        headers: mediaHttpHeaders(url),
+                                        errorBuilder: (_, _, _) => Icon(
+                                          mediaKindIcon(postMediaKind(post)),
+                                          size: 64,
+                                        ),
+                                      ),
+                                    )
+                                  else
+                                    Icon(
+                                      mediaKindIcon(postMediaKind(post)),
+                                      size: 64,
+                                    ),
+                                  Padding(
+                                    padding: const EdgeInsets.all(12),
+                                    child: Text(
+                                      post.description.split('\n').first,
+                                      textAlign: TextAlign.center,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        )
+                      : GridView.builder(
+                          padding: const EdgeInsets.all(12),
+                          gridDelegate:
+                              const SliverGridDelegateWithMaxCrossAxisExtent(
+                                maxCrossAxisExtent: 220,
+                                childAspectRatio: 0.72,
+                                crossAxisSpacing: 12,
+                                mainAxisSpacing: 12,
+                              ),
+                          itemCount: posts.length,
+                          itemBuilder: (context, i) {
+                            final Post post = posts[i];
+                            return Card(
+                              clipBehavior: Clip.antiAlias,
+                              child: InkWell(
+                                onTap: () => pushPostListDetailGallery(
+                                  context,
+                                  posts: posts,
+                                  initialIndex: i,
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Expanded(
+                                      child: MediaKindOverlay(
+                                        kind: postMediaKind(post),
+                                        child: post.preview == null
+                                            ? Center(
+                                                child: Icon(
+                                                  mediaKindIcon(
+                                                    postMediaKind(post),
+                                                  ),
+                                                ),
+                                              )
+                                            : Image.network(
+                                                post.preview!,
+                                                fit: BoxFit.cover,
+                                                width: double.infinity,
+                                                headers: mediaHttpHeaders(
+                                                  post.preview!,
+                                                ),
+                                                errorBuilder: (_, _, _) =>
+                                                    Center(
+                                                      child: Icon(
+                                                        mediaKindIcon(
+                                                          postMediaKind(post),
+                                                        ),
+                                                      ),
+                                                    ),
+                                              ),
+                                      ),
+                                    ),
+                                    Padding(
+                                      padding: const EdgeInsets.all(8),
+                                      child: Text(
+                                        post.description.split('\n').first,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
     );
   }
 }

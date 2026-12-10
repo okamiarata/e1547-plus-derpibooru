@@ -269,7 +269,9 @@ Dio createDefaultDio(
       InterceptorsWrapper(
         onRequest: (options, handler) async {
           if (options.path.startsWith('/api/v1/json/search')) {
-            await philomenaSearchSlot();
+            await philomenaSearchSlot(
+              background: options.extra['philomenaBackground'] == true,
+            );
           }
           handler.next(options);
         },

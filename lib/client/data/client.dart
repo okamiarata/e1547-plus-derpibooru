@@ -104,6 +104,7 @@ class Client with Disposable {
   late final CommentClient comments = CommentClient(
     dio: dio,
     identity: identity,
+    deviantArtSession: deviantArtSession,
   );
 
   late final PoolClient pools = PoolClient(

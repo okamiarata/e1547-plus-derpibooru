@@ -1183,6 +1183,7 @@ bool customHostCaptureSessionReady({
   String? expectedUsername,
   Map<String, String> webStorage = const {},
   String? host,
+  bool returnedFromExternalAuth = false,
 }) {
   final String html = pageHtml.toLowerCase();
   if (html.contains('just a moment') ||
@@ -1218,6 +1219,23 @@ bool customHostCaptureSessionReady({
     return true;
   }
   if (!hasCandidate && !hasToken) return false;
+  // Returned from an external identity provider (Google
+  // sign-in on Commissions.gg, phone evidence 2026-12-09:
+  // the SPA came back grey/blank, so no logout/account
+  // marker ever rendered, and the check stayed opaque).
+  // Landing back on the source's own host, off a login
+  // form, with a candidate session cookie the provider
+  // round-trip minted is the proof. Guest browsing never
+  // makes that round-trip, so this cannot light for guests.
+  if (returnedFromExternalAuth && hasCandidate && !loginPage) {
+    final String pageHost =
+        Uri.tryParse(pageUrl ?? '')?.host.toLowerCase() ?? '';
+    final String sourceHost = host == null ? '' : bareCustomHostName(host);
+    if (pageHost.isNotEmpty &&
+        (pageHost == sourceHost || pageHost == 'www.$sourceHost')) {
+      return true;
+    }
+  }
   final bool logoutMarker =
       html.contains('log out') ||
       html.contains('logout') ||

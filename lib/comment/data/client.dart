@@ -5,10 +5,17 @@ import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 
 class CommentClient {
-  CommentClient({required this.dio, required this.identity});
+  CommentClient({
+    required this.dio,
+    required this.identity,
+    DeviantArtSessionStore? deviantArtSession,
+  }) : deviantArtSession =
+           deviantArtSession ??
+           DeviantArtSessionStore(headers: identity.headers);
 
   final Dio dio;
   final Identity identity;
+  final DeviantArtSessionStore deviantArtSession;
 
   /// Whether this client talks to a Philomena host (Derpibooru, Furbooru,
   /// Ponybooru, Tantabus) instead of an e621/Danbooru host.
@@ -20,8 +27,9 @@ class CommentClient {
   bool get _isTwitter => isTwitterHost(identity.host);
 
   /// Whether this client talks to DeviantArt instead of an
-  /// e621/Danbooru host. The RSS backend has no comments, so every
-  /// call here throws.
+  /// e621/Danbooru host. Reads use the official OAuth
+  /// `comments/deviation/{uuid}` endpoint; guest RSS/oEmbed
+  /// carry no comment bodies.
   bool get _isDeviantArt => isDeviantArtHost(identity.host);
 
   /// Whether this client talks to the Yerf Historical Archive
@@ -53,11 +61,6 @@ class CommentClient {
   void _throwIfNoComments() {
     if (_isTwitter) {
       throw UnsupportedError('Comments are not available on Twitter / X.');
-    }
-    if (_isDeviantArt) {
-      throw UnsupportedError(
-        'Comments are not available on DeviantArt in the app.',
-      );
     }
     if (_isYerf) {
       throw UnsupportedError('Comments are not available on Yerf.');
@@ -138,7 +141,22 @@ class CommentClient {
     }
   }
 
+  void _throwIfDeviantArtWrite() {
+    if (_isDeviantArt) {
+      throw UnsupportedError(
+        'Posting comments on DeviantArt is not supported in '
+        'the app (it needs the comment.post scope).',
+      );
+    }
+  }
+
   Future<Comment> get({required int id, CancelToken? cancelToken}) async {
+    if (_isDeviantArt) {
+      throw UnsupportedError(
+        'A single DeviantArt comment cannot be loaded by id; '
+        'open the deviation comments instead.',
+      );
+    }
     // Twitter replies are not a comments section: the detail page
     // hides it, and the thread endpoint is not wired to comments
     // in v1.
@@ -165,6 +183,14 @@ class CommentClient {
     CancelToken? cancelToken,
   }) {
     _throwIfNoComments();
+    if (_isDeviantArt) {
+      return _pageDeviantArt(
+        page: page,
+        limit: limit,
+        query: query,
+        cancelToken: cancelToken,
+      );
+    }
     if (_isPhilomena) {
       return _pagePhilomena(
         page: page,
@@ -185,6 +211,94 @@ class CommentClient {
               .map<Comment>(E621Comment.fromJson)
               .toList(),
         );
+  }
+
+  Future<List<Comment>> _pageDeviantArt({
+    int? page,
+    int? limit,
+    QueryMap? query,
+    CancelToken? cancelToken,
+  }) async {
+    final int? postId = int.tryParse(query?['search[post_id]'] ?? '');
+    if (postId == null) {
+      throw UnsupportedError(
+        'DeviantArt comments are per deviation; open them '
+        'from a deviation.',
+      );
+    }
+    final DeviantArtApiClient api = DeviantArtApiClient(
+      dio: dio,
+      store: deviantArtSession,
+    );
+    if (!api.hasSession) {
+      throw UnsupportedError(
+        'DeviantArt comments need sign-in. $deviantArtSignInHelp',
+      );
+    }
+    String? uuid = deviantArtDeviationUuid(postId);
+    if (uuid == null) {
+      // RSS/oEmbed carry no API UUID. Resolve it from the
+      // author's OAuth gallery, bounded like the detail fetch.
+      final String? canonical = deviantArtCanonicalUrl(postId);
+      final String? author = canonical == null
+          ? null
+          : parseDeviantArtLink(canonical)?.username;
+      if (author != null && author.isNotEmpty) {
+        for (int offset = 0; offset < 200; offset += 50) {
+          final result = await api.galleryAll(
+            username: author,
+            offset: offset,
+            limit: 50,
+            cancelToken: cancelToken,
+          );
+          for (final Map<String, dynamic> item in result.results) {
+            final int? id = parseDeviantArtLink(
+              item['url']?.toString() ?? '',
+            )?.deviationId;
+            final String? itemUuid = item['deviationid']?.toString();
+            if (id != null && itemUuid != null && itemUuid.isNotEmpty) {
+              registerDeviantArtDeviationUuid(id, itemUuid);
+            }
+          }
+          uuid = deviantArtDeviationUuid(postId);
+          if (uuid != null || !result.hasMore) break;
+        }
+      }
+    }
+    if (uuid == null) {
+      throw UnsupportedError(
+        'This deviation was loaded through guest RSS, which '
+        'does not carry the id comments need. Open it from a '
+        'signed-in gallery, collection or feed first.',
+      );
+    }
+    final int pageLimit = (limit ?? 50).clamp(1, 50);
+    final int offset = ((page ?? 1) - 1).clamp(0, 1 << 30) * pageLimit;
+    try {
+      final Map<String, dynamic> json = await api.deviationComments(
+        uuid,
+        offset: offset,
+        limit: pageLimit,
+        cancelToken: cancelToken,
+      );
+      final Object? thread = json['thread'];
+      final List<Comment> comments = thread is List
+          ? thread
+                .whereType<Map>()
+                .map(
+                  (item) => DeviantArtComment.fromJson(
+                    Map<String, dynamic>.from(item),
+                    postId: postId,
+                  ),
+                )
+                .toList()
+          : const [];
+      return query?['search[order]'] == 'id_asc'
+          ? comments.reversed.toList()
+          : comments;
+    } on DeviantArtException catch (e) {
+      throw UnsupportedError(e.message);
+    }
   }
 
   /// Philomena comments: `GET /api/v1/json/search/comments`.
@@ -245,6 +359,7 @@ class CommentClient {
 
   Future<void> create({required int postId, required String content}) async {
     _throwIfNoComments();
+    _throwIfDeviantArtWrite();
     if (_isPhilomena) {
       return _philomenaCommentWrite(postId: postId, content: content);
     }
@@ -263,6 +378,7 @@ class CommentClient {
     required String content,
   }) async {
     _throwIfNoComments();
+    _throwIfDeviantArtWrite();
     if (_isPhilomena) {
       // The website's update action answers a redirect on success,
       // which the website-write helper reads as an expired session,
@@ -338,6 +454,7 @@ class CommentClient {
     required bool replace,
   }) {
     _throwIfNoComments();
+    _throwIfDeviantArtWrite();
     if (_isPhilomena) {
       // Derpibooru comments have no votes: there is no vote endpoint
       // in the JSON API, and none on the website either.

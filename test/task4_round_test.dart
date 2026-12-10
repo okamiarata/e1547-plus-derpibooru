@@ -243,4 +243,24 @@ void main() {
     expect(items.first.feedUrl, tailspaceFeedUrl);
     expect(items.first.link, contains('/artist/A/post/1'));
   });
+
+  test('tailspace feed comic update uses page image, not mini cover', () {
+    String card(String hash, String age) =>
+        '<div><img src="https://pics.tailspace.com/comics/6056/thumbnail-2x.webp">'
+        '<span>Comic update</span><span>$age</span>'
+        '<a href="/c/A%20Tale%20of%20Tails">A Tale of Tails: 1 page</a>'
+        '<img src="https://pics.tailspace.com/comics/6056/$hash.jpg"></div>';
+    final items = tailspaceFeedItemsFromHtml(
+      card('pageNew', '1d') + card('pageOld', '5d'),
+    );
+    // Two updates of one comic stay two items, each with its
+    // own updated page as the feed image.
+    expect(items, hasLength(2));
+    expect(items.first.title, 'A Tale of Tails');
+    expect(items.first.imageUrl, contains('/6056/pageNew.jpg'));
+    expect(items.first.imageUrl, isNot(contains('thumbnail')));
+    expect(items.first.link, contains('/c/A%20Tale%20of%20Tails#page-pageNew'));
+    expect(items.last.imageUrl, contains('/6056/pageOld.jpg'));
+    expect(items.first.published, isNotNull);
+  });
 }

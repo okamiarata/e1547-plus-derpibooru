@@ -30,6 +30,52 @@ final _logger = Logger('Yerf');
 /// `Mary Minch` or `Bernard Doove (Chakat Goldfur)`).
 typedef YerfArtist = ({String slug, String name});
 
+/// One Yerf artist as a synthetic pool (Okami, 2026-12-09):
+/// Yerf has no pools, so each artist's posts are their pool.
+/// [cover]/[count] are filled when the gallery has been read;
+/// the artist index itself serves neither.
+class YerfArtistPool {
+  const YerfArtistPool({
+    required this.slug,
+    required this.name,
+    this.cover,
+    this.count,
+    this.totalPages,
+  });
+
+  final String slug;
+  final String name;
+  final String? cover;
+
+  /// Exact post count when known (whole gallery read, or a
+  /// single-page gallery); null while only page 1 was read.
+  final int? count;
+  final int? totalPages;
+
+  String get poolKey => 'yerf-artist:$slug';
+  String get url => yerfGalleryUrl(slug);
+
+  YerfArtistPool copyWith({String? cover, int? count, int? totalPages}) =>
+      YerfArtistPool(
+        slug: slug,
+        name: name,
+        cover: cover ?? this.cover,
+        count: count ?? this.count,
+        totalPages: totalPages ?? this.totalPages,
+      );
+}
+
+/// Parses a `yerf-artist:<slug>` pool key, or null.
+YerfArtistPool? yerfArtistPoolFromKey(String poolKey, {String? title}) {
+  if (!poolKey.startsWith('yerf-artist:')) return null;
+  final String slug = poolKey.substring('yerf-artist:'.length).trim();
+  if (slug.isEmpty || slug.contains('/')) return null;
+  return YerfArtistPool(
+    slug: slug,
+    name: (title == null || title.isEmpty || title == poolKey) ? slug : title,
+  );
+}
+
 /// Parses the yerf artist index (`GET /yerfartists`) into
 /// artists, in page order. Entries whose link has no usable slug
 /// or name are skipped.
@@ -65,7 +111,7 @@ List<YerfArtist> yerfArtistsFromHtml(String html) {
 ///   the work's free-text description on the artist page (the
 ///   front page has none).
 /// - `sources` holds the artist's gallery URL.
-({List<Post> posts, bool hasNextPage}) yerfListPageFromHtml(
+({List<Post> posts, bool hasNextPage, int? totalPages}) yerfListPageFromHtml(
   String html, {
   required String baseUrl,
 }) {
@@ -84,9 +130,16 @@ List<YerfArtist> yerfArtistsFromHtml(String html) {
   // Artist pages link the next page from the `h2.title`
   // (`<a href="/<slug>?page=2">2/3 >`); the front page has no
   // such link and no next page.
-  final bool hasNextPage =
-      doc.querySelector('h2.title a[href*="page="]') != null;
-  return (posts: posts, hasNextPage: hasNextPage);
+  final Element? nextLink = doc.querySelector('h2.title a[href*="page="]');
+  final bool hasNextPage = nextLink != null;
+  // The next link reads `2/3 >`: current/total gallery pages.
+  final RegExpMatch? pagesMatch = RegExp(
+    r'(\d+)\s*/\s*(\d+)',
+  ).firstMatch(nextLink?.text ?? '');
+  final int? totalPages = pagesMatch == null
+      ? null
+      : int.tryParse(pagesMatch.group(2)!);
+  return (posts: posts, hasNextPage: hasNextPage, totalPages: totalPages);
 }
 
 /// One parsed yerf work (`ul.thumbs > li`), or `null` when the

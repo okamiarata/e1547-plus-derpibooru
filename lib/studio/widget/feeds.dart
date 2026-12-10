@@ -4,6 +4,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/client/client.dart';
 import 'package:e1547/identity/identity.dart';
+import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:e1547/traits/traits.dart';
@@ -448,8 +449,8 @@ class _FeedsPageState extends State<FeedsPage> {
         return _FeedLoad(
           feed: feed,
           error:
-              'Sign in to FurAffinity first — switch to your FurAffinity '
-              'account and sign in on the website.',
+              'Sign in to FurAffinity first — add your FurAffinity '
+              'source/account and sign in on the website.',
         );
       }
       final List<FeedItem> items = await source.refresh();
@@ -900,7 +901,10 @@ class _FeedsPageState extends State<FeedsPage> {
       for (final CharacterStory story in stories)
         (item: null, feed: null, journal: null, story: story),
     ];
-    merged.sort((a, b) {
+    final List<int> mergedOrder = List.generate(merged.length, (i) => i);
+    mergedOrder.sort((ia, ib) {
+      final a = merged[ia];
+      final b = merged[ib];
       final DateTime? da =
           a.item?.published ??
           a.item?.discoveredAt ??
@@ -924,14 +928,17 @@ class _FeedsPageState extends State<FeedsPage> {
         final int? idb = b.item == null
             ? null
             : furAffinitySubmissionIdFromLink(b.item!.link);
-        if (ida != null && idb != null) return idb.compareTo(ida);
-        return 0;
+        if (ida != null && idb != null && ida != idb) {
+          return idb.compareTo(ida);
+        }
+        return ia.compareTo(ib);
       }
       if (da == null) return 1;
       if (db == null) return -1;
-      return db.compareTo(da);
+      final int byDate = db.compareTo(da);
+      return byDate != 0 ? byDate : ia.compareTo(ib);
     });
-    return merged;
+    return [for (final int i in mergedOrder) merged[i]];
   }
 
   /// The source selector button in the app bar, like the
@@ -1201,18 +1208,110 @@ class _FeedsPageState extends State<FeedsPage> {
   }
 
   Widget _errorCard(_FeedLoad load) {
+    final String error = load.error ?? 'Unknown error';
+    final String lower = error.toLowerCase();
+    final bool sessionError =
+        lower.contains('session') ||
+        lower.contains('sign in') ||
+        lower.contains('log in') ||
+        lower.contains('signed in');
+    final bool customHostsEnabled = context
+        .read<Settings>()
+        .customHostsEnabled
+        .value;
+    final String shownError =
+        load.feed.url == tailspaceFeedUrl && !customHostsEnabled
+        ? '$error Enable custom hosts in Sources first.'
+        : error;
+    final String? initialSource = load.feed.url == tailspaceFeedUrl
+        ? 'tailspace'
+        : load.feed.url == furAffinityFeedUrl
+        ? 'furaffinity'
+        : soFurryFeedVariantForUrl(load.feed.url) != null
+        ? 'sofurry:${soFurryFeedVariantForUrl(load.feed.url)!.id}'
+        : null;
     return Card(
-      child: ListTile(
-        leading: const Icon(Icons.warning_amber),
-        title: Text('Could not load ${load.feed.displayTitle}'),
-        subtitle: Text(load.error ?? 'Unknown error'),
-        trailing: IconButton(
-          icon: const Icon(Icons.refresh),
-          tooltip: 'Retry',
-          onPressed: _refresh,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.warning_amber),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'Could not load ${load.feed.displayTitle}',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.refresh),
+                  tooltip: 'Retry',
+                  onPressed: _refresh,
+                ),
+              ],
+            ),
+            Text(shownError),
+            if (sessionError) ...[
+              const SizedBox(height: 8),
+              FilledButton.icon(
+                onPressed: () => _addSessionSource(load, initialSource),
+                icon: const Icon(Icons.add),
+                label: const Text('Add source'),
+              ),
+            ],
+          ],
         ),
       ),
     );
+  }
+
+  Future<void> _showAddDialog({String? initialSource}) async {
+    final bool? added = await showDialog<bool>(
+      context: context,
+      builder: (context) => _AddFeedDialog(
+        repository: _repository,
+        client: _client,
+        initialSource: initialSource,
+      ),
+    );
+    if (added == true && mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Feed added')));
+    }
+  }
+
+  void _addSessionSource(_FeedLoad load, String? initialSource) {
+    if (load.feed.url == tailspaceFeedUrl) {
+      if (!context.read<Settings>().customHostsEnabled.value) {
+        showIdentitySwitcherSheet(context);
+        return;
+      }
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (context) =>
+              const IdentityPage(initialHost: 'https://tailspace.com'),
+        ),
+      );
+      return;
+    }
+    final String? host = soFurryFeedVariantForUrl(load.feed.url) != null
+        ? 'https://sofurry.com'
+        : load.feed.url == furAffinityFeedUrl
+        ? 'https://furaffinity.net'
+        : null;
+    if (host != null) {
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (context) => IdentityPage(initialHost: host),
+        ),
+      );
+      return;
+    }
+    _showAddDialog(initialSource: initialSource);
   }
 }
 
@@ -1511,7 +1610,9 @@ class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
                                 [
                                   item.feedTitle,
                                   if (item.published != null)
-                                    DateFormatting.named(item.published!),
+                                    DateFormatting.dateTime(
+                                      item.published!.toLocal(),
+                                    ),
                                   item.kind.label,
                                 ].join(' • '),
                                 maxLines: 1,
@@ -1966,12 +2067,15 @@ class FeedsManagePage extends StatefulWidget {
     this.furAffinitySignedIn,
     this.onFurAffinitySignIn,
     this.initialUrl = '',
+    this.initialSource,
     this.autoAdd = false,
   });
   final bool autoAdd;
 
   /// A shared link to prefill in the add-feed dialog.
   final String initialUrl;
+
+  final String? initialSource;
 
   /// Test seam, like [FeedsPage.client].
   final FeedClient? client;
@@ -2233,13 +2337,14 @@ class _FeedsManagePageState extends State<FeedsManagePage> {
     }
   }
 
-  Future<void> _showAddDialog() async {
+  Future<void> _showAddDialog({String? initialSource}) async {
     final bool? added = await showDialog<bool>(
       context: context,
       builder: (context) => _AddFeedDialog(
         repository: _repository,
         client: _client,
         initialUrl: widget.initialUrl,
+        initialSource: initialSource ?? widget.initialSource,
         furAffinitySignedIn: widget.furAffinitySignedIn,
         onFurAffinitySignIn: widget.onFurAffinitySignIn,
       ),
@@ -2262,6 +2367,7 @@ class _AddFeedDialog extends StatefulWidget {
     required this.repository,
     required this.client,
     this.initialUrl = '',
+    this.initialSource,
     this.furAffinitySignedIn,
     this.onFurAffinitySignIn,
   });
@@ -2271,6 +2377,8 @@ class _AddFeedDialog extends StatefulWidget {
   final FeedClient client;
 
   final String initialUrl;
+
+  final String? initialSource;
 
   /// Test seam: whether the FurAffinity card counts as signed in.
   /// Null (production) means the dialog checks the stored
@@ -2321,6 +2429,7 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
   @override
   void initState() {
     super.initState();
+    _selectedSource = widget.initialSource;
     if (widget.initialUrl.trim().isNotEmpty) {
       _selectedSource = 'custom';
     }

@@ -90,18 +90,32 @@ String soFurryUserUrl(String handle) =>
 /// (`/u/<handle>/likes`, the Favorites surface).
 String soFurryLikesUrl(String handle) => '${soFurryUserUrl(handle)}/likes';
 
+/// The canonical SoFurry URL of one author folder, treated in
+/// the app as a synthetic pool (Okami, 2026-12-09).
+String soFurryFolderUrl(String handle, String folderId) =>
+    '${soFurryUserUrl(handle)}/gallery?folder=${Uri.encodeQueryComponent(folderId)}';
+
 /// A parsed SoFurry link: a submission (`/s/<id>`) or a user
 /// (`/u/<handle>`).
 class SoFurryLink {
-  const SoFurryLink({required this.kind, this.submissionId, this.handle});
+  const SoFurryLink({
+    required this.kind,
+    this.submissionId,
+    this.handle,
+    this.folderId,
+  });
 
-  /// `post` or `user`.
+  /// `post`, `user` or `folder`.
   final String kind;
   final String? submissionId;
   final String? handle;
+  final String? folderId;
 
-  String get url =>
-      kind == 'user' ? soFurryUserUrl(handle!) : soFurryPostUrl(submissionId!);
+  String get url => switch (kind) {
+    'user' => soFurryUserUrl(handle!),
+    'folder' => soFurryFolderUrl(handle!, folderId!),
+    _ => soFurryPostUrl(submissionId!),
+  };
 }
 
 bool _isSoFurryHandle(String value) =>
@@ -131,6 +145,18 @@ SoFurryLink? parseSoFurryLink(String link) {
   // canonicalize back to `/u/` (SoFurryLink.url).
   if (segments.length >= 2 && (segments[0] == 'u' || segments[0] == 'users')) {
     if (!_isSoFurryHandle(segments[1])) return null;
+    final String? folderId = uri.queryParameters['folder']?.trim();
+    if (segments.length >= 3 &&
+        segments[2] == 'gallery' &&
+        folderId != null &&
+        folderId.isNotEmpty &&
+        _isSoFurrySubmissionId(folderId)) {
+      return SoFurryLink(
+        kind: 'folder',
+        handle: segments[1],
+        folderId: folderId,
+      );
+    }
     return SoFurryLink(kind: 'user', handle: segments[1]);
   }
   return null;

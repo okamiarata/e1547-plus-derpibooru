@@ -424,6 +424,146 @@ List<JournalBlock> fanficBlocksFromText(String text, {String? baseUrl}) {
   ];
 }
 
+/// DeviantArt literature body from any payload shape the
+/// official API / page state serves: `deviation/content`
+/// HTML, or the deviation's `text_content` editor document
+/// (tiptap JSON in `markup`/`features`, Draft.js blocks, or
+/// plain HTML on old bodies). Excerpt/description metadata
+/// is never promoted: only body-bearing fields count, and
+/// the result must clear the same length bar as the HTML
+/// fallback.
+List<JournalBlock> deviantArtLiteratureBlocksFromPayload(Object? payload) {
+  String best = '';
+  void consider(String? candidate) {
+    final String text = deviantArtFlattenEditorText(candidate ?? '');
+    if (text.length < 200) return;
+    final String lower = text.toLowerCase();
+    if (lower.contains('join deviantart to continue') ||
+        lower.contains('log in to view')) {
+      return;
+    }
+    if (text.length > best.length) best = text;
+  }
+
+  void collect(Object? value, int depth) {
+    if (depth > 14) return;
+    if (value is Map) {
+      for (final MapEntry<dynamic, dynamic> entry in value.entries) {
+        final String key = '${entry.key}'.toLowerCase();
+        if (const {
+              'html',
+              'markup',
+              'features',
+              'journaltext',
+              'literaturetext',
+              'deviationtext',
+            }.contains(key) &&
+            entry.value is String) {
+          consider(entry.value as String);
+        }
+        // text_content.body / .html are editor documents.
+        if ((key == 'text_content' || key == 'textcontent') &&
+            entry.value is Map) {
+          final Map<dynamic, dynamic> tc = entry.value as Map;
+          for (final String inner in const ['body', 'html']) {
+            final Object? doc = tc[inner];
+            if (doc is Map) {
+              consider(doc['markup']?.toString());
+              consider(doc['features']?.toString());
+            } else if (doc is String) {
+              consider(doc);
+            }
+          }
+        }
+        collect(entry.value, depth + 1);
+      }
+    } else if (value is List) {
+      for (final Object? item in value) {
+        collect(item, depth + 1);
+      }
+    }
+  }
+
+  collect(payload, 0);
+  if (best.isEmpty) return const [];
+  return fanficBlocksFromText(best, baseUrl: 'https://www.deviantart.com');
+}
+
+/// Flattens a DeviantArt editor document to plain text:
+/// tiptap JSON (`{"type":"doc","content":[...]}`), Draft.js
+/// JSON (`{"blocks":[{"text":...}]}`), JSON-string-wrapped
+/// variants of either, or plain HTML/text unchanged.
+String deviantArtFlattenEditorText(String raw) {
+  String text = raw.trim();
+  if (text.isEmpty) return '';
+  for (int i = 0; i < 3; i++) {
+    if (!text.startsWith('{') &&
+        !text.startsWith('[') &&
+        !text.startsWith('"')) {
+      break;
+    }
+    try {
+      final Object? decoded = jsonDecode(text);
+      if (decoded is String) {
+        text = decoded.trim();
+        continue;
+      }
+      final List<String> paragraphs = [];
+      void walk(Object? node) {
+        if (node is Map) {
+          final Object? type = node['type'];
+          if (type == 'text' && node['text'] is String) {
+            if (paragraphs.isEmpty) paragraphs.add('');
+            paragraphs[paragraphs.length - 1] += node['text'] as String;
+            return;
+          }
+          if (type == 'hardBreak' || type == 'hard_break') {
+            if (paragraphs.isNotEmpty) paragraphs.add('');
+            return;
+          }
+          final bool block =
+              type == 'paragraph' ||
+              type == 'heading' ||
+              type == 'blockquote' ||
+              type == 'listItem' ||
+              type == 'list_item';
+          if (block) paragraphs.add('');
+          final Object? content = node['content'];
+          if (content is List) {
+            for (final Object? child in content) {
+              walk(child);
+            }
+          }
+          // Draft.js block.
+          if (node['text'] is String && node.containsKey('key')) {
+            paragraphs.add(node['text'] as String);
+          }
+          final Object? blocks = node['blocks'];
+          if (blocks is List) {
+            for (final Object? child in blocks) {
+              walk(child);
+            }
+          }
+        } else if (node is List) {
+          for (final Object? child in node) {
+            walk(child);
+          }
+        }
+      }
+
+      walk(decoded);
+      final String joined = paragraphs
+          .map((p) => p.trim())
+          .where((p) => p.isNotEmpty)
+          .join('\n\n');
+      return joined.isEmpty ? '' : joined;
+    } on Object {
+      break;
+    }
+  }
+  return _htmlToPlainText(text);
+}
+
 /// Parses a Fimfiction story id from a bare id or story /
 /// chapter / download URL. Anything else returns null.
 int? parseFimfictionStoryId(String input) {
@@ -1363,7 +1503,7 @@ List<JournalBlock> deviantArtLiteratureBlocksFromHtml(String html) {
   void consider(String? candidate) {
     final String text = (candidate ?? '').trim();
     if (text.length < 200) return;
-    final String plain = _htmlToPlainText(text);
+    final String plain = deviantArtFlattenEditorText(text);
     if (plain.length < 200) return;
     final String lower = plain.toLowerCase();
     if (lower.contains('join deviantart to continue') ||
@@ -1371,7 +1511,9 @@ List<JournalBlock> deviantArtLiteratureBlocksFromHtml(String html) {
         lower.contains('mature content') && plain.length < 400) {
       return;
     }
-    if (plain.length > _htmlToPlainText(best).length) best = text;
+    if (plain.length > deviantArtFlattenEditorText(best).length) {
+      best = text;
+    }
   }
 
   for (final String selector in const [
@@ -1406,6 +1548,8 @@ List<JournalBlock> deviantArtLiteratureBlocksFromHtml(String html) {
               'journaltext',
               'literaturetext',
               'deviationtext',
+              'markup',
+              'features',
             }.contains(key) &&
             entry.value is String) {
           consider(entry.value as String);
@@ -1443,7 +1587,10 @@ List<JournalBlock> deviantArtLiteratureBlocksFromHtml(String html) {
   }
 
   if (best.isEmpty) return const [];
-  return fanficBlocksFromText(best, baseUrl: 'https://www.deviantart.com');
+  return fanficBlocksFromText(
+    deviantArtFlattenEditorText(best),
+    baseUrl: 'https://www.deviantart.com',
+  );
 }
 
 /// SoFurry Writing submission payload → fanfic. Pure, so the
@@ -2080,11 +2227,16 @@ class FanficClient {
         if (description.isNotEmpty) synopsis = description;
       }
       final Map<String, dynamic> content = await api.deviationContent(uuid);
-      final String html = content['html']?.toString() ?? '';
-      final List<JournalBlock> blocks = fanficBlocksFromHtml(
-        html,
-        baseUrl: 'https://www.deviantart.com',
+      List<JournalBlock> blocks = deviantArtLiteratureBlocksFromPayload(
+        content,
       );
+      if (blocks.isEmpty) {
+        // Literature bodies live in the deviation's
+        // text_content editor document; deviation/content
+        // can answer without html for them.
+        final Map<String, dynamic> deviation = await api.deviation(uuid);
+        blocks = deviantArtLiteratureBlocksFromPayload(deviation);
+      }
       if (blocks.isEmpty) {
         return _deviantArtHtmlFallback(
           story,

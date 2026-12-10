@@ -203,7 +203,7 @@ Future<bool> sendPostsToComics({
   ).then((added) => added ?? false);
 }
 
-/// About for synthetic/local pools (Tailspace, FurAffinity,
+/// About for synthetic/local pools (Tailspace, FurAffinity, SoFurry folders,
 /// Philomena comic:/series:): share, Follow via [followTag]
 /// when the source supports tag follows, otherwise a local
 /// Subscribe, plus local NSFW/AI pool marks. Bookmark/Block/
@@ -299,6 +299,43 @@ Future<void> showSyntheticPoolAbout({
                       posts = await context.read<Client>().posts.byIds(
                         ids: [id],
                       );
+                    } else if (poolKey.startsWith('sf-folder:') &&
+                        shareUrl != null) {
+                      final SoFurryFolderPool? folder = parseSoFurryFolderUrl(
+                        shareUrl,
+                        title: title,
+                      );
+                      if (folder != null) {
+                        posts =
+                            (await context
+                                    .read<Client>()
+                                    .posts
+                                    .soFurryFolderPool(folder: folder))
+                                .posts;
+                      }
+                    } else if (poolKey.startsWith('yerf-artist:')) {
+                      final YerfArtistPool? pool = yerfArtistPoolFromKey(
+                        poolKey,
+                        title: title,
+                      );
+                      if (pool != null) {
+                        posts =
+                            (await context.read<Client>().posts.yerfArtistPool(
+                              pool: pool,
+                            )).posts;
+                      }
+                    } else if (poolKey.startsWith('fa-folder:') &&
+                        shareUrl != null) {
+                      final FurAffinityFolder? folder =
+                          parseFurAffinityFolderUrl(shareUrl, title: title);
+                      if (folder != null) {
+                        posts =
+                            (await context
+                                    .read<Client>()
+                                    .posts
+                                    .furAffinityFolderPool(folder: folder))
+                                .posts;
+                      }
                     }
                   }
                   if (posts.isEmpty) throw StateError('no pages loaded');

@@ -35,6 +35,141 @@ bool isFurAffinityPartialPost(Post post) =>
     post.size == 0 &&
     post.createdAt.millisecondsSinceEpoch == 0;
 
+/// A FurAffinity gallery/scraps folder, treated in the app as a
+/// synthetic pool (Okami, 2026-12-09): the folder page lists its
+/// submissions newest first, so the pool reader reverses them
+/// into chapter order.
+class FurAffinityFolder {
+  const FurAffinityFolder({
+    required this.id,
+    required this.username,
+    required this.title,
+    required this.url,
+    this.count,
+    this.description = '',
+  });
+
+  final int id;
+  final String username;
+  final String title;
+  final String url;
+  final int? count;
+  final String description;
+
+  String get poolKey => 'fa-folder:$username:$id';
+
+  FurAffinityFolder copyWith({
+    String? title,
+    int? count,
+    String? description,
+  }) => FurAffinityFolder(
+    id: id,
+    username: username,
+    title: title ?? this.title,
+    url: url,
+    count: count ?? this.count,
+    description: description ?? this.description,
+  );
+}
+
+final RegExp _furAffinityFolderPattern = RegExp(
+  r'/(?:gallery|scraps)/([^/]+)/folder/(\d+)(?:/([^/?#]+))?',
+);
+
+String _furAffinityFolderTitle(String? text, String? slug) {
+  String title = (text ?? '').trim().replaceAll(RegExp(r'\s+'), ' ');
+  final String slugTitle = (slug ?? '')
+      .replaceAll(RegExp(r'[-_]+'), ' ')
+      .trim();
+  // Submission pages label the link by category, e.g.
+  // "Writing - The Season of Two Fleets"; the folder's own
+  // title is the part matching its slug.
+  final int split = title.indexOf(' - ');
+  if (split > 0 && slugTitle.isNotEmpty) {
+    final String rest = title.substring(split + 3).trim();
+    String normalize(String value) =>
+        value.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
+    if (normalize(rest) == normalize(slugTitle)) title = rest;
+  }
+  if (title.isNotEmpty) return title;
+  if (slugTitle.isEmpty) return 'FurAffinity folder';
+  return slugTitle
+      .split(' ')
+      .map(
+        (word) => word.isEmpty
+            ? word
+            : '${word[0].toUpperCase()}${word.substring(1)}',
+      )
+      .join(' ');
+}
+
+/// Parses a FurAffinity folder URL, or null when [url] is not one.
+FurAffinityFolder? parseFurAffinityFolderUrl(
+  String url, {
+  String? title,
+  int? count,
+  String baseUrl = 'https://www.furaffinity.net',
+}) {
+  final RegExpMatch? match = _furAffinityFolderPattern.firstMatch(url);
+  if (match == null) return null;
+  final String username = Uri.decodeComponent(match.group(1)!);
+  final int? id = int.tryParse(match.group(2)!);
+  if (id == null || username.isEmpty) return null;
+  final String? slug = match.group(3);
+  final String path =
+      '/gallery/$username/folder/$id${slug == null ? '' : '/$slug'}/';
+  return FurAffinityFolder(
+    id: id,
+    username: username,
+    title: _furAffinityFolderTitle(title, slug),
+    url: '$baseUrl$path',
+    count: count,
+  );
+}
+
+/// Every folder linked from [doc] (a submission's Folders
+/// section, or a gallery's folder list with submission counts
+/// in the link titles), deduped by folder id.
+List<FurAffinityFolder> furAffinityFoldersFromDocument(
+  Document doc, {
+  required String baseUrl,
+}) {
+  final Map<int, FurAffinityFolder> folders = {};
+  for (final Element link in doc.querySelectorAll('a[href*="/folder/"]')) {
+    final String href = link.attributes['href'] ?? '';
+    final int? count = int.tryParse(
+      RegExp(
+            r'(\d+)\s+submissions?',
+          ).firstMatch(link.attributes['title'] ?? '')?.group(1) ??
+          '',
+    );
+    final FurAffinityFolder? folder = parseFurAffinityFolderUrl(
+      href,
+      title: link.text,
+      count: count,
+      baseUrl: baseUrl,
+    );
+    if (folder != null) folders.putIfAbsent(folder.id, () => folder);
+  }
+  return folders.values.toList();
+}
+
+final Map<int, List<FurAffinityFolder>> _furAffinityFoldersByPost = {};
+
+/// Folders a fetched submission belongs to, recorded when its
+/// page was parsed (the Post model has no folder field, and
+/// overloading `pools` would collide with parent-chain roots).
+List<FurAffinityFolder> furAffinityFoldersForPost(int postId) =>
+    _furAffinityFoldersByPost[postId] ?? const [];
+
+/// Records [folders] for [postId] (submission parser; tests).
+void registerFurAffinityFoldersForPost(
+  int postId,
+  List<FurAffinityFolder> folders,
+) {
+  _furAffinityFoldersByPost[postId] = folders;
+}
+
 /// One parsed FurAffinity list item, or `null` when the figure
 /// cannot be parsed (a malformed figure must not break the grid).
 Post? furAffinityPostFromFigure(Element figure) {
@@ -270,8 +405,18 @@ furAffinitySearchPageInfo(Document doc) {
       doc.querySelector('img[data-fullview-src]') ??
       doc.querySelector('.submission-area img');
   final Element? video = doc.querySelector('.submission-area video');
+  final Element? embed = doc.querySelector(
+    '.submission-area iframe, .submission-area embed, '
+    '.submission-area object',
+  );
+  String? meta(String property) => doc
+      .querySelector('meta[property="$property"], meta[name="$property"]')
+      ?.attributes['content'];
   final String? previewSrc =
-      img?.attributes['data-preview-src'] ?? video?.attributes['poster'];
+      img?.attributes['data-preview-src'] ??
+      video?.attributes['poster'] ??
+      meta('og:image') ??
+      meta('twitter:image');
   final String? fullviewSrc = img?.attributes['data-fullview-src'];
   String? absolutize(String? value) {
     if (value == null || value.isEmpty) return null;
@@ -283,13 +428,27 @@ furAffinitySearchPageInfo(Document doc) {
   final String? preview = absolutize(previewSrc);
   final String? videoSrc = absolutize(
     video?.attributes['src'] ??
-        video?.querySelector('source')?.attributes['src'],
+        video?.querySelector('source')?.attributes['src'] ??
+        meta('og:video:secure_url') ??
+        meta('og:video:url') ??
+        meta('og:video') ??
+        meta('twitter:player:stream'),
+  );
+  // Embedded video submissions (FA, Oct 2026) may carry no
+  // downloadable file at all: the embed is the submission.
+  final String? embedSrc = absolutize(
+    embed?.attributes['src'] ?? embed?.attributes['data'],
   );
 
   String? downloadHref;
   for (final Element link in doc.querySelectorAll('a')) {
-    if (link.text.trim() == 'Download') {
-      downloadHref = link.attributes['href'];
+    final String href = link.attributes['href'] ?? '';
+    // The Download button's label is not stable (icon +
+    // text, localization); its d.furaffinity.net target is.
+    if (link.text.trim() == 'Download' ||
+        href.contains('d.furaffinity.net/') ||
+        href.contains('/download/')) {
+      downloadHref = href;
       break;
     }
   }
@@ -308,7 +467,9 @@ furAffinitySearchPageInfo(Document doc) {
       doc.querySelector('div.submission-area.submission-music') != null;
   final bool isVideo =
       doc.querySelector('div.submission-area.submission-video') != null ||
-      video != null;
+      video != null ||
+      embed != null ||
+      videoSrc != null;
 
   String? file;
   String? fullview;
@@ -327,7 +488,7 @@ furAffinitySearchPageInfo(Document doc) {
     // Video submissions may have no `#submissionImg` fullview:
     // the Download link is the file, with the served <video>
     // source as fallback and its poster as cover.
-    file = downloadUrl ?? videoSrc;
+    file = downloadUrl ?? videoSrc ?? embedSrc;
   } else {
     file = fullview ?? downloadUrl;
   }
@@ -338,9 +499,20 @@ furAffinitySearchPageInfo(Document doc) {
     );
   }
   String ext = isText ? 'txt' : _extensionOf(file);
-  if (isVideo &&
-      !const {'mp4', 'webm', 'mov', 'mkv', 'avi', 'm3u8'}.contains(ext)) {
-    ext = 'mp4';
+  final bool directVideo = const {
+    'mp4',
+    'webm',
+    'mov',
+    'mkv',
+    'avi',
+    'm3u8',
+  }.contains(ext);
+  if (isVideo && !directVideo) {
+    // A direct FA file with an odd extension still plays;
+    // an external embed (YouTube/Vimeo/...) is web content
+    // with cover + Open, never a fake mp4 the player
+    // chokes on (phone evidence 2026-12-09).
+    ext = file.contains('furaffinity.net') ? 'mp4' : 'html';
   }
 
   final Element? artistNode = doc.querySelector(
@@ -464,6 +636,11 @@ furAffinitySearchPageInfo(Document doc) {
   }
   final int poolRoot = firstId ?? prevId ?? id;
   final bool inSequence = prevId != null || nextId != null || firstId != null;
+
+  registerFurAffinityFoldersForPost(
+    id,
+    furAffinityFoldersFromDocument(doc, baseUrl: baseUrl),
+  );
 
   // Writing/music/video/flash without a served cover: the
   // author's profile image stands in, never the document,

@@ -985,6 +985,10 @@ class SourceTimelinePostList extends StatelessWidget {
 
 /// Pool/comic key for a post, or null when not in a pool/comic.
 String? comicKeyForPost(Post post) {
+  final List<FurAffinityFolder> folders = furAffinityFoldersForPost(post.id);
+  if (folders.isNotEmpty) return folders.first.poolKey;
+  final List<SoFurryFolderPool> sfFolders = soFurryFoldersForPost(post.id);
+  if (sfFolders.isNotEmpty) return sfFolders.first.poolKey;
   if (post.pools?.isNotEmpty ?? false) return 'pool:${post.pools!.first}';
   for (final String tag in post.allTags) {
     if (tag.startsWith('comic:') || tag.startsWith('series:')) return tag;
@@ -1122,6 +1126,9 @@ class _NewComicsPageState extends State<NewComicsPage> {
             !tag.startsWith('comic:') &&
             !tag.startsWith('series:') &&
             !tag.startsWith('parent:') &&
+            !tag.startsWith('fa-folder:') &&
+            !tag.startsWith('sf-folder:') &&
+            !tag.startsWith('yerf-artist:') &&
             !tag.startsWith('tailspace:')) {
           continue;
         }
@@ -1208,6 +1215,49 @@ class _NewComicsPageState extends State<NewComicsPage> {
             cover = first.firstOrNull?.preview ?? first.firstOrNull?.sample;
             coverExt = first.firstOrNull?.ext;
             title = poolSubscriptionTitle(r.poolKey);
+          } else if (r.poolKey.startsWith('sf-folder:')) {
+            final SoFurryFolderPool? folder = r.url == null
+                ? null
+                : parseSoFurryFolderUrl(r.url!, title: r.title);
+            if (folder != null) {
+              final result = await client.posts.soFurryFolderPool(
+                folder: folder,
+              );
+              cover =
+                  result.folder.cover ??
+                  result.posts.firstOrNull?.preview ??
+                  result.posts.firstOrNull?.sample;
+              coverExt = result.posts.firstOrNull?.ext;
+              title = result.folder.title;
+              count = result.posts.length;
+            }
+          } else if (r.poolKey.startsWith('fa-folder:')) {
+            final FurAffinityFolder? folder = r.url == null
+                ? null
+                : parseFurAffinityFolderUrl(r.url!, title: r.title);
+            if (folder != null) {
+              final result = await client.posts.furAffinityFolderPool(
+                folder: folder,
+              );
+              cover =
+                  result.posts.firstOrNull?.preview ??
+                  result.posts.firstOrNull?.sample;
+              coverExt = result.posts.firstOrNull?.ext;
+              title = result.folder.title;
+              count = result.posts.length;
+            }
+          } else if (r.poolKey.startsWith('yerf-artist:')) {
+            final YerfArtistPool? pool = yerfArtistPoolFromKey(
+              r.poolKey,
+              title: r.title,
+            );
+            if (pool != null) {
+              final YerfArtistPool preview = await client.posts
+                  .yerfArtistPoolPreview(pool: pool);
+              cover = preview.cover;
+              title = preview.name;
+              count = preview.count;
+            }
           } else {
             final int id = int.tryParse(r.poolKey.split(':').last) ?? 0;
             if (id > 0) {
@@ -1513,6 +1563,40 @@ class _NewComicsPageState extends State<NewComicsPage> {
 
   Future<void> _open(BuildContext context, SourcedPost item, String key) async {
     if (!context.mounted) return;
+    if (key.startsWith('sf-folder:')) {
+      final SoFurryFolderPool? folder = soFurryFoldersForPost(
+        item.post.id,
+      ).firstOrNull;
+      if (folder != null) {
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => withIdentityClient(
+              context,
+              item.identity,
+              SoFurryFolderPoolPage(folder: folder),
+            ),
+          ),
+        );
+        return;
+      }
+    }
+    if (key.startsWith('fa-folder:')) {
+      final FurAffinityFolder? folder = furAffinityFoldersForPost(
+        item.post.id,
+      ).firstOrNull;
+      if (folder != null) {
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => withIdentityClient(
+              context,
+              item.identity,
+              FurAffinityFolderPoolPage(folder: folder),
+            ),
+          ),
+        );
+        return;
+      }
+    }
     if (key.startsWith('comic:') || key.startsWith('series:')) {
       Navigator.of(context).push(
         MaterialPageRoute(
@@ -1650,6 +1734,59 @@ class _NewComicsPageState extends State<NewComicsPage> {
           ),
         ),
       );
+    } else if (r.poolKey.startsWith('sf-folder:')) {
+      final SoFurryFolderPool? folder = r.url == null
+          ? null
+          : parseSoFurryFolderUrl(r.url!, title: r.title);
+      if (folder != null) {
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => _wrapRecord(
+              context,
+              matchedIdentity,
+              SoFurryFolderPoolPage(folder: folder),
+            ),
+          ),
+        );
+      }
+    } else if (r.poolKey.startsWith('fa-folder:')) {
+      final FurAffinityFolder? folder = r.url == null
+          ? null
+          : parseFurAffinityFolderUrl(r.url!, title: r.title);
+      if (folder != null) {
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => _wrapRecord(
+              context,
+              matchedIdentity,
+              FurAffinityFolderPoolPage(folder: folder),
+            ),
+          ),
+        );
+      }
+    } else if (r.poolKey.startsWith('yerf-artist:')) {
+      final YerfArtistPool? pool = yerfArtistPoolFromKey(
+        r.poolKey,
+        title: r.title,
+      );
+      if (pool != null) {
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => _wrapRecord(
+              context,
+              matchedIdentity,
+              YerfArtistPoolPage(
+                pool: YerfArtistPool(
+                  slug: pool.slug,
+                  name: pool.name,
+                  cover: r.cover,
+                  count: r.count,
+                ),
+              ),
+            ),
+          ),
+        );
+      }
     } else if (r.poolKey.startsWith('comic:') ||
         r.poolKey.startsWith('series:')) {
       Navigator.of(context).push(
@@ -1719,6 +1856,9 @@ String poolSubscriptionTitle(String poolKey, {String? stored}) {
     'pool' => 'Pool $rest',
     'tailspace' => 'Tailspace comic $rest',
     'parent' => 'Comic $rest',
+    'fa-folder' => 'FurAffinity folder ${rest.split(':').last}',
+    'sf-folder' => 'SoFurry folder ${rest.split(':').last}',
+    'yerf-artist' => rest,
     _ => poolKey,
   };
 }

@@ -86,12 +86,128 @@ class PoolDisplay extends StatelessWidget {
         ],
       );
     }
-    if (client.host.contains('furaffinity') &&
-        ((post.pools?.isNotEmpty ?? false) ||
-            post.relationships.parentId != null ||
-            post.relationships.children.isNotEmpty)) {
+    if (client.host.contains('furaffinity')) {
+      // Folders count as pools too (Okami, 2026-12-09), alongside
+      // the parent/children chain pool; Parent/Children stay in
+      // their own section either way.
+      final List<FurAffinityFolder> folders = furAffinityFoldersForPost(
+        post.id,
+      );
+      final bool inChain =
+          (post.pools?.isNotEmpty ?? false) ||
+          post.relationships.parentId != null ||
+          post.relationships.children.isNotEmpty;
+      if (folders.isEmpty && !inChain) return const SizedBox.shrink();
       final int root =
           post.pools?.firstOrNull ?? post.relationships.parentId ?? post.id;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const RelationHeader(title: 'Pools'),
+          for (final FurAffinityFolder folder in folders)
+            ListTile(
+              leading: _poolCover(
+                post.preview ?? post.sample,
+                kind: postMediaKind(post),
+              ),
+              title: Text(folder.title, maxLines: 2),
+              subtitle: Text(
+                folder.count == null
+                    ? 'Folder pool · ${folder.username}'
+                    : 'Folder pool · ${folder.count} pages · '
+                          '${folder.username}',
+              ),
+              trailing: const Icon(Icons.arrow_right),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (context) => Provider<Client>.value(
+                    value: client,
+                    child: FurAffinityFolderPoolPage(folder: folder),
+                  ),
+                ),
+              ),
+            ),
+          if (inChain)
+            ListTile(
+              leading: _poolCover(
+                post.preview ?? post.sample,
+                kind: postMediaKind(post),
+              ),
+              title: Text(
+                post.description.split('\n').first.trim().isEmpty
+                    ? 'FurAffinity pool'
+                    : post.description.split('\n').first.trim(),
+                maxLines: 2,
+              ),
+              subtitle: const Text('Open pool'),
+              trailing: const Icon(Icons.arrow_right),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (context) => Provider<Client>.value(
+                    value: client,
+                    child: SyntheticChainPoolPage(
+                      title: 'Pool',
+                      rootId: root,
+                      poolKey: 'parent:$root',
+                      shareUrl: 'https://www.furaffinity.net/view/$root/',
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          const Divider(),
+        ],
+      );
+    }
+    if (isSoFurryHost(client.host)) {
+      // Author folders are synthetic pools (Okami, 2026-12-09),
+      // titled by folder name — never the old hashed numeric
+      // pool tile with its warning icon.
+      final List<SoFurryFolderPool> folders = soFurryFoldersForPost(post.id);
+      if (folders.isEmpty) return const SizedBox.shrink();
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const RelationHeader(title: 'Pools'),
+          for (final SoFurryFolderPool folder in folders)
+            ListTile(
+              leading: _poolCover(
+                folder.cover ?? post.preview ?? post.sample,
+                kind: postMediaKind(post),
+              ),
+              title: Text(folder.title, maxLines: 2),
+              subtitle: Text(
+                folder.count == null
+                    ? 'Folder pool · ${folder.username}'
+                    : 'Folder pool · ${folder.count} pages · '
+                          '${folder.username}',
+              ),
+              trailing: const Icon(Icons.arrow_right),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (context) => Provider<Client>.value(
+                    value: client,
+                    child: SoFurryFolderPoolPage(folder: folder),
+                  ),
+                ),
+              ),
+            ),
+          const Divider(),
+        ],
+      );
+    }
+    if (isYerfHost(client.host)) {
+      // Each artist's posts are a synthetic pool (Okami,
+      // 2026-12-09); the gallery slug rides in sources.
+      final String? slug = post.sources.isEmpty
+          ? null
+          : parseYerfLink(post.sources.first)?.slug;
+      if (slug == null) return const SizedBox.shrink();
+      final YerfArtistPool pool = YerfArtistPool(
+        slug: slug,
+        name: post.uploaderName ?? slug,
+        cover: post.preview ?? post.sample,
+      );
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -101,24 +217,14 @@ class PoolDisplay extends StatelessWidget {
               post.preview ?? post.sample,
               kind: postMediaKind(post),
             ),
-            title: Text(
-              post.description.split('\n').first.trim().isEmpty
-                  ? 'FurAffinity pool'
-                  : post.description.split('\n').first.trim(),
-              maxLines: 2,
-            ),
-            subtitle: const Text('Open pool'),
+            title: Text(pool.name, maxLines: 2),
+            subtitle: const Text('Artist pool · Open pool'),
             trailing: const Icon(Icons.arrow_right),
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute(
                 builder: (context) => Provider<Client>.value(
                   value: client,
-                  child: SyntheticChainPoolPage(
-                    title: 'Pool',
-                    rootId: root,
-                    poolKey: 'parent:$root',
-                    shareUrl: 'https://www.furaffinity.net/view/$root/',
-                  ),
+                  child: YerfArtistPoolPage(pool: pool),
                 ),
               ),
             ),

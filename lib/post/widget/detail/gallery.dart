@@ -33,6 +33,21 @@ mixin PostSearchRouteAware<T extends StatefulWidget> on State<T> {
   }
 }
 
+bool postNeedsDetailFetch(Client? client, Post post) {
+  if (client == null) return false;
+  final String host = client.identity.host;
+  return (isFurAffinityHost(host) && isFurAffinityPartialPost(post)) ||
+      (isFursuitDbHost(host) && isFursuitDbPartialPost(post)) ||
+      (isTailspaceHost(host) && isTailspacePartialPost(post)) ||
+      (isCustomHostGalleryHost(host) && isCustomHostPartialPost(post)) ||
+      (isWildDreamHost(host) && isWildDreamPartialPost(post)) ||
+      (isSoFurryHost(host) && isSoFurryPartialPost(post)) ||
+      // DeviantArt list items carry no tags: the detail fetch
+      // (oEmbed/metadata) fills them, so never render the seeded
+      // list post.
+      isDeviantArtHost(host);
+}
+
 class PostDetailGallery extends StatefulWidget {
   const PostDetailGallery({
     super.key,
@@ -78,24 +93,7 @@ class _PostDetailGalleryState extends State<PostDetailGallery>
                 case final Post post) {
               // A cached FurAffinity list partial is not a detail:
               // fetch the full submission instead of showing it.
-              if ((isFurAffinityHost(context.read<Client>().identity.host) &&
-                      isFurAffinityPartialPost(post)) ||
-                  (isFursuitDbHost(context.read<Client>().identity.host) &&
-                      isFursuitDbPartialPost(post)) ||
-                  (isTailspaceHost(context.read<Client>().identity.host) &&
-                      isTailspacePartialPost(post)) ||
-                  (isCustomHostGalleryHost(
-                        context.read<Client>().identity.host,
-                      ) &&
-                      isCustomHostPartialPost(post)) ||
-                  (isWildDreamHost(context.read<Client>().identity.host) &&
-                      isWildDreamPartialPost(post)) ||
-                  (isSoFurryHost(context.read<Client>().identity.host) &&
-                      isSoFurryPartialPost(post)) ||
-                  // DeviantArt list items carry no tags: the
-                  // detail fetch (oEmbed/metadata) fills them,
-                  // so never render the seeded list post.
-                  isDeviantArtHost(context.read<Client>().identity.host)) {
+              if (postNeedsDetailFetch(context.read<Client>(), post)) {
                 return PostLoadingPage(id);
               }
               return PostDetail(post: post);
@@ -132,27 +130,7 @@ class _PostDetailGalleryState extends State<PostDetailGallery>
                 onEmpty: const Text('No posts'),
                 onError: const Text('Failed to load posts'),
                 itemBuilder: (context, item, index) =>
-                    (isFurAffinityHost(context.read<Client>().identity.host) &&
-                            isFurAffinityPartialPost(item)) ||
-                        (isFursuitDbHost(
-                              context.read<Client>().identity.host,
-                            ) &&
-                            isFursuitDbPartialPost(item)) ||
-                        (isTailspaceHost(
-                              context.read<Client>().identity.host,
-                            ) &&
-                            isTailspacePartialPost(item)) ||
-                        (isCustomHostGalleryHost(
-                              context.read<Client>().identity.host,
-                            ) &&
-                            isCustomHostPartialPost(item)) ||
-                        (isWildDreamHost(
-                              context.read<Client>().identity.host,
-                            ) &&
-                            isWildDreamPartialPost(item)) ||
-                        (isSoFurryHost(context.read<Client>().identity.host) &&
-                            isSoFurryPartialPost(item)) ||
-                        isDeviantArtHost(context.read<Client>().identity.host)
+                    postNeedsDetailFetch(context.read<Client>(), item)
                     ? PostLoadingPage(item.id)
                     : SubScrollController(
                         builder: (context, scrollController) =>
@@ -211,6 +189,187 @@ class _PostDetailGalleryState extends State<PostDetailGallery>
       ),
     );
   }
+}
+
+/// Detail gallery for a fixed, already-loaded post list (synthetic
+/// pools: FurAffinity parent/children chains and folders). Search
+/// pools get swipe from [PostDetailGallery] over the query; these
+/// pools have no query, so the loaded pages themselves are the
+/// gallery — opening one page swipes to the previous/next page,
+/// exactly like an e621 pool post. List partials still fetch their
+/// full detail per page.
+class PostListDetailGallery extends StatefulWidget {
+  const PostListDetailGallery({
+    super.key,
+    required this.posts,
+    required this.initialIndex,
+  });
+
+  final List<Post> posts;
+  final int initialIndex;
+
+  @override
+  State<PostListDetailGallery> createState() => _PostListDetailGalleryState();
+}
+
+class _PostListDetailGalleryState extends State<PostListDetailGallery> {
+  late final PageController _controller = PageController(
+    initialPage: widget.initialIndex.clamp(0, widget.posts.length - 1),
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _pushFullscreen(BuildContext context, int index) {
+    final PostFilter? filter = context.read<PostFilter?>();
+    final Client? client = context.read<Client?>();
+    Navigator.of(context).push(
+      DismissRoute<void>(
+        builder: (context) => PostRouteScope(
+          params: null,
+          filter: filter,
+          client: client,
+          child: PostListFullscreenGallery(
+            posts: widget.posts,
+            initialIndex: index,
+            onPageSettled: _controller.jumpToPage,
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GalleryButtons(
+      controller: _controller,
+      child: PageView.builder(
+        controller: _controller,
+        itemCount: widget.posts.length,
+        onPageChanged: (index) => preloadPostImages(
+          context: context,
+          index: index,
+          posts: widget.posts,
+          size: PostImageSize.sample,
+        ),
+        itemBuilder: (context, index) {
+          final Post post = widget.posts[index];
+          if (postNeedsDetailFetch(context.read<Client?>(), post)) {
+            return PostLoadingPage(post.id);
+          }
+          return SubScrollController(
+            builder: (context, scrollController) => PrimaryScrollController(
+              controller: scrollController,
+              child: PostDetail(
+                post: post,
+                onTapImage: () => _pushFullscreen(context, index),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// Fullscreen twin of [PostListDetailGallery]: swipe keeps working
+/// after tapping the image, and settling syncs the detail gallery.
+class PostListFullscreenGallery extends StatefulWidget {
+  const PostListFullscreenGallery({
+    super.key,
+    required this.posts,
+    required this.initialIndex,
+    this.onPageSettled,
+  });
+
+  final List<Post> posts;
+  final int initialIndex;
+  final ValueChanged<int>? onPageSettled;
+
+  @override
+  State<PostListFullscreenGallery> createState() =>
+      _PostListFullscreenGalleryState();
+}
+
+class _PostListFullscreenGalleryState extends State<PostListFullscreenGallery> {
+  late final PageController _controller = PageController(
+    initialPage: widget.initialIndex.clamp(0, widget.posts.length - 1),
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ScaffoldFrame(
+      child: GalleryButtons(
+        controller: _controller,
+        child: NotificationListener<ScrollEndNotification>(
+          onNotification: (notification) {
+            final metrics = notification.metrics;
+            final page = metrics is PageMetrics ? metrics.page : null;
+            if (notification.depth == 0 && page != null) {
+              widget.onPageSettled?.call(page.round());
+            }
+            return false;
+          },
+          child: PageView.builder(
+            controller: _controller,
+            itemCount: widget.posts.length,
+            onPageChanged: (index) => preloadPostImages(
+              context: context,
+              index: index,
+              posts: widget.posts,
+              size: PostImageSize.file,
+            ),
+            itemBuilder: (context, index) {
+              final Post post = widget.posts[index];
+              return postNeedsDetailFetch(context.read<Client?>(), post)
+                  ? PostLoadingPage(post.id)
+                  : PostFullscreen(post: post);
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Opens [posts] as a swipeable detail gallery at [initialIndex],
+/// preserving the current source client/filter/cache (cross-source
+/// pool pages keep their original source).
+void pushPostListDetailGallery(
+  BuildContext context, {
+  required List<Post> posts,
+  required int initialIndex,
+}) {
+  if (posts.isEmpty) return;
+  final int? cacheSize = context.read<ImageCacheSize?>()?.size;
+  final PostFilter? filter = context.read<PostFilter?>();
+  final Client? client = context.read<Client?>();
+  final List<Post> snapshot = List<Post>.unmodifiable(posts);
+  Navigator.of(context).push(
+    DismissRoute<void>(
+      builder: (context) => ImageCacheSizeProvider(
+        size: cacheSize,
+        child: PostRouteScope(
+          params: null,
+          filter: filter,
+          client: client,
+          child: PostListDetailGallery(
+            posts: snapshot,
+            initialIndex: initialIndex,
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 void pushPostGallery(

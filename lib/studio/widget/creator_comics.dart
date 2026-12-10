@@ -1017,7 +1017,14 @@ Future<bool?> sendToComicsDestination(
 }
 
 class CreatorComicsPage extends StatefulWidget {
-  const CreatorComicsPage({super.key, this.scope = 'creator'});
+  const CreatorComicsPage({
+    super.key,
+    this.scope = 'creator',
+    this.autoAdd = false,
+  });
+
+  /// Open the new-comic flow on arrival (Fiction Home selector).
+  final bool autoAdd;
 
   /// 'creator' = original content; 'fiction' = fan comics.
   final String scope;
@@ -1027,6 +1034,16 @@ class CreatorComicsPage extends StatefulWidget {
 
 class _CreatorComicsPageState extends State<CreatorComicsPage> {
   String _markFilter = 'all';
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.autoAdd) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _create(context);
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {

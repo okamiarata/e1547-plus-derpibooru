@@ -48,7 +48,11 @@ class PostFullscreenFrame extends StatelessWidget {
                   ),
                   drawer: drawer,
                   endDrawer: endDrawer,
-                  bottomNavigationBar: player != null
+                  // Audio's MediaAudioPlayer already has its
+                  // play button and bar (with volume): the
+                  // frame adding both duplicated them.
+                  bottomNavigationBar:
+                      player != null && post.type != PostType.audio
                       ? DismissFade(child: VideoBar(player: player))
                       : null,
                   body: GestureDetector(
@@ -76,7 +80,7 @@ class PostFullscreenFrame extends StatelessWidget {
                             ),
                           ),
                         ),
-                        if (player != null)
+                        if (player != null && post.type != PostType.audio)
                           DragToDismiss(
                             child: Stack(
                               fit: StackFit.passthrough,

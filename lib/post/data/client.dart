@@ -199,7 +199,8 @@ class PostClient {
   /// when the query restarts (page 1).
   final Map<String, Set<int>> _anthroArtSeenIds = {};
 
-  final Map<int, Post> _tailspacePosts = {};
+  final Map<int, Post> _tailspacePosts = tailspacePostCache;
+  static final Map<String, Future<List<Post>>> _tailspaceComicFetches = {};
   final Map<String, Set<int>> _tailspaceSeenIds = {};
 
   final Map<int, Post> _furPicPosts = {};
@@ -711,6 +712,96 @@ class PostClient {
     );
   }
 
+  /// One FurAffinity folder as a synthetic pool: every page of
+  /// the folder (following its Next form, paced like every FA
+  /// read, cookies only in the app), reversed from the site's
+  /// newest-first listing into chapter order.
+  Future<({FurAffinityFolder folder, List<Post> posts})> furAffinityFolderPool({
+    required FurAffinityFolder folder,
+    CancelToken? cancelToken,
+  }) async {
+    if (!_isFurAffinity) {
+      throw UnsupportedError(
+        'FurAffinity folders are only available on FurAffinity.',
+      );
+    }
+    _throwIfFurAffinityGuest('FurAffinity folder');
+    _throwIfFurAffinityNoSession('FurAffinity folder');
+    final List<Post> posts = [];
+    final Set<int> seen = {};
+    String? nextUrl = folder.url;
+    String description = folder.description;
+    // A folder can hold a whole novel; 100 pages is far past
+    // any real one and bounds a markup loop.
+    for (int page = 0; page < 100 && nextUrl != null; page++) {
+      final Document doc = await _faGetDocument(
+        nextUrl,
+        cancelToken: cancelToken,
+      );
+      if (page == 0) {
+        description =
+            doc
+                .querySelector(
+                  'meta[property="og:description"], '
+                  'meta[name="description"]',
+                )
+                ?.attributes['content']
+                ?.trim() ??
+            description;
+      }
+      final ({List<Post> posts, String? nextUrl}) parsed = furAffinityListPage(
+        doc,
+        baseUrl: _faBaseUrl,
+      );
+      posts.addAll(dedupeFaPosts(seen, parsed.posts));
+      nextUrl = parsed.nextUrl;
+    }
+    final List<Post> ordered = posts.reversed.toList();
+    return (
+      folder: folder.copyWith(count: ordered.length, description: description),
+      posts: ordered,
+    );
+  }
+
+  /// One SoFurry folder as a synthetic pool: every page of
+  /// `folder:<handle>/<id>` through the existing profile read,
+  /// reversed from the gallery's newest-first listing into
+  /// chapter order. Cover is the first page's preview.
+  Future<({SoFurryFolderPool folder, List<Post> posts})> soFurryFolderPool({
+    required SoFurryFolderPool folder,
+    CancelToken? cancelToken,
+  }) async {
+    if (!_isSoFurry) {
+      throw UnsupportedError('SoFurry folders are only available on SoFurry.');
+    }
+    final List<Post> posts = [];
+    final Set<int> seen = {};
+    for (int page = 1; page <= 100; page++) {
+      final List<Post> pagePosts = await _searchSoFurry(
+        page: page,
+        query: {'tags': 'folder:${folder.username}/${folder.id}'},
+        cancelToken: cancelToken,
+      );
+      final List<Post> fresh = [
+        for (final Post post in pagePosts)
+          if (seen.add(post.id)) post,
+      ];
+      if (fresh.isEmpty) break;
+      posts.addAll(fresh);
+    }
+    final List<Post> ordered = posts.reversed.toList();
+    return (
+      folder: folder.copyWith(
+        count: ordered.length,
+        cover:
+            folder.cover ??
+            ordered.firstOrNull?.preview ??
+            ordered.firstOrNull?.sample,
+      ),
+      posts: ordered,
+    );
+  }
+
   /// FurAffinity search: `GET /search/` with the translated query.
   ///
   /// An empty query is the Gallery home: the same search route
@@ -742,14 +833,40 @@ class PostClient {
       queryParameters: {
         ...furAffinitySearchParams(tags, nsfwHidden: nsfwHiddenSwitch.value),
         'page': searchPage,
+        // FA only advances search results when the Next
+        // submit is present; page=N alone re-serves page 1,
+        // which dedupe then turned into "No more posts"
+        // (phone evidence 2026-12-09, Video category).
+        if (searchPage > 1) 'next_page': 'Next',
         // The search form's page size is 72.
         'perpage': min(limit ?? 72, 72),
       },
       cancelToken: cancelToken,
     );
+    // A type: token filtered server-side, so its results
+    // are that type even when the figure class lags the
+    // new embedded-video submissions (t-image figures):
+    // annotate instead of letting the local content-type
+    // filter drop most of the page.
+    final String? forcedExt = switch (tags) {
+      final String t when t.contains('type:video') => 'mp4',
+      final String t when t.contains('type:reading') => 'txt',
+      final String t when t.contains('type:music') => 'mp3',
+      final String t when t.contains('type:web') => 'swf',
+      _ => null,
+    };
+    final List<Post> posts = furAffinityListPage(
+      doc,
+      baseUrl: _faBaseUrl,
+    ).posts;
+    if (forcedExt == null) return dedupeFaPosts(seen, posts);
     return dedupeFaPosts(
       seen,
-      furAffinityListPage(doc, baseUrl: _faBaseUrl).posts,
+      posts
+          .map(
+            (post) => post.ext == 'gif' ? post : post.copyWith(ext: forcedExt),
+          )
+          .toList(),
     );
   }
 
@@ -1439,10 +1556,19 @@ class PostClient {
           parsePhilomenaInteractions(data['interactions']),
         );
       } on Object catch (error) {
-        if (attempt == 4) rethrow;
-        // A 501 is the site's anti-bot challenge: wait 10 seconds
-        // instead of retrying immediately (see
-        // [philomenaRetryDelay]).
+        // Only transient failures retry. A cancel, a 4xx, or the
+        // 501 anti-bot challenge ends now in the visible
+        // error/Try again instead of holding the skeleton through
+        // repeated 10s backoffs (and 501 pressure can block the IP).
+        final int? status = error is DioException
+            ? error.response?.statusCode
+            : null;
+        final bool transient =
+            error is DioException &&
+            !CancelToken.isCancel(error) &&
+            (status == null || status == 429 || status >= 500) &&
+            status != 501;
+        if (!transient || attempt == 4) rethrow;
         await Future<void>.delayed(philomenaRetryDelay(attempt, error));
       }
     }
@@ -1487,6 +1613,9 @@ class PostClient {
             if (_philomenaFilterId != null) 'filter_id': _philomenaFilterId,
           }.toQuery(),
           cancelToken: cancelToken,
+          // Pool covers are background lookups: never queue them
+          // ahead of the search the user opened.
+          options: Options(extra: const {'philomenaBackground': true}),
         );
         final Map<String, dynamic> data = response.data as Map<String, dynamic>;
         final List<dynamic> images = data['images'] as List? ?? const [];
@@ -2909,7 +3038,8 @@ class PostClient {
     cancelToken: cancelToken,
   )).posts;
 
-  Future<({List<Post> posts, bool hasNextPage})> _fetchYerfPageResult(
+  Future<({List<Post> posts, bool hasNextPage, int? totalPages})>
+  _fetchYerfPageResult(
     String path, {
     int page = 1,
     CancelToken? cancelToken,
@@ -2936,7 +3066,9 @@ class PostClient {
       return result;
     } on DioException catch (e) {
       final int? status = e.response?.statusCode;
-      if (status == 404) return (posts: <Post>[], hasNextPage: false);
+      if (status == 404) {
+        return (posts: <Post>[], hasNextPage: false, totalPages: null);
+      }
       if (status != null) {
         throw UnsupportedError(
           'Yerf answered with HTTP $status. $yerfUnavailableHelp',
@@ -2976,6 +3108,58 @@ class PostClient {
         '$yerfUnavailableHelp',
       );
     }
+  }
+
+  /// Preview of one Yerf artist pool: page 1 only, for the
+  /// Pools grid cover and count label. Exact count only for a
+  /// single-page gallery; otherwise [YerfArtistPool.totalPages]
+  /// is served by the gallery header.
+  Future<YerfArtistPool> yerfArtistPoolPreview({
+    required YerfArtistPool pool,
+    CancelToken? cancelToken,
+  }) async {
+    final result = await _fetchYerfPageResult(
+      '/${pool.slug}',
+      cancelToken: cancelToken,
+    );
+    return pool.copyWith(
+      cover:
+          result.posts.firstOrNull?.preview ?? result.posts.firstOrNull?.sample,
+      count: result.hasNextPage ? null : result.posts.length,
+      totalPages: result.totalPages ?? (result.hasNextPage ? null : 1),
+    );
+  }
+
+  /// Loads one Yerf artist pool whole: every gallery page in
+  /// served order, deduped, exact count and first-post cover.
+  Future<({YerfArtistPool pool, List<Post> posts})> yerfArtistPool({
+    required YerfArtistPool pool,
+    CancelToken? cancelToken,
+  }) async {
+    final List<Post> posts = [];
+    final Set<int> seen = {};
+    int? totalPages = pool.totalPages;
+    for (int page = 1; page <= 200; page++) {
+      final result = await _fetchYerfPageResult(
+        '/${pool.slug}',
+        page: page,
+        cancelToken: cancelToken,
+      );
+      totalPages ??= result.totalPages;
+      for (final Post post in result.posts) {
+        if (seen.add(post.id)) posts.add(post);
+      }
+      if (!result.hasNextPage || result.posts.isEmpty) break;
+      if (totalPages != null && page >= totalPages) break;
+    }
+    return (
+      pool: pool.copyWith(
+        cover: posts.firstOrNull?.preview ?? posts.firstOrNull?.sample,
+        count: posts.length,
+        totalPages: totalPages,
+      ),
+      posts: posts,
+    );
   }
 
   // ----------------------------------------------------------------
@@ -4185,20 +4369,37 @@ class PostClient {
     String url, {
     Post? listPost,
     CancelToken? cancelToken,
-  }) async {
-    final String html = await tailspaceHtmlGet(
-      dio,
-      url,
-      cancelToken: cancelToken,
+  }) {
+    // Children previews resolve in parallel; join one in-flight
+    // comic fetch instead of hammering Tailspace per page.
+    final String key = '${identity.id}|$url';
+    final Future<List<Post>>? inFlight = _tailspaceComicFetches[key];
+    if (inFlight != null) return inFlight;
+    final Future<List<Post>> future = () async {
+      final String html = await tailspaceHtmlGet(
+        dio,
+        url,
+        cancelToken: cancelToken,
+      );
+      final List<Post> posts = tailspaceComicPostsFromDetailHtml(
+        html,
+        listPost: listPost,
+      );
+      for (final Post post in posts) {
+        _tailspacePosts[post.id] = post;
+      }
+      return posts;
+    }();
+    _tailspaceComicFetches[key] = future;
+    future.then(
+      (_) {
+        _tailspaceComicFetches.remove(key);
+      },
+      onError: (_) {
+        _tailspaceComicFetches.remove(key);
+      },
     );
-    final List<Post> posts = tailspaceComicPostsFromDetailHtml(
-      html,
-      listPost: listPost,
-    );
-    for (final Post post in posts) {
-      _tailspacePosts[post.id] = post;
-    }
-    return posts;
+    return future;
   }
 
   Future<Post> _getTailspace(int id, {CancelToken? cancelToken}) async {

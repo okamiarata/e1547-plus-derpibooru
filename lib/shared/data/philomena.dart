@@ -34,6 +34,7 @@
 /// `my:faves` (also `my:upvotes`, `my:uploads`, `my:watched`) only works
 /// with a key — anonymous it is a 400 (verified live).
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -192,6 +193,9 @@ Future<DateTime?> philomenaTagImageDate(
       if (filterId != null) 'filter_id': filterId,
     },
     cancelToken: cancelToken,
+    // Pool-date fill is background work: it must never queue ahead
+    // of the search the user is waiting on (see philomenaSearchSlot).
+    options: Options(extra: const {'philomenaBackground': true}),
   );
   final Object? rawImages = (response.data as Map<String, dynamic>)['images'];
   final List images = rawImages is List ? rawImages : [];
@@ -210,20 +214,46 @@ Future<DateTime?> philomenaTagImageDate(
 /// so a burst of lookups (the Pools page used to fire ~100 at once)
 /// spreads out instead of tripping the limit.
 DateTime _lastPhilomenaSearch = DateTime.fromMillisecondsSinceEpoch(0);
-Future<void> _philomenaSearchChain = Future.value();
+final List<({bool background, Completer<void> completer})>
+_philomenaSearchQueue = [];
+bool _philomenaSearchPacing = false;
 
-Future<void> philomenaSearchSlot() {
-  final Future<void> slot = _philomenaSearchChain.then((_) async {
-    final Duration wait = _lastPhilomenaSearch
-        .add(const Duration(milliseconds: 500))
-        .difference(DateTime.now());
-    if (wait > Duration.zero) {
-      await Future<void>.delayed(wait);
+/// Takes the next paced search slot. Foreground searches (the page
+/// the user opened) always jump ahead of queued background work
+/// (pool-date fill, pool covers): the Pools page can queue ~150
+/// background lookups, and FIFO pacing made opening a series wait
+/// behind all of them — a grey skeleton for over a minute. The
+/// 500 ms spacing itself never changes, so the rate limit holds.
+Future<void> philomenaSearchSlot({bool background = false}) {
+  final Completer<void> completer = Completer<void>();
+  _philomenaSearchQueue.add((background: background, completer: completer));
+  unawaited(_pacePhilomenaSearches());
+  return completer.future;
+}
+
+Future<void> _pacePhilomenaSearches() async {
+  if (_philomenaSearchPacing) return;
+  _philomenaSearchPacing = true;
+  try {
+    while (_philomenaSearchQueue.isNotEmpty) {
+      final int foreground = _philomenaSearchQueue.indexWhere(
+        (entry) => !entry.background,
+      );
+      final entry = _philomenaSearchQueue.removeAt(
+        foreground >= 0 ? foreground : 0,
+      );
+      final Duration wait = _lastPhilomenaSearch
+          .add(const Duration(milliseconds: 500))
+          .difference(DateTime.now());
+      if (wait > Duration.zero) {
+        await Future<void>.delayed(wait);
+      }
+      _lastPhilomenaSearch = DateTime.now();
+      entry.completer.complete();
     }
-    _lastPhilomenaSearch = DateTime.now();
-  });
-  _philomenaSearchChain = slot;
-  return slot;
+  } finally {
+    _philomenaSearchPacing = false;
+  }
 }
 
 /// Delay before retrying a failed Philomena request.

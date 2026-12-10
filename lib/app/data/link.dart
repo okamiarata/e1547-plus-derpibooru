@@ -555,6 +555,11 @@ class SoFurryLinkParser extends LinkParser {
         ),
         host: 'https://sofurry.com',
       ),
+      'folder' when parsed.handle != null && parsed.folderId != null => Link(
+        type: LinkType.pool,
+        id: parsed.url,
+        host: 'https://sofurry.com',
+      ),
       'user' when parsed.handle != null => Link(
         type: LinkType.user,
         id: parsed.handle,
@@ -600,6 +605,26 @@ extension LinkOnTapExtension on LinkParser {
               PostsPage(params: PostParams(tags: result.query?['tags'])),
         );
       case LinkType.pool:
+        if (result.id is String) {
+          final FurAffinityFolder? folder = parseFurAffinityFolderUrl(
+            result.id! as String,
+            title: result.query?['title'],
+          );
+          if (folder != null) {
+            return navWrapper(
+              (context) => FurAffinityFolderPoolPage(folder: folder),
+            );
+          }
+          final SoFurryFolderPool? sfFolder = parseSoFurryFolderUrl(
+            result.id! as String,
+            title: result.query?['title'],
+          );
+          if (sfFolder != null) {
+            return navWrapper(
+              (context) => SoFurryFolderPoolPage(folder: sfFolder),
+            );
+          }
+        }
         int? id = result.id as int?;
         if (id != null) {
           return navWrapper((context) => PoolLoadingPage(id));
@@ -724,6 +749,15 @@ class FurAffinityLinkParser extends LinkParser {
           host: 'https://furaffinity.net',
         );
       }
+    }
+    final FurAffinityFolder? folder = parseFurAffinityFolderUrl(link.trim());
+    if (folder != null) {
+      return Link(
+        type: LinkType.pool,
+        id: folder.url,
+        query: {'title': folder.title},
+        host: 'https://furaffinity.net',
+      );
     }
     if (seg.length >= 2 &&
         (seg[0] == 'user' || seg[0] == 'gallery' || seg[0] == 'favorites')) {

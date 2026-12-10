@@ -169,6 +169,23 @@ String? _elementMedia(Element element, String pageUrl) {
 List<String> _mediaIn(Element root, String pageUrl) {
   final List<String> media = [];
   final Set<String> seen = {};
+  // Cards that paint their cover as a CSS background (no
+  // <img>) still carry readable media in the style.
+  for (final Element element in root.querySelectorAll('[style]')) {
+    if (_isChromeElement(element)) continue;
+    final String style = element.attributes['style'] ?? '';
+    for (final RegExpMatch match in RegExp(
+      r'''background(?:-image)?\s*:[^;]*url\(\s*["']?([^"')]+)''',
+    ).allMatches(style)) {
+      final String? url = _absolutize(match.group(1), pageUrl);
+      if (url != null &&
+          _isMediaUrl(url) &&
+          !_isChromeImage(url) &&
+          seen.add(url)) {
+        media.add(url);
+      }
+    }
+  }
   for (final Element element in root.querySelectorAll('img, video, source')) {
     final String? url = _elementMedia(element, pageUrl);
     if (url == null) continue;
@@ -460,14 +477,142 @@ List<Map<String, dynamic>> _embeddedJsonMaps(Document doc) {
   for (final Element script in doc.querySelectorAll('script')) {
     final String type = (script.attributes['type'] ?? '').toLowerCase();
     final String id = script.attributes['id'] ?? '';
-    if (!type.contains('json') && id != '__NEXT_DATA__') continue;
-    try {
-      collect(jsonDecode(script.text), 0);
-    } on Object catch (_) {
-      // A malformed embedded blob never breaks the HTML cards.
+    if (type.contains('json') || id == '__NEXT_DATA__') {
+      try {
+        collect(jsonDecode(script.text), 0);
+      } on Object catch (_) {
+        // A malformed embedded blob never breaks the HTML cards.
+      }
+      continue;
+    }
+    // Next.js RSC flight payloads (Commissions.gg listings,
+    // phone evidence 2026-12-09: the served page answered
+    // with no readable listings because the cards live only
+    // in self.__next_f.push chunks, not JSON scripts or
+    // HTML anchors). Decode each pushed string and collect
+    // the listing-shaped objects inside it.
+    if (script.text.contains('__next_f')) {
+      for (final String flight in _rscFlightStrings(script.text)) {
+        for (final Map<String, dynamic> map in _flightListingMaps(flight)) {
+          collect(map, 0);
+        }
+      }
     }
   }
   return maps;
+}
+
+/// The string chunks of `self.__next_f.push([1,"..."])`
+/// RSC flight scripts, JSON-decoded back to flight text.
+List<String> _rscFlightStrings(String script) {
+  final List<String> out = [];
+  int index = 0;
+  while (true) {
+    final int push = script.indexOf('__next_f.push', index);
+    if (push < 0) break;
+    final int quote = script.indexOf('"', push);
+    if (quote < 0) break;
+    int end = quote + 1;
+    while (end < script.length) {
+      final String ch = script[end];
+      if (ch == r'\') {
+        end += 2;
+        continue;
+      }
+      if (ch == '"') break;
+      end++;
+    }
+    if (end >= script.length) break;
+    try {
+      final Object? decoded = jsonDecode(script.substring(quote, end + 1));
+      if (decoded is String && decoded.isNotEmpty) out.add(decoded);
+    } on Object catch (_) {
+      // A malformed chunk never breaks the rest.
+    }
+    index = end + 1;
+  }
+  return out;
+}
+
+/// Listing-shaped objects inside one RSC flight chunk: the
+/// enclosing JSON object of each `detailId`/`_id` key that
+/// also carries a title or media field. Flight rows are not
+/// plain JSON documents, so objects are recovered by
+/// balanced-brace expansion around the key.
+List<Map<String, dynamic>> _flightListingMaps(String flight) {
+  final List<Map<String, dynamic>> out = [];
+  final Set<String> seen = {};
+  int searchFrom = 0;
+  int found = 0;
+  while (found < 200) {
+    final int keyAt = flight.indexOf('"detailId"', searchFrom);
+    final int idAt = flight.indexOf('"_id"', searchFrom);
+    final int at = keyAt < 0
+        ? idAt
+        : idAt < 0
+        ? keyAt
+        : (keyAt < idAt ? keyAt : idAt);
+    if (at < 0) break;
+    searchFrom = at + 4;
+    // Candidate enclosing objects, nearest brace first.
+    final List<int> starts = [];
+    for (int i = at - 1; i >= 0 && i > at - 6000 && starts.length < 12; i--) {
+      if (flight[i] == '{') starts.add(i);
+    }
+    for (final int start in starts) {
+      final String? objectText = _balancedObject(flight, start);
+      if (objectText == null || objectText.length > 20000) continue;
+      if (!seen.add(objectText)) continue;
+      try {
+        final Object? decoded = jsonDecode(objectText);
+        if (decoded is Map) {
+          final Map<String, dynamic> map = decoded.cast<String, dynamic>();
+          final bool listingShaped =
+              map.containsKey('detailId') ||
+              (map.containsKey('_id') &&
+                  (map.containsKey('title') ||
+                      map.containsKey('image') ||
+                      map.containsKey('images') ||
+                      map.containsKey('thumbnail')));
+          if (listingShaped) {
+            out.add(map);
+            found++;
+            break;
+          }
+        }
+      } on Object catch (_) {
+        // Not a standalone object; try the next brace out.
+      }
+    }
+  }
+  return out;
+}
+
+/// The balanced `{...}` starting at [start], string-aware,
+/// or null when it never closes.
+String? _balancedObject(String text, int start) {
+  int depth = 0;
+  bool inString = false;
+  for (int i = start; i < text.length; i++) {
+    final String ch = text[i];
+    if (inString) {
+      if (ch == r'\') {
+        i++;
+      } else if (ch == '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch == '"') {
+      inString = true;
+    } else if (ch == '{') {
+      depth++;
+    } else if (ch == '}') {
+      depth--;
+      if (depth == 0) return text.substring(start, i + 1);
+    }
+  }
+  return null;
 }
 
 String? _stringField(Map<String, dynamic> map, List<String> keys) {
@@ -547,7 +692,13 @@ Post? _postFromEmbeddedMap(
   ]);
   detail = _absolutize(detail, pageUrl);
   if (detail == null && source.id == CustomHostSourceId.commissionsGg) {
-    final String? detailId = _stringField(map, const ['detailId', 'id']);
+    final String? detailId = _stringField(map, const [
+      'detailId',
+      'id',
+      '_id',
+      'listingId',
+      'serviceId',
+    ]);
     final String? username = _stringField(map, const [
       'username',
       'handle',
@@ -575,6 +726,8 @@ Post? _postFromEmbeddedMap(
     'preview',
     'previewImage',
     'media',
+    'images',
+    'thumbnails',
     'file',
     'src',
   ]) {

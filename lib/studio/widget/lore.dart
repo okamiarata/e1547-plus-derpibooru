@@ -41,7 +41,10 @@ LoreEntry loreEntryFromWikiArticle(WikiArticle article) {
 /// MLP Wiki) or links to external wikis (Fandom, WikiFur, D&D
 /// Beyond…); [LoreSource] records which, per entry.
 class LoreWikiPage extends StatefulWidget {
-  const LoreWikiPage({super.key});
+  const LoreWikiPage({super.key, this.autoAdd = false});
+
+  /// Open the add menu on arrival (Fiction Home selector).
+  final bool autoAdd;
 
   @override
   State<LoreWikiPage> createState() => _LoreWikiPageState();
@@ -66,6 +69,11 @@ class _LoreWikiPageState extends State<LoreWikiPage> {
   void initState() {
     super.initState();
     StudioRepository.version.addListener(_refresh);
+    if (widget.autoAdd) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _showAddMenu(context);
+      });
+    }
   }
 
   @override

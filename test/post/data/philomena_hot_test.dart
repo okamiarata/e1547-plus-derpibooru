@@ -42,4 +42,24 @@ void main() {
     ));
     expect(philomenaHotWindowFromTags('pony'), isNull);
   });
+
+  test('foreground Philomena search jumps queued background work', () async {
+    final List<String> order = [];
+    Future<void> slot(String name, {bool background = false}) async {
+      await philomenaSearchSlot(background: background);
+      order.add(name);
+    }
+
+    await Future.wait([
+      slot('background-1', background: true),
+      slot('background-2', background: true),
+      slot('background-3', background: true),
+      slot('background-4', background: true),
+      slot('foreground'),
+    ]);
+    // The first background slot may already be pacing; the
+    // foreground search must not wait behind the rest of the queue.
+    expect(order.indexOf('foreground'), lessThan(3));
+    expect(order.last, 'background-4');
+  });
 }

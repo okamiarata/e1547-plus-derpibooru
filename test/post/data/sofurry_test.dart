@@ -42,6 +42,13 @@ void main() {
       expect(soFurrySearchQuery('fav:somewolf').kind, SoFurryQueryKind.likes);
       final folder = soFurrySearchQuery('folder:somewolf/abc123');
       expect(folder.kind, SoFurryQueryKind.folder);
+      final SoFurryFolderPool? parsed = parseSoFurryFolderUrl(
+        'https://sofurry.com/u/magwrites/gallery?folder=dePdxN9e',
+        title: 'Emily Shaw',
+      );
+      expect(parsed?.title, 'Emily Shaw');
+      expect(parsed?.username, 'magwrites');
+      expect(parsed?.poolKey, 'sf-folder:magwrites:dePdxN9e');
       expect(folder.handle, 'somewolf');
       expect(folder.folderId, 'abc123');
       expect(soFurrySearchQuery('id:nKr2zXXm').submissionId, 'nKr2zXXm');
@@ -363,7 +370,17 @@ void main() {
       expect(posts.first.ext, 'txt');
       expect(posts.first.rating, Rating.q);
       expect(posts.first.description, contains('Once upon a time.'));
-      expect(posts.first.description, contains('folder:somewolf/fold1'));
+      expect(posts.first.description, isNot(contains('folder:somewolf')));
+      // Folder is a synthetic pool by name, never a hashed
+      // numeric pool id (the #898628302 warning tile).
+      expect(posts.first.pools, isEmpty);
+      final SoFurryFolderPool folder = soFurryFoldersForPost(
+        posts.first.id,
+      ).single;
+      expect(folder.title, 'My Novel');
+      expect(folder.username, 'somewolf');
+      expect(folder.poolKey, 'sf-folder:somewolf:fold1');
+      expect(folder.url, 'https://sofurry.com/u/somewolf/gallery?folder=fold1');
       expect(posts.first.relationships.hasChildren, isTrue);
       expect(posts.last.relationships.parentId, posts.first.id);
       expect(isSoFurryPartialPost(posts.first), isFalse);
@@ -569,6 +586,54 @@ void main() {
         expect(adapter.requests.last.uri.queryParameters['folder_id'], 'fold1');
       },
     );
+
+    test('folder pool loader pages and reverses to chapter order', () async {
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) =>
+              options.uri.path == '/api/profile' &&
+              options.uri.queryParameters['page'] == '0',
+          (_) => _json({
+            'submissions': {
+              'data': [item('chap2')],
+              'hasNextPage': true,
+            },
+          }),
+        ),
+        (
+          (options) =>
+              options.uri.path == '/api/profile' &&
+              options.uri.queryParameters['page'] == '1',
+          (_) => _json({
+            'submissions': {
+              'data': [item('chap1')],
+              'hasNextPage': false,
+            },
+          }),
+        ),
+        (
+          (options) => options.uri.path == '/api/profile',
+          (_) => _json({
+            'submissions': {'data': <Object?>[], 'hasNextPage': false},
+          }),
+        ),
+      ]);
+      final result = await client(adapter).soFurryFolderPool(
+        folder: const SoFurryFolderPool(
+          id: 'dePdxN9e',
+          username: 'magwrites',
+          title: 'Emily Shaw',
+          url: 'https://sofurry.com/u/magwrites/gallery?folder=dePdxN9e',
+        ),
+      );
+      expect(result.folder.title, 'Emily Shaw');
+      expect(result.folder.count, 2);
+      expect(result.folder.cover, contains('chap1'));
+      expect(
+        result.posts.map((post) => post.sources.first),
+        containsAllInOrder([contains('/s/chap1'), contains('/s/chap2')]),
+      );
+    });
 
     test('guest home and plain search hit browse/search JSON', () async {
       final _FakeAdapter adapter = _FakeAdapter([
