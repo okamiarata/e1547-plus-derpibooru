@@ -244,25 +244,13 @@ class CommentClient {
           ? null
           : parseDeviantArtLink(canonical)?.username;
       if (author != null && author.isNotEmpty) {
-        for (int offset = 0; offset < 200; offset += 50) {
-          final result = await api.galleryAll(
-            username: author,
-            offset: offset,
-            limit: 50,
-            cancelToken: cancelToken,
-          );
-          for (final Map<String, dynamic> item in result.results) {
-            final int? id = parseDeviantArtLink(
-              item['url']?.toString() ?? '',
-            )?.deviationId;
-            final String? itemUuid = item['deviationid']?.toString();
-            if (id != null && itemUuid != null && itemUuid.isNotEmpty) {
-              registerDeviantArtDeviationUuid(id, itemUuid);
-            }
-          }
-          uuid = deviantArtDeviationUuid(postId);
-          if (uuid != null || !result.hasMore) break;
-        }
+        uuid = await api.resolveDeviationUuid(
+          username: author,
+          numericId: postId,
+          maxPages: 4,
+          canonicalUrl: canonical,
+          cancelToken: cancelToken,
+        );
       }
     }
     if (uuid == null) {

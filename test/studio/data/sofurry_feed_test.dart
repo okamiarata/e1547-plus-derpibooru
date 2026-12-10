@@ -113,6 +113,82 @@ void main() {
     ]);
     expect(requests.first.uri.path, '/feed.data');
     expect(requests.first.uri.queryParameters['tab'], 'submissions');
+    expect(
+      requests.first.uri.queryParameters['_routes'],
+      'features/feed/routes/feed',
+    );
+    expect(requests.first.uri.queryParameters.containsKey('page'), isFalse);
+    expect(requests.first.uri.queryParameters.containsKey('per_page'), isFalse);
+    expect(requests.last.uri.queryParameters['page'], '2');
+    expect(requests.first.headers['cookie'], 'session=1');
+    expect(requests.first.headers['authorization'], isNull);
+  });
+
+  test('category payload prefers submissions over followingPreview', () {
+    final items = soFurryFeedItemsFromPayload({
+      'features/feed/routes/feed': {
+        'data': {
+          'tab': 'submissions',
+          'category': 'writing',
+          'followingPreview': [item('preview1'), item('preview2')],
+          'submissions': {
+            'data': [item('writing1')],
+            'total': 1,
+            'perPage': 100,
+            'currentPage': 1,
+            'lastPage': 1,
+          },
+        },
+      },
+    }, variant: soFurryFeedVariants.firstWhere((v) => v.id == 'writing'));
+    // followingPreview in the real payload is a bare list;
+    // either shape must not replace the filtered list.
+    expect(items.map((e) => e.link), ['https://sofurry.com/s/writing1']);
+  });
+
+  test('all/activity payload maps statuses, not followingPreview', () {
+    final items = soFurryFeedItemsFromPayload({
+      'data': [
+        {
+          'id': 'status1',
+          'type': 'submission_post',
+          'text': 'New work',
+          'adult': true,
+          'createdAt': '2026-12-10T10:00:00Z',
+          'user': {'handle': 'somewolf', 'username': 'Some Wolf'},
+          'linkedSubmission': {
+            'id': 'act111',
+            'title': 'Activity work',
+            'thumbnailUrl': 'https://sofurryfiles.com/thumb/act111.webp',
+            'category': 'Artwork',
+          },
+        },
+      ],
+      'page': 1,
+      'hasNextPage': true,
+    }, variant: soFurryFeedVariants.firstWhere((v) => v.id == 'all'));
+    expect(items, hasLength(1));
+    expect(items.single.link, 'https://sofurry.com/s/act111');
+    expect(items.single.title, 'Activity work');
+    expect(items.single.summary, 'by somewolf');
+    expect(items.single.nsfw, isTrue);
+    expect(items.single.feedUrl, 'sofurry://feed/all');
+  });
+
+  test('fetch all/activity pages /api/feed, deduped', () async {
+    final List<RequestOptions> requests = [];
+    final Dio dio = Dio()..httpClientAdapter = _ActivityAdapter(requests);
+    final items = await fetchSoFurryFeed(
+      cookie: 'session=1',
+      variant: soFurryFeedVariants.firstWhere((v) => v.id == 'all'),
+      dio: dio,
+    );
+    expect(items.map((e) => e.link), [
+      'https://sofurry.com/s/act111',
+      'https://sofurry.com/s/act222',
+    ]);
+    expect(requests.map((r) => r.uri.path), ['/api/feed', '/api/feed']);
+    expect(requests.map((r) => r.uri.queryParameters['page']), ['1', '2']);
     expect(requests.first.headers['cookie'], 'session=1');
     expect(requests.first.headers['authorization'], isNull);
   });
@@ -139,6 +215,58 @@ void main() {
       'SoFurry feed — Writing',
     );
   });
+}
+
+class _ActivityAdapter implements HttpClientAdapter {
+  _ActivityAdapter(this.requests);
+
+  final List<RequestOptions> requests;
+
+  Map<String, dynamic> status(String id) => {
+    'id': 'status-$id',
+    'type': 'submission_post',
+    'text': 'Work $id',
+    'adult': false,
+    'createdAt': '2026-12-10T10:00:00Z',
+    'user': {'handle': 'somewolf'},
+    'linkedSubmission': {
+      'id': id,
+      'title': 'Work $id',
+      'thumbnailUrl': 'https://sofurryfiles.com/thumb/$id.webp',
+      'category': 'Artwork',
+    },
+  };
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<List<int>>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    requests.add(options);
+    final String page = options.uri.queryParameters['page'] ?? '1';
+    final body = page == '1'
+        ? {
+            'data': [status('act111')],
+            'page': 1,
+            'hasNextPage': true,
+          }
+        : {
+            'data': [status('act111'), status('act222')],
+            'page': 2,
+            'hasNextPage': false,
+          };
+    return ResponseBody.fromString(
+      jsonEncode(body),
+      200,
+      headers: {
+        Headers.contentTypeHeader: ['application/json'],
+      },
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
 }
 
 class _Adapter implements HttpClientAdapter {

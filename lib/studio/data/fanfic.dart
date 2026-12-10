@@ -473,23 +473,30 @@ List<JournalBlock> deviantArtLiteratureBlocksFromPayload(Object? payload) {
           consider(entry.value);
         }
         // text_content.body / .html are editor documents.
-        if (key == 'textcontent' && entry.value is Map) {
-          final Map<dynamic, dynamic> tc = entry.value as Map;
-          for (final String inner in const [
-            'body',
-            'html',
-            'text',
-            'content',
-            'markup',
-            'features',
-          ]) {
-            final Object? doc = tc[inner];
-            if (doc is Map) {
-              consider(doc['markup']);
-              consider(doc['features']);
-              consider(doc);
-            } else {
-              consider(doc);
+        // The whole text_content value is also a candidate:
+        // some routes serve it as a bare HTML/editor string,
+        // and flattening a map walks only its body-bearing
+        // children, never the excerpt.
+        if (key == 'textcontent') {
+          consider(entry.value);
+          if (entry.value is Map) {
+            final Map<dynamic, dynamic> tc = entry.value as Map;
+            for (final String inner in const [
+              'body',
+              'html',
+              'text',
+              'content',
+              'markup',
+              'features',
+            ]) {
+              final Object? doc = tc[inner];
+              if (doc is Map) {
+                consider(doc['markup']);
+                consider(doc['features']);
+                consider(doc);
+              } else {
+                consider(doc);
+              }
             }
           }
         }
@@ -551,6 +558,19 @@ String deviantArtFlattenEditorText(String raw) {
             for (final Object? child in content) {
               walk(child);
             }
+          }
+          // Current tiptap markup wraps the doc:
+          // {"version":1,"document":{"type":"doc",...}}.
+          // The bare-doc shape alone flattened to nothing,
+          // which kept real literature metadata-only.
+          for (final String wrapper in const [
+            'document',
+            'children',
+            'body',
+            'html',
+          ]) {
+            final Object? child = node[wrapper];
+            if (child is Map || child is List) walk(child);
           }
           // Draft.js block.
           if (node['text'] is String && node.containsKey('key')) {
@@ -615,8 +635,9 @@ String? parseDeviantArtDeviationUrl(String input) {
   final List<String> segments = uri.pathSegments
       .where((segment) => segment.isNotEmpty)
       .toList();
-  if (segments.length >= 3 && segments[1] == 'art') {
-    return 'https://www.deviantart.com/${segments[0]}/art/${segments[2]}';
+  if (segments.length >= 3 &&
+      (segments[1] == 'art' || segments[1] == 'journal')) {
+    return 'https://www.deviantart.com/${segments[0]}/${segments[1]}/${segments[2]}';
   }
   return null;
 }
@@ -1554,66 +1575,71 @@ List<JournalBlock> deviantArtLiteratureBlocksFromHtml(String html) {
     }
   }
 
-  // Embedded app state: __INITIAL_STATE__ JSON (possibly
-  // JSON.parse("...")-wrapped) carries the deviation body
-  // under html/body/text fields.
-  void collect(Object? value, int depth) {
-    if (depth > 14) return;
+  // Embedded app state: __INITIAL_STATE__ carries the body
+  // at @@entities.deviation.<id>.textContent.html.markup
+  // (HAR 2026-12-10, Something-Marshmallow). The state is a
+  // JS-string JSON.parse payload after the i18n bundle, so
+  // every payload is decoded; comment and description text
+  // in the same state must never stand in for the body.
+  void collect(Object? value, int depth, List<String> path) {
+    if (depth > 16) return;
     if (value is Map) {
       for (final MapEntry<dynamic, dynamic> entry in value.entries) {
-        final String key = '${entry.key}'.toLowerCase().replaceAll('_', '');
-        if (const {
-          'html',
-          'body',
-          'text',
-          'content',
-          'journaltext',
-          'literaturetext',
-          'deviationtext',
-          'markup',
-          'features',
-        }.contains(key)) {
+        final String rawKey = '${entry.key}';
+        final String key = rawKey.toLowerCase().replaceAll('_', '');
+        final List<String> childPath = [...path, key];
+        final bool excluded = childPath.any(
+          (segment) =>
+              segment.contains('comment') ||
+              segment == 'descriptiontext' ||
+              segment == 'excerpt' ||
+              segment.contains('authsession'),
+        );
+        if (!excluded &&
+            const {
+              'html',
+              'body',
+              'text',
+              'content',
+              'textcontent',
+              'journaltext',
+              'literaturetext',
+              'deviationtext',
+              'markup',
+              'features',
+            }.contains(key)) {
           consider(entry.value);
         }
-        collect(entry.value, depth + 1);
+        if (!excluded) collect(entry.value, depth + 1, childPath);
       }
     } else if (value is List) {
       for (final Object? item in value) {
-        collect(item, depth + 1);
+        collect(item, depth + 1, path);
       }
     }
   }
 
+  for (final Object? payload in deviantArtPageStatePayloads(html)) {
+    collect(payload, 0, const []);
+  }
+  // Direct-assignment state (`__INITIAL_STATE__ = {...};`)
+  // and __NEXT_DATA__-style JSON scripts.
   for (final dom.Element script in document.querySelectorAll('script')) {
-    final String text = script.text;
+    final String text = script.text.trim();
     if (!text.contains('INITIAL_STATE') &&
         !text.contains('__NEXT_DATA__') &&
-        !text.contains('deviation') &&
-        !text.contains('text_content') &&
         !text.contains('textContent')) {
       continue;
     }
-    final RegExpMatch? wrapped = RegExp(
-      r'JSON\.parse\(("(?:[^"\\]|\\.)*")\)',
-    ).firstMatch(text);
     final int firstBrace = text.indexOf('{');
     final int lastBrace = text.lastIndexOf('}');
-    final List<String> candidates = [
-      if (wrapped != null) wrapped.group(1)!,
-      if (firstBrace >= 0) text.substring(firstBrace),
-      // Direct assignment state ends in `};`, which is not
-      // JSON as-is; the brace-to-brace slice is.
-      if (firstBrace >= 0 && lastBrace > firstBrace)
-        text.substring(firstBrace, lastBrace + 1),
-    ];
-    for (final String candidate in candidates) {
-      try {
-        Object? decoded = jsonDecode(candidate);
-        if (decoded is String) decoded = jsonDecode(decoded);
-        collect(decoded, 0);
-      } on Object {
-        // Malformed state never breaks the DOM candidates.
-      }
+    if (firstBrace < 0 || lastBrace <= firstBrace) continue;
+    try {
+      Object? decoded = jsonDecode(text.substring(firstBrace, lastBrace + 1));
+      if (decoded is String) decoded = jsonDecode(decoded);
+      collect(decoded, 0, const []);
+    } on Object {
+      // Malformed state never breaks the DOM candidates.
     }
   }
 
@@ -2110,7 +2136,10 @@ class FanficClient {
   /// Public HTML through plain HTTP, then the hidden WebView
   /// document reader (the real browser on the phone). Null
   /// when both refuse — never a fake body.
-  Future<String?> _fetchHtml(String url) async {
+  Future<String?> _fetchHtml(String url) async =>
+      await _fetchPlainHtml(url) ?? await _fetchWebViewHtml(url);
+
+  Future<String?> _fetchPlainHtml(String url) async {
     try {
       final Response<String> response = await _dio.get<String>(
         url,
@@ -2135,15 +2164,19 @@ class FanficClient {
     } on DioException {
       // Fall through to the WebView reader.
     }
+    return null;
+  }
+
+  Future<String?> _fetchWebViewHtml(String url) async {
     final WebsiteDocumentReader? reader = websiteDocumentReader;
     if (reader == null) return null;
     try {
       final Uri uri = Uri.parse(url);
-      final String? html = await reader(
+      final String html = await reader(
         host: '${uri.scheme}://${uri.host}',
         url: url,
       );
-      if (html == null || html.isEmpty) return null;
+      if (html.isEmpty) return null;
       if (html.toLowerCase().contains('just a moment')) return null;
       return html;
     } on Object {
@@ -2151,27 +2184,72 @@ class FanficClient {
     }
   }
 
+  /// Safe one-token diagnostic for a failed DeviantArt route:
+  /// status/error names and exception types only, never a
+  /// token, cookie, URL or response body.
+  static String _deviantArtRouteDiagnostic(Object error) {
+    String clean(String? value) =>
+        (value ?? '').replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '');
+    if (error is DeviantArtSessionExpiredException) {
+      return 'session-expired';
+    }
+    if (error is DeviantArtException) {
+      final String name = clean(error.error);
+      final int? status = error.statusCode;
+      if (status != null && name.isNotEmpty) return 'http-$status-$name';
+      if (status != null) return 'http-$status';
+      return name.isEmpty ? 'api-error' : name;
+    }
+    if (error is DioException) {
+      final int? status = error.response?.statusCode;
+      return status == null ? 'network-${error.type.name}' : 'http-$status';
+    }
+    return clean('${error.runtimeType}');
+  }
+
   /// Served-HTML body fallback for DeviantArt literature:
   /// plain HTTP, then the WebView document reader (which can
-  /// carry the website session). Returns [story] with real
-  /// chapter blocks, or with [note] when the page itself
-  /// serves no body.
+  /// carry the website session). A plain-HTTP shell without
+  /// a body must not block the WebView route. Returns
+  /// [story] with real chapter blocks, or with [note] plus
+  /// safe per-route diagnostics when no route serves a body.
   Future<FanficStory> _deviantArtHtmlFallback(
     FanficStory story,
     String url,
     String note, {
     List<String>? tags,
     String? synopsis,
+    List<String>? diagnostics,
   }) async {
-    final String? html = await _fetchHtml(url);
-    final List<JournalBlock> blocks = html == null
-        ? const []
-        : deviantArtLiteratureBlocksFromHtml(html);
+    final List<String> routes = diagnostics ?? <String>[];
+    List<JournalBlock> blocks = const [];
+    final String? plainHtml = await _fetchPlainHtml(url);
+    if (plainHtml == null) {
+      routes.add('page-http=unavailable');
+    } else {
+      blocks = deviantArtLiteratureBlocksFromHtml(plainHtml);
+      routes.add(blocks.isEmpty ? 'page-http=no-body' : 'page-http=body');
+    }
+    if (blocks.isEmpty) {
+      if (websiteDocumentReader == null) {
+        routes.add('page-webview=unavailable');
+      } else {
+        final String? webViewHtml = await _fetchWebViewHtml(url);
+        if (webViewHtml == null) {
+          routes.add('page-webview=unavailable');
+        } else {
+          blocks = deviantArtLiteratureBlocksFromHtml(webViewHtml);
+          routes.add(
+            blocks.isEmpty ? 'page-webview=no-body' : 'page-webview=body',
+          );
+        }
+      }
+    }
     if (blocks.isEmpty) {
       return story.copyWith(
         tags: tags ?? story.tags,
         synopsis: synopsis ?? story.synopsis,
-        contentNote: note,
+        contentNote: '$note Diagnostic: ${routes.join('; ')}.',
       );
     }
     final int words = _wordCountOfBlocks(blocks);
@@ -2211,7 +2289,9 @@ class FanficClient {
     }
     FanficStory story = deviantArtFanficFromOEmbed(decoded, url: url);
     final DeviantArtSessionStore? store = sessions.deviantArt;
+    final List<String> diagnostics = <String>[];
     if (store == null || !store.hasSession) {
+      diagnostics.add('session=no');
       return _deviantArtHtmlFallback(
         story,
         url,
@@ -2219,8 +2299,10 @@ class FanficClient {
         'saved in Gallery (official API) or a page that '
         'serves its body. Without either this imports as '
         'metadata + link — no second login is asked here.',
+        diagnostics: diagnostics,
       );
     }
+    diagnostics.add('session=yes');
     try {
       final DeviantArtApiClient api = DeviantArtApiClient(
         dio: _dio,
@@ -2233,15 +2315,17 @@ class FanficClient {
           ? null
           : deviantArtDeviationUuid(numericId);
       if (uuid == null && numericId != null && username.isNotEmpty) {
-        uuid = await _resolveDeviantArtUuid(api, username, numericId);
+        uuid = await _resolveDeviantArtUuid(api, username, numericId, url);
       }
+      diagnostics.add(uuid == null ? 'uuid=no' : 'uuid=yes');
       if (uuid == null) {
         return _deviantArtHtmlFallback(
           story,
           url,
           'The saved DeviantArt session could not locate '
-          'this deviation in the author gallery and the '
+          'this deviation in the author gallery/journals/page and the '
           'page served no body; it imports as metadata + link.',
+          diagnostics: diagnostics,
         );
       }
       registerDeviantArtDeviationUuid(numericId!, uuid);
@@ -2265,15 +2349,19 @@ class FanficClient {
           if (description.isNotEmpty) synopsis = description;
           blocks = deviantArtLiteratureBlocksFromPayload(metadata);
         }
-      } on Object {
+        diagnostics.add(blocks.isEmpty ? 'metadata=no-body' : 'metadata=body');
+      } on Object catch (error) {
         // Metadata is enrichment only; body routes follow.
+        diagnostics.add('metadata=${_deviantArtRouteDiagnostic(error)}');
       }
       if (blocks.isEmpty) {
         try {
           final Map<String, dynamic> content = await api.deviationContent(uuid);
           blocks = deviantArtLiteratureBlocksFromPayload(content);
-        } on Object {
+          diagnostics.add(blocks.isEmpty ? 'content=no-body' : 'content=body');
+        } on Object catch (error) {
           // Fall through to the deviation object itself.
+          diagnostics.add('content=${_deviantArtRouteDiagnostic(error)}');
         }
       }
       if (blocks.isEmpty) {
@@ -2283,8 +2371,12 @@ class FanficClient {
         try {
           final Map<String, dynamic> deviation = await api.deviation(uuid);
           blocks = deviantArtLiteratureBlocksFromPayload(deviation);
-        } on Object {
+          diagnostics.add(
+            blocks.isEmpty ? 'deviation=no-body' : 'deviation=body',
+          );
+        } on Object catch (error) {
           // Page HTML fallback below is the last route.
+          diagnostics.add('deviation=${_deviantArtRouteDiagnostic(error)}');
         }
       }
       if (blocks.isEmpty) {
@@ -2296,6 +2388,7 @@ class FanficClient {
           'imports as metadata + link.',
           tags: tags,
           synopsis: cleanImportedDescription(synopsis),
+          diagnostics: diagnostics,
         );
       }
       final int words = _wordCountOfBlocks(blocks);
@@ -2306,12 +2399,14 @@ class FanficClient {
         chapters: [story.chapters.first.copyWith(blocks: blocks, words: words)],
       );
     } on Object catch (error) {
+      diagnostics.add('api=${_deviantArtRouteDiagnostic(error)}');
       return _deviantArtHtmlFallback(
         story,
         url,
         'DeviantArt text could not be fetched with the '
-        'saved Gallery session ($error) or the page; it '
+        'saved Gallery session or the page; it '
         'imports as metadata + link.',
+        diagnostics: diagnostics,
       );
     } finally {
       await sessions.flush?.call();
@@ -2325,26 +2420,12 @@ class FanficClient {
     DeviantArtApiClient api,
     String username,
     int numericId,
-  ) async {
-    int offset = 0;
-    for (int page = 0; page < 20; page++) {
-      final result = await api.galleryAll(
-        username: username,
-        offset: offset,
-        limit: 50,
-      );
-      for (final Map<String, dynamic> deviation in result.results) {
-        final String? url = deviation['url']?.toString();
-        final int? id = url == null
-            ? null
-            : parseDeviantArtLink(url)?.deviationId;
-        if (id == numericId) return deviation['deviationid']?.toString();
-      }
-      if (!result.hasMore || result.results.isEmpty) break;
-      offset = result.nextOffset ?? offset + result.results.length;
-    }
-    return null;
-  }
+    String url,
+  ) => api.resolveDeviationUuid(
+    username: username,
+    numericId: numericId,
+    canonicalUrl: url,
+  );
 
   Future<FanficStory> _fetchSoFurry(String submissionId) async {
     SoFurrySession? session;
@@ -2652,6 +2733,33 @@ class FanficClient {
         final List<FanficSearchResult> results = deviantArtSearchResultsFromApi(
           result.results,
         );
+        // Journals are the second DeviantArt literature kind
+        // and browseLiterature cannot see them. Supplement
+        // with one journal-scoped RSS page, de-duplicated by
+        // deviation id so normal literature never doubles.
+        try {
+          final Response<String> rssResponse = await _dio.get<String>(
+            '$deviantArtRssBase/rss.xml',
+            queryParameters: {
+              'type': 'deviation',
+              'q':
+                  'sort:time ${deviantArtSearchQuery('$terms journal').q} '
+                  'meta:all',
+              'offset': (page - 1) * deviantArtRssPageSize,
+            },
+            options: Options(responseType: ResponseType.plain),
+          );
+          final Set<String> seen = results.map((r) => r.externalId).toSet();
+          for (final FanficSearchResult journal
+              in deviantArtSearchResultsFromRss(rssResponse.data ?? '')) {
+            if (journal.url.contains('/journal/') &&
+                seen.add(journal.externalId)) {
+              results.add(journal);
+            }
+          }
+        } on Object {
+          // Literature results still stand on their own.
+        }
         if (results.isNotEmpty) {
           return (results: results, hasMore: result.hasMore);
         }
@@ -2662,20 +2770,25 @@ class FanficClient {
       }
     }
     // Guest RSS has no category scope: walk several 60-item
-    // pages sequentially, keeping only text/literature
-    // deviations, until a useful page fills or RSS ends.
+    // pages sequentially for normal literature and journals,
+    // keeping only text deviations and de-duplicating by id,
+    // until a useful page fills or RSS ends.
     final List<FanficSearchResult> results = [];
     final Set<String> seen = {};
     bool rawFull = false;
-    for (int walk = 0; walk < 5 && results.length < 20; walk++) {
-      final int offset = ((page - 1) * 5 + walk) * deviantArtRssPageSize;
+    final List<bool> variantFull = [true, true];
+    for (int walk = 0; walk < 10 && results.length < 20; walk++) {
+      final int variant = walk % 2;
+      if (!variantFull[variant]) continue;
+      final int offset = ((page - 1) * 5 + walk ~/ 2) * deviantArtRssPageSize;
+      final String variantTerms = variant == 0 ? terms : '$terms journal';
       final Response<String> response;
       try {
         response = await _dio.get<String>(
           '$deviantArtRssBase/rss.xml',
           queryParameters: {
             'type': 'deviation',
-            'q': 'sort:time ${deviantArtSearchQuery(terms).q} meta:all',
+            'q': 'sort:time ${deviantArtSearchQuery(variantTerms).q} meta:all',
             'offset': offset,
           },
           options: Options(responseType: ResponseType.plain),
@@ -2688,21 +2801,22 @@ class FanficClient {
         );
       }
       final String rss = response.data ?? '';
-      rawFull =
+      variantFull[variant] =
           RegExp(r'<item>').allMatches(rss).length >= deviantArtRssPageSize;
+      rawFull = variantFull.any((full) => full);
       for (final FanficSearchResult result in deviantArtSearchResultsFromRss(
         rss,
       )) {
+        if (variant == 1 && !result.url.contains('/journal/')) continue;
         if (seen.add(result.externalId)) results.add(result);
       }
-      if (!rawFull) break;
     }
     if (results.isEmpty) {
       throw const FanficException(
-        'DeviantArt found no Literature deviations for that '
+        'DeviantArt found no literature or journal deviations for that '
         'search in the guest RSS pages it serves. The website '
         'search is broader; sign in to DeviantArt in Gallery '
-        'for the official Literature-category search, or '
+        'for the official literature search, or '
         'import by deviation link.',
       );
     }
@@ -3089,7 +3203,9 @@ String deviantArtLiteratureQuery(String query) {
       .where(
         (token) =>
             token.toLowerCase() != 'literature' &&
-            token.toLowerCase() != 'literatura',
+            token.toLowerCase() != 'literatura' &&
+            token.toLowerCase() != 'journal' &&
+            token.toLowerCase() != 'journals',
       )
       .toList();
   return kept.isEmpty ? query.trim() : kept.join(' ');
@@ -3106,10 +3222,15 @@ List<FanficSearchResult> deviantArtSearchResultsFromApi(
   for (final Map<String, dynamic> deviation in deviations) {
     final String categoryPath =
         deviation['category_path']?.toString().toLowerCase() ?? '';
-    if (categoryPath.isNotEmpty && !categoryPath.contains('literature')) {
+    final String deviationUrl = deviation['url']?.toString() ?? '';
+    final bool journalUrl = deviationUrl.contains('/journal/');
+    if (categoryPath.isNotEmpty &&
+        !categoryPath.contains('literature') &&
+        !categoryPath.contains('journal') &&
+        !journalUrl) {
       continue;
     }
-    final String url = deviation['url']?.toString() ?? '';
+    final String url = deviationUrl;
     final DeviantArtLink? parsed = parseDeviantArtLink(url);
     if (parsed?.deviationId == null) continue;
     final String? uuid = deviation['deviationid']?.toString();
@@ -3259,6 +3380,8 @@ List<FanficSearchResult> deviantArtSearchResultsFromRss(String rss) {
     final bool hasMediaContent = item.contains('<media:content');
     final bool literature =
         category.contains('literature') ||
+        category.contains('journal') ||
+        link.contains('/journal/') ||
         (category.isEmpty && !hasMediaContent && synopsis.length >= 30);
     if (!literature) continue;
     final String? url = parseDeviantArtDeviationUrl(link);

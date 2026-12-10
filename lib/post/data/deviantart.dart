@@ -146,7 +146,8 @@ Post? deviantArtPostFromRssItem(XmlElement item) {
     final XmlElement? category = _child(item, 'media:category');
     final bool isText =
         !isVideo &&
-        (file == null ||
+        (link.contains('/journal/') ||
+            file == null ||
             _isDeviantArtTextCategory(
               category?.innerText,
               category?.getAttribute('label'),
@@ -497,7 +498,8 @@ Post? deviantArtPostFromApiDeviation(Map<String, dynamic> json) {
     // even when content.src carries a cover image.
     final bool isText =
         !isVideo &&
-        (file == null ||
+        (url.contains('/journal/') ||
+            file == null ||
             _isDeviantArtTextCategory(
               json['category_path']?.toString(),
               json['category']?.toString(),

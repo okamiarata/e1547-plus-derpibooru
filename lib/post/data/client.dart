@@ -203,6 +203,11 @@ class PostClient {
   static final Map<String, Future<List<Post>>> _tailspaceComicFetches = {};
   final Map<String, Set<int>> _tailspaceSeenIds = {};
 
+  /// Liked-posts section URL per username, learned from the
+  /// served liked-content landing page (see
+  /// [tailspaceLikedPostsUrlFromHtml]).
+  final Map<String, String> _tailspaceLikedPostsUrls = {};
+
   final Map<int, Post> _furPicPosts = {};
   final Map<String, Set<int>> _furPicSeenIds = {};
 
@@ -828,18 +833,63 @@ class PostClient {
     final int searchPage = page ?? 1;
     final Set<int> seen = _faSearchSeenIds.putIfAbsent(tags.trim(), () => {});
     if (searchPage == 1) seen.clear();
-    final Document doc = await _faGetDocument(
+    final Map<String, String> searchParams = furAffinitySearchParams(
+      tags,
+      nsfwHidden: nsfwHiddenSwitch.value,
+    );
+    Future<Document> fetchSearch(Map<String, String> params) => _faGetDocument(
       '/search/',
       queryParameters: {
-        ...furAffinitySearchParams(tags, nsfwHidden: nsfwHiddenSwitch.value),
-        // FA advances via the Next submit from the previous
-        // page named in `page` (see furAffinitySearchPageParams).
+        ...params,
+        // FA's pagination form submits the target `page`
+        // directly (see furAffinitySearchPageParams).
         ...furAffinitySearchPageParams(searchPage),
         // The search form's page size is 72.
         'perpage': min(limit ?? 72, 72),
       },
       cancelToken: cancelToken,
     );
+    Document doc = await fetchSearch(searchParams);
+    List<Post> parsedPosts = furAffinityListPage(
+      doc,
+      baseUrl: _faBaseUrl,
+    ).posts;
+    // Phone regression 2026-12-10: the type-only/home wildcard
+    // (`q=*`) can come back with no readable results at all, so
+    // Gallery showed a false "No posts" for every chip. An empty
+    // q is the site's proven recent-uploads fallback (the captured
+    // search fixture is exactly that page), with the same
+    // type/rating checkboxes still applied.
+    if (parsedPosts.isEmpty && searchParams['q'] == '*') {
+      doc = await fetchSearch({...searchParams, 'q': ''});
+      parsedPosts = furAffinityListPage(doc, baseUrl: _faBaseUrl).posts;
+    }
+    if (parsedPosts.isEmpty) {
+      final int figures = furAffinityListFigureCount(doc);
+      if (figures > 0) {
+        throw UnsupportedError(
+          'FurAffinity returned $figures submissions that FluffyHoof '
+          'could not read. Try again; if it persists, the page '
+          'layout may have changed.',
+        );
+      }
+      // A keyword search may genuinely have no matches. The home /
+      // type-only feed may not: page 1 empty there means the
+      // session, ratings or search route failed, and presenting it
+      // as "No posts" hides the real problem.
+      if (searchPage == 1 && searchParams['q'] == '*') {
+        final bool ratingsBlocked = furAffinitySearchPageInfo(
+          doc,
+        ).allowedRatings.isEmpty;
+        throw UnsupportedError(
+          ratingsBlocked
+              ? 'FurAffinity blocked every rating for this account. '
+                    'Check the account content settings, then try again.'
+              : 'FurAffinity returned no readable submissions. '
+                    'Reconnect the website session and try again.',
+        );
+      }
+    }
     // A type: token filtered server-side, so its results
     // are that type even when the figure class lags the
     // new embedded-video submissions (t-image figures):
@@ -852,10 +902,7 @@ class PostClient {
       final String t when t.contains('type:web') => 'swf',
       _ => null,
     };
-    final List<Post> posts = furAffinityListPage(
-      doc,
-      baseUrl: _faBaseUrl,
-    ).posts;
+    final List<Post> posts = parsedPosts;
     if (forcedExt == null) return dedupeFaPosts(seen, posts);
     return dedupeFaPosts(
       seen,
@@ -1082,17 +1129,13 @@ class PostClient {
                 : parseDeviantArtLink(canonical)?.username);
         if (author != null && author.isNotEmpty) {
           try {
-            for (int offset = 0; offset < 200; offset += 50) {
-              final page = await _deviantArt.galleryAll(
-                username: author,
-                offset: offset,
-                limit: 50,
-                cancelToken: cancelToken,
-              );
-              _cacheDeviantArtApiPosts(page.results);
-              uuid = deviantArtDeviationUuid(id);
-              if (uuid != null || !page.hasMore) break;
-            }
+            uuid = await _deviantArt.resolveDeviationUuid(
+              username: author,
+              numericId: id,
+              maxPages: 4,
+              canonicalUrl: canonical,
+              cancelToken: cancelToken,
+            );
           } on DeviantArtException {
             uuid = null;
           }
@@ -1830,6 +1873,7 @@ class PostClient {
     if (artistQueries.isEmpty) return const [];
     final int wanted = limit ?? 12;
     final Map<int, PartialPost> found = {};
+    final Set<String> seenImages = {};
     for (final String query in artistQueries) {
       if (found.length >= wanted) break;
       final List<Post> posts = await page(
@@ -1839,8 +1883,15 @@ class PostClient {
         cancelToken: cancelToken,
       );
       for (final Post post in posts) {
-        if (post.id == id) continue;
-        found.putIfAbsent(post.id, () => _partialFromPost(post));
+        if (post.id == id || found.containsKey(post.id)) continue;
+        // FA artist search can return the same submission image
+        // under duplicate/reposted ids; the row must not show the
+        // identical tile twice (phone evidence 2026-12-10).
+        final String? image = post.preview ?? post.sample ?? post.file;
+        if (image != null && image.isNotEmpty && !seenImages.add(image)) {
+          continue;
+        }
+        found[post.id] = _partialFromPost(post);
         if (found.length >= wanted) break;
       }
     }
@@ -2287,14 +2338,14 @@ class PostClient {
       final String? username = identity.username;
       if (!hasCustomHostSession(identity.headers)) {
         throw const TailspaceException(
-          'Tailspace saved comics need the website session: '
+          'Tailspace favorites need the website session: '
           'open your Tailspace account, choose Sign in, and '
           'save the session manually with the checkmark.',
         );
       }
       if (username == null || username.isEmpty) {
         throw const TailspaceException(
-          'Tailspace saved comics need your username on the '
+          'Tailspace favorites need your username on the '
           'signed-in Tailspace account.',
         );
       }
@@ -2825,20 +2876,64 @@ class PostClient {
         pageNumber: pageNumber,
         limit: limit,
         cancelToken: cancelToken,
-        fetch: (offset, apiLimit) => featuredId != null
-            ? _deviantArt.galleryFolder(
-                folderId: featuredId,
-                username: galleryUser,
-                offset: offset,
-                limit: apiLimit,
-                cancelToken: cancelToken,
-              )
-            : _deviantArt.galleryAll(
-                username: galleryUser,
-                offset: offset,
-                limit: apiLimit,
-                cancelToken: cancelToken,
-              ),
+        fetch: (offset, apiLimit) async {
+          final gallery = featuredId != null
+              ? await _deviantArt.galleryFolder(
+                  folderId: featuredId,
+                  username: galleryUser,
+                  offset: offset,
+                  limit: apiLimit,
+                  cancelToken: cancelToken,
+                )
+              : await _deviantArt.galleryAll(
+                  username: galleryUser,
+                  offset: offset,
+                  limit: apiLimit,
+                  cancelToken: cancelToken,
+                );
+          // Journals are the artist's uploads too, but they
+          // ride their own route instead of the gallery.
+          // Merge de-duplicated by deviation id, newest first.
+          try {
+            final journals = await _deviantArt.userJournals(
+              username: galleryUser,
+              offset: offset,
+              limit: apiLimit,
+              cancelToken: cancelToken,
+            );
+            final Set<Object> seen = {};
+            final List<Map<String, dynamic>> merged = [];
+            for (final Map<String, dynamic> item in [
+              ...gallery.results,
+              ...journals.results,
+            ]) {
+              final Object key =
+                  parseDeviantArtLink(
+                    item['url']?.toString() ?? '',
+                  )?.deviationId ??
+                  item['deviationid'] ??
+                  item['url'] ??
+                  merged.length;
+              if (seen.add(key)) merged.add(item);
+            }
+            merged.sort((a, b) {
+              final int at = a['published_time'] is num
+                  ? (a['published_time'] as num).toInt()
+                  : 0;
+              final int bt = b['published_time'] is num
+                  ? (b['published_time'] as num).toInt()
+                  : 0;
+              return bt.compareTo(at);
+            });
+            return (
+              results: merged,
+              hasMore: gallery.hasMore || journals.hasMore,
+              nextOffset: offset + apiLimit,
+            );
+          } on Object {
+            return gallery;
+          }
+        },
       );
     }
     if (session != null && translated.q.trim().isEmpty) {
@@ -2913,22 +3008,51 @@ class PostClient {
     return posts;
   }
 
-  /// Fave/unfave through the API (`collection` scope). The
-  /// deviation's API id is known only when it was listed
-  /// through the API in this run; an RSS-only deviation says so
-  /// instead of guessing a UUID from its number.
+  /// Fave/unfave through the API (`collection` scope). An
+  /// RSS-only deviation carries no API UUID, so resolve it
+  /// from the author's gallery first (bounded, like fanfic
+  /// import) instead of failing the like outright — old
+  /// deviations such as #24441394 are not in the first pages.
   Future<void> _deviantArtSetFavourited(int postId, bool favourited) async {
     if (!_deviantArt.hasSession) {
       throw const DeviantArtSessionExpiredException(
         'Faving on DeviantArt needs sign-in. $deviantArtSignInHelp',
       );
     }
-    final String? uuid = deviantArtDeviationUuid(postId);
+    final List<String> scopes = deviantArtSession.session?.scopes ?? const [];
+    if (scopes.isNotEmpty && !scopes.contains('collection')) {
+      throw UnsupportedError(
+        'Your DeviantArt session does not include the '
+        'collection permission faving needs. Reconnect '
+        'DeviantArt in Edit account, then try again.',
+      );
+    }
+    String? uuid = deviantArtDeviationUuid(postId);
+    if (uuid == null) {
+      final Post? listPost = _deviantArtListPosts[postId];
+      final String? canonical =
+          listPost?.sources.firstOrNull ?? deviantArtCanonicalUrl(postId);
+      final String? author =
+          listPost?.uploaderName ??
+          (canonical == null ? null : parseDeviantArtLink(canonical)?.username);
+      if (author != null && author.isNotEmpty) {
+        try {
+          uuid = await _deviantArt.resolveDeviationUuid(
+            username: author,
+            numericId: postId,
+            canonicalUrl: canonical,
+          );
+        } on DeviantArtException catch (e) {
+          throw UnsupportedError(e.message);
+        }
+      }
+    }
     if (uuid == null) {
       throw UnsupportedError(
-        'This deviation was loaded through the guest RSS feed, '
-        'which does not carry the id faving needs. Open it from '
-        'a signed-in gallery, collection or feed first.',
+        'DeviantArt could not locate this deviation in the '
+        'author gallery/journals/page, so its favourite id is unknown. '
+        'Open it from a signed-in gallery, collection or '
+        'feed first, then try again.',
       );
     }
     try {
@@ -4730,14 +4854,63 @@ class PostClient {
     }
 
     if (translated.kind == TailspaceQueryKind.favorites) {
-      final String html = await tailspaceHtmlGet(
+      // Favorites are both halves of Tailspace's liked content:
+      // liked posts and saved comics (pools). Reading only
+      // `/liked/comics` showed the pools and hid every liked
+      // post. The posts section route is learned from the
+      // landing page's own links, never guessed, and reads
+      // stay HTML — the `/api/` exception is like/bookmark
+      // toggles only.
+      final String username = translated.artist!;
+      final String comicsHtml = await tailspaceHtmlGet(
         dio,
-        tailspaceSavedComicsUrl(translated.artist!, page: pageNumber),
+        tailspaceSavedComicsUrl(username, page: pageNumber),
         cancelToken: cancelToken,
       );
-      final List<Post> posts = tailspaceListPageFromHtml(html).posts;
+      final List<Post> comics = tailspaceListPageFromHtml(comicsHtml).posts;
+      String? postsUrl = _tailspaceLikedPostsUrls[username.toLowerCase()];
+      List<Post> likedPosts = const [];
+      if (postsUrl == null) {
+        final String landingHtml = await tailspaceHtmlGet(
+          dio,
+          tailspaceLikedUrl(username),
+          cancelToken: cancelToken,
+        );
+        postsUrl = tailspaceLikedPostsUrlFromHtml(
+          landingHtml,
+          username: username,
+        );
+        if (postsUrl != null) {
+          _tailspaceLikedPostsUrls[username.toLowerCase()] = postsUrl;
+        } else if (pageNumber <= 1) {
+          // No posts section served: any preview cards on the
+          // landing page itself are the liked posts there are.
+          likedPosts = tailspacePostsPageFromHtml(landingHtml).posts;
+        }
+      }
+      if (postsUrl != null) {
+        final String postsHtml = await tailspaceHtmlGet(
+          dio,
+          '$postsUrl?page=$pageNumber',
+          cancelToken: cancelToken,
+        );
+        likedPosts = tailspacePostsPageFromHtml(postsHtml).posts;
+      }
+      final List<Post> posts = [
+        for (final Post post in [...likedPosts, ...comics])
+          post.copyWith(isFavorited: true),
+      ];
+      final Set<int> seenIds = {};
+      posts.retainWhere((post) => seenIds.add(post.id));
       for (final Post post in posts) {
-        _tailspacePosts[post.id] = post;
+        final Post? cached = _tailspacePosts[post.id];
+        if (cached == null || isTailspacePartialPost(cached)) {
+          _tailspacePosts[post.id] = post;
+        } else if (!cached.isFavorited) {
+          // Keep the detail (children included); only the
+          // favorite mark is new information.
+          _tailspacePosts[post.id] = cached.copyWith(isFavorited: true);
+        }
       }
       return posts;
     }
@@ -4980,19 +5153,51 @@ class PostClient {
         'from a gallery, a search or its link first.',
       );
     }
-    final String html = await customHostHtmlGet(
-      dio,
-      source,
-      url,
-      identityHeaders: identity.headers,
-      cancelToken: cancelToken,
-    );
-    final Post? post = customHostPostFromDetailHtml(
-      source,
-      html,
-      url: url,
-      listPost: _customHostPosts[id],
-    );
+    Post? post;
+    if (source.id == CustomHostSourceId.ychCommishes) {
+      // HAR 2026-12-10: the detail JSON carries username,
+      // numeric rating and media preview/thumb; the HTML
+      // detail proved a numeric artist and placeholder-
+      // prone full image. HTML stays the fallback.
+      final RegExpMatch? code = RegExp(
+        r'/auction/show/([^/]+)/',
+      ).firstMatch(Uri.tryParse(url)?.path ?? '');
+      if (code != null) {
+        try {
+          final String body = await customHostHtmlGet(
+            dio,
+            source,
+            '${source.baseUrl}/auction/show/${code.group(1)}/.json'
+            '?time=${DateTime.now().millisecondsSinceEpoch}',
+            identityHeaders: identity.headers,
+            cancelToken: cancelToken,
+          );
+          post = ychCommishesDetailFromPayload(
+            source,
+            body,
+            url: url,
+            listPost: _customHostPosts[id],
+          );
+        } on Object {
+          post = null;
+        }
+      }
+    }
+    if (post == null) {
+      final String html = await customHostHtmlGet(
+        dio,
+        source,
+        url,
+        identityHeaders: identity.headers,
+        cancelToken: cancelToken,
+      );
+      post = customHostPostFromDetailHtml(
+        source,
+        html,
+        url: url,
+        listPost: _customHostPosts[id],
+      );
+    }
     if (post == null) {
       throw CustomHostException(
         '${source.name} answered, but that post carried no '

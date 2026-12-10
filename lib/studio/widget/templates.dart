@@ -21,7 +21,10 @@ import 'package:flutter/material.dart';
 /// project — with the cost as the project's budget instead of a
 /// price. The artist sets every cost; no price is hard-coded.
 class CustomRequestsPage extends StatefulWidget {
-  const CustomRequestsPage({super.key});
+  const CustomRequestsPage({super.key, this.autoAdd = false});
+
+  /// Open the add-template dialog on arrival (Creator Home).
+  final bool autoAdd;
 
   @override
   State<CustomRequestsPage> createState() => _CustomRequestsPageState();
@@ -40,6 +43,11 @@ class _CustomRequestsPageState extends State<CustomRequestsPage> {
   void initState() {
     super.initState();
     StudioRepository.version.addListener(_refresh);
+    if (widget.autoAdd) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _editTemplate();
+      });
+    }
   }
 
   @override

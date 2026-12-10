@@ -33,7 +33,8 @@ class WikiArticle {
   final String articleUrl;
   final List<JournalBlock> blocks;
 
-  /// `mediawiki`, `e621`, `philomena`, or `urban-dictionary`.
+  /// `mediawiki`, `e621`, `philomena`, `urban-dictionary`, or
+  /// `getfursuit`.
   final String sourceKind;
 
   /// Gallery tag for e621/Philomena articles, or the term for
@@ -204,6 +205,12 @@ bool isWikiArticleUrl(String url) {
   if (host == 'urbandictionary.com' &&
       uri.pathSegments.isNotEmpty &&
       uri.pathSegments.first == 'define.php') {
+    return true;
+  }
+  if (host == 'getfursu.it' &&
+      uri.pathSegments.length >= 2 &&
+      uri.pathSegments.first == 'c' &&
+      uri.pathSegments[1].isNotEmpty) {
     return true;
   }
   if (uri.path.contains('/wiki/')) return true;

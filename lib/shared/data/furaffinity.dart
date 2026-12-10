@@ -349,14 +349,11 @@ Map<String, String> furAffinitySearchParams(
 
 /// Pagination params for FA search page [searchPage] (1-based).
 ///
-/// FA's `next_page=Next` submit advances from the page named in
-/// the `page` field, so page 2 is requested as `page=1` +
-/// `next_page=Next` and page 3 as `page=2` + `next_page=Next`
-/// (the sequence gallery-dl uses). Sending `page=N` +
-/// `next_page` for page N skips a page.
+/// The current search pagination form submits the target page
+/// directly (`page=2`, `page=3`, ...; HAR captured 2026-12-10),
+/// with no `next_page` field.
 Map<String, Object> furAffinitySearchPageParams(int searchPage) => {
-  'page': searchPage <= 1 ? 1 : searchPage - 1,
-  if (searchPage > 1) 'next_page': 'Next',
+  'page': searchPage <= 1 ? 1 : searchPage,
 };
 
 /// FurAffinity rating from a submission `<figure>` CSS class list

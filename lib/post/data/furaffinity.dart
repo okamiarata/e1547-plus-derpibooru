@@ -181,10 +181,23 @@ Post? furAffinityPostFromFigure(Element figure) {
 
     final Element? img =
         figure.querySelector('b u a img') ?? figure.querySelector('img');
-    final String? thumbSrc = img?.attributes['src'];
+    String? thumbSrc = img?.attributes['src'];
+    if (thumbSrc == null || thumbSrc.isEmpty || thumbSrc.startsWith('data:')) {
+      thumbSrc = img?.attributes['data-src'];
+    }
+    if (thumbSrc == null || thumbSrc.isEmpty) {
+      thumbSrc = img?.attributes['srcset']
+          ?.split(',')
+          .first
+          .trim()
+          .split(RegExp(r'\s+'))
+          .first;
+    }
     if (thumbSrc == null || thumbSrc.isEmpty) return null;
     final String thumb = thumbSrc.startsWith('//')
         ? 'https:$thumbSrc'
+        : thumbSrc.startsWith('/')
+        ? 'https://www.furaffinity.net$thumbSrc'
         : thumbSrc;
     final int width = int.tryParse(img?.attributes['data-width'] ?? '') ?? 400;
     final int height =
@@ -289,22 +302,34 @@ Post? furAffinityPostFromFigure(Element figure) {
 /// outside the results, and only the ones inside the section are
 /// results. Other list pages have no such section and fall back to
 /// every `sid-` figure.
-({List<Post> posts, String? nextUrl}) furAffinityListPage(
-  Document doc, {
-  required String baseUrl,
-}) {
+List<Element> _furAffinityListFigures(Document doc) {
   List<Element> scoped = doc.querySelectorAll(
     'section#gallery-search-results figure',
   );
   if (scoped.isEmpty) {
     scoped = doc.querySelectorAll('section#gallery-browse figure');
   }
-  final List<Element> figures = scoped.isNotEmpty
+  return scoped.isNotEmpty
       ? scoped
       : doc.querySelectorAll('figure[id^="sid-"]');
+}
+
+/// How many submission figures a list page carries, before parsing.
+/// A page with figures but no parsed posts is a parser failure, not
+/// an empty result, and callers must not present it as "No posts".
+int furAffinityListFigureCount(Document doc) =>
+    _furAffinityListFigures(doc).length;
+
+({List<Post> posts, String? nextUrl}) furAffinityListPage(
+  Document doc, {
+  required String baseUrl,
+}) {
+  final List<Element> figures = _furAffinityListFigures(doc);
+  final Set<int> seenIds = {};
   final List<Post> posts = figures
       .map(furAffinityPostFromFigure)
       .whereType<Post>()
+      .where((post) => seenIds.add(post.id))
       .toList();
 
   String? nextUrl;

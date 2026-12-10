@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
@@ -7,8 +9,11 @@ import 'package:html/parser.dart' show parse;
 
 /// Tailspace personal feed (`/browse-feed`): only for a manually
 /// added Tailspace Custom Host identity with a website session.
-/// Not a preset/recommendation. Cookies only to tailspace.com,
-/// never `/api/`, sequential guest/session HTML read.
+/// Not a preset/recommendation. Cookies only to tailspace.com.
+/// Reads the route's own `browse-feed.data` first (HAR
+/// 2026-12-10: structured posts + `hasMorePosts`), then the
+/// site's feed pagination under the Tailspace-only `/api/`
+/// exception; HTML remains the fallback.
 const String tailspaceFeedUrl = 'tailspace://feed';
 const String tailspaceFeedTitle = 'Tailspace feed';
 
@@ -189,6 +194,282 @@ List<FeedItem> tailspaceFeedItemsFromHtml(String html) {
   return items;
 }
 
+/// One structured Tailspace feed page from a React Router
+/// `.data` answer.
+class TailspaceFeedPage {
+  const TailspaceFeedPage({required this.items, required this.hasMore});
+
+  final List<FeedItem> items;
+  final bool hasMore;
+}
+
+/// Decodes the turbo-stream slot table Tailspace serves for
+/// `.data` routes: objects are `{"_<keySlot>": <valueSlot>}`,
+/// lists hold slot indexes, dates are `["D", <epochMs>]`, and
+/// negative slots are undefined/null.
+Object? _decodeTailspaceSlots(List<dynamic> slots) {
+  final Map<int, Object?> memo = {};
+  Object? decodeSlot(int index) {
+    if (index < 0 || index >= slots.length) return null;
+    if (memo.containsKey(index)) return memo[index];
+    final Object? raw = slots[index];
+    Object? value;
+    if (raw is Map) {
+      final Map<String, Object?> map = {};
+      memo[index] = map;
+      for (final MapEntry<dynamic, dynamic> entry in raw.entries) {
+        final String keyRef = '${entry.key}';
+        final int? keySlot = keyRef.startsWith('_')
+            ? int.tryParse(keyRef.substring(1))
+            : null;
+        final Object? key = keySlot == null ? keyRef : decodeSlot(keySlot);
+        final Object? valueRef = entry.value;
+        map['$key'] = valueRef is int ? decodeSlot(valueRef) : valueRef;
+      }
+      value = map;
+    } else if (raw is List) {
+      if (raw.length == 2 && raw.first == 'D' && raw.last is num) {
+        value = DateTime.fromMillisecondsSinceEpoch(
+          (raw.last as num).toInt(),
+          isUtc: true,
+        );
+      } else {
+        final List<Object?> list = [];
+        memo[index] = list;
+        for (final Object? element in raw) {
+          list.add(element is int ? decodeSlot(element) : element);
+        }
+        value = list;
+      }
+    } else {
+      value = raw;
+    }
+    memo[index] = value;
+    return value;
+  }
+
+  return decodeSlot(0);
+}
+
+Map<String, Object?>? _tailspaceFeedDataMap(Object? value) {
+  if (value is Map) {
+    final Map<String, Object?> map = {
+      for (final MapEntry<dynamic, dynamic> e in value.entries)
+        '${e.key}': e.value,
+    };
+    if (map['posts'] is List &&
+        (map.containsKey('hasMorePosts') || map.containsKey('hasNextPage'))) {
+      return map;
+    }
+    for (final Object? child in map.values) {
+      final Map<String, Object?>? found = _tailspaceFeedDataMap(child);
+      if (found != null) return found;
+    }
+  } else if (value is List) {
+    for (final Object? child in value) {
+      final Map<String, Object?>? found = _tailspaceFeedDataMap(child);
+      if (found != null) return found;
+    }
+  }
+  return null;
+}
+
+Map<String, Object?>? _tailspaceMap(Object? value) => value is Map
+    ? {
+        for (final MapEntry<dynamic, dynamic> e in value.entries)
+          '${e.key}': e.value,
+      }
+    : null;
+
+List<dynamic>? _tailspaceList(Object? value) => value is List ? value : null;
+
+String? _tailspaceString(Object? value) {
+  final String text = _clean(value is String ? value : null);
+  return text.isEmpty ? null : text;
+}
+
+int? _tailspaceInt(Object? value) =>
+    value is num ? value.toInt() : int.tryParse('${value ?? ''}');
+
+DateTime? _tailspaceDate(Object? value) {
+  if (value is DateTime) return value;
+  if (value is num) {
+    return DateTime.fromMillisecondsSinceEpoch(value.toInt(), isUtc: true);
+  }
+  return parseServedDate(value is String ? value : null);
+}
+
+List<String> _tailspaceTags(Object? value) {
+  if (value is! List) return const [];
+  return [
+    for (final Object? tag in value)
+      if (tag is String && tag.trim().isNotEmpty)
+        tag.trim()
+      else if (tag is Map && _tailspaceString(tag['name']) != null)
+        _tailspaceString(tag['name'])!,
+  ];
+}
+
+String? _tailspaceMediaUrl(Object? media, String pagesPath) {
+  if (media is! Map) return null;
+  final String? url =
+      _tailspaceString(media['url']) ?? _tailspaceString(media['src']);
+  if (url != null) return url;
+  final String? token = _tailspaceString(media['token']);
+  if (token == null) return null;
+  final bool animated = media['isAnimated'] == true;
+  final String ext = animated
+      ? 'jpg'
+      : (_tailspaceString(media['fileType']) ?? 'jpg');
+  final String suffix = animated ? '-mini' : '';
+  return '$pagesPath/post-media/$token$suffix.$ext';
+}
+
+FeedItem? _tailspaceFeedItemFromPost(
+  Map<String, Object?> post,
+  int index,
+  String pagesPath,
+) {
+  final bool nsfw = _tailspaceString(post['rating']) == 'explicit';
+  if (nsfw && nsfwHiddenSwitch.value) return null;
+  final DateTime? published =
+      _tailspaceDate(post['releasedAt']) ?? _tailspaceDate(post['createdAt']);
+  final Map<String, Object?>? creator = _tailspaceMap(post['creator']);
+  final String? username = _tailspaceString(creator?['username']);
+  final List<String> tags = [
+    ..._tailspaceTags(post['tags']),
+    if (username != null) username,
+  ];
+
+  final Map<String, Object?>? comicUpdate = _tailspaceMap(post['comicUpdate']);
+  if (post['postType'] == 'comic-update' && comicUpdate != null) {
+    final Map<String, Object?> update = comicUpdate;
+    final int? comicId = _tailspaceInt(update['comicId']);
+    final String? comicName = _tailspaceString(update['comicName']);
+    final String? comicSlug =
+        _tailspaceString(update['comicSlug']) ?? comicName;
+    final List<Map<String, Object?>> pages =
+        [
+          for (final Object? page
+              in _tailspaceList(update['pages']) ?? const [])
+            if (_tailspaceMap(page) != null) _tailspaceMap(page)!,
+        ]..sort(
+          (a, b) => (_tailspaceInt(a['pageNumber']) ?? 0).compareTo(
+            _tailspaceInt(b['pageNumber']) ?? 0,
+          ),
+        );
+    if (comicSlug == null || pages.isEmpty) return null;
+    final Map<String, Object?> page = pages.first;
+    final String? token = _tailspaceString(page['token']);
+    if (token == null) return null;
+    final bool animated = page['isAnimated'] == true;
+    final String ext = animated
+        ? 'jpg'
+        : (_tailspaceString(page['fileType']) ?? 'jpg');
+    final String suffix = animated ? '-mini' : '';
+    final String comicLink = tailspaceComicUrl(comicSlug);
+    if (comicId != null) registerTailspaceComicUrl(comicId, comicLink);
+    final int pageCount = _tailspaceInt(update['pageCount']) ?? pages.length;
+    return FeedItem(
+      title: comicName ?? comicSlug,
+      link: '$comicLink#page-$token',
+      summary: 'Comic update • $pageCount ${pageCount == 1 ? 'page' : 'pages'}',
+      imageUrl: comicId == null
+          ? null
+          : '$pagesPath/comics/$comicId/$token$suffix.$ext',
+      published: published,
+      discoveredAt: DateTime.now().subtract(Duration(seconds: index)),
+      nsfw: nsfw,
+      tags: tags,
+      feedTitle: tailspaceFeedTitle,
+      feedUrl: tailspaceFeedUrl,
+    );
+  }
+
+  final int? postId = _tailspaceInt(post['id']);
+  String? title = _tailspaceString(post['title']);
+  String? summary = _tailspaceString(post['description']);
+  String? imageUrl;
+  int? linkPostId = postId;
+  final Map<String, Object?>? galleryImport = _tailspaceMap(
+    post['galleryImport'],
+  );
+  if (galleryImport != null) {
+    final Map<String, Object?> gallery = galleryImport;
+    title ??= 'Gallery upload';
+    final int? count = _tailspaceInt(gallery['postCount']);
+    summary ??= count == null ? null : '$count posts';
+    final List<dynamic>? previews = _tailspaceList(gallery['previews']);
+    if (previews != null && previews.isNotEmpty) {
+      final Object? preview = previews.first;
+      if (preview is Map) {
+        linkPostId = _tailspaceInt(preview['postId']) ?? linkPostId;
+        title = _tailspaceString(preview['title']) ?? title;
+        imageUrl = _tailspaceMediaUrl(preview['media'], pagesPath);
+      }
+    }
+  }
+  if (imageUrl == null) {
+    for (final Object? media in _tailspaceList(post['media']) ?? const []) {
+      imageUrl = _tailspaceMediaUrl(media, pagesPath);
+      if (imageUrl != null) break;
+    }
+  }
+  if (username == null || linkPostId == null) return null;
+  if (title == null && summary != null) {
+    title = summary.split('\n').first.trim();
+  }
+  return FeedItem(
+    title: (title == null || title.isEmpty) ? 'Tailspace update' : title,
+    link: tailspacePostUrl(username, linkPostId),
+    summary: summary == title ? null : summary,
+    imageUrl: imageUrl,
+    published: published,
+    discoveredAt: DateTime.now().subtract(Duration(seconds: index)),
+    nsfw: nsfw,
+    tags: tags,
+    feedTitle: tailspaceFeedTitle,
+    feedUrl: tailspaceFeedUrl,
+  );
+}
+
+/// Parses `browse-feed.data` (initial page, `hasMorePosts`)
+/// and the paginated feed answer (`hasNextPage`) from the
+/// HARs of 2026-12-10. Returns null when the payload is not
+/// a structured feed page (login shell, HTML, …).
+TailspaceFeedPage? tailspaceFeedPageFromData(String payload) {
+  Object? decoded;
+  try {
+    final Object? json = jsonDecode(payload);
+    decoded = json is List ? _decodeTailspaceSlots(json) : json;
+  } on Object {
+    return null;
+  }
+  final Map<String, Object?>? data = _tailspaceFeedDataMap(decoded);
+  if (data == null || data['isLoggedIn'] == false) return null;
+  final String pagesPath =
+      _tailspaceString(data['PAGES_PATH']) ?? 'https://pics.tailspace.com';
+  final List<FeedItem> items = [];
+  final List<dynamic> posts = _tailspaceList(data['posts']) ?? const [];
+  for (int i = 0; i < posts.length; i++) {
+    final Object? raw = posts[i];
+    if (raw is! Map) continue;
+    final FeedItem? item = _tailspaceFeedItemFromPost(
+      {
+        for (final MapEntry<dynamic, dynamic> e in raw.entries)
+          '${e.key}': e.value,
+      },
+      i,
+      pagesPath,
+    );
+    if (item != null) items.add(item);
+  }
+  return TailspaceFeedPage(
+    items: items,
+    hasMore: data['hasMorePosts'] == true || data['hasNextPage'] == true,
+  );
+}
+
 Future<List<FeedItem>> fetchTailspaceFeed({
   required String? cookie,
   Dio? dio,
@@ -201,14 +482,73 @@ Future<List<FeedItem>> fetchTailspaceFeed({
     );
   }
   final Dio client = dio ?? Dio();
+  final Options options = Options(
+    responseType: ResponseType.plain,
+    headers: {'Cookie': cookie},
+    validateStatus: (s) => s != null && s < 500,
+  );
+  final Map<String, dynamic> sfwQuery = {
+    if (nsfwHiddenSwitch.value) 'sfwOnly': 'true',
+  };
+
+  // Structured route data first (HAR 2026-12-10): exact
+  // comic-update page tokens keep Open post on the updated
+  // page and Open pool on the comic, without scraping cards.
+  try {
+    final Response response = await client.get(
+      '$tailspaceBaseUrl/browse-feed.data',
+      queryParameters: sfwQuery,
+      options: options,
+    );
+    if ((response.statusCode ?? 200) < 400) {
+      final TailspaceFeedPage? first = tailspaceFeedPageFromData(
+        '${response.data ?? ''}',
+      );
+      if (first != null) {
+        final List<FeedItem> items = [...first.items];
+        final Set<String> seen = {
+          for (final FeedItem item in items)
+            '${item.link}|${item.imageUrl}|${item.published}',
+        };
+        bool hasMore = first.hasMore;
+        // The site's own infinite scroll pages through
+        // `/api/get-feed-paginated?page=N` (BrowseFeedPage JS
+        // in the HAR); read sequentially and bounded, under
+        // the Tailspace-only `/api/` exception. A failed
+        // later page keeps the pages already loaded.
+        for (int page = 2; hasMore && page <= 5; page++) {
+          try {
+            final Response next = await client.get(
+              '$tailspaceBaseUrl/api/get-feed-paginated.data',
+              queryParameters: {'page': page, ...sfwQuery},
+              options: options,
+            );
+            if ((next.statusCode ?? 200) >= 400) break;
+            final TailspaceFeedPage? parsed = tailspaceFeedPageFromData(
+              '${next.data ?? ''}',
+            );
+            if (parsed == null || parsed.items.isEmpty) break;
+            for (final FeedItem item in parsed.items) {
+              if (seen.add('${item.link}|${item.imageUrl}|${item.published}')) {
+                items.add(item);
+              }
+            }
+            hasMore = parsed.hasMore;
+          } on Object {
+            break;
+          }
+        }
+        return items;
+      }
+    }
+  } on Object {
+    // Fall through to the HTML read below.
+  }
+
   final Response response = await client.get(
     '$tailspaceBaseUrl/browse-feed',
-    queryParameters: {if (nsfwHiddenSwitch.value) 'sfwOnly': 'true'},
-    options: Options(
-      responseType: ResponseType.plain,
-      headers: {'Cookie': cookie},
-      validateStatus: (s) => s != null && s < 500,
-    ),
+    queryParameters: sfwQuery,
+    options: options,
   );
   if ((response.statusCode ?? 200) >= 400) {
     throw TailspaceException(

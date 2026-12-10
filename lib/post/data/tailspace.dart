@@ -68,9 +68,72 @@ void registerTailspaceTagLinks(Document doc) {
   }
 }
 
-bool isTailspacePartialPost(Post post) =>
-    post.createdAt.millisecondsSinceEpoch == 0 &&
-    tailspaceDecodeChildPostId(post.id) == null;
+/// Whether [post] is only a list/RSS card whose detail still
+/// has to be read. A comic parent is partial until its page
+/// children are known — a saved-comics card can carry a real
+/// date and a page count, and treating that date as proof of a
+/// detail read left its pool reader with `children: []` and a
+/// false "No posts". A detail parent proven to have no pages
+/// (`hasActiveChildren == false`) is complete.
+bool isTailspacePartialPost(Post post) {
+  if (tailspaceDecodeChildPostId(post.id) != null) return false;
+  if (isTailspacePostId(post.id)) {
+    return post.createdAt.millisecondsSinceEpoch == 0;
+  }
+  if (post.relationships.children.isNotEmpty) return false;
+  return post.createdAt.millisecondsSinceEpoch == 0 ||
+      post.relationships.hasChildren ||
+      post.relationships.hasActiveChildren != false;
+}
+
+/// Image URLs an element serves, across `src`, lazy-load and
+/// `srcset` attributes (liked-post cards may carry only the
+/// latter two).
+Iterable<String> _imageUrls(Element root) sync* {
+  final Iterable<Element> images = root.localName == 'img'
+      ? [root]
+      : root.querySelectorAll('img');
+  for (final Element img in images) {
+    for (final String attr in const ['src', 'data-src', 'data-original']) {
+      final String value = (img.attributes[attr] ?? '').trim();
+      if (value.isNotEmpty) yield value;
+    }
+    final String srcset = (img.attributes['srcset'] ?? '').trim();
+    for (final String candidate in srcset.split(',')) {
+      final String value = candidate.trim().split(RegExp(r'\s+')).first;
+      if (value.isNotEmpty) yield value;
+    }
+  }
+}
+
+/// The liked-posts section URL linked from a user's
+/// liked-content landing page, or null when the account has no
+/// such section served. The route is read from the page's own
+/// links, never guessed.
+String? tailspaceLikedPostsUrlFromHtml(
+  String html, {
+  required String username,
+}) {
+  final Document doc = parse(html);
+  for (final Element anchor in doc.querySelectorAll('a[href]')) {
+    final String href = (anchor.attributes['href'] ?? '').trim();
+    final Uri? uri = Uri.tryParse(
+      href.startsWith('http') ? href : '$tailspaceBaseUrl$href',
+    );
+    if (uri == null || !isTailspaceHost(uri.host)) continue;
+    final List<String> segments = uri.pathSegments
+        .where((segment) => segment.isNotEmpty)
+        .toList();
+    if (segments.length == 4 &&
+        segments[0] == 'user' &&
+        segments[1].toLowerCase() == username.toLowerCase() &&
+        segments[2] == 'liked' &&
+        segments[3].toLowerCase().contains('post')) {
+      return '$tailspaceBaseUrl${uri.path}';
+    }
+  }
+  return null;
+}
 
 String _clean(String? text) =>
     (text ?? '').replaceAll(RegExp(r'\s+'), ' ').trim();
@@ -160,13 +223,9 @@ Element? _cardRoot(Element anchor) {
   Element? current = anchor.parent;
   Element? best;
   for (int depth = 0; depth < 8 && current != null; depth++) {
-    final bool hasCover = current
-        .querySelectorAll('img[src]')
-        .any(
-          (img) => (img.attributes['src'] ?? '').contains(
-            'pics.tailspace.com/comics/',
-          ),
-        );
+    final bool hasCover = _imageUrls(
+      current,
+    ).any((url) => url.contains('pics.tailspace.com/comics/'));
     if (hasCover) {
       // The card root also carries the artist/stats text; keep
       // climbing a little, but never into a whole list section
@@ -236,8 +295,7 @@ Post? tailspacePostFromCard(
     }
     String? cover;
     int? comicId;
-    for (final Element img in root.querySelectorAll('img[src]')) {
-      final String src = (img.attributes['src'] ?? '').trim();
+    for (final String src in _imageUrls(root)) {
       final RegExpMatch? match = RegExp(
         r'pics\.tailspace\.com/comics/(\d+)/thumbnail-',
       ).firstMatch(src);
@@ -456,11 +514,10 @@ List<Post> tailspaceComicPostsFromDetailHtml(
   // the reader must not fall back to a square 400x400 box.
   final Map<String, ({int width, int height})> pageSizes = {};
   for (final img in doc.querySelectorAll('img')) {
-    final String src = img.attributes['src'] ?? '';
     final RegExpMatch? match = RegExp(
       'pics\\.tailspace\\.com/comics/$comicId/'
-      '([A-Za-z0-9_-]+)-mini\\.(?:jpg|webp)',
-    ).firstMatch(src);
+      '([A-Za-z0-9_-]+)-mini\\.(?:jpg|jpeg|png|webp|gif|avif)',
+    ).firstMatch(_imageUrls(img).join(' '));
     final int? w = int.tryParse(img.attributes['width'] ?? '');
     final int? h = int.tryParse(img.attributes['height'] ?? '');
     if (match != null && w != null && h != null && w > 0 && h > 0) {
@@ -468,8 +525,9 @@ List<Post> tailspaceComicPostsFromDetailHtml(
     }
   }
   final RegExp pagePattern = RegExp(
-    'https?://pics[.]tailspace[.]com/comics/$comicId/'
-    r'([A-Za-z0-9_-]+)-mini\.(?:jpg|webp)(?:\?[^"\s<>]+)?',
+    '(?:https?:)?//pics[.]tailspace[.]com/comics/$comicId/'
+    r'([A-Za-z0-9_-]+)-mini\.(?:jpg|jpeg|png|webp|gif|avif)'
+    r'(?:\?[^"\s<>]+)?',
   );
   for (final RegExpMatch match in pagePattern.allMatches(html)) {
     final String hash = match.group(1)!;
@@ -478,7 +536,24 @@ List<Post> tailspaceComicPostsFromDetailHtml(
       // Keep the exact served mini URL: reconstructing
       // `-mini.jpg` 404s for pages served as `-mini.webp`,
       // which showed as warning thumbnails in Children.
-      pageMiniUrls[hash] = match.group(0)!;
+      final String served = match.group(0)!;
+      pageMiniUrls[hash] = served.startsWith('//') ? 'https:$served' : served;
+    }
+  }
+  if (pageHashes.isEmpty) {
+    // A detail page that states a page count but serves no
+    // readable page images is a session/rating gate or a
+    // markup change, never an empty pool: surface it instead
+    // of the false "No posts" a childless parent produced.
+    final int statedPages =
+        _intFrom(RegExp(r'([\d,]+)\s+pages?\b').firstMatch(text)?.group(1)) ??
+        0;
+    if (statedPages > 0) {
+      throw TailspaceException(
+        'Tailspace served this comic without its $statedPages '
+        'pages. Reconnect the Tailspace website session and '
+        'try again.',
+      );
     }
   }
 
@@ -515,7 +590,7 @@ List<Post> tailspaceComicPostsFromDetailHtml(
     relationships: Relationships(
       parentId: null,
       hasChildren: childIds.isNotEmpty,
-      hasActiveChildren: childIds.isNotEmpty ? true : null,
+      hasActiveChildren: childIds.isNotEmpty,
       children: childIds,
     ),
   );
@@ -612,10 +687,9 @@ Post tailspacePostFromDetailHtml(
     String title = _clean(anchor.text);
     if (title.isEmpty) title = 'Tailspace post ${link.postId}';
     String? media;
-    for (final Element img in root.querySelectorAll('img[src]')) {
-      final String src = (img.attributes['src'] ?? '').trim();
+    for (final String src in _imageUrls(root)) {
       if (src.contains('pics.tailspace.com/post-media/')) {
-        media = src;
+        media = src.startsWith('//') ? 'https:$src' : src;
         break;
       }
     }

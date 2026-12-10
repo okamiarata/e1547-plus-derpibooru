@@ -76,7 +76,8 @@ class _LinkedJournalTextState extends State<LinkedJournalText> {
 
 /// Opens a hyperlink inside the app whenever FluffyHoof knows
 /// the destination: Gallery posts, e621/Philomena tag wikis,
-/// MediaWiki articles, Urban Dictionary terms and direct media.
+/// MediaWiki articles, Urban Dictionary terms, getfursu.it
+/// creator fiches and direct media.
 /// Only genuinely external pages go to the browser.
 Future<void> openInlineLink(
   BuildContext context,
@@ -123,6 +124,21 @@ Future<void> openInlineLink(
       return;
     }
     await launch(trimmed);
+    return;
+  }
+
+  final String? creatorId = getFursuitCreatorIdFromUrl(trimmed);
+  if (creatorId != null) {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => WikiReaderPage.load(
+          title: creatorId,
+          wikiName: 'getfursu.it',
+          articleUrl: getFursuitCreatorUrl(creatorId),
+          loader: () => GetFursuitClient().fetchArticle(creatorId),
+        ),
+      ),
+    );
     return;
   }
 

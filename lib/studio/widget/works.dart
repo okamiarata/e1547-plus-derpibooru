@@ -26,6 +26,7 @@ class WorksPage extends StatefulWidget {
     required this.kinds,
     required this.title,
     this.linkResolver,
+    this.autoAdd = false,
   });
 
   final List<StudioWorkKind> kinds;
@@ -35,6 +36,9 @@ class WorksPage extends StatefulWidget {
   /// Resolves attachment thumbnails for the list strip (tests
   /// inject a fake; the app uses the shared resolver).
   final PublicationLinkResolver? linkResolver;
+
+  /// Open the add editor on arrival (Creator Home selector).
+  final bool autoAdd;
 
   @override
   State<WorksPage> createState() => _WorksPageState();
@@ -74,6 +78,11 @@ class _WorksPageState extends State<WorksPage> {
   void initState() {
     super.initState();
     StudioRepository.version.addListener(_refresh);
+    if (widget.autoAdd) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _openEditor();
+      });
+    }
   }
 
   @override

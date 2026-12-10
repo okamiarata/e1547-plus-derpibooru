@@ -246,19 +246,24 @@ class PostInfoBar extends StatelessWidget {
                         ),
                       ],
                     ),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(post.favCount.toString()),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 4),
-                          child: Icon(
-                            Icons.favorite,
-                            color: post.isFavorited ? Colors.pinkAccent : null,
+                    if (supportsPostFavorite(
+                      context.read<Client>().identity.host,
+                    ))
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(post.favCount.toString()),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            child: Icon(
+                              Icons.favorite,
+                              color: post.isFavorited
+                                  ? Colors.pinkAccent
+                                  : null,
+                            ),
                           ),
-                        ),
-                      ],
-                    ),
+                        ],
+                      ),
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
@@ -474,6 +479,9 @@ class PostFeedTile extends StatelessWidget {
     int? cacheSize = context.read<ImageCacheSize>().size;
 
     Widget actions() {
+      final bool canFavorite = supportsPostFavorite(
+        context.read<Client>().identity.host,
+      );
       return Dimmed(
         child: Row(
           mainAxisAlignment: MainAxisAlignment.spaceAround,
@@ -542,13 +550,14 @@ class PostFeedTile extends StatelessWidget {
                 );
               },
             ),
-            Row(
-              children: [
-                FavoriteButton(post: post),
-                const SizedBox(width: 4),
-                Text(post.favCount.toString()),
-              ],
-            ),
+            if (canFavorite)
+              Row(
+                children: [
+                  FavoriteButton(post: post),
+                  const SizedBox(width: 4),
+                  Text(post.favCount.toString()),
+                ],
+              ),
             IconButton(
               icon: const Icon(Icons.share),
               onPressed: () => Share.text(

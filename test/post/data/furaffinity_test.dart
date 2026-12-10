@@ -226,6 +226,29 @@ void main() {
       );
     });
 
+    test('duplicate figures dedupe and relative thumbs absolutize', () {
+      String figure(String src) =>
+          '''
+<figure id="sid-123" class="r-general t-image">
+  <b><u><a href="/view/123/"><img src="$src"></a></u></b>
+  <figcaption>
+    <p><a href="/view/123/">Title</a></p>
+    <p><a href="/user/someauthor/">SomeAuthor</a></p>
+  </figcaption>
+</figure>''';
+      final page = furAffinityListPage(
+        furAffinityParseHtml(
+          '${figure('/thumbs/123.jpg')}${figure('//t.furaffinity.net/123.jpg')}',
+        ),
+        baseUrl: baseUrl,
+      );
+      expect(page.posts, hasLength(1));
+      expect(
+        page.posts.single.preview,
+        'https://www.furaffinity.net/thumbs/123.jpg',
+      );
+    });
+
     test('gallery page parses its figures', () {
       final ({List<Post> posts, String? nextUrl}) page = furAffinityListPage(
         furAffinityParseHtml(loadFixture('gallery.html')),
@@ -439,10 +462,10 @@ void main() {
       });
     });
 
-    test('search pagination advances from the previous page', () {
+    test('search pagination submits the target page directly', () {
       expect(furAffinitySearchPageParams(1), {'page': 1});
-      expect(furAffinitySearchPageParams(2), {'page': 1, 'next_page': 'Next'});
-      expect(furAffinitySearchPageParams(3), {'page': 2, 'next_page': 'Next'});
+      expect(furAffinitySearchPageParams(2), {'page': 2});
+      expect(furAffinitySearchPageParams(3), {'page': 3});
     });
 
     test('score metatags are dropped', () {

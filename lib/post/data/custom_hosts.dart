@@ -296,13 +296,48 @@ String? _commishesMediaUrl(CustomHostSource source, String? url) {
   final Uri? uri = Uri.tryParse(url);
   if (uri == null) return url;
   final String host = uri.host.toLowerCase();
-  if ((host != 'ych.commishes.com' && host != 'www.ych.commishes.com') ||
+  // Detail og:image may live on a sibling subdomain
+  // (portfolio/loot); the adult acknowledgement is not a
+  // credential, so it is safe there too. The session cookie
+  // itself still never leaves ych.commishes.com.
+  if ((host != 'commishes.com' && !host.endsWith('.commishes.com')) ||
       !uri.path.startsWith('/image/') ||
       uri.queryParameters.containsKey('adult')) {
     return url;
   }
   return uri
       .replace(queryParameters: {...uri.queryParameters, 'adult': 'plz'})
+      .toString();
+}
+
+/// True for the Commishes full-size form `/image/<id>/`
+/// (not `/image/thumb/<id>/`). Phone evidence 2026-12-10:
+/// list thumbs (`/image/thumb/<id>/?adult=plz`) render the
+/// real image, but the detail full form answers with the
+/// Explicit placeholder, and because the detail post
+/// replaces the list post in the shared cache, returning
+/// to the grid then showed Explicit on that tile too.
+bool _isCommishesFullImageUrl(String? url) {
+  final Uri? uri = Uri.tryParse(url ?? '');
+  if (uri == null) return false;
+  final String host = uri.host.toLowerCase();
+  if (host != 'commishes.com' && !host.endsWith('.commishes.com')) {
+    return false;
+  }
+  return RegExp(r'^/image/\d+/?$').hasMatch(uri.path);
+}
+
+/// The proven-real thumb rendition of a Commishes full
+/// image URL, or null when [url] is not that form.
+String? _commishesThumbUrl(String? url) {
+  if (!_isCommishesFullImageUrl(url)) return null;
+  final Uri uri = Uri.parse(url!);
+  final String id = uri.pathSegments[1];
+  return uri
+      .replace(
+        path: '/image/thumb/$id/',
+        queryParameters: {...uri.queryParameters, 'adult': 'plz'},
+      )
       .toString();
 }
 
@@ -344,11 +379,33 @@ Post _post({
           ],
         };
   final String? effectiveFile = _commishesMediaUrl(source, file);
-  final String? effectivePreview = _commishesMediaUrl(source, preview ?? file);
+  String? effectivePreview = _commishesMediaUrl(source, preview ?? file);
+  String? effectiveSample = effectiveFile;
+  if (source.id == CustomHostSourceId.ychCommishes) {
+    // Never let the placeholder-prone full form become the
+    // preview/sample: the detail post replaces the list
+    // post in the shared cache, so a full-form preview
+    // turned the grid tile Explicit after opening and
+    // leaving the post (phone evidence 2026-12-10). The
+    // thumb rendition is the one the list proved real;
+    // `file` keeps the full form for zoom/download. A
+    // distinct real preview (already a thumb) is kept.
+    final String? thumb =
+        _commishesThumbUrl(effectivePreview) ??
+        _commishesThumbUrl(effectiveFile);
+    if (thumb != null) {
+      if (_isCommishesFullImageUrl(effectivePreview)) {
+        effectivePreview = thumb;
+      }
+      if (_isCommishesFullImageUrl(effectiveSample)) {
+        effectiveSample = thumb;
+      }
+    }
+  }
   return Post(
     id: registerCustomHostPostUrl(source, url),
     file: effectiveFile,
-    sample: effectiveFile,
+    sample: effectiveSample,
     preview: effectivePreview,
     width: width > 0 ? width : 640,
     height: height > 0 ? height : 640,
@@ -1508,7 +1565,20 @@ Post? customHostPostFromDetailHtml(
 
   final String? file = media.firstOrNull ?? listPost?.file;
   if (file == null) return null;
-  final String preview = media.firstOrNull ?? listPost?.preview ?? file;
+  // YCH.Commishes: keep the list card's proven-real thumb
+  // as preview instead of the detail full form, which the
+  // server answers with the Explicit placeholder; the
+  // detail post replaces the list post in the shared
+  // cache, so overwriting it poisoned the grid tile on
+  // return (phone evidence 2026-12-10). `_post` also
+  // derives the thumb when there is no list card.
+  final String? listThumb =
+      source.id == CustomHostSourceId.ychCommishes &&
+          (listPost?.preview ?? '').contains('/image/thumb/')
+      ? listPost!.preview
+      : null;
+  final String preview =
+      listThumb ?? media.firstOrNull ?? listPost?.preview ?? file;
 
   String? artist = link?.username ?? listPost?.uploaderName;
   final Map<String, List<String>> credits = {};
@@ -2021,6 +2091,108 @@ Future<String> vgenGuestSearchPost(
   return run;
 }
 
+/// YCH.Commishes numeric rating from its JSON payloads
+/// (HAR 2026-12-10): 0 safe, 1 questionable, 2 explicit,
+/// 3 shock; `adult` corroborates 1+. The mark tag drives
+/// the local NSFW-off hiding (explicit/shock) and is never
+/// written to the account.
+({Rating rating, String? mark}) _commishesRating(Map<String, dynamic> map) {
+  final Object? raw = map['rating'];
+  final int? value = raw is num ? raw.toInt() : int.tryParse(_clean(raw));
+  return switch (value) {
+    0 => (rating: Rating.s, mark: null),
+    1 => (rating: Rating.q, mark: 'questionable'),
+    2 => (rating: Rating.e, mark: 'explicit'),
+    3 => (rating: Rating.e, mark: 'shock'),
+    _ when map['adult'] == true => (rating: Rating.e, mark: 'explicit'),
+    // Textual rating fallback for older payload shapes.
+    _ when _clean(raw).toLowerCase().contains('explicit') => (
+      rating: Rating.e,
+      mark: 'explicit',
+    ),
+    _ when _clean(raw).toLowerCase().contains('shock') => (
+      rating: Rating.e,
+      mark: 'shock',
+    ),
+    _ when _clean(raw).toLowerCase().contains('questionable') => (
+      rating: Rating.q,
+      mark: 'questionable',
+    ),
+    _ => (rating: Rating.q, mark: null),
+  };
+}
+
+/// YCH.Commishes detail JSON (`/auction/show/<code>/.json`,
+/// HAR 2026-12-10): username, rating/adult and media
+/// preview/thumb/original in one payload, where the HTML
+/// detail only proved a numeric artist and placeholder-
+/// prone full image. Returns null on any other shape so
+/// the HTML detail stays the fallback.
+Post? ychCommishesDetailFromPayload(
+  CustomHostSource source,
+  String body, {
+  required String url,
+  Post? listPost,
+}) {
+  Object? decoded;
+  try {
+    decoded = jsonDecode(body.trim());
+  } on Object {
+    return null;
+  }
+  if (decoded is! Map) return null;
+  final Map<String, dynamic> root = decoded.cast<String, dynamic>();
+  final Object? payloadRaw = root['payload'];
+  if (payloadRaw is! Map) return null;
+  final Map<String, dynamic> map = payloadRaw.cast<String, dynamic>();
+  final Object? mediaRaw = map['media'];
+  final Map<String, dynamic> media = mediaRaw is Map
+      ? mediaRaw.cast<String, dynamic>()
+      : const {};
+  final String? file = _absolutize(
+    _stringField(media, const ['preview', 'original', 'thumb']),
+    url,
+  );
+  if (file == null || _isChromeImage(file)) return null;
+  final String? listThumb = (listPost?.preview ?? '').contains('/image/thumb/')
+      ? listPost!.preview
+      : null;
+  final String preview =
+      listThumb ??
+      _absolutize(_stringField(media, const ['thumb']), url) ??
+      file;
+  String? artist = _stringField(map, const ['username', 'userName']);
+  if (artist != null && RegExp(r'^\d+$').hasMatch(artist)) artist = null;
+  artist ??= listPost?.uploaderName;
+  final ({Rating rating, String? mark}) commishesRating = _commishesRating(map);
+  final String title = _stringField(map, const ['title']) ?? '';
+  final String subtitle = _stringField(map, const ['subtitle']) ?? '';
+  final String description = _stringField(map, const ['description']) ?? '';
+  return _post(
+    source: source,
+    url: url,
+    file: file,
+    preview: preview,
+    tags: _tagMap({
+      'general': [
+        ...?listPost?.tags['general'],
+        if (commishesRating.mark != null) commishesRating.mark!,
+      ],
+      if (artist != null) 'artist': [artist],
+    }),
+    uploaderName: artist,
+    // 1ms = completed detail, unknown date (not a partial).
+    createdAt: DateTime.fromMillisecondsSinceEpoch(1, isUtc: true),
+    rating: _maxRating(commishesRating.rating, listPost?.rating ?? Rating.s),
+    description: _description(
+      title: title,
+      body: [subtitle, description].where((s) => s.isNotEmpty).join('\n'),
+    ),
+    width: listPost?.width ?? 640,
+    height: listPost?.height ?? 640,
+  );
+}
+
 /// YCH.Commishes category cursor payload. Empty payload is
 /// the end. Accepts JSON lists/objects and HTML fragments.
 ({List<Post> posts, int? lastNumericId}) ychCommishesCategoryFromPayload(
@@ -2093,6 +2265,7 @@ Future<String> vgenGuestSearchPost(
     if (link == null || link.kind != 'post') continue;
     String? image = _absolutize(
       _stringField(map, const [
+        'altThumb',
         'image',
         'thumbnail',
         'thumbnailUrl',
@@ -2106,29 +2279,43 @@ Future<String> vgenGuestSearchPost(
       image = '${source.baseUrl}/image/thumb/$numericId/';
     }
     if (image == null || _isChromeImage(image)) continue;
-    final String? artist = _stringField(map, const [
+    // HAR 2026-12-10: category items carry the numeric user
+    // id in `user`/`userId` and the handle in `userName`;
+    // reading `user` first made the artist a bare number.
+    String? artist = _stringField(map, const [
+      'userName',
       'username',
       'artist',
       'author',
-      'user',
     ]);
+    if (artist != null && RegExp(r'^\d+$').hasMatch(artist)) artist = null;
     final String title = _stringField(map, const ['title', 'name']) ?? '';
+    final ({Rating rating, String? mark}) commishesRating = _commishesRating(
+      map,
+    );
+    final String? categorySlug = RegExp(
+      r'/category/([^/.]+)',
+    ).firstMatch(Uri.tryParse(pageUrl)?.path ?? '')?.group(1);
     byUrl[link.url] = _post(
       source: source,
       url: link.url,
       file: image,
       preview: image,
       tags: _tagMap({
-        'general': _stringListField(map, const ['tags', 'categories']),
+        'general': [
+          ..._stringListField(map, const ['tags', 'categories']),
+          if (categorySlug != null) categorySlug,
+          if (commishesRating.mark != null) commishesRating.mark!,
+        ],
         if (artist != null) 'artist': [artist],
       }),
       uploaderName: artist,
       createdAt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
-      rating: _ratingFor(
-        source,
-        '$title ${_stringField(map, const ['rating', 'maturity']) ?? ''}',
+      rating: commishesRating.rating,
+      description: _description(
+        title: title,
+        body: _stringField(map, const ['subtitle']) ?? '',
       ),
-      description: _description(title: title),
     );
     if (numericId != null) lastId = numericId;
   }

@@ -294,8 +294,27 @@ void main() {
                 ],
               });
             }
+          case '/api/browse/userjournals':
+            expect(request.uri.queryParameters['username'], 'okamiarata');
+            json({
+              'has_more': false,
+              'results': [
+                {
+                  'deviationid': 'uuid-journal',
+                  'url':
+                      'https://www.deviantart.com/okamiarata/journal/'
+                      'Entry-43',
+                  'title': 'Entry',
+                  'author': {'username': 'okamiarata'},
+                },
+              ],
+            });
           case '/api/collections/fave':
-            json({'success': true});
+            if (body.contains('uuid-fail')) {
+              json({'success': false, 'error': 'not_faved'});
+            } else {
+              json({'success': true});
+            }
           case '/api/stash/submit':
             json({'itemid': 777, 'status': 'success'});
           case '/api/stash/publish':
@@ -370,6 +389,72 @@ void main() {
       final request = requests.single;
       expect(request.path, '/api/collections/fave');
       expect(request.body, contains('deviationid=uuid-9'));
+    });
+
+    test('resolveDeviationUuid walks author gallery', () async {
+      final DeviantArtSessionStore store = storeWith(
+        expiresAt: DateTime.now().add(const Duration(hours: 1)),
+      );
+      // Gallery fake 401s, then 429s, then answers X-42.
+      final String? uuid = await client(
+        store,
+      ).resolveDeviationUuid(username: 'okamiarata', numericId: 42);
+      expect(uuid, 'uuid-9');
+      expect(deviantArtDeviationUuid(42), 'uuid-9');
+      expect(
+        deviantArtCanonicalUrl(42),
+        'https://www.deviantart.com/okamiarata/art/X-42',
+      );
+    });
+
+    test('resolveDeviationUuid walks journals for journal links', () async {
+      final DeviantArtSessionStore store = storeWith(
+        expiresAt: DateTime.now().add(const Duration(hours: 1)),
+      );
+      final String? uuid = await client(store).resolveDeviationUuid(
+        username: 'okamiarata',
+        numericId: 43,
+        canonicalUrl: 'https://www.deviantart.com/okamiarata/journal/Entry-43',
+      );
+      expect(uuid, 'uuid-journal');
+      expect(requests.map((r) => r.path), ['/api/browse/userjournals']);
+      expect(
+        deviantArtCanonicalUrl(43),
+        'https://www.deviantart.com/okamiarata/journal/Entry-43',
+      );
+    });
+
+    test('page state carries the deviation UUID', () {
+      const String uuid = '123e4567-e89b-12d3-a456-426614174000';
+      final String state = jsonEncode({
+        '@@entities': {
+          'deviationExtended': {
+            '1410480987': {'deviationUuid': uuid},
+          },
+        },
+      });
+      final String html =
+          '<script>JSON.parse("{\\"i18n\\":1}");</script>'
+          '<script>window.__INITIAL_STATE__ = '
+          'JSON.parse(${jsonEncode(state)});</script>';
+      expect(deviantArtDeviationUuidFromPageHtml(html, 1410480987), uuid);
+      expect(deviantArtDeviationUuidFromPageHtml(html, 999), isNull);
+    });
+
+    test('fave success false is an error, not a silent like', () async {
+      final DeviantArtSessionStore store = storeWith(
+        expiresAt: DateTime.now().add(const Duration(hours: 1)),
+      );
+      await expectLater(
+        client(store).setFavourited('uuid-fail', favourited: true),
+        throwsA(
+          isA<DeviantArtException>().having(
+            (error) => error.error,
+            'error',
+            'not_faved',
+          ),
+        ),
+      );
     });
 
     test('stash submit then publish', () async {

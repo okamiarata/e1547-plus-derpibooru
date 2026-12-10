@@ -44,6 +44,7 @@ class MaterialsPage extends StatefulWidget {
     super.key,
     this.initialProviderContactId,
     this.initialProviderName,
+    this.autoAdd = false,
   });
 
   /// When the page was opened from a provider contact, new
@@ -53,6 +54,9 @@ class MaterialsPage extends StatefulWidget {
 
   /// The provider contact's name, shown on the new material.
   final String? initialProviderName;
+
+  /// Open the add-material dialog on arrival (Creator Home).
+  final bool autoAdd;
 
   @override
   State<MaterialsPage> createState() => _MaterialsPageState();
@@ -80,6 +84,11 @@ class _MaterialsPageState extends State<MaterialsPage> {
   void initState() {
     super.initState();
     StudioRepository.version.addListener(_refresh);
+    if (widget.autoAdd) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _editMaterial();
+      });
+    }
   }
 
   @override

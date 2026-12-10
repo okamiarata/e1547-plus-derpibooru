@@ -199,6 +199,43 @@ void main() {
       expect(post.preview, 'https://images.example/thumb.jpg');
       expect(post.sample, 'https://images.example/cover.jpg');
     });
+
+    test('journal URL reads as txt even with a cover', () {
+      final List<Post> posts = deviantArtRssFeed('''
+<rss><channel><item>
+<title>Journal Entry</title>
+<link>https://www.deviantart.com/someauthor/journal/Journal-Entry-555000111</link>
+<pubDate>Sat, 11 Apr 2026 07:44:48 PDT</pubDate>
+<media:credit>SomeAuthor</media:credit>
+<media:credit>https://a.deviantart.net/avatars/s/o/someauthor.png</media:credit>
+<media:rating>nonadult</media:rating>
+<media:content url="https://images.example/cover.jpg" width="400" height="600" medium="image"/>
+<media:thumbnail url="https://images.example/thumb.jpg" width="300"/>
+</item></channel></rss>''');
+      final Post post = posts.single;
+      expect(post.ext, 'txt');
+      expect(post.file, isNull);
+      expect(post.uploaderName, 'SomeAuthor');
+      expect(
+        post.sources,
+        contains(
+          'https://www.deviantart.com/someauthor/journal/'
+          'Journal-Entry-555000111',
+        ),
+      );
+      final Post? apiPost = deviantArtPostFromApiDeviation({
+        'url':
+            'https://www.deviantart.com/someauthor/journal/'
+            'Journal-Entry-555000111',
+        'title': 'Journal Entry',
+        'author': {'username': 'SomeAuthor'},
+        'content': {'src': 'https://images.example/cover.jpg'},
+        'preview': {'src': 'https://images.example/thumb.jpg'},
+      });
+      expect(apiPost!.ext, 'txt');
+      expect(apiPost.file, isNull);
+      expect(apiPost.uploaderName, 'SomeAuthor');
+    });
   });
 
   group('video mapping', () {
@@ -416,6 +453,19 @@ void main() {
         username: 'okamiarata',
         query: null,
       ));
+      // Journal deviations use /journal/, not /art/ (HAR
+      // 2026-12-10): same numeric id, canonical URL preserved.
+      const String journal =
+          'https://www.deviantart.com/jussonic/journal/'
+          'MLP-fanmake-cast-lists-part-7-426390434';
+      expect(parseDeviantArtLink(journal), (
+        kind: 'deviation',
+        deviationId: 426390434,
+        username: 'jussonic',
+        query: null,
+      ));
+      registerDeviantArtCanonicalUrl(426390434, '$journal?from=search');
+      expect(deviantArtCanonicalUrl(426390434), journal);
       expect(
         parseDeviantArtLink('https://www.deviantart.com/search?q=photography'),
         (
@@ -530,16 +580,32 @@ void main() {
       ]);
     });
 
-    test('expands Reading to the literature search', () {
+    test('expands Reading to literature and journal searches', () {
       expect(deviantArtHasReadingType('type:reading'), isTrue);
       expect(deviantArtHasReadingType('wolf'), isFalse);
-      expect(deviantArtReadingSearchQueries('type:reading'), ['literature']);
+      expect(deviantArtReadingSearchQueries('type:reading'), [
+        'literature',
+        'journal',
+      ]);
       expect(deviantArtReadingSearchQueries('wolf type:reading'), [
         'wolf literature',
+        'wolf journal',
       ]);
       expect(deviantArtReadingSearchQueries('user:okamiarata type:reading'), [
         'by:okamiarata literature',
+        'by:okamiarata journal',
       ]);
+      expect(
+        parseDeviantArtLink(
+          'https://www.deviantart.com/search/journals?q=Something-Marshmallow',
+        ),
+        (
+          kind: 'search',
+          deviationId: null,
+          username: null,
+          query: 'Something-Marshmallow type:reading',
+        ),
+      );
     });
   });
 
@@ -575,8 +641,12 @@ void main() {
 
     test('throws a readable error for an uncached detail', () async {
       final PostClient client = deviantArtClient();
+      // An id no fixture/parser test registers: ids from the RSS
+      // fixtures land in the canonical-URL registry, and get()
+      // would then resolve them live via oEmbed instead of
+      // hitting the not-loaded-yet path.
       expect(
-        () => client.get(id: 1320447918),
+        () => client.get(id: 999999999),
         throwsA(
           isA<UnsupportedError>().having(
             (e) => e.message,
@@ -608,7 +678,9 @@ void main() {
         throwsA(isA<DeviantArtSessionExpiredException>()),
       );
       expect(() => client.update(id: 1, data: {}), throwsUnsupportedError);
-      expect(() => client.artistRecommendations(id: 1), throwsUnsupportedError);
+      // From-the-artist with no artist query is an honest empty
+      // list (the section simply does not render), not an error.
+      expect(await client.artistRecommendations(id: 1), isEmpty);
     });
   });
 }

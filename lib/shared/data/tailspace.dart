@@ -11,9 +11,10 @@ import 'package:e1547/shared/data/nsfw_switch.dart';
 /// guest for public comics/posts, or the manually saved
 /// website session for the personal feed and saved comics.
 /// The site's `/api/` paths are not used for reads (its
-/// robots.txt disallows them); the sole exception, authorised
-/// by the user 2026-12-10 for like sync, is the like/bookmark
-/// toggle the site's own pages call. Cookies only go to
+/// robots.txt disallows them); the Tailspace-only exception,
+/// authorised by the user 2026-12-10, covers the like/bookmark
+/// toggle and the personal feed's own pagination endpoint.
+/// Cookies only go to
 /// tailspace.com, and there is no commenting or uploading.
 ///
 /// Comics are parent posts with one child post per page. The
@@ -57,6 +58,13 @@ String tailspaceArtistUrl(String name) =>
 String tailspaceSavedComicsUrl(String username, {int page = 1}) =>
     '$tailspaceBaseUrl/user/${Uri.encodeComponent(username)}'
     '/liked/comics?page=$page';
+
+/// Liked-content landing page. It links the saved-comics,
+/// liked-pages and liked-posts sections the account actually
+/// has, so Favorites follows the served posts link instead of
+/// guessing that section's route.
+String tailspaceLikedUrl(String username) =>
+    '$tailspaceBaseUrl/user/${Uri.encodeComponent(username)}/liked';
 
 String tailspacePostUrl(String artist, int postId) =>
     '${tailspaceArtistUrl(artist)}/post/$postId';

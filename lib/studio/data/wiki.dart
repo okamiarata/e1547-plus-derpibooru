@@ -9,7 +9,7 @@ import 'package:flutter/foundation.dart';
 /// Which backend a Wikis-tab source uses. Most are MediaWiki;
 /// Gallery sources and Urban Dictionary have their own adapters
 /// dispatched in `wiki_source.dart`.
-enum WikiSiteKind { mediaWiki, e621, philomena, urbanDictionary }
+enum WikiSiteKind { mediaWiki, e621, philomena, urbanDictionary, getFursuit }
 
 /// A wiki/dictionary searchable from the Feeds Wikis tab.
 ///
@@ -49,6 +49,9 @@ class WikiSite {
   String articleLink(String title) {
     if (kind == WikiSiteKind.urbanDictionary) {
       return '$articleUrl${Uri.encodeQueryComponent(title)}';
+    }
+    if (kind == WikiSiteKind.getFursuit) {
+      return '$articleUrl${Uri.encodeComponent(title.trim())}';
     }
     return '$articleUrl${Uri.encodeComponent(title.replaceAll(' ', '_'))}';
   }

@@ -67,6 +67,28 @@ void main() {
       expect(results.single.nsfw, isFalse);
     });
 
+    test('RSS journal link is kept with its exact URL', () {
+      const String journal =
+          'https://www.deviantart.com/jussonic/journal/'
+          'MLP-fanmake-cast-lists-part-7-426390434';
+      const String rss =
+          '<rss><channel><item>'
+          '<title>MLP fanmake cast lists part 7</title>'
+          '<link>$journal</link>'
+          '<description>A long journal entry with enough text '
+          'to count as a readable literature result.</description>'
+          '<media:category>literature</media:category>'
+          '<media:rating>nonadult</media:rating>'
+          '</item></channel></rss>';
+      final List<FanficSearchResult> results = deviantArtSearchResultsFromRss(
+        rss,
+      );
+      expect(results.single.url, journal);
+      expect(results.single.externalId, '426390434');
+      expect(results.single.author, 'jussonic');
+      expect(parseDeviantArtDeviationUrl(journal), journal);
+    });
+
     test('API parser filters category and maps mature', () {
       final List<FanficSearchResult> results = deviantArtSearchResultsFromApi([
         {
@@ -91,6 +113,61 @@ void main() {
       expect(results.single.externalId, '42');
       expect(results.single.nsfw, isFalse);
       expect(deviantArtDeviationUuid(42), 'uuid-1');
+    });
+  });
+
+  group('DeviantArt literature import', () {
+    test('plain shell without body still tries WebView reader', () async {
+      final String body = List.filled(
+        12,
+        'The guard at the gate had asked the same question.',
+      ).join(' ');
+      final _FakeAdapter adapter = _FakeAdapter((options) {
+        if (options.uri.host == 'backend.deviantart.com') {
+          return _json({
+            'title': 'Something-Marshmallow',
+            'author_name': 'archemistral',
+            'author_url': 'https://www.deviantart.com/archemistral',
+          });
+        }
+        return _html('<html><body>app shell</body></html>');
+      });
+      final WebsiteDocumentReader? previous = websiteDocumentReader;
+      websiteDocumentReader = ({required host, required url}) async =>
+          '<html><body><div class="legacy-journal"><p>$body</p>'
+          '<p>Second paragraph.</p></div></body></html>';
+      addTearDown(() => websiteDocumentReader = previous);
+      final FanficStory story = await FanficClient(dio: _dio(adapter))
+          .fetchStory(
+            'https://www.deviantart.com/archemistral/art/'
+            'Something-Marshmallow-1410480987',
+          );
+      expect(story.hasChapterText, isTrue);
+      expect(story.contentNote, isNull);
+    });
+
+    test('metadata-only note carries safe route diagnostic', () async {
+      final _FakeAdapter adapter = _FakeAdapter((options) {
+        if (options.uri.host == 'backend.deviantart.com') {
+          return _json({
+            'title': 'Something-Marshmallow',
+            'author_name': 'archemistral',
+          });
+        }
+        return _html('<html><body>app shell</body></html>');
+      });
+      final WebsiteDocumentReader? previous = websiteDocumentReader;
+      websiteDocumentReader = null;
+      addTearDown(() => websiteDocumentReader = previous);
+      final FanficStory story = await FanficClient(dio: _dio(adapter))
+          .fetchStory(
+            'https://www.deviantart.com/archemistral/art/'
+            'Something-Marshmallow-1410480987',
+          );
+      expect(story.hasChapterText, isFalse);
+      expect(story.contentNote, contains('Diagnostic: session=no'));
+      expect(story.contentNote, contains('page-http=no-body'));
+      expect(story.contentNote, contains('page-webview=unavailable'));
     });
   });
 

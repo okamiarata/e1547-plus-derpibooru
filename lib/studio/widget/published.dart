@@ -254,9 +254,16 @@ Future<(TraitsClient traits, Client client)> _createClientForIdentity({
 /// option — a manual entry always has a kind) and the delete
 /// button removes the row and its local file.
 class PublishedWorksPage extends StatefulWidget {
-  const PublishedWorksPage({super.key, required this.kind});
+  const PublishedWorksPage({
+    super.key,
+    required this.kind,
+    this.autoAdd = false,
+  });
 
   final PublishedWorkKind kind;
+
+  /// Open the manual add/import dialog on arrival (Creator Home).
+  final bool autoAdd;
 
   @override
   State<PublishedWorksPage> createState() => _PublishedWorksPageState();
@@ -302,6 +309,11 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
   void initState() {
     super.initState();
     StudioRepository.version.addListener(_refreshData);
+    if (widget.autoAdd) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _showAddDialog();
+      });
+    }
   }
 
   @override

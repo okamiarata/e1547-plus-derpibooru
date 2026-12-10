@@ -717,6 +717,34 @@ void main() {
       expect(detail, isNotNull);
       expect(detail!.file, contains('adult=plz'));
       expect(detail.allTags, contains('explicit'));
+      // Detail full form is placeholder-prone: preview and
+      // sample must be the proven-real thumb, never the
+      // full form, or returning to the grid shows Explicit
+      // on the tile (phone evidence 2026-12-10).
+      expect(
+        detail.preview,
+        'https://ych.commishes.com/image/thumb/6466428/?adult=plz',
+      );
+      expect(detail.sample, detail.preview);
+      expect(detail.file, 'https://ych.commishes.com/image/6466428/?adult=plz');
+
+      // Merged onto its list card, the exact list thumb wins.
+      final Post? merged = customHostPostFromDetailHtml(
+        commishes,
+        '<html><head>'
+        '<meta property="og:title" content="Good View YCH">'
+        '<meta property="og:image" '
+        'content="https://portfolio.commishes.com/image/6466428/">'
+        '</head><body><main><p>Explicit furry</p></main>'
+        '</body></html>',
+        url: 'https://ych.commishes.com/auction/show/65DO8/good-view-ych/',
+        listPost: posts.single,
+      );
+      expect(merged, isNotNull);
+      expect(merged!.preview, posts.single.preview);
+      expect(merged.sample, contains('/image/thumb/6466428/'));
+      // Sibling-subdomain full form also gets adult=plz.
+      expect(merged.file, contains('adult=plz'));
 
       final page = ychCommishesCategoryFromPayload(
         commishes,
@@ -726,6 +754,46 @@ void main() {
       );
       expect(page.posts.single.preview, contains('adult=plz'));
       expect(page.posts.single.allTags, contains('explicit'));
+
+      // HAR 2026-12-10 category shape: numeric `user`,
+      // handle in `userName`, numeric rating, altThumb.
+      final harPage = ychCommishesCategoryFromPayload(
+        commishes,
+        '{"status":"ok","results":2,"payload":['
+        '{"id":6471807,"url":"/auction/show/65G3V/gamer-ych/",'
+        '"user":310317,"userId":310317,"userName":"Zephyyrryr",'
+        '"title":"GAMER YCH","rating":1,"adult":true,'
+        '"thumb":"https://ych.commishes.com/image/thumb/6471807/",'
+        '"altThumb":"https://ych.commishes.com/image/thumb/6471807/?adult=plz"},'
+        '{"id":6470940,"url":"/auction/show/65G3W/shock-ych/",'
+        '"user":1,"userName":"bob","title":"Shock","rating":3,'
+        '"adult":true,"thumb":"https://ych.commishes.com/image/thumb/6470940/"}]}',
+        pageUrl: 'https://ych.commishes.com/category/furry/',
+      );
+      expect(harPage.posts.first.uploaderName, 'Zephyyrryr');
+      expect(harPage.posts.first.tags['artist'], contains('zephyyrryr'));
+      expect(harPage.posts.first.allTags, contains('questionable'));
+      expect(harPage.posts.first.allTags, contains('furry'));
+      expect(harPage.posts.last.allTags, contains('shock'));
+      // Scroll cursor is the last payload id (limit=<id>).
+      expect(harPage.lastNumericId, 6470940);
+
+      // HAR detail JSON shape.
+      final Post? detailJson = ychCommishesDetailFromPayload(
+        commishes,
+        '{"result":"ok","payload":{"id":6471628,"user":83470,'
+        '"username":"Nasko","title":"Big YCH","subtitle":"gif",'
+        '"description":"body","rating":2,"adult":true,'
+        '"media":{"preview":"https://ych.commishes.com/image/resize/6471628/",'
+        '"thumb":"https://ych.commishes.com/image/thumb/6471628/",'
+        '"original":"https://ych.commishes.com/image/download/6471628/"}}}',
+        url: 'https://ych.commishes.com/auction/show/65FUC/big-ych/',
+      );
+      expect(detailJson, isNotNull);
+      expect(detailJson!.uploaderName, 'Nasko');
+      expect(detailJson.allTags, contains('explicit'));
+      expect(detailJson.preview, contains('/image/thumb/6471628/'));
+      expect(detailJson.file, contains('/image/resize/6471628/'));
     });
 
     test('YCH.art detail without a date completes with nsfw tag', () {

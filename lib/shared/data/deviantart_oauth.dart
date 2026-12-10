@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:dio/dio.dart';
+import 'package:e1547/shared/data/deviantart.dart';
 import 'package:e1547/shared/data/sha256.dart';
 
 /// DeviantArt OAuth2 (official API) support.
@@ -870,6 +871,24 @@ class DeviantArtApiClient {
     cancelToken: cancelToken,
   );
 
+  /// A user's journals (`browse/userjournals`), newest
+  /// first. Journals are deviations too, but they do not
+  /// reliably ride in `gallery/all`, so artist uploads and
+  /// UUID resolution read them through their own route.
+  Future<({List<Map<String, dynamic>> results, bool hasMore, int? nextOffset})>
+  userJournals({
+    required String username,
+    required int offset,
+    required int limit,
+    CancelToken? cancelToken,
+  }) => _deviationPage(
+    'browse/userjournals',
+    offset: offset,
+    limit: limit,
+    query: {'username': username, 'featured': 'false'},
+    cancelToken: cancelToken,
+  );
+
   /// A user's collection folders (`collections/folders`).
   Future<List<DeviantArtFolder>> collectionFolders({
     required String username,
@@ -965,18 +984,135 @@ class DeviantArtApiClient {
     cancelToken: cancelToken,
   );
 
+  /// Resolves a numeric deviation id to its API UUID (the
+  /// official API has no numeric lookup), registering every
+  /// UUID/canonical URL seen. Normal literature is walked
+  /// through the author's gallery and journals through
+  /// `browse/userjournals` — journal first when
+  /// [canonicalUrl] is a `/journal/` link — and the public
+  /// page state is the last fallback for old deviations
+  /// beyond the bounded walks. Bounded; null when not found.
+  Future<String?> resolveDeviationUuid({
+    required String username,
+    required int numericId,
+    int maxPages = 20,
+    String? canonicalUrl,
+    CancelToken? cancelToken,
+  }) async {
+    String? uuid = deviantArtDeviationUuid(numericId);
+    if (uuid != null) return uuid;
+
+    Future<String?> walk(
+      Future<
+        ({List<Map<String, dynamic>> results, bool hasMore, int? nextOffset})
+      >
+      Function(int offset)
+      fetch,
+    ) async {
+      int offset = 0;
+      for (int page = 0; page < maxPages; page++) {
+        final result = await fetch(offset);
+        for (final Map<String, dynamic> item in result.results) {
+          final String url = item['url']?.toString() ?? '';
+          final int? id = parseDeviantArtLink(url)?.deviationId;
+          final String? itemUuid = item['deviationid']?.toString();
+          if (id != null && itemUuid != null && itemUuid.isNotEmpty) {
+            registerDeviantArtDeviationUuid(id, itemUuid);
+            registerDeviantArtCanonicalUrl(id, url);
+          }
+        }
+        final String? found = deviantArtDeviationUuid(numericId);
+        if (found != null || !result.hasMore || result.results.isEmpty) {
+          return found;
+        }
+        offset = result.nextOffset ?? offset + result.results.length;
+      }
+      return deviantArtDeviationUuid(numericId);
+    }
+
+    Future<String?> walkGallery() => walk(
+      (offset) => galleryAll(
+        username: username,
+        offset: offset,
+        limit: 50,
+        cancelToken: cancelToken,
+      ),
+    );
+    Future<String?> walkJournals() async {
+      try {
+        return await walk(
+          (offset) => userJournals(
+            username: username,
+            offset: offset,
+            limit: 50,
+            cancelToken: cancelToken,
+          ),
+        );
+      } on DeviantArtException {
+        // The journals route is best-effort enrichment; the
+        // gallery walk and page state still get their turn.
+        return deviantArtDeviationUuid(numericId);
+      }
+    }
+
+    final bool isJournal =
+        canonicalUrl != null &&
+        Uri.tryParse(canonicalUrl)?.pathSegments.contains('journal') == true;
+    uuid = isJournal
+        ? await walkJournals() ?? await walkGallery()
+        : await walkGallery() ?? await walkJournals();
+    if (uuid != null || canonicalUrl == null) return uuid;
+    try {
+      final Response<String> response = await dio.get<String>(
+        canonicalUrl,
+        cancelToken: cancelToken,
+        options: Options(
+          responseType: ResponseType.plain,
+          headers: const {
+            'Accept': 'text/html,application/xhtml+xml',
+            'User-Agent':
+                'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 '
+                '(KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36',
+          },
+          validateStatus: (status) => status != null && status < 500,
+        ),
+      );
+      final String html = response.data ?? '';
+      if ((response.statusCode ?? 200) < 400 && html.isNotEmpty) {
+        uuid = deviantArtDeviationUuidFromPageHtml(html, numericId);
+        if (uuid != null) {
+          registerDeviantArtDeviationUuid(numericId, uuid);
+          registerDeviantArtCanonicalUrl(numericId, canonicalUrl);
+        }
+      }
+    } on Object {
+      // Page state is a fallback only; null stays honest.
+    }
+    return uuid;
+  }
+
   /// Faves/unfaves a deviation (`collections/fave` /
   /// `collections/unfave`, `collection` scope).
   Future<void> setFavourited(
     String deviationId, {
     required bool favourited,
   }) async {
-    await _request(
+    final Response response = await _request(
       'POST',
       favourited ? 'collections/fave' : 'collections/unfave',
       data: {'deviationid': deviationId},
       contentType: Headers.formUrlEncodedContentType,
     );
+    final Object? data = response.data;
+    if (data is Map && data['success'] == false) {
+      final String? error = _string(data['error']);
+      throw DeviantArtException(
+        'DeviantArt did not ${favourited ? 'add' : 'remove'} '
+        'the favourite${error == null ? '' : ' ($error)'}.',
+        statusCode: response.statusCode,
+        error: error,
+      );
+    }
   }
 
   /// Submits a file to Sta.sh (`stash/submit`, `stash` scope).

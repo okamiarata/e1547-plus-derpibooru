@@ -17,7 +17,10 @@ List<String> artistUploadQueries({required String host, required Post post}) {
   if (isPhilomenaHost(host)) {
     return [
       for (final String artist in artists)
-        if (artist.startsWith('artist:')) artist,
+        // Derpibooru names artists `artist:`; Tantabus uses
+        // `creator:` for the same origin category.
+        if (artist.startsWith('artist:') || artist.startsWith('creator:'))
+          artist,
     ];
   }
   final bool handleSource =

@@ -24,10 +24,9 @@ void main() {
     );
     expect(FeedCategory.fromName('mystery'), FeedCategory.general);
     expect(PublishedWorkKind.fromName('mystery'), isNull);
-    expect(
-      decodeCustomCategories([picked.encodedName, picked.encodedName]),
-      [picked],
-    );
+    expect(decodeCustomCategories([picked.encodedName, picked.encodedName]), [
+      picked,
+    ]);
   });
 
   testWidgets('feed dropdown creates a category with a picked icon', (

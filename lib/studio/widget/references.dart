@@ -89,12 +89,15 @@ bool _isImageFileName(String fileName) {
 /// the normal gallery post detail); long-press a tile to edit it.
 /// The + button adds a new one.
 class ReferencesPage extends StatefulWidget {
-  const ReferencesPage({super.key, this.linkResolver});
+  const ReferencesPage({super.key, this.linkResolver, this.autoAdd = false});
 
   /// Test seam: resolves link references to gallery posts.
   /// Production passes nothing and the page creates its own
   /// resolver.
   final PublicationLinkResolver? linkResolver;
+
+  /// Open the add editor on arrival (Creator Home selector).
+  final bool autoAdd;
 
   @override
   State<ReferencesPage> createState() => _ReferencesPageState();
@@ -140,6 +143,11 @@ class _ReferencesPageState extends State<ReferencesPage> {
   void initState() {
     super.initState();
     StudioRepository.version.addListener(_refresh);
+    if (widget.autoAdd) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _openEditor();
+      });
+    }
   }
 
   @override

@@ -93,6 +93,17 @@ void main() {
     expect(artistUploadQueries(host: 'derpibooru.org', post: post), [
       'artist:someone',
     ]);
+    expect(
+      artistUploadQueries(
+        host: 'tantabus.ai',
+        post: samplePost(
+          tags: const {
+            'artist': ['creator:cheyzet'],
+          },
+        ),
+      ),
+      ['creator:cheyzet'],
+    );
     expect(artistUploadQueries(host: 'e621.net', post: post), [
       'artist:someone',
       'someone',

@@ -530,7 +530,8 @@ class _WikiTabState extends State<_WikiTab> {
           body:
               'WikiFur, MLP, Equestripedia, Therian, Bronies, '
               'Wikipedia, the Gallery source wikis (e621 and '
-              'Philomena tag descriptions), Urban Dictionary and '
+              'Philomena tag descriptions), Urban Dictionary, '
+              'getfursu.it creators and '
               'your own added wikis — type a query above to search.',
         );
       }
@@ -546,7 +547,8 @@ class _WikiTabState extends State<_WikiTab> {
             body:
                 'WikiFur, MLP, Equestripedia, Therian, Bronies, '
                 'Wikipedia, the Gallery source wikis (e621 and '
-                'Philomena tag descriptions), Urban Dictionary and '
+                'Philomena tag descriptions), Urban Dictionary, '
+                'getfursu.it creators and '
                 'your own added wikis — type a query above to search.',
           ),
         ],
@@ -669,6 +671,7 @@ class WikiSearchResultCard extends StatelessWidget {
         WikiSiteKind.e621 => 'e621',
         WikiSiteKind.philomena => 'philomena',
         WikiSiteKind.urbanDictionary => 'urban-dictionary',
+        WikiSiteKind.getFursuit => 'getfursuit',
         WikiSiteKind.mediaWiki => 'mediawiki',
       },
       sourceHost: result.sourceHost ?? result.wiki.sourceHost,

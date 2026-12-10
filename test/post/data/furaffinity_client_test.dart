@@ -453,6 +453,61 @@ void main() {
     );
   });
 
+  group('home search empty regression', () {
+    const String emptySearch = '''
+<html><body>
+<div class="mobile-navigation"><div class="aligncenter"><h2><a href="/user/tester/">Tester</a></h2></div></div>
+<div id="search-results"><section id="gallery-search-results"></section></div>
+</body></html>''';
+
+    Dio searchDio(List<String?> queries, {required bool fallbackWorks}) {
+      final Dio dio = Dio(BaseOptions(baseUrl: 'https://furaffinity.net'));
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            queries.add(options.queryParameters['q'] as String?);
+            handler.resolve(
+              Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: fallbackWorks && options.queryParameters['q'] == ''
+                    ? loadFixture('search.html')
+                    : emptySearch,
+              ),
+            );
+          },
+        ),
+      );
+      return dio;
+    }
+
+    test('q=* empty falls back to empty-q recent uploads', () async {
+      final List<String?> queries = [];
+      final List<Post> posts = await postClient(
+        searchDio(queries, fallbackWorks: true),
+      ).page(page: 1, query: const {'tags': ''});
+      expect(queries, ['*', '']);
+      expect(posts, isNotEmpty);
+    });
+
+    test('home still empty throws instead of false No posts', () async {
+      final List<String?> queries = [];
+      await expectLater(
+        postClient(
+          searchDio(queries, fallbackWorks: false),
+        ).page(page: 1, query: const {'tags': ''}),
+        throwsA(
+          isA<UnsupportedError>().having(
+            (e) => e.message,
+            'message',
+            contains('no readable submissions'),
+          ),
+        ),
+      );
+      expect(queries, ['*', '']);
+    });
+  });
+
   group('closed client', () {
     test(
       'a closed Dio surfaces as a distinct closed-client error, not a plain fetch failure',

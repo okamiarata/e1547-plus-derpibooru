@@ -215,6 +215,61 @@ void main() {
     expect(find.text('Status'), findsOneWidget);
   });
 
+  testWidgets('plus button lists Creator categories and opens add flow', (
+    tester,
+  ) async {
+    await pumpHome(tester);
+
+    await tester.tap(find.byTooltip('Add to Creator'));
+    await env.settle(tester);
+    expect(find.text('Add to Creator'), findsOneWidget);
+    for (final String label in [
+      'Commissions',
+      'Artworks',
+      'Art Trades',
+      'Fan Arts',
+      'YCH',
+      'Requests',
+      'Projects',
+      'Comics',
+      'References',
+      'Journal / Notes',
+      'Materials',
+      'Custom Templates',
+      'Tasks',
+      'Create new category…',
+    ]) {
+      expect(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text(label),
+        ),
+        findsOneWidget,
+        reason: label,
+      );
+    }
+
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('References'),
+      ),
+    );
+    await env.settle(tester);
+    expect(find.text('New reference'), findsOneWidget);
+  });
+
+  testWidgets('plus button can create a new Creator category', (tester) async {
+    await pumpHome(tester);
+
+    await tester.tap(find.byTooltip('Add to Creator'));
+    await env.settle(tester);
+    await tester.tap(find.text('Create new category…'));
+    await env.settle(tester);
+    expect(find.text('New Creator category'), findsOneWidget);
+    expect(find.text('Import icon'), findsOneWidget);
+  });
+
   testWidgets('NSFW manual entries hide when the portfolio switch is on', (
     tester,
   ) async {

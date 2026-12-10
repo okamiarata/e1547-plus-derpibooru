@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 /// DeviantArt (deviantart.com) support: guest RSS + oEmbed,
 /// and signed-in official OAuth API (see `deviantart_oauth.dart`
 /// and DEVIANTART.md).
@@ -92,9 +94,9 @@ typedef DeviantArtLink = ({
 /// `null` when the link is not a DeviantArt deviation/gallery link.
 ///
 /// Hosts: deviantart.com (incl. www.), fav.me, sta.sh. Paths:
-/// `/<user>/art/<slug>-<id>` (the id is the trailing number after
-/// the last `-`), `/<user>` (a gallery). Query strings and
-/// fragments are ignored.
+/// `/<user>/art/<slug>-<id>` and `/<user>/journal/<slug>-<id>`
+/// (the id is the trailing number after the last `-`), `/<user>`
+/// (a gallery). Query strings and fragments are ignored.
 DeviantArtLink? parseDeviantArtLink(String link) {
   final Uri? uri = Uri.tryParse(link.trim());
   if (uri == null || uri.host.isEmpty) return null;
@@ -105,16 +107,37 @@ DeviantArtLink? parseDeviantArtLink(String link) {
       .where((segment) => segment.isNotEmpty)
       .toList();
   if (segments.isEmpty) return null;
-  if (segments.length == 1 && segments[0] == 'search') {
+  if (segments.isNotEmpty && segments[0] == 'search') {
     if (_normalizedHostName(uri.host) != 'deviantart.com') return null;
-    final String? query = uri.queryParameters['q']?.trim();
-    if (query == null || query.isEmpty) return null;
-    return (kind: 'search', deviationId: null, username: null, query: query);
+    final String query = uri.queryParameters['q']?.trim() ?? '';
+    if (segments.length == 1) {
+      if (query.isEmpty) return null;
+      return (kind: 'search', deviationId: null, username: null, query: query);
+    }
+    // Website journal search is its own route
+    // (`/search/journals?q=...`): in the app it is the Reading
+    // filter over the same terms, so journals join normal
+    // literature there instead of opening as a username.
+    if (segments.length == 2 && segments[1] == 'journals') {
+      return (
+        kind: 'search',
+        deviationId: null,
+        username: null,
+        query: [
+          query,
+          'type:reading',
+        ].where((part) => part.isNotEmpty).join(' '),
+      );
+    }
+    return null;
   }
-  // `/<user>/art/<slug>-<id>` (extra segments, e.g. a trailing
-  // `/` handled by pathSegments, are ignored — the id is what
-  // matters).
-  if (segments.length >= 3 && segments[1] == 'art') {
+  // `/<user>/art/<slug>-<id>` and the journal form
+  // `/<user>/journal/<slug>-<id>` (extra segments, e.g. a
+  // trailing `/` handled by pathSegments, are ignored — the id
+  // is what matters). Journals are deviations too: the HAR
+  // like for one carries the same numeric item id.
+  if (segments.length >= 3 &&
+      (segments[1] == 'art' || segments[1] == 'journal')) {
     final String last = segments[2];
     final int dash = last.lastIndexOf('-');
     final int? id = int.tryParse(dash >= 0 ? last.substring(dash + 1) : last);
@@ -216,9 +239,12 @@ const List<String> deviantArtImageSearchTerms = [
   'artisan designers',
 ];
 
-/// DeviantArt writing search Okami named for the existing
-/// Gallery Reading filter (2026-12-09).
-const List<String> deviantArtReadingSearchTerms = ['literature'];
+/// DeviantArt writing searches for the existing Gallery
+/// Reading filter: normal literature plus journals, which
+/// DeviantArt searches as a separate kind
+/// (`/search/journals`). The client merges both routes and
+/// de-duplicates by deviation id.
+const List<String> deviantArtReadingSearchTerms = ['literature', 'journal'];
 
 /// DeviantArt video search for the existing Gallery Video
 /// filter. Results are locally restricted to parsed video
@@ -367,7 +393,179 @@ DateTime? deviantArtParseDate(String? text) {
 final Map<int, String> _deviantArtCanonicalUrls = {};
 
 void registerDeviantArtCanonicalUrl(int id, String url) {
-  _deviantArtCanonicalUrls[id] = url;
+  final DeviantArtLink? parsed = parseDeviantArtLink(url);
+  if (parsed?.kind != 'deviation' || parsed?.deviationId != id) return;
+  final Uri uri = Uri.parse(url.trim());
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  _deviantArtCanonicalUrls[id] =
+      'https://www.deviantart.com/${segments[0]}/${segments[1]}/${segments[2]}';
 }
 
 String? deviantArtCanonicalUrl(int id) => _deviantArtCanonicalUrls[id];
+
+/// Decoded `JSON.parse("...")` payloads embedded in a
+/// DeviantArt page, in page order. The page state is a
+/// JavaScript string, not JSON: it can contain escapes JSON
+/// forbids (notably `\'`), and the useful
+/// `__INITIAL_STATE__` payload is not necessarily the first
+/// `JSON.parse` on the page (the i18n bundle comes first in
+/// the 2026-12-10 HAR). Each candidate is therefore decoded
+/// as a JS string first, then as JSON; malformed candidates
+/// are skipped. Callers must only read the fields they need
+/// from these payloads and never log them: page state also
+/// carries session-adjacent values.
+Iterable<Object?> deviantArtPageStatePayloads(String html) sync* {
+  int searchFrom = 0;
+  while (true) {
+    final int at = html.indexOf('JSON.parse(', searchFrom);
+    if (at < 0) return;
+    int index = at + 'JSON.parse('.length;
+    while (index < html.length && ' \t\r\n'.contains(html[index])) {
+      index++;
+    }
+    searchFrom = at + 'JSON.parse('.length;
+    if (index >= html.length || (html[index] != '"' && html[index] != "'")) {
+      continue;
+    }
+    final ({String value, int end})? decoded = _decodeJsString(html, index);
+    if (decoded == null) continue;
+    searchFrom = decoded.end;
+    try {
+      Object? payload = jsonDecode(decoded.value);
+      if (payload is String) payload = jsonDecode(payload);
+      yield payload;
+    } on Object {
+      // A malformed candidate never blocks the next payload.
+    }
+  }
+}
+
+({String value, int end})? _decodeJsString(String text, int start) {
+  final String quote = text[start];
+  final StringBuffer out = StringBuffer();
+  int index = start + 1;
+  while (index < text.length) {
+    final String char = text[index];
+    if (char == quote) return (value: out.toString(), end: index + 1);
+    if (char != r'\') {
+      out.write(char);
+      index++;
+      continue;
+    }
+    index++;
+    if (index >= text.length) return null;
+    final String escape = text[index];
+    index++;
+    switch (escape) {
+      case 'n':
+        out.write('\n');
+      case 'r':
+        out.write('\r');
+      case 't':
+        out.write('\t');
+      case 'b':
+        out.write('\b');
+      case 'f':
+        out.write('\f');
+      case 'v':
+        out.write('\v');
+      case '0':
+        out.write('\x00');
+      case '\n':
+        break;
+      case '\r':
+        if (index < text.length && text[index] == '\n') index++;
+      case 'x':
+        if (index + 2 > text.length) return null;
+        final int? code = int.tryParse(
+          text.substring(index, index + 2),
+          radix: 16,
+        );
+        if (code == null) return null;
+        out.writeCharCode(code);
+        index += 2;
+      case 'u':
+        if (index < text.length && text[index] == '{') {
+          final int close = text.indexOf('}', index);
+          if (close < 0) return null;
+          final int? code = int.tryParse(
+            text.substring(index + 1, close),
+            radix: 16,
+          );
+          if (code == null) return null;
+          out.writeCharCode(code);
+          index = close + 1;
+        } else {
+          if (index + 4 > text.length) return null;
+          final int? code = int.tryParse(
+            text.substring(index, index + 4),
+            radix: 16,
+          );
+          if (code == null) return null;
+          out.writeCharCode(code);
+          index += 4;
+        }
+      default:
+        out.write(escape);
+    }
+  }
+  return null;
+}
+
+/// The API UUID of deviation [numericId] from its page state
+/// (`@@entities.deviationExtended.<id>.deviationUuid` in the
+/// 2026-12-10 HAR), or `null`. This is the fallback for
+/// deviations the author's gallery walk cannot reach —
+/// journals and old literature especially — so detail,
+/// comments, import and like can still use the official API.
+/// Only the UUID is read; nothing else from the state is
+/// retained or logged.
+String? deviantArtDeviationUuidFromPageHtml(String html, int numericId) {
+  final RegExp uuidPattern = RegExp(
+    r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-'
+    r'[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+  );
+  String? found;
+  void walk(Object? value, int depth) {
+    if (found != null || depth > 16) return;
+    if (value is Map) {
+      final Object? extended = value['deviationExtended'];
+      if (extended is Map) {
+        final Object? entry = extended['$numericId'];
+        if (entry is Map) {
+          final String? uuid = entry['deviationUuid']?.toString();
+          if (uuid != null && uuidPattern.hasMatch(uuid)) {
+            found = uuid;
+            return;
+          }
+        }
+      }
+      final Object? deviationId = value['deviationId'];
+      final String? uuid = value['deviationUuid']?.toString();
+      if ((deviationId == numericId ||
+              deviationId?.toString() == '$numericId') &&
+          uuid != null &&
+          uuidPattern.hasMatch(uuid)) {
+        found = uuid;
+        return;
+      }
+      for (final Object? child in value.values) {
+        walk(child, depth + 1);
+        if (found != null) return;
+      }
+    } else if (value is List) {
+      for (final Object? child in value) {
+        walk(child, depth + 1);
+        if (found != null) return;
+      }
+    }
+  }
+
+  for (final Object? payload in deviantArtPageStatePayloads(html)) {
+    walk(payload, 0);
+    if (found != null) break;
+  }
+  return found;
+}

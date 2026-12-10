@@ -79,4 +79,40 @@ void main() {
     expect(find.text('Failed to upvote Post #999999'), findsOneWidget);
     expect(colorOf(tester, Icons.arrow_upward), isNull);
   });
+
+  group('Commissions.gg', () {
+    setUp(() async {
+      await env.dispose();
+      env = await TestEnvironment.start(
+        credentials: const Credentials(username: 'tester', password: 'key'),
+        host: 'https://www.commissions.gg',
+      );
+    });
+
+    displayTest('incompatible favorites hide every like button', (
+      tester,
+    ) async {
+      final Post post = samplePost(id: 2086828215);
+      await tester.pumpWidget(
+        env.app(
+          Scaffold(
+            body: Column(
+              children: [
+                LikeDisplay(post: post),
+                FavoriteButton(post: post),
+                PostDetailActions(post: post),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(supportsPostFavorite('https://www.commissions.gg'), isFalse);
+      expect(supportsPostFavorite('https://tailspace.com'), isTrue);
+      expect(find.byIcon(Icons.favorite), findsNothing);
+      // The local quick-save "+" is not a server-side like.
+      expect(find.byIcon(Icons.add), findsOneWidget);
+    });
+  });
 }

@@ -6,6 +6,7 @@ import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/data/chrome_images.dart';
 import 'package:e1547/studio/data/e621_wiki.dart';
+import 'package:e1547/studio/data/getfursuit.dart';
 import 'package:e1547/studio/data/journal_block.dart';
 import 'package:e1547/studio/data/urban_dictionary.dart';
 import 'package:e1547/studio/data/wiki.dart';
@@ -15,8 +16,8 @@ import 'package:e1547/wiki/wiki.dart' as e621;
 
 /// Gallery-source wikis shown in Feeds → Wikis. e926 and
 /// blep.art share e621's wiki, so they deliberately do not get
-/// duplicate entries. Urban Dictionary lives here too, as its
-/// own dictionary adapter inside the Wikis tab.
+/// duplicate entries. Urban Dictionary and getfursu.it live
+/// here too, as their own adapters inside the Wikis tab.
 const List<WikiSite> galleryWikiSites = [
   WikiSite(
     id: 'e621-wiki',
@@ -55,6 +56,15 @@ const List<WikiSite> galleryWikiSites = [
     sourceHost: 'furbooru.org',
   ),
   WikiSite(
+    id: 'getfursuit',
+    name: 'getfursu.it Creators',
+    apiUrl: getFursuitCreatorsDataUrl,
+    articleUrl: getFursuitCreatorBaseUrl,
+    supportsExtracts: false,
+    kind: WikiSiteKind.getFursuit,
+    sourceHost: 'getfursu.it',
+  ),
+  WikiSite(
     id: 'urban-dictionary',
     name: 'Urban Dictionary',
     apiUrl: 'https://api.urbandictionary.com/v0/define',
@@ -83,6 +93,7 @@ Future<List<WikiSearchResult>> searchWikiSite(
   WikiClient? wikiClient,
   Dio? dio,
   UrbanDictionaryClient? urbanClient,
+  GetFursuitClient? getFursuitClient,
 }) async {
   final String trimmed = query.trim();
   if (trimmed.isEmpty) return const [];
@@ -93,6 +104,11 @@ Future<List<WikiSearchResult>> searchWikiSite(
       return _searchE621Wiki(site, trimmed, dio: dio);
     case WikiSiteKind.philomena:
       return _searchPhilomenaTags(site, trimmed, dio: dio);
+    case WikiSiteKind.getFursuit:
+      return (getFursuitClient ?? GetFursuitClient(dio: dio)).search(
+        site,
+        trimmed,
+      );
     case WikiSiteKind.urbanDictionary:
       final List<UrbanDictionaryEntry> entries =
           await (urbanClient ?? UrbanDictionaryClient(dio: dio)).define(
@@ -126,6 +142,7 @@ Future<WikiArticle> fetchWikiSearchResult(
   WikiClient? wikiClient,
   Dio? dio,
   UrbanDictionaryClient? urbanClient,
+  GetFursuitClient? getFursuitClient,
 }) async {
   final WikiArticle? article = await fetchWikiArticleForSite(
     result.wiki,
@@ -133,6 +150,7 @@ Future<WikiArticle> fetchWikiSearchResult(
     wikiClient: wikiClient,
     dio: dio,
     urbanClient: urbanClient,
+    getFursuitClient: getFursuitClient,
   );
   if (article == null) {
     throw WikiSearchException(
@@ -148,6 +166,7 @@ Future<WikiArticle?> fetchWikiArticleForSite(
   WikiClient? wikiClient,
   Dio? dio,
   UrbanDictionaryClient? urbanClient,
+  GetFursuitClient? getFursuitClient,
 }) async {
   final String trimmed = title.trim();
   if (trimmed.isEmpty) return null;
@@ -190,6 +209,10 @@ Future<WikiArticle?> fetchWikiArticleForSite(
         host: host,
         tag: trimmed,
         tagClient: TagClient(dio: clientDio),
+      );
+    case WikiSiteKind.getFursuit:
+      return (getFursuitClient ?? GetFursuitClient(dio: dio)).fetchArticle(
+        trimmed,
       );
     case WikiSiteKind.urbanDictionary:
       return (urbanClient ?? UrbanDictionaryClient(dio: dio)).fetchArticle(
@@ -314,11 +337,18 @@ Future<WikiArticle?> fetchWikiArticleByUrl(
   WikiClient? wikiClient,
   Dio? dio,
   UrbanDictionaryClient? urbanClient,
+  GetFursuitClient? getFursuitClient,
 }) async {
   final Uri? uri = Uri.tryParse(url.trim());
   if (uri == null || uri.host.isEmpty) return null;
   final String host = _wikiHostName(uri.host);
 
+  final String? creatorId = getFursuitCreatorIdFromUrl(url);
+  if (creatorId != null) {
+    return (getFursuitClient ?? GetFursuitClient(dio: dio)).fetchArticle(
+      creatorId,
+    );
+  }
   final String? urbanTerm = urbanDictionaryTermFromUrl(url);
   if (urbanTerm != null) {
     return (urbanClient ?? UrbanDictionaryClient(dio: dio)).fetchArticle(

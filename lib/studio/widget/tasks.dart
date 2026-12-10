@@ -28,7 +28,10 @@ typedef _DueItem = ({
 /// `lib/app/data/navigation.dart`); in viewer mode it still shows
 /// the download jobs.
 class StudioTasksPage extends StatefulWidget {
-  const StudioTasksPage({super.key});
+  const StudioTasksPage({super.key, this.autoAdd = false});
+
+  /// Open the add-task editor on arrival (Creator Home).
+  final bool autoAdd;
 
   @override
   State<StudioTasksPage> createState() => _StudioTasksPageState();
@@ -54,6 +57,11 @@ class _StudioTasksPageState extends State<StudioTasksPage> {
   void initState() {
     super.initState();
     StudioRepository.version.addListener(_refresh);
+    if (widget.autoAdd) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _openEditor(null, _selectedDay);
+      });
+    }
   }
 
   @override

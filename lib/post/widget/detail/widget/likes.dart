@@ -8,6 +8,21 @@ import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
 import 'package:like_button/like_button.dart';
 
+/// Whether the app can add/remove a server-side favorite on
+/// [host]. Read-only sources (including Commissions.gg and the
+/// other Custom Host galleries) must not show a like button that
+/// can only fail; Tailspace is the Custom Host exception because
+/// its like/save toggle is implemented.
+bool supportsPostFavorite(String host) =>
+    !isTwitterHost(host) &&
+    !isYerfHost(host) &&
+    !isRedditHost(host) &&
+    !isAnthroArtHost(host) &&
+    !isFursuitDbHost(host) &&
+    !isFurPicHost(host) &&
+    !isCustomHostGalleryHost(host) &&
+    !isWildDreamHost(host);
+
 class LikeDisplay extends StatelessWidget {
   const LikeDisplay({super.key, required this.post});
 
@@ -94,20 +109,21 @@ class LikeDisplay extends StatelessWidget {
                   );
                 },
               ),
-            Row(
-              children: [
-                Text(post.favCount.toString()),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: Icon(
-                    Icons.favorite,
-                    color: post.isFavorited
-                        ? Colors.pinkAccent
-                        : IconTheme.of(context).color,
+            if (supportsPostFavorite(host))
+              Row(
+                children: [
+                  Text(post.favCount.toString()),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: Icon(
+                      Icons.favorite,
+                      color: post.isFavorited
+                          ? Colors.pinkAccent
+                          : IconTheme.of(context).color,
+                    ),
                   ),
-                ),
-              ],
-            ),
+                ],
+              ),
           ],
         ),
         const Divider(),
@@ -124,6 +140,9 @@ class FavoriteButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final client = context.watch<Client>();
+    if (!supportsPostFavorite(client.identity.host)) {
+      return const SizedBox.shrink();
+    }
     final settings = context.read<Settings>();
     final messenger = ScaffoldMessenger.of(context);
 

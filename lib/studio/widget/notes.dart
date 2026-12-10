@@ -23,7 +23,10 @@ String journalMarkKey(int journalId) => 'journal:$journalId';
 /// Tap a note to edit it; tap a journal to read it; the +
 /// button adds a new one (choosing note or journal first).
 class JournalPage extends StatefulWidget {
-  const JournalPage({super.key});
+  const JournalPage({super.key, this.autoAdd = false});
+
+  /// Open the note/journal chooser on arrival (Creator Home).
+  final bool autoAdd;
 
   @override
   State<JournalPage> createState() => _JournalPageState();
@@ -59,6 +62,11 @@ class _JournalPageState extends State<JournalPage> {
     // (build 2, item 9). A mark change needs no reload at all:
     // the card setStates its own mark.
     StudioRepository.notesVersion.addListener(_refresh);
+    if (widget.autoAdd) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _chooseTypeAndCreate();
+      });
+    }
   }
 
   @override

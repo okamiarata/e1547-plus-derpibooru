@@ -256,6 +256,31 @@ void main() {
         decodedBlocks.map((b) => b.text).join('\n'),
         contains('Second paragraph here.'),
       );
+      // Current tiptap markup wraps the doc in
+      // {"version":1,"document":{...}} (Something-Marshmallow
+      // stayed metadata-only with only the bare-doc shape).
+      final String wrappedMarkup = jsonEncode({
+        'version': 1,
+        'document': jsonDecode(markup),
+      });
+      final wrappedBlocks = deviantArtLiteratureBlocksFromPayload({
+        'text_content': {
+          'excerpt': 'Short excerpt only.',
+          'body': {'type': 'tiptap', 'features': wrappedMarkup},
+        },
+      });
+      expect(
+        wrappedBlocks.map((b) => b.text).join('\n'),
+        contains('Second paragraph here.'),
+      );
+      // Bare text_content string body.
+      final bareBlocks = deviantArtLiteratureBlocksFromPayload({
+        'text_content': '<p>$sentence</p><p>Second paragraph here.</p>',
+      });
+      expect(
+        bareBlocks.map((b) => b.text).join('\n'),
+        contains('Second paragraph here.'),
+      );
       // Direct-assignment initial state ending in `};`.
       final directBlocks = deviantArtLiteratureBlocksFromHtml(
         '<html><body><script>window.__INITIAL_STATE__ = '
@@ -265,6 +290,38 @@ void main() {
         directBlocks.map((b) => b.text).join('\n'),
         contains('Second paragraph here.'),
       );
+      // Real page shape (HAR 2026-12-10): an i18n JSON.parse
+      // comes first, the useful state is a JS string with
+      // invalid-JSON escapes, and the body lives under
+      // entities.deviation.<id>.textContent.html.markup while
+      // comments/description carry decoy text.
+      final String pageState = jsonEncode({
+        '@@entities': {
+          'deviation': {
+            '1410480987': {
+              'descriptionText': {'html': '<p>Decoy description.</p>'},
+              'note': "Second's note",
+              'textContent': {
+                'html': {'markup': markup, 'type': 'tiptap'},
+              },
+            },
+          },
+          'comment': {
+            '1': {'body': '<p>Decoy comment body that is long enough.</p>'},
+          },
+        },
+      });
+      final pageBlocks = deviantArtLiteratureBlocksFromHtml(
+        '<html><body>'
+        '<script>window.__I18N__ = JSON.parse("{\"a\":1}");</script>'
+        '<script>window.__INITIAL_STATE__ = '
+        'JSON.parse(${jsonEncode(pageState).replaceAll("Second's note", r"Second\'s note")});</script>'
+        '</body></html>',
+      );
+      final String pageText = pageBlocks.map((b) => b.text).join('\n');
+      expect(pageText, contains(sentence));
+      expect(pageText, contains('Second paragraph here.'));
+      expect(pageText, isNot(contains('Decoy')));
     });
 
     test('SoFurry Writing payload imports text, tags, Adult', () {
@@ -334,14 +391,36 @@ void main() {
           '<description>Hi</description>'
           '<media:category>literature/fan-fiction</media:category>'
           '<media:rating>nonadult</media:rating></item> '
+          '<item><title>Journal Tale</title>'
+          '<link>https://www.deviantart.com/someone/journal/Journal-Tale-101</link>'
+          '<description>Dear diary</description>'
+          '<media:rating>nonadult</media:rating></item> '
           '<item><title>Picture</title>'
           '<link>https://www.deviantart.com/someone/art/Pic-100</link> '
           '<media:content url="https://example.com/x.jpg"/></item> '
           '</channel></rss>';
       final List<FanficSearchResult> da = deviantArtSearchResultsFromRss(rss);
-      expect(da, hasLength(1));
-      expect(da.single.source, deviantArtSource);
-      expect(da.single.externalId, '99');
+      expect(da, hasLength(2));
+      expect(da.first.source, deviantArtSource);
+      expect(da.map((r) => r.externalId), ['99', '101']);
+      expect(da.last.url, contains('/journal/'));
+      expect(deviantArtLiteratureQuery('journal marshmallow'), 'marshmallow');
+      final List<FanficSearchResult> api = deviantArtSearchResultsFromApi([
+        {
+          'url': 'https://www.deviantart.com/someone/journal/Journal-Tale-101',
+          'title': 'Journal Tale',
+          'category_path': 'journals/personal',
+          'author': {'username': 'someone'},
+        },
+        {
+          'url': 'https://www.deviantart.com/someone/art/Pic-100',
+          'title': 'Picture',
+          'category_path': 'digitalart/paintings',
+          'author': {'username': 'someone'},
+        },
+      ]);
+      expect(api.single.externalId, '101');
+      expect(api.single.url, contains('/journal/'));
     });
   });
 

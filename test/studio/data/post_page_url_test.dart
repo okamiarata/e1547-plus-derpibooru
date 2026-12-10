@@ -74,6 +74,43 @@ void main() {
       );
     });
 
+    test('DeviantArt Browse/Copy URL is the exact deviation', () {
+      const String exact =
+          'https://www.deviantart.com/archemistral/art/'
+          'Something-Marshmallow-1410480987';
+      final Post post = samplePost(id: 1410480987).copyWith(
+        uploaderName: 'archemistral',
+        sources: const ['$exact?from=search#comments'],
+      );
+      expect(postPageUrl(post: post, host: 'https://deviantart.com'), exact);
+      expect(
+        manualPublishedUrl(host: 'deviantart.com', postId: 1410480987),
+        exact,
+      );
+      final parsed = parsePublishedPostUrl(exact);
+      expect(parsed?.host, 'deviantart.com');
+      expect(parsed?.postId, 1410480987);
+      expect(parsed?.url, exact);
+      const String journal =
+          'https://www.deviantart.com/jussonic/journal/'
+          'MLP-fanmake-cast-lists-part-7-426390434';
+      final Post journalPost = samplePost(
+        id: 426390434,
+      ).copyWith(uploaderName: 'jussonic', sources: const [journal]);
+      expect(
+        postPageUrl(post: journalPost, host: 'https://deviantart.com'),
+        journal,
+      );
+      expect(parsePublishedPostUrl(journal)?.url, journal);
+      final Post noSource = samplePost(
+        id: 1410480988,
+      ).copyWith(uploaderName: 'archemistral', sources: const []);
+      expect(
+        postPageUrl(post: noSource, host: 'www.deviantart.com'),
+        'https://www.deviantart.com/archemistral/art/1410480988',
+      );
+    });
+
     test('Twitter uses the status URL from the post sources', () {
       final Post post = samplePost(
         id: 123456789,

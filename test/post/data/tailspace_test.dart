@@ -135,6 +135,30 @@ void main() {
       expect(posts.every((post) => post.rating != Rating.s), isTrue);
     });
 
+    test('dated saved-comics card is still a partial parent', () {
+      final Post card = tailspaceListPageFromHtml(
+        load('browse.html'),
+      ).posts.first.copyWith(createdAt: DateTime.utc(2026, 12, 1));
+      expect(card.relationships.children, isEmpty);
+      expect(isTailspacePartialPost(card), isTrue);
+    });
+
+    test('detail stating pages but serving none throws', () {
+      final String html = load(
+        'detail.html',
+      ).replaceAll(RegExp(r'<img src="https://pics[^>]*page [12][^>]*>'), '');
+      expect(
+        () => tailspaceComicPostsFromDetailHtml(html),
+        throwsA(
+          isA<TailspaceException>().having(
+            (error) => error.message,
+            'message',
+            contains('without its 2 pages'),
+          ),
+        ),
+      );
+    });
+
     test('unavailable detail throws readably', () {
       expect(
         () => tailspaceComicPostsFromDetailHtml('<html><body>gone</body>'),
@@ -151,7 +175,9 @@ void main() {
       expect(post.uploaderName, 'AndromedaNSFW');
       expect(post.description, contains('Till Tampering'));
       expect(post.tags['general'], contains('size_difference'));
-      expect(isTailspacePartialPost(post), isFalse);
+      // Children are not known yet, so the parent is partial
+      // even though RSS carries a real date.
+      expect(isTailspacePartialPost(post), isTrue);
     });
 
     test('artist page confirms the username and avatar', () {
@@ -269,6 +295,19 @@ void main() {
       expect(
         tailspaceSavedComicsUrl('alice', page: 2),
         'https://tailspace.com/user/alice/liked/comics?page=2',
+      );
+      expect(
+        tailspaceLikedUrl('alice'),
+        'https://tailspace.com/user/alice/liked',
+      );
+      expect(
+        tailspaceLikedPostsUrlFromHtml(
+          '<a href="/user/alice/liked/comics">167 comics</a>'
+          '<a href="/user/alice/liked/posts">3 posts</a>'
+          '<a href="/user/bob/liked/posts">other</a>',
+          username: 'alice',
+        ),
+        'https://tailspace.com/user/alice/liked/posts',
       );
     });
 
@@ -504,6 +543,85 @@ void main() {
         () async => tailspaceHtmlGet(_dio(adapter), '/api/search-post-tags'),
         throwsA(isA<TailspaceException>()),
       );
+    });
+
+    test('favorites merge liked posts and saved comics', () async {
+      const Identity signedIn = Identity(
+        id: 7,
+        host: 'https://tailspace.com',
+        username: 'alice',
+        headers: {'Cookie': 'session=test-session'},
+      );
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) => options.uri.path == '/user/alice/liked/comics',
+          (_) => _html(
+            load('browse.html').replaceFirst(
+              '<span>12 pages',
+              '<time datetime="2026-12-01"></time><span>12 pages',
+            ),
+          ),
+        ),
+        (
+          (options) => options.uri.path == '/user/alice/liked',
+          (_) => _html(
+            '<html><body>'
+            '<a href="/user/alice/liked/comics">2 comics</a>'
+            '<a href="/user/alice/liked/posts">1 posts</a>'
+            '</body></html>',
+          ),
+        ),
+        (
+          (options) => options.uri.path == '/user/alice/liked/posts',
+          (_) => _html(
+            '<html><body><div>'
+            '<a href="/artist/Jackaloo/post/4913">Wishlist</a>'
+            '<span>Jackaloo</span>'
+            '<img srcset="https://pics.tailspace.com/post-media/'
+            'abc-mini.jpg 400w">'
+            '</div></body></html>',
+          ),
+        ),
+        (
+          (options) => options.uri.path.startsWith('/c/'),
+          (_) => _html(load('detail.html').replaceAll('7739', '101')),
+        ),
+      ]);
+      final PostClient client = PostClient(
+        dio: _dio(adapter),
+        pools: PoolClient(dio: _dio(adapter), identity: signedIn),
+        traits: ValueNotifier<Traits>(
+          const Traits(
+            id: 1,
+            userId: null,
+            denylist: [],
+            homeTags: '',
+            avatar: null,
+            perPage: null,
+          ),
+        ),
+        identity: signedIn,
+      );
+      final List<Post> favorites = await client.favorites();
+      expect(favorites.map((post) => post.id), [
+        tailspacePostSyntheticId(4913),
+        101,
+        102,
+      ]);
+      expect(favorites.every((post) => post.isFavorited), isTrue);
+      expect(favorites.first.preview, contains('post-media/abc-mini.jpg'));
+      expect(
+        adapter.requests.every(
+          (options) => !options.uri.path.startsWith('/api/'),
+        ),
+        isTrue,
+      );
+      // The dated saved-comics card must not block the detail
+      // read: opening its pool lists the pages.
+      final List<Post> children = await client.page(
+        query: {'tags': 'parent:101 order:id'},
+      );
+      expect(children, hasLength(2));
     });
 
     test('guest writes guard before network', () async {

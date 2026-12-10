@@ -171,12 +171,134 @@ FeedItem soFurryPostToFeedItem(
   );
 }
 
+Map<String, dynamic> _feedMap(Object? value) =>
+    value is Map ? value.cast<String, dynamic>() : const {};
+
+List<Object?> _feedList(Object? value) => value is List ? value : const [];
+
+String? _feedString(Object? value) {
+  final String text = value?.toString().trim() ?? '';
+  return text.isEmpty ? null : text;
+}
+
+/// Activity statuses from `/api/feed?page=N` (HAR
+/// 2026-12-10) or the same `statuses` list inside
+/// `/feed.data`. The all/activity tab is not the
+/// `followingPreview` submission list that also rides in
+/// the `.data` payload.
+({List<FeedItem> items, bool hasNextPage, bool foundList}) _soFurryActivityPage(
+  Object? payload, {
+  required SoFurryFeedVariant variant,
+  int servedOffset = 0,
+}) {
+  final Object? unpacked = soFurryUnpack(payload);
+  List<Object?>? statuses;
+  bool hasNextPage = false;
+
+  void visit(Object? value, int depth) {
+    if (depth > 10 || statuses != null) return;
+    if (value is Map) {
+      final Map<String, dynamic> map = _feedMap(value);
+      if (map['statuses'] is List) {
+        statuses = _feedList(map['statuses']);
+        hasNextPage = map['hasNextPage'] == true;
+        return;
+      }
+      final List<Object?> data = _feedList(map['data']);
+      if (data.isNotEmpty &&
+          data.whereType<Map>().any(
+            (item) =>
+                item.containsKey('linkedSubmission') &&
+                item.containsKey('user'),
+          )) {
+        statuses = data;
+        hasNextPage = map['hasNextPage'] == true;
+        return;
+      }
+      for (final Object? item in map.values) {
+        visit(item, depth + 1);
+        if (statuses != null) return;
+      }
+    } else if (value is List) {
+      for (final Object? item in value) {
+        visit(item, depth + 1);
+        if (statuses != null) return;
+      }
+    }
+  }
+
+  visit(unpacked, 0);
+  if (statuses == null) {
+    return (items: const [], hasNextPage: false, foundList: false);
+  }
+  final List<FeedItem> items = [];
+  final Set<String> seen = {};
+  for (final Object? raw in statuses!) {
+    final Map<String, dynamic> status = _feedMap(raw);
+    final Map<String, dynamic> linked = _feedMap(status['linkedSubmission']);
+    final Map<String, dynamic> user = _feedMap(status['user']);
+    final String? handle = _feedString(user['handle']);
+    final String? submissionId = _feedString(linked['id']);
+    final String link = submissionId != null
+        ? soFurryPostUrl(submissionId)
+        : handle != null
+        ? soFurryUserUrl(handle)
+        : soFurryBaseUrl;
+    if (!seen.add(link)) continue;
+    final String? text = _feedString(status['text']);
+    final String title =
+        _feedString(linked['title']) ??
+        text?.split('\n').first.trim() ??
+        'SoFurry update';
+    final String? image = soFurryImagePreview(
+      _feedString(linked['thumbnailUrl']) ?? _feedString(status['contentUrl']),
+    );
+    final StringBuffer content = StringBuffer();
+    if (image != null && image.isNotEmpty) {
+      content.write('<p><img src="${_escapeHtml(image)}" alt=""></p>');
+    }
+    if (handle != null) {
+      content.write(
+        '<p>by <a href="${_escapeHtml(soFurryUserUrl(handle))}">'
+        '${_escapeHtml(handle)}</a></p>',
+      );
+    }
+    if (text != null) {
+      content.write('<p>${_escapeHtml(text)}</p>');
+    }
+    final String? category = _feedString(linked['category']);
+    items.add(
+      FeedItem(
+        title: title,
+        link: link,
+        summary: handle == null ? null : 'by $handle',
+        content: content.isEmpty ? null : content.toString(),
+        imageUrl: image,
+        published: DateTime.tryParse(status['createdAt']?.toString() ?? ''),
+        discoveredAt: DateTime.now().subtract(
+          Duration(seconds: servedOffset + items.length),
+        ),
+        nsfw: status['adult'] == true,
+        tags: [if (category != null) category],
+        feedTitle: variant.title,
+        feedUrl: variant.url,
+      ),
+    );
+  }
+  return (items: items, hasNextPage: hasNextPage, foundList: true);
+}
+
 /// Parses one follows-feed payload (Remix `.data` JSON or the
 /// server-rendered page) into feed items, deduped by link.
 List<FeedItem> soFurryFeedItemsFromPayload(
   Object? payload, {
   SoFurryFeedVariant? variant,
 }) {
+  final SoFurryFeedVariant feed = variant ?? soFurryFeedVariants.first;
+  if (feed.id == 'all') {
+    final activity = _soFurryActivityPage(payload, variant: feed);
+    if (activity.foundList) return activity.items;
+  }
   final parsed = payload is String
       ? soFurryListPageFromHtml(payload)
       : soFurryListPageFromJson(payload);
@@ -218,32 +340,84 @@ Future<List<FeedItem>> fetchSoFurryFeed({
   final List<FeedItem> items = [];
   final Set<String> seen = {};
   for (int page = 1; page <= 3; page++) {
-    ({List<Post> posts, bool hasNextPage, bool foundList})? parsed;
+    ({List<FeedItem> items, bool hasNextPage, bool foundList})? parsed;
     Object? lastError;
-    for (final String url in [
-      '$soFurryBaseUrl/feed.data',
-      '$soFurryBaseUrl/feed',
-    ]) {
+    // HAR 2026-12-10: all/activity pages through
+    // `/api/feed?page=N` (20 statuses, `hasNextPage`);
+    // submissions/categories read the feed route data
+    // (`/feed.data?…&_routes=features/feed/routes/feed`,
+    // 100 per page, `submissions.lastPage`). The scroll
+    // capture's `/browse.data?…&page=2` is the global
+    // browse list (total 10000 vs the follows total), so
+    // it is never used to page a follows feed.
+    final List<(String, Map<String, dynamic>)> routes = feed.id == 'all'
+        ? [
+            ('$soFurryBaseUrl/api/feed', {'page': page}),
+            if (page == 1) ('$soFurryBaseUrl/feed.data', const {}),
+          ]
+        : [
+            (
+              '$soFurryBaseUrl/feed.data',
+              {
+                ...feed.query,
+                if (page > 1) 'page': page,
+                '_routes': 'features/feed/routes/feed',
+                'max_rating': soFurryMaxRating(
+                  nsfwHidden: nsfwHiddenSwitch.value,
+                ),
+              },
+            ),
+            (
+              '$soFurryBaseUrl/feed',
+              {
+                ...feed.query,
+                if (page > 1) 'page': page,
+                'max_rating': soFurryMaxRating(
+                  nsfwHidden: nsfwHiddenSwitch.value,
+                ),
+              },
+            ),
+          ];
+    for (final (String url, Map<String, dynamic> query) in routes) {
       try {
         final Object? payload = await soFurryJsonGet(
           client,
           url,
-          queryParameters: {
-            ...feed.query,
-            'page': page,
-            'per_page': 24,
-            'max_rating': soFurryMaxRating(nsfwHidden: nsfwHiddenSwitch.value),
-          },
+          queryParameters: query,
           websiteCookie: cookie,
           // Personalized by follows: the cookie goes first,
           // never a guest read that would show general results.
           preferSession: true,
         );
+        if (feed.id == 'all') {
+          final candidate = _soFurryActivityPage(
+            payload,
+            variant: feed,
+            servedOffset: items.length,
+          );
+          if (candidate.foundList) {
+            parsed = candidate;
+            break;
+          }
+          continue;
+        }
         final candidate = payload is String
             ? soFurryListPageFromHtml(payload)
             : soFurryListPageFromJson(payload);
         if (candidate.foundList) {
-          parsed = candidate;
+          parsed = (
+            items: [
+              for (final Post post in candidate.posts)
+                if (post.sources.isNotEmpty)
+                  soFurryPostToFeedItem(
+                    post,
+                    servedIndex: items.length,
+                    variant: feed,
+                  ),
+            ],
+            hasNextPage: candidate.hasNextPage,
+            foundList: true,
+          );
           break;
         }
       } on SoFurryException catch (error) {
@@ -261,11 +435,9 @@ Future<List<FeedItem>> fetchSoFurryFeed({
       );
     }
     int added = 0;
-    for (final Post post in parsed.posts) {
-      if (post.sources.isEmpty || !seen.add(post.sources.first)) continue;
-      items.add(
-        soFurryPostToFeedItem(post, servedIndex: items.length, variant: feed),
-      );
+    for (final FeedItem item in parsed.items) {
+      if (!seen.add(item.link)) continue;
+      items.add(item);
       added++;
     }
     if (added == 0 || !parsed.hasNextPage) break;

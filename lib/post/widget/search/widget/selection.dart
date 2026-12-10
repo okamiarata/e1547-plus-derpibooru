@@ -1,3 +1,4 @@
+import 'package:e1547/client/client.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:flutter/material.dart';
@@ -24,34 +25,38 @@ class PostSelectionAppBar extends StatelessWidget with AppBarBuilderWidget {
             data.onChanged({});
           },
         ),
-        InkResponse(
-          onTap: () {},
-          child: LikeButton(
-            isLiked:
-                data.selections.isNotEmpty &&
-                data.selections.every((post) => post.isFavorited),
-            circleColor: const CircleColor(start: Colors.pink, end: Colors.red),
-            bubblesColor: const BubblesColor(
-              dotPrimaryColor: Colors.pink,
-              dotSecondaryColor: Colors.red,
+        if (supportsPostFavorite(context.read<Client>().identity.host))
+          InkResponse(
+            onTap: () {},
+            child: LikeButton(
+              isLiked:
+                  data.selections.isNotEmpty &&
+                  data.selections.every((post) => post.isFavorited),
+              circleColor: const CircleColor(
+                start: Colors.pink,
+                end: Colors.red,
+              ),
+              bubblesColor: const BubblesColor(
+                dotPrimaryColor: Colors.pink,
+                dotSecondaryColor: Colors.red,
+              ),
+              likeBuilder: (bool isLiked) => Icon(
+                Icons.favorite,
+                color: isLiked
+                    ? Colors.pinkAccent
+                    : Theme.of(context).iconTheme.color,
+              ),
+              onTap: (isLiked) async {
+                postFavoritingNotification(
+                  context,
+                  Set.from(data.selections),
+                  isLiked,
+                );
+                data.onChanged({});
+                return !isLiked;
+              },
             ),
-            likeBuilder: (bool isLiked) => Icon(
-              Icons.favorite,
-              color: isLiked
-                  ? Colors.pinkAccent
-                  : Theme.of(context).iconTheme.color,
-            ),
-            onTap: (isLiked) async {
-              postFavoritingNotification(
-                context,
-                Set.from(data.selections),
-                isLiked,
-              );
-              data.onChanged({});
-              return !isLiked;
-            },
           ),
-        ),
       ],
     );
   }

@@ -233,6 +233,11 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
       // lives in it): without it the hamburger button never shows
       // on this first route and the menu is unreachable.
       drawer: const RouterDrawer(),
+      floatingActionButton: FloatingActionButton(
+        onPressed: () => showAddCreatorMenu(context),
+        tooltip: 'Add to Creator',
+        child: const Icon(Icons.add),
+      ),
       body: LimitedWidthLayout.builder(
         builder: (context) => ValueListenableBuilder<int>(
           valueListenable: StudioRepository.version,
@@ -280,25 +285,30 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
                   data.manual.isEmpty &&
                   data.artistRequests.isEmpty;
               if (empty) {
-                return const Center(
+                return Center(
                   child: Padding(
-                    padding: EdgeInsets.all(32),
+                    padding: const EdgeInsets.all(32),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.brush, size: 48),
-                        SizedBox(height: 16),
-                        Text(
+                        const Icon(Icons.brush, size: 48),
+                        const SizedBox(height: 16),
+                        const Text(
                           'Nothing in the studio yet',
                           style: TextStyle(fontSize: 20),
                           textAlign: TextAlign.center,
                         ),
-                        SizedBox(height: 8),
-                        Text(
+                        const SizedBox(height: 8),
+                        const Text(
                           'Add a request, a project, a reference or a '
-                          'note from the creator menu — recent activity '
-                          'will show up here.',
+                          'note — recent activity will show up here.',
                           textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 16),
+                        FilledButton.icon(
+                          onPressed: () => showAddCreatorMenu(context),
+                          icon: const Icon(Icons.add),
+                          label: const Text('Add to Creator'),
                         ),
                       ],
                     ),
@@ -722,6 +732,227 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
         )
         .take(6)
         .toList();
+  }
+}
+
+/// Creator Home global add selector, mirroring Fiction Home:
+/// every Creator category/section with an add flow opens that
+/// section's own create/import flow (`autoAdd`), instead of a
+/// second implementation here. Published-work categories include
+/// the user's custom categories, and the last option creates a
+/// new Creator category (available or imported icon) and opens
+/// its add/import flow right away. Derived sections with nothing
+/// to create (Finished/Unfinished/History) and tools (calculator,
+/// Submit) are not add categories.
+Future<void> showAddCreatorMenu(BuildContext context) async {
+  final List<CustomCategoryDefinition> custom = storedCustomCategories(
+    context,
+    creator: true,
+  );
+  final List<PublishedWorkKind> kinds = [
+    ...PublishedWorkKind.values,
+    for (final CustomCategoryDefinition definition in custom)
+      PublishedWorkKind.custom(definition),
+  ];
+  String plural(PublishedWorkKind kind) => switch (kind) {
+    PublishedWorkKind.commission => 'Commissions',
+    PublishedWorkKind.artwork => 'Artworks',
+    PublishedWorkKind.artTrade => 'Art Trades',
+    PublishedWorkKind.fanArt => 'Fan Arts',
+    _ => kind.label,
+  };
+  final String? choice = await showDialog<String>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('Add to Creator'),
+      contentPadding: const EdgeInsets.symmetric(vertical: 8),
+      content: SizedBox(
+        width: 420,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+          ),
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              for (final PublishedWorkKind kind in kinds)
+                ListTile(
+                  dense: true,
+                  leading: kind.custom != null
+                      ? CustomCategoryIcon(category: kind.custom!)
+                      : Icon(publishedWorkKindIcon(kind)),
+                  title: Text(plural(kind)),
+                  subtitle: const Text('Add or import a work'),
+                  onTap: () =>
+                      Navigator.of(context).pop('published:${kind.name}'),
+                ),
+              const Divider(),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.markunread_mailbox),
+                title: const Text('Requests'),
+                subtitle: const Text(
+                  'Create a request, trade or personal work',
+                ),
+                onTap: () => Navigator.of(context).pop('requests'),
+              ),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.folder),
+                title: const Text('Projects'),
+                subtitle: const Text('Create a project'),
+                onTap: () => Navigator.of(context).pop('projects'),
+              ),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.auto_stories),
+                title: const Text('Comics'),
+                subtitle: const Text('Create or import a comic'),
+                onTap: () => Navigator.of(context).pop('comics'),
+              ),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.collections_bookmark),
+                title: const Text('References'),
+                subtitle: const Text('Add a file, image, link or post'),
+                onTap: () => Navigator.of(context).pop('references'),
+              ),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.note),
+                title: const Text('Journal / Notes'),
+                subtitle: const Text('Create a note or journal entry'),
+                onTap: () => Navigator.of(context).pop('journal'),
+              ),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.inventory_2),
+                title: const Text('Materials'),
+                subtitle: const Text('Add a material'),
+                onTap: () => Navigator.of(context).pop('materials'),
+              ),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.request_page),
+                title: const Text('Custom Templates'),
+                subtitle: const Text('Create a template'),
+                onTap: () => Navigator.of(context).pop('templates'),
+              ),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.task_alt),
+                title: const Text('Tasks'),
+                subtitle: const Text('Create a task'),
+                onTap: () => Navigator.of(context).pop('tasks'),
+              ),
+              const Divider(),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.add),
+                title: const Text('Create new category…'),
+                subtitle: const Text('Pick an available icon or import one'),
+                onTap: () => Navigator.of(context).pop('create-category'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+  if (!context.mounted || choice == null) return;
+  if (choice.startsWith('published:')) {
+    final PublishedWorkKind? kind = PublishedWorkKind.fromName(
+      choice.substring('published:'.length),
+    );
+    if (kind == null) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => PublishedWorksPage(kind: kind, autoAdd: true),
+      ),
+    );
+    return;
+  }
+  switch (choice) {
+    case 'requests':
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (context) => const WorksPage(
+            kinds: [
+              StudioWorkKind.request,
+              StudioWorkKind.trade,
+              StudioWorkKind.personal,
+            ],
+            title: 'Requests',
+            autoAdd: true,
+          ),
+        ),
+      );
+    case 'projects':
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (context) => const WorksPage(
+            kinds: [StudioWorkKind.project],
+            title: 'Projects',
+            autoAdd: true,
+          ),
+        ),
+      );
+    case 'comics':
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (context) => const CreatorComicsPage(autoAdd: true),
+        ),
+      );
+    case 'references':
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (context) => const ReferencesPage(autoAdd: true),
+        ),
+      );
+    case 'journal':
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (context) => const JournalPage(autoAdd: true),
+        ),
+      );
+    case 'materials':
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (context) => const MaterialsPage(autoAdd: true),
+        ),
+      );
+    case 'templates':
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (context) => const CustomRequestsPage(autoAdd: true),
+        ),
+      );
+    case 'tasks':
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (context) => const StudioTasksPage(autoAdd: true),
+        ),
+      );
+    case 'create-category':
+      final CustomCategoryDefinition? created = await createCustomCategory(
+        context,
+        creator: true,
+        existingLabels: [
+          for (final PublishedWorkKind kind in kinds) ...[
+            kind.label,
+            plural(kind),
+          ],
+        ],
+      );
+      if (created == null || !context.mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (context) => PublishedWorksPage(
+            kind: PublishedWorkKind.custom(created),
+            autoAdd: true,
+          ),
+        ),
+      );
   }
 }
 

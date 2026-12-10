@@ -161,6 +161,17 @@ String uploaderSearchTag(String host, String username) =>
       url: yerfGalleryUrl(yerf.slug!),
     );
   }
+  final DeviantArtLink? deviantArt = parseDeviantArtLink(url);
+  if (deviantArt != null &&
+      deviantArt.kind == 'deviation' &&
+      deviantArt.deviationId != null) {
+    registerDeviantArtCanonicalUrl(deviantArt.deviationId!, url);
+    return (
+      host: 'deviantart.com',
+      postId: deviantArt.deviationId,
+      url: deviantArtCanonicalUrl(deviantArt.deviationId!)!,
+    );
+  }
   final Uri? uri = Uri.tryParse(url.trim());
   if (uri == null || uri.host.isEmpty) return null;
   if (uri.scheme != 'http' && uri.scheme != 'https') return null;
@@ -259,6 +270,9 @@ String manualPublishedUrl({required String host, required int postId}) {
   if (bare == 'furaffinity.net') {
     return 'https://www.$bare/view/$postId';
   }
+  if (bare == 'deviantart.com') {
+    return deviantArtCanonicalUrl(postId) ?? 'https://www.deviantart.com/';
+  }
   if (bare == 'pixiv.net') {
     final int illustId = pixivDecodePagePostId(postId)?.illustId ?? postId;
     return pixivArtworkUrl(illustId);
@@ -326,6 +340,26 @@ String manualPublishedUrl({required String host, required int postId}) {
 /// [Post.sources] (`https://x.com/i/status/<id>` when the sources
 /// hold no status link for this post).
 String postPageUrl({required Post post, required String host}) {
+  if (isDeviantArtHost(host)) {
+    // Browse/Copy URL must be the exact deviation, never the
+    // site root: sources carry the canonical slug URL, the
+    // registry preserves it for id-only surfaces, and the
+    // author+id route is the last exact fallback.
+    for (final String source in post.sources) {
+      final DeviantArtLink? link = parseDeviantArtLink(source);
+      if (link?.kind == 'deviation' && link?.deviationId == post.id) {
+        registerDeviantArtCanonicalUrl(post.id, source);
+        return deviantArtCanonicalUrl(post.id)!;
+      }
+    }
+    final String? registered = deviantArtCanonicalUrl(post.id);
+    if (registered != null) return registered;
+    final String? author = post.uploaderName?.trim();
+    if (author != null && author.isNotEmpty) {
+      return deviantArtDeviationUrl(author, post.id);
+    }
+    return 'https://www.deviantart.com/';
+  }
   if (isYerfHost(host)) {
     // Copy URL/Browse go to the artist page: Yerf works have no
     // post page of their own, only the gallery and the file.

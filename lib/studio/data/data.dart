@@ -17,6 +17,7 @@ export 'draft.dart';
 export 'e621_wiki.dart';
 export 'fanfic.dart';
 export 'feed.dart';
+export 'getfursuit.dart';
 export 'feed_client.dart';
 export 'feed_mark.dart';
 export 'feed_parser.dart';
