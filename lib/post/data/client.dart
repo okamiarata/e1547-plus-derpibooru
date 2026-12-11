@@ -170,9 +170,11 @@ class PostClient {
   bool get _isCustomHostGallery => _customHostSource != null;
 
   /// Whether this client talks to WildDream Art instead of an
-  /// e621/Danbooru host. WildDream has no API: guest HTML
-  /// index/search/gallery/detail reads, www first with the
-  /// static mirror as fallback (see `wilddream.dart`).
+  /// e621/Danbooru host. WildDream has no API: HTML
+  /// index/search/gallery/favorites/detail reads, www first
+  /// with the static mirror as guest fallback; the optional
+  /// website session only ever travels to www (see
+  /// `wilddream.dart`).
   bool get _isWildDream => isWildDreamHost(identity.host);
 
   /// Whether this client talks to SoFurry instead of an
@@ -495,10 +497,35 @@ class PostClient {
   void _throwIfWildDream(String action) {
     if (_isWildDream) {
       throw UnsupportedError(
-        '$action is not supported on WildDream: the source is '
-        'guest-only and read-only.',
+        '$action is not supported on WildDream in the app.',
       );
     }
+  }
+
+  /// The WildDream website session cookie, when the identity
+  /// is signed in and a session is stored. Guest identities
+  /// never send one, even if a stale cookie lingers.
+  String? get _wildDreamCookie {
+    if (!_isWildDream) return null;
+    final String? username = identity.username;
+    if (username == null || username.isEmpty) return null;
+    if (!hasWildDreamSession(identity.headers)) return null;
+    return wildDreamCookieHeader(identity.headers);
+  }
+
+  /// Favorites writes need the website session; guest
+  /// browsing stays complete without it.
+  String _wildDreamSessionOrThrow(String action) {
+    final String? cookie = _wildDreamCookie;
+    if (cookie == null) {
+      throw const WildDreamException(
+        'WildDream favorites need the website session: open '
+        'your WildDream account, choose Sign in, and save the '
+        'session manually with the checkmark. Guest browsing '
+        'keeps working without it.',
+      );
+    }
+    return cookie;
   }
 
   void _throwIfSoFurry(String action) {
@@ -2709,7 +2736,22 @@ class PostClient {
     }
     _throwIfFurPic('Server-side favorites');
     _throwIfCustomHostGallery('Server-side favorites');
-    _throwIfWildDream('Server-side favorites');
+    if (_isWildDream) {
+      final String? username = identity.username;
+      if (username == null || username.isEmpty) {
+        throw const WildDreamException(
+          'WildDream favorites need sign-in: add your '
+          'username and connect the website session in Edit '
+          'account. Guest browsing keeps working without it.',
+        );
+      }
+      return _searchWildDream(
+        page: page,
+        limit: limit,
+        query: {'tags': 'fav:me'},
+        cancelToken: cancelToken,
+      );
+    }
     if (_isBooth) {
       // Favorites = wish list (HAR booth-my-likes), read
       // with the shared Pixiv session.
@@ -2813,6 +2855,7 @@ class PostClient {
     if (_isBluesky) return _blueskySetLike(postId, like: true);
     if (_isDeviantArt) return _deviantArtSetFavourited(postId, true);
     if (_isBooth) return _boothSetWish(postId);
+    if (_isWildDream) return _wildDreamSetFavorite(postId, favorite: true);
     _throwIfTwitter('Adding server-side favorites');
     _throwIfYerf('Adding server-side favorites');
     _throwIfReddit('Adding server-side favorites');
@@ -2821,7 +2864,6 @@ class PostClient {
     _throwIfTailspace('Adding server-side favorites');
     _throwIfFurPic('Adding server-side favorites');
     _throwIfCustomHostGallery('Adding server-side favorites');
-    _throwIfWildDream('Adding server-side favorites');
     _throwIfBooth('Adding server-side favorites');
     _throwIfSoFurry('Adding server-side favorites');
     if (_isPhilomena) {
@@ -2848,6 +2890,7 @@ class PostClient {
     if (_isPixiv) return _pixivSetBookmark(postId, bookmark: false);
     if (_isBluesky) return _blueskySetLike(postId, like: false);
     if (_isDeviantArt) return _deviantArtSetFavourited(postId, false);
+    if (_isWildDream) return _wildDreamSetFavorite(postId, favorite: false);
     _throwIfTwitter('Removing server-side favorites');
     _throwIfYerf('Removing server-side favorites');
     _throwIfReddit('Removing server-side favorites');
@@ -2856,7 +2899,6 @@ class PostClient {
     _throwIfTailspace('Removing server-side favorites');
     _throwIfFurPic('Removing server-side favorites');
     _throwIfCustomHostGallery('Removing server-side favorites');
-    _throwIfWildDream('Removing server-side favorites');
     if (_isBooth) {
       // Only the wish-list add is captured (HAR open-post);
       // removal is not guessed. Manage it on BOOTH.
@@ -3677,7 +3719,8 @@ class PostClient {
         !deviantArtHasVideoType(tags) &&
         earlyTranslated.galleryUser != null) {
       final String galleryUser = earlyTranslated.galleryUser!;
-      return _deviantArtApiPage(
+      bool journalsEndpointGone = false;
+      final List<Post> journals = await _deviantArtApiPage(
         pageNumber: pageNumber,
         limit: limit,
         cancelToken: cancelToken,
@@ -3687,7 +3730,14 @@ class PostClient {
           limit: apiLimit,
           cancelToken: cancelToken,
         ),
+        onEndpointGone: () async {
+          journalsEndpointGone = true;
+          return const [];
+        },
       );
+      // Retired journals route: fall through to the RSS
+      // Reading routes below instead of failing outright.
+      if (!journalsEndpointGone) return journals;
     }
 
     final bool deviantArtImage = deviantArtHasImageType(tags);
@@ -3833,13 +3883,25 @@ class PostClient {
             return gallery;
           }
         },
+        // Same retired-route sweep as Home: a user gallery
+        // has a guest-RSS equivalent (`gallery:<user>`).
+        onEndpointGone: () => _fetchDeviantArtRss({
+          'q': 'gallery:$galleryUser',
+          'type': 'deviation',
+          'offset': (pageNumber - 1) * deviantArtRssPageSize,
+        }, cancelToken: cancelToken),
       );
     }
     if (session != null &&
         translated.q.trim().isEmpty &&
         translated.galleryUser == null) {
       // Home is new/general (Okami 2026-12-10), not the
-      // followed feed — that is Hot, above.
+      // followed feed — that is Hot, above. Both official
+      // browse routes answer "Api endpoint not found." on
+      // the phone (2026-12-11, All chip; Image loads
+      // because it already rides RSS), so a retired route
+      // falls back to the same new/general RSS the guest
+      // Home below serves.
       return _deviantArtApiPage(
         pageNumber: pageNumber,
         limit: limit,
@@ -3849,6 +3911,11 @@ class PostClient {
           limit: apiLimit,
           cancelToken: cancelToken,
         ),
+        onEndpointGone: () => _fetchDeviantArtRss({
+          'type': 'deviation',
+          'q': 'sort:time meta:all',
+          'offset': (pageNumber - 1) * deviantArtRssPageSize,
+        }, cancelToken: cancelToken),
       );
     }
 
@@ -3946,12 +4013,22 @@ class PostClient {
     >
     Function(int offset, int limit)
     fetch,
+    Future<List<Post>> Function()? onEndpointGone,
   }) async {
     final int apiLimit = _deviantArtApiLimit(limit);
     try {
       final pageResult = await fetch((pageNumber - 1) * apiLimit, apiLimit);
       return _cacheDeviantArtApiPosts(pageResult.results);
     } on DeviantArtException catch (e) {
+      // Retired official route with a guest-RSS equivalent
+      // (Home All, a user gallery): serve that instead of
+      // "Api endpoint not found." (Okami's phone,
+      // 2026-12-11: All failed while Image, which already
+      // rides RSS, loaded). Session/rate/network failures
+      // still surface honestly.
+      if (onEndpointGone != null && deviantArtEndpointGone(e)) {
+        return onEndpointGone();
+      }
       throw UnsupportedError(e.message);
     }
   }
@@ -5417,7 +5494,7 @@ class PostClient {
     final String key = boothListingUrl(translated, page: 1);
     final Set<int> seen = _boothSeenIds.putIfAbsent(key, () => {});
     if (pageNumber <= 1) seen.clear();
-    final List<Post> posts = switch (translated.kind) {
+    List<Post> posts = switch (translated.kind) {
       BoothQueryKind.favorites => boothPostsFromItemListJson(
         await boothJsonGet(dio, url, cancelToken: cancelToken),
         favorited: true,
@@ -5445,6 +5522,30 @@ class PostClient {
         shop: translated.shop,
       ),
     };
+    if (posts.isEmpty &&
+        pageNumber <= 1 &&
+        translated.kind != BoothQueryKind.favorites &&
+        translated.kind != BoothQueryKind.following &&
+        translated.kind != BoothQueryKind.library &&
+        translated.kind != BoothQueryKind.history &&
+        !hasPixivFamilySession(identity.headers, 'booth.pm') &&
+        url.contains('adult=')) {
+      // Without a BOOTH session cookie the adult=include/only
+      // listing answers an age-gate page with no cards (phone
+      // 2026-12-11: Edit account said connected from the
+      // Pixiv cookie alone, Gallery served nothing). The safe
+      // listing is public: serve it instead of an empty error;
+      // R18 items return once BOOTH is opened during capture.
+      final String safeUrl = url
+          .replaceAll('&adult=include', '')
+          .replaceAll('&adult=only', '')
+          .replaceAll('?adult=include&', '?')
+          .replaceAll('?adult=only&', '?');
+      posts = boothPostsFromHtml(
+        await boothHtmlGet(dio, safeUrl, cancelToken: cancelToken),
+        shop: translated.shop,
+      );
+    }
     if (posts.isEmpty && pageNumber <= 1) {
       throw BoothException(switch (translated.kind) {
         BoothQueryKind.favorites =>
@@ -7166,13 +7267,28 @@ class PostClient {
       isWildDreamMirrorHost(identity.host) ? wildDreamMirrorBaseUrl : null;
 
   /// One WildDream artwork detail (`GET /Art/view/<id>`),
-  /// merged onto the cached list card when there is one.
+  /// merged onto the cached list card when there is one. With
+  /// a website session the detail's favorite button proves
+  /// `isFavorited`; as guest it reads unfavorited.
   Future<Post> _getWildDream(int id, {CancelToken? cancelToken}) async {
+    if (id >= wildDreamVideoIdOffset) {
+      final Post post = await wildDreamVideoPost(
+        dio,
+        id - wildDreamVideoIdOffset,
+        cancelToken: cancelToken,
+        preferredHost: _wildDreamPreferredHost,
+        cookie: _wildDreamCookie,
+        listPost: _wildDreamPosts[id],
+      );
+      _wildDreamPosts[id] = post;
+      return post;
+    }
     final String html = await wildDreamHtmlGet(
       dio,
       '/Art/view/$id',
       cancelToken: cancelToken,
       preferredHost: _wildDreamPreferredHost,
+      cookie: _wildDreamCookie,
     );
     final Post post = wildDreamPostFromDetailHtml(
       html,
@@ -7183,14 +7299,41 @@ class PostClient {
     return post;
   }
 
-  /// WildDream search: empty query is the art index newest
-  /// first (`sort=newest`, no keyword), plain words are the
-  /// site's verbatim `keyword=` search (a tag click is the
-  /// same search), `user:`/`uploader:`/`artist:` is that
-  /// user's gallery, and `id:` is one detail. Pagination is
-  /// unverified (`?p=2` returned the identical first page
-  /// live), so this is a single honest page: page 2+ is
-  /// empty instead of a duplicate loop.
+  /// WildDream favorite toggle through the site's own
+  /// addfav/deletefav endpoints (answering `1`), www only
+  /// with the website session. The cached card follows, so
+  /// returning to the grid keeps the heart state.
+  Future<void> _wildDreamSetFavorite(
+    int postId, {
+    required bool favorite,
+  }) async {
+    final String cookie = _wildDreamSessionOrThrow(
+      favorite ? 'Adding favorites' : 'Removing favorites',
+    );
+    await wildDreamSetFavorite(
+      dio,
+      id: postId,
+      favorite: favorite,
+      cookie: cookie,
+    );
+    final Post? cached = _wildDreamPosts[postId];
+    if (cached != null && cached.isFavorited != favorite) {
+      _wildDreamPosts[postId] = cached.copyWith(
+        isFavorited: favorite,
+        favCount: max(0, cached.favCount + (favorite ? 1 : -1)),
+        score: max(0, cached.score + (favorite ? 1 : -1)),
+      );
+    }
+  }
+
+  /// WildDream search: empty query is the art index
+  /// (`sort=newest`, or a popular window for `order:rank`),
+  /// plain words are the site's verbatim `keyword=` search
+  /// (a tag click is the same search), `user:`/`uploader:`/
+  /// `artist:` is that user's gallery, `fav:<name>`/`fav:me`
+  /// is a favorites page, and `id:` is one detail. All list
+  /// reads page with the site's own `page=N` (HAR
+  /// 2026-12-11); a page past the end answers empty.
   Future<List<Post>> _searchWildDream({
     int? page,
     int? limit,
@@ -7201,29 +7344,82 @@ class PostClient {
       query?['tags'] ?? '',
     );
     final int pageNumber = page ?? 1;
-    if (pageNumber > 1) return [];
     if (translated.kind == WildDreamQueryKind.post) {
+      if (pageNumber > 1) return [];
       return [
         await _getWildDream(translated.postId!, cancelToken: cancelToken),
       ];
     }
-    final bool userGallery = translated.kind == WildDreamQueryKind.user;
-    final String html = await wildDreamHtmlGet(
-      dio,
-      userGallery
-          ? wildDreamGalleryPath(translated.username!)
-          : '/Art/index/index',
-      queryParameters: userGallery
-          ? null
-          : {
-              'sort': 'newest',
-              if (translated.keyword.isNotEmpty) 'keyword': translated.keyword,
-            },
-      cancelToken: cancelToken,
-      preferredHost: _wildDreamPreferredHost,
-    );
+    final String? cookie = _wildDreamCookie;
+    final String path;
+    final Map<String, dynamic> queryParameters;
+    bool ownFavorites = false;
+    switch (translated.kind) {
+      case WildDreamQueryKind.favorites:
+        final String? username = translated.favoriteMe
+            ? identity.username
+            : translated.username;
+        if (username == null || username.isEmpty) {
+          throw const WildDreamException(
+            'WildDream favorites need sign-in: add your '
+            'username and connect the website session in Edit '
+            'account, or open fav:<name> for a public list.',
+          );
+        }
+        ownFavorites =
+            identity.username != null &&
+            identity.username!.toLowerCase() == username.toLowerCase();
+        path = '/art/userpage/fav';
+        queryParameters = {'userpagename': username, 'page': pageNumber};
+      case WildDreamQueryKind.user:
+        path = '/art/userpage/gallery';
+        queryParameters = {
+          'userpagename': translated.username!,
+          // The gallery's own sorts (HAR 2026-12-11):
+          // dateline newest, favcount most favorited.
+          'sort': translated.sort == 'newest' ? 'dateline' : 'favcount',
+          'page': pageNumber,
+        };
+      case WildDreamQueryKind.list:
+      case WildDreamQueryKind.post:
+        path = '/Art/index/index';
+        queryParameters = {
+          'sort': translated.sort,
+          if (translated.typeId != null) 'typeid': translated.typeId,
+          if (translated.keyword.isNotEmpty) 'keyword': translated.keyword,
+          'page': pageNumber,
+        };
+    }
+    final String html;
+    try {
+      html = await wildDreamHtmlGet(
+        dio,
+        path,
+        queryParameters: queryParameters,
+        cancelToken: cancelToken,
+        preferredHost: _wildDreamPreferredHost,
+        cookie: cookie,
+      );
+    } on WildDreamException catch (e) {
+      // A favorites read without a session may be refused by
+      // the site: say what fixes it instead of only naming
+      // the transport failure.
+      if (translated.kind == WildDreamQueryKind.favorites && cookie == null) {
+        throw WildDreamException(
+          'Could not read those WildDream favorites without a '
+          'website session (${e.message}). Connect the '
+          'session in Edit account and try again.',
+          statusCode: e.statusCode,
+        );
+      }
+      rethrow;
+    }
     final ({List<Post> posts, bool hasNextPage}) parsed =
-        wildDreamListPageFromHtml(html);
+        wildDreamListPageFromHtml(
+          html,
+          page: pageNumber,
+          favorites: ownFavorites,
+        );
     for (final Post post in parsed.posts) {
       final Post? cached = _wildDreamPosts[post.id];
       if (cached == null || isWildDreamPartialPost(cached)) {
@@ -7916,21 +8112,24 @@ class PostClient {
             'offset': offset,
             'limit': 48,
             'rest': translated.bookmarkPrivate ? 'hide' : 'show',
-            // The site's own bookmarks request (HAR
-            // pixiv-user-bookmarks.har 2026-12-10) also sends
-            // `order=desc&mode=all`: the `tag` filter is the
-            // documented contract (`/ajax/user/<id>/illusts/
-            // bookmarks?tag=`, tag joined with `,`), so the
-            // request now matches it exactly. The payload
-            // carries artwork tags only — no bookmark tags —
-            // so a local filter by post tags would be wrong
-            // (and `未分類` would match nothing); filtering
-            // stays server-side. If the phone still shows
-            // unfiltered results with a tag, capture
-            // pixiv-bookmarks-tagged.har (tagged request)
-            // before changing this again.
-            'order': 'desc',
-            'mode': 'all',
+            // Unfiltered, the site's own bookmarks request
+            // (HAR pixiv-user-bookmarks.har 2026-12-10) also
+            // sends `order=desc&mode=all`. With a favourite
+            // tag selected the phone still showed the
+            // unfiltered list (Okami 2026-12-11, 未分類 716):
+            // `mode=all` is the all-bookmarks mode and wins
+            // over `tag`, so a tagged request sends only the
+            // documented tag contract (`tag` joined with
+            // `,`, offset/limit/rest) — the shape other
+            // bookmark-tag clients use. The payload carries
+            // artwork tags only — no bookmark tags — so a
+            // local filter by post tags would be wrong (and
+            // `未分類` would match nothing); filtering stays
+            // server-side.
+            if (translated.bookmarkTag == null) ...{
+              'order': 'desc',
+              'mode': 'all',
+            },
             'lang': 'en',
           },
           cancelToken: cancelToken,

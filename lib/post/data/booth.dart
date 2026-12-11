@@ -557,9 +557,7 @@ List<Post> boothPostsFromHtml(String html, {String? shop}) {
       continue;
     }
   }
-  for (final Element card in document.querySelectorAll(
-    'li.item-card, li.item',
-  )) {
+  for (final Element card in document.querySelectorAll('.item-card, li.item')) {
     final Element? anchor = card.querySelector('a[href*="/items/"]');
     final String href = anchor?.attributes['href']?.trim() ?? '';
     final int? id =

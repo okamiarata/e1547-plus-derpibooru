@@ -276,11 +276,13 @@ CookieCapturePage pixivWebSessionCapturePage(
     sessionCookieNames: pixivFamilySessionCookieNames,
     targetIdentity: identity,
     instructions: Text(
-      'Sign in with your Pixiv account (solve the bot check if '
-      'it appears). FANBOX, BOOTH and pixivision use this same '
-      'sign-in: open them from Pixiv in this page and their '
-      'sessions save together — no separate login. When the '
-      'check button lights up, tap it to save the session.',
+      '1) Sign in with your Pixiv account (solve the bot check '
+      'if it appears). 2) Before saving, open FANBOX '
+      '(fanbox.cc) and BOOTH (booth.pm) in this page while '
+      'signed in — each mints its own session cookie only '
+      'when visited, and without that visit FANBOX home and '
+      'BOOTH R18 stay locked (phone 2026-12-11). 3) When the '
+      'check button lights up, tap it to save.',
       style: Theme.of(context).textTheme.bodySmall,
     ),
   );
@@ -321,6 +323,19 @@ class PixivWebSessionSection extends StatelessWidget {
       builder: (context, shown, refresh) {
         final bool connected = hasPixivSession(shown.headers);
         final bool guest = shown.username == null;
+        // Per-service truth (phone 2026-12-11): the Pixiv
+        // cookie alone said "connected" on BOOTH while BOOTH
+        // and FANBOX had no cookie of their own.
+        final bool fanboxConnected = hasPixivFamilySession(
+          shown.headers,
+          'fanbox.cc',
+        );
+        final bool boothConnected = hasPixivFamilySession(
+          shown.headers,
+          'booth.pm',
+        );
+        final bool familyIncomplete =
+            connected && (!fanboxConnected || !boothConnected);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -365,8 +380,18 @@ class PixivWebSessionSection extends StatelessWidget {
                 ),
               ],
             ),
+            if (connected) ...[
+              const SizedBox(height: 4),
+              Text(
+                'Pixiv: connected · FANBOX: '
+                '${fanboxConnected ? 'connected' : 'open FANBOX during capture'}'
+                ' · BOOTH: '
+                '${boothConnected ? 'connected' : 'open BOOTH during capture'}',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
             const SizedBox(height: 12),
-            if (!guest) ...[
+            if (!guest || familyIncomplete || isBoothHost(shown.host)) ...[
               OutlinedButton(
                 onPressed: () async {
                   await Navigator.of(context).push(
@@ -1286,6 +1311,142 @@ class CustomHostWebSessionSection extends StatelessWidget {
                           : isFListHost(shown.host)
                           ? fListWebSessionCapturePage(context, shown)
                           : customHostWebSessionCapturePage(context, shown),
+                    ),
+                  );
+                  await refresh();
+                },
+                child: Text(
+                  connected
+                      ? 'Reconnect website session'
+                      : 'Sign in on the website',
+                ),
+              ),
+              if (connected) ...[
+                const SizedBox(height: 8),
+                OutlinedButton(
+                  onPressed: () async {
+                    await disconnect(context, shown);
+                    await refresh();
+                  },
+                  child: const Text('Disconnect website session'),
+                ),
+              ],
+            ],
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// The WebView page that captures a WildDream website
+/// session. Sign-in starts on the site's own login page
+/// (`link.wilddream.net/wdlogin`, HAR 2026-12-11) and lands
+/// back on www; saving stays manual — the check stays opaque
+/// until the signed-in nav's logout entry proves the login
+/// (see [wildDreamCaptureSessionReady]) — and nothing
+/// auto-saves or auto-closes. Guest browsing is complete
+/// without it; the session only unlocks favorites.
+CookieCapturePage wildDreamWebSessionCapturePage(
+  BuildContext context,
+  Identity identity,
+) {
+  return CookieCapturePage(
+    title: const Text('Sign in on WildDream'),
+    initialUrl: wildDreamLoginUrl,
+    captureAllCookies: true,
+    useDefaultUserAgent: true,
+    sessionCookieNames: const {},
+    expectedUsername: identity.username,
+    targetIdentity: identity,
+    instructions: Text(
+      'Sign in on WildDream itself. When the check button '
+      'lights up, tap it to save the session for favorites. '
+      'Guest browsing keeps working without it.',
+      style: Theme.of(context).textTheme.bodySmall,
+    ),
+  );
+}
+
+/// Website session for a WildDream identity, shown on its
+/// Edit account page. Guest is a complete setup; the session
+/// only unlocks favorites (reading them and the heart).
+/// Disconnecting clears the stored cookies; switching the
+/// form to Guest and saving does the same.
+class WildDreamWebSessionSection extends StatelessWidget {
+  const WildDreamWebSessionSection({super.key, required this.identity});
+
+  final Identity identity;
+
+  Future<void> disconnect(BuildContext context, Identity shown) async {
+    final IdentityClient client = context.read<IdentityClient>();
+    final Map<String, String> headers = Map.of(shown.headers ?? {});
+    headers.remove(HttpHeaders.cookieHeader);
+    headers.remove(customHostWebStorageSessionHeader);
+    await client.replace(shown.copyWith(headers: headers));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return _StoredIdentityBuilder(
+      identity: identity,
+      builder: (context, shown, refresh) {
+        final bool connected = hasWildDreamSession(shown.headers);
+        final bool guest = shown.username == null;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SizedBox(height: 24),
+            Text(
+              'Website session',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              guest
+                  ? 'Guest browsing reads public content on '
+                        'WildDream. Sign in above first, then '
+                        'connect the website session for '
+                        'favorites.'
+                  : 'WildDream has no API key in the app: '
+                        'favorites need a website session. Sign '
+                        'in on the website and the app saves the '
+                        'session; it only ever travels to '
+                        'www.wilddream.net.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Icon(
+                  connected || guest ? Icons.check_circle : Icons.warning_amber,
+                  size: 18,
+                  color: connected || guest
+                      ? Theme.of(context).colorScheme.primary
+                      : Theme.of(context).colorScheme.error,
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    connected
+                        ? 'Website session connected'
+                        : guest
+                        ? 'Guest — public content only'
+                        : 'No website session connected',
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (!guest) ...[
+              OutlinedButton(
+                onPressed: () async {
+                  await Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (context) => philomenaDesktopWebView
+                          ? WildDreamDesktopSessionCapturePage(identity: shown)
+                          : wildDreamWebSessionCapturePage(context, shown),
                     ),
                   );
                   await refresh();

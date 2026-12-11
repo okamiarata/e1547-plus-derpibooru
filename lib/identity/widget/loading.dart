@@ -89,14 +89,15 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
       if (isAnthroArtHost(host) ||
           isFursuitDbHost(host) ||
           isFurPicHost(host) ||
-          isWildDreamHost(host) ||
           isBoothHost(host)) {
         // Guest-only sources: no username, no API key, and no
         // stale auth header carried over from another source.
         username = null;
         headers.remove(HttpHeaders.authorizationHeader);
         headers.remove(philomenaApiKeyHeader);
-      } else if (isCustomHostWebsiteSessionHost(host) || isFListHost(host)) {
+      } else if (isCustomHostWebsiteSessionHost(host) ||
+          isFListHost(host) ||
+          isWildDreamHost(host)) {
         // Optional website session: keep stored cookies while
         // signed in, drop stale auth/API-key headers, and let
         // Guest act as logout by clearing the session cookies.

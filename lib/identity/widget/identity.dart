@@ -91,6 +91,16 @@ class IdentityPage extends StatelessWidget {
           );
           return;
         }
+        if (isWildDreamHost(target.host)) {
+          Navigator.of(context).pushReplacement(
+            MaterialPageRoute(
+              builder: (context) => philomenaDesktopWebView
+                  ? WildDreamDesktopSessionCapturePage(identity: target)
+                  : wildDreamWebSessionCapturePage(context, target),
+            ),
+          );
+          return;
+        }
         if (isCustomHostWebsiteSessionHost(target.host) ||
             isFListHost(target.host)) {
           Navigator.of(context).pushReplacement(
@@ -192,6 +202,12 @@ class IdentityPage extends StatelessWidget {
                     child: CustomHostWebSessionSection(
                       identity: editedIdentity,
                     ),
+                  ),
+                if (editedIdentity != null &&
+                    isWildDreamHost(editedIdentity.host))
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: WildDreamWebSessionSection(identity: editedIdentity),
                   ),
                 if (editedIdentity != null &&
                     isBlueskyHost(editedIdentity.host))

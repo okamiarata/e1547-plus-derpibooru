@@ -225,6 +225,8 @@ void main() {
     int galleryCalls = 0;
     String tokenScope = 'basic browse gallery collection feed user';
     bool galleryAlwaysFails = false;
+    bool watchDeviationsGone = false;
+    bool browsePopularGone = false;
 
     DeviantArtSessionStore storeWith({
       required DateTime expiresAt,
@@ -246,6 +248,8 @@ void main() {
       galleryCalls = 0;
       tokenScope = 'basic browse gallery collection feed user';
       galleryAlwaysFails = false;
+      watchDeviationsGone = false;
+      browsePopularGone = false;
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       base = 'http://127.0.0.1:${server.port}';
       server.listen((HttpRequest request) async {
@@ -307,6 +311,13 @@ void main() {
             // "Api endpoint not found."
             json({'error_description': 'Api endpoint not found.'}, 404);
           case '/api/browse/popular':
+            if (browsePopularGone) {
+              // Phone 2026-12-11 (All chip): popular is
+              // retired too; the Gallery Home caller then
+              // falls back to guest RSS.
+              json({'error_description': 'Api endpoint not found.'}, 404);
+              break;
+            }
             json({
               'has_more': true,
               'next_offset': 24,
@@ -320,6 +331,42 @@ void main() {
                 },
               ],
             });
+          case '/api/browse/deviantsyouwatch':
+            if (watchDeviationsGone) {
+              json({'error_description': 'Api endpoint not found.'}, 404);
+            } else {
+              json({
+                'has_more': false,
+                'results': [
+                  {
+                    'deviationid': 'uuid-watch',
+                    'url': 'https://www.deviantart.com/someone/art/W-1',
+                    'title': 'W',
+                    'author': {'username': 'someone'},
+                  },
+                ],
+              });
+            }
+          case '/api/browse/posts/deviantsyouwatch':
+            if (watchDeviationsGone) {
+              json({
+                'has_more': false,
+                'results': [
+                  {
+                    'journal': {
+                      'deviationid': 'uuid-entry',
+                      'url': 'https://www.deviantart.com/someone/journal/E-1',
+                      'title': 'E',
+                      'author': {'username': 'someone'},
+                    },
+                  },
+                ],
+              });
+            } else {
+              // Watch on the phone (2026-12-11): one followed
+              // route answers "Api endpoint not found."
+              json({'error_description': 'Api endpoint not found.'}, 404);
+            }
           case '/api/browse/userjournals':
             expect(request.uri.queryParameters['username'], isNotEmpty);
             json({
@@ -456,6 +503,44 @@ void main() {
       // Both browse routes carry the (empty) search term.
       expect(requests.first.query, contains('q='));
       expect(requests.last.query, contains('q='));
+    });
+
+    test('Home surfaces endpoint-gone when both browse routes are', () async {
+      final DeviantArtSessionStore store = storeWith(
+        expiresAt: DateTime.now().add(const Duration(hours: 1)),
+      );
+      browsePopularGone = true;
+      await expectLater(
+        client(store).browseNewest(offset: 0, limit: 24),
+        throwsA(
+          isA<DeviantArtException>().having(
+            deviantArtEndpointGone,
+            'endpointGone',
+            isTrue,
+          ),
+        ),
+      );
+      expect(requests.map((r) => r.path), [
+        '/api/browse/newest',
+        '/api/browse/popular',
+      ]);
+    });
+
+    test('Watch falls back when a followed route is gone', () async {
+      final DeviantArtSessionStore store = storeWith(
+        expiresAt: DateTime.now().add(const Duration(hours: 1)),
+      );
+      // Entries route gone: entries read deviations.
+      final entries = await client(
+        store,
+      ).postsDeviantsYouWatch(offset: 0, limit: 24);
+      expect(entries.results.single['deviationid'], 'uuid-watch');
+      // Deviations route gone: deviations read entries.
+      watchDeviationsGone = true;
+      final deviations = await client(
+        store,
+      ).deviantsYouWatch(offset: 0, limit: 24);
+      expect(deviations.results.single['deviationid'], 'uuid-entry');
     });
 
     test('fave posts the deviation id', () async {

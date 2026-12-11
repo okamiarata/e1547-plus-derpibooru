@@ -63,6 +63,21 @@ void main() {
       expect(clean, contains('<video'));
       expect(clean, contains('youtube.com/embed/abc'));
     });
+    test('flags render inline-small, comic thumb upgrades to full', () {
+      const String html =
+          '<p><img src="/images/flags/es.png" width="20"> '
+          '<a href="https://example.com/comic/page1.jpg">'
+          '<img src="https://example.com/comic/thumb1.jpg"></a> '
+          '<img src="https://example.com/a-320.jpg" '
+          'srcset="https://example.com/a-320.jpg 320w, '
+          'https://example.com/a-1024.jpg 1024w"></p>';
+      final String clean = sanitizeFeedHtml(html);
+      expect(clean, contains('class="inline-icon"'));
+      expect(clean, contains('src="https://example.com/comic/page1.jpg"'));
+      expect(clean, isNot(contains('thumb1.jpg')));
+      expect(clean, contains('src="https://example.com/a-1024.jpg"'));
+      expect(buildHtml(article), contains('img.inline-icon'));
+    });
   });
 
   group('youTubeEmbedUrl', () {

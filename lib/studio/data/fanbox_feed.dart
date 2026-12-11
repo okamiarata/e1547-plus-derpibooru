@@ -20,8 +20,11 @@ import 'package:e1547/studio/data/feed.dart';
 /// `PHPSESSID` never leaves pixiv.net, and no separate
 /// FANBOX login is ever asked for. The 13 HARs Okami sent
 /// 2026-12-11 map the rest: followed home
-/// (`post.listHome` + `nextUrl`), creator/tag search
-/// (`creator.search`, `tag.search`, `post.listTagged`),
+/// (`post.listHome` + `nextUrl`), followed/recommended
+/// creators (`creator.listFollowing`,
+/// `creator.listRecommended`), follow (`follow.create`),
+/// creator/tag search (`creator.search`, `tag.search`,
+/// `post.listTagged`),
 /// profile (`creator.get`, `plan.listCreator`, BOOTH shop
 /// via `api.booth.pm/pixiv/shops/show.json`), post body
 /// (`post.info` blocks) and like (`post.likePost` with the
@@ -419,6 +422,12 @@ Future<FanboxSearchResults> searchFanbox(
   String query, {
   Dio? dio,
   Map<String, String>? headers,
+}) => pixivFamilyGate(() => _searchFanbox(query, dio: dio, headers: headers));
+
+Future<FanboxSearchResults> _searchFanbox(
+  String query, {
+  Dio? dio,
+  Map<String, String>? headers,
 }) async {
   final String? cookie = pixivFamilyCookieHeader(headers, 'api.fanbox.cc');
   final Dio client = dio ?? Dio();
@@ -452,6 +461,59 @@ Future<FanboxSearchResults> searchFanbox(
     ],
   );
 }
+
+List<FanboxCreator> _fanboxCreatorsFromPayload(Object? payload) {
+  final Object? body = payload is Map ? payload['body'] : null;
+  final Object? raw = body is Map ? body['creators'] : body;
+  return [
+    for (final Object? e in (raw as List?) ?? const [])
+      if (fanboxCreatorFromJson(e) case final FanboxCreator c) c,
+  ];
+}
+
+/// Creators the signed-in account already follows on FANBOX
+/// (`creator.listFollowing`, HAR fanbox_followed_creators):
+/// the FANBOX section recognizes them instead of starting
+/// empty (Okami 2026-12-11). Needs the FANBOX cookie from
+/// the shared Pixiv capture; without it, a readable error
+/// says to reconnect opening FANBOX, never a separate login.
+Future<List<FanboxCreator>> fetchFanboxFollowing({
+  Dio? dio,
+  Map<String, String>? headers,
+}) => pixivFamilyGate(() async {
+  final String? cookie = pixivFamilyCookieHeader(headers, 'api.fanbox.cc');
+  if (cookie == null) {
+    throw const FanboxException(
+      'Your followed FANBOX creators need the FANBOX cookie '
+      'from your Pixiv sign-in, which is only minted by '
+      'opening FANBOX once while signed in. Reconnect the '
+      'Pixiv website session and open FANBOX during the '
+      'capture.',
+    );
+  }
+  final Object? payload = await _fanboxGet(
+    dio ?? Dio(),
+    '/creator.listFollowing',
+    cookie: cookie,
+  );
+  return _fanboxCreatorsFromPayload(payload);
+});
+
+/// Recommended creators (`creator.listRecommended`, HAR
+/// fanbox_follow-recommended): discover more to follow from
+/// the search dialog even before typing a query.
+Future<List<FanboxCreator>> fetchFanboxRecommended({
+  Dio? dio,
+  Map<String, String>? headers,
+}) => pixivFamilyGate(() async {
+  final String? cookie = pixivFamilyCookieHeader(headers, 'api.fanbox.cc');
+  final Object? payload = await _fanboxGet(
+    dio ?? Dio(),
+    '/creator.listRecommended',
+    cookie: cookie,
+  );
+  return _fanboxCreatorsFromPayload(payload);
+});
 
 /// A creator's Plan tab entry (`plan.listCreator`).
 class FanboxPlan {
@@ -668,19 +730,21 @@ Future<FeedItem> fetchFanboxPost(
   return items.first.copyWith(content: html.isEmpty ? null : html);
 }
 
-/// Likes one FANBOX post (`post.likePost`, HAR 2026-12-11).
-/// Needs the shared session cookie plus the `csrfToken`
-/// the FANBOX home page embeds; both stay on fanbox.cc.
-Future<void> likeFanboxPost(
-  String postId, {
+/// Shared FANBOX write: session cookie + the `csrfToken`
+/// the FANBOX home page embeds (HAR like/follow); both stay
+/// on fanbox.cc, the Pixiv cookie never travels.
+Future<void> _fanboxPost(
+  String path,
+  Map<String, Object?> data, {
   Dio? dio,
   Map<String, String>? headers,
+  required String action,
 }) async {
   final String? cookie = pixivFamilyCookieHeader(headers, 'api.fanbox.cc');
   if (cookie == null) {
-    throw const FanboxException(
+    throw FanboxException(
       'Reconnect the Pixiv website session opening FANBOX '
-      'during the capture to like FANBOX posts.',
+      'during the capture to $action on FANBOX.',
     );
   }
   final Dio client = dio ?? Dio();
@@ -702,8 +766,8 @@ Future<void> likeFanboxPost(
     );
   }
   final Response response = await client.post(
-    'https://api.fanbox.cc/post.likePost',
-    data: jsonEncode({'postId': postId}),
+    'https://api.fanbox.cc$path',
+    data: jsonEncode(data),
     options: Options(
       responseType: ResponseType.plain,
       headers: {
@@ -717,6 +781,107 @@ Future<void> likeFanboxPost(
     ),
   );
   if (response.statusCode != 200) {
-    throw FanboxException('FANBOX like failed (HTTP ${response.statusCode}).');
+    throw FanboxException(
+      'FANBOX $action failed (HTTP ${response.statusCode}).',
+    );
   }
 }
+
+/// Likes one FANBOX post (`post.likePost`, HAR 2026-12-11).
+Future<void> likeFanboxPost(
+  String postId, {
+  Dio? dio,
+  Map<String, String>? headers,
+}) => pixivFamilyGate(
+  () => _fanboxPost(
+    '/post.likePost',
+    {'postId': postId},
+    dio: dio,
+    headers: headers,
+    action: 'like posts',
+  ),
+);
+
+/// Follows one FANBOX creator for real (`follow.create`
+/// with `creatorUserId`, HAR fanbox_follow-recommended /
+/// fanbox_user_post; Okami 2026-12-11: search and follow
+/// more, not just subscribe locally). No unfollow route was
+/// captured, so none is invented.
+Future<void> followFanboxCreator(
+  FanboxCreator creator, {
+  Dio? dio,
+  Map<String, String>? headers,
+}) {
+  if (creator.userId.isEmpty) {
+    throw FanboxException(
+      'FANBOX served no user id for @${creator.creatorId}, '
+      'so they cannot be followed from here.',
+    );
+  }
+  return pixivFamilyGate(
+    () => _fanboxPost(
+      '/follow.create',
+      {'creatorUserId': creator.userId},
+      dio: dio,
+      headers: headers,
+      action: 'follow creators',
+    ),
+  );
+}
+
+/// General FANBOX post search (Okami 2026-12-11: posts can be
+/// searched in general, even from creators not followed):
+/// `post.listTagged?tag=<query>` (search HAR), expanded with
+/// the first matching tags from `tag.search` when the exact
+/// tag serves nothing. Public/restricted handling is the same
+/// Card mapping as every FANBOX list.
+Future<List<FeedItem>> searchFanboxPosts(
+  String query, {
+  Dio? dio,
+  Map<String, String>? headers,
+}) => pixivFamilyGate(() async {
+  final String? cookie = pixivFamilyCookieHeader(headers, 'api.fanbox.cc');
+  final Dio client = dio ?? Dio();
+  final String q = query.trim();
+  Future<List<FeedItem>> tagged(String tag) async {
+    final Object? payload = await _fanboxGet(
+      client,
+      '/post.listTagged',
+      query: {'tag': tag},
+      cookie: cookie,
+    );
+    return fanboxFeedItemsFromJson(payload, creatorId: '')
+        .map(
+          (item) => item.copyWith(
+            feedTitle: '$fanboxFeedTitle #$tag',
+            feedUrl: fanboxTagFeedUrl(tag),
+          ),
+        )
+        .toList();
+  }
+
+  List<FeedItem> items = await tagged(q);
+  if (items.isEmpty) {
+    final Object? payload = await _fanboxGet(
+      client,
+      '/tag.search',
+      query: {'q': q},
+      cookie: cookie,
+    );
+    final Object? body = payload is Map ? payload['body'] : null;
+    final List<String> tags = [
+      for (final Object? e in (body as List?) ?? const [])
+        if (e is Map && _string(e['value']).isNotEmpty) _string(e['value']),
+    ].take(3).toList();
+    final Set<String> seen = {};
+    items = [];
+    for (final String tag in tags) {
+      items.addAll((await tagged(tag)).where((i) => seen.add(i.link)));
+    }
+  }
+  items.sort(
+    (a, b) =>
+        (b.published ?? DateTime(0)).compareTo(a.published ?? DateTime(0)),
+  );
+  return items;
+});

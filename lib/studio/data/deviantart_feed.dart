@@ -433,11 +433,15 @@ Future<List<FeedItem>> fetchDeviantArtWatchFeed(
     ];
     if (spec.mergeEntries) {
       final page = await api.postsDeviantsYouWatch(offset: 0, limit: limit);
+      // Dedupe by link: when one followed-feed route is
+      // retired the other serves both legs, and Watch must
+      // not show every item twice.
+      final Set<String> seen = {for (final FeedItem item in items) item.link};
       items.addAll([
         for (final Map<String, dynamic> entry in page.results)
-          ?deviantArtEntryFeedItem(
-            entry,
-          )?.copyWith(feedTitle: spec.title, feedUrl: feedUrl),
+          if (deviantArtEntryFeedItem(entry) case final FeedItem item
+              when seen.add(item.link))
+            item.copyWith(feedTitle: spec.title, feedUrl: feedUrl),
       ]);
       items.sort(
         (a, b) => (b.published ?? DateTime.fromMillisecondsSinceEpoch(0))

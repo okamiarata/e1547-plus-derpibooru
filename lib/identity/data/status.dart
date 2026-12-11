@@ -121,15 +121,25 @@ IdentityStatus identityStatus(Identity identity) {
         ? IdentityStatus.ok
         : IdentityStatus.warning;
   }
+  if (isWildDreamHost(identity.host)) {
+    // WildDream has both modes: guest is a complete setup
+    // (public reads), signed-in is complete while its
+    // website session is stored. A username without a
+    // session is a warning, never an error, because guest
+    // browsing still works.
+    if (identity.username == null) return IdentityStatus.ok;
+    return hasWildDreamSession(identity.headers)
+        ? IdentityStatus.ok
+        : IdentityStatus.warning;
+  }
   if (isYerfHost(identity.host) ||
       isAnthroArtHost(identity.host) ||
       isFursuitDbHost(identity.host) ||
       isFurPicHost(identity.host) ||
-      isWildDreamHost(identity.host) ||
       isBoothHost(identity.host)) {
-    // Yerf, anthro.art, db.fursuit.me and WildDream are
-    // guest-only too: there is no sign-in, so a guest identity
-    // is fully set up.
+    // Yerf, anthro.art and db.fursuit.me are guest-only too:
+    // there is no sign-in, so a guest identity is fully set
+    // up.
     return IdentityStatus.ok;
   }
   if (isSoFurryHost(identity.host)) {

@@ -113,6 +113,7 @@ Dio createDefaultDio(
                   isFurAffinityHost(identity.host) ||
                   isPixivHost(identity.host) ||
                   isFListHost(identity.host) ||
+                  isWildDreamHost(identity.host) ||
                   isCustomHostWebsiteSessionHost(identity.host)
             ? philomenaBrowserUserAgent(identity.headers) ??
                   AppInfo.instance.userAgent
@@ -160,6 +161,9 @@ Dio createDefaultDio(
       // (no like form), the Philomena failure above.
       isSoFurryHost(identity.host) ||
       isFListHost(identity.host) ||
+      // WildDream favorites carry a manual Cookie header to
+      // www; Cronet would regenerate it from its own store.
+      isWildDreamHost(identity.host) ||
       // BOOTH may carry the shared Pixiv-family session cookie;
       // Cronet would regenerate the header from its own store.
       isBoothHost(identity.host) ||
@@ -274,6 +278,23 @@ Dio createDefaultDio(
           options.headers.remove(customHostWebStorageSessionHeader);
           final String host = options.uri.host.toLowerCase();
           if (host != 'f-list.net' && host != 'www.f-list.net') {
+            options.headers.remove(HttpHeaders.cookieHeader);
+          }
+          handler.next(options);
+        },
+      ),
+    );
+  }
+  if (isWildDreamHost(identity.host)) {
+    // The WildDream website session only ever travels to
+    // www.wilddream.net — never the static mirror, the login
+    // subdomain, media hosts or anywhere a page links.
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          options.headers.remove(HttpHeaders.authorizationHeader);
+          options.headers.remove(customHostWebStorageSessionHeader);
+          if (!wildDreamSessionCookieAllowed(options.uri.host)) {
             options.headers.remove(HttpHeaders.cookieHeader);
           }
           handler.next(options);
@@ -646,16 +667,27 @@ Dio createDefaultDio(
             // pages, page reads are navigations. No sec-ch-ua*
             // hints — they must agree with the UA or Cloudflare
             // reads the contradiction as a bot signal.
-            final bool ajax = options.uri.path.startsWith('/ajax/');
+            // stacc activity JSON (`.../.json`) is XHR too, not
+            // only /ajax/ (HAR pixiv-feeds 2026-12-11).
+            final bool ajax =
+                options.uri.path.startsWith('/ajax/') ||
+                options.uri.path.endsWith('/.json');
+            // Never overwrite headers the caller shaped from a
+            // HAR (stacc Referer/Accept-Language/sec-fetch-*):
+            // addAll here silently replaced them (phone
+            // 2026-12-11 bot check on every Pixiv feed variant).
             options.headers.putIfAbsent('Referer', () => '$pixivBaseUrl/');
-            options.headers.addAll({
+            final Map<String, String> shaped = {
               'Accept-Language': 'en-US,en;q=0.9',
               if (ajax) 'Accept': 'application/json',
               'sec-fetch-dest': ajax ? 'empty' : 'document',
               'sec-fetch-mode': ajax ? 'cors' : 'navigate',
               'sec-fetch-site': ajax ? 'same-origin' : 'none',
               if (!ajax) 'Upgrade-Insecure-Requests': '1',
-            });
+            };
+            shaped.forEach(
+              (name, value) => options.headers.putIfAbsent(name, () => value),
+            );
           }
           handler.next(options);
         },

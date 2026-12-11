@@ -25,7 +25,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../../_support/harness.dart';
 
-/// WildDream Art guest Gallery tests.
+/// WildDream Art Gallery tests (guest + website session).
 ///
 /// Fixtures in `test/post/data/fixtures/wilddream/` are HTML
 /// constructed from the research report's live-extracted
@@ -86,6 +86,27 @@ void main() {
       );
       expect(wildDreamHtmlLooksUsable(empty), isTrue);
       expect(wildDreamHtmlLooksUsable(''), isFalse);
+    });
+
+    test('pagination link and favorites marking are honest', () {
+      final String page = loadHtml('search-furry.html').replaceFirst(
+        '</body>',
+        '<ul class="pagination"><li class="active">'
+            '<a href="/art/index/index?sort=newest&page=1">1</a></li>'
+            '<li><a href="/art/index/index?sort=newest&page=2">2</a></li>'
+            '<li><a href="/art/index/index?sort=newest&page=2">'
+            'Next page &rarr;</a></li></ul></body>',
+      );
+      expect(wildDreamListPageFromHtml(page).hasNextPage, isTrue);
+      expect(wildDreamListPageFromHtml(page, page: 2).hasNextPage, isFalse);
+      final result = wildDreamListPageFromHtml(page, favorites: true);
+      expect(result.posts.every((post) => post.isFavorited), isTrue);
+      expect(
+        wildDreamListPageFromHtml(
+          page,
+        ).posts.every((post) => !post.isFavorited),
+        isTrue,
+      );
     });
 
     test('alt text splits title, author and raw tags', () {
@@ -161,6 +182,43 @@ void main() {
       expect(post.tags['general'], isNotEmpty);
     });
 
+    test('favorite button element proves isFavorited, script does not', () {
+      final String base = loadHtml('detail-47320.html');
+      // The toggle JS always carries the string; no button,
+      // no favorite.
+      final String scriptOnly = base.replaceFirst(
+        '</body>',
+        '<script>innerHTML = "Favorited already"; '
+            'setAttribute("onclick","unfav(1)");</script></body>',
+      );
+      expect(
+        wildDreamPostFromDetailHtml(scriptOnly, id: 47320).isFavorited,
+        isFalse,
+      );
+      final String favorited = base.replaceFirst(
+        '</body>',
+        '<button type="button" class="btn btn-success" '
+            ' id="favbutton_md" onclick="unfav(\'md\');">'
+            '<span class="glyphicon glyphicon-star"></span> '
+            'Favorited already</button></body>',
+      );
+      expect(
+        wildDreamPostFromDetailHtml(favorited, id: 47320).isFavorited,
+        isTrue,
+      );
+      final String notFavorited = base.replaceFirst(
+        '</body>',
+        '<button type="button" class="btn btn-default" '
+            ' id="favbutton_md" onclick="fav(\'md\');">'
+            '<span class="glyphicon glyphicon-star-empty"></span> '
+            'Favorite</button></body>',
+      );
+      expect(
+        wildDreamPostFromDetailHtml(notFavorited, id: 47320).isFavorited,
+        isFalse,
+      );
+    });
+
     test('a wall page is a readable error', () {
       expect(
         () => wildDreamPostFromDetailHtml(
@@ -232,9 +290,24 @@ void main() {
       expect(wildDreamSearchQuery('artist:@vilani').username, 'vilani');
       expect(wildDreamSearchQuery('id:47320').postId, 47320);
       expect(wildDreamSearchQuery('furry rating:s').rating, 's');
+      final fav = wildDreamSearchQuery('fav:vilani');
+      expect(fav.kind, WildDreamQueryKind.favorites);
+      expect(fav.username, 'vilani');
+      expect(fav.favoriteMe, isFalse);
+      final favMe = wildDreamSearchQuery('fav:me');
+      expect(favMe.kind, WildDreamQueryKind.favorites);
+      expect(favMe.favoriteMe, isTrue);
       expect(
-        () => wildDreamSearchQuery('fav:vilani'),
+        () => wildDreamSearchQuery('fav:'),
         throwsA(isA<WildDreamException>()),
+      );
+      expect(wildDreamSearchQuery('').sort, 'newest');
+      expect(wildDreamSearchQuery('order:newest').sort, 'newest');
+      expect(wildDreamSearchQuery('order:rank').sort, 'popular_week');
+      expect(wildDreamSearchQuery('order:popular').sort, 'popular_week');
+      expect(
+        wildDreamSearchQuery('furry order:popular_month').sort,
+        'popular_month',
       );
       expect(
         () => wildDreamSearchQuery('rating:q'),
@@ -273,7 +346,7 @@ void main() {
       );
     });
 
-    test('preset and guest status are complete', () {
+    test('preset, guest status and session status', () {
       final SourcePreset? preset = sourcePresetForHost(
         'https://www.wilddream.net',
       );
@@ -290,6 +363,72 @@ void main() {
         ),
         IdentityStatus.ok,
       );
+      // Username without a session: warning (guest browsing
+      // still works); with a session: ok.
+      expect(
+        identityStatus(
+          const Identity(
+            id: 1,
+            host: 'https://www.wilddream.net',
+            username: 'someone',
+            headers: null,
+          ),
+        ),
+        IdentityStatus.warning,
+      );
+      expect(
+        identityStatus(
+          const Identity(
+            id: 1,
+            host: 'https://www.wilddream.net',
+            username: 'someone',
+            headers: {'cookie': 'session=abc'},
+          ),
+        ),
+        IdentityStatus.ok,
+      );
+      expect(hasWildDreamSession(null), isFalse);
+      expect(hasWildDreamSession({'cookie': 'cf_clearance=abc'}), isFalse);
+      expect(hasWildDreamSession({'cookie': '_ga=abc'}), isFalse);
+      expect(hasWildDreamSession({'cookie': 'whatever=abc'}), isTrue);
+      expect(wildDreamSessionCookieAllowed('www.wilddream.net'), isTrue);
+      expect(wildDreamSessionCookieAllowed('wilddream.net'), isFalse);
+      expect(wildDreamSessionCookieAllowed('static.zjuapa.com'), isFalse);
+      expect(wildDreamSessionCookieAllowed('link.wilddream.net'), isFalse);
+      // Capture proof: logout nav + a real cookie, off the
+      // login page; guest page never lights.
+      expect(
+        wildDreamCaptureSessionReady(
+          cookies: {'whatever': 'abc'},
+          pageHtml: '<a href="/Art/login/logout">Log out</a>',
+          pageUrl: 'https://www.wilddream.net/',
+        ),
+        isTrue,
+      );
+      expect(
+        wildDreamCaptureSessionReady(
+          cookies: {'whatever': 'abc'},
+          pageHtml: '<a href="/Art/login/logout">Log out</a>',
+          pageUrl: wildDreamLoginUrl,
+        ),
+        isFalse,
+      );
+      expect(
+        wildDreamCaptureSessionReady(
+          cookies: {'cf_clearance': 'abc'},
+          pageHtml: '<a href="/Art/login/logout">Log out</a>',
+          pageUrl: 'https://www.wilddream.net/',
+        ),
+        isFalse,
+      );
+      expect(
+        wildDreamCaptureSessionReady(
+          cookies: {'whatever': 'abc'},
+          pageHtml: '<a href="/login">Log in</a>',
+          pageUrl: 'https://www.wilddream.net/',
+        ),
+        isFalse,
+      );
     });
   });
 
@@ -301,9 +440,9 @@ void main() {
       headers: null,
     );
 
-    PostClient postClient(_FakeAdapter adapter) => PostClient(
+    PostClient postClient(_FakeAdapter adapter, {Identity? as}) => PostClient(
       dio: _dio(adapter),
-      pools: PoolClient(dio: _dio(adapter), identity: identity),
+      pools: PoolClient(dio: _dio(adapter), identity: as ?? identity),
       traits: ValueNotifier<Traits>(
         const Traits(
           id: 1,
@@ -314,10 +453,17 @@ void main() {
           perPage: null,
         ),
       ),
-      identity: identity,
+      identity: as ?? identity,
     );
 
-    test('home is sort=newest no keyword; page 2 is empty', () async {
+    const Identity signedIn = Identity(
+      id: 2,
+      host: 'https://www.wilddream.net',
+      username: 'someone',
+      headers: {'cookie': 'session=abc'},
+    );
+
+    test('home is sort=newest no keyword; page 2 is real', () async {
       final _FakeAdapter adapter = _FakeAdapter([
         (
           (options) => options.uri.path == '/Art/index/index',
@@ -327,11 +473,24 @@ void main() {
       final PostClient client = postClient(adapter);
       expect((await client.page()).map((post) => post.id), [47320, 47145]);
       expect(adapter.requests.first.uri.host, 'www.wilddream.net');
-      expect(adapter.requests.first.uri.queryParameters, {'sort': 'newest'});
-      final int requests = adapter.requests.length;
-      expect(await client.page(page: 2), isEmpty);
-      // Single honest page: no duplicate-loop request.
-      expect(adapter.requests.length, requests);
+      expect(adapter.requests.first.uri.queryParameters, {
+        'sort': 'newest',
+        'page': '1',
+      });
+      expect((await client.page(page: 2)).map((post) => post.id), [
+        47320,
+        47145,
+      ]);
+      expect(adapter.requests.last.uri.queryParameters, {
+        'sort': 'newest',
+        'page': '2',
+      });
+      // order:rank is the popular-week index.
+      await client.page(query: {'tags': 'order:rank'}, page: 3);
+      expect(adapter.requests.last.uri.queryParameters, {
+        'sort': 'popular_week',
+        'page': '3',
+      });
     });
 
     test('keyword verbatim and user gallery hit their endpoints', () async {
@@ -341,12 +500,15 @@ void main() {
           (_) => _html(loadHtml('search-furry.html')),
         ),
         (
-          (options) => options.uri.path.contains('/userpagename/vilani/'),
+          (options) =>
+              options.uri.path == '/art/userpage/gallery' &&
+              options.uri.queryParameters['userpagename'] == 'vilani',
           (_) => _html(loadHtml('gallery-vilani.html')),
         ),
       ]);
       final PostClient client = postClient(adapter);
-      await client.page(query: {'tags': '狼'});
+      await client.page(query: {'tags': '狼'}, page: 2);
+      expect(adapter.requests.last.uri.queryParameters['page'], '2');
       expect(adapter.requests.last.uri.queryParameters['keyword'], '狼');
       expect(adapter.requests.last.uri.queryParameters['sort'], 'newest');
       for (final String query in [
@@ -356,10 +518,12 @@ void main() {
       ]) {
         final List<Post> posts = await client.page(query: {'tags': query});
         expect(posts.first.id, 12049, reason: query);
-        expect(
-          adapter.requests.last.uri.path,
-          '/art/userpage/gallery/userpagename/vilani/sort/dateline',
-        );
+        expect(adapter.requests.last.uri.path, '/art/userpage/gallery');
+        expect(adapter.requests.last.uri.queryParameters, {
+          'userpagename': 'vilani',
+          'sort': 'dateline',
+          'page': '1',
+        });
       }
     });
 
@@ -430,9 +594,28 @@ void main() {
     test('guest writes guard before network', () async {
       final _FakeAdapter adapter = _FakeAdapter([]);
       final PostClient client = postClient(adapter);
-      expect(() => client.addFavorite(1), throwsUnsupportedError);
-      expect(() => client.removeFavorite(1), throwsUnsupportedError);
-      await expectLater(() async => client.favorites(), throwsUnsupportedError);
+      await expectLater(
+        () async => client.addFavorite(1),
+        throwsA(
+          isA<WildDreamException>().having(
+            (error) => error.message,
+            'message',
+            contains('website session'),
+          ),
+        ),
+      );
+      await expectLater(
+        () async => client.removeFavorite(1),
+        throwsA(isA<WildDreamException>()),
+      );
+      await expectLater(
+        () async => client.favorites(),
+        throwsA(isA<WildDreamException>()),
+      );
+      await expectLater(
+        () async => client.page(query: {'tags': 'fav:me'}),
+        throwsA(isA<WildDreamException>()),
+      );
       expect(
         () => client.vote(id: 1, upvote: true, replace: true),
         throwsUnsupportedError,
@@ -441,11 +624,122 @@ void main() {
         () => client.update(id: 1, data: const {}),
         throwsUnsupportedError,
       );
-      await expectLater(
-        () async => client.artistRecommendations(id: 1),
-        throwsUnsupportedError,
-      );
+      // No artist queries: an honest empty row, no request.
+      expect(await client.artistRecommendations(id: 1), isEmpty);
       expect(adapter.requests, isEmpty);
+    });
+
+    test('signed-in favorites, toggle and cookie scoping', () async {
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) => options.uri.path == '/art/userpage/fav',
+          (_) => _html(loadHtml('gallery-vilani.html')),
+        ),
+        (
+          (options) =>
+              options.uri.path == '/art/artwork/addfav/artworkid/12049',
+          (_) => _html('1'),
+        ),
+        (
+          (options) =>
+              options.uri.path == '/art/artwork/deletefav/artworkid/12049',
+          (_) => _html('1'),
+        ),
+        (
+          (options) => options.uri.path == '/art/artwork/addfav/artworkid/9999',
+          (_) => _html('<html>Please log in</html>'),
+        ),
+      ]);
+      final PostClient client = postClient(adapter, as: signedIn);
+      // Favorites section and fav:me read the own fav page,
+      // paged, marked favorited, cookie on www only.
+      final List<Post> favs = await client.favorites(page: 2);
+      expect(favs.first.id, 12049);
+      expect(favs.every((post) => post.isFavorited), isTrue);
+      expect(adapter.requests.last.uri.host, 'www.wilddream.net');
+      expect(adapter.requests.last.uri.queryParameters, {
+        'userpagename': 'someone',
+        'page': '2',
+      });
+      expect(adapter.requests.last.headers['cookie'], 'session=abc');
+      final List<Post> favMe = await client.page(query: {'tags': 'fav:me'});
+      expect(favMe.first.isFavorited, isTrue);
+      // Someone else's favorites are not marked as own.
+      final List<Post> other = await client.page(query: {'tags': 'fav:vilani'});
+      expect(other.every((post) => !post.isFavorited), isTrue);
+      expect(
+        adapter.requests.last.uri.queryParameters['userpagename'],
+        'vilani',
+      );
+      // Toggle waits for the site's "1".
+      await client.addFavorite(12049);
+      expect(
+        adapter.requests.last.uri.path,
+        '/art/artwork/addfav/artworkid/12049',
+      );
+      expect(adapter.requests.last.headers['cookie'], 'session=abc');
+      await client.removeFavorite(12049);
+      expect(
+        adapter.requests.last.uri.path,
+        '/art/artwork/deletefav/artworkid/12049',
+      );
+      // Anything but "1" is a readable session error.
+      await expectLater(
+        () async => client.addFavorite(9999),
+        throwsA(
+          isA<WildDreamException>().having(
+            (error) => error.message,
+            'message',
+            contains('session may have expired'),
+          ),
+        ),
+      );
+    });
+
+    test('session cookie never reaches the mirror', () async {
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) => options.uri.host == 'www.wilddream.net',
+          (_) => _html('blocked', status: 403),
+        ),
+        (
+          (options) => options.uri.host == 'static.zjuapa.com',
+          (_) => _html(loadHtml('search-furry.html')),
+        ),
+      ]);
+      final PostClient client = postClient(adapter, as: signedIn);
+      expect((await client.page()).first.id, 47320);
+      expect(adapter.requests.first.headers['cookie'], 'session=abc');
+      expect(adapter.requests.last.uri.host, 'static.zjuapa.com');
+      expect(adapter.requests.last.headers['cookie'], '');
+    });
+
+    test('public favorites without session fail legibly', () async {
+      final _FakeAdapter adapter = _FakeAdapter([
+        ((_) => true, (_) => _html('blocked', status: 403)),
+      ]);
+      const Identity namedNoSession = Identity(
+        id: 3,
+        host: 'https://www.wilddream.net',
+        username: 'someone',
+        headers: null,
+      );
+      final PostClient client = postClient(adapter, as: namedNoSession);
+      await expectLater(
+        () async => client.favorites(),
+        throwsA(
+          isA<WildDreamException>().having(
+            (error) => error.message,
+            'message',
+            allOf(
+              contains('without a website session'),
+              contains('Connect the session'),
+            ),
+          ),
+        ),
+      );
+      // The attempt was made (public read), on www first.
+      expect(adapter.requests.first.uri.path, '/art/userpage/fav');
     });
 
     test('fetch by link, user profile and availability', () async {
@@ -506,6 +800,31 @@ void main() {
       expect(resolved.host, 'wilddream.net');
       expect(resolved.kind, 'wilddream');
       expect(resolved.post.tags['general'], contains('furry'));
+    });
+  });
+
+  group('video (HAR 2026-12-11)', () {
+    test('type:video maps to index typeid=7', () {
+      expect(wildDreamSearchQuery('type:video').typeId, 7);
+      expect(wildDreamSearchQuery('type:image').typeId, 1);
+      expect(wildDreamSearchQuery('').typeId, isNull);
+    });
+
+    test('video cards parse from video_cover with offset id', () {
+      final page = wildDreamListPageFromHtml(
+        '<html><body>WildDream '
+        '<div><a href="/video/view/178">'
+        '<img src="/Public/uploads/video_cover/178.jpg" '
+        'alt="My video by TommyWest"></a></div>'
+        '</body></html>',
+      );
+      expect(page.posts, hasLength(1));
+      expect(page.posts.single.id, wildDreamVideoIdOffset + 178);
+      expect(page.posts.single.ext, 'mp4');
+      expect(
+        page.posts.single.sources.first,
+        'https://www.wilddream.net/video/view/178',
+      );
     });
   });
 

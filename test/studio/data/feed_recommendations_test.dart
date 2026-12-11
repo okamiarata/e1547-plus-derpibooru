@@ -27,7 +27,6 @@ void main() {
           'https://globalfurrytv.news.blog/feed/',
           FeedCategory.news,
         ),
-        'Dogpatch Press': ('https://dogpatch.press/feed/', FeedCategory.news),
         'Flayrah': ('https://www.flayrah.com/rss.xml', FeedCategory.news),
         'Canterlot Comics': (
           'https://www.canterlotcomics.com/news/rss',
@@ -53,6 +52,23 @@ void main() {
         expect(recommendation.url, wanted!.$1);
         expect(recommendation.category, wanted.$2);
       }
+    });
+
+    test('no erroring feed card is offered; working ones stay', () {
+      final kinds = feedResolverRecommendations.map((r) => r.kind).toSet();
+      expect(kinds, isNot(contains(FeedResolverKind.reddit)));
+      expect(kinds, isNot(contains(FeedResolverKind.instagram)));
+      expect(kinds, isNot(contains(FeedResolverKind.patreon)));
+      expect(kinds, isNot(contains(FeedResolverKind.internetArchive)));
+      // Verified working on device 2026-12-11: these stay.
+      expect(kinds, contains(FeedResolverKind.telegram));
+      expect(kinds, contains(FeedResolverKind.youTube));
+      expect(kinds, contains(FeedResolverKind.spotify));
+      expect(kinds, contains(FeedResolverKind.soundCloud));
+      expect(
+        recommendedFeeds.map((r) => r.name),
+        isNot(contains('Dogpatch Press')),
+      );
     });
 
     test('no excluded source is present', () {
@@ -95,19 +111,11 @@ void main() {
       expect(gftv.note, contains('Aug 2026'));
     });
 
-    test('Dogpatch Press carries its recency note', () {
-      final FeedRecommendation dogpatch = recommendedFeeds.singleWhere(
-        (recommendation) => recommendation.name == 'Dogpatch Press',
-      );
-      expect(dogpatch.note, contains('WordPress RSS'));
-      expect(dogpatch.note, contains('Sep 2026'));
-    });
-
-    test('Canterlot Comics says its items are text-only', () {
+    test('Canterlot Comics cover comes from the article', () {
       final FeedRecommendation canterlot = recommendedFeeds.singleWhere(
         (recommendation) => recommendation.name == 'Canterlot Comics',
       );
-      expect(canterlot.note, contains('Text-only'));
+      expect(canterlot.note, contains('comic page'));
     });
 
     test('Equestria Gaming carries its last-post date', () {
@@ -122,12 +130,8 @@ void main() {
     test('all resolvers are present', () {
       expect(feedResolverRecommendations.map((resolver) => resolver.kind), [
         FeedResolverKind.telegram,
-        FeedResolverKind.reddit,
         FeedResolverKind.youTube,
-        FeedResolverKind.instagram,
         FeedResolverKind.tumblr,
-        FeedResolverKind.patreon,
-        FeedResolverKind.internetArchive,
         FeedResolverKind.spotify,
         FeedResolverKind.soundCloud,
       ]);
@@ -139,12 +143,6 @@ void main() {
       expect(spotify.note, contains('no in-app playback'));
       expect(spotify.note, contains('Podcasts only'));
       expect(spotify.category, FeedCategory.music);
-    });
-
-    test('the Patreon card says public posts only', () {
-      final FeedResolverRecommendation patreon = feedResolverRecommendations
-          .singleWhere((resolver) => resolver.kind == FeedResolverKind.patreon);
-      expect(patreon.note, contains('Public posts only'));
     });
 
     test('the SoundCloud card promises playable audio', () {
@@ -214,17 +212,39 @@ void main() {
     test('internetArchiveFeedUrl takes a @member or profile URL', () {
       expect(
         internetArchiveFeedUrl('@chrisfreeland27'),
-        'https://openrss.org/archive.org/details/@chrisfreeland27',
+        'https://archive.org/advancedsearch.php?q=uploader%3A%40chrisfreeland27'
+        '&fl%5B%5D=identifier&fl%5B%5D=title'
+        '&fl%5B%5D=description&fl%5B%5D=publicdate'
+        '&sort%5B%5D=addeddate+desc&rows=50&page=1&output=rss',
       );
       expect(
         internetArchiveFeedUrl('chrisfreeland27'),
-        'https://openrss.org/archive.org/details/@chrisfreeland27',
+        'https://archive.org/advancedsearch.php?q=uploader%3A%40chrisfreeland27'
+        '&fl%5B%5D=identifier&fl%5B%5D=title'
+        '&fl%5B%5D=description&fl%5B%5D=publicdate'
+        '&sort%5B%5D=addeddate+desc&rows=50&page=1&output=rss',
       );
       expect(
         internetArchiveFeedUrl('https://archive.org/details/@chrisfreeland27'),
-        'https://openrss.org/archive.org/details/@chrisfreeland27',
+        'https://archive.org/advancedsearch.php?q=uploader%3A%40chrisfreeland27'
+        '&fl%5B%5D=identifier&fl%5B%5D=title'
+        '&fl%5B%5D=description&fl%5B%5D=publicdate'
+        '&sort%5B%5D=addeddate+desc&rows=50&page=1&output=rss',
       );
       expect(internetArchiveFeedUrl('https://example.com/x'), isNull);
+    });
+
+    test('nativeInternetArchiveFeedUrl rewrites stored OpenRSS IA', () {
+      expect(
+        nativeInternetArchiveFeedUrl(
+          'https://openrss.org/archive.org/details/@chrisfreeland27',
+        ),
+        internetArchiveFeedUrl('@chrisfreeland27'),
+      );
+      expect(
+        nativeInternetArchiveFeedUrl('https://example.com/feed'),
+        'https://example.com/feed',
+      );
     });
 
     test('redditFeedUrl takes a name, r/name or subreddit link', () {

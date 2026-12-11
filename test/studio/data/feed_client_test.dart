@@ -62,6 +62,88 @@ void main() {
     expect(result.items[1].kind, FeedItemKind.audio);
   });
 
+  test('coverless items get the article comic page as cover', () async {
+    final Dio dio = Dio();
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          final String url = options.uri.toString();
+          final String body = url.endsWith('/news/rss')
+              ? '<rss version="2.0"><channel><title>Canterlot</title>'
+                    '<item><title>W2026-48</title>'
+                    '<link>https://www.canterlotcomics.com/news/w2026_48-1</link>'
+                    '<description><![CDATA[<p><img src="/images/flags/es.png" width="20"> hi</p>]]></description>'
+                    '</item></channel></rss>'
+              : '<html><body><article>'
+                    '<p><img src="/images/flags/es.png" width="20"></p>'
+                    '<a href="/comic/page1.jpg"><img src="/comic/thumb1.jpg"></a>'
+                    '</article></body></html>';
+          handler.resolve(
+            Response<String>(
+              requestOptions: options,
+              data: body,
+              statusCode: 200,
+            ),
+          );
+        },
+      ),
+    );
+    final FeedParseResult result = await FeedClient(
+      dio: dio,
+    ).fetchFeed('https://www.canterlotcomics.com/news/rss');
+    expect(
+      result.items.single.imageUrl,
+      'https://www.canterlotcomics.com/comic/page1.jpg',
+    );
+  });
+
+  test('a 403 feed retries once with browser headers (Dogpatch)', () async {
+    final Dio dio = Dio();
+    int requests = 0;
+    String? retryAgent;
+    String? retryAccept;
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          requests++;
+          if (requests == 1) {
+            handler.resolve(
+              Response<String>(
+                requestOptions: options,
+                data: 'blocked',
+                statusCode: 403,
+              ),
+            );
+          } else {
+            if (requests == 2) {
+              retryAgent =
+                  options.headers[HttpHeaders.userAgentHeader] as String?;
+              retryAccept =
+                  options.headers[HttpHeaders.acceptHeader] as String?;
+            }
+            handler.resolve(
+              Response<String>(
+                requestOptions: options,
+                data: loadXml('atom-youtube.xml'),
+                statusCode: 200,
+              ),
+            );
+          }
+        },
+      ),
+    );
+    final FeedParseResult result = await FeedClient(
+      dio: dio,
+    ).fetchFeed('https://dogpatch.press/feed/');
+    expect(
+      requests,
+      greaterThanOrEqualTo(2),
+    ); // 403 + browser retry (+ cover enrich)
+    expect(retryAgent, contains('Mozilla/5.0'));
+    expect(retryAccept, contains('application/rss+xml'));
+    expect(result.items, isNotEmpty);
+  });
+
   test('an HTTP error becomes a readable message with the status', () async {
     final FeedClient client = FeedClient(dio: stubDio(statusCode: 404));
     await expectLater(

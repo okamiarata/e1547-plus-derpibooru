@@ -2972,58 +2972,39 @@ class FanficClient {
     String query,
     int page,
   ) async {
-    // Candidate search routes, most-documented first: the
-    // story list's own `q` (the form the site links today)
-    // and the classic `/search/?search=` page, then the
-    // other parameter spellings. A candidate the site
-    // ignores answers with the default story list, so a page
-    // is accepted only when it echoes the query, its results
-    // mention it, or its result set differs from the
-    // no-query baseline list (the FSE contract) — a tag
-    // search whose titles never repeat the term still
-    // counts, a silently ignored parameter never does.
-    final String pageSuffix = page > 1 ? '&page=$page' : '';
-    final String encoded = Uri.encodeQueryComponent(query);
-    final List<String> candidates = [
-      'https://www.fimfiction.net/stories?q=$encoded$pageSuffix',
-      'https://www.fimfiction.net/search/?search=$encoded$pageSuffix',
-      'https://www.fimfiction.net/stories?search=$encoded$pageSuffix',
-      'https://www.fimfiction.net/stories?query=$encoded$pageSuffix',
-    ];
-    final String? baselineHtml = await _fetchHtml(
-      'https://www.fimfiction.net/stories'
-      '${page > 1 ? '?page=$page' : ''}',
-    );
-    final Set<String> baselineIds = baselineHtml == null
-        ? const {}
-        : fimfictionSearchResultsFromHtml(
-            baselineHtml,
-          ).map((result) => result.externalId).toSet();
-    for (final String url in candidates) {
-      final String? html = await _fetchHtml(url);
-      if (html == null) continue;
+    // HAR 2026-12-11 (fimfiction-search-twilight-sparkle):
+    // the site search form is GET /stories?order=relevance
+    // &q=<terms> (browse keeps q with order=latest), 10
+    // story_container cards per page, and pagination is a
+    // cursor link (/stories?...&after=<ts>&id=<last id>),
+    // never &page=N. Walk the cursor chain to the asked
+    // page; no baseline/candidate guessing.
+    String? url =
+        'https://www.fimfiction.net/stories?order=relevance'
+        '&q=${Uri.encodeQueryComponent(query)}';
+    for (int current = 1; current <= page; current++) {
+      final String? html = url == null ? null : await _fetchHtml(url);
+      if (html == null) {
+        throw const FanficException(
+          'Fimfiction search did not answer with results '
+          '(Cloudflare may refuse the app transport). Import by '
+          'story link/ID still works; no Fimfiction session is '
+          'needed for that.',
+        );
+      }
       final List<FanficSearchResult> results = fimfictionSearchResultsFromHtml(
         html,
       );
-      if (results.isEmpty) continue;
-      final Set<String> ids = results
-          .map((result) => result.externalId)
-          .toSet();
-      final bool differsFromBaseline =
-          baselineIds.isNotEmpty &&
-          (ids.length != baselineIds.length || !ids.containsAll(baselineIds));
-      if (fanficSearchPageEchoesQuery(html, query) ||
-          fanficResultsMentionQuery(results, query) ||
-          differsFromBaseline) {
-        return (results: results, hasMore: results.length >= 20);
+      final String? next = fimfictionSearchNextUrl(html);
+      if (current == page) {
+        return (results: results, hasMore: next != null);
       }
+      if (next == null) {
+        return (results: const <FanficSearchResult>[], hasMore: false);
+      }
+      url = next;
     }
-    throw const FanficException(
-      'Fimfiction search did not answer with results '
-      '(Cloudflare may refuse the app transport). Import by '
-      'story link/ID still works; no Fimfiction session is '
-      'needed for that.',
-    );
+    return (results: const <FanficSearchResult>[], hasMore: false);
   }
 
   Future<({List<FanficSearchResult> results, bool hasMore})> _searchDeviantArt(
@@ -3265,77 +3246,61 @@ class FanficClient {
     String query,
     int page,
   ) async {
-    // Article (journal) search candidates. The verified
-    // art route is `/Art/index/index?sort=newest&keyword=`,
-    // but articles live under `/journal/view/<id>`, so the
-    // list route is the journal module's index — with the
-    // same verbatim `keyword=` the site's tag clicks use,
-    // and without the art-only `sort=newest` first (it can
-    // make the journal controller answer its error page).
-    // The old candidates always sent `sort=newest` and
-    // ended on the art index, whose page can never carry
-    // journal anchors for the parser. A candidate the site
-    // ignores answers with the default article list, so
-    // acceptance mirrors Fimfiction/FSE: echo, mention, or
-    // a result set that differs from the no-keyword
-    // baseline. Pagination is unverified on WildDream
-    // (`?p=2` repeated page 1 for art), so page 2+ stays
-    // honestly empty instead of looping duplicates.
+    // HAR 2026-12-11 (11 WildDream files): the only search
+    // form on the site is GET /Art/index/index?keyword=
+    // (wilddream-search-water), the index paginates with
+    // page=N (wilddream-open-tags page=2), and typeid splits
+    // the index/favourites into 1=artwork, 2=article
+    // (FavoriteArtwork/FavoriteArticle links). Articles are
+    // therefore the same index with typeid=2; the journal
+    // module guesses stay only as fallback when that page
+    // carries no /journal/view/ anchors at all.
+    try {
+      final String html = await wildDreamHtmlGet(
+        _dio,
+        '/Art/index/index',
+        queryParameters: {
+          'sort': 'newest',
+          'typeid': 2,
+          'speciesid': 0,
+          'categoryid': 0,
+          'keyword': query,
+          if (page > 1) 'page': page,
+        },
+      );
+      final List<FanficSearchResult> results = wildDreamArticleResultsFromHtml(
+        html,
+      );
+      if (results.isNotEmpty) {
+        return (results: results, hasMore: html.contains('page=${page + 1}'));
+      }
+    } on WildDreamException {
+      // Fall through to the journal-module candidates.
+    }
     if (page > 1) {
       return (results: const <FanficSearchResult>[], hasMore: false);
     }
-    Future<List<FanficSearchResult>?> tryRoute(
-      String path,
-      Map<String, dynamic> params,
-    ) async {
-      try {
-        final String html = await wildDreamHtmlGet(
-          _dio,
-          path,
-          queryParameters: params,
-        );
-        return wildDreamArticleResultsFromHtml(html);
-      } on WildDreamException {
-        return null;
-      }
-    }
-
-    final List<FanficSearchResult> baseline =
-        await tryRoute('/journal/index', const {}) ?? const [];
-    final Set<String> baselineIds = baseline
-        .map((result) => result.externalId)
-        .toSet();
-    const List<(String, bool)> candidates = [
-      ('/journal/index', false),
-      ('/Journal/index', false),
-      ('/journal/index/index', false),
-      ('/Journal/index/index', false),
-      ('/journal/index', true),
-    ];
-    for (final (String path, bool withSort) in candidates) {
-      final Map<String, dynamic> params = {
-        if (withSort) 'sort': 'newest',
-        'keyword': query,
-      };
+    for (final String path in const [
+      '/journal/index',
+      '/Journal/index',
+      '/journal/index/index',
+    ]) {
       final String html;
       try {
-        html = await wildDreamHtmlGet(_dio, path, queryParameters: params);
+        html = await wildDreamHtmlGet(
+          _dio,
+          path,
+          queryParameters: {'keyword': query},
+        );
       } on WildDreamException {
         continue;
       }
       final List<FanficSearchResult> results = wildDreamArticleResultsFromHtml(
         html,
       );
-      if (results.isEmpty) continue;
-      final Set<String> ids = results
-          .map((result) => result.externalId)
-          .toSet();
-      final bool differsFromBaseline =
-          baselineIds.isNotEmpty &&
-          (ids.length != baselineIds.length || !ids.containsAll(baselineIds));
-      if (fanficSearchPageEchoesQuery(html, query) ||
-          fanficResultsMentionQuery(results, query) ||
-          differsFromBaseline) {
+      if (results.isNotEmpty &&
+          (fanficSearchPageEchoesQuery(html, query) ||
+              fanficResultsMentionQuery(results, query))) {
         return (results: results, hasMore: false);
       }
     }
@@ -3527,18 +3492,74 @@ List<FanficSearchResult> mlpFictionsSearchResultsFromHtml(
   return byId.values.toList();
 }
 
-/// Fimfiction search-page story cards → results. Pure parser.
+/// The cursor next-page URL of a Fimfiction search page
+/// (`/stories?...&after=<ts>&id=<last id>`, HAR 2026-12-11),
+/// absolutized, or null on the last page.
+String? fimfictionSearchNextUrl(String html) {
+  final dom.Document document = html_parser.parse(html);
+  for (final dom.Element anchor in document.querySelectorAll('a[href]')) {
+    final String href = (anchor.attributes['href'] ?? '').replaceAll(
+      '&amp;',
+      '&',
+    );
+    final Uri? uri = Uri.tryParse(href);
+    if (uri == null) continue;
+    if (uri.path == '/stories' &&
+        uri.queryParameters.containsKey('after') &&
+        uri.queryParameters.containsKey('id')) {
+      return uri.hasScheme ? href : 'https://www.fimfiction.net$href';
+    }
+  }
+  return null;
+}
+
+/// Fimfiction search-page story cards → results. Pure
+/// parser. HAR shape: article.story_container[data-story]
+/// with a.story_name, .author a[href=/user/<id>/<name>],
+/// .story_container__story_image img[data-src] (lazy cover;
+/// the noscript img is the same URL) and .description.
+/// Anchor-only cards keep working as fallback.
 List<FanficSearchResult> fimfictionSearchResultsFromHtml(String html) {
   final dom.Document document = html_parser.parse(html);
   final Map<String, FanficSearchResult> byId = {};
+  for (final dom.Element card in document.querySelectorAll(
+    '.story_container[data-story]',
+  )) {
+    final String id = card.attributes['data-story']?.trim() ?? '';
+    if (id.isEmpty || byId.containsKey(id)) continue;
+    final dom.Element? nameLink = card.querySelector('a.story_name');
+    final String title =
+        nameLink?.text.replaceAll(RegExp(r'\s+'), ' ').trim() ?? '';
+    if (title.isEmpty) continue;
+    final dom.Element? authorLink = card.querySelector('.author a[href]');
+    final dom.Element? cover = card.querySelector(
+      '.story_container__story_image img',
+    );
+    final String synopsis =
+        card
+            .querySelector('.description')
+            ?.text
+            .replaceAll(RegExp(r'\s+'), ' ')
+            .trim() ??
+        '';
+    byId[id] = FanficSearchResult(
+      source: fimfictionSource,
+      externalId: id,
+      url: 'https://www.fimfiction.net/story/$id',
+      title: title,
+      author: authorLink?.text.trim() ?? '',
+      synopsis: synopsis,
+      coverUrl:
+          cover?.attributes['data-src']?.trim() ??
+          cover?.attributes['src']?.trim(),
+    );
+  }
+  if (byId.isNotEmpty) return byId.values.toList();
   for (final dom.Element anchor in document.querySelectorAll('a[href]')) {
     final String href = anchor.attributes['href'] ?? '';
     final RegExpMatch? match = RegExp(r'/story/(\d+)').firstMatch(href);
     if (match == null) continue;
     final String id = match.group(1)!;
-    // Card anchors can wrap the whole card (cover + title +
-    // author + stats) or carry the title only in `title=`;
-    // the plain anchor text alone dropped both shapes.
     String title = anchor.attributes['title']?.trim() ?? '';
     if (title.isEmpty) {
       title = anchor.text.replaceAll(RegExp(r'\s+'), ' ').trim();
@@ -3557,7 +3578,8 @@ List<FanficSearchResult> fimfictionSearchResultsFromHtml(String html) {
       externalId: id,
       url: 'https://www.fimfiction.net/story/$id',
       title: title,
-      coverUrl: img?.attributes['src'],
+      coverUrl:
+          img?.attributes['data-src']?.trim() ?? img?.attributes['src']?.trim(),
     );
   }
   return byId.values.toList();

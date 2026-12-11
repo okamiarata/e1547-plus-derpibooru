@@ -18,6 +18,13 @@
 bool isChromeImageUrl(String url) {
   final String lower = url.toLowerCase();
   if (lower.contains('social-icons')) return true;
+  // Language flags and inline icons (Canterlot Comics serves a
+  // flag before each translation link): chrome, never a cover,
+  // and the reader renders them inline-small.
+  if (RegExp(r'/(flags?|icons?|emoji)/').hasMatch(lower) ||
+      RegExp(r'/(flag|icon)[-_]').hasMatch(lower)) {
+    return true;
+  }
   if (lower.contains('google_play_store_badge') ||
       lower.contains('app_store_badge')) {
     return true;

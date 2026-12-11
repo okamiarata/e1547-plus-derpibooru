@@ -7,7 +7,8 @@ import 'package:e1547/studio/data/telegram_feed.dart';
 /// A feed the app recommends in the add-feed dialog: one tap
 /// subscribes with the preset category, no URL to type. All
 /// were verified live (2026-12-05, Global Furry Television
-/// and Dogpatch Press 2026-12-08; see
+/// (Dogpatch Press, added 2026-12-08, was removed
+/// 2026-12-11 after HTTP 403 on device); see
 /// `hidden_files/feed-recommendations-blacklist.md`); a `note`
 /// carries the recency or format caveat the card shows under
 /// the description, so Okami sees it before subscribing.
@@ -92,13 +93,6 @@ const List<FeedRecommendation> recommendedFeeds = [
     note: 'WordPress RSS; last post Aug 2026.',
   ),
   FeedRecommendation(
-    name: 'Dogpatch Press',
-    url: 'https://dogpatch.press/feed/',
-    category: FeedCategory.news,
-    description: 'Furry fandom news and reporting since 2012.',
-    note: 'WordPress RSS; last post Sep 2026.',
-  ),
-  FeedRecommendation(
     name: 'Flayrah',
     url: 'https://www.flayrah.com/rss.xml',
     category: FeedCategory.news,
@@ -109,7 +103,7 @@ const List<FeedRecommendation> recommendedFeeds = [
     url: 'https://www.canterlotcomics.com/news/rss',
     category: FeedCategory.news,
     description: 'Weekly comics news roundup.',
-    note: 'Text-only items — no images.',
+    note: 'Text items; the cover comes from the comic page in the article.',
   ),
   FeedRecommendation(
     name: 'Equestria Gaming',
@@ -217,6 +211,23 @@ class FeedResolverRecommendation {
 }
 
 /// The resolver cards, in card order.
+///
+/// Reddit, Instagram, Patreon and Internet Archive
+/// deliberately have no card in this release (Okami
+/// 2026-12-11): Reddit's RSS ended and its integration is
+/// uninvestigated; Instagram via OpenRSS answers 503,
+/// Patreon via OpenRSS 404 and Archive.org errored on
+/// device, and Okami chose removing laborious erroring
+/// feeds over more fixes. Twitter/X likewise has no preset
+/// or card. Dogpatch Press was also removed from the fixed
+/// recommendations after HTTP 403 on device. The resolver
+/// kinds, URL builders and any existing
+/// subscriptions/identities stay — removing a card deletes
+/// no user data, and a custom feed URL can still be pasted
+/// manually. Kept, verified working on device 2026-12-11:
+/// Telegram, YouTube, Spotify (OpenRSS) and SoundCloud
+/// (native). Pixiv/FANBOX are not resolver cards; they stay
+/// and must work (see pixiv_feed.dart / fanbox).
 const List<FeedResolverRecommendation> feedResolverRecommendations = [
   // Telegram is guest-only through the public t.me/s preview.
   // No channel is preloaded: the user adds each one, with the
@@ -233,21 +244,6 @@ const List<FeedResolverRecommendation> feedResolverRecommendations = [
     note: 'Public channels only. Photos are preview-sized; videos play.',
   ),
   FeedResolverRecommendation(
-    kind: FeedResolverKind.reddit,
-    name: 'Reddit subreddit',
-    category: FeedCategory.general,
-    description:
-        'A public subreddit feed. Reddit ended its RSS/Atom '
-        'feeds on 13 Nov 2026, so adding one currently fails '
-        'honestly instead of subscribing to a dead feed.',
-    inputLabel: 'Subreddit name or reddit.com/r/ link',
-    inputHint: 'r/furry',
-    note:
-        'No live Reddit feed transport: private token feeds '
-        'ended too, and OpenRSS Reddit froze at 12 Nov 2026. '
-        'Each subreddit keeps its own NSFW mark if feeds return.',
-  ),
-  FeedResolverRecommendation(
     kind: FeedResolverKind.youTube,
     name: 'YouTube channel',
     category: FeedCategory.videos,
@@ -257,37 +253,12 @@ const List<FeedResolverRecommendation> feedResolverRecommendations = [
     inputHint: 'https://www.youtube.com/@okamiarata',
   ),
   FeedResolverRecommendation(
-    kind: FeedResolverKind.instagram,
-    name: 'Instagram user',
-    category: FeedCategory.general,
-    description: 'Posts from a public Instagram profile, via OpenRSS.',
-    inputLabel: 'Instagram username',
-    inputHint: 'nasa',
-  ),
-  FeedResolverRecommendation(
     kind: FeedResolverKind.tumblr,
     name: 'Tumblr blog',
     category: FeedCategory.general,
     description: 'A Tumblr blog\u2019s native RSS feed — no bridge needed.',
     inputLabel: 'Blog name or URL',
     inputHint: 'staff',
-  ),
-  FeedResolverRecommendation(
-    kind: FeedResolverKind.patreon,
-    name: 'Patreon creator',
-    category: FeedCategory.community,
-    description: 'A creator\u2019s public posts, via OpenRSS.',
-    inputLabel: 'Creator name or page URL',
-    inputHint: 'radiowarnerd',
-    note: 'Public posts only — paywalled posts are not in the feed.',
-  ),
-  FeedResolverRecommendation(
-    kind: FeedResolverKind.internetArchive,
-    name: 'Internet Archive member',
-    category: FeedCategory.general,
-    description: 'A member\u2019s uploads, via OpenRSS.',
-    inputLabel: 'Member name or profile URL',
-    inputHint: '@chrisfreeland27',
   ),
   FeedResolverRecommendation(
     kind: FeedResolverKind.spotify,
@@ -393,24 +364,53 @@ String? patreonFeedUrl(String input) {
   return 'https://openrss.org/www.patreon.com/$trimmed';
 }
 
-/// An Internet Archive member's uploads feed, via OpenRSS
-/// (verified 2026-12-05 on
-/// `openrss.org/archive.org/details/@chrisfreeland27`). A
-/// `@member` name or a full `archive.org/details/<@member>` URL.
+/// An Internet Archive member's uploads feed, native:
+/// `advancedsearch.php?q=uploader:@member&output=rss` sorted
+/// by addeddate desc. The OpenRSS route errored on device
+/// (Okami 2026-12-11) and IA serves RSS itself, so no bridge
+/// is needed. A `@member` name or a full
+/// `archive.org/details/<@member>` URL.
 String? internetArchiveFeedUrl(String input) {
   final String trimmed = input.trim();
   if (trimmed.isEmpty) return null;
+  String? member;
   final Uri? uri = Uri.tryParse(trimmed);
   if (uri != null && uri.hasScheme && uri.host.isNotEmpty) {
     if (uri.host != 'archive.org' && uri.host != 'www.archive.org') {
       return null;
     }
-    final String path = uri.path.replaceAll(RegExp(r'/$'), '');
-    if (!path.startsWith('/details/')) return null;
-    return 'https://openrss.org/archive.org$path';
+    final List<String> segments = uri.pathSegments
+        .where((segment) => segment.isNotEmpty)
+        .toList();
+    if (segments.length < 2 || segments[0] != 'details') return null;
+    member = segments[1];
+  } else {
+    if (trimmed.contains('/')) return null;
+    member = trimmed;
   }
-  final String member = trimmed.startsWith('@') ? trimmed : '@$trimmed';
-  return 'https://openrss.org/archive.org/details/$member';
+  if (!member.startsWith('@')) member = '@$member';
+  final String q = Uri.encodeQueryComponent('uploader:$member');
+  return 'https://archive.org/advancedsearch.php?q=$q'
+      '&fl%5B%5D=identifier&fl%5B%5D=title'
+      '&fl%5B%5D=description&fl%5B%5D=publicdate'
+      '&sort%5B%5D=addeddate+desc&rows=50&page=1&output=rss';
+}
+
+/// Rewrites a stored OpenRSS Internet Archive subscription to
+/// the native IA RSS route; other URLs pass through. Existing
+/// data is kept — only the fetch target changes.
+String nativeInternetArchiveFeedUrl(String url) {
+  final Uri? uri = Uri.tryParse(url);
+  if (uri == null || uri.host != 'openrss.org') return url;
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  if (segments.length >= 3 &&
+      segments[0] == 'archive.org' &&
+      segments[1] == 'details') {
+    return internetArchiveFeedUrl(segments[2]) ?? url;
+  }
+  return url;
 }
 
 /// A Spotify show's new-episodes feed, via OpenRSS — podcasts

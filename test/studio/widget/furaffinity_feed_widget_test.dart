@@ -252,7 +252,9 @@ $figures$next</body></html>''';
     expect(find.text('FurAffinity • Article'), findsWidgets);
   });
 
-  testWidgets('FA items sort by id desc below dated RSS items', (tester) async {
+  testWidgets('FA items sort by thumb date below newer dated RSS items', (
+    tester,
+  ) async {
     setTallSurface(tester);
     await resetFeeds();
     await repository.insert(
@@ -275,8 +277,9 @@ $figures$next</body></html>''';
     await tester.pumpAndSettle();
 
     final List<String> texts = visibleTexts(tester);
-    // The dated RSS item (1 Jan 2026) first, then the undated FA
-    // items by submission id desc — never in source order.
+    // The dated RSS item (1 Jan 2026) first, then the FA items
+    // by their thumbnail-encoded date (newest id newest here) —
+    // never in source order.
     expect(texts.indexOf('Dated news'), isNot(-1));
     expect(texts.indexOf('Dated news') < texts.indexOf('FA 9'), isTrue);
     expect(texts.indexOf('FA 9') < texts.indexOf('FA 7'), isTrue);
@@ -427,8 +430,8 @@ $figures$next</body></html>''';
 Post _faPost({required int id, required String author}) => Post(
   id: id,
   file: null,
-  sample: 'https://t.furaffinity.net/$id@200-1738609746.jpg',
-  preview: 'https://t.furaffinity.net/$id@200-1738609746.jpg',
+  sample: 'https://t.furaffinity.net/$id@200-${1738609746 + id * 86400}.jpg',
+  preview: 'https://t.furaffinity.net/$id@200-${1738609746 + id * 86400}.jpg',
   width: 400,
   height: 300,
   ext: 'jpg',

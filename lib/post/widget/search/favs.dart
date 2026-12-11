@@ -196,6 +196,8 @@ class _PixivFavouriteTagsBarState extends State<PixivFavouriteTagsBar> {
       child: Row(
         children: [
           ChoiceChip(
+            showCheckmark: true,
+            selectedColor: Theme.of(context).colorScheme.primaryContainer,
             avatar: const Icon(Icons.favorite, size: 16),
             label: const Text('All favourites'),
             selected: selected == null,
@@ -204,6 +206,8 @@ class _PixivFavouriteTagsBarState extends State<PixivFavouriteTagsBar> {
           for (final PixivFavouriteTag tag in _tags) ...[
             const SizedBox(width: 8),
             ChoiceChip(
+              showCheckmark: true,
+              selectedColor: Theme.of(context).colorScheme.primaryContainer,
               avatar: Icon(tag.private ? Icons.lock : Icons.sell, size: 16),
               label: Text(
                 tag.count > 0 ? '${tag.tag} (${tag.count})' : tag.tag,

@@ -1446,10 +1446,22 @@ void main() {
       final RequestOptions request = adapter.requests.single;
       expect(request.uri.queryParameters['tag'], '未分類');
       expect(request.uri.queryParameters['rest'], 'show');
-      expect(request.uri.queryParameters['order'], 'desc');
-      expect(request.uri.queryParameters['mode'], 'all');
+      // A tagged request must not carry the all-bookmarks
+      // mode: on the phone it won over the tag and showed
+      // the unfiltered list (Okami 2026-12-11).
+      expect(request.uri.queryParameters.containsKey('order'), isFalse);
+      expect(request.uri.queryParameters.containsKey('mode'), isFalse);
       expect(request.uri.queryParameters['offset'], '0');
       expect(request.uri.queryParameters['limit'], '48');
+      // Unfiltered keeps the site HAR shape order/mode.
+      await postClient(
+        adapter,
+        signedIn: true,
+      ).page(query: {'tags': 'fav:4242'});
+      final RequestOptions unfiltered = adapter.requests.last;
+      expect(unfiltered.uri.queryParameters['tag'], '');
+      expect(unfiltered.uri.queryParameters['order'], 'desc');
+      expect(unfiltered.uri.queryParameters['mode'], 'all');
     });
 
     test('r18 source home, search and favorites stay r18', () async {
@@ -2938,6 +2950,90 @@ void main() {
       expect(items.last.nsfw, isTrue);
       await expectLater(
         fetchFanboxFeed(fanboxHomeFeedUrl),
+        throwsA(isA<FanboxException>()),
+      );
+    });
+
+    test('fanbox following/recommended/follow HAR', () async {
+      Map<String, Object?> creator(String id, bool followed) => {
+        'creatorId': id,
+        'user': {'userId': '42', 'name': id, 'iconUrl': ''},
+        'isFollowed': followed,
+        'hasBoothShop': false,
+      };
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (o) => o.uri.path == '/creator.listFollowing',
+          (o) => _json({
+            'body': {
+              'creators': [creator('a', true)],
+            },
+          }),
+        ),
+        (
+          (o) => o.uri.path == '/creator.listRecommended',
+          (o) => _json({
+            'body': {
+              'creators': [creator('b', false)],
+            },
+          }),
+        ),
+        (
+          (o) => o.uri.host == 'www.fanbox.cc',
+          (o) => _html('<script>{"csrfToken":"tok123"}</script>'),
+        ),
+        ((o) => o.uri.path == '/follow.create', (o) => _json({'body': null})),
+        (
+          (o) => o.uri.path == '/post.listTagged',
+          (o) => _json({
+            'body': {
+              'items': [
+                {
+                  'id': '9',
+                  'title': 'General post',
+                  'creatorId': 'notfollowed',
+                  'feeRequired': 0,
+                  'publishedDatetime': '2026-12-11T00:00:00+09:00',
+                  'tags': ['furry'],
+                  'user': {'name': 'NF'},
+                },
+              ],
+            },
+          }),
+        ),
+      ]);
+      final Dio dio = Dio()..httpClientAdapter = adapter;
+      const headers = {'Cookie': 'PHPSESSID=p; FANBOXSESSID=f'};
+      final following = await fetchFanboxFollowing(dio: dio, headers: headers);
+      expect(following.single.creatorId, 'a');
+      expect(following.single.isFollowed, isTrue);
+      final recommended = await fetchFanboxRecommended(
+        dio: dio,
+        headers: headers,
+      );
+      expect(recommended.single.creatorId, 'b');
+      await followFanboxCreator(recommended.single, dio: dio, headers: headers);
+      final follow = adapter.requests.lastWhere(
+        (o) => o.uri.path == '/follow.create',
+      );
+      expect(follow.data, contains('"creatorUserId":"42"'));
+      expect(follow.headers['x-csrf-token'], 'tok123');
+      expect(follow.headers['Cookie'], 'FANBOXSESSID=f');
+      // General post search reaches creators not followed.
+      final posts = await searchFanboxPosts(
+        'furry',
+        dio: dio,
+        headers: headers,
+      );
+      expect(posts.single.title, 'General post');
+      expect(posts.single.feedUrl, 'fanbox://tag/furry');
+      // No FANBOX cookie: followed list errors honestly.
+      await expectLater(
+        fetchFanboxFollowing(dio: dio),
+        throwsA(isA<FanboxException>()),
+      );
+      await expectLater(
+        followFanboxCreator(recommended.single, dio: dio),
         throwsA(isA<FanboxException>()),
       );
     });

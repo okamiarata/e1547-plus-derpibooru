@@ -459,7 +459,7 @@ $figures$next</body></html>''';
   });
 
   group('FurAffinity conversion', () {
-    test('post to feed item: link, @600 thumb, no date, article', () {
+    test('post to feed item: link, @600 thumb, thumb date, article', () {
       final Post post = Post(
         id: 60097041,
         file: null,
@@ -499,7 +499,10 @@ $figures$next</body></html>''';
         item.imageUrl,
         'https://t.furaffinity.net/60097041@600-1738609746.jpg',
       );
-      expect(item.published, isNull);
+      expect(
+        item.published,
+        DateTime.fromMillisecondsSinceEpoch(1738609746 * 1000, isUtc: true),
+      );
       expect(item.kind, FeedItemKind.article);
       expect(item.tags, isEmpty);
       expect(item.summary, 'by alice');

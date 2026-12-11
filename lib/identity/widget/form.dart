@@ -128,6 +128,7 @@ class _AccountFormState extends State<AccountForm> {
             isPixivHost(hostController.text) ||
             isRedditHost(hostController.text) ||
             isFListHost(hostController.text) ||
+            isWildDreamHost(hostController.text) ||
             isCustomHostWebsiteSessionHost(hostController.text)) {
           return usernameController.text.trim().isNotEmpty;
         }
@@ -147,10 +148,10 @@ class _AccountFormState extends State<AccountForm> {
   /// switches to sign-in mode (and hides Guest) as soon as its host
   /// is typed or picked. Twitter is the opposite — guest-only, no
   /// sign-in — so the form switches to Guest (and hides Sign in)
-  /// as soon as its host is typed or picked. Yerf, anthro.art,
-  /// db.fursuit.me and WildDream are guest-only too. Reddit and
-  /// DeviantArt keep both modes: guest, or sign in (website
-  /// session / OAuth).
+  /// as soon as its host is typed or picked. Yerf, anthro.art
+  /// and db.fursuit.me are guest-only too. Reddit, WildDream
+  /// and DeviantArt keep both modes: guest, or sign in
+  /// (website session / OAuth).
   void _onHostChanged() {
     if (!isEditing &&
         isFurAffinityHost(hostController.text) &&
@@ -163,7 +164,6 @@ class _AccountFormState extends State<AccountForm> {
             isAnthroArtHost(hostController.text) ||
             isFursuitDbHost(hostController.text) ||
             isFurPicHost(hostController.text) ||
-            isWildDreamHost(hostController.text) ||
             isBoothHost(hostController.text)) &&
         withAuth != false) {
       setState(() => withAuth = false);
@@ -228,6 +228,7 @@ class _AccountFormState extends State<AccountForm> {
     final bool customHost =
         isCustomHostGalleryHost(hostController.text) ||
         isTailspaceHost(hostController.text);
+    final bool wildDream = isWildDreamHost(hostController.text);
     // An existing Twitter identity keeps its stored Nitter
     // instance (per-identity config in the headers map, never sent
     // as a header) through this edit unchanged; there is no field
@@ -247,7 +248,13 @@ class _AccountFormState extends State<AccountForm> {
                     )?.username
                   : usernameController.text)
             : null,
-        apikey: withAuth! && !furAffinity && !pixiv && !reddit && !customHost
+        apikey:
+            withAuth! &&
+                !furAffinity &&
+                !pixiv &&
+                !reddit &&
+                !customHost &&
+                !wildDream
             ? apikeyController.text
             : null,
         extraHeaders: twitter
@@ -517,7 +524,6 @@ class _AccountFormState extends State<AccountForm> {
                         !isAnthroArtHost(hostController.text) &&
                         !isFursuitDbHost(hostController.text) &&
                         !isFurPicHost(hostController.text) &&
-                        !isWildDreamHost(hostController.text) &&
                         !isBoothHost(hostController.text),
                     onChanged: (value) => setState(() {
                       withAuth = value;
@@ -585,6 +591,11 @@ class _AccountFormState extends State<AccountForm> {
                                       '(pixiv.net/users/<id>).'
                                 : isRedditHost(hostController.text)
                                 ? 'Your Reddit username, without u/.'
+                                : isWildDreamHost(hostController.text)
+                                ? 'Your WildDream username. The '
+                                      'website session is connected '
+                                      'after adding; no password or '
+                                      'API key is entered here.'
                                 : isCustomHostWebsiteSessionHost(
                                     hostController.text,
                                   )
@@ -609,6 +620,7 @@ class _AccountFormState extends State<AccountForm> {
                               isCustomHostGalleryHost(hostController.text) ||
                               isTailspaceHost(hostController.text) ||
                               isFListHost(hostController.text) ||
+                              isWildDreamHost(hostController.text) ||
                               (isSoFurryHost(hostController.text) &&
                                   soFurryMode != _SoFurryAuthMode.pat)) {
                             return const SizedBox.shrink();
@@ -1238,13 +1250,16 @@ class _WildDreamAddInfoCard extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Text(
-          'WildDream Art is guest-only and read-only in the app: '
-          'browse the newest works, search by keyword/tag '
-          '(mostly Chinese tags, glossed in Spanish on post '
-          'chips) and open artist galleries, with no account, '
-          'API key, favorites or votes. Reads try '
-          'www.wilddream.net first and fall back to its static '
-          'mirror when www walls the connection.',
+          'WildDream Art: browse the newest works, search by '
+          'keyword/tag (mostly Chinese tags, glossed in '
+          'Spanish on post chips) and open artist galleries. '
+          'Guest is complete; signing in (username only, then '
+          'the website session right after adding — no '
+          'password or API key in the app) unlocks favorites '
+          'and the heart. Guest reads try www.wilddream.net '
+          'first and fall back to its static mirror when www '
+          'walls the connection; the session only ever '
+          'travels to www.',
           style: Theme.of(context).textTheme.bodySmall,
         ),
       ),

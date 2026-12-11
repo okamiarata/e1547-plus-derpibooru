@@ -72,13 +72,13 @@ void main() {
   test('listing parses grid posts with yen price, shop and adult mark', () {
     final posts = boothPostsFromHtml('''
       <ul>
-        <li class="item-card l-card" data-product-id="111" data-product-brand="sake-n">
+        <div class="item-card l-card" data-product-id="111" data-product-brand="sake-n">
           <a class="js-thumbnail-image item-card__thumbnail-image" data-original="https://booth.pximg.net/a.jpg" style="background-image: url(https://booth.pximg.net/a.jpg);" href="https://booth.pm/en/items/111"></a>
           <div class="item-card__category"><a class="item-card__category-anchor" href="https://booth.pm/en/browse/Goods">Goods</a></div>
           <div class="item-card__title"><a href="/en/items/111">Acrylic stand</a></div>
           <a href="https://sake-n.booth.pm/"><img class="user-avatar" src="https://booth.pximg.net/avatar.jpg"><div class="item-card__shop-name">Sake Shop</div></a>
           <div class="price">1,500 JPY</div>
-        </li>
+        </div>
         <li class="item-card l-card" data-product-id="222" data-product-brand="fallback">
           <a class="js-thumbnail-image" data-original="//booth.pximg.net/b.jpg" href="https://booth.pm/en/items/222"></a>
           <div class="l-item-card-badge"><span class="badge adult">Adult</span></div>

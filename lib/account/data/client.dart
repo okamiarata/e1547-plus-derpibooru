@@ -650,8 +650,9 @@ class AccountClient with Disposable {
       return;
     }
     if (isWildDreamHost(identity.host)) {
-      // WildDream is guest-only: the art index proves the
-      // site answers (www first, mirror fallback inside).
+      // WildDream: the art index proves the site answers
+      // (www first, mirror fallback inside; guest probe —
+      // the session is not needed to prove reachability).
       final String html = await wildDreamHtmlGet(
         dio,
         '/Art/index/index',

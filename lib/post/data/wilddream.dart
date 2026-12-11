@@ -1,4 +1,4 @@
-/// WildDream Art post and page parsing + guest transport.
+/// WildDream Art post and page parsing + transport.
 ///
 /// List pages (art index / keyword search / artist gallery)
 /// carry one thumbnail per work:
@@ -16,10 +16,17 @@
 /// The full-size image URL pattern is unverified, so the
 /// preview image stands in as `file`/`sample` (the
 /// FurAffinity precedent) instead of guessing a URL that may
-/// 404. Pagination is likewise unverified (`?p=2` returned
-/// the identical first page live), so reads are a single
-/// honest page: later pages are empty rather than a loop of
-/// duplicates.
+/// 404. Pagination is the site's own `page=N` (index,
+/// gallery and favorites query forms, HAR 2026-12-11).
+///
+/// Favorites (HAR 2026-12-11): the detail page's
+/// `favbutton_md`/`favbutton_sm` button reads "Favorite"
+/// with an empty star, or "Favorited already" (`btn-success`,
+/// `onclick` unfav) once favorited; the toggle is
+/// `GET /art/artwork/addfav/artworkid/<id>` /
+/// `deletefav/artworkid/<id>` answering the text `1`. Both
+/// need the website session, which only ever travels to
+/// `www.wilddream.net` — never the mirror.
 ///
 /// Everything here is defensive: a list item that fails to
 /// parse is skipped, while a page that is not WildDream at
@@ -157,6 +164,9 @@ Post _wildDreamPost({
   Rating rating = Rating.s,
   int favCount = 0,
   String? description,
+  bool isFavorited = false,
+  String? extOverride,
+  List<String>? sourcesOverride,
 }) {
   return Post(
     id: id,
@@ -165,7 +175,7 @@ Post _wildDreamPost({
     preview: preview,
     width: width,
     height: height,
-    ext: _extensionOf(file, 'webp'),
+    ext: extOverride ?? _extensionOf(file, 'webp'),
     size: 0,
     variants: null,
     tags: {'general': tags},
@@ -180,15 +190,17 @@ Post _wildDreamPost({
     isDeleted: false,
     rating: rating,
     favCount: favCount,
-    isFavorited: false,
-    // No comment count is visible to guests (login-gated).
+    isFavorited: isFavorited,
+    // No comment count is read in the app.
     commentCount: 0,
     description: description ?? title,
-    sources: [
-      wildDreamPostUrl(id),
-      if (uploaderName != null && uploaderName.isNotEmpty)
-        wildDreamUserUrl(uploaderName),
-    ],
+    sources:
+        sourcesOverride ??
+        [
+          wildDreamPostUrl(id),
+          if (uploaderName != null && uploaderName.isNotEmpty)
+            wildDreamUserUrl(uploaderName),
+        ],
     pools: const [],
     relationships: const Relationships(
       parentId: null,
@@ -203,7 +215,7 @@ Post _wildDreamPost({
 /// or `null` when it cannot be parsed (a malformed item must
 /// not break the grid). The author link near the thumbnail
 /// wins over the alt text when present.
-Post? wildDreamPostFromItem(Element img) {
+Post? wildDreamPostFromItem(Element img, {bool isFavorited = false}) {
   try {
     final String src = img.attributes['src']?.trim() ?? '';
     final RegExpMatch? media = _artworkMediaPattern.firstMatch(src);
@@ -258,6 +270,7 @@ Post? wildDreamPostFromItem(Element img) {
       tags: alt.tags,
       width: width > 0 ? width : 400,
       height: height > 0 ? height : 400,
+      isFavorited: isFavorited,
     );
   } on Object catch (e) {
     _logger.debug('Skipping unparseable WildDream item', {'error': e});
@@ -265,16 +278,160 @@ Post? wildDreamPostFromItem(Element img) {
   }
 }
 
-/// A parsed WildDream list page (art index, keyword search
-/// or artist gallery): the posts on it, deduped by artwork
-/// id in page order. `hasNextPage` is always false —
-/// pagination is unverified, so the read is one honest page
-/// instead of a duplicate loop.
+/// One parsed WildDream video card (index `typeid=7`, HAR
+/// 2026-12-11): cover `/Public/uploads/video_cover/<id>.jpg`
+/// linked to `/video/view/<id>`. The card is partial (cover
+/// stands in as file, `ext: mp4` so the grid shows the play
+/// badge); the detail resolves the real stream. Ids are
+/// offset — video and artwork ids overlap on the site.
+Post? wildDreamVideoPostFromItem(Element img) {
+  try {
+    final String src = img.attributes['src']?.trim() ?? '';
+    final RegExpMatch? cover = RegExp(
+      r'/Public/uploads/video_cover/(\d+)\.',
+    ).firstMatch(src);
+    if (cover == null) return null;
+    final int videoId = int.parse(cover.group(1)!);
+    if (videoId <= 0) return null;
+    final alt = wildDreamParseAlt(img.attributes['alt'] ?? '');
+    String title = alt.title;
+    String? author = alt.author;
+    Element? node = img.parent;
+    for (int depth = 0; depth < 4 && node != null; depth++) {
+      for (final Element link in node.querySelectorAll('a[href]')) {
+        final String href = link.attributes['href'] ?? '';
+        if (href.contains('/video/view/$videoId')) {
+          final String text = link.text.trim();
+          if (text.isNotEmpty && title.isEmpty) title = text;
+        }
+      }
+      if (title.isNotEmpty) break;
+      node = node.parent;
+    }
+    final String coverUrl = wildDreamMediaUrl(src);
+    return _wildDreamPost(
+      id: wildDreamVideoIdOffset + videoId,
+      uploaderId: 0,
+      uploaderName: author,
+      title: title.isEmpty ? 'WildDream video $videoId' : title,
+      preview: coverUrl,
+      file: coverUrl,
+      tags: ['video', ...alt.tags],
+      extOverride: 'mp4',
+      sourcesOverride: [
+        wildDreamVideoUrl(videoId),
+        if (author != null && author.isNotEmpty) wildDreamUserUrl(author),
+      ],
+    );
+  } on Object catch (e) {
+    _logger.debug('Skipping unparseable WildDream video', {'error': e});
+    return null;
+  }
+}
+
+/// One WildDream video detail (`/video/view/<id>`, HAR
+/// 2026-12-11): the page carries the Bilibili `bvid`/`cid`
+/// and cover; the playable mp4 comes from the site's own
+/// `GET /art/video/getVideoURL/bvid/<bvid>/cid/<cid>`
+/// answering the stream URL as plain text (signed/transient,
+/// never stored beyond the post). Without bvid/cid or a
+/// stream answer the cover post stands with a readable note
+/// in the description instead of a broken player.
+Future<Post> wildDreamVideoPost(
+  Dio dio,
+  int videoId, {
+  CancelToken? cancelToken,
+  String? preferredHost,
+  String? cookie,
+  Post? listPost,
+}) async {
+  final String html = await wildDreamHtmlGet(
+    dio,
+    '/video/view/$videoId',
+    cancelToken: cancelToken,
+    preferredHost: preferredHost,
+    cookie: cookie,
+  );
+  final Document doc = parse(html);
+  String title = listPost?.description ?? '';
+  final String pageTitle = doc.querySelector('title')?.text.trim() ?? '';
+  final RegExpMatch? titleMatch = RegExp(
+    r'^(.*) by (.+) - WildDream',
+  ).firstMatch(pageTitle);
+  String? author = listPost?.uploaderName;
+  if (titleMatch != null) {
+    if (title.isEmpty || title.startsWith('WildDream video')) {
+      title = titleMatch.group(1)!.trim();
+    }
+    author ??= titleMatch.group(2)!.trim();
+  }
+  final String? cover = RegExp(
+    r'(/Public/uploads/video_cover/\d+\.[A-Za-z0-9]+)',
+  ).firstMatch(html)?.group(1);
+  final String coverUrl = cover != null
+      ? wildDreamMediaUrl(cover)
+      : (listPost?.preview ?? '');
+  final String? bvid = RegExp(
+    r'getVideoURL/bvid/([A-Za-z0-9]+)/cid/(\d+)',
+  ).firstMatch(html)?.group(1);
+  final String? cid = RegExp(
+    r'getVideoURL/bvid/[A-Za-z0-9]+/cid/(\d+)',
+  ).firstMatch(html)?.group(1);
+  String? stream;
+  if (bvid != null && cid != null) {
+    try {
+      final String answer = await wildDreamHtmlGet(
+        dio,
+        '/art/video/getVideoURL/bvid/$bvid/cid/$cid',
+        cancelToken: cancelToken,
+        preferredHost: preferredHost,
+        cookie: cookie,
+      );
+      final String trimmed = answer.trim();
+      if (trimmed.startsWith('http')) stream = trimmed;
+    } on Object {
+      stream = null;
+    }
+  }
+  return _wildDreamPost(
+    id: wildDreamVideoIdOffset + videoId,
+    uploaderId: listPost?.uploaderId ?? 0,
+    uploaderName: author,
+    title: title.isEmpty ? 'WildDream video $videoId' : title,
+    preview: coverUrl,
+    file: stream ?? coverUrl,
+    tags: const ['video'],
+    extOverride: 'mp4',
+    createdAt: DateTime.now().toUtc(),
+    description: stream == null
+        ? '$title\n\nWildDream did not serve a playable '
+              'stream for this video; open it on the site '
+              'with Browse.'
+        : title,
+    sourcesOverride: [
+      wildDreamVideoUrl(videoId),
+      if (author != null && author.isNotEmpty) wildDreamUserUrl(author),
+    ],
+  );
+}
+
+/// A parsed WildDream list page (art index, keyword search,
+/// artist gallery or favorites): the posts on it, deduped by
+/// artwork id in page order. [favorites] marks every post
+/// favorited (the signed-in user's own favorites list).
+/// `hasNextPage` is honest: a pagination link to a page
+/// beyond [page] (or a live "Next page" link), or a full
+/// index page (48 works, HAR 2026-12-11) — never a guess
+/// that loops duplicates.
 ///
 /// A page with no artwork items but WildDream page markers
 /// is an honest empty result; a page that is not WildDream
 /// at all throws [WildDreamException].
-({List<Post> posts, bool hasNextPage}) wildDreamListPageFromHtml(String html) {
+({List<Post> posts, bool hasNextPage}) wildDreamListPageFromHtml(
+  String html, {
+  int page = 1,
+  bool favorites = false,
+}) {
   if (!wildDreamHtmlLooksUsable(html)) {
     throw const WildDreamException(
       'WildDream answered with a page the app could not read '
@@ -285,10 +442,31 @@ Post? wildDreamPostFromItem(Element img) {
   final List<Post> posts = [];
   final Set<int> seen = {};
   for (final Element img in doc.querySelectorAll('img[src]')) {
-    final Post? post = wildDreamPostFromItem(img);
+    final Post? post =
+        wildDreamPostFromItem(img, isFavorited: favorites) ??
+        wildDreamVideoPostFromItem(img);
     if (post != null && seen.add(post.id)) posts.add(post);
   }
-  return (posts: posts, hasNextPage: false);
+  bool hasNextPage = posts.length >= 48;
+  for (final Element link in doc.querySelectorAll('a[href]')) {
+    final String href = link.attributes['href'] ?? '';
+    if (href.isEmpty || href == '#') continue;
+    final int? linkedPage = int.tryParse(
+      Uri.tryParse(href)?.queryParameters['page'] ?? '',
+    );
+    if (linkedPage != null) {
+      if (linkedPage > page) {
+        hasNextPage = true;
+        break;
+      }
+      continue;
+    }
+    if (link.text.toLowerCase().contains('next page')) {
+      hasNextPage = true;
+      break;
+    }
+  }
+  return (posts: posts, hasNextPage: hasNextPage);
 }
 
 /// Parses a WildDream publish time (`2026-11-23 12:47`, no
@@ -459,6 +637,21 @@ Post wildDreamPostFromDetailHtml(String html, {int? id, Post? listPost}) {
   final List<String> tags = alt.tags.isNotEmpty
       ? alt.tags
       : listPost?.tags['general'] ?? const [];
+  // The favorite button element itself is the proof — the
+  // page's scripts always carry the "Favorited already"
+  // string for the toggle JS, so raw text would lie.
+  bool? favorited;
+  for (final Element button in doc.querySelectorAll('[id^="favbutton_"]')) {
+    final String onclick = (button.attributes['onclick'] ?? '').toLowerCase();
+    final String classes = button.className.toLowerCase();
+    if (onclick.contains('unfav') ||
+        classes.contains('btn-success') ||
+        button.text.toLowerCase().contains('favorited already')) {
+      favorited = true;
+      break;
+    }
+    favorited = false;
+  }
 
   return _wildDreamPost(
     id: postId,
@@ -479,6 +672,7 @@ Post wildDreamPostFromDetailHtml(String html, {int? id, Post? listPost}) {
     rating: rating,
     favCount: favCount,
     description: description,
+    isFavorited: favorited ?? listPost?.isFavorited ?? false,
   );
 }
 
@@ -541,7 +735,7 @@ String? _wildDreamPreferredHost;
 /// Test hook: forget the remembered transport host.
 void wildDreamResetPreferredHost() => _wildDreamPreferredHost = null;
 
-/// One guest HTML GET against WildDream with ordered host
+/// One HTML GET against WildDream with ordered host
 /// fallback: the canonical `www.wilddream.net` first, then
 /// the mirror `static.zjuapa.com` (or the last host that
 /// answered first, once one has). A host fails on an HTTP
@@ -551,14 +745,24 @@ void wildDreamResetPreferredHost() => _wildDreamPreferredHost = null;
 /// failure (HTTP status or error), so the phone test shows
 /// precisely what happened. Sequential reads only — the
 /// site is a small nonprofit.
+///
+/// [cookie] is the website session: it is sent to
+/// `www.wilddream.net` only (which is then always tried
+/// first — the mirror can only answer as guest), and the
+/// mirror request explicitly carries no cookie, overriding
+/// any base header the Dio was built with.
 Future<String> wildDreamHtmlGet(
   Dio dio,
   String path, {
   Map<String, dynamic>? queryParameters,
   CancelToken? cancelToken,
   String? preferredHost,
+  String? cookie,
 }) async {
-  final String? first = _wildDreamPreferredHost ?? preferredHost;
+  final bool signedIn = cookie != null && cookie.isNotEmpty;
+  final String? first = signedIn
+      ? wildDreamBaseUrl
+      : _wildDreamPreferredHost ?? preferredHost;
   final List<String> hosts = [
     if (first != null && wildDreamTransportHosts.contains(first)) first,
     ...wildDreamTransportHosts.where((host) => host != first),
@@ -575,6 +779,11 @@ Future<String> wildDreamHtmlGet(
         options: Options(
           responseType: ResponseType.plain,
           validateStatus: (status) => status != null && status < 500,
+          headers: {
+            'cookie': signedIn && wildDreamSessionCookieAllowed(hostName)
+                ? cookie
+                : '',
+          },
         ),
       );
       final int status = response.statusCode ?? 200;
@@ -605,6 +814,53 @@ Future<String> wildDreamHtmlGet(
     '$wildDreamUnavailableHelp',
     statusCode: lastStatus,
   );
+}
+
+/// Adds/removes a WildDream favorite through the site's own
+/// toggle (`GET /art/artwork/addfav/artworkid/<id>` /
+/// `deletefav/artworkid/<id>`, HAR 2026-12-11), which answers
+/// the text `1` on success. www only — the session [cookie]
+/// never travels to the mirror, so there is no fallback host
+/// for a write. Anything but `1` (a login page, a wall, an
+/// error status) is a readable [WildDreamException] asking
+/// to reconnect the session.
+Future<void> wildDreamSetFavorite(
+  Dio dio, {
+  required int id,
+  required bool favorite,
+  required String cookie,
+  CancelToken? cancelToken,
+}) async {
+  final String action = favorite ? 'addfav' : 'deletefav';
+  final Response response;
+  try {
+    response = await dio.get(
+      '$wildDreamBaseUrl/art/artwork/$action/artworkid/$id',
+      cancelToken: cancelToken,
+      options: Options(
+        responseType: ResponseType.plain,
+        validateStatus: (status) => status != null && status < 500,
+        headers: {'cookie': cookie},
+      ),
+    );
+  } on DioException catch (e) {
+    if (e.type == DioExceptionType.cancel) rethrow;
+    throw WildDreamException(
+      'WildDream did not answer the favorite toggle '
+      '(${e.message ?? e.type.name}). $wildDreamUnavailableHelp',
+      statusCode: e.response?.statusCode,
+    );
+  }
+  final int status = response.statusCode ?? 200;
+  final String body = response.data?.toString().trim() ?? '';
+  if (status >= 400 || body != '1') {
+    throw WildDreamException(
+      'WildDream did not ${favorite ? 'favorite' : 'unfavorite'} '
+      'that post (HTTP $status). The website session may have '
+      'expired — reconnect it in Edit account and try again.',
+      statusCode: status,
+    );
+  }
 }
 
 /// Fetches the post a WildDream link points at as guest, for

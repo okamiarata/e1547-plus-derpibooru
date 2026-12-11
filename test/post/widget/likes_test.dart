@@ -171,6 +171,7 @@ void main() {
 
       expect(supportsPostFavorite('https://www.commissions.gg'), isFalse);
       expect(supportsPostFavorite('https://tailspace.com'), isTrue);
+      expect(supportsPostFavorite('https://www.wilddream.net'), isTrue);
       expect(find.byIcon(Icons.favorite), findsNothing);
       // The local quick-save "+" is not a server-side like.
       expect(find.byIcon(Icons.add), findsOneWidget);

@@ -503,32 +503,57 @@ void main() {
       ]);
     });
 
-    test('Fimfiction q route accepted by baseline difference', () async {
-      String page(List<int> ids) =>
-          '<html><body>'
-          '${ids.map((id) => '<div class="card"><img src="https://x/$id.jpg"><a href="/story/$id/slug-$id" title="Story $id"></a></div>').join()}'
-          '</body></html>';
+    test('Fimfiction HAR route, card parser and cursor page', () async {
+      String card(int id) =>
+          '<article class="story_container" data-story="$id">'
+          '<div class="story_container__story_image">'
+          '<img data-src="https://cdn-img.fimfiction.net/story/x-$id-medium" class="lazy-img"></div>'
+          '<a class="story_name" href="/story/$id/slug-$id">Story $id</a>'
+          '<div class="author">by <a href="/user/9/Author$id">Author$id</a></div>'
+          '<div class="description story-description">About $id</div>'
+          '</article>';
       final _FakeAdapter adapter = _FakeAdapter((options) {
-        if (options.uri.queryParameters['q'] == 'twilight') {
-          return _html(page([10, 11]));
+        if (options.uri.queryParameters.containsKey('after')) {
+          return _html('<html><body>${card(12)}</body></html>');
         }
-        return _html(page([1, 2, 3]));
+        return _html(
+          '<html><body>${card(10)}${card(11)}'
+          '<a href="/stories?order=relevance&q=twilight&after=1796167200&id=11">Next</a>'
+          '</body></html>',
+        );
       });
       final FanficClient client = FanficClient(dio: _dio(adapter));
-      final FanficSearchPage result = await client.search(
+      final FanficSearchPage first = await client.search(
         'twilight',
         sources: {fimfictionSource},
       );
-      expect(result.errors, isEmpty);
-      expect(result.results.map((r) => r.externalId), ['10', '11']);
-      expect(result.results.first.title, 'Story 10');
-      expect(result.results.first.coverUrl, 'https://x/10.jpg');
+      expect(first.errors, isEmpty);
+      expect(first.results.map((r) => r.externalId), ['10', '11']);
+      expect(first.results.first.author, 'Author10');
+      expect(first.results.first.synopsis, 'About 10');
+      expect(
+        first.results.first.coverUrl,
+        'https://cdn-img.fimfiction.net/story/x-10-medium',
+      );
+      expect(first.hasMore, isTrue);
+      final Uri sent = adapter.requests.first.uri;
+      expect(sent.path, '/stories');
+      expect(sent.queryParameters['order'], 'relevance');
+      expect(sent.queryParameters['q'], 'twilight');
+      final FanficSearchPage second = await client.search(
+        'twilight',
+        sources: {fimfictionSource},
+        page: 2,
+      );
+      expect(second.results.map((r) => r.externalId), ['12']);
+      expect(second.hasMore, isFalse);
     });
 
-    test('WildDream journal index keyword, no art sort first', () async {
+    test('WildDream article search typeid=2 keyword index', () async {
       String page(List<int> ids) =>
           '<html><head><title>WildDream</title></head><body>'
           '${ids.map((id) => '<a href="/journal/view/$id" title="Article $id"></a>').join()}'
+          '<a href="/art/index/index?typeid=2&page=2">Next page</a>'
           '</body></html>';
       final _FakeAdapter adapter = _FakeAdapter((options) {
         if (options.uri.queryParameters['keyword'] == 'twilight') {
@@ -543,14 +568,11 @@ void main() {
       );
       expect(result.errors, isEmpty);
       expect(result.results.map((r) => r.externalId), ['526', '527']);
-      final List<RequestOptions> keywordRequests = adapter.requests
-          .where((r) => r.uri.queryParameters.containsKey('keyword'))
-          .toList();
-      expect(keywordRequests.first.uri.path, '/journal/index');
-      expect(
-        keywordRequests.first.uri.queryParameters.containsKey('sort'),
-        isFalse,
-      );
+      expect(result.hasMore, isTrue);
+      final RequestOptions sent = adapter.requests.first;
+      expect(sent.uri.path.toLowerCase(), '/art/index/index');
+      expect(sent.uri.queryParameters['typeid'], '2');
+      expect(sent.uri.queryParameters['keyword'], 'twilight');
     });
   });
 }

@@ -108,6 +108,14 @@ const String deviantArtSignInHelp =
     'Sign in to DeviantArt in Edit account to use this; guest '
     'browsing (RSS) still works.';
 
+/// Whether [e] says DeviantArt retired the endpoint itself
+/// ("Api endpoint not found." on Okami's phone, 2026-12-11,
+/// Home and Watch) — as opposed to session/rate/network
+/// failures, which must surface honestly.
+bool deviantArtEndpointGone(DeviantArtException e) =>
+    e.statusCode == 404 ||
+    e.message.toLowerCase().contains('endpoint not found');
+
 /// A readable DeviantArt failure. [statusCode] is the HTTP
 /// status when the server answered; [error] is the OAuth/API
 /// error name when present. Never carries a token.
@@ -876,10 +884,12 @@ class DeviantArtApiClient {
   /// term `q` (empty for everything), like `browse/popular`.
   /// On Okami's phone (2026-12-11) Home answered "Api
   /// endpoint not found." — if DeviantArt has retired
-  /// `browse/newest`, fall back to the still-valid
-  /// `browse/popular` instead of showing that error; any
-  /// other failure (session, rate limit, network) still
-  /// surfaces honestly.
+  /// `browse/newest`, fall back to `browse/popular`; on
+  /// the phone (2026-12-11, All chip) popular answers the
+  /// same, so that error then reaches the caller, whose
+  /// Home falls back to guest RSS. Any other failure
+  /// (session, rate limit, network) still surfaces
+  /// honestly.
   Future<({List<Map<String, dynamic>> results, bool hasMore, int? nextOffset})>
   browseNewest({
     required int offset,
@@ -895,10 +905,7 @@ class DeviantArtApiClient {
         cancelToken: cancelToken,
       );
     } on DeviantArtException catch (e) {
-      final bool endpointGone =
-          e.statusCode == 404 ||
-          e.message.toLowerCase().contains('endpoint not found');
-      if (!endpointGone) rethrow;
+      if (!deviantArtEndpointGone(e)) rethrow;
       return browsePopular(
         offset: offset,
         limit: limit,
@@ -915,12 +922,28 @@ class DeviantArtApiClient {
     required int offset,
     required int limit,
     CancelToken? cancelToken,
-  }) => _deviationPage(
-    'browse/deviantsyouwatch',
-    offset: offset,
-    limit: limit,
-    cancelToken: cancelToken,
-  );
+  }) async {
+    try {
+      return await _deviationPage(
+        'browse/deviantsyouwatch',
+        offset: offset,
+        limit: limit,
+        cancelToken: cancelToken,
+      );
+    } on DeviantArtException catch (e) {
+      // Watch answered "Api endpoint not found." on the
+      // phone (2026-12-11): one of the two followed-feed
+      // routes is retired. Serve the entries route instead
+      // of failing Watch/Hot outright; if that is gone too,
+      // its error surfaces honestly.
+      if (!deviantArtEndpointGone(e)) rethrow;
+      return _postsDeviantsYouWatchRaw(
+        offset: offset,
+        limit: limit,
+        cancelToken: cancelToken,
+      );
+    }
+  }
 
   /// Followed entries (`browse/posts/deviantsyouwatch`,
   /// HAR 2026-12-10): journals/status updates from followed
@@ -932,6 +955,33 @@ class DeviantArtApiClient {
   /// session/CSRF route is never used.
   Future<({List<Map<String, dynamic>> results, bool hasMore, int? nextOffset})>
   postsDeviantsYouWatch({
+    required int offset,
+    required int limit,
+    CancelToken? cancelToken,
+  }) async {
+    try {
+      return await _postsDeviantsYouWatchRaw(
+        offset: offset,
+        limit: limit,
+        cancelToken: cancelToken,
+      );
+    } on DeviantArtException catch (e) {
+      // Same retired-route fallback as [deviantsYouWatch],
+      // mirrored: entries read the deviations route (its
+      // results are already deviation-shaped; journal/
+      // status/tier filters simply keep what matches).
+      if (!deviantArtEndpointGone(e)) rethrow;
+      return _deviationPage(
+        'browse/deviantsyouwatch',
+        offset: offset,
+        limit: limit,
+        cancelToken: cancelToken,
+      );
+    }
+  }
+
+  Future<({List<Map<String, dynamic>> results, bool hasMore, int? nextOffset})>
+  _postsDeviantsYouWatchRaw({
     required int offset,
     required int limit,
     CancelToken? cancelToken,

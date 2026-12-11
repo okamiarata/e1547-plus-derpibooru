@@ -57,10 +57,83 @@ Future<String?> showFanboxSearch(
   FanboxSearchResults? results;
   String? error;
   bool busy = false;
+  // Recognized followed creators + recommended to discover
+  // (Okami 2026-12-11): loaded once when the dialog opens.
+  List<FanboxCreator> following = const [];
+  List<FanboxCreator> recommended = const [];
+  final Set<String> followedIds = {};
+  bool discoveryStarted = false;
   final String? picked = await showDialog<String>(
     context: context,
     builder: (dialogContext) => StatefulBuilder(
       builder: (dialogContext, setDialogState) {
+        Future<void> follow(FanboxCreator c) async {
+          try {
+            await followFanboxCreator(c, headers: headers);
+            followedIds.add(c.creatorId);
+            if (dialogContext.mounted) setDialogState(() {});
+          } on Object catch (e) {
+            error = '$e';
+            if (dialogContext.mounted) setDialogState(() {});
+          }
+        }
+
+        Widget creatorTile(FanboxCreator c) {
+          final bool followed =
+              c.isFollowed || followedIds.contains(c.creatorId);
+          return ListTile(
+            leading: c.iconUrl == null
+                ? const Icon(Icons.person)
+                : CircleAvatar(backgroundImage: NetworkImage(c.iconUrl!)),
+            title: Text(c.name),
+            subtitle: Text(
+              '@${c.creatorId}${c.hasAdultContent ? ' · NSFW' : ''}',
+            ),
+            trailing: followed
+                ? const Chip(
+                    avatar: Icon(Icons.check, size: 16),
+                    label: Text('Following'),
+                  )
+                : FilledButton.tonal(
+                    onPressed: () => follow(c),
+                    child: const Text('Follow'),
+                  ),
+            // A user opens their full profile (Posts/Plan/Shop,
+            // Okami 2026-12-11); its + subscribes and closes both.
+            onTap: () {
+              final NavigatorState nav = Navigator.of(dialogContext);
+              nav.push(
+                MaterialPageRoute(
+                  builder: (_) => FanboxCreatorPage(
+                    creatorId: c.creatorId,
+                    onSubscribe: (url, title) async {
+                      nav.pop();
+                      nav.pop(url);
+                    },
+                  ),
+                ),
+              );
+            },
+          );
+        }
+
+        if (!discoveryStarted) {
+          discoveryStarted = true;
+          () async {
+            try {
+              following = await fetchFanboxFollowing(headers: headers);
+              followedIds.addAll(following.map((c) => c.creatorId));
+            } on Object catch (_) {
+              // No FANBOX cookie yet: search still works; the
+              // Follow action itself explains reconnecting.
+            }
+            try {
+              recommended = await fetchFanboxRecommended(headers: headers);
+            } on Object catch (_) {}
+            if (dialogContext.mounted) setDialogState(() {});
+          }();
+        }
+
         Future<void> run() async {
           setDialogState(() {
             busy = true;
@@ -98,26 +171,13 @@ Future<String?> showFanboxSearch(
                       color: Theme.of(dialogContext).colorScheme.error,
                     ),
                   ),
-                if (results != null)
-                  Flexible(
-                    child: ListView(
-                      shrinkWrap: true,
-                      children: [
+                Flexible(
+                  child: ListView(
+                    shrinkWrap: true,
+                    children: [
+                      if (results != null) ...[
                         for (final FanboxCreator c in results!.creators)
-                          ListTile(
-                            leading: c.iconUrl == null
-                                ? const Icon(Icons.person)
-                                : CircleAvatar(
-                                    backgroundImage: NetworkImage(c.iconUrl!),
-                                  ),
-                            title: Text(c.name),
-                            subtitle: Text(
-                              '@${c.creatorId}${c.hasAdultContent ? ' · NSFW' : ''}',
-                            ),
-                            onTap: () => Navigator.of(
-                              dialogContext,
-                            ).pop(fanboxCreatorFeedUrl(c.creatorId)),
-                          ),
+                          creatorTile(c),
                         for (final ({String tag, int count}) t in results!.tags)
                           ListTile(
                             leading: const Icon(Icons.tag),
@@ -131,9 +191,22 @@ Future<String?> showFanboxSearch(
                           const ListTile(
                             title: Text('No creators or tags found'),
                           ),
+                      ] else ...[
+                        if (following.isNotEmpty) ...[
+                          const ListTile(title: Text('Following on FANBOX')),
+                          for (final FanboxCreator c in following)
+                            creatorTile(c),
+                        ],
+                        if (recommended.isNotEmpty) ...[
+                          const ListTile(title: Text('Recommended')),
+                          for (final FanboxCreator c in recommended)
+                            if (!followedIds.contains(c.creatorId))
+                              creatorTile(c),
+                        ],
                       ],
-                    ),
+                    ],
                   ),
+                ),
               ],
             ),
           ),
@@ -155,6 +228,575 @@ Future<String?> showFanboxSearch(
   return picked;
 }
 
+/// FANBOX home (Okami 2026-12-11): follows load by default
+/// when the account already follows creators — no need to tap
+/// Add first — with the search bar on top and three predefined
+/// sections as columns: Follows, New (the followed home's
+/// newest posts) and Recommended users. Wide layouts show the
+/// three columns side by side; narrow ones tab between them,
+/// Follows first. Every user opens their full profile
+/// ([FanboxCreatorPage]: Posts/Plan/Shop).
+class FanboxHomeBody extends StatefulWidget {
+  const FanboxHomeBody({
+    super.key,
+    this.onSubscribe,
+    this.readerContentBuilder,
+  });
+  final Future<void> Function(String url, String title)? onSubscribe;
+  final Widget Function(BuildContext context, FeedItem item)?
+  readerContentBuilder;
+  @override
+  State<FanboxHomeBody> createState() => FanboxHomeBodyState();
+}
+
+class FanboxHomeBodyState extends State<FanboxHomeBody> {
+  final TextEditingController _searchController = TextEditingController();
+  List<FanboxCreator> _following = const [];
+  List<FanboxCreator> _recommended = const [];
+  List<FeedItem> _newPosts = const [];
+  String? _followingError;
+  String? _recommendedError;
+  String? _newError;
+  String? _searchError;
+  FanboxSearchResults? _results;
+  List<FeedItem>? _postResults;
+  bool _searchPosts = false;
+  bool _postScopeGeneral = true;
+  bool _loading = true;
+  bool _searching = false;
+  final Set<String> _followedIds = {};
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => refresh());
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  /// Loads Follows first (the default section), then New, then
+  /// Recommended, one at a time through the Pixiv-family gate;
+  /// each column paints as it lands and a failure stays in its
+  /// own column, never hiding the others.
+  Future<void> refresh() async {
+    if (mounted) setState(() => _loading = true);
+    final Map<String, String>? headers = await fanboxSessionHeaders(context);
+    try {
+      _following = await fetchFanboxFollowing(headers: headers);
+      _followedIds.addAll(_following.map((c) => c.creatorId));
+      _followingError = null;
+    } on Object catch (e) {
+      _followingError = '$e';
+    }
+    if (mounted) setState(() {});
+    try {
+      _newPosts = await fetchFanboxFeed(fanboxHomeFeedUrl, headers: headers);
+      _newError = null;
+    } on Object catch (e) {
+      _newError = '$e';
+    }
+    if (mounted) setState(() {});
+    try {
+      _recommended = await fetchFanboxRecommended(headers: headers);
+      _recommendedError = null;
+    } on Object catch (e) {
+      _recommendedError = '$e';
+    }
+    if (mounted) setState(() => _loading = false);
+  }
+
+  Future<void> _search() async {
+    final String query = _searchController.text.trim();
+    if (query.isEmpty) {
+      setState(() {
+        _results = null;
+        _postResults = null;
+        _searchError = null;
+      });
+      return;
+    }
+    setState(() {
+      _searching = true;
+      _searchError = null;
+    });
+    try {
+      if (_searchPosts && !_postScopeGeneral) {
+        // Feed scope: only posts already in the followed feed.
+        final String q = query.toLowerCase();
+        _postResults = [
+          for (final FeedItem item in _newPosts)
+            if ('${item.title} ${item.summary} ${item.tags.join(' ')}'
+                .toLowerCase()
+                .contains(q))
+              item,
+        ];
+        _results = null;
+      } else if (_searchPosts) {
+        // General scope: all of FANBOX, followed or not.
+        _postResults = await searchFanboxPosts(
+          query,
+          headers: await fanboxSessionHeaders(context),
+        );
+        _results = null;
+      } else {
+        _results = await searchFanbox(
+          query,
+          headers: await fanboxSessionHeaders(context),
+        );
+        _postResults = null;
+      }
+    } on Object catch (e) {
+      _searchError = '$e';
+      _results = null;
+      _postResults = null;
+    }
+    if (mounted) setState(() => _searching = false);
+  }
+
+  Future<void> _follow(FanboxCreator c) async {
+    try {
+      await followFanboxCreator(
+        c,
+        headers: await fanboxSessionHeaders(context),
+      );
+      _followedIds.add(c.creatorId);
+      if (!_following.any((f) => f.creatorId == c.creatorId)) {
+        _following = [c, ..._following];
+      }
+      if (mounted) setState(() {});
+    } on Object catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('$e')));
+      }
+    }
+  }
+
+  Widget _creatorTile(FanboxCreator c) {
+    final bool followed = c.isFollowed || _followedIds.contains(c.creatorId);
+    return ListTile(
+      leading: c.iconUrl == null
+          ? const Icon(Icons.person)
+          : ClipOval(
+              child: Image.network(
+                c.iconUrl!,
+                width: 40,
+                height: 40,
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => const Icon(Icons.person),
+              ),
+            ),
+      title: Text(c.name),
+      subtitle: Text('@${c.creatorId}${c.hasAdultContent ? ' · NSFW' : ''}'),
+      trailing: followed
+          ? const Chip(
+              avatar: Icon(Icons.check, size: 16),
+              label: Text('Following'),
+            )
+          : FilledButton.tonal(
+              onPressed: () => _follow(c),
+              child: const Text('Follow'),
+            ),
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => FanboxCreatorPage(
+            creatorId: c.creatorId,
+            onSubscribe: widget.onSubscribe,
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openCreator(FanboxCreator c, {int tab = 0}) =>
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => FanboxCreatorPage(
+            creatorId: c.creatorId,
+            initialTab: tab,
+            onSubscribe: widget.onSubscribe,
+          ),
+        ),
+      );
+
+  /// One followed user in Follows: the user, plus their
+  /// categories (Posts and the rest: Plan, Shop) opening the
+  /// full profile straight into that section.
+  Widget _followTile(FanboxCreator c) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      _creatorTile(c),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(72, 0, 16, 8),
+        child: Wrap(
+          spacing: 8,
+          children: [
+            ActionChip(
+              avatar: const Icon(Icons.article, size: 16),
+              label: const Text('Posts'),
+              onPressed: () => _openCreator(c),
+            ),
+            ActionChip(
+              avatar: const Icon(Icons.volunteer_activism, size: 16),
+              label: const Text('Plan'),
+              onPressed: () => _openCreator(c, tab: 1),
+            ),
+            ActionChip(
+              avatar: const Icon(Icons.shopping_bag, size: 16),
+              label: const Text('Shop'),
+              onPressed: () => _openCreator(c, tab: 2),
+            ),
+          ],
+        ),
+      ),
+    ],
+  );
+
+  /// Manage follows: the followed users in one list, each
+  /// opening their full profile. No unfollow route was
+  /// captured in the HARs, so none is invented here.
+  Future<void> _showManageFollows() async {
+    if (_following.isEmpty && !_loading) await refresh();
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Manage follows'),
+        content: SizedBox(
+          width: 480,
+          child: _followingError != null && _following.isEmpty
+              ? Text(_followingError!)
+              : _following.isEmpty
+              ? const Text(
+                  'No followed creators yet. Search above or '
+                  'follow someone from Recommended users.',
+                )
+              : ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final FanboxCreator c in _following)
+                      ListTile(
+                        leading: c.iconUrl == null
+                            ? const Icon(Icons.person)
+                            : ClipOval(
+                                child: Image.network(
+                                  c.iconUrl!,
+                                  width: 40,
+                                  height: 40,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, _, _) =>
+                                      const Icon(Icons.person),
+                                ),
+                              ),
+                        title: Text(c.name),
+                        subtitle: Text(
+                          '@${c.creatorId}'
+                          '${c.hasAdultContent ? ' · NSFW' : ''}',
+                        ),
+                        trailing: const Chip(
+                          avatar: Icon(Icons.check, size: 16),
+                          label: Text('Following'),
+                        ),
+                        onTap: () {
+                          Navigator.of(dialogContext).pop();
+                          _openCreator(c);
+                        },
+                      ),
+                  ],
+                ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _column(String title, List<Widget> children, {Widget? action}) =>
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    title,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+                ?action,
+              ],
+            ),
+          ),
+          Expanded(
+            child: RefreshIndicator(
+              onRefresh: refresh,
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                children: children,
+              ),
+            ),
+          ),
+        ],
+      );
+
+  List<Widget> _followsChildren() => [
+    if (_followingError != null)
+      ListTile(
+        leading: const Icon(Icons.warning_amber),
+        title: const Text('Your FANBOX follows could not load'),
+        subtitle: Text(_followingError!),
+      ),
+    for (final FanboxCreator c in _following) _followTile(c),
+    if (_following.isEmpty && _followingError == null && !_loading)
+      const ListTile(
+        title: Text('No followed creators yet'),
+        subtitle: Text(
+          'Search above or follow someone from Recommended users.',
+        ),
+      ),
+  ];
+
+  List<Widget> _newChildren() => [
+    if (_newError != null)
+      ListTile(
+        leading: const Icon(Icons.warning_amber),
+        title: const Text('New FANBOX posts could not load'),
+        subtitle: Text(_newError!),
+      ),
+    for (final FeedItem item in _newPosts)
+      FeedItemCard(
+        item: item,
+        readerContentBuilder: widget.readerContentBuilder,
+      ),
+    if (_newPosts.isEmpty && _newError == null && !_loading)
+      const ListTile(title: Text('No new posts from your follows')),
+  ];
+
+  List<Widget> _recommendedChildren() => [
+    if (_recommendedError != null)
+      ListTile(
+        leading: const Icon(Icons.warning_amber),
+        title: const Text('Recommended users could not load'),
+        subtitle: Text(_recommendedError!),
+      ),
+    for (final FanboxCreator c in _recommended)
+      if (!_followedIds.contains(c.creatorId)) _creatorTile(c),
+    if (_recommended.isEmpty && _recommendedError == null && !_loading)
+      const ListTile(title: Text('No recommended users')),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          child: TextField(
+            controller: _searchController,
+            textInputAction: TextInputAction.search,
+            decoration: InputDecoration(
+              labelText: _searchPosts
+                  ? 'Search posts'
+                  : 'Search Creators and tags',
+              prefixIcon: const Icon(Icons.search),
+              suffixIcon:
+                  _results == null &&
+                      _postResults == null &&
+                      _searchError == null
+                  ? IconButton(
+                      icon: const Icon(Icons.arrow_forward),
+                      tooltip: 'Search FANBOX',
+                      onPressed: _searching ? null : _search,
+                    )
+                  : IconButton(
+                      icon: const Icon(Icons.close),
+                      tooltip: 'Clear search',
+                      onPressed: () => setState(() {
+                        _searchController.clear();
+                        _results = null;
+                        _postResults = null;
+                        _searchError = null;
+                      }),
+                    ),
+            ),
+            onSubmitted: (_) => _search(),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: Wrap(
+            spacing: 12,
+            runSpacing: 8,
+            children: [
+              SegmentedButton<bool>(
+                segments: const [
+                  ButtonSegment(
+                    value: false,
+                    icon: Icon(Icons.person),
+                    label: Text('Users'),
+                  ),
+                  ButtonSegment(
+                    value: true,
+                    icon: Icon(Icons.article),
+                    label: Text('Posts'),
+                  ),
+                ],
+                selected: {_searchPosts},
+                onSelectionChanged: (selection) => setState(() {
+                  _searchPosts = selection.single;
+                  _results = null;
+                  _postResults = null;
+                  _searchError = null;
+                }),
+              ),
+              if (_searchPosts)
+                SegmentedButton<bool>(
+                  segments: const [
+                    ButtonSegment(value: false, label: Text('Feed')),
+                    ButtonSegment(value: true, label: Text('General')),
+                  ],
+                  selected: {_postScopeGeneral},
+                  onSelectionChanged: (selection) => setState(() {
+                    _postScopeGeneral = selection.single;
+                    _postResults = null;
+                    _searchError = null;
+                  }),
+                ),
+            ],
+          ),
+        ),
+        if (_loading || _searching) const LinearProgressIndicator(),
+        if (_searchError != null)
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Text(
+              _searchError!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ),
+        Expanded(
+          child: _postResults != null
+              ? ListView(
+                  children: [
+                    for (final FeedItem item in _postResults!)
+                      FeedItemCard(
+                        item: item,
+                        readerContentBuilder: widget.readerContentBuilder,
+                      ),
+                    if (_postResults!.isEmpty)
+                      ListTile(
+                        title: Text(
+                          _postScopeGeneral
+                              ? 'No FANBOX posts found'
+                              : 'No posts in your feed match',
+                        ),
+                      ),
+                  ],
+                )
+              : _results != null
+              ? ListView(
+                  children: [
+                    for (final FanboxCreator c in _results!.creators)
+                      _creatorTile(c),
+                    for (final ({String tag, int count}) t in _results!.tags)
+                      ListTile(
+                        leading: const Icon(Icons.tag),
+                        title: Text('#${t.tag}'),
+                        subtitle: Text('${t.count} posts'),
+                        trailing: const Icon(Icons.add),
+                        onTap: widget.onSubscribe == null
+                            ? null
+                            : () => widget.onSubscribe!(
+                                fanboxTagFeedUrl(t.tag),
+                                '$fanboxFeedTitle #${t.tag}',
+                              ),
+                      ),
+                    if (_results!.creators.isEmpty && _results!.tags.isEmpty)
+                      const ListTile(title: Text('No creators or tags found')),
+                  ],
+                )
+              : LayoutBuilder(
+                  builder: (context, constraints) => constraints.maxWidth >= 900
+                      ? Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Expanded(
+                              child: _column(
+                                'Follows',
+                                _followsChildren(),
+                                action: OutlinedButton.icon(
+                                  onPressed: _showManageFollows,
+                                  icon: const Icon(Icons.people, size: 18),
+                                  label: const Text('Manage follows'),
+                                ),
+                              ),
+                            ),
+                            const VerticalDivider(width: 1),
+                            Expanded(child: _column('New', _newChildren())),
+                            const VerticalDivider(width: 1),
+                            Expanded(
+                              child: _column(
+                                'Recommended users',
+                                _recommendedChildren(),
+                              ),
+                            ),
+                          ],
+                        )
+                      : DefaultTabController(
+                          length: 3,
+                          child: Column(
+                            children: [
+                              const TabBar(
+                                tabs: [
+                                  Tab(text: 'Follows'),
+                                  Tab(text: 'New'),
+                                  Tab(text: 'Recommended users'),
+                                ],
+                              ),
+                              Expanded(
+                                child: TabBarView(
+                                  children: [
+                                    _column(
+                                      'Follows',
+                                      _followsChildren(),
+                                      action: OutlinedButton.icon(
+                                        onPressed: _showManageFollows,
+                                        icon: const Icon(
+                                          Icons.people,
+                                          size: 18,
+                                        ),
+                                        label: const Text('Manage follows'),
+                                      ),
+                                    ),
+                                    _column('New', _newChildren()),
+                                    _column(
+                                      'Recommended users',
+                                      _recommendedChildren(),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                ),
+        ),
+      ],
+    );
+  }
+}
+
 /// Creator profile with Posts / Plan / Shop sections (HAR
 /// 2026-12-11). Shop items are BOOTH links: tapping one
 /// opens it in Gallery, not the browser.
@@ -163,9 +805,14 @@ class FanboxCreatorPage extends StatelessWidget {
     super.key,
     required this.creatorId,
     this.onSubscribe,
+    this.initialTab = 0,
   });
   final String creatorId;
   final Future<void> Function(String url, String title)? onSubscribe;
+
+  /// 0 Posts, 1 Plan, 2 Shop: Follows opens a user straight
+  /// into the category tapped there (Okami 2026-12-11).
+  final int initialTab;
 
   @override
   Widget build(BuildContext context) {
@@ -193,10 +840,50 @@ class FanboxCreatorPage extends StatelessWidget {
         final FanboxCreator? creator = snapshot.data?.profile.creator;
         return DefaultTabController(
           length: 3,
+          initialIndex: initialTab.clamp(0, 2),
           child: Scaffold(
             appBar: AppBar(
               title: Text(creator?.name ?? '@$creatorId'),
               actions: [
+                if (creator != null)
+                  Builder(
+                    builder: (context) {
+                      final ValueNotifier<bool> followedState =
+                          ValueNotifier<bool>(creator.isFollowed);
+                      return ValueListenableBuilder<bool>(
+                        valueListenable: followedState,
+                        builder: (context, followed, _) => IconButton(
+                          icon: Icon(
+                            followed ? Icons.how_to_reg : Icons.person_add,
+                          ),
+                          tooltip: followed
+                              ? 'Following on FANBOX'
+                              : 'Follow on FANBOX',
+                          onPressed: followed
+                              ? null
+                              : () async {
+                                  try {
+                                    await followFanboxCreator(
+                                      creator,
+                                      headers: await fanboxSessionHeaders(
+                                        context,
+                                      ),
+                                    );
+                                    followedState.value = true;
+                                  } on Object catch (e) {
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(
+                                        context,
+                                      ).showSnackBar(
+                                        SnackBar(content: Text('$e')),
+                                      );
+                                    }
+                                  }
+                                },
+                        ),
+                      );
+                    },
+                  ),
                 if (onSubscribe != null)
                   IconButton(
                     icon: const Icon(Icons.add),
@@ -229,10 +916,35 @@ class FanboxCreatorPage extends StatelessWidget {
                               height: 160,
                               fit: BoxFit.cover,
                             ),
+                          ListTile(
+                            leading: creator.iconUrl == null
+                                ? const Icon(Icons.person)
+                                : ClipOval(
+                                    child: Image.network(
+                                      creator.iconUrl!,
+                                      width: 48,
+                                      height: 48,
+                                      fit: BoxFit.cover,
+                                      errorBuilder: (_, _, _) =>
+                                          const Icon(Icons.person),
+                                    ),
+                                  ),
+                            title: Text(creator.name),
+                            subtitle: Text(
+                              '@${creator.creatorId}'
+                              '${creator.hasAdultContent ? ' · NSFW' : ''}',
+                            ),
+                          ),
                           if (creator.description.isNotEmpty)
                             Padding(
                               padding: const EdgeInsets.all(16),
                               child: Text(creator.description),
+                            ),
+                          for (final String link in creator.profileLinks)
+                            ListTile(
+                              leading: const Icon(Icons.link),
+                              title: Text(link),
+                              onTap: () => openInlineLink(context, link),
                             ),
                           for (final FeedItem item in snapshot.data!.posts)
                             FeedItemCard(item: item),
@@ -567,6 +1279,9 @@ class _FeedsPageState extends State<FeedsPage> {
   /// [_refreshStories]) — same override rule as journals.
   List<CharacterStory>? _storiesOverride;
 
+  bool _fanboxFollowingAttempted = false;
+  final GlobalKey<FanboxHomeBodyState> _fanboxHomeKey = GlobalKey();
+
   Future<void> _load() async {
     final int generation = ++_loadGeneration;
     bool current() => mounted && generation == _loadGeneration;
@@ -577,6 +1292,23 @@ class _FeedsPageState extends State<FeedsPage> {
       });
     }
     try {
+      // FANBOX recognizes who you already follow (Okami
+      // 2026-12-11): an empty FANBOX section with a saved
+      // FANBOX cookie imports the followed creators + home
+      // once, instead of showing "No FANBOX creators yet".
+      // Only when nothing is subscribed, so removing a
+      // creator later is respected.
+      if (widget.fanboxOnly && !_fanboxFollowingAttempted) {
+        _fanboxFollowingAttempted = true;
+        final List<FeedSubscription> existing = await _repository.all();
+        if (!existing.any((f) => isFanboxFeedUrl(f.url))) {
+          // A failed import (no FANBOX cookie yet) may retry
+          // on the next manual refresh after reconnecting.
+          if (await _importFanboxFollowing() != null) {
+            _fanboxFollowingAttempted = false;
+          }
+        }
+      }
       final List<FeedSubscription> allFeeds = await _repository.all();
       final List<FeedSubscription> feeds = widget.fanboxOnly
           ? [
@@ -982,7 +1714,9 @@ class _FeedsPageState extends State<FeedsPage> {
     super.initState();
     _filter = widget.initialCategory;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_load());
+      // The FANBOX section is its own home (follows/new/
+      // recommended); it loads follows by default itself.
+      if (mounted && !widget.fanboxOnly) unawaited(_load());
     });
     FeedRepository.version.addListener(_refresh);
     // A tag toggle (or a subscription add/remove in the manage
@@ -1034,6 +1768,10 @@ class _FeedsPageState extends State<FeedsPage> {
 
   void _refresh() {
     if (!mounted) return;
+    if (widget.fanboxOnly) {
+      _fanboxHomeKey.currentState?.refresh();
+      return;
+    }
     setState(() {
       _journalsOverride = null;
       _storiesOverride = null;
@@ -1105,183 +1843,204 @@ class _FeedsPageState extends State<FeedsPage> {
       // lives in it): without it the hamburger button never shows
       // on this first route and the menu is unreachable.
       drawer: const RouterDrawer(),
-      body: LimitedWidthLayout.builder(
-        builder: (context) => ListenableBuilder(
-          listenable: Listenable.merge([
-            nsfwHiddenSwitch,
-            aiHiddenSwitch,
-            ContentMarks.instance.version,
-          ]),
-          builder: (context, _) => ValueListenableBuilder<int>(
-            valueListenable: FeedRepository.version,
-            builder: (context, _, _) => Builder(
-              builder: (context) {
-                if (_data == null && _loading) {
-                  return const Center(child: HexagonalLoadingIndicator());
-                }
-                if (_data == null && _loadError != null) {
-                  return const IconMessage(
-                    icon: Icon(Icons.warning_amber),
-                    title: Text('Failed to load the feeds'),
-                  );
-                }
-                final _FeedsData data =
-                    _data ?? const _FeedsData(feeds: [], loads: []);
-                // A journal or story edit since the last full load
-                // replaces only the journals/stories of the
-                // stream (see [_refreshJournals] and
-                // [_refreshStories]) — the feeds are untouched.
-                final _FeedsData effective =
-                    _journalsOverride == null && _storiesOverride == null
-                    ? data
-                    : _FeedsData(
-                        feeds: data.feeds,
-                        loads: data.loads,
-                        journals: _journalsOverride ?? data.journals,
-                      );
-                // The empty state only shows when there is nothing
-                // at all to read — journals or stories alone are
-                // a stream too, even with no feed subscribed.
-                if (!_loading &&
-                    effective.feeds.isEmpty &&
-                    effective.journals.isEmpty) {
-                  return _emptyState(context);
-                }
-                final List<_FeedLoad> visible = _visibleLoads(effective);
-                final List<StudioNote> visibleJournals = _visibleJournals(
-                  effective,
+      body: widget.fanboxOnly
+          ? FanboxHomeBody(
+              key: _fanboxHomeKey,
+              readerContentBuilder: widget.readerContentBuilder,
+              onSubscribe: (url, title) async {
+                final ScaffoldMessengerState messenger = ScaffoldMessenger.of(
+                  context,
                 );
-                final List<CharacterStory> visibleStories = _visibleStories(
-                  effective,
-                );
-                // The category chips cover every kind in the
-                // stream: a feed's category, a journal's and a
-                // story's (both picked at creation).
-                final List<FeedCategory> present = {
-                  ...effective.feeds.map((feed) => feed.category),
-                  ...effective.journals.map((journal) => journal.category),
-                }.toList();
-                // One merged chronological stream (not grouped by
-                // feed): the card carries the feed icon + name, so
-                // the group headers are redundant. Failed feeds
-                // still get their error card, above the stream —
-                // one dead feed must not hide the others.
-                final List<_StreamRow> merged = _mergedItems(
-                  visible,
-                  visibleJournals,
-                  visibleStories,
-                );
-                final List<_FeedLoad> failed = visible
-                    .where((load) => load.error != null)
-                    .toList();
-                return ListView(
-                  padding: LimitedWidthLayout.of(
-                    context,
-                  ).padding.add(defaultActionListPadding),
-                  children: [
-                    if (_loading) const LinearProgressIndicator(),
-                    // Shortcuts to the saved sections (the same
-                    // pages the drawer entries open): three small
-                    // buttons above the stream, no clutter.
-                    HorizontalWheelScrollView(
-                      child: Row(
-                        children: [
-                          OutlinedButton.icon(
-                            onPressed: () => Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (context) => const FeedFavoritesPage(),
-                              ),
-                            ),
-                            icon: const Icon(Icons.favorite, size: 18),
-                            label: const Text('Favorites'),
-                          ),
-                          const SizedBox(width: 8),
-                          OutlinedButton.icon(
-                            onPressed: () => Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (context) => const FeedHistoryPage(),
-                              ),
-                            ),
-                            icon: const Icon(Icons.history, size: 18),
-                            label: const Text('History'),
-                          ),
-                          const SizedBox(width: 8),
-                          OutlinedButton.icon(
-                            onPressed: () => Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (context) => const FeedSavedPage(),
-                              ),
-                            ),
-                            icon: const Icon(Icons.download, size: 18),
-                            label: const Text('Saved'),
-                          ),
-                          const SizedBox(width: 8),
-                          OutlinedButton.icon(
-                            onPressed: () => openNsfwSection(context, 'Feeds'),
-                            icon: const Icon(
-                              Icons.visibility_off_outlined,
-                              size: 18,
-                            ),
-                            label: const Text('NSFW'),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    // The Saved chip is always present (it is a
-                    // view, not a category): the chips row shows
-                    // even with a single category.
-                    _filterChips(present),
-                    if (_savedOnly)
-                      _savedStream()
-                    else ...[
-                      for (final _FeedLoad load in failed) _errorCard(load),
-                      if (!_loading && merged.isEmpty && failed.isEmpty)
-                        const Card(
-                          child: ListTile(
-                            leading: Icon(Icons.inbox),
-                            title: Text('No items yet'),
-                            subtitle: Text(
-                              'These feeds published nothing the app could read.',
-                            ),
-                          ),
-                        )
-                      else
-                        for (final _StreamRow row in merged)
-                          if (row.journal != null)
-                            // A journal row renders with its journal
-                            // card — the same card the Journal page
-                            // and the Favorites page use, with its
-                            // own like heart and "+" quick-save.
-                            // Tapping it opens the journal detail
-                            // (the card's default tap).
-                            JournalEntryCard(
-                              key: ValueKey('journal:${row.journal!.id}'),
-                              note: row.journal!,
-                            )
-                          else if (row.story != null)
-                            // A story row renders with its story
-                            // card — the same card the Stories list
-                            // uses. Tapping it opens the story
-                            // detail (the card's default tap).
-                            StoryCard(
-                              key: ValueKey('story:${row.story!.id}'),
-                              story: row.story!,
-                            )
-                          else
-                            FeedItemCard(
-                              key: ValueKey(row.item!.link),
-                              item: row.item!,
-                              readerContentBuilder: widget.readerContentBuilder,
-                            ),
-                    ],
-                  ],
+                final String? error = await _subscribeFanboxUrl(url, title);
+                messenger.showSnackBar(
+                  SnackBar(content: Text(error ?? 'Subscribed: $title')),
                 );
               },
+            )
+          : LimitedWidthLayout.builder(
+              builder: (context) => ListenableBuilder(
+                listenable: Listenable.merge([
+                  nsfwHiddenSwitch,
+                  aiHiddenSwitch,
+                  ContentMarks.instance.version,
+                ]),
+                builder: (context, _) => ValueListenableBuilder<int>(
+                  valueListenable: FeedRepository.version,
+                  builder: (context, _, _) => Builder(
+                    builder: (context) {
+                      if (_data == null && _loading) {
+                        return const Center(child: HexagonalLoadingIndicator());
+                      }
+                      if (_data == null && _loadError != null) {
+                        return const IconMessage(
+                          icon: Icon(Icons.warning_amber),
+                          title: Text('Failed to load the feeds'),
+                        );
+                      }
+                      final _FeedsData data =
+                          _data ?? const _FeedsData(feeds: [], loads: []);
+                      // A journal or story edit since the last full load
+                      // replaces only the journals/stories of the
+                      // stream (see [_refreshJournals] and
+                      // [_refreshStories]) — the feeds are untouched.
+                      final _FeedsData effective =
+                          _journalsOverride == null && _storiesOverride == null
+                          ? data
+                          : _FeedsData(
+                              feeds: data.feeds,
+                              loads: data.loads,
+                              journals: _journalsOverride ?? data.journals,
+                            );
+                      // The empty state only shows when there is nothing
+                      // at all to read — journals or stories alone are
+                      // a stream too, even with no feed subscribed.
+                      if (!_loading &&
+                          effective.feeds.isEmpty &&
+                          effective.journals.isEmpty) {
+                        return _emptyState(context);
+                      }
+                      final List<_FeedLoad> visible = _visibleLoads(effective);
+                      final List<StudioNote> visibleJournals = _visibleJournals(
+                        effective,
+                      );
+                      final List<CharacterStory> visibleStories =
+                          _visibleStories(effective);
+                      // The category chips cover every kind in the
+                      // stream: a feed's category, a journal's and a
+                      // story's (both picked at creation).
+                      final List<FeedCategory> present = {
+                        ...effective.feeds.map((feed) => feed.category),
+                        ...effective.journals.map(
+                          (journal) => journal.category,
+                        ),
+                      }.toList();
+                      // One merged chronological stream (not grouped by
+                      // feed): the card carries the feed icon + name, so
+                      // the group headers are redundant. Failed feeds
+                      // still get their error card, above the stream —
+                      // one dead feed must not hide the others.
+                      final List<_StreamRow> merged = _mergedItems(
+                        visible,
+                        visibleJournals,
+                        visibleStories,
+                      );
+                      final List<_FeedLoad> failed = visible
+                          .where((load) => load.error != null)
+                          .toList();
+                      return ListView(
+                        padding: LimitedWidthLayout.of(
+                          context,
+                        ).padding.add(defaultActionListPadding),
+                        children: [
+                          if (_loading) const LinearProgressIndicator(),
+                          // Shortcuts to the saved sections (the same
+                          // pages the drawer entries open): three small
+                          // buttons above the stream, no clutter.
+                          HorizontalWheelScrollView(
+                            child: Row(
+                              children: [
+                                OutlinedButton.icon(
+                                  onPressed: () => Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (context) =>
+                                          const FeedFavoritesPage(),
+                                    ),
+                                  ),
+                                  icon: const Icon(Icons.favorite, size: 18),
+                                  label: const Text('Favorites'),
+                                ),
+                                const SizedBox(width: 8),
+                                OutlinedButton.icon(
+                                  onPressed: () => Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (context) =>
+                                          const FeedHistoryPage(),
+                                    ),
+                                  ),
+                                  icon: const Icon(Icons.history, size: 18),
+                                  label: const Text('History'),
+                                ),
+                                const SizedBox(width: 8),
+                                OutlinedButton.icon(
+                                  onPressed: () => Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (context) =>
+                                          const FeedSavedPage(),
+                                    ),
+                                  ),
+                                  icon: const Icon(Icons.download, size: 18),
+                                  label: const Text('Saved'),
+                                ),
+                                const SizedBox(width: 8),
+                                OutlinedButton.icon(
+                                  onPressed: () =>
+                                      openNsfwSection(context, 'Feeds'),
+                                  icon: const Icon(
+                                    Icons.visibility_off_outlined,
+                                    size: 18,
+                                  ),
+                                  label: const Text('NSFW'),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          // The Saved chip is always present (it is a
+                          // view, not a category): the chips row shows
+                          // even with a single category.
+                          _filterChips(present),
+                          if (_savedOnly)
+                            _savedStream()
+                          else ...[
+                            for (final _FeedLoad load in failed)
+                              _errorCard(load),
+                            if (!_loading && merged.isEmpty && failed.isEmpty)
+                              const Card(
+                                child: ListTile(
+                                  leading: Icon(Icons.inbox),
+                                  title: Text('No items yet'),
+                                  subtitle: Text(
+                                    'These feeds published nothing the app could read.',
+                                  ),
+                                ),
+                              )
+                            else
+                              for (final _StreamRow row in merged)
+                                if (row.journal != null)
+                                  // A journal row renders with its journal
+                                  // card — the same card the Journal page
+                                  // and the Favorites page use, with its
+                                  // own like heart and "+" quick-save.
+                                  // Tapping it opens the journal detail
+                                  // (the card's default tap).
+                                  JournalEntryCard(
+                                    key: ValueKey('journal:${row.journal!.id}'),
+                                    note: row.journal!,
+                                  )
+                                else if (row.story != null)
+                                  // A story row renders with its story
+                                  // card — the same card the Stories list
+                                  // uses. Tapping it opens the story
+                                  // detail (the card's default tap).
+                                  StoryCard(
+                                    key: ValueKey('story:${row.story!.id}'),
+                                    story: row.story!,
+                                  )
+                                else
+                                  FeedItemCard(
+                                    key: ValueKey(row.item!.link),
+                                    item: row.item!,
+                                    readerContentBuilder:
+                                        widget.readerContentBuilder,
+                                  ),
+                          ],
+                        ],
+                      );
+                    },
+                  ),
+                ),
+              ),
             ),
-          ),
-        ),
-      ),
     );
   }
 
@@ -1347,11 +2106,9 @@ class _FeedsPageState extends State<FeedsPage> {
   /// resurfaces); the kinds merge into one chronological
   /// stream, newest first. Undated feed items keep feed order,
   /// after the dated ones — the same rule the parser sorts each
-  /// feed by. EXCEPTION: FurAffinity items never carry a date
-  /// (list figures have none), so undated FurAffinity items
-  /// order by submission id desc, newest first (see the sort
-  /// below) — otherwise a fresh submission would sit under an
-  /// older one whenever the source returned it later. A journal
+  /// feed by. FurAffinity items carry the date encoded in their
+  /// thumbnail URL; one without it orders by submission id desc
+  /// (see the sort below) instead of sinking under older items. A journal
   /// or story always carries an updated date (rows written before
   /// schema v22 read the epoch), so they always take part in the
   /// dated ordering. A story edit, a chapter edit and a cast
@@ -1409,11 +2166,11 @@ class _FeedsPageState extends State<FeedsPage> {
           b.story?.updatedAt;
       if (da == null && db == null) {
         // Undated items keep feed order — except FurAffinity
-        // items, which NEVER carry a date (list figures have
-        // none): order those by submission id desc, newest
-        // first, so a fresh submission does not sit under an
-        // older one just because the source returned it later
-        // (see [furAffinitySubmissionIdFromLink]).
+        // items whose thumbnail carried no date: order those by
+        // submission id desc, newest first, so a fresh
+        // submission does not sit under an older one just
+        // because the source returned it later (see
+        // [furAffinitySubmissionIdFromLink]).
         final int? ida = a.item == null
             ? null
             : furAffinitySubmissionIdFromLink(a.item!.link);
@@ -1654,6 +2411,18 @@ class _FeedsPageState extends State<FeedsPage> {
                     },
                   ),
                   OutlinedButton.icon(
+                    icon: const Icon(Icons.people),
+                    label: const Text('My followed creators'),
+                    onPressed: () async {
+                      error = await _importFanboxFollowing();
+                      if (error == null && dialogContext.mounted) {
+                        Navigator.of(dialogContext).pop(true);
+                      } else {
+                        setDialogState(() {});
+                      }
+                    },
+                  ),
+                  OutlinedButton.icon(
                     icon: const Icon(Icons.search),
                     label: const Text('Search Creators and tags'),
                     onPressed: () async {
@@ -1764,6 +2533,40 @@ class _FeedsPageState extends State<FeedsPage> {
     );
   }
 
+  /// Imports the creators already followed on FANBOX
+  /// (`creator.listFollowing`) plus the followed home as
+  /// subscriptions; returns the readable error or null.
+  /// Already-subscribed creators are skipped, never duplicated.
+  Future<String?> _importFanboxFollowing() async {
+    try {
+      final List<FanboxCreator> following = await fetchFanboxFollowing(
+        headers: await fanboxSessionHeaders(context),
+      );
+      for (final FanboxCreator c in following) {
+        final String url = fanboxCreatorFeedUrl(c.creatorId);
+        if (!await _repository.hasUrl(url)) {
+          await _repository.insert(
+            FeedSubscription(
+              url: url,
+              title: '$fanboxFeedTitle @${c.creatorId}',
+            ),
+          );
+        }
+      }
+      if (!await _repository.hasUrl(fanboxHomeFeedUrl)) {
+        await _repository.insert(
+          FeedSubscription(
+            url: fanboxHomeFeedUrl,
+            title: '$fanboxFeedTitle home',
+          ),
+        );
+      }
+      return null;
+    } on Object catch (e) {
+      return '$e';
+    }
+  }
+
   Future<String?> _subscribeFanboxUrl(String url, String title) async {
     if (await _repository.hasUrl(url)) {
       return 'Already subscribed.';
@@ -1792,9 +2595,12 @@ class _FeedsPageState extends State<FeedsPage> {
             const SizedBox(height: 8),
             Text(
               widget.fanboxOnly
-                  ? 'FANBOX is per profile: add a creator by URL, '
-                        '@creator or creatorId and their public '
-                        'posts will show up here.'
+                  ? 'Creators you follow on FANBOX appear here '
+                        'once your Pixiv session includes FANBOX '
+                        '(reconnect opening FANBOX during the '
+                        'capture). You can also search, follow '
+                        'and add creators by URL, @creator or '
+                        'creatorId.'
                   : 'Subscribe to a news site, a YouTube channel, a '
                         'podcast or any RSS, Atom or JSON feed — a feed URL '
                         'from RSS-Bridge (rss-bridge.org) works too. New '
@@ -2197,7 +3003,47 @@ class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
   /// Tailspace post/comic link never falls back to that
   /// embedded browser: it resolves with the stored session
   /// like Gallery, and a failure is shown, not webviewed
-  /// (phone evidence 2026-12-11).
+  /// (phone evidence 2026-12-11). FurAffinity is the same: it
+  /// opens through the signed-in identity's Gallery client
+  /// (full cookie jar, gate and clearance handling — the plain
+  /// link resolver only carried `a`+`b` and its failure fell
+  /// back to the embedded browser, phone evidence 2026-12-11),
+  /// and a failure is shown, never webviewed.
+  /// The client for the saved identity on [host] when it is not
+  /// the active one: cross-source detail/children/pool resolve
+  /// with the post's own identity (e.g. Tailspace, FurAffinity),
+  /// not the currently selected source. Null when the active
+  /// client already is that identity or none is saved (the
+  /// detail still renders the resolved post).
+  Future<Client?> _clientOverrideForHost(String host) async {
+    try {
+      final IdentityClient identities = context.read<IdentityClient>();
+      final List<Identity> all = await identities.all();
+      Identity? match;
+      for (final Identity e in all) {
+        final String h = Uri.tryParse(e.host)?.host ?? e.host;
+        final String bare = h.startsWith('www.') ? h.substring(4) : h;
+        if (bare != host) continue;
+        if (match == null || (e.username != null && match.username == null)) {
+          match = e;
+        }
+      }
+      if (!mounted) return null;
+      if (match != null && match.id != context.read<Client?>()?.identity.id) {
+        return context.read<ClientFactory>().create(
+          ClientConfig(
+            identity: match,
+            traits: context.read<TraitsClient>().notifier,
+            storage: context.read<AppStorage>(),
+          ),
+        );
+      }
+    } on Object {
+      // No saved identity: detail still renders resolved.
+    }
+    return null;
+  }
+
   Future<void> _openReader() async {
     final FeedItem item = widget.item;
     // A Tailspace comic update shows one new page but links
@@ -2262,6 +3108,42 @@ class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
       }
       return;
     }
+    final int? furAffinityId = furAffinitySubmissionIdFromLink(openLink);
+    if (furAffinityId != null && widget.resolveLink == null) {
+      FurAffinityFeedSource? source;
+      try {
+        source = await furAffinityFeedSource(context);
+      } on Object catch (_) {
+        source = null;
+      }
+      if (source != null) {
+        try {
+          final Post post = await source.posts.get(id: furAffinityId);
+          if (!mounted) return;
+          final Client? override = await _clientOverrideForHost(
+            'furaffinity.net',
+          );
+          if (!mounted) return;
+          pushResolvedPostDetail(context, post, clientOverride: override);
+        } on Object catch (error) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  'That FurAffinity post could not be loaded: $error',
+                ),
+              ),
+            );
+          }
+        } finally {
+          source.dispose();
+        }
+        return;
+      }
+      // No signed-in FurAffinity identity: fall through to the
+      // generic resolution, whose failure is shown honestly
+      // below instead of opening the embedded browser.
+    }
     if (parseCharacterPublicationLink(openLink) != null) {
       // The stored FurAffinity session rides the resolution
       // when the tree provides the identities (a bare test
@@ -2269,7 +3151,9 @@ class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
       String? furAffinityCookie;
       String? tailspaceCookie;
       try {
-        furAffinityCookie = await furAffinitySessionCookie(context);
+        furAffinityCookie = mounted
+            ? await furAffinitySessionCookie(context)
+            : null;
       } on Object catch (_) {
         furAffinityCookie = null;
       }
@@ -2287,36 +3171,7 @@ class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
             tailspaceCookie: tailspaceCookie,
           );
       if (resolution is PublicationLinkResolved && mounted) {
-        // Cross-source: detail/children/pool resolve with the
-        // post's own saved identity (e.g. Tailspace), not the
-        // currently selected source.
-        Client? override;
-        try {
-          final IdentityClient identities = context.read<IdentityClient>();
-          final List<Identity> all = await identities.all();
-          Identity? match;
-          for (final Identity e in all) {
-            final String h = Uri.tryParse(e.host)?.host ?? e.host;
-            final String bare = h.startsWith('www.') ? h.substring(4) : h;
-            if (bare != resolution.host) continue;
-            if (match == null ||
-                (e.username != null && match.username == null)) {
-              match = e;
-            }
-          }
-          if (match != null &&
-              match.id != context.read<Client?>()?.identity.id) {
-            override = context.read<ClientFactory>().create(
-              ClientConfig(
-                identity: match,
-                traits: context.read<TraitsClient>().notifier,
-                storage: context.read<AppStorage>(),
-              ),
-            );
-          }
-        } on Object {
-          // No saved identity: detail still renders resolved.
-        }
+        final Client? override = await _clientOverrideForHost(resolution.host);
         if (!mounted) return;
         if (openPool) {
           Navigator.of(context).push(
@@ -2359,6 +3214,18 @@ class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
         final String message = resolution is PublicationLinkFailed
             ? resolution.message
             : 'That Tailspace post could not be loaded.';
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(message)));
+        return;
+      }
+      if (furAffinityId != null) {
+        // FurAffinity post: Gallery viewer or an honest error —
+        // never the embedded browser reader.
+        if (!mounted) return;
+        final String message = resolution is PublicationLinkFailed
+            ? resolution.message
+            : 'That FurAffinity post could not be loaded.';
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text(message)));

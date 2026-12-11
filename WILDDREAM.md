@@ -1,36 +1,58 @@
-# WildDream Art guest Gallery
+# WildDream Art Gallery
 
-WildDream Art is a guest-only, read-only Gallery source. The
-site has no public API: reads are guest HTML pages, and it is
-an all-ages (SFW) community — its terms reject R18 works, with
-non-General rating labels only for edge content (slight blood /
-horror / sex implication). Reads:
+WildDream Art is a Gallery source with guest browsing and an
+optional website session for favorites. The site has no public
+API: reads are HTML pages, and it is an all-ages (SFW)
+community — its terms reject R18 works, with non-General
+rating labels only for edge content (slight blood / horror /
+sex implication). Reads:
 
-- `/Art/index/index?sort=newest` — newest works (empty search;
-  verified live to list the newest artworks)
-- `/Art/index/index?sort=newest&keyword=<q>` — keyword/tag
-  search, sent verbatim (a tag click on the site is exactly
-  this search; there is no separate tag URL)
-- `/art/userpage/gallery/userpagename/<name>/sort/dateline` —
-  `user:` / `uploader:` / `artist:` search
+- `/Art/index/index?sort=newest&page=N` — newest works (empty
+  search; verified live to list the newest artworks)
+- `/Art/index/index?sort=<sort>&keyword=<q>&page=N` —
+  keyword/tag search, sent verbatim (a tag click on the site
+  is exactly this search; there is no separate tag URL).
+  `order:rank` / `order:popular` map to `sort=popular_week`;
+  `popular_month` / `popular_all` pass through by name
+  (sorts and `page=N` verified in HAR captures 2026-12-11)
+- `/art/userpage/gallery?userpagename=<name>&sort=dateline&page=N`
+  — `user:` / `uploader:` / `artist:` search (`sort=favcount`
+  for `order:rank`)
+- `/art/userpage/fav?userpagename=<name>&page=N` —
+  `fav:<name>` / `fav:me` favorites (the site's own paged
+  form; canonical page `/art/userpage/fav/userpagename/<name>`)
 - `/Art/view/<id>` — artwork detail; `id:<id>` opens one
   directly
 
-No account, no sign-in and no API key: the add form forces
-Guest, the identity status is green, and stale auth headers
-are stripped. Login on the site would only unlock comments,
-favorites, watching and uploading, none of which this source
-uses.
+Guest is a complete setup: no account and no API key are
+needed to browse. Signing in adds a username plus a website
+session captured in a WebView from the site's own login page
+(`https://link.wilddream.net/wdlogin`), saved only when the
+user taps the lit checkmark (opaque until the signed-in nav's
+`/Art/login/logout` entry proves the login; never auto-save,
+never auto-close). The session unlocks favorites: the heart
+toggle (`GET /art/artwork/addfav/artworkid/<id>` /
+`deletefav/artworkid/<id>`, answering the text `1`), the
+detail's favorited state (the `favbutton_md`/`sm` button:
+"Favorite" with an empty star vs "Favorited already",
+`btn-success`, `onclick` unfav), and the own favorites list
+marked favorited. Without a session but with a username, a
+public favorites read is attempted and a failure says to
+connect the session. Disconnecting (Edit account, or Guest +
+Save) clears the stored cookies. A username without a session
+shows the warning dot; guest and connected are green. Follow
+(`addwatch`/`deletewatch`), comments and uploading exist on
+the site but are not implemented in the app.
 
-## Transport: www first, mirror fallback
+## Transport: www first, mirror fallback, session www-only
 
 `www.wilddream.net` is the canonical host (preset host and
 every source link), but it answered HTTP 403 to the
 development VM — an intermittent anti-bot wall. The
 mirror/static host `static.zjuapa.com` served the identical
 live site on every probe (2026-12-06/07) and is where the
-site's own image URLs point. Reads therefore try www first
-and fall back to the mirror on an HTTP error, a network
+site's own image URLs point. Guest reads therefore try www
+first and fall back to the mirror on an HTTP error, a network
 error, or a 200 wall/error page; the host that answered is
 remembered for the run so a walled www is not retried first
 on every page. Artwork media URLs are normalized to the
@@ -40,8 +62,17 @@ failure (e.g. `www.wilddream.net: HTTP 403;
 static.zjuapa.com: HTTP 403`) instead of a generic load
 failure. The mirror's official status is unconfirmed, which
 is why it is only a fallback and never the canonical link
-host. Whether plain Dio reaches either host from a phone is
-still a phone test.
+host.
+
+The website session cookie only ever travels to
+`www.wilddream.net`: signed-in reads try www first (the
+mirror can only answer as guest, and its request explicitly
+carries no cookie), the favorite toggle is www-only with no
+fallback, and a Dio interceptor strips the cookie from every
+other host (mirror, login subdomain, media, linked sites).
+Whether plain Dio reaches either host from a phone, and
+whether the captured session survives the wall, is still a
+phone test.
 
 ## Media, rating, pagination
 
@@ -61,13 +92,14 @@ to Questionable (`q`) until a real non-General example is
 observed; `rating:q`/`rating:e` therefore cannot filter list
 pages and say so. Favorites are the score surrogate
 (`score = favCount`, detail only); there is no comment count
-visible to guests. Publish times carry no timezone and are
+read in the app. Publish times carry no timezone and are
 treated as UTC+8.
 
-Pagination is unverified: `?p=2` returned the identical first
-page live, and no next-page link was observed. Reads are a
-single honest page — page 2+ is empty instead of a duplicate
-loop — until a phone test proves the real paging mechanism.
+Pagination is the site's own `page=N` on the index, gallery
+and favorites query forms (HAR 2026-12-11; the earlier `?p=2`
+probe was simply the wrong parameter). `hasNextPage` is
+honest: a pagination link beyond the current page (or a live
+"Next page" link), or a full 48-work index page.
 
 ## Tags and the Chinese glossary
 
@@ -92,29 +124,35 @@ works and template image fields. Published/manual URLs
 round-trip through `parsePublishedPostUrl` /
 `manualPublishedUrl` to the canonical www URL,
 `uploaderSearchTag` is `user:<name>`, artist links
-(`/user/<name>`, the gallery path) map to the profile and
-the `user:` gallery search, and character tag sync from an
+(`/user/<name>`, the gallery path) map to the profile and the
+`user:` gallery search, and character tag sync from an
 artwork link syncs its alt-text tags. Subscribed-tag (New
 Submissions / Timeline follows) searches read each tag as a
 verbatim keyword search, sequentially.
 
 ## Limits
 
-Favorites, comments, votes, pools, forum, wiki, flags,
-reports, upload and post editing need an account (or do not
-exist in the app for this source) and are guarded with
-readable errors; the drawer sections that stay visible
-(Pools, Wiki / Tags, Forum) show their guarded empty states,
-upload targets never include a WildDream identity, and the
-Timeline reads followed tags through the keyword search
-above. User lists do not exist (search works by `user:`
-instead), and a user with no works cannot be confirmed from
-their gallery. Requests are sequential guest reads; a 404,
-403 or 429 on both hosts becomes the exact two-host error
-above.
+Comments, votes, pools, forum, wiki, flags, reports, upload
+and post editing are not available in the app for this source
+and are guarded with readable errors; the drawer sections
+that stay visible (Pools, Wiki / Tags, Forum) show their
+guarded empty states, upload targets never include a
+WildDream identity, and the Timeline reads followed tags
+through the keyword search above. User lists do not exist
+(search works by `user:` instead), and a user with no works
+cannot be confirmed from their gallery. Requests are
+sequential reads; a 404, 403 or 429 on both hosts becomes the
+exact two-host error above. The session cookie's name is not
+known in advance (HAR captures redact it), so the whole
+captured jar is stored and any non-transport cookie counts
+as a session locally — whether it is still alive is proven
+only by the site (a dead session makes the favorite toggle
+answer something other than `1`, which surfaces as a
+reconnect hint).
 
 Phone verification is still needed: Dio reachability of www
-vs the mirror from the phone, the real pagination mechanism,
-the full-size image URL, a non-General rating example, and
-whether list/detail raw HTML carries dimensions or counts
-the text extraction dropped.
+vs the mirror from the phone, the WebView login capture and
+manual save, the heart toggle and favorites list with a real
+session, the full-size image URL, a non-General rating
+example, and whether list/detail raw HTML carries dimensions
+or counts the text extraction dropped.

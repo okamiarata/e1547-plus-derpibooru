@@ -1,12 +1,14 @@
-/// WildDream Art guest Gallery support.
+/// WildDream Art Gallery support.
 ///
 /// WildDream (wilddream.net) is an all-ages furry art community
-/// with no public API: reads are guest HTML pages (art index /
-/// keyword search, artist galleries, artwork details). Guests
-/// can browse everything observed live (2026-12-06/07); login
-/// only unlocks comments, favorites, watching and uploading,
-/// so this adapter is guest-only and read-only (no account, no
-/// sign-in, no API key, no favorites/votes/comments/upload).
+/// with no public API: reads are HTML pages (art index /
+/// keyword search, artist galleries, artwork details,
+/// favorites). Guests can browse everything observed live
+/// (2026-12-06/07), so guest is a complete setup; an optional
+/// website session (captured in a WebView, saved manually)
+/// unlocks favorites — reading them and the heart toggle.
+/// Comments, watching and uploading stay out of the app.
+/// There is no API key.
 ///
 /// Transport is the known risk: `www.wilddream.net` is the
 /// canonical host but answered HTTP 403 to the development VM
@@ -37,6 +39,11 @@ const List<String> wildDreamTransportHosts = [
   wildDreamMirrorBaseUrl,
 ];
 
+/// The site's login page (HAR 2026-12-11): sign-in starts on
+/// the `link.` subdomain and lands back on www with the
+/// `/Art/login/logout` nav entry.
+const String wildDreamLoginUrl = 'https://link.wilddream.net/wdlogin';
+
 /// Message shown when WildDream does not answer on either host.
 const String wildDreamUnavailableHelp =
     'WildDream did not answer. Check your connection and try again.';
@@ -64,6 +71,92 @@ bool isWildDreamHost(String host) {
 bool isWildDreamMirrorHost(String host) =>
     _normalizedHostName(host) == 'static.zjuapa.com';
 
+/// Whether the WildDream session cookie may travel to [host]:
+/// exactly `www.wilddream.net`, never the mirror
+/// (`static.zjuapa.com`), the login subdomain, or any other
+/// host a page links to.
+bool wildDreamSessionCookieAllowed(String host) =>
+    host.trim().toLowerCase() == 'www.wilddream.net';
+
+/// The stored WildDream `Cookie` header value, or null. The
+/// session cookie's name is not known in advance (the HAR
+/// captures redact it), so the whole captured jar is kept —
+/// and only ever sent to www (see
+/// [wildDreamSessionCookieAllowed]).
+String? wildDreamCookieHeader(Map<String, String>? headers) {
+  if (headers == null) return null;
+  for (final MapEntry<String, String> entry in headers.entries) {
+    if (entry.key.toLowerCase() == 'cookie' && entry.value.trim().isNotEmpty) {
+      return entry.value;
+    }
+  }
+  return null;
+}
+
+/// Whether [name] is a transport/analytics cookie that never
+/// proves a WildDream login on its own.
+bool _isWildDreamTransportCookie(String name) {
+  final String lower = name.trim().toLowerCase();
+  return lower.startsWith('cf_') ||
+      lower.startsWith('__cf') ||
+      lower.startsWith('_ga') ||
+      lower.startsWith('_gid') ||
+      lower.contains('csrf') ||
+      lower.contains('xsrf') ||
+      lower.contains('consent') ||
+      lower.contains('locale') ||
+      lower.contains('theme') ||
+      lower.contains('language');
+}
+
+/// Whether stored [headers] carry a plausible WildDream
+/// website session: any cookie beyond transport/analytics
+/// ones. Cookies only reach storage through the manual save
+/// after the signed-in page proved the login (the F-List
+/// precedent), so this local check needs no cookie name.
+/// Whether the session is still alive can only be proven by
+/// asking the site.
+bool hasWildDreamSession(Map<String, String>? headers) {
+  final String? cookie = wildDreamCookieHeader(headers);
+  if (cookie == null) return false;
+  for (final String pair in cookie.split(';')) {
+    final int split = pair.indexOf('=');
+    if (split <= 0) continue;
+    final String name = pair.substring(0, split);
+    final String value = pair.substring(split + 1).trim();
+    if (value.isNotEmpty && !_isWildDreamTransportCookie(name)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// Manual-save proof for a WildDream website session: the
+/// loaded page carries the signed-in nav's logout entry
+/// (`/Art/login/logout`, HAR 2026-12-11) and the jar holds a
+/// cookie beyond transport/analytics ones. Guest pages offer
+/// login instead, so this cannot light for guests; nothing
+/// saves itself — only the user's tap on the lit check does.
+bool wildDreamCaptureSessionReady({
+  required Map<String, String> cookies,
+  required String pageHtml,
+  String? pageUrl,
+}) {
+  final String html = pageHtml.toLowerCase();
+  if (html.contains('just a moment') ||
+      html.contains('checking your browser') ||
+      html.contains('verify you are human')) {
+    return false;
+  }
+  final String path = Uri.tryParse(pageUrl ?? '')?.path.toLowerCase() ?? '';
+  if (path.contains('wdlogin') || path.contains('/login')) return false;
+  if (!html.contains('/art/login/logout')) return false;
+  return cookies.entries.any(
+    (entry) =>
+        entry.value.isNotEmpty && !_isWildDreamTransportCookie(entry.key),
+  );
+}
+
 String _normalizedHostName(String host) {
   String name = host.trim().toLowerCase();
   final Uri? uri = Uri.tryParse(name);
@@ -82,6 +175,14 @@ String _normalizedHostName(String host) {
 /// The canonical WildDream URL of an artwork.
 String wildDreamPostUrl(int id) => '$wildDreamBaseUrl/Art/view/$id';
 
+/// Video detail URL (`/video/view/<id>`, HAR 2026-12-11).
+String wildDreamVideoUrl(int id) => '$wildDreamBaseUrl/video/view/$id';
+
+/// Synthetic post-id offset for videos: video ids and artwork
+/// ids overlap on the site (video 178 vs artwork 178), so
+/// video posts live above this offset in the app.
+const int wildDreamVideoIdOffset = 900000000;
+
 /// The canonical WildDream URL of a user's profile.
 String wildDreamUserUrl(String username) =>
     '$wildDreamBaseUrl/user/${Uri.encodeComponent(username)}';
@@ -97,6 +198,13 @@ String wildDreamGalleryUrl(String username) =>
 String wildDreamGalleryPath(String username) =>
     '/art/userpage/gallery/userpagename/'
     '${Uri.encodeComponent(username)}/sort/dateline';
+
+/// The favorites path (no host) for transport reads. The
+/// paged form the site itself links is the query variant
+/// (`/art/userpage/fav?userpagename=<name>&page=N`, HAR
+/// 2026-12-11); this path form is the canonical page.
+String wildDreamFavoritesPath(String username) =>
+    '/art/userpage/fav/userpagename/${Uri.encodeComponent(username)}';
 
 /// A parsed WildDream link: an artwork (`/Art/view/<id>`) or a
 /// user (`/user/<name>`, the gallery path). Links on either
@@ -189,7 +297,7 @@ String wildDreamTagLabel(String tag) {
   return gloss == null ? tag : '$tag · $gloss';
 }
 
-enum WildDreamQueryKind { list, user, post }
+enum WildDreamQueryKind { list, user, post, favorites }
 
 class WildDreamSearchQuery {
   const WildDreamSearchQuery({
@@ -198,6 +306,9 @@ class WildDreamSearchQuery {
     this.username,
     this.postId,
     this.rating,
+    this.sort = 'newest',
+    this.favoriteMe = false,
+    this.typeId,
   });
 
   final WildDreamQueryKind kind;
@@ -214,9 +325,25 @@ class WildDreamSearchQuery {
   /// non-General label is only known on the detail page), so
   /// `rating:q`/`rating:e` cannot filter lists.
   final String? rating;
+
+  /// The index `sort=` value: `newest` (default) or a
+  /// popular window (`popular_week` for `order:rank` /
+  /// `order:popular`; the site's `popular_month` /
+  /// `popular_all` pass through by name). Sort values
+  /// verified in the 2026-12-11 HAR captures.
+  final String sort;
+
+  /// `fav:me`: the signed-in identity's own favorites,
+  /// resolved by the client (the username lives there).
+  final bool favoriteMe;
+
+  /// Index `typeid=` (site nav, HAR 2026-12-11): 1 Drawing,
+  /// 2 Article, 7 Video, 8 Comic. The Gallery chips map
+  /// `type:image`→1, `type:video`→7; null is the mixed index.
+  final int? typeId;
 }
 
-/// Translates the Gallery tag box to WildDream guest reads.
+/// Translates the Gallery tag box to WildDream reads.
 ///
 /// - empty: the art index, newest first (`sort=newest`, no
 ///   keyword — verified live to list the newest works)
@@ -225,18 +352,25 @@ class WildDreamSearchQuery {
 ///   Chinese tags keep their spaces/characters)
 /// - `user:<name>` / `uploader:<name>` / `artist:<name>`:
 ///   that user's gallery (`userpagename/<name>`)
+/// - `fav:<name>` / `fav:me`: that user's favorites page
+///   (`/art/userpage/fav?userpagename=<name>&page=N`); the
+///   own list needs the website session for the heart state,
+///   a public read is attempted without one
 /// - `id:<id>`: one artwork detail
+/// - `order:rank` / `order:popular`: `sort=popular_week`;
+///   `order:popular_week|popular_month|popular_all` by name;
+///   `order:newest` (and anything else) stays newest
 /// - `rating:s` / `-rating:q` / `-rating:e`: Safe filter
 /// - `rating:q` / `rating:e`: readable error (detail-only)
-/// - `fav:...`: favorites need an account this guest source
-///   does not use, so it throws a readable error
-/// - other `key:value` metatags (order:, etc.) are dropped:
-///   the index read is newest-first only (other sort values
-///   were not verified live)
+/// - other `key:value` metatags are dropped
 WildDreamSearchQuery wildDreamSearchQuery(String tags) {
   String? username;
+  String? favoriteUsername;
+  bool favoriteMe = false;
   int? postId;
   String? rating;
+  String sort = 'newest';
+  int? typeId;
   final List<String> words = [];
 
   for (final String raw in tags.trim().split(RegExp(r'\s+'))) {
@@ -253,13 +387,39 @@ WildDreamSearchQuery wildDreamSearchQuery(String tags) {
           .replaceFirst('@', '')
           .trim();
       if (name.isNotEmpty && !name.contains('/')) username = name;
+    } else if (lower.startsWith('fav:')) {
+      final String name = token
+          .substring(token.indexOf(':') + 1)
+          .replaceFirst('@', '')
+          .trim();
+      if (name.toLowerCase() == 'me') {
+        favoriteMe = true;
+        favoriteUsername = null;
+      } else if (name.isNotEmpty && !name.contains('/')) {
+        favoriteMe = false;
+        favoriteUsername = name;
+      } else {
+        throw const WildDreamException(
+          'WildDream favorites need a username: fav:<name> or '
+          'fav:me for your own.',
+        );
+      }
     } else if (lower.startsWith('id:')) {
       postId = int.tryParse(token.substring(3));
-    } else if (lower.startsWith('fav:')) {
-      throw const WildDreamException(
-        'WildDream favorites need an account; this guest source '
-        'cannot read them.',
-      );
+    } else if (lower == 'type:video') {
+      typeId = 7;
+    } else if (lower == 'type:image' || lower == 'type:drawing') {
+      typeId = 1;
+    } else if (lower == 'type:comic') {
+      typeId = 8;
+    } else if (lower.startsWith('order:')) {
+      final String order = lower.substring('order:'.length);
+      sort = switch (order) {
+        'rank' || 'popular' || 'popular_week' => 'popular_week',
+        'popular_month' => 'popular_month',
+        'popular_all' => 'popular_all',
+        _ => 'newest',
+      };
     } else if (lower == 'rating:s' ||
         lower == '-rating:q' ||
         lower == '-rating:e') {
@@ -280,6 +440,16 @@ WildDreamSearchQuery wildDreamSearchQuery(String tags) {
       kind: WildDreamQueryKind.post,
       postId: postId,
       rating: rating,
+      sort: sort,
+    );
+  }
+  if (favoriteMe || favoriteUsername != null) {
+    return WildDreamSearchQuery(
+      kind: WildDreamQueryKind.favorites,
+      username: favoriteUsername,
+      rating: rating,
+      sort: sort,
+      favoriteMe: favoriteMe,
     );
   }
   if (username != null) {
@@ -287,11 +457,14 @@ WildDreamSearchQuery wildDreamSearchQuery(String tags) {
       kind: WildDreamQueryKind.user,
       username: username,
       rating: rating,
+      sort: sort,
     );
   }
   return WildDreamSearchQuery(
     kind: WildDreamQueryKind.list,
     keyword: words.join(' '),
     rating: rating,
+    sort: sort,
+    typeId: typeId,
   );
 }

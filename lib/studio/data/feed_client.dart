@@ -4,8 +4,10 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/data/reddit.dart';
+import 'package:e1547/studio/data/chrome_images.dart';
 import 'package:e1547/studio/data/feed.dart';
 import 'package:e1547/studio/data/feed_parser.dart';
+import 'package:e1547/studio/data/feed_recommendations.dart';
 import 'package:e1547/studio/data/telegram_feed.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
@@ -37,6 +39,19 @@ class FeedClient {
 
   final Dio _dio;
 
+  /// Browser-shaped headers for the one 403 retry (see
+  /// [fetchFeed]): a public feed a host walls off from app
+  /// agents is still a public feed.
+  static const Map<String, String> _browserFeedHeaders = {
+    HttpHeaders.userAgentHeader:
+        'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 '
+        '(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
+    HttpHeaders.acceptHeader:
+        'application/rss+xml, application/atom+xml, '
+        'application/xml;q=0.9, text/xml;q=0.8, */*;q=0.5',
+    HttpHeaders.acceptLanguageHeader: 'en-US,en;q=0.9',
+  };
+
   /// Pacing wait between Telegram preview requests (test seam).
   final Future<void> Function(Duration) _telegramDelay;
 
@@ -48,11 +63,14 @@ class FeedClient {
   DateTime? _telegramLastStart;
 
   Future<FeedParseResult> fetchFeed(String url, {bool nsfw = false}) async {
+    // Stored OpenRSS Archive.org subscriptions read the native
+    // IA RSS instead (the OpenRSS route errors on device).
+    url = nativeInternetArchiveFeedUrl(url);
     final String? telegramChannel = telegramChannelFromFeedUrl(url);
     if (telegramChannel != null) {
       return _fetchTelegram(url, telegramChannel, nsfw: nsfw);
     }
-    final Response<String> response;
+    Response<String> response;
     try {
       // Reddit's native Atom feeds wall off app/bot agents and
       // rate-limit per address: present a browser agent, like
@@ -66,21 +84,43 @@ class FeedClient {
               )
             : null,
       );
-    } on DioException catch (error) {
-      if (isRedditHost(Uri.tryParse(url)?.host ?? '')) {
-        final int? code = error.response?.statusCode;
-        if (code == 404 || code == 403) {
-          throw const FeedParseException(redditRssEndedHelp);
-        }
-        if (code == 429) {
-          throw const FeedParseException(
-            'Reddit rate-limited the feed fetch (HTTP 429). '
-            'Its RSS/Atom feeds ended on 13 Nov 2026, so waiting '
-            'will not restore this subreddit feed.',
-          );
-        }
+      if (!reddit && response.statusCode == 403) {
+        // Some WordPress hosts (Dogpatch Press, phone evidence
+        // 2026-12-11) 403 the app agent while serving the same
+        // public RSS to a browser: retry once as one, with the
+        // Accept a feed reader sends.
+        response = await _dio.get<String>(
+          url,
+          options: Options(headers: _browserFeedHeaders),
+        );
       }
-      throw FeedParseException(_readableError(url, error));
+    } on DioException catch (error) {
+      if (!isRedditHost(Uri.tryParse(url)?.host ?? '') &&
+          error.response?.statusCode == 403) {
+        try {
+          response = await _dio.get<String>(
+            url,
+            options: Options(headers: _browserFeedHeaders),
+          );
+        } on DioException catch (retryError) {
+          throw FeedParseException(_readableError(url, retryError));
+        }
+      } else {
+        if (isRedditHost(Uri.tryParse(url)?.host ?? '')) {
+          final int? code = error.response?.statusCode;
+          if (code == 404 || code == 403) {
+            throw const FeedParseException(redditRssEndedHelp);
+          }
+          if (code == 429) {
+            throw const FeedParseException(
+              'Reddit rate-limited the feed fetch (HTTP 429). '
+              'Its RSS/Atom feeds ended on 13 Nov 2026, so waiting '
+              'will not restore this subreddit feed.',
+            );
+          }
+        }
+        throw FeedParseException(_readableError(url, error));
+      }
     }
     // A stubbed or misbehaving client can resolve a non-2xx
     // response instead of throwing for it — check the status
@@ -105,7 +145,48 @@ class FeedClient {
         (result.title ?? '').trim().toLowerCase() == 'not found') {
       throw const FeedParseException(redditRssEndedHelp);
     }
-    return result;
+    return _enrichMissingCovers(result);
+  }
+
+  /// Items whose feed carries no cover image (Canterlot Comics'
+  /// text-only RSS: the comic page only exists on the article
+  /// page) get one from their article: og:image, else the first
+  /// content image that is not chrome/a flag. Bounded to the
+  /// first 12 coverless items, four at a time; a page that
+  /// cannot be read leaves the item coverless, never an error.
+  Future<FeedParseResult> _enrichMissingCovers(FeedParseResult result) async {
+    final List<int> missing = [
+      for (int i = 0; i < result.items.length && i < 24; i++)
+        if (result.items[i].imageUrl == null) i,
+    ].take(12).toList();
+    if (missing.isEmpty) return result;
+    final List<FeedItem> items = List.of(result.items);
+    for (int start = 0; start < missing.length; start += 4) {
+      await Future.wait([
+        for (final int index in missing.skip(start).take(4))
+          () async {
+            try {
+              final Response<String> page = await _dio.get<String>(
+                items[index].link,
+              );
+              final int? status = page.statusCode;
+              if (status != null && (status < 200 || status >= 300)) return;
+              final String? cover =
+                  extractArticleImageUrl(page.data ?? '', items[index].link) ??
+                  extractFirstArticleImageUrl(
+                    page.data ?? '',
+                    items[index].link,
+                  );
+              if (cover != null) {
+                items[index] = items[index].copyWith(imageUrl: cover);
+              }
+            } on Object catch (_) {
+              // Coverless stays coverless.
+            }
+          }(),
+      ]);
+    }
+    return FeedParseResult(title: result.title, items: items);
   }
 
   Future<FeedParseResult> _fetchTelegram(
@@ -231,7 +312,10 @@ class FeedClient {
         title: placeholderTitle
             ? (extractArticleTitle(pageHtml) ?? item.title)
             : item.title,
-        imageUrl: item.imageUrl ?? extractArticleImageUrl(pageHtml, item.link),
+        imageUrl:
+            item.imageUrl ??
+            extractArticleImageUrl(pageHtml, item.link) ??
+            extractFirstArticleImageUrl(pageHtml, item.link),
         content: body,
         isExcerpt: false,
       );
@@ -589,10 +673,17 @@ void _normalizeArticleImages(dom.Element root) {
           img.attributes['data-original']?.trim() ??
           img.attributes['data-lazy-src']?.trim();
     }
-    if ((src == null || src.isEmpty) &&
-        (img.attributes['srcset']?.trim().isNotEmpty ?? false)) {
-      src = img.attributes['srcset']!.trim().split(RegExp(r'\s+')).first;
-    }
+    // srcset: the largest candidate, not the first (the first
+    // is usually the small thumbnail — a comic page rendered
+    // tiny and blurry, Canterlot Comics).
+    final String? srcsetLargest = _largestSrcsetUrl(img.attributes['srcset']);
+    if (srcsetLargest != null) src = srcsetLargest;
+    // A thumbnail wrapped in a link to the full image file:
+    // show the full image, not the thumbnail.
+    final String? href = img.parent?.localName == 'a'
+        ? img.parent?.attributes['href']?.trim()
+        : null;
+    if (href != null && _isImageFileUrl(href)) src = href;
     if (src != null && src.isNotEmpty && !src.startsWith('data:')) {
       img.attributes['src'] = src;
     }
@@ -702,4 +793,68 @@ String? extractArticleImageUrl(String pageHtml, String itemLink) {
       ?.trim();
   if (og == null || og.isEmpty) return null;
   return Uri.tryParse(itemLink)?.resolve(og).toString() ?? og;
+}
+
+bool _isImageFileUrl(String url) => RegExp(
+  r'\.(?:jpe?g|png|gif|webp|avif|bmp)(?:[?#]|$)',
+  caseSensitive: false,
+).hasMatch(url);
+
+/// The largest URL of a srcset (`url 320w, url 1024w` or
+/// `url 1x, url 2x`), or null when it carries none.
+String? _largestSrcsetUrl(String? srcset) {
+  if (srcset == null || srcset.trim().isEmpty) return null;
+  String? best;
+  double bestSize = -1;
+  for (final String candidate in srcset.split(',')) {
+    final List<String> parts = candidate.trim().split(RegExp(r'\s+'));
+    if (parts.isEmpty || parts.first.isEmpty) continue;
+    double size = 0;
+    if (parts.length > 1) {
+      size = double.tryParse(parts[1].replaceAll(RegExp(r'[wx]$'), '')) ?? 0;
+    }
+    if (size >= bestSize) {
+      bestSize = size;
+      best = parts.first;
+    }
+  }
+  return best;
+}
+
+/// The first content image of an article page — not chrome, not
+/// a language flag/icon, not a tiny inline image — resolved
+/// against the article URL, preferring the full image a
+/// thumbnail links to and the largest srcset candidate. This is
+/// the comic page on a Canterlot Comics news article, whose RSS
+/// carries no image at all.
+String? extractFirstArticleImageUrl(String pageHtml, String itemLink) {
+  if (pageHtml.trim().isEmpty) return null;
+  final dom.Document document = html_parser.parse(pageHtml);
+  final dom.Element? scope =
+      document.querySelector('article') ??
+      document.querySelector('main') ??
+      document.body;
+  if (scope == null) return null;
+  for (final dom.Element img in scope.querySelectorAll('img')) {
+    final int? width = int.tryParse(img.attributes['width'] ?? '');
+    final int? height = int.tryParse(img.attributes['height'] ?? '');
+    if ((width != null && width <= 64) || (height != null && height <= 64)) {
+      continue;
+    }
+    String? src =
+        _largestSrcsetUrl(img.attributes['srcset']) ??
+        img.attributes['src']?.trim() ??
+        img.attributes['data-src']?.trim() ??
+        img.attributes['data-original']?.trim();
+    final String? href = img.parent?.localName == 'a'
+        ? img.parent?.attributes['href']?.trim()
+        : null;
+    if (href != null && _isImageFileUrl(href)) src = href;
+    if (src == null || src.isEmpty || src.startsWith('data:')) continue;
+    final String resolved =
+        Uri.tryParse(itemLink)?.resolve(src).toString() ?? src;
+    if (isChromeImageUrl(resolved)) continue;
+    return resolved;
+  }
+  return null;
 }

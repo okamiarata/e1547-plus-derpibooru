@@ -361,6 +361,12 @@ Future<List<FeedItem>> _fetchPixivFeed({
             // Personal stacc has no guest equivalent; only
             // Everyone may use the interceptor's guest retry.
             if (!guestOk) 'pixivNoGuestFallback': true,
+            // Explicit cookie (stripped/guest retry) must not be
+            // re-scoped from the stored jar by the family
+            // interceptor — that restored the transport
+            // clearance and every variant stayed bot-checked
+            // (phone 2026-12-11, Everyone included).
+            if (cookieOverride != null) 'pixivTransportRetry': true,
           },
           validateStatus: (status) => status != null && status < 500,
         ),

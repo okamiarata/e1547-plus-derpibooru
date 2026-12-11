@@ -438,6 +438,12 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
             pageHtml: html,
             pageUrl: url,
           );
+        } else if (isWildDreamHost(host)) {
+          ready = wildDreamCaptureSessionReady(
+            cookies: byName,
+            pageHtml: html,
+            pageUrl: url,
+          );
         } else if (isCustomHostWebsiteSessionHost(host) ||
             isSoFurryHost(host) ||
             isTailspaceHost(host) ||
@@ -754,6 +760,16 @@ List<String> captureUrlsForHost(String host, {String? currentUrl}) {
         ? 'https://$bare'
         : 'https://www.$bare';
     if (!urls.contains(other)) urls.insert(0, other);
+  }
+  if (isWildDreamHost(host)) {
+    // Sign-in lives on link.wilddream.net and lands on www:
+    // harvest both (identity origin last, so its cookies win
+    // on a clash), never the mirror or wherever the user
+    // navigates next.
+    if (!urls.contains('https://link.wilddream.net')) {
+      urls.insert(0, 'https://link.wilddream.net');
+    }
+    return urls;
   }
   if (isCustomHostWebsiteSessionHost(host) ||
       isSoFurryHost(host) ||

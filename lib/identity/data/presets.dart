@@ -79,9 +79,10 @@ class SourcePreset {
   /// FurForge, FurTrack). Deliberately no preset entries below.
   bool get isCustomHostGallery => isCustomHostGalleryHost(host);
 
-  /// Whether the site is WildDream Art (read-only, guest-only:
-  /// HTML art index/search/galleries/details, all-ages; reads
-  /// fall back from www to the static mirror host).
+  /// Whether the site is WildDream Art (HTML art
+  /// index/search/galleries/favorites/details, all-ages;
+  /// guest complete, optional website session for favorites;
+  /// guest reads fall back from www to the static mirror).
   bool get isWildDream => isWildDreamHost(host);
 
   /// Whether the site is SoFurry (official preset:
@@ -162,11 +163,13 @@ const List<SourcePreset> sourcePresets = [
   // Fursuit Database temporarily discarded 2026-12-07 (HTTP
   // 403 on device): no preset/recommendation, existing
   // identities and data are kept.
-  // WildDream Art is read-only and guest-only: the art index,
-  // keyword/tag search, artist galleries and artwork details
-  // are plain HTML, the site is all-ages, and there is no
-  // sign-in. Reads try www first and fall back to the
-  // static.zjuapa.com mirror (www walls some networks). See
+  // WildDream Art: the art index, keyword/tag search, artist
+  // galleries, favorites and artwork details are plain HTML
+  // and the site is all-ages. Guest is complete; the
+  // optional sign-in is a website session (no API key)
+  // unlocking favorites. Guest reads try www first and fall
+  // back to the static.zjuapa.com mirror (www walls some
+  // networks); the session only ever travels to www. See
   // WILDDREAM.md.
   SourcePreset(name: 'WildDream Art', host: 'https://www.wilddream.net'),
   // SoFurry is an official preset: reads use the site's JSON

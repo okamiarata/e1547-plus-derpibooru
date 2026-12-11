@@ -59,6 +59,98 @@ String sanitizeFeedHtml(String html) {
     RegExp(r'''(href|src)\s*=\s*(["'])\s*javascript:''', caseSensitive: false),
     (match) => '${match.group(1)}=${match.group(2)}blocked:',
   );
+  // A thumbnail wrapped in a link to the full image file shows
+  // the full image (a comic page at thumbnail size is unreadable
+  // — Canterlot Comics), and a srcset shows its largest
+  // candidate instead of the small first one.
+  result = result.replaceAllMapped(
+    RegExp(
+      r'''<a\b[^>]*href=["']([^"']+\.(?:jpe?g|png|gif|webp|avif|bmp)(?:[?#][^"']*)?)["'][^>]*>\s*(<img\b[^>]*>)''',
+      caseSensitive: false,
+    ),
+    (match) {
+      final String img = match
+          .group(2)!
+          .replaceAllMapped(
+            RegExp(r'''src\s*=\s*(["'])[^"']*\1''', caseSensitive: false),
+            (src) => 'src="${match.group(1)}"',
+          );
+      return '<a href="${match.group(1)}">$img';
+    },
+  );
+  result = result.replaceAllMapped(
+    RegExp(r'<img\b[^>]*>', caseSensitive: false),
+    (match) {
+      String tag = match.group(0)!;
+      final String? srcset = RegExp(
+        r'''srcset\s*=\s*["']([^"']+)["']''',
+        caseSensitive: false,
+      ).firstMatch(tag)?.group(1);
+      if (srcset != null) {
+        String? best;
+        double bestSize = -1;
+        for (final String candidate in srcset.split(',')) {
+          final List<String> parts = candidate.trim().split(RegExp(r'\s+'));
+          if (parts.isEmpty || parts.first.isEmpty) continue;
+          final double size = parts.length > 1
+              ? double.tryParse(parts[1].replaceAll(RegExp(r'[wx]$'), '')) ?? 0
+              : 0;
+          if (size >= bestSize) {
+            bestSize = size;
+            best = parts.first;
+          }
+        }
+        if (best != null) {
+          tag = tag.replaceAllMapped(
+            RegExp(r'''src\s*=\s*(["'])[^"']*\1''', caseSensitive: false),
+            (src) => 'src="$best"',
+          );
+        }
+      }
+      // Language flags / inline icons render inline-small, never
+      // full-width (Canterlot Comics' Spanish flag filled the
+      // screen): a tiny width/height attribute or a flag/icon
+      // path marks them, whatever their natural file size.
+      final String src =
+          RegExp(
+            r'''src\s*=\s*["']([^"']+)["']''',
+            caseSensitive: false,
+          ).firstMatch(tag)?.group(1) ??
+          '';
+      final int? width = int.tryParse(
+        RegExp(
+              r'''width\s*=\s*["']?(\d+)''',
+              caseSensitive: false,
+            ).firstMatch(tag)?.group(1) ??
+            '',
+      );
+      final int? height = int.tryParse(
+        RegExp(
+              r'''height\s*=\s*["']?(\d+)''',
+              caseSensitive: false,
+            ).firstMatch(tag)?.group(1) ??
+            '',
+      );
+      final bool inlineIcon =
+          (width != null && width <= 64) ||
+          (height != null && height <= 64) ||
+          RegExp(
+            r'/(flags?|icons?|emoji)/|/(flag|icon)[-_]',
+            caseSensitive: false,
+          ).hasMatch(src);
+      if (inlineIcon) {
+        tag = tag.replaceAll(
+          RegExp(r'''\sstyle\s*=\s*["'][^"']*["']''', caseSensitive: false),
+          '',
+        );
+        tag = tag.replaceFirst(
+          RegExp(r'<img', caseSensitive: false),
+          '<img class="inline-icon"',
+        );
+      }
+      return tag;
+    },
+  );
   return result;
 }
 
@@ -152,6 +244,10 @@ String buildFeedReaderHtml({
   html.write('.meta{color:${_hex(muted)};font-size:13px;margin:0 0 16px;}');
   html.write('img,video,iframe{max-width:100%;height:auto;}');
   html.write('img{display:block;margin:12px auto;border-radius:8px;}');
+  html.write(
+    'img.inline-icon{display:inline-block;width:24px;height:auto;'
+    'margin:0 4px;vertical-align:middle;border-radius:2px;}',
+  );
   html.write('video,audio{width:100%;}');
   html.write(
     '.media{margin:0 0 16px;}'

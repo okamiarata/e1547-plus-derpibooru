@@ -359,7 +359,8 @@ List<String> _jsonImageCandidates(
     }
   }
   for (final String url in _allImageUrls(contentHtml)) {
-    if (!isChromeImageUrl(url)) candidates.add(url);
+    if (isChromeImageUrl(url)) continue;
+    candidates.add(url);
   }
   return candidates;
 }
@@ -462,6 +463,7 @@ List<FeedItem> _sorted(List<FeedItem> items) {
   final List<String> imageCandidates = _imageUrlCandidates(
     item,
     encoded ?? description,
+    baseUrl: link,
   );
   return (
     item: FeedItem(
@@ -507,7 +509,11 @@ List<FeedItem> _sorted(List<FeedItem> items) {
   final DateTime? published = _parseDate(
     _text(_child(entry, 'published')) ?? _text(_child(entry, 'updated')),
   );
-  final List<String> imageCandidates = _imageUrlCandidates(entry, contentRaw);
+  final List<String> imageCandidates = _imageUrlCandidates(
+    entry,
+    contentRaw,
+    baseUrl: link,
+  );
   return (
     item: FeedItem(
       title: title.trim(),
@@ -833,7 +839,11 @@ String? _mediaUrl(XmlElement element) {
 /// video thumbnail — YouTube's `media:thumbnail` is 480x360 —
 /// passes both rules and stays the cover. Chrome URLs
 /// ([isChromeImageUrl]) never become candidates at any step.
-List<String> _imageUrlCandidates(XmlElement element, String? contentHtml) {
+List<String> _imageUrlCandidates(
+  XmlElement element,
+  String? contentHtml, {
+  String? baseUrl,
+}) {
   final List<String> candidates = [];
   for (final XmlElement thumbnail in _descendants(element, 'thumbnail')) {
     final String? url = thumbnail.getAttribute('url');
@@ -882,7 +892,13 @@ List<String> _imageUrlCandidates(XmlElement element, String? contentHtml) {
     }
   }
   for (final String url in _allImageUrls(contentHtml)) {
-    if (!isChromeImageUrl(url)) candidates.add(url);
+    if (isChromeImageUrl(url)) continue;
+    // Relative content images resolve against the article URL:
+    // the card has no <base> tag like the reader, so a relative
+    // cover simply failed to load (Canterlot Comics).
+    final String resolved =
+        Uri.tryParse(baseUrl ?? '')?.resolve(url).toString() ?? url;
+    candidates.add(resolved);
   }
   return candidates;
 }
@@ -890,10 +906,37 @@ List<String> _imageUrlCandidates(XmlElement element, String? contentHtml) {
 /// Every `<img src>` in an HTML string, in document order.
 List<String> _allImageUrls(String? html) {
   if (html == null) return const [];
-  return RegExp(
-    '<img[^>]+src=["\']([^"\']+)["\']',
+  final List<String> urls = [];
+  for (final RegExpMatch match in RegExp(
+    '<img[^>]*>',
     caseSensitive: false,
-  ).allMatches(html).map((match) => match.group(1)!).toList();
+  ).allMatches(html)) {
+    final String tag = match.group(0)!;
+    // Inline icons/flags carry a tiny width/height: not covers.
+    final int? width = int.tryParse(
+      RegExp(
+            r'''width\s*=\s*["']?(\d+)''',
+            caseSensitive: false,
+          ).firstMatch(tag)?.group(1) ??
+          '',
+    );
+    final int? height = int.tryParse(
+      RegExp(
+            r'''height\s*=\s*["']?(\d+)''',
+            caseSensitive: false,
+          ).firstMatch(tag)?.group(1) ??
+          '',
+    );
+    if ((width != null && width <= 64) || (height != null && height <= 64)) {
+      continue;
+    }
+    final String? src = RegExp(
+      '<img[^>]+src=["\']([^"\']+)["\']',
+      caseSensitive: false,
+    ).firstMatch(tag)?.group(1);
+    if (src != null) urls.add(src);
+  }
+  return urls;
 }
 
 String _decodeEntities(String text) {

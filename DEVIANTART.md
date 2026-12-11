@@ -70,7 +70,7 @@ keeps working.
 
 | Query / page | Signed in | Guest |
 |---|---|---|
-| Empty (home) | `browse/newest` (`q=`), falling back to `browse/popular` if it answers "Api endpoint not found." (Okami's phone, 2026-12-11) | new/general RSS |
+| Empty (home) | `browse/newest` (`q=`), then `browse/popular`, then new/general RSS — both browse routes answer "Api endpoint not found." on Okami's phone (2026-12-11; All failed, Image/RSS loaded) | new/general RSS |
 | Hot (`order:rank`) | `browse/deviantsyouwatch` (watched feed) | honest sign-in error |
 | `user:<name>` | `gallery/all` | gallery RSS |
 | `fav:<name>` / Favorites | `collections/all` | honest sign-in error |
@@ -107,3 +107,20 @@ feed shapes, and a real Sta.sh upload. The parsers, PKCE,
 token refresh, guards and upload mapping are covered by local
 tests against a stand-in server; DeviantArt itself can only be
 proven on Okami's phone/account.
+
+## HAR 2026-12-11 (status / literature-mobile / journal)
+
+Three sanitized HARs (no Cookie/Set-Cookie/Authorization):
+`/search/status-updates?q=twilight`,
+`/search?q=literature+twilight` (mobile) and
+`/search/journals?q=twilight`, each opening one result.
+They confirm the website semantics already mapped: normal
+literature is the all-search scoped by the `literature`
+term, journals and status updates are their own search
+categories, and results paginate by cursor. The internal
+`_puppy` JSON behind those pages is deliberately not
+adopted (session/CSRF web internals); story search stays
+official-API literature + journal RSS supplement, and
+status updates keep their existing website-search mapping.
+The served search HTML carries no deviation anchors, so
+there is no guest-HTML fallback to add.

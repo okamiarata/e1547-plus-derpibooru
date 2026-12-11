@@ -177,6 +177,28 @@ class RedditDesktopSessionCapturePage extends DesktopSessionCapturePage {
       );
 }
 
+/// The desktop capture page for WildDream: sign-in on the
+/// site's own login page; guest browsing needs none, the
+/// session unlocks favorites. Confirm stays opaque until
+/// the signed-in nav proves the login, saving is manual.
+class WildDreamDesktopSessionCapturePage extends DesktopSessionCapturePage {
+  WildDreamDesktopSessionCapturePage({super.key, required super.identity})
+    : super(
+        signInUrl: wildDreamLoginUrl,
+        sessionCookieNames: const {},
+        instructions:
+            'Sign in on WildDream itself in the browser window '
+            'that just opened. When the Confirm button lights '
+            'up, tap it to save the session. Nothing is saved '
+            'automatically.',
+        notSignedInMessage:
+            'No WildDream website session found yet — sign in '
+            'on the website first, then tap Confirm.',
+        saveSession: saveCustomHostDesktopWebSession,
+        expectedUsername: identity.username,
+      );
+}
+
 /// The desktop capture page for a manually added Custom Host
 /// with an optional website session. Sign-in starts on the
 /// site's home page (login paths are not guessed); the user
@@ -276,6 +298,13 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
     }
     if (isPhilomenaHost(widget.identity.host)) {
       return philomenaCaptureSessionReady(
+        cookies: _cookies,
+        pageHtml: html,
+        pageUrl: _pageUrl,
+      );
+    }
+    if (isWildDreamHost(widget.identity.host)) {
+      return wildDreamCaptureSessionReady(
         cookies: _cookies,
         pageHtml: html,
         pageUrl: _pageUrl,
@@ -779,6 +808,7 @@ Future<bool> saveDesktopWebSession({
   if (isCustomHostWebsiteSessionHost(identity.host) ||
       isFListHost(identity.host) ||
       isTailspaceHost(identity.host) ||
+      isWildDreamHost(identity.host) ||
       isSoFurryHost(identity.host)) {
     return cookies.isNotEmpty || encodedStorage != null;
   }

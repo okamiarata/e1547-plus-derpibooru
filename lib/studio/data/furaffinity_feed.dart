@@ -47,10 +47,12 @@ import 'package:flutter/material.dart';
 /// (never fetched as RSS — `FeedsPage` branches on it), title
 /// 'FurAffinity', category `FeedCategory.general`. Its items are
 /// never stored — only the cursors are (table `fa_feed_state`).
-/// Items carry `published: null`: list figures carry no date, so
-/// the merged stream orders them by submission id desc instead
-/// (see [furAffinitySubmissionIdFromLink] and the `_mergedItems`
-/// tiebreak in `feeds.dart`). Liking / quick-save works exactly
+/// Items carry the submission date encoded in the list
+/// thumbnail URL (`<id>@200-<unix>.jpg` — the same timestamp the
+/// submission page serves as its Posted `data-time`, verified
+/// against the view fixture), so cards show a real date and the
+/// merged stream orders chronologically; the submission-id
+/// tiebreak in `feeds.dart` only covers thumbs without one. Liking / quick-save works exactly
 /// like RSS items: the mark key is the submission link.
 
 /// The virtual URL of the FurAffinity feed subscription. It is
@@ -93,13 +95,35 @@ int? furAffinitySubmissionIdFromLink(String link) {
 String furAffinityUpscaleThumbnail(String url) =>
     url.replaceFirst('@200-', '@600-');
 
+/// The submission date encoded in a FurAffinity thumbnail URL
+/// (`t.furaffinity.net/<id>@200-<unix>.jpg`), or null when the
+/// URL carries no plausible timestamp. The encoded value is the
+/// submission's Posted time (the detail page's `data-time`).
+DateTime? furAffinityThumbnailDate(String? url) {
+  if (url == null) return null;
+  final RegExpMatch? match = RegExp(
+    r't\.furaffinity\.net/\d+@\d+-(\d{9,10})(?:\.|$)',
+  ).firstMatch(url);
+  final int? seconds = int.tryParse(match?.group(1) ?? '');
+  if (seconds == null) return null;
+  final DateTime date = DateTime.fromMillisecondsSinceEpoch(
+    seconds * 1000,
+    isUtc: true,
+  );
+  // FurAffinity launched in 2005; anything outside a sane window
+  // is some other number in the URL, not a date.
+  if (date.year < 2005 ||
+      date.isAfter(DateTime.now().add(const Duration(days: 2)))) {
+    return null;
+  }
+  return date;
+}
+
 /// A FurAffinity list post as a feed item: the submission title,
-/// the submission page link, the `@600` thumbnail, no date
-/// (figures carry none — see the file doc), kind `article`,
-/// no tags (figures carry none). The summary names the author:
-/// the card shows no author otherwise. The kind, tags and date
-/// ride the `FeedItem` defaults (`article`, `[]`, null) — they
-/// are the conversion, not omissions.
+/// the submission page link, the `@600` thumbnail, the date
+/// encoded in that thumbnail (see [furAffinityThumbnailDate]),
+/// kind `article`, no tags (figures carry none). The summary
+/// names the author: the card shows no author otherwise.
 FeedItem furAffinityPostToFeedItem(Post post) {
   final String title = post.description.trim();
   final String? author = post.uploaderName;
@@ -110,6 +134,9 @@ FeedItem furAffinityPostToFeedItem(Post post) {
     imageUrl: post.sample == null
         ? null
         : furAffinityUpscaleThumbnail(post.sample!),
+    published: post.createdAt.millisecondsSinceEpoch > 0
+        ? post.createdAt
+        : furAffinityThumbnailDate(post.sample ?? post.preview),
     feedTitle: furAffinityFeedTitle,
     feedUrl: furAffinityFeedUrl,
   );

@@ -14,7 +14,9 @@ import 'package:like_button/like_button.dart';
 /// can only fail; Tailspace is the Custom Host exception because
 /// its like/save toggle is implemented. F-List's heart is the
 /// character bookmark (Okami, 2026-12-11 — no separate Bookmark
-/// button, but the heart itself must show).
+/// button, but the heart itself must show). WildDream's heart
+/// is its favorite toggle (website session; guest taps get
+/// the sign-in hint instead of a silent failure).
 bool supportsPostFavorite(String host) =>
     !isTwitterHost(host) &&
     !isYerfHost(host) &&
@@ -22,8 +24,7 @@ bool supportsPostFavorite(String host) =>
     !isAnthroArtHost(host) &&
     !isFursuitDbHost(host) &&
     !isFurPicHost(host) &&
-    !isCustomHostGalleryHost(host) &&
-    !isWildDreamHost(host);
+    !isCustomHostGalleryHost(host);
 
 class LikeDisplay extends StatelessWidget {
   const LikeDisplay({super.key, required this.post});
@@ -169,6 +170,20 @@ class FavoriteButton extends StatelessWidget {
               color: isLiked ? Colors.pinkAccent : IconTheme.of(context).color,
             ),
             onTap: (isLiked) async {
+              if (isWildDreamHost(client.identity.host) &&
+                  !hasWildDreamSession(client.identity.headers)) {
+                messenger.showSnackBar(
+                  const SnackBar(
+                    duration: Duration(seconds: 3),
+                    content: Text(
+                      'Sign in to WildDream (Edit account) and '
+                      'connect the website session to favorite '
+                      'posts. Guest browsing keeps working.',
+                    ),
+                  ),
+                );
+                return isLiked;
+              }
               if (isBlueskyHost(client.identity.host) &&
                   blueskySessionFromHeaders(client.identity.headers) == null) {
                 messenger.showSnackBar(
@@ -222,8 +237,7 @@ class FavoriteButton extends StatelessWidget {
                   !isTailspaceHost(client.identity.host) &&
                   (isAnthroArtHost(client.identity.host) ||
                       isFursuitDbHost(client.identity.host) ||
-                      isReadOnlyCustomHostGalleryHost(client.identity.host) ||
-                      isWildDreamHost(client.identity.host))) {
+                      isReadOnlyCustomHostGalleryHost(client.identity.host))) {
                 messenger.showSnackBar(
                   SnackBar(
                     duration: const Duration(seconds: 3),
@@ -244,9 +258,6 @@ class FavoriteButton extends StatelessWidget {
                           : isSoFurryHost(client.identity.host)
                           ? 'SoFurry likes are read-only in the app; '
                                 'like it on SoFurry instead.'
-                          : isWildDreamHost(client.identity.host)
-                          ? 'WildDream favorites need an account; '
-                                'this guest source is read-only.'
                           : 'anthro.art favorites need an account; '
                                 'this guest source is read-only.',
                     ),
@@ -267,6 +278,7 @@ class FavoriteButton extends StatelessWidget {
                         isSoFurryHost(client.identity.host) ||
                         isTailspaceHost(client.identity.host) ||
                         isFListHost(client.identity.host) ||
+                        isWildDreamHost(client.identity.host) ||
                         isBoothHost(client.identity.host))
                     ? ''
                     : switch (error) {
@@ -274,6 +286,7 @@ class FavoriteButton extends StatelessWidget {
                           message?.toString() ?? '',
                         DeviantArtException(:final message) => message,
                         BoothException(:final message) => message,
+                        WildDreamException(:final message) => message,
                         FormatException(:final message) => message,
                         DioException(:final message) => message ?? '',
                         _ => '',
