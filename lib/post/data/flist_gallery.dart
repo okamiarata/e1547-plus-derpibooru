@@ -28,6 +28,10 @@ import 'package:html/parser.dart' show parse;
 /// - `kink:<words>` / `custom_fetish:<words>` builds the
 ///   site's kink field `(custom_fetish: (<words>))` (HAR
 ///   flist-gallery-kink 2026-12-10).
+/// - `gender:<words>` and `sexuality:<words>` /
+///   `orientation:<words>` build the profile infotag fields
+///   `(gender: (<words>))` / `(orientation: (<words>))`, the
+///   same field shape as name/custom_fetish.
 /// - Advanced syntax (field colon / grouping) passes through
 ///   unchanged, like Characters search.
 /// - Plain words search the Name field, exactly like
@@ -61,6 +65,17 @@ String? fListGallerySearchQuery(String tags) {
     final String name = artist.group(1)!.replaceAll('_', ' ').trim();
     return '(name: (${_escapeFListName(name)}))';
   }
+  final RegExpMatch? profileField = RegExp(
+    r'^(gender|sexuality|orientation):\s*\(?(.+?)\)?$',
+    caseSensitive: false,
+  ).firstMatch(joined);
+  if (profileField != null) {
+    final String field = profileField.group(1)!.toLowerCase() == 'gender'
+        ? 'gender'
+        : 'orientation';
+    final String words = profileField.group(2)!.replaceAll('_', ' ').trim();
+    return '($field: (${_escapeFListName(words)}))';
+  }
   final RegExpMatch? kink = RegExp(
     r'^(?:kink|custom_fetish):\s*\(?(.+?)\)?$',
     caseSensitive: false,
@@ -75,6 +90,58 @@ String? fListGallerySearchQuery(String tags) {
 
 String _escapeFListName(String name) =>
     name.replaceAllMapped(RegExp(r'[:()]'), (match) => '\\${match.group(0)}');
+
+/// The user named by a Gallery Favorites query (`fav:<user>`),
+/// or null for any other query. F-List favorites are bookmarked
+/// characters, read from getBookmarks.json with the saved
+/// session — never a character-name search for `fav:...`.
+String? fListFavoritesUser(String tags) {
+  final List<String> tokens = tags
+      .split(RegExp(r'\s+'))
+      .where((token) => token.isNotEmpty)
+      .toList();
+  for (final String token in tokens) {
+    final RegExpMatch? match = RegExp(
+      r'^fav:(.+)$',
+      caseSensitive: false,
+    ).firstMatch(token);
+    if (match != null) {
+      return match.group(1)!.replaceAll('_', ' ').trim();
+    }
+  }
+  return null;
+}
+
+/// Bookmarked character ids from one getBookmarks.json
+/// response (same endpoint Characters sources uses; entries
+/// carry `character_id`, display `name`, `friendlyname`).
+List<String> fListBookmarkCharacterIds(Object? data) {
+  if (data is! Map) {
+    throw UnsupportedError(
+      'F-List bookmarks answered with an unreadable response. '
+      'Reconnect the F-List website session in Characters '
+      'sources and try again.',
+    );
+  }
+  final String error = '${data['error'] ?? ''}'.trim();
+  if (error.isNotEmpty) {
+    throw UnsupportedError(
+      'F-List bookmarks need the saved website session. '
+      'Reconnect the F-List website session in Characters '
+      'sources and try again.',
+    );
+  }
+  final List<dynamic> characters =
+      data['characters'] as List<dynamic>? ?? const [];
+  final List<String> ids = [];
+  final Set<String> seen = {};
+  for (final dynamic entry in characters) {
+    if (entry is! Map) continue;
+    final String id = '${entry['character_id'] ?? entry['id'] ?? ''}'.trim();
+    if (id.isNotEmpty && seen.add(id)) ids.add(id);
+  }
+  return ids;
+}
 
 /// Character ids from one searchCharacters2.json response.
 List<String> fListGalleryCharacterIds(Object? data) {

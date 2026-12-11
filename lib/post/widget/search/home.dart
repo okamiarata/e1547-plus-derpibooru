@@ -30,6 +30,14 @@ class HomePage extends StatelessWidget {
       );
     }
     final client = context.watch<Client>();
+    final String storedHomeTags = client.traits.value.homeTags;
+    // Existing Tailspace identities were created with empty
+    // home tags, which read merged browse defaults instead of
+    // the sectioned index and made Home look like Hot.
+    final String homeTags =
+        isTailspaceHost(client.identity.host) && storedHomeTags.trim().isEmpty
+        ? 'tailspace:home'
+        : storedHomeTags;
     // Twitter has no home feed and no "everything" search: the
     // home page is the trends list (tapping one searches it).
     if (isTwitterHost(client.identity.host)) {
@@ -40,12 +48,11 @@ class HomePage extends StatelessWidget {
         create: (_) => PostFilter(client),
         keys: (_) => [client],
         child: ChangeNotifierProvider(
-          create: (_) => PostParamsController(
-            initial: PostParams(tags: client.traits.value.homeTags),
-          ),
+          create: (_) =>
+              PostParamsController(initial: PostParams(tags: homeTags)),
           builder: (context, _) => ChangeNotifierProvider(
             create: (_) => GalleryContentTypeController(
-              galleryContentTypeFromTags(client.traits.value.homeTags),
+              galleryContentTypeFromTags(homeTags),
             ),
             child: SubValueListener(
               listenable: context.watch<PostParamsController>(),

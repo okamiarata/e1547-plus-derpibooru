@@ -83,8 +83,28 @@ List endpoints that paginate by URL (favorites, gallery, scraps,
 feed) are fetched by a URL-chain walker (`_faPagedList`): each
 page's "Next" form action (which carries a server-side id token)
 is cached per page number, and a requested page walks forward from
-the highest cached page. Search pages paginate by the `page`
-parameter instead.
+the highest cached page. Search pagination has two contracts (phone regression
+2026-12-10): keyword/author searches submit the target page
+directly (`page=2`, dragon HARs), while the operator-free
+Home/type/Hot feed (`q=*`, or the empty-`q` fallback, which
+then owns the rest of the walk) advances through the form's
+Next button — page 2 is `page=1&next_page=Next`, page 3 is
+`page=2&next_page=Next`. A raw page that fully dedupes is
+scanned past (bounded), never declared the end. Type
+checkboxes are the server filter: every figure returned is
+kept with its real parsed type (embedded-video submissions
+arrive as `t-image`); figures are never relabelled to the
+chip nor dropped for class mismatch. Exception: operator-free
+Web/Flash does not use search at all — `q=*` is empty and the
+empty-`q` fallback is recent uploads (`query-not-provided`)
+ignoring `type-flash`, which showed normal images under Web
+content (phone 2026-12-10); it reads Browse category 7
+(Flash) instead, `cat=7` with direct target pages and
+underscore rating params. Keyword Web search stays on
+`/search/` with `type-flash`, where legit `t-image` figures
+(dragon HAR) are kept typed as image. Favorites/pools resolve
+the username from the session navigation, not the stored
+identity name, which can belong to another source.
 
 ## Post mapping (`lib/post/data/furaffinity.dart`)
 

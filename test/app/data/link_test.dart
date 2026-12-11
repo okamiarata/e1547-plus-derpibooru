@@ -176,10 +176,7 @@ void main() {
           LinkType.post,
           1418831412,
         ),
-        'https://www.pixiv.net/artworks/152862793': (
-          LinkType.post,
-          152862793,
-        ),
+        'https://www.pixiv.net/artworks/152862793': (LinkType.post, 152862793),
         'https://bsky.app/profile/okamiarata.bsky.social': (
           LinkType.user,
           'okamiarata.bsky.social',

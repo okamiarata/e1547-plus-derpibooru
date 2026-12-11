@@ -101,11 +101,14 @@ class CharacterProfileSyncResult {
     this.nsfwBlocks = const [],
     this.appearance = '',
     this.nsfwFetishes = '',
+    this.kinks = const {},
     this.nsfwGenitals = '',
     this.nsfwAllowed = '',
     this.nsfwNotAllowed = '',
     this.isRoleplay = false,
     this.isNsfw = false,
+    this.characterId,
+    this.isBookmarked,
     this.roleplaySystem = '',
     this.roleplaySkills = const [],
     this.roleplayCurrency = '',
@@ -143,11 +146,21 @@ class CharacterProfileSyncResult {
   final List<JournalBlock> nsfwBlocks;
   final String appearance;
   final String nsfwFetishes;
+
+  /// F-List kinks by preference list (`Fave`, `Yes`, `Maybe`,
+  /// `No`), preserved for detail tags; [nsfwFetishes] remains
+  /// the flattened import-column form.
+  final Map<String, List<String>> kinks;
   final String nsfwGenitals;
   final String nsfwAllowed;
   final String nsfwNotAllowed;
   final bool isRoleplay;
   final bool isNsfw;
+
+  /// F-List character id and bookmark state from the profile
+  /// action menu, when the served page carries them.
+  final String? characterId;
+  final bool? isBookmarked;
 
   /// Editable import-dialog NSFW choice; overrides [isNsfw].
   bool? nsfwChoice;
@@ -501,8 +514,12 @@ CharacterProfileSyncResult parseFListCharacterHtml(
     'post perspective',
   ]);
 
+  final ({String? characterId, bool? isBookmarked}) bookmark =
+      _fListBookmarkState(doc);
   final CharacterProfileSyncResult result = CharacterProfileSyncResult(
     name: name,
+    characterId: bookmark.characterId,
+    isBookmarked: bookmark.isBookmarked,
     species: info['species'] ?? '',
     description: description,
     genderIdentity: info['gender'] ?? '',
@@ -525,6 +542,7 @@ CharacterProfileSyncResult parseFListCharacterHtml(
     ]),
     personality: info['personality'] ?? '',
     nsfwFetishes: fetishes,
+    kinks: kinks,
     nsfwGenitals: info['genitals'] ?? '',
     nsfwAllowed: [
       ...(kinks['Fave'] ?? const []),
@@ -547,6 +565,28 @@ CharacterProfileSyncResult parseFListCharacterHtml(
   return result;
 }
 
+/// Bookmark action state from a profile page: the action menu
+/// serves `#Character_PageAdd` as `bookmarkadd` or
+/// `bookmarkdel`, with `FList.Character_track('<id>')` as its
+/// click handler (HAR character-open 2026-12-10).
+({String? characterId, bool? isBookmarked}) _fListBookmarkState(Document doc) {
+  final Element? action = doc.querySelector('#Character_PageAdd');
+  if (action == null) return (characterId: null, isBookmarked: null);
+  final String onclick = action.attributes['onclick'] ?? '';
+  final String? id = RegExp(
+    r'''Character_track\(['"](\d+)['"]\)''',
+  ).firstMatch(onclick)?.group(1);
+  final Set<String> classes = action.classes;
+  return (
+    characterId: id,
+    isBookmarked: classes.contains('bookmarkdel')
+        ? true
+        : classes.contains('bookmarkadd')
+        ? false
+        : null,
+  );
+}
+
 /// Kink lists by Fave / Yes / Maybe / No, read defensively:
 /// a heading element with that exact text, kinks in its
 /// container's list items / links.
@@ -563,7 +603,10 @@ Map<String, List<String>> _fListKinks(Document doc) {
       final List<String> items = [];
       for (final Element item in cell.querySelectorAll('a.Character_Fetish')) {
         final String text = item.text.trim().replaceFirst(RegExp(r'^\*'), '');
-        if (text.isNotEmpty && !items.contains(text)) items.add(text);
+        if (text.isNotEmpty &&
+            !items.any((item) => item.toLowerCase() == text.toLowerCase())) {
+          items.add(text);
+        }
       }
       if (items.isNotEmpty) result[key] = items;
       continue;
@@ -575,7 +618,9 @@ Map<String, List<String>> _fListKinks(Document doc) {
       final List<String> items = [];
       for (final Element item in container.querySelectorAll('li, a')) {
         final String text = item.text.trim().replaceFirst(RegExp(r'^\*'), '');
-        if (text.isNotEmpty && text != key && !items.contains(text)) {
+        if (text.isNotEmpty &&
+            text != key &&
+            !items.any((item) => item.toLowerCase() == text.toLowerCase())) {
           items.add(text);
         }
       }
@@ -687,6 +732,181 @@ String _infotagValue(Element label) {
   return '';
 }
 
+Dio _fListProfileDio(Dio? dio) =>
+    dio ??
+    Dio(
+      BaseOptions(
+        headers: {
+          HttpHeaders.userAgentHeader: _browserUserAgent,
+          // Accept the 18+ warning once, so the server returns
+          // the profile instead of the warning interstitial.
+          HttpHeaders.cookieHeader: 'warning=1',
+        },
+        connectTimeout: const Duration(seconds: 30),
+        sendTimeout: const Duration(seconds: 30),
+        receiveTimeout: const Duration(seconds: 30),
+      ),
+    );
+
+String _fListProfileName(String link) {
+  final String? name = parseFListProfileLink(link);
+  if (name == null) {
+    throw const CharacterProfileSyncException(
+      'That is not an F-List profile link '
+      '(https://www.f-list.net/c/character name).',
+    );
+  }
+  return name;
+}
+
+Future<String> _fetchFListProfileHtml(Dio client, String name) async {
+  // A supplied Dio is the active F-List identity's transport:
+  // its session cookie rides only to f-list.net (the client
+  // interceptor strips it elsewhere). Add the age-warning
+  // acknowledgement without replacing that session.
+  final Object? existing = client.options.headers[HttpHeaders.cookieHeader];
+  final String cookie = existing is String ? existing.trim() : '';
+  final bool warned = cookie
+      .split(';')
+      .any((part) => part.trim().startsWith('warning='));
+  try {
+    final Response<String> response = await client.get<String>(
+      fListProfileUrl(name),
+      options: Options(
+        responseType: ResponseType.plain,
+        headers: {
+          HttpHeaders.cookieHeader: warned
+              ? cookie
+              : cookie.isEmpty
+              ? 'warning=1'
+              : 'warning=1; $cookie',
+        },
+      ),
+    );
+    return response.data ?? '';
+  } on DioException catch (e) {
+    throw CharacterProfileSyncException(_dioErrorMessage(e, name));
+  }
+}
+
+/// Fetches and parses one F-List profile without probing inline
+/// image extensions. This is the deferred Gallery-detail read:
+/// description, gender, sexuality and kinks come from the same
+/// parser as the importer, while the image itself never waits
+/// on the profile.
+Future<CharacterProfileSyncResult> fetchFListCharacterProfile(
+  String link, {
+  Dio? dio,
+}) async {
+  final String name = _fListProfileName(link);
+  final String html = await _fetchFListProfileHtml(_fListProfileDio(dio), name);
+  return parseFListCharacterHtml(html, name);
+}
+
+final Map<String, Future<CharacterProfileSyncResult?>>
+_fListDetailProfileCache = {};
+
+/// Cached [fetchFListCharacterProfile] for post detail, shared
+/// by the description and tag sections so one profile page is
+/// fetched once per identity/client generation. Failure is
+/// reported as `null` and evicted, so reopening can retry and
+/// Export character/Open are never blocked by it.
+Future<CharacterProfileSyncResult?> fetchFListCharacterProfileCached(
+  String link, {
+  required Dio dio,
+  required int identityId,
+}) {
+  final String? name = parseFListProfileLink(link);
+  if (name == null) return Future<CharacterProfileSyncResult?>.value();
+  final String key =
+      '$identityId:${dio.queryGeneration ?? 0}:'
+      '${name.toLowerCase()}';
+  return _fListDetailProfileCache.putIfAbsent(key, () async {
+    try {
+      return await fetchFListCharacterProfile(link, dio: dio);
+    } on Object {
+      _fListDetailProfileCache.remove(key);
+      return null;
+    }
+  });
+}
+
+/// Toggles the signed-in account's bookmark on one F-List
+/// character and returns the new state.
+///
+/// Route verified from the site's own JS in
+/// flist-bookmarks2.har (2026-12-10): the profile Bookmark
+/// action POSTs `dest_character_id` + the page's CSRF token to
+/// `json/userTrack.json`, answering `{error, state, count}`
+/// with state `yes`/`no`. The profile is fetched fresh with
+/// the identity's Dio so the character id, current state and
+/// CSRF token are the ones the site just served; the token is
+/// used transiently and never stored or logged.
+Future<bool> toggleFListBookmark(String link, {required Dio dio}) async {
+  final String name = _fListProfileName(link);
+  final String html = await _fetchFListProfileHtml(dio, name);
+  final Document doc = parse(html);
+  final ({String? characterId, bool? isBookmarked}) bookmark =
+      _fListBookmarkState(doc);
+  final String? csrf = doc
+      .querySelector('meta[name="csrf-token"]')
+      ?.attributes['content']
+      ?.trim();
+  if (bookmark.characterId == null || csrf == null || csrf.isEmpty) {
+    throw const CharacterProfileSyncException(
+      'F-List did not serve a bookmark action for this '
+      'character. Sign in with the website session and try '
+      'again.',
+    );
+  }
+  final Object? existing = dio.options.headers[HttpHeaders.cookieHeader];
+  final String cookie = existing is String ? existing.trim() : '';
+  final bool warned = cookie
+      .split(';')
+      .any((part) => part.trim().startsWith('warning='));
+  try {
+    final Response<dynamic> response = await dio.post<dynamic>(
+      'https://www.f-list.net/json/userTrack.json',
+      data: {'dest_character_id': bookmark.characterId, 'csrf_token': csrf},
+      options: Options(
+        contentType: Headers.formUrlEncodedContentType,
+        headers: {
+          HttpHeaders.cookieHeader: warned
+              ? cookie
+              : cookie.isEmpty
+              ? 'warning=1'
+              : 'warning=1; $cookie',
+          'Referer': fListProfileUrl(name),
+        },
+      ),
+    );
+    final Object? data = response.data;
+    final Map<dynamic, dynamic> json = data is Map
+        ? data
+        : data is String && data.trim().startsWith('{')
+        ? jsonDecode(data) as Map<dynamic, dynamic>
+        : const {};
+    final String error = '${json['error'] ?? ''}'.trim();
+    if (error.isNotEmpty) {
+      throw CharacterProfileSyncException('F-List bookmark failed: $error');
+    }
+    final String state = '${json['state'] ?? ''}'.trim().toLowerCase();
+    if (state == 'yes' || state == 'no') {
+      _fListDetailProfileCache.removeWhere(
+        (key, _) => key.endsWith(':${name.toLowerCase()}'),
+      );
+      return state == 'yes';
+    }
+    throw const CharacterProfileSyncException(
+      'F-List bookmark answered without a state. Try again.',
+    );
+  } on CharacterProfileSyncException {
+    rethrow;
+  } on DioException catch (e) {
+    throw CharacterProfileSyncException(_dioErrorMessage(e, name));
+  }
+}
+
 /// Fetches an f-list character's public profile page and parses
 /// its safe fields. No login is needed: the page renders without
 /// an account once the 18+ warning cookie is sent (verified
@@ -697,44 +917,14 @@ Future<CharacterProfileSyncResult> syncFListCharacterFromLink(
   String link, {
   Dio? dio,
 }) async {
-  final String? name = parseFListProfileLink(link);
-  if (name == null) {
-    throw const CharacterProfileSyncException(
-      'That is not an F-List profile link '
-      '(https://www.f-list.net/c/character name).',
-    );
-  }
-  final Dio client =
-      dio ??
-      Dio(
-        BaseOptions(
-          headers: {
-            HttpHeaders.userAgentHeader: _browserUserAgent,
-            // Accept the 18+ warning once, so the server returns
-            // the profile instead of the warning interstitial.
-            HttpHeaders.cookieHeader: 'warning=1',
-          },
-          connectTimeout: const Duration(seconds: 30),
-          sendTimeout: const Duration(seconds: 30),
-          receiveTimeout: const Duration(seconds: 30),
-        ),
-      );
-  try {
-    final Response<String> response = await client.get<String>(
-      fListProfileUrl(name),
-      options: Options(responseType: ResponseType.plain),
-    );
-    final String html = response.data ?? '';
-    final List<CharacterImage> probed = await _probeFListInlineImages(
-      client,
-      html,
-    );
-    return parseFListCharacterHtml(html, name, extraImages: probed);
-  } on CharacterProfileSyncException {
-    rethrow;
-  } on DioException catch (e) {
-    throw CharacterProfileSyncException(_dioErrorMessage(e, name));
-  }
+  final String name = _fListProfileName(link);
+  final Dio client = _fListProfileDio(dio);
+  final String html = await _fetchFListProfileHtml(client, name);
+  final List<CharacterImage> probed = await _probeFListInlineImages(
+    client,
+    html,
+  );
+  return parseFListCharacterHtml(html, name, extraImages: probed);
 }
 
 /// One F-List character-search result (contact-style row).

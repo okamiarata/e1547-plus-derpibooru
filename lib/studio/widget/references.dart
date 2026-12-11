@@ -283,8 +283,7 @@ class _ReferencesPageState extends State<ReferencesPage> {
                       future: _worksFuture,
                       builder: (context, snapshot) {
                         final List<StudioWork> works = snapshot.data ?? [];
-                        return SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
+                        return HorizontalWheelScrollView(
                           child: Row(
                             children: [
                               ChoiceChip(
@@ -333,8 +332,7 @@ class _ReferencesPageState extends State<ReferencesPage> {
                         if (values.isEmpty) {
                           return const SizedBox.shrink();
                         }
-                        return SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
+                        return HorizontalWheelScrollView(
                           child: Row(
                             children: [
                               ChoiceChip(
@@ -364,8 +362,7 @@ class _ReferencesPageState extends State<ReferencesPage> {
                     const SizedBox(height: 8),
                     // Third chip row: the medium (null = all media;
                     // unset references show under All only).
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
+                    HorizontalWheelScrollView(
                       child: Row(
                         children: [
                           ChoiceChip(
@@ -811,8 +808,7 @@ class _ReferencePickerPageState extends State<ReferencePickerPage> {
       }
     }
     if (values.isEmpty) return const SizedBox.shrink();
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
+    return HorizontalWheelScrollView(
       child: Row(
         children: [
           ChoiceChip(
@@ -835,8 +831,7 @@ class _ReferencePickerPageState extends State<ReferencePickerPage> {
 
   /// The medium chips (same as the library page).
   Widget _mediumChips() {
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
+    return HorizontalWheelScrollView(
       child: Row(
         children: [
           ChoiceChip(

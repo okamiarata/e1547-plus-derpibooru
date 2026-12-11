@@ -57,7 +57,9 @@ on a normal connection is the live proof.
 | Surface | Website ajax request |
 |---|---|
 | Home / ranking | `GET /ranking.php?mode=daily&content=illust&format=json&p=<page>` |
-| Search | `GET /ajax/search/artworks/<word>` with `word`, `order`, `mode`, `p`, `s_mode=s_tag`, `type=all`, `lang=en` |
+| Search | `GET /ajax/search/artworks/<word>` with `word`, `order`, `mode`, `p`, `s_mode=s_tag`, `type=all` (`type=ugoira` for Video), `lang=en` |
+| Video (ugoira) | Search with `type=ugoira`; empty query reads `GET /ranking.php?mode=daily&content=ugoira&format=json&p=<page>` |
+| Hot R-18 (NSFW only) | `popular.php?mode=r18` resolves in-app; read as `GET /ranking.php?mode=daily_r18&content=illust&format=json&p=<page>`, signed-in only, hidden while NSFW is off |
 | Author works | `GET /ajax/user/<id>/profile/top`, then `/ajax/user/<id>/profile/illusts` with repeated `ids[]`, 48 ids per page |
 | Bookmarks | `GET /ajax/user/<id>/illusts/bookmarks` with `offset`, `limit=48`, `rest=show` |
 | Detail | `GET /ajax/illust/<id>?lang=en` |
@@ -74,6 +76,11 @@ The ranking response has no `error` field and is accepted as-is.
 ## Search translation
 
 - Empty query or `order:rank`: daily ranking.
+- `type:video` / `type:ugoira` (Gallery Video chip): ugoira
+  only — Pixiv hides this behind advanced search. Author and
+  bookmark lists keep only `illustType == 2` works.
+- `pixiv:popular-r18`: the exclusive NSFW popular section,
+  shown in the drawer as Hot R-18 only for Pixiv with NSFW on.
 - `user:<id>`, `uploader:<id>` or `artist:<id>`: author works.
   Pixiv authors are numeric; a non-numeric artist name falls
   back to a word search.
@@ -116,8 +123,10 @@ by synthetic ids, so the relationships strip and `parent:<id>`
 page through the manga in order. Canonical/share/manual URLs
 decode a synthetic page id back to the artwork URL.
 
-Ugoira works show their poster frame and say so in the
-description. The frame-zip animation player is deferred.
+Ugoira works carry ext `ugoira`: Video chip, play badge in the
+grid, poster frame in the detail, and the description says so.
+There is no frame-zip animation player, so the detail never
+pretends the poster is a playable video file.
 
 User profiles keep the numeric id as `User.name`, because
 uploads search by `user:<id>`; the display name rides in

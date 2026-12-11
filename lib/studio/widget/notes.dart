@@ -213,8 +213,7 @@ class _JournalPageState extends State<JournalPage> {
                       onChanged: (value) => setState(() => _query = value),
                     ),
                     const SizedBox(height: 8),
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
+                    HorizontalWheelScrollView(
                       child: Row(
                         children: [
                           ChoiceChip(
@@ -241,8 +240,7 @@ class _JournalPageState extends State<JournalPage> {
                       future: _worksFuture,
                       builder: (context, snapshot) {
                         final List<StudioWork> works = snapshot.data ?? [];
-                        return SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
+                        return HorizontalWheelScrollView(
                           child: Row(
                             children: [
                               ChoiceChip(

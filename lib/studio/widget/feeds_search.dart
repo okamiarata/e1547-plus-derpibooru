@@ -474,8 +474,7 @@ class _WikiTabState extends State<_WikiTab> {
           padding: LimitedWidthLayout.of(
             context,
           ).padding.add(defaultActionListPadding),
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
+          child: HorizontalWheelScrollView(
             child: Row(
               children: [
                 ChoiceChip(

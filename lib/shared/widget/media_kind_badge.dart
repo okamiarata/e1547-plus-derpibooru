@@ -33,7 +33,8 @@ MediaKind mediaKindForName(String? name) {
     'mkv' ||
     'avi' ||
     'm3u8' ||
-    'gif' => MediaKind.video,
+    'gif' ||
+    'ugoira' => MediaKind.video,
     'mp3' ||
     'ogg' ||
     'oga' ||

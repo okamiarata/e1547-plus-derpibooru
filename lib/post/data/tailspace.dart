@@ -151,6 +151,27 @@ String _extensionOf(String? url) {
   return RegExp(r'^[a-z0-9]{2,5}$').hasMatch(ext) ? ext : 'jpg';
 }
 
+/// Full-size URL for a served Tailspace `-mini` image.
+///
+/// Comic detail pages serve every page thumb as
+/// `<token>-mini.webp`, but the page objects in the route
+/// data carry `fileType: jpg` or no file type (the site's
+/// jpg default), and the feed card loads `<token>.jpg`.
+/// Deriving `<token>.webp` therefore 404s every pool page
+/// (phone evidence 2026-12-10, “A Tale of Tails - Chapter
+/// 8” from feed Open pool). WebP/AVIF minis are transcoded
+/// thumbs of a jpg full file; other mini extensions keep
+/// their own full extension.
+String? tailspaceFullMediaUrl(String? miniUrl) {
+  if (miniUrl == null) return null;
+  return miniUrl
+      .replaceFirstMapped(
+        RegExp(r'-mini\.(webp|avif)(?=$|[?#])', caseSensitive: false),
+        (_) => '.jpg',
+      )
+      .replaceFirst('-mini.', '.');
+}
+
 Map<String, List<String>> _tags({
   required List<String> general,
   String? artist,
@@ -652,8 +673,8 @@ List<Post> tailspaceComicPostsFromDetailHtml(
     for (int i = 0; i < pageHashes.length; i++)
       _post(
         id: childIds[i],
-        file: pageMiniUrls[pageHashes[i]]!.replaceFirst('-mini.', '.'),
-        sample: pageMiniUrls[pageHashes[i]]!.replaceFirst('-mini.', '.'),
+        file: tailspaceFullMediaUrl(pageMiniUrls[pageHashes[i]]),
+        sample: tailspaceFullMediaUrl(pageMiniUrls[pageHashes[i]]),
         preview: pageMiniUrls[pageHashes[i]],
         tags: tags,
         uploaderName: artistName,
@@ -664,7 +685,12 @@ List<Post> tailspaceComicPostsFromDetailHtml(
         rating: safeIsh ? Rating.q : Rating.e,
         pools: [comicId],
         description: '$description\n\nPage ${i + 1} of ${pageHashes.length}.',
-        sources: sources,
+        // Exact page URL for Browse/Copy URL, not just the
+        // comic pool the parent carries.
+        sources: [
+          '$canonical#page-${pageHashes[i]}',
+          if (artistName != null) tailspaceArtistUrl(artistName),
+        ],
         relationships: Relationships(
           parentId: comicId,
           hasChildren: false,
@@ -758,7 +784,7 @@ Post tailspacePostFromDetailHtml(
     posts.add(
       _post(
         id: synthetic,
-        file: media?.replaceFirst('-mini.', '.'),
+        file: tailspaceFullMediaUrl(media),
         sample: media,
         preview: media,
         tags: _tags(
@@ -921,7 +947,7 @@ Post tailspacePostDetailFromHtml(
   registerTailspacePostUrl(synthetic, url);
   return _post(
     id: synthetic,
-    file: media?.replaceFirst('-mini.', '.'),
+    file: tailspaceFullMediaUrl(media),
     sample: media,
     preview: media,
     tags: _tags(
@@ -1100,6 +1126,97 @@ User? tailspaceUserFromArtistHtml(String html, {required String username}) {
       forumPostCount: null,
       commentCount: null,
       poolUpdateCount: null,
+      artistUpdateCount: null,
+      wikiUpdateCount: null,
+      noteUpdateCount: null,
+      uploadKarma: null,
+      uploadSlots: null,
+      positiveFeedbackCount: null,
+      neutralFeedbackCount: null,
+      negativeFeedbackCount: null,
+    ),
+  );
+}
+
+/// Public/own user profile from `/user/<name>.data`
+/// (HAR tailspace-my-profile 2026-12-10). A signed-in
+/// non-artist account has no `/artist/<name>` page (404),
+/// but `/user/<name>` carries username, bio, avatar token,
+/// post/comic counts and saved/liked count. Only those
+/// public fields are read; account-only fields in the same
+/// payload are ignored.
+User? tailspaceUserFromProfileData(
+  Object? payload, {
+  required String username,
+}) {
+  Object? decoded = payload;
+  if (decoded is String) {
+    try {
+      decoded = jsonDecode(decoded);
+    } on Object {
+      return null;
+    }
+  }
+  if (decoded is List) decoded = decodeTailspaceSlots(decoded);
+
+  Map<dynamic, dynamic>? profile;
+  void visit(Object? value) {
+    if (profile != null) return;
+    if (value is Map) {
+      if (value['user'] is Map &&
+          (value.containsKey('userParam') ||
+              value.containsKey('notFound') ||
+              value.containsKey('savedLikedCount'))) {
+        profile = value;
+        return;
+      }
+      for (final Object? child in value.values) {
+        visit(child);
+        if (profile != null) return;
+      }
+    } else if (value is List) {
+      for (final Object? child in value) {
+        visit(child);
+        if (profile != null) return;
+      }
+    }
+  }
+
+  visit(decoded);
+  if (profile == null || profile!['notFound'] == true) return null;
+  final Map<dynamic, dynamic> user = profile!['user'] as Map;
+  final String servedName = _clean(user['username']?.toString());
+  final String name = servedName.isEmpty ? username : servedName;
+  if (name.toLowerCase() != username.toLowerCase()) return null;
+  final String bio = _clean(user['bio']?.toString());
+  final String avatarToken = _clean(user['profilePictureToken']?.toString());
+  final String? avatarUrl = avatarToken.isEmpty
+      ? null
+      : avatarToken.startsWith('http')
+      ? avatarToken
+      : 'https://pics.tailspace.com/profile-photos/'
+            '$avatarToken${avatarToken.contains('.') ? '' : '.jpg'}';
+  int? count(Object? value) => value is num ? value.toInt() : null;
+  final int? postCount = count(user['postCount']);
+  final int? comicCount = count(user['comicCount']);
+  final Object? created = user['createdTime'];
+  return User(
+    id: count(user['userId']) ?? 0,
+    name: name,
+    avatarId: null,
+    avatarUrl: avatarUrl,
+    about: UserAbout(bio: bio.isEmpty ? null : bio, comission: null),
+    stats: UserStats(
+      createdAt: created is DateTime ? created : null,
+      levelString: null,
+      favoriteCount: count(profile!['savedLikedCount']),
+      postUpdateCount: null,
+      postUploadCount: postCount == null && comicCount == null
+          ? null
+          : (postCount ?? 0) + (comicCount ?? 0),
+      forumPostCount: null,
+      commentCount: null,
+      poolUpdateCount: comicCount,
       artistUpdateCount: null,
       wikiUpdateCount: null,
       noteUpdateCount: null,

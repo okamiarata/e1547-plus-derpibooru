@@ -275,8 +275,7 @@ class _WorksPageState extends State<WorksPage> {
                       onChanged: (value) => setState(() => _query = value),
                     ),
                     const SizedBox(height: 8),
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
+                    HorizontalWheelScrollView(
                       child: Row(
                         children: [
                           ChoiceChip(
@@ -299,8 +298,7 @@ class _WorksPageState extends State<WorksPage> {
                       ),
                     ),
                     const SizedBox(height: 8),
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
+                    HorizontalWheelScrollView(
                       child: Row(
                         children: [
                           ChoiceChip(

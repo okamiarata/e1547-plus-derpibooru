@@ -286,6 +286,17 @@ void main() {
       expect(gif.file, 'https://sofurryfiles.com/full/gif1.gif');
       expect(gif.sample, 'https://sofurryfiles.com/full/gif1.gif');
       expect(soFurryAnnotateCategory([gif], 'writing').single.ext, 'gif');
+
+      // Server-filtered browse category=writing: a list
+      // partial with only a JPG cover is a writing, so the
+      // grid badge is the book, not the image icon.
+      final Post coverPartial = parsed.posts.single.copyWith(ext: 'jpg');
+      expect(isSoFurryPartialPost(coverPartial), isTrue);
+      final Post annotatedCover = soFurryAnnotateCategory([
+        coverPartial,
+      ], 'writing').single;
+      expect(annotatedCover.ext, 'txt');
+      expect(annotatedCover.contentType, GalleryContentType.reading);
     });
 
     test('writing with custom cover is reading, image/GIF stay media', () {

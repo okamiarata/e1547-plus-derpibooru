@@ -95,8 +95,12 @@ String uploaderSearchTag(String host, String username) =>
     );
   }
   final PixivLink? pixiv = parsePixivLink(url);
-  if (pixiv != null && pixiv.kind == 'artwork') {
-    return (host: 'pixiv.net', postId: pixiv.id, url: pixiv.url);
+  if (pixiv != null && (pixiv.kind == 'artwork' || pixiv.kind == 'novel')) {
+    return (
+      host: 'pixiv.net',
+      postId: pixiv.kind == 'novel' ? pixivNovelPostId(pixiv.id) : pixiv.id,
+      url: pixiv.url,
+    );
   }
   final RedditLink? reddit = parseRedditLink(url);
   if (reddit != null && reddit.kind == 'post') {
@@ -274,6 +278,8 @@ String manualPublishedUrl({required String host, required int postId}) {
     return deviantArtCanonicalUrl(postId) ?? 'https://www.deviantart.com/';
   }
   if (bare == 'pixiv.net') {
+    final int? novelId = pixivDecodeNovelPostId(postId);
+    if (novelId != null) return pixivNovelUrl(novelId);
     final int illustId = pixivDecodePagePostId(postId)?.illustId ?? postId;
     return pixivArtworkUrl(illustId);
   }
@@ -308,17 +314,22 @@ String manualPublishedUrl({required String host, required int postId}) {
         ? 'https://furpic.net/drawings'
         : furPicPictureUrl(snowflake);
   }
-  final CustomHostSource? customHost = customHostGallerySourceForHost(bare);
-  if (customHost != null) {
-    return customHostPostUrlForId(postId) ?? customHostBrowseUrl(customHost);
-  }
   if (bare == 'tailspace.com') {
-    // Comic URLs carry the title, not the id: only a URL seen
-    // this run can be rebuilt.
+    // Regular posts carry a synthetic id and their exact
+    // artist/post URL is registered when seen. Comic URLs
+    // carry the title, not the id, so those likewise resolve
+    // from the registry; /browse is only the last resort for
+    // an id never seen this run.
+    final String? postUrl = tailspacePostUrlForId(postId);
+    if (postUrl != null) return postUrl;
     final int comicId = tailspaceDecodeChildPostId(postId)?.comicId ?? postId;
     return tailspaceComicUrlForId(comicId) ??
         tailspaceComicUrlForId(postId) ??
         'https://tailspace.com/browse';
+  }
+  final CustomHostSource? customHost = customHostGallerySourceForHost(bare);
+  if (customHost != null) {
+    return customHostPostUrlForId(postId) ?? customHostBrowseUrl(customHost);
   }
   if (bare == 'bsky.app') {
     // A Bluesky id carries no handle/rkey; only a ref seen this
@@ -390,9 +401,29 @@ String postPageUrl({required Post post, required String host}) {
     return manualPublishedUrl(host: host, postId: post.id);
   }
   if (isTailspaceHost(host)) {
+    // Browse/Copy URL must be the exact post/comic/page.
+    // Regular posts were ignored here because only comic
+    // sources were accepted, so they fell through to /browse
+    // despite carrying /artist/<name>/post/<id> in sources.
     for (final String source in post.sources) {
       final TailspaceLink? link = parseTailspaceLink(source);
-      if (link != null && link.kind == 'comic') return source;
+      if (link == null) continue;
+      if (link.kind == 'post' &&
+          tailspacePostSyntheticId(link.postId!) == post.id) {
+        registerTailspacePostUrl(post.id, link.url);
+        return link.url;
+      }
+      if (link.kind == 'comic' && !isTailspacePostId(post.id)) {
+        // Preserve a served #page-<hash> fragment for a page
+        // child; link.url would strip it back to the pool.
+        return source.trim();
+      }
+    }
+    final String? registeredPost = tailspacePostUrlForId(post.id);
+    if (registeredPost != null) return registeredPost;
+    final String? artist = post.uploaderName?.trim();
+    if (isTailspacePostId(post.id) && artist != null && artist.isNotEmpty) {
+      return tailspacePostUrl(artist, post.id - tailspacePostIdOffset);
     }
     return manualPublishedUrl(host: host, postId: post.id);
   }

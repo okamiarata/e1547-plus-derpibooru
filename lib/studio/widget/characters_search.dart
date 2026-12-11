@@ -89,8 +89,7 @@ class _CharactersSearchPageState extends State<CharactersSearchPage> {
                     onChanged: (value) => setState(() => _query = value),
                   ),
                   const SizedBox(height: 8),
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
+                  HorizontalWheelScrollView(
                     child: Row(
                       children: [
                         ChoiceChip(

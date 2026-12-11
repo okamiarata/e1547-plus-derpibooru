@@ -63,8 +63,7 @@ Future<void> showTagSearchPrompt({
             softWrap: true,
           ),
         ),
-        actions: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
+        actions: HorizontalWheelScrollView(
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -125,9 +124,8 @@ class TagSearchInfoChild extends StatelessWidget {
   Widget build(BuildContext context) {
     final canSearch = context.read<PostParamsController?>()?.canSearch ?? false;
     Widget actions(String tag, bool alignRight) {
-      return SingleChildScrollView(
+      return HorizontalWheelScrollView(
         reverse: alignRight,
-        scrollDirection: Axis.horizontal,
         child: Row(
           mainAxisAlignment: alignRight
               ? MainAxisAlignment.end

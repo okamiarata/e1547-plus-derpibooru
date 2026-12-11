@@ -346,8 +346,11 @@ Future<void> showAddSourceSheet(BuildContext context) {
       children: [
         for (final SourcePreset preset in sourcePresets.where(
           (preset) =>
-              context.read<Settings>().aiEnabled.value ||
-              !isAiSourceHost(preset.host),
+              (context.read<Settings>().aiEnabled.value ||
+                  !isAiSourceHost(preset.host)) &&
+              // Pixiv R-18 only appears while NSFW is on.
+              (!preset.isPixivR18 ||
+                  !context.read<Settings>().hideNsfwPublished.value),
         ))
           SourceMenuTile(
             leading: SiteFavicon(url: preset.host, size: 32),
@@ -440,7 +443,11 @@ class IdentitySwitcherSheet extends StatelessWidget {
                     .where(
                       (identity) =>
                           (settings.aiEnabled.value ||
-                          !isAiSourceHost(identity.host)),
+                              !isAiSourceHost(identity.host)) &&
+                          // Pixiv R-18 is not selectable while
+                          // NSFW is off.
+                          (!isPixivR18Host(identity.host) ||
+                              !settings.hideNsfwPublished.value),
                     )
                     .toList(),
                 pins,

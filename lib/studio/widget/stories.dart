@@ -313,8 +313,7 @@ class _StoriesPageState extends State<StoriesPage> {
                       onChanged: (value) => setState(() => _query = value),
                     ),
                     const SizedBox(height: 8),
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
+                    HorizontalWheelScrollView(
                       child: Row(
                         children: [
                           for (final _StorySourceFilter filter

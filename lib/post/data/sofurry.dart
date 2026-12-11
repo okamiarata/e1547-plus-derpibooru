@@ -2325,12 +2325,16 @@ List<Post> soFurryAnnotateCategory(List<Post> posts, String? category) {
   if (ext == null) return posts;
   return [
     for (final Post post in posts)
-      // A real image file is never relabeled writing just
-      // because it surfaced under the writing category.
+      // Browse category=writing is server-filtered: a list
+      // partial whose only file is a JPG/PNG cover is still a
+      // writing (phone evidence 2026-12-10, grid image badge
+      // while detail had Read). A completed detail that proved
+      // a real image/GIF is never relabeled writing.
       _soFurryExtMatches(post.ext, ext) ||
               (ext == 'txt' &&
-                  (_soFurryImageExts.contains(post.ext.toLowerCase()) ||
-                      post.ext.toLowerCase() == 'gif'))
+                  (post.ext.toLowerCase() == 'gif' ||
+                      (_soFurryImageExts.contains(post.ext.toLowerCase()) &&
+                          !isSoFurryPartialPost(post))))
           ? post
           : post.copyWith(ext: ext),
   ];

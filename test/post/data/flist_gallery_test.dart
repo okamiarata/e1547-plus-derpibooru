@@ -19,9 +19,39 @@ void main() {
         fListGallerySearchQuery('kink:anthro_characters'),
         '(custom_fetish: (anthro characters))',
       );
+      expect(fListGallerySearchQuery('gender:female'), '(gender: (female))');
+      expect(
+        fListGallerySearchQuery('sexuality:straight'),
+        '(orientation: (straight))',
+      );
+      expect(
+        fListGallerySearchQuery('custom_fetish:(Anal Sex (Receiving))'),
+        r'(custom_fetish: (Anal Sex \(Receiving\)))',
+      );
       expect(fListGallerySearchQuery('type:image stolas'), '(name: (stolas))');
       expect(fListGallerySearchQuery('type:video stolas'), isNull);
       expect(fListGallerySearchQuery(''), '');
+    });
+
+    test('favorites query and bookmark ids parse', () {
+      expect(fListFavoritesUser('fav:okamiarata'), 'okamiarata');
+      expect(fListFavoritesUser('fav:me order:rank'), 'me');
+      expect(fListFavoritesUser('stolas'), isNull);
+      expect(
+        fListBookmarkCharacterIds({
+          'characters': [
+            {'character_id': '111', 'name': 'One'},
+            {'character_id': '222', 'name': 'Two'},
+            {'character_id': '111', 'name': 'One again'},
+          ],
+          'error': '',
+        }),
+        ['111', '222'],
+      );
+      expect(
+        () => fListBookmarkCharacterIds({'error': 'login required'}),
+        throwsA(isA<UnsupportedError>()),
+      );
     });
 
     test('character ids and image posts parse from HAR shapes', () {

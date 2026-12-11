@@ -51,7 +51,7 @@ class IdentityPage extends StatelessWidget {
           );
           return;
         }
-        if (isPixivHost(target.host)) {
+        if (isPixivHost(target.host) && !hasPixivSession(target.headers)) {
           Navigator.of(context).pushReplacement(
             MaterialPageRoute(
               builder: (context) => philomenaDesktopWebView

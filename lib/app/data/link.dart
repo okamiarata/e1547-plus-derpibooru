@@ -324,8 +324,9 @@ class BlueskyLinkParser extends LinkParser {
   }
 }
 
-/// Pixiv links (`pixiv.net/artworks/<id>`, `/users/<id>`, with
-/// optional locale prefix): artwork to post, user to profile.
+/// Pixiv links (`pixiv.net/artworks/<id>`, `/users/<id>`,
+/// `/novel/show.php?id=<id>`, with optional locale prefix):
+/// artwork/novel to post, user to profile.
 /// Host-aware like Twitter/Bluesky.
 class PixivLinkParser extends LinkParser {
   const PixivLinkParser();
@@ -340,9 +341,59 @@ class PixivLinkParser extends LinkParser {
         id: parsed.id,
         host: 'https://www.pixiv.net',
       ),
+      'novel' => Link(
+        type: LinkType.post,
+        id: pixivNovelPostId(parsed.id),
+        host: 'https://www.pixiv.net',
+      ),
       'user' => Link(
         type: LinkType.user,
         id: parsed.id,
+        host: 'https://www.pixiv.net',
+      ),
+      'bookmarks' => Link(
+        type: LinkType.post,
+        query: {'tags': 'fav:${parsed.id}'},
+        host: 'https://www.pixiv.net',
+      ),
+      'novel-bookmarks' => Link(
+        type: LinkType.post,
+        query: {'tags': 'fav:${parsed.id} type:reading'},
+        host: 'https://www.pixiv.net',
+      ),
+      'collection' => Link(
+        type: LinkType.pool,
+        id: parsed.url,
+        host: 'https://www.pixiv.net',
+      ),
+      'popular-r18' => const Link(
+        type: LinkType.post,
+        query: {'tags': 'order:rank pixiv:popular-r18'},
+        host: 'https://www.pixiv.net',
+      ),
+      'user-artworks' => Link(
+        type: LinkType.post,
+        query: {'tags': 'user:${parsed.id}'},
+        host: 'https://www.pixiv.net',
+      ),
+      'user-illustrations' => Link(
+        type: LinkType.post,
+        query: {'tags': 'user:${parsed.id} type:image'},
+        host: 'https://www.pixiv.net',
+      ),
+      'user-manga' => Link(
+        type: LinkType.post,
+        query: {'tags': 'user:${parsed.id} type:manga'},
+        host: 'https://www.pixiv.net',
+      ),
+      'user-novels' => Link(
+        type: LinkType.post,
+        query: {'tags': 'user:${parsed.id} type:reading'},
+        host: 'https://www.pixiv.net',
+      ),
+      'newest-by-users' => const Link(
+        type: LinkType.post,
+        query: {'tags': 'pixiv:newest-by-users'},
         host: 'https://www.pixiv.net',
       ),
       _ => null,
@@ -634,6 +685,13 @@ extension LinkOnTapExtension on LinkParser {
           if (sfFolder != null) {
             return navWrapper(
               (context) => SoFurryFolderPoolPage(folder: sfFolder),
+            );
+          }
+          final PixivLink? pixiv = parsePixivLink(result.id! as String);
+          if (pixiv != null && pixiv.kind == 'collection') {
+            return navWrapper(
+              (context) =>
+                  PixivCollectionPoolPage(collectionId: pixiv.collectionId!),
             );
           }
         }

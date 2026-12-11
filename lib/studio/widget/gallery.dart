@@ -271,8 +271,7 @@ class _CharactersPageState extends State<CharactersPage> {
                       onChanged: (value) => setState(() => _query = value),
                     ),
                     const SizedBox(height: 8),
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
+                    HorizontalWheelScrollView(
                       child: Row(
                         children: [
                           ChoiceChip(
@@ -299,8 +298,7 @@ class _CharactersPageState extends State<CharactersPage> {
                     // picker): where the character's profile came
                     // from — F-List, Wolfery, or Local when it was
                     // created by hand in the app.
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
+                    HorizontalWheelScrollView(
                       child: Row(
                         children: [
                           ChoiceChip(

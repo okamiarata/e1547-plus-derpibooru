@@ -537,8 +537,7 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              SingleChildScrollView(
-                                scrollDirection: Axis.horizontal,
+                              HorizontalWheelScrollView(
                                 child: Row(
                                   children: [
                                     ChoiceChip(

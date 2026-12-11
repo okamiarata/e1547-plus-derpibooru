@@ -354,15 +354,59 @@ class UserClient {
     }
     if (_isTailspace) {
       final String username = name.trim().replaceFirst('@', '');
-      final String html = await tailspaceHtmlGet(
-        dio,
-        tailspaceArtistUrl(username),
-        cancelToken: cancelToken,
-      );
-      final User? user = tailspaceUserFromArtistHtml(html, username: username);
+      // Artists live at /artist/<name>; a signed-in
+      // non-artist account only has /user/<name> (HAR
+      // tailspace-my-profile 2026-12-10, phone 404 for the
+      // own user). Own identity reads the user profile
+      // first; anyone else tries artist, then user.
+      Future<User?> userProfile() async {
+        try {
+          final String data = await tailspaceHtmlGet(
+            dio,
+            '${tailspaceUserUrl(username)}.data',
+            cancelToken: cancelToken,
+          );
+          final User? user = tailspaceUserFromProfileData(
+            data,
+            username: username,
+          );
+          if (user != null) return user;
+        } on TailspaceException {
+          // Fall through to the HTML profile below.
+        }
+        try {
+          final String html = await tailspaceHtmlGet(
+            dio,
+            tailspaceUserUrl(username),
+            cancelToken: cancelToken,
+          );
+          return tailspaceUserFromArtistHtml(html, username: username);
+        } on TailspaceException {
+          return null;
+        }
+      }
+
+      Future<User?> artistProfile() async {
+        try {
+          final String html = await tailspaceHtmlGet(
+            dio,
+            tailspaceArtistUrl(username),
+            cancelToken: cancelToken,
+          );
+          return tailspaceUserFromArtistHtml(html, username: username);
+        } on TailspaceException {
+          return null;
+        }
+      }
+
+      final bool own =
+          identity.username?.toLowerCase() == username.toLowerCase();
+      final User? user = own
+          ? await userProfile() ?? await artistProfile()
+          : await artistProfile() ?? await userProfile();
       if (user == null) {
         throw UnsupportedError(
-          'Could not load artist $name on Tailspace: the '
+          'Could not load user $name on Tailspace: the '
           'account does not exist.',
         );
       }

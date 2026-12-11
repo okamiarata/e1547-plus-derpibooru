@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:archive/archive.dart';
 import 'package:dio/dio.dart';
 import 'package:e1547/post/data/furaffinity.dart';
+import 'package:e1547/post/data/pixiv.dart';
 import 'package:e1547/post/data/post.dart';
 import 'package:e1547/post/data/sofurry.dart';
 import 'package:e1547/post/data/wilddream.dart';
@@ -87,6 +88,13 @@ const String fListSource = 'f-list';
 
 const String fListSourceLabel = 'F-List';
 
+/// Pixiv Novels import by link (Okami, 2026-12-10): the
+/// Gallery Reading chip searches them and Read imports the
+/// novel through the saved Pixiv website session.
+const String pixivSource = 'pixiv';
+
+const String pixivSourceLabel = 'Pixiv';
+
 const String mlpFictionsSourceLabel = 'MLP Fictions';
 
 /// Furry Search Engine search source key. Imported stories
@@ -104,6 +112,7 @@ String fanficSourceLabel(String? source) => switch (source) {
   wattpadSource => wattpadSourceLabel,
   mlpFictionsSource => mlpFictionsSourceLabel,
   fListSource => fListSourceLabel,
+  pixivSource => pixivSourceLabel,
   furrySearchEngineSource => 'Furry Search Engine',
   'epub' => 'EPUB',
   'pdf' => 'PDF',
@@ -134,6 +143,7 @@ class FanficSessions {
     this.furAffinityHeaders,
     this.furAffinityUsername,
     this.fListHeaders,
+    this.pixivHeaders,
     this.flush,
   });
 
@@ -151,6 +161,10 @@ class FanficSessions {
   /// Saved F-List website-session headers, reused for group
   /// story threads (cookies only to f-list.net).
   final Map<String, String>? fListHeaders;
+
+  /// Saved Gallery Pixiv identity headers, reused for novel
+  /// import (cookies only to pixiv.net).
+  final Map<String, String>? pixivHeaders;
   final Future<void> Function()? flush;
 
   bool get deviantArtSignedIn => deviantArt?.hasSession ?? false;
@@ -158,6 +172,7 @@ class FanficSessions {
   bool get soFurryHasWebsiteSession =>
       soFurryWebsiteCookie != null && soFurryWebsiteCookie!.isNotEmpty;
   bool get furAffinitySignedIn => hasFurAffinitySession(furAffinityHeaders);
+  bool get pixivSignedIn => hasPixivSession(pixivHeaders);
 }
 
 /// One chapter of a remote fanfic. [blocks] carries the real
@@ -1102,6 +1117,85 @@ FanficStory wattpadStoryFromJson(Map<String, dynamic> json) {
   );
 }
 
+/// The Pixiv novel id in [input] (`/novel/show.php?id=<id>`
+/// or `/novel/<id>`), or null.
+String? parsePixivNovelId(String input) {
+  final PixivLink? link = parsePixivLink(input.trim());
+  return link != null && link.kind == 'novel' ? '${link.id}' : null;
+}
+
+/// Pixiv novel detail JSON (`/ajax/novel/<id>`) → fanfic
+/// story. The body splits on `[newpage]` into chapters (a
+/// series novel is one chapter of its series, titled with
+/// the series order when served); markup becomes plain
+/// Journal blocks, never raw HTML.
+FanficStory pixivNovelFanficStory(Map<String, dynamic> json) {
+  final Map<String, dynamic> body = json['body'] is Map
+      ? (json['body'] as Map).map((k, v) => MapEntry(k.toString(), v))
+      : const {};
+  final String id = '${body['id'] ?? ''}';
+  final String title = body['title']?.toString().trim() ?? '';
+  final String author = body['userName']?.toString().trim() ?? '';
+  final int userId = int.tryParse('${body['userId'] ?? ''}') ?? 0;
+  final int xRestrict = int.tryParse('${body['xRestrict'] ?? ''}') ?? 0;
+  final Map<String, dynamic> series = body['seriesNavData'] is Map
+      ? (body['seriesNavData'] as Map).map((k, v) => MapEntry(k.toString(), v))
+      : const {};
+  final String seriesTitle = series['title']?.toString().trim() ?? '';
+  final int seriesOrder = int.tryParse('${series['order'] ?? ''}') ?? 0;
+  final List<String> pages = pixivNovelPages(body['content']?.toString() ?? '');
+  final int words =
+      int.tryParse('${body['wordCount'] ?? ''}') ??
+      int.tryParse('${body['textCount'] ?? ''}') ??
+      0;
+  final Object? tagsRaw = body['tags'];
+  final List<Object?> tagNames = [
+    if (tagsRaw is Map && tagsRaw['tags'] is List)
+      for (final Object? entry in tagsRaw['tags'] as List)
+        if (entry is Map) entry['tag'],
+  ];
+  return FanficStory(
+    externalId: id,
+    title: title.isEmpty ? 'Pixiv novel' : title,
+    author: author,
+    authorUrl: userId > 0 ? pixivUserUrl(userId) : null,
+    source: pixivSource,
+    sourceUrl: pixivNovelUrl(int.tryParse(id) ?? 0),
+    rating: xRestrict > 0 ? 'Adult' : 'Everyone',
+    ratingValue: xRestrict > 0 ? 2 : 0,
+    status: seriesTitle.isEmpty ? 'Complete' : 'Incomplete',
+    synopsis: cleanImportedDescription(
+      pixivNovelPlainText(body['description']?.toString() ?? ''),
+    ),
+    description: cleanImportedDescription(
+      pixivNovelPlainText(body['description']?.toString() ?? ''),
+    ),
+    coverUrl: body['coverUrl']?.toString(),
+    wordCount: words,
+    tags: normalizeFanficTags(tagNames),
+    chapters: [
+      for (int i = 0; i < pages.length; i++)
+        FanficChapterMeta(
+          externalId: pages.length == 1 ? id : '$id#${i + 1}',
+          title: pages.length == 1
+              ? (seriesTitle.isEmpty
+                    ? (title.isEmpty ? 'Chapter' : title)
+                    : seriesOrder > 0
+                    ? '$seriesTitle #$seriesOrder'
+                    : seriesTitle)
+              : 'Page ${i + 1}',
+          words: pages.length == 1 ? words : 0,
+          link: pixivNovelUrl(int.tryParse(id) ?? 0),
+          blocks: fanficBlocksFromText(pages[i]),
+        ),
+    ],
+    contentNote: pages.isEmpty
+        ? 'Pixiv did not serve readable novel text; '
+              'it imports as metadata + link.'
+        : null,
+  );
+}
+
 /// True when [input] is a fanfic link/ID the importer accepts.
 bool isFanficImportInput(String input) =>
     parseFimfictionStoryId(input) != null ||
@@ -1112,7 +1206,8 @@ bool isFanficImportInput(String input) =>
     parseWattpadStoryId(input) != null ||
     parseMlpFictionsStoryUrl(input) != null ||
     parseFurrySearchEngineStoryId(input) != null ||
-    parseFListThreadId(input) != null;
+    parseFListThreadId(input) != null ||
+    parsePixivNovelId(input) != null;
 
 /// The stored identity of a Gallery writing import: the
 /// [source] + [externalId] pair [importFanfic] dedupes by,
@@ -1146,6 +1241,14 @@ GalleryWritingImportIdentity? galleryWritingImportIdentityForUrl(String input) {
       source: soFurrySource,
       externalId: soFurryId,
       sourceUrl: soFurryPostUrl(soFurryId),
+    );
+  }
+  final String? pixivNovelId = parsePixivNovelId(input);
+  if (pixivNovelId != null) {
+    return (
+      source: pixivSource,
+      externalId: pixivNovelId,
+      sourceUrl: pixivNovelUrl(int.parse(pixivNovelId)),
     );
   }
   final String? furAffinityId = parseFurAffinitySubmissionId(input);
@@ -1932,10 +2035,12 @@ class FanficClient {
     if (wildDreamId != null) return _fetchWildDream(wildDreamId);
     final String? wattpadId = parseWattpadStoryId(input);
     if (wattpadId != null) return _fetchWattpad(wattpadId);
+    final String? pixivNovelId = parsePixivNovelId(input);
+    if (pixivNovelId != null) return _fetchPixivNovel(pixivNovelId);
     final int? id = parseFimfictionStoryId(input);
     if (id == null) {
       throw const FanficException(
-        'Paste a Fimfiction, DeviantArt, SoFurry, FurAffinity, WildDream, Wattpad, MLP '
+        'Paste a Fimfiction, DeviantArt, SoFurry, FurAffinity, WildDream, Wattpad, Pixiv novel, MLP '
         'Fictions, Furry Search Engine or F-List group thread URL.',
       );
     }
@@ -1961,6 +2066,7 @@ class FanficClient {
       wildDreamSource => _fetchWildDream(externalId.split('#').first),
       wattpadSource => _fetchWattpad(externalId.split('#').first),
       fListSource => _fetchFListThread(externalId.split('#').first),
+      pixivSource => _fetchPixivNovel(externalId.split('#').first),
       _ => fetchStory(externalId),
     };
   }
@@ -2159,6 +2265,48 @@ class FanficClient {
                 'or refused); chapters import as metadata + link.',
     );
     return story;
+  }
+
+  /// Pixiv novel by id through the website ajax detail, with
+  /// the saved Gallery session when present (R18 needs it;
+  /// guest reads all-ages). Cookies go only to pixiv.net.
+  Future<FanficStory> _fetchPixivNovel(String id) async {
+    final Map<String, String>? stored = sessions.pixivHeaders;
+    final Dio dio = Dio(
+      BaseOptions(
+        headers: {
+          HttpHeaders.userAgentHeader: AppInfo.instance.userAgent,
+          if (stored != null)
+            for (final MapEntry<String, String> entry in stored.entries)
+              if (entry.key.toLowerCase() == 'cookie') 'Cookie': entry.value,
+        },
+        connectTimeout: const Duration(seconds: 15),
+        receiveTimeout: const Duration(seconds: 30),
+      ),
+    );
+    try {
+      final Map<String, dynamic> json = await pixivAjaxGet(
+        dio,
+        '/ajax/novel/$id',
+        queryParameters: {'lang': 'en'},
+      );
+      final FanficStory story = pixivNovelFanficStory(json);
+      if (story.externalId.isEmpty || story.externalId == 'null') {
+        throw const FanficException(
+          'That Pixiv novel is unavailable (deleted, private, or '
+          'R18 without sign-in).',
+        );
+      }
+      return story;
+    } on PixivException catch (error) {
+      throw FanficException(
+        sessions.pixivSignedIn
+            ? error.message
+            : '${error.message} Pixiv novels reuse your Gallery '
+                  'session: sign in to Pixiv in Gallery once for '
+                  'R18 (no second login is asked here).',
+      );
+    }
   }
 
   Future<FanficStory> _fetchMlpFictions(String url) async {

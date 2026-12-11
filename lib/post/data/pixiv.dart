@@ -10,8 +10,9 @@ import 'package:e1547/user/user.dart';
 /// [pixivPagePostId]), so the relationships strip pages through
 /// a manga. List items carry only a thumbnail URL; the
 /// master1200 sample is derived from it and the detail fetch
-/// replaces it with the original. Ugoira (animated) works show
-/// their poster frame — the frame-zip player is deferred.
+/// replaces it with the original. Ugoira (animated) works carry
+/// ext `ugoira` (Video chip + play badge) and show their poster
+/// frame — no frame-zip player, so never a fake video file.
 /// Rating comes from `xRestrict` (0 all-ages → s, 1 R18 /
 /// 2 R18G → e; Pixiv has no questionable tier).
 
@@ -146,7 +147,7 @@ Post? pixivPostFromListItem(Object? value) {
     preview: thumb,
     width: _int(item['width']) > 0 ? _int(item['width']) : 1000,
     height: _int(item['height']) > 0 ? _int(item['height']) : 1000,
-    ext: _extensionOf(sample, 'jpg'),
+    ext: _int(item['illustType']) == 2 ? 'ugoira' : _extensionOf(sample, 'jpg'),
     size: 0,
     variants: null,
     tags: {'general': _listTags(item['tags'])},
@@ -183,15 +184,47 @@ List<Post> pixivPostsFromSearch(Map<String, dynamic> json) {
   ];
 }
 
+/// Maps a "Newest by users" page (`body.illusts` of
+/// /ajax/illust/new, HAR pixiv-newest-by-users*.har
+/// 2026-12-10) to posts, in served (newest-first) order.
+List<Post> pixivPostsFromNewest(Map<String, dynamic> json) {
+  final Map<String, dynamic> body = _map(json['body']);
+  return [
+    for (final Object? item in _list(body['illusts']))
+      if (pixivPostFromListItem(item) case final Post post) post,
+  ];
+}
+
+/// Cursor (`body.lastId`) of a newest-by-users page, for
+/// the next /ajax/illust/new or /ajax/novel/new request.
+String? pixivNewestLastId(Map<String, dynamic> json) {
+  final Object? lastId = _map(json['body'])['lastId'];
+  final String value = lastId?.toString() ?? '';
+  return value.isEmpty || value == '0' ? null : value;
+}
+
 /// Maps an author-works page (`body.works` map, or
 /// `body.illusts`/`body.manga` on profile/top) to posts,
 /// newest id first.
-List<Post> pixivPostsFromWorks(Map<String, dynamic> json) {
+/// `illustType` for a Pixiv work category, or null for `all`.
+int? pixivIllustTypeForWorkType(String workType) => switch (workType) {
+  'illust' => 0,
+  'manga' => 1,
+  'ugoira' => 2,
+  _ => null,
+};
+
+List<Post> pixivPostsFromWorks(
+  Map<String, dynamic> json, {
+  String workType = 'all',
+}) {
   final Map<String, dynamic> body = _map(json['body']);
   final Map<String, dynamic> works = _map(body['works']);
+  final int? illustType = pixivIllustTypeForWorkType(workType);
   final List<Post> posts = [
     for (final Object? item in works.values)
-      if (item != null)
+      if (item != null &&
+          (illustType == null || _int(_map(item)['illustType']) == illustType))
         if (pixivPostFromListItem(item) case final Post post) post,
   ];
   posts.sort((a, b) => b.id.compareTo(a.id));
@@ -199,19 +232,93 @@ List<Post> pixivPostsFromWorks(Map<String, dynamic> json) {
 }
 
 /// Maps a bookmarks page (`body.works` list) to posts.
-List<Post> pixivPostsFromBookmarks(Map<String, dynamic> json) {
+List<Post> pixivPostsFromBookmarks(
+  Map<String, dynamic> json, {
+  String workType = 'all',
+}) {
   final Map<String, dynamic> body = _map(json['body']);
+  final int? illustType = pixivIllustTypeForWorkType(workType);
   return [
     for (final Object? item in _list(body['works']))
-      if (pixivPostFromListItem(item) case final Post post) post,
+      if (illustType == null || _int(_map(item)['illustType']) == illustType)
+        if (pixivPostFromListItem(item) case final Post post) post,
   ];
+}
+
+/// One Pixiv favourite (bookmark) tag: the tags a user
+/// organizes bookmarks under, adapted in Favorites like the
+/// collections/folders other sources show as pools (Okami,
+/// 2026-12-10). Tapping one opens that user's bookmarks
+/// filtered by the tag — never a fake post.
+class PixivFavouriteTag {
+  const PixivFavouriteTag({
+    required this.tag,
+    required this.count,
+    this.private = false,
+  });
+
+  final String tag;
+  final int count;
+  final bool private;
+
+  /// Favorites query token selecting this tag.
+  String get token => pixivFavouriteTagToken(tag, private: private);
+}
+
+/// Parses `/ajax/user/<id>/illusts/bookmark/tags`:
+/// `body.public` / `body.private` lists of `{tag, cnt}`.
+/// Public first, each list in served order, duplicates merged
+/// (public wins) so one tag never shows twice.
+List<PixivFavouriteTag> pixivFavouriteTagsFromJson(Map<String, dynamic> json) {
+  final Map<String, dynamic> body = _map(json['body']);
+  final List<PixivFavouriteTag> tags = [];
+  final Set<String> seen = {};
+  void addAll(Object? value, {required bool private}) {
+    for (final Object? raw in _list(value)) {
+      final Map<String, dynamic> entry = _map(raw);
+      final String? tag = _string(entry['tag']);
+      if (tag == null || !seen.add(tag)) continue;
+      tags.add(
+        PixivFavouriteTag(
+          tag: tag,
+          count: _int(entry['cnt'] ?? entry['count']),
+          private: private,
+        ),
+      );
+    }
+  }
+
+  addAll(body['public'], private: false);
+  addAll(body['private'], private: true);
+  return tags;
+}
+
+/// Fetches [userId]'s favourite tags with the identity's
+/// session/guest transport. Private tags only come back for
+/// the signed-in owner.
+Future<List<PixivFavouriteTag>> fetchPixivFavouriteTags(
+  Dio dio,
+  int userId, {
+  CancelToken? cancelToken,
+}) async {
+  final Map<String, dynamic> json = await pixivAjaxGet(
+    dio,
+    '/ajax/user/$userId/illusts/bookmark/tags',
+    queryParameters: {'lang': 'en'},
+    cancelToken: cancelToken,
+  );
+  return pixivFavouriteTagsFromJson(json);
 }
 
 /// Maps a ranking page (`contents`) to posts. Ranking items
 /// carry no tags/date/xRestrict: rating reads safe (the daily
 /// ranking is all-ages by default; R18 ranking needs login and
 /// is not requested), date is epoch until detail loads.
-List<Post> pixivPostsFromRanking(Map<String, dynamic> json) {
+List<Post> pixivPostsFromRanking(
+  Map<String, dynamic> json, {
+  bool ugoira = false,
+  bool r18 = false,
+}) {
   final List<Post> posts = [];
   for (final Object? raw in _list(json['contents'])) {
     final Map<String, dynamic> item = _map(raw);
@@ -228,7 +335,9 @@ List<Post> pixivPostsFromRanking(Map<String, dynamic> json) {
         preview: thumb,
         width: _int(item['width']) > 0 ? _int(item['width']) : 1000,
         height: _int(item['height']) > 0 ? _int(item['height']) : 1000,
-        ext: _extensionOf(sample, 'jpg'),
+        ext: ugoira || _int(item['illust_type']) == 2
+            ? 'ugoira'
+            : _extensionOf(sample, 'jpg'),
         size: 0,
         variants: null,
         tags: const {'general': []},
@@ -239,7 +348,7 @@ List<Post> pixivPostsFromRanking(Map<String, dynamic> json) {
         score: 0,
         vote: null,
         isDeleted: false,
-        rating: Rating.s,
+        rating: r18 ? Rating.e : Rating.s,
         favCount: 0,
         isFavorited: false,
         commentCount: 0,
@@ -326,7 +435,7 @@ Post? pixivPostFromDetail(
     preview: preview,
     width: width > 0 ? width : 1000,
     height: height > 0 ? height : 1000,
-    ext: _extensionOf(file, 'jpg'),
+    ext: ugoira ? 'ugoira' : _extensionOf(file, 'jpg'),
     size: 0,
     variants: null,
     tags: {'general': _detailTags(body['tags'])},
@@ -406,7 +515,242 @@ PartialUser? pixivPartialUserFromSearch(Object? value) {
   );
 }
 
-/// Fetches the artwork a Pixiv link points at, as guest (the
+/// Pixiv novel markup / HTML to plain text: `[chapter:…]`
+/// headings, `[[jumpuri:text > url]]` links, ruby
+/// `[[rb:base > reading]]`, embedded-image markers and raw
+/// HTML never reach the reader as markup.
+String pixivNovelPlainText(String raw) {
+  String text = raw;
+  text = text.replaceAllMapped(
+    RegExp(r'\[\[jumpuri:\s*(.*?)\s*>\s*(https?://[^\]]+)\]\]'),
+    (match) {
+      final String label = (match.group(1) ?? '').trim();
+      final String url = (match.group(2) ?? '').trim();
+      return label.isEmpty || label == url ? url : '$label ($url)';
+    },
+  );
+  text = text.replaceAllMapped(
+    RegExp(r'\[\[rb:\s*(.*?)\s*>[^\]]*\]\]'),
+    (match) => (match.group(1) ?? '').trim(),
+  );
+  text = text.replaceAllMapped(
+    RegExp(r'\[chapter:\s*([^\]]+)\]'),
+    (match) => '\n\n${(match.group(1) ?? '').trim()}\n\n',
+  );
+  text = text.replaceAll(
+    RegExp(
+      r'\[(?:pixivimage|uploadedimage|jump|newpage):?[^\]]*\]',
+      caseSensitive: false,
+    ),
+    '\n\n',
+  );
+  text = text
+      .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n')
+      .replaceAllMapped(
+        RegExp(r'<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>', caseSensitive: false),
+        (match) {
+          final String href = match.group(1) ?? '';
+          final String label = (match.group(2) ?? '').replaceAll(
+            RegExp(r'<[^>]+>'),
+            '',
+          );
+          return label.trim().isEmpty || label.trim() == href
+              ? href
+              : '$label ($href)';
+        },
+      )
+      .replaceAll(RegExp(r'<[^>]+>'), '')
+      .replaceAll('&nbsp;', ' ')
+      .replaceAll('&amp;', '&')
+      .replaceAll('&lt;', '<')
+      .replaceAll('&gt;', '>')
+      .replaceAll('&quot;', '"')
+      .replaceAll('&#39;', "'");
+  text = text.replaceAllMapped(RegExp(r'&#(\d+);'), (match) {
+    final int? code = int.tryParse(match.group(1) ?? '');
+    return code == null ? '' : String.fromCharCode(code);
+  });
+  return text.replaceAll(RegExp(r'\n{3,}'), '\n\n').trim();
+}
+
+/// Novel body split into its `[newpage]` pages, plain text.
+List<String> pixivNovelPages(String content) => [
+  for (final String page in content.split(
+    RegExp(r'\[newpage\]', caseSensitive: false),
+  ))
+    if (pixivNovelPlainText(page).isNotEmpty) pixivNovelPlainText(page),
+];
+
+String _novelMetaLine(Map<String, dynamic> body) {
+  final int words = _int(body['wordCount']) > 0
+      ? _int(body['wordCount'])
+      : _int(body['textCount']);
+  final int characters = _int(body['characterCount']);
+  final int pages = _int(body['pageCount']);
+  return [
+    if (words > 0) '$words word(s)',
+    if (words <= 0 && characters > 0) '$characters character(s)',
+    if (pages > 1) '$pages pages',
+  ].join(' · ');
+}
+
+Post _pixivNovelPost(
+  Map<String, dynamic> body, {
+  required bool detail,
+  String? cover,
+  List<String> tags = const [],
+}) {
+  final int id = _int(body['id']);
+  final String title = _string(body['title']) ?? '';
+  final String description = pixivNovelPlainText(
+    _string(body['description']) ?? '',
+  );
+  final Map<String, dynamic> series = _map(body['seriesNavData']);
+  final String? seriesTitle =
+      _string(series['title']) ?? _string(body['seriesTitle']);
+  final int seriesOrder = _int(series['order']);
+  final Map<String, dynamic> prev = _map(series['prev']);
+  final Map<String, dynamic> next = _map(series['next']);
+  final String content = detail
+      ? pixivNovelPlainText(_string(body['content']) ?? '')
+      : '';
+  final ({bool bookmarked, int? bookmarkId}) bookmark = pixivBookmarkState(
+    body,
+  );
+  return Post(
+    id: pixivNovelPostId(id),
+    file: null,
+    sample: cover,
+    preview: cover,
+    width: 0,
+    height: 0,
+    ext: 'txt',
+    size: 0,
+    variants: null,
+    tags: {'general': tags},
+    uploaderId: _int(body['userId']),
+    uploaderName: _string(body['userName']),
+    createdAt: _date(body['createDate'] ?? body['uploadDate']),
+    updatedAt: null,
+    score: _int(body['likeCount']),
+    vote: null,
+    isDeleted: false,
+    rating: Rating.values.byName(pixivRatingName(body['xRestrict'])),
+    favCount: _int(body['bookmarkCount']),
+    isFavorited: bookmark.bookmarked,
+    commentCount: _int(body['commentCount']),
+    description: [
+      title,
+      if (seriesTitle != null && seriesOrder > 0)
+        '$seriesTitle — #$seriesOrder'
+      else if (seriesTitle != null)
+        seriesTitle,
+      _novelMetaLine(body),
+      description,
+      content,
+      if (_int(prev['id']) > 0)
+        "Previous: ${_string(prev['title']) ?? ''} (${pixivNovelUrl(_int(prev['id']))})",
+      if (_int(next['id']) > 0)
+        "Next: ${_string(next['title']) ?? ''} (${pixivNovelUrl(_int(next['id']))})",
+    ].where((part) => part.trim().isNotEmpty).join('\n\n'),
+    sources: [pixivNovelUrl(id)],
+    pools: detail ? const [] : null,
+    relationships: const Relationships(
+      parentId: null,
+      hasChildren: false,
+      hasActiveChildren: null,
+      children: [],
+    ),
+  );
+}
+
+/// Maps one novel list item (`NovelBrief`: search, discovery,
+/// author novels, bookmarks) to a Reading post with its cover.
+Post? pixivNovelFromListItem(Object? value) {
+  final Map<String, dynamic> item = _map(value);
+  if (_int(item['id']) <= 0) return null;
+  return _pixivNovelPost(
+    item,
+    detail: false,
+    cover: _string(item['url']) ?? _string(item['coverUrl']),
+    tags: _listTags(item['tags']),
+  );
+}
+
+/// Maps a novel search page (`body.novel.data`) to posts.
+List<Post> pixivNovelsFromSearch(Map<String, dynamic> json) {
+  final Map<String, dynamic> novel = _map(_map(json['body'])['novel']);
+  return [
+    for (final Object? item in _list(novel['data']))
+      if (pixivNovelFromListItem(item) case final Post post) post,
+  ];
+}
+
+/// Maps a novel discovery page to posts. The real contract
+/// (`/ajax/discovery/novels`, HAR 2026-12-10) serves
+/// thumbnails.novel + recommendedNovelIds; the older
+/// `body.novels` list stays accepted.
+List<Post> pixivNovelsFromDiscovery(Map<String, dynamic> json) {
+  final List<Post> fromThumbs = pixivNovelsFromThumbnails(
+    json,
+    orderIds: [
+      for (final Object? id in _list(_map(json['body'])['recommendedNovelIds']))
+        if (_int(id) > 0) _int(id),
+    ],
+  );
+  if (fromThumbs.isNotEmpty) return fromThumbs;
+  return [
+    for (final Object? item in _list(_map(json['body'])['novels']))
+      if (pixivNovelFromListItem(item) case final Post post) post,
+  ];
+}
+
+/// Maps a newest-novels page (`body.novels` of
+/// /ajax/novel/new, HAR 2026-12-10) to Reading posts.
+List<Post> pixivNovelsFromNewest(Map<String, dynamic> json) {
+  final Map<String, dynamic> body = _map(json['body']);
+  return [
+    for (final Object? item in _list(body['novels']))
+      if (pixivNovelFromListItem(item) case final Post post) post,
+  ];
+}
+
+/// Maps an author-novels page (`body` map of NovelBrief) to
+/// posts, newest id first.
+List<Post> pixivNovelsFromWorks(Map<String, dynamic> json) {
+  final Map<String, dynamic> body = _map(json['body']);
+  final List<Post> posts = [
+    for (final Object? item in body.values)
+      if (item != null)
+        if (pixivNovelFromListItem(item) case final Post post) post,
+  ];
+  posts.sort((a, b) => b.id.compareTo(a.id));
+  return posts;
+}
+
+/// Maps a novel bookmarks page (`body.works` list) to posts.
+List<Post> pixivNovelsFromBookmarks(Map<String, dynamic> json) {
+  final Map<String, dynamic> body = _map(json['body']);
+  return [
+    for (final Object? item in _list(body['works']))
+      if (pixivNovelFromListItem(item) case final Post post) post,
+  ];
+}
+
+/// Maps a novel detail payload (`body` of `/ajax/novel/<id>`)
+/// to a Reading post carrying the real body text.
+Post? pixivNovelFromDetail(Map<String, dynamic> json) {
+  final Map<String, dynamic> body = _map(json['body']);
+  if (_int(body['id']) <= 0) return null;
+  return _pixivNovelPost(
+    body,
+    detail: true,
+    cover: _string(body['coverUrl']),
+    tags: _detailTags(body['tags']),
+  );
+}
+
+/// Fetches the artwork/novel a Pixiv link points at, as guest (the
 /// shared References/tag-sync path). Returns null when the link
 /// is not a Pixiv artwork link. Throws [PixivException] on a
 /// challenge or an unavailable work.
@@ -416,7 +760,25 @@ Future<Post?> fetchPixivPostByLink(
   CancelToken? cancelToken,
 }) async {
   final PixivLink? parsed = parsePixivLink(link);
-  if (parsed == null || parsed.kind != 'artwork') return null;
+  if (parsed == null || parsed.kind == 'user' || parsed.kind == 'collection') {
+    return null;
+  }
+  if (parsed.kind == 'novel') {
+    final Map<String, dynamic> novelJson = await pixivAjaxGet(
+      dio,
+      '/ajax/novel/${parsed.id}',
+      queryParameters: {'lang': 'en'},
+      cancelToken: cancelToken,
+    );
+    final Post? novel = pixivNovelFromDetail(novelJson);
+    if (novel == null) {
+      throw const PixivException(
+        'That Pixiv novel is unavailable (deleted, private, or '
+        'R18 without sign-in).',
+      );
+    }
+    return novel;
+  }
   final Map<String, dynamic> json = await pixivAjaxGet(
     dio,
     '/ajax/illust/${parsed.id}',
@@ -442,6 +804,11 @@ Future<Map<String, dynamic>> pixivAjaxGet(
   String path, {
   Map<String, dynamic>? queryParameters,
   CancelToken? cancelToken,
+
+  /// Present as a phone browser ([pixivMobileUserAgent]) for
+  /// mobile-only Pixiv pages such as `popular.php?mode=r18`,
+  /// which does not exist on desktop (Okami 2026-12-10).
+  bool mobile = false,
 }) async {
   final Response response;
   try {
@@ -450,7 +817,10 @@ Future<Map<String, dynamic>> pixivAjaxGet(
       queryParameters: queryParameters,
       cancelToken: cancelToken,
       options: Options(
-        headers: const {'Referer': '$pixivBaseUrl/'},
+        headers: {
+          'Referer': '$pixivBaseUrl/',
+          if (mobile) 'User-Agent': pixivMobileUserAgent,
+        },
         validateStatus: (status) => status != null && status < 500,
       ),
     );
@@ -498,4 +868,621 @@ Future<Map<String, dynamic>> pixivAjaxGet(
     'Pixiv answered unexpectedly (HTTP ${response.statusCode}).',
     statusCode: response.statusCode,
   );
+}
+
+/// One Pixiv collection (`/collections/<id>`): a synthetic
+/// pool of works in the collection's own order (Okami,
+/// 2026-12-10). No documented ajax contract exists, so the
+/// collection page itself is read with the identity's
+/// session/guest transport and its served works parsed —
+/// the public page carries title, artist and the work grid.
+class PixivCollection {
+  const PixivCollection({
+    required this.id,
+    required this.title,
+    required this.posts,
+    this.artistId,
+    this.artistName,
+    this.cover,
+  });
+
+  final String id;
+  final String title;
+  final List<Post> posts;
+  final int? artistId;
+  final String? artistName;
+  final String? cover;
+
+  String get url => pixivCollectionUrl(id);
+}
+
+String _htmlText(String html) => html
+    .replaceAll(RegExp(r'<[^>]+>'), ' ')
+    .replaceAll('&amp;', '&')
+    .replaceAll('&quot;', '"')
+    .replaceAll('&#39;', "'")
+    .replaceAll(RegExp(r'\s+'), ' ')
+    .trim();
+
+String? _metaContent(String html, String property) {
+  final RegExpMatch? match = RegExp(
+    '<meta[^>]+(?:property|name)="$property"[^>]+content="([^"]*)"',
+  ).firstMatch(html);
+  final String? value = match?.group(1)?.trim();
+  return value == null || value.isEmpty ? null : _htmlText(value);
+}
+
+/// Parses a collection page's HTML into a [PixivCollection]:
+/// works in served order (deduped), thumbnails from the
+/// served pximg URLs, title/artist/cover from the page.
+/// Returns null when the page carries no works (private,
+/// deleted, or a login/challenge page).
+PixivCollection? pixivCollectionFromHtml(String html, String collectionId) {
+  // Thumbnails keyed by illust id, from served pximg URLs.
+  final Map<int, String> thumbs = {};
+  for (final RegExpMatch match in RegExp(
+    r'https://i\.pximg\.net/[^"\\\s<>]+?/(\d+)_p\d+[^"\\\s<>]*',
+  ).allMatches(html)) {
+    final int? id = int.tryParse(match.group(1) ?? '');
+    if (id != null) thumbs.putIfAbsent(id, () => match.group(0)!);
+  }
+  // Work order = artwork-link order on the page.
+  final List<int> order = [];
+  final Set<int> seen = {};
+  for (final RegExpMatch match in RegExp(r'/artworks/(\d+)').allMatches(html)) {
+    final int? id = int.tryParse(match.group(1) ?? '');
+    if (id != null && seen.add(id)) order.add(id);
+  }
+  if (order.isEmpty) return null;
+  // Artist: the most-linked /users/<id> on the page.
+  final Map<int, int> artistCounts = {};
+  final Map<int, String> artistNames = {};
+  for (final RegExpMatch match in RegExp(
+    r'href="(?:https://www\.pixiv\.net)?(?:/[a-z]{2})?/users/(\d+)"[^>]*>(.*?)</a>',
+    dotAll: true,
+  ).allMatches(html)) {
+    final int? id = int.tryParse(match.group(1) ?? '');
+    if (id == null) continue;
+    artistCounts[id] = (artistCounts[id] ?? 0) + 1;
+    final String name = _htmlText(match.group(2) ?? '');
+    if (name.isNotEmpty) artistNames.putIfAbsent(id, () => name);
+  }
+  int? artistId;
+  int best = 0;
+  artistCounts.forEach((id, count) {
+    if (count > best) {
+      best = count;
+      artistId = id;
+    }
+  });
+  final String title =
+      _metaContent(html, 'og:title') ??
+      _htmlText(
+        RegExp(
+              r'<title>(.*?)</title>',
+              dotAll: true,
+            ).firstMatch(html)?.group(1) ??
+            '',
+      ).replaceAll(RegExp(r'\s*[-|]\s*pixiv.*$', caseSensitive: false), '');
+  final List<Post> posts = [
+    for (final int id in order)
+      Post(
+        id: id,
+        file: thumbs[id] == null ? null : pixivSampleUrl(thumbs[id]!),
+        sample: thumbs[id] == null ? null : pixivSampleUrl(thumbs[id]!),
+        preview: thumbs[id],
+        width: 1000,
+        height: 1000,
+        ext: _extensionOf(thumbs[id], 'jpg'),
+        size: 0,
+        variants: null,
+        tags: const {'general': []},
+        uploaderId: artistId ?? 0,
+        uploaderName: artistId == null ? null : artistNames[artistId],
+        createdAt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+        updatedAt: null,
+        score: 0,
+        vote: null,
+        isDeleted: false,
+        // The page does not serve xRestrict per work; the
+        // detail fetch carries the real rating. R18 works do
+        // not render for guests on the collection page.
+        rating: Rating.s,
+        favCount: 0,
+        isFavorited: false,
+        commentCount: 0,
+        description: '',
+        sources: [pixivArtworkUrl(id)],
+        pools: null,
+        relationships: const Relationships(
+          parentId: null,
+          hasChildren: false,
+          hasActiveChildren: null,
+          children: [],
+        ),
+      ),
+  ];
+  return PixivCollection(
+    id: collectionId,
+    title: title.isEmpty ? 'Pixiv collection $collectionId' : title,
+    posts: posts,
+    artistId: artistId,
+    artistName: artistId == null ? null : artistNames[artistId],
+    cover: _metaContent(html, 'og:image') ?? thumbs[order.first],
+  );
+}
+
+/// One entry of the Collections index (`/collection`).
+class PixivCollectionEntry {
+  const PixivCollectionEntry({
+    required this.id,
+    required this.title,
+    this.cover,
+  });
+
+  final String id;
+  final String title;
+  final String? cover;
+
+  String get url => pixivCollectionUrl(id);
+}
+
+/// Parses the Collections index page into entries in served
+/// order (deduped by id). Empty when the page carries no
+/// collection links (login/challenge page).
+List<PixivCollectionEntry> pixivCollectionsFromHtml(String html) {
+  final List<PixivCollectionEntry> entries = [];
+  final Set<String> seen = {};
+  for (final RegExpMatch match in RegExp(
+    r'href="(?:https://www\.pixiv\.net)?(?:/[a-z]{2})?/collections/(\d+)"[^>]*>(.*?)</a>',
+    dotAll: true,
+  ).allMatches(html)) {
+    final String id = match.group(1)!;
+    if (!seen.add(id)) continue;
+    final String inner = match.group(2) ?? '';
+    final String? cover = RegExp(
+      r'https://i\.pximg\.net/[^"\\\s<>]+',
+    ).firstMatch(inner)?.group(0);
+    final String title = _htmlText(inner);
+    entries.add(
+      PixivCollectionEntry(
+        id: id,
+        title: title.isEmpty ? 'Pixiv collection $id' : title,
+        cover: cover,
+      ),
+    );
+  }
+  return entries;
+}
+
+Future<String> _pixivPageHtml(
+  Dio dio,
+  String path, {
+  CancelToken? cancelToken,
+}) async {
+  final Response response;
+  try {
+    response = await dio.get(
+      '$pixivBaseUrl$path',
+      cancelToken: cancelToken,
+      options: Options(
+        headers: const {'Referer': '$pixivBaseUrl/'},
+        responseType: ResponseType.plain,
+        validateStatus: (status) => status != null && status < 500,
+      ),
+    );
+  } on DioException catch (e) {
+    final int? status = e.response?.statusCode;
+    if (status == 403) {
+      throw const PixivChallengeException(pixivChallengeHelp, 'http-403', 403);
+    }
+    throw PixivException(
+      'Could not reach Pixiv${status != null ? ' (HTTP $status)' : ''}. '
+      'Check your connection and try again.',
+      statusCode: status,
+    );
+  }
+  final String html = response.data?.toString() ?? '';
+  if (isPixivChallengeHtml(html) || response.statusCode == 403) {
+    throw PixivChallengeException(
+      pixivChallengeHelp,
+      isPixivChallengeHtml(html) ? 'challenge-page' : 'http-403',
+      response.statusCode,
+    );
+  }
+  if ((response.statusCode ?? 200) >= 400) {
+    throw PixivException(
+      'Pixiv answered HTTP ${response.statusCode}. Try again later.',
+      statusCode: response.statusCode,
+    );
+  }
+  return html;
+}
+
+/// Fetches one collection as a synthetic pool. The ajax
+/// contract (`/ajax/collection/<id>`, HAR 2026-12-10) is
+/// primary; the public page parse stays as fallback.
+Future<PixivCollection> fetchPixivCollection(
+  Dio dio,
+  String collectionId, {
+  CancelToken? cancelToken,
+}) async {
+  try {
+    final Map<String, dynamic> json = await pixivAjaxGet(
+      dio,
+      '/ajax/collection/$collectionId',
+      queryParameters: {'lang': 'en'},
+      cancelToken: cancelToken,
+    );
+    final PixivCollection? collection = pixivCollectionFromAjax(
+      json,
+      collectionId,
+    );
+    if (collection != null) return collection;
+  } on PixivChallengeException {
+    rethrow;
+  } on PixivException {
+    // Fall through to the public page parse.
+  }
+  final String html = await _pixivPageHtml(
+    dio,
+    '/collections/$collectionId',
+    cancelToken: cancelToken,
+  );
+  final PixivCollection? collection = pixivCollectionFromHtml(
+    html,
+    collectionId,
+  );
+  if (collection == null) {
+    throw const PixivException(
+      'That Pixiv collection served no works (deleted, '
+      'private, or sign-in required).',
+    );
+  }
+  return collection;
+}
+
+/// Fetches the Collections index entries: `/ajax/top/collection`
+/// (HAR 2026-12-10) primary, `/collection` page fallback.
+Future<List<PixivCollectionEntry>> fetchPixivCollections(
+  Dio dio, {
+  CancelToken? cancelToken,
+}) async {
+  try {
+    final Map<String, dynamic> json = await pixivAjaxGet(
+      dio,
+      '/ajax/top/collection',
+      queryParameters: {'lang': 'en'},
+      cancelToken: cancelToken,
+    );
+    final List<PixivCollectionEntry> entries = pixivCollectionsFromAjax(json);
+    if (entries.isNotEmpty) return entries;
+  } on PixivChallengeException {
+    rethrow;
+  } on PixivException {
+    // Fall through to the index page parse.
+  }
+  final String html = await _pixivPageHtml(
+    dio,
+    '/collection',
+    cancelToken: cancelToken,
+  );
+  final List<PixivCollectionEntry> entries = pixivCollectionsFromHtml(html);
+  if (entries.isEmpty) {
+    throw const PixivException(
+      'Pixiv Collections served no collections (sign-in may '
+      'be required). Open a collection link directly, or '
+      'sign in to Pixiv and try again.',
+    );
+  }
+  return entries;
+}
+
+/// Posts from a `body.thumbnails.illust` list (top/follow_latest/
+/// discovery/collection payloads, HAR 2026-12-10), ordered by
+/// [orderIds] when given (page.ids / recommendedIllusts),
+/// filtered by work category.
+List<Post> pixivPostsFromThumbnails(
+  Map<String, dynamic> json, {
+  String workType = 'all',
+  List<int>? orderIds,
+}) {
+  final Map<String, dynamic> thumbs = _map(_map(json['body'])['thumbnails']);
+  final int? illustType = pixivIllustTypeForWorkType(workType);
+  final Map<int, Post> byId = {};
+  final List<Post> served = [];
+  for (final Object? item in _list(thumbs['illust'])) {
+    if (illustType != null && _int(_map(item)['illustType']) != illustType) {
+      continue;
+    }
+    final Post? post = pixivPostFromListItem(item);
+    if (post == null || byId.containsKey(post.id)) continue;
+    byId[post.id] = post;
+    served.add(post);
+  }
+  if (orderIds == null || orderIds.isEmpty) return served;
+  final List<Post> ordered = [
+    for (final int id in orderIds)
+      if (byId[id] case final Post post) post,
+  ];
+  return ordered.isEmpty ? served : ordered;
+}
+
+/// Order ids of a follow_latest/top payload (`body.page.ids`,
+/// ints or strings).
+List<int> pixivPageIds(Map<String, dynamic> json) => [
+  for (final Object? id in _list(_map(_map(json['body'])['page'])['ids']))
+    if (_int(id) > 0) _int(id),
+];
+
+/// Order ids of a discovery payload (`recommendedIllusts`).
+List<int> pixivDiscoveryIds(Map<String, dynamic> json) => [
+  for (final Object? item in _list(_map(json['body'])['recommendedIllusts']))
+    if (_int(_map(item)['illustId']) > 0) _int(_map(item)['illustId']),
+];
+
+/// Novels from a thumbnails payload (discovery/follow_latest/
+/// top novel), ordered by [orderIds] when given.
+List<Post> pixivNovelsFromThumbnails(
+  Map<String, dynamic> json, {
+  List<int>? orderIds,
+}) {
+  final Map<String, dynamic> thumbs = _map(_map(json['body'])['thumbnails']);
+  final Map<int, Post> byId = {};
+  final List<Post> served = [];
+  for (final Object? item in _list(thumbs['novel'])) {
+    final Post? post = pixivNovelFromListItem(item);
+    if (post == null || byId.containsKey(post.id)) continue;
+    byId[post.id] = post;
+    served.add(post);
+  }
+  if (orderIds == null || orderIds.isEmpty) return served;
+  final List<Post> ordered = [
+    for (final int id in orderIds)
+      if (byId[pixivNovelPostId(id)] case final Post post) post,
+  ];
+  return ordered.isEmpty ? served : ordered;
+}
+
+/// Legacy mobile R-18 pages (new_illust_r18.php,
+/// bookmark_new_illust.php?mode=r18, popular.php?mode=r18;
+/// HAR 2026-12-10): artwork links + pximg thumbnails in
+/// served order. Rating is explicit by section.
+List<Post> pixivPostsFromLegacyHtml(String html, {String workType = 'all'}) {
+  final Map<int, String> thumbs = {};
+  for (final RegExpMatch match in RegExp(
+    r'https://i\.pximg\.net/[^"\\\s<>]+?/(\d+)_p\d+[^"\\\s<>]*',
+  ).allMatches(html)) {
+    final int? id = int.tryParse(match.group(1) ?? '');
+    if (id != null) thumbs.putIfAbsent(id, () => match.group(0)!);
+  }
+  final List<Post> posts = [];
+  final Set<int> seen = {};
+  for (final RegExpMatch match in RegExp(r'/artworks/(\d+)').allMatches(html)) {
+    final int? id = int.tryParse(match.group(1) ?? '');
+    if (id == null || !seen.add(id)) continue;
+    final String? thumb = thumbs[id];
+    posts.add(
+      Post(
+        id: id,
+        file: thumb == null ? null : pixivSampleUrl(thumb),
+        sample: thumb == null ? null : pixivSampleUrl(thumb),
+        preview: thumb,
+        width: 1000,
+        height: 1000,
+        ext: workType == 'ugoira' ? 'ugoira' : _extensionOf(thumb, 'jpg'),
+        size: 0,
+        variants: null,
+        tags: const {'general': []},
+        uploaderId: 0,
+        uploaderName: null,
+        createdAt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+        updatedAt: null,
+        score: 0,
+        vote: null,
+        isDeleted: false,
+        rating: Rating.e,
+        favCount: 0,
+        isFavorited: false,
+        commentCount: 0,
+        description: '',
+        sources: [pixivArtworkUrl(id)],
+        pools: null,
+        relationships: const Relationships(
+          parentId: null,
+          hasChildren: false,
+          hasActiveChildren: null,
+          children: [],
+        ),
+      ),
+    );
+  }
+  return posts;
+}
+
+/// Legacy R-18 novel pages (novel/new_r18.php,
+/// novel/bookmark_new.php?mode=r18): novel links + covers.
+List<Post> pixivNovelsFromLegacyHtml(String html) {
+  final List<Post> posts = [];
+  final Set<int> seen = {};
+  for (final RegExpMatch match in RegExp(
+    r'novel/show\.php\?id=(\d+)',
+  ).allMatches(html)) {
+    final int? id = int.tryParse(match.group(1) ?? '');
+    if (id == null || !seen.add(id)) continue;
+    posts.add(
+      Post(
+        id: pixivNovelPostId(id),
+        file: null,
+        sample: null,
+        preview: null,
+        width: 0,
+        height: 0,
+        ext: 'txt',
+        size: 0,
+        variants: null,
+        tags: const {'general': []},
+        uploaderId: 0,
+        uploaderName: null,
+        createdAt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+        updatedAt: null,
+        score: 0,
+        vote: null,
+        isDeleted: false,
+        rating: Rating.e,
+        favCount: 0,
+        isFavorited: false,
+        commentCount: 0,
+        description: '',
+        sources: [pixivNovelUrl(id)],
+        pools: null,
+        relationships: const Relationships(
+          parentId: null,
+          hasChildren: false,
+          hasActiveChildren: null,
+          children: [],
+        ),
+      ),
+    );
+  }
+  return posts;
+}
+
+/// Fetches a legacy mobile R-18 page as a phone browser.
+Future<String> fetchPixivLegacyHtml(
+  Dio dio,
+  String path, {
+  Map<String, dynamic>? queryParameters,
+  CancelToken? cancelToken,
+}) async {
+  final Response response;
+  try {
+    response = await dio.get(
+      '$pixivBaseUrl$path',
+      queryParameters: queryParameters,
+      cancelToken: cancelToken,
+      options: Options(
+        headers: {
+          'Referer': '$pixivBaseUrl/',
+          'User-Agent': pixivMobileUserAgent,
+        },
+        responseType: ResponseType.plain,
+        validateStatus: (status) => status != null && status < 500,
+      ),
+    );
+  } on DioException catch (e) {
+    final int? status = e.response?.statusCode;
+    if (status == 403) {
+      throw const PixivChallengeException(pixivChallengeHelp, 'http-403', 403);
+    }
+    throw PixivException(
+      'Could not reach Pixiv${status != null ? ' (HTTP $status)' : ''}. '
+      'Check your connection and try again.',
+      statusCode: status,
+    );
+  }
+  final String html = response.data?.toString() ?? '';
+  if (isPixivChallengeHtml(html) || response.statusCode == 403) {
+    throw PixivChallengeException(
+      pixivChallengeHelp,
+      isPixivChallengeHtml(html) ? 'challenge-page' : 'http-403',
+      response.statusCode,
+    );
+  }
+  if ((response.statusCode ?? 200) >= 400) {
+    throw PixivException(
+      'Pixiv answered HTTP ${response.statusCode}. Try again later.',
+      statusCode: response.statusCode,
+    );
+  }
+  return html;
+}
+
+/// Collection from `/ajax/collection/<id>` (HAR 2026-12-10):
+/// Work tiles in served order, hydrated from
+/// thumbnails.illust; title/artist/cover from
+/// thumbnails.collection. Null when no works are served.
+PixivCollection? pixivCollectionFromAjax(
+  Map<String, dynamic> json,
+  String collectionId,
+) {
+  final Map<String, dynamic> body = _map(json['body']);
+  final Map<String, dynamic> data = _map(body['data']);
+  final Map<String, dynamic> detail = _map(data['detail']);
+  final List<int> order = [
+    for (final Object? tile in _list(detail['tiles']))
+      if (_map(tile)['type'] == 'Work' && _int(_map(tile)['workId']) > 0)
+        _int(_map(tile)['workId']),
+  ];
+  final List<Post> posts = pixivPostsFromThumbnails(json, orderIds: order);
+  if (posts.isEmpty) return null;
+  final Map<String, dynamic> thumbs = _map(body['thumbnails']);
+  final List<Object?> collections = _list(thumbs['collection']);
+  final Map<String, dynamic> meta = collections.isEmpty
+      ? const {}
+      : _map(collections.first);
+  final int artistId = _int(meta['userId']);
+  return PixivCollection(
+    id: collectionId,
+    title: _string(meta['title']) ?? 'Pixiv collection $collectionId',
+    posts: posts,
+    artistId: artistId > 0 ? artistId : null,
+    artistName: _string(meta['userName']),
+    cover: _string(meta['thumbnailImageUrl']) ?? posts.first.preview,
+  );
+}
+
+/// Collections index from `/ajax/top/collection` (HAR
+/// 2026-12-10): recommended + everyone + tag-recommended ids
+/// in served order, hydrated from thumbnails.collection.
+List<PixivCollectionEntry> pixivCollectionsFromAjax(Map<String, dynamic> json) {
+  final Map<String, dynamic> body = _map(json['body']);
+  final Map<String, dynamic> page = _map(body['page']);
+  final List<String> order = [];
+  final Set<String> seen = {};
+  void addIds(Object? value) {
+    for (final Object? raw in _list(value)) {
+      final String id = raw is Map
+          ? (_string(_map(raw)['id']) ?? '')
+          : raw.toString();
+      if (id.isNotEmpty && seen.add(id)) order.add(id);
+    }
+  }
+
+  addIds(page['myCollectionIds']);
+  addIds(page['recommendCollectionIds']);
+  addIds(page['everyoneCollectionIds']);
+  for (final Object? group in _list(page['tagRecommendCollectionIds'])) {
+    if (group is Map) {
+      for (final Object? value in group.values) {
+        addIds(value is List ? value : [value]);
+      }
+    } else {
+      addIds([group]);
+    }
+  }
+  final Map<String, Map<String, dynamic>> byId = {};
+  for (final Object? item in _list(_map(body['thumbnails'])['collection'])) {
+    final Map<String, dynamic> entry = _map(item);
+    final String? id = _string(entry['id']);
+    if (id != null) byId[id] = entry;
+  }
+  final List<PixivCollectionEntry> entries = [
+    for (final String id in order)
+      if (byId[id] case final Map<String, dynamic> entry)
+        PixivCollectionEntry(
+          id: id,
+          title: _string(entry['title']) ?? 'Pixiv collection $id',
+          cover: _string(entry['thumbnailImageUrl']),
+        ),
+  ];
+  if (entries.isNotEmpty) return entries;
+  return [
+    for (final Map<String, dynamic> entry in byId.values)
+      PixivCollectionEntry(
+        id: _string(entry['id'])!,
+        title: _string(entry['title']) ?? 'Pixiv collection',
+        cover: _string(entry['thumbnailImageUrl']),
+      ),
+  ];
 }

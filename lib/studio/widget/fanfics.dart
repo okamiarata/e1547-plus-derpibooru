@@ -1120,8 +1120,7 @@ class _FanficSearchPanelState extends State<FanficSearchPanel> {
           onSubmitted: (_) => _busy ? null : _search(),
         ),
         const SizedBox(height: 8),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
+        HorizontalWheelScrollView(
           child: Row(
             children: [
               ChoiceChip(

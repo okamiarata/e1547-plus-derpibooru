@@ -198,8 +198,7 @@ class _HotWindowBarState extends State<HotWindowBar> {
     final ThemeData theme = Theme.of(context);
     final TextStyle labelStyle =
         theme.textTheme.labelLarge ?? const TextStyle();
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
+    return HorizontalWheelScrollView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
       child: Row(
         children: [

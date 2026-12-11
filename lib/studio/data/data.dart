@@ -26,6 +26,8 @@ export 'feed_recommendations.dart';
 export 'feed_repository.dart';
 export 'flist_groups.dart';
 export 'furaffinity_feed.dart';
+export 'fanbox_feed.dart';
+export 'pixiv_feed.dart';
 export 'sofurry_feed.dart';
 export 'tailspace_feed.dart';
 export 'home_feed.dart';

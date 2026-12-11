@@ -212,6 +212,11 @@ class PostClient {
   final Map<String, Set<int>> _anthroArtSeenIds = {};
 
   final Map<int, Post> _tailspacePosts = tailspacePostCache;
+
+  /// Pixiv newest-by-users cursors (`body.lastId`) by
+  /// section key + page, so page N+1 can continue the
+  /// /ajax/illust/new chain (HAR 2026-12-10).
+  final Map<String, String> _pixivNewestCursors = {};
   static final Map<String, Future<List<Post>>> _tailspaceComicFetches = {};
   final Map<String, Set<int>> _tailspaceSeenIds = {};
 
@@ -295,6 +300,19 @@ class PostClient {
   /// (audit §2.4), reusing the [_faPagedList] helper. Cleared when
   /// the query restarts (page 1).
   final Map<String, Set<int>> _faSearchSeenIds = {};
+
+  /// Search queries whose operator-free feed had to fall back
+  /// from `q=*` to empty `q` (see [_searchFurAffinity]). The
+  /// fallback is part of the walk: page 2+ must stay on the
+  /// empty-q result set instead of switching back to the
+  /// wildcard set mid-scroll.
+  final Set<String> _faSearchEmptyQueryFallback = {};
+
+  /// Next raw FurAffinity search page to read per query. A
+  /// logical page can consume more than one raw page when a
+  /// whole raw page dedupes/filters away; the next logical page
+  /// resumes after the last raw page actually read.
+  final Map<String, int> _faSearchNextRawPage = {};
 
   /// Drops posts whose submission id is already in [seen],
   /// recording the survivors — the shared dedup for FurAffinity
@@ -841,93 +859,147 @@ class PostClient {
     // Search pages are numbered, not linked: new submissions
     // landing mid-scroll shift results between pages, so the
     // page is deduped by submission id against the earlier pages
-    // of this query (audit §2.4), like [_faPagedList].
+    // of this query (audit §2.4), like [_faPagedList]. The NSFW
+    // switch changes the server-side rating checkboxes, so it
+    // is part of the walk state key, matching the query cache.
     final int searchPage = page ?? 1;
-    final Set<int> seen = _faSearchSeenIds.putIfAbsent(tags.trim(), () => {});
-    if (searchPage == 1) seen.clear();
+    final bool nsfwHidden = nsfwHiddenSwitch.value;
+    final String stateKey =
+        '${nsfwHidden ? 'nsfw-off' : 'nsfw-on'}|${tags.trim()}';
+    final Set<int> seen = _faSearchSeenIds.putIfAbsent(stateKey, () => {});
+    if (searchPage == 1) {
+      seen.clear();
+      _faSearchEmptyQueryFallback.remove(stateKey);
+      _faSearchNextRawPage.remove(stateKey);
+    }
     final Map<String, String> searchParams = furAffinitySearchParams(
       tags,
-      nsfwHidden: nsfwHiddenSwitch.value,
+      nsfwHidden: nsfwHidden,
     );
-    Future<Document> fetchSearch(Map<String, String> params) => _faGetDocument(
-      '/search/',
-      queryParameters: {
-        ...params,
-        // FA's pagination form submits the target `page`
-        // directly (see furAffinitySearchPageParams).
-        ...furAffinitySearchPageParams(searchPage),
-        // The search form's page size is 72.
-        'perpage': min(limit ?? 72, 72),
-      },
-      cancelToken: cancelToken,
-    );
-    Document doc = await fetchSearch(searchParams);
-    List<Post> parsedPosts = furAffinityListPage(
-      doc,
-      baseUrl: _faBaseUrl,
-    ).posts;
-    // Phone regression 2026-12-10: the type-only/home wildcard
-    // (`q=*`) can come back with no readable results at all, so
-    // Gallery showed a false "No posts" for every chip. An empty
-    // q is the site's proven recent-uploads fallback (the captured
-    // search fixture is exactly that page), with the same
-    // type/rating checkboxes still applied.
-    if (parsedPosts.isEmpty && searchParams['q'] == '*') {
-      doc = await fetchSearch({...searchParams, 'q': ''});
-      parsedPosts = furAffinityListPage(doc, baseUrl: _faBaseUrl).posts;
-    }
-    if (parsedPosts.isEmpty) {
-      final int figures = furAffinityListFigureCount(doc);
-      if (figures > 0) {
-        throw UnsupportedError(
-          'FurAffinity returned $figures submissions that FluffyHoof '
-          'could not read. Try again; if it persists, the page '
-          'layout may have changed.',
+    // Operator-free Home/type/Hot feeds are the q=* contract;
+    // keyword/author searches carry operators in q and paginate
+    // by target page directly (see furAffinitySearchPageParams).
+    final bool typeFeed = searchParams['q'] == '*';
+    // Operator-free Web/Flash cannot use the search route:
+    // `q=*` comes back empty and the empty-q fallback is the
+    // site's recent-uploads page (`query-not-provided`), which
+    // ignores the type checkboxes — phone 2026-12-10 showed a
+    // grid of normal images under Web content, then the walk
+    // cut. Keeping `t-image` figures is only correct when a
+    // keyword search actually applied `type-flash` (dragon
+    // HAR: 66 t-flash + 6 legit t-image). Without a keyword,
+    // Browse category 7 (Flash) is the server-side Flash feed,
+    // paged by target page directly.
+    final bool webFeed =
+        typeFeed &&
+        searchParams['type-flash'] == '1' &&
+        !searchParams.keys.any(
+          (key) => key.startsWith('type-') && key != 'type-flash',
         );
+    Future<Document> fetchSearch(Map<String, String> params, int rawPage) =>
+        webFeed
+        ? _faGetDocument(
+            '/browse/',
+            queryParameters: {
+              'cat': 7,
+              'page': rawPage,
+              'perpage': min(limit ?? 72, 72),
+              // Browse spells rating checkboxes with underscores;
+              // carry over exactly the ratings the search params
+              // selected (NSFW off already dropped Adult there).
+              for (final String rating in const ['general', 'mature', 'adult'])
+                if (params['rating-$rating'] == '1') 'rating_$rating': '1',
+            },
+            cancelToken: cancelToken,
+          )
+        : _faGetDocument(
+            '/search/',
+            queryParameters: {
+              ...params,
+              ...furAffinitySearchPageParams(rawPage, typeFeed: typeFeed),
+              // The search form's page size is 72.
+              'perpage': min(limit ?? 72, 72),
+            },
+            cancelToken: cancelToken,
+          );
+
+    // One logical page may need several raw FA pages: a raw page
+    // whose figures all dedupe against earlier pages is not the
+    // end of the feed.
+    // Returning it empty would make the infinite query declare
+    // "No more posts" while FA still has new figures on the
+    // next raw page, so keep scanning (bounded) until fresh
+    // posts appear or FA truly serves an empty page.
+    int rawPage = max(searchPage, _faSearchNextRawPage[stateKey] ?? searchPage);
+    for (int scanned = 0; scanned < 10; scanned++, rawPage++) {
+      final bool useFallback =
+          typeFeed && _faSearchEmptyQueryFallback.contains(stateKey);
+      Document doc = await fetchSearch(
+        useFallback ? {...searchParams, 'q': ''} : searchParams,
+        rawPage,
+      );
+      List<Post> parsedPosts = furAffinityListPage(
+        doc,
+        baseUrl: _faBaseUrl,
+      ).posts;
+      // Phone regression 2026-12-10: the type-only/home wildcard
+      // (`q=*`) can come back with no readable results at all, so
+      // Gallery showed a false "No posts" for every chip. An empty
+      // q is the site's proven recent-uploads fallback, with the
+      // same type/rating checkboxes still applied. Once the
+      // fallback serves a page it owns the rest of the walk:
+      // later pages stay on empty q (with the same Next-form
+      // pagination) instead of switching result sets mid-scroll.
+      if (parsedPosts.isEmpty && typeFeed && !webFeed && !useFallback) {
+        doc = await fetchSearch({...searchParams, 'q': ''}, rawPage);
+        parsedPosts = furAffinityListPage(doc, baseUrl: _faBaseUrl).posts;
+        if (parsedPosts.isNotEmpty) {
+          _faSearchEmptyQueryFallback.add(stateKey);
+        }
       }
-      // A keyword search may genuinely have no matches. The home /
-      // type-only feed may not: page 1 empty there means the
-      // session, ratings or search route failed, and presenting it
-      // as "No posts" hides the real problem.
-      if (searchPage == 1 && searchParams['q'] == '*') {
-        final bool ratingsBlocked = furAffinitySearchPageInfo(
-          doc,
-        ).allowedRatings.isEmpty;
-        throw UnsupportedError(
-          ratingsBlocked
-              ? 'FurAffinity blocked every rating for this account. '
-                    'Check the account content settings, then try again.'
-              : 'FurAffinity returned no readable submissions. '
-                    'Reconnect the website session and try again.',
-        );
+      if (parsedPosts.isEmpty) {
+        final int figures = furAffinityListFigureCount(doc);
+        if (figures > 0) {
+          throw UnsupportedError(
+            'FurAffinity returned $figures submissions that FluffyHoof '
+            'could not read. Try again; if it persists, the page '
+            'layout may have changed.',
+          );
+        }
+        // A keyword search may genuinely have no matches. The home /
+        // type-only feed may not: page 1 empty there means the
+        // session, ratings or search route failed, and presenting it
+        // as "No posts" hides the real problem.
+        if (searchPage == 1 && typeFeed) {
+          final bool ratingsBlocked = furAffinitySearchPageInfo(
+            doc,
+          ).allowedRatings.isEmpty;
+          throw UnsupportedError(
+            ratingsBlocked
+                ? 'FurAffinity blocked every rating for this account. '
+                      'Check the account content settings, then try again.'
+                : 'FurAffinity returned no readable submissions. '
+                      'Reconnect the website session and try again.',
+          );
+        }
+        _faSearchNextRawPage[stateKey] = rawPage + 1;
+        return const [];
       }
+      _faSearchNextRawPage[stateKey] = rawPage + 1;
+      // Regression guard (phone 2026-12-10): the server type
+      // checkboxes are the filter. The previous build kept
+      // every figure FA returned and merely relabelled it to
+      // the chip (wrong badges, but content present); dropping
+      // figures whose class disagreed with the chip emptied
+      // Video, because FA serves embedded-video submissions
+      // as t-image figures. Keep every returned figure, with
+      // its real parsed type/ext — never relabel, never drop.
+      final List<Post> fresh = dedupeFaPosts(seen, parsedPosts);
+      if (fresh.isNotEmpty) return fresh;
+      // Whole raw page duplicated: scan the next raw
+      // page instead of declaring the end of the feed.
     }
-    // A type: token only filters; it must not reclassify
-    // every returned figure. Phone evidence 2026-12-10:
-    // annotating type:video results as mp4 put a play badge
-    // on plain t-image submissions, and type:music put a
-    // music badge on images. The figure class / thumbnail
-    // URL parsed above is the type evidence, opening the
-    // detail resolves real video/embed/GIF, and figures the
-    // search returned despite the type checkboxes are
-    // dropped here rather than relabelled to the chip.
-    final Set<GalleryContentType> requestedTypes = galleryContentTypesFromTags(
-      tags,
-    );
-    final List<Post> matchingPosts = requestedTypes.isEmpty
-        ? parsedPosts
-        : parsedPosts
-              .where(
-                (post) => postMatchesGalleryContentTypes(
-                  post,
-                  requestedTypes,
-                  furAffinityFlashSearch:
-                      requestedTypes.length == 1 &&
-                      requestedTypes.contains(GalleryContentType.web),
-                ),
-              )
-              .toList();
-    return dedupeFaPosts(seen, matchingPosts);
+    return const [];
   }
 
   /// Toggles the favorite state of a FurAffinity submission.
@@ -2319,6 +2391,29 @@ class PostClient {
     );
   }
 
+  String? _faSessionUsername;
+
+  /// The username the saved FurAffinity session actually
+  /// belongs to, read from the signed-in navigation of the
+  /// home page and cached per client. Null when the page
+  /// names no user (session not readable).
+  Future<String?> _furAffinitySessionUsername({
+    CancelToken? cancelToken,
+  }) async {
+    final String? cached = _faSessionUsername;
+    if (cached != null) return cached;
+    try {
+      final Document doc = await _faGetDocument('/', cancelToken: cancelToken);
+      final String? username = furAffinityLoggedInUser(doc)?.username;
+      if (username != null && username.isNotEmpty) {
+        _faSessionUsername = username;
+      }
+      return username;
+    } on Object {
+      return null;
+    }
+  }
+
   Future<List<Post>> favorites({
     int? page,
     int? limit,
@@ -2439,9 +2534,20 @@ class PostClient {
       // have no favorites page at all.
       _throwIfFurAffinityGuest('Server-side favorites');
       _throwIfFurAffinityNoSession('Server-side favorites');
+      // The stored identity username can be wrong for this
+      // source (phone 2026-12-10: pools asked FA for another
+      // source's username and got "User ... was not found").
+      // The session itself names the real account in every
+      // page's navigation, so resolve from the session and
+      // only fall back to the stored username when the page
+      // does not name a user.
+      final String username =
+          await _furAffinitySessionUsername(cancelToken: cancelToken) ??
+          identity.username ??
+          '';
       final List<Post> posts = await _faPagedList(
-        key: 'favorites:${identity.username}',
-        firstUrl: '/favorites/${identity.username}/',
+        key: 'favorites:$username',
+        firstUrl: '/favorites/$username/',
         page: page ?? 1,
         cancelToken: cancelToken,
       );
@@ -4783,7 +4889,11 @@ class PostClient {
     QueryMap? query,
     CancelToken? cancelToken,
   }) async {
-    final String? searchQuery = fListGallerySearchQuery(query?['tags'] ?? '');
+    final String tags = query?['tags'] ?? '';
+    final String? favoritesUser = fListFavoritesUser(tags);
+    final String? searchQuery = favoritesUser != null
+        ? 'fav:${favoritesUser.toLowerCase()}'
+        : fListGallerySearchQuery(tags);
     if (searchQuery == null) return [];
     final int pageNumber = page ?? 1;
     final Set<int> seen = _fListSeenIds.putIfAbsent(searchQuery, () => {});
@@ -4793,9 +4903,44 @@ class PostClient {
       HttpHeaders.cookieHeader: cookie == null || cookie.isEmpty
           ? 'warning=1'
           : 'warning=1; $cookie',
-      'Referer': 'https://www.f-list.net/experimental/search.php',
+      'Referer': favoritesUser != null
+          ? 'https://www.f-list.net/bookmarks.php'
+          : 'https://www.f-list.net/experimental/search.php',
     };
     try {
+      if (favoritesUser != null) {
+        // Gallery Favorites = bookmarked characters' images.
+        // Bookmarks belong to the signed-in account only; a
+        // fav: query for someone else cannot read theirs.
+        final String? own = identity.username?.trim().toLowerCase();
+        if (favoritesUser.toLowerCase() != 'me' &&
+            own != null &&
+            favoritesUser.toLowerCase() != own) {
+          throw UnsupportedError(
+            'F-List bookmarks are private to the signed-in '
+            'account; only your own Favorites can be shown.',
+          );
+        }
+        final Response<dynamic> bookmarks = await dio.get<dynamic>(
+          'https://www.f-list.net/json/getBookmarks.json',
+          queryParameters: {'offset': (pageNumber - 1) * 10, 'amount': 10},
+          options: Options(headers: headers),
+          cancelToken: cancelToken,
+        );
+        final List<String> ids = fListBookmarkCharacterIds(bookmarks.data);
+        if (ids.isEmpty) return [];
+        final Response<dynamic> images = await dio.get<dynamic>(
+          'https://www.f-list.net/json/getCharacterImages.json',
+          queryParameters: {'ids[]': ids},
+          options: Options(headers: headers),
+          cancelToken: cancelToken,
+        );
+        final List<Post> posts = fListGalleryPostsFromImages(images.data);
+        for (final Post post in posts) {
+          _fListPosts[post.id] = post;
+        }
+        return posts.where((post) => seen.add(post.id)).toList();
+      }
       if (searchQuery.isEmpty) {
         // General image browser: 50 per page by offset.
         final Response<dynamic> browse = await dio.get<dynamic>(
@@ -6711,6 +6856,23 @@ class PostClient {
   }
 
   Future<Post> _getPixiv(int id, {CancelToken? cancelToken}) async {
+    final int? novelId = pixivDecodeNovelPostId(id);
+    if (novelId != null) {
+      final Map<String, dynamic> novelJson = await pixivAjaxGet(
+        dio,
+        '/ajax/novel/$novelId',
+        queryParameters: {'lang': 'en'},
+        cancelToken: cancelToken,
+      );
+      final Post? novel = pixivNovelFromDetail(novelJson);
+      if (novel == null) {
+        throw const PixivException(
+          'That Pixiv novel is unavailable (deleted, private, or '
+          'R18 without sign-in).',
+        );
+      }
+      return novel;
+    }
     final ({int illustId, int page})? decoded = pixivDecodePagePostId(id);
     final int illustId = decoded?.illustId ?? id;
     final int page = decoded?.page ?? 0;
@@ -6754,12 +6916,194 @@ class PostClient {
     QueryMap? query,
     CancelToken? cancelToken,
   }) async {
-    final String tags = query?['tags'] ?? '';
+    String tags = query?['tags'] ?? '';
+    // Favorites opens fav:<username>; Pixiv bookmarks are
+    // keyed by numeric user id (/users/<id>/bookmarks/
+    // artworks), resolved from the saved session — never
+    // hardcoded, and never a silent ranking fallback.
+    final RegExpMatch? favName = RegExp(
+      r'(?:^|\s)fav:([^\s]+)',
+    ).firstMatch(tags);
+    if (favName != null && int.tryParse(favName.group(1)!) == null) {
+      final String name = favName.group(1)!;
+      final int? selfId = _pixivSelfId();
+      if (selfId == null ||
+          (name != 'me' &&
+              name.toLowerCase() != (identity.username ?? '').toLowerCase())) {
+        throw const PixivException(
+          'Pixiv bookmarks are read by numeric user id '
+          '(fav:<id>). Sign in to Pixiv so Favorites can '
+          'resolve your own id from the session.',
+        );
+      }
+      if (!hasPixivSession(identity.headers)) {
+        throw const PixivException(
+          'Pixiv bookmarks need sign-in. $pixivSessionHelp',
+        );
+      }
+      tags = tags.replaceFirst('fav:$name', 'fav:$selfId');
+    }
+    final bool r18Only = isPixivR18Host(identity.host);
+    if (r18Only && nsfwHiddenSwitch.value) {
+      throw const PixivException('Pixiv R-18 is hidden while NSFW is off.');
+    }
     final PixivSearchQuery translated = pixivSearchQuery(
       nsfwHiddenSwitch.value ? danbooruSafeOnlyTags(tags) : tags,
+      r18Only: r18Only,
     );
     final int pageNumber = page ?? 1;
     switch (translated.kind) {
+      case PixivQueryKind.home:
+        if (translated.topFeed) {
+          // Initial feed selecting Manga/Illustrations
+          // (HAR pixiv-manga.har / pixiv-illustrations.har):
+          // /ajax/top/manga|illust?mode=, one payload, no
+          // pagination contract captured.
+          if (pageNumber > 1) return [];
+          final Map<String, dynamic> json = await pixivAjaxGet(
+            dio,
+            '/ajax/top/${translated.workType}',
+            queryParameters: {'mode': translated.mode, 'lang': 'en'},
+            cancelToken: cancelToken,
+          );
+          return pixivPostsFromThumbnails(json, workType: translated.workType);
+        }
+        // Personalized Home (Latest works for you, HAR
+        // pixiv-home.har): newest from followed users when
+        // signed in, discovery for guests. Never ranking.
+        if (hasPixivSession(identity.headers)) {
+          // Combine, do not replace: Latest works is the
+          // personalized Home, but if the saved session
+          // cannot serve it, fall back to the guest-proven
+          // discovery route instead of an empty Home.
+          try {
+            final Map<String, dynamic> json = await pixivAjaxGet(
+              dio,
+              '/ajax/follow_latest/illust',
+              queryParameters: {
+                'p': pageNumber,
+                'mode': translated.mode,
+                'lang': 'en',
+              },
+              cancelToken: cancelToken,
+            );
+            final List<Post> posts = pixivPostsFromThumbnails(
+              json,
+              workType: translated.workType,
+              orderIds: pixivPageIds(json),
+            );
+            if (posts.isNotEmpty || pageNumber > 1) return posts;
+          } on PixivException {
+            if (pageNumber > 1) rethrow;
+          }
+        }
+        if (pageNumber > 1) return [];
+        final Map<String, dynamic> json = await pixivAjaxGet(
+          dio,
+          '/ajax/discovery/artworks',
+          queryParameters: {'mode': translated.mode, 'limit': 60, 'lang': 'en'},
+          cancelToken: cancelToken,
+        );
+        return pixivPostsFromThumbnails(
+          json,
+          workType: translated.workType,
+          orderIds: pixivDiscoveryIds(json),
+        );
+      case PixivQueryKind.newestByUsers:
+        // "Newest by users" (/new_illust.php): everyone's
+        // newest works, NOT followed users (Home) and not
+        // new accounts. HAR pixiv-newest-by-users*.har:
+        // /ajax/illust/new?lastId=&limit=20&type=illust|manga
+        // &r18=false|true, cursor-chained by body.lastId.
+        // No ugoira variant was captured, so the Video chip
+        // keeps only ugoira from the illust stream (sparse,
+        // never invented).
+        if (translated.mode == 'r18' && !hasPixivSession(identity.headers)) {
+          throw const PixivException(
+            'Pixiv R-18 newest needs sign-in. $pixivSessionHelp',
+          );
+        }
+        final String type = translated.workType == 'manga' ? 'manga' : 'illust';
+        final String key = 'illust:$type:${translated.mode}';
+        String lastId = pageNumber <= 1
+            ? '0'
+            : (_pixivNewestCursors['$key:$pageNumber'] ?? '');
+        if (pageNumber > 1 && lastId.isEmpty) {
+          // Cold jump to a later page: walk the cursor
+          // chain from page 1 (bounded).
+          String cursor = '0';
+          for (int p = 1; p < pageNumber && p <= 50; p++) {
+            final Map<String, dynamic> walk = await pixivAjaxGet(
+              dio,
+              '/ajax/illust/new',
+              queryParameters: {
+                'lastId': cursor,
+                'limit': 20,
+                'type': type,
+                'r18': translated.mode == 'r18',
+                'lang': 'en',
+              },
+              cancelToken: cancelToken,
+            );
+            final String? next = pixivNewestLastId(walk);
+            if (next == null) return [];
+            _pixivNewestCursors['$key:${p + 1}'] = next;
+            cursor = next;
+          }
+          lastId = cursor;
+        }
+        final Map<String, dynamic> json = await pixivAjaxGet(
+          dio,
+          '/ajax/illust/new',
+          queryParameters: {
+            'lastId': lastId,
+            'limit': 20,
+            'type': type,
+            'r18': translated.mode == 'r18',
+            'lang': 'en',
+          },
+          cancelToken: cancelToken,
+        );
+        final String? nextCursor = pixivNewestLastId(json);
+        if (nextCursor != null) {
+          _pixivNewestCursors['$key:${pageNumber + 1}'] = nextCursor;
+        }
+        final List<Post> posts = pixivPostsFromNewest(json);
+        return translated.workType == 'ugoira'
+            ? posts.where((post) => post.ext == 'ugoira').toList()
+            : posts;
+      case PixivQueryKind.legacyR18:
+        // Mobile R-18 tabs (HAR 2026-12-10): New and
+        // Following are legacy phone pages, read as mobile.
+        if (!hasPixivSession(identity.headers)) {
+          throw const PixivException(
+            'Pixiv R-18 needs sign-in. $pixivSessionHelp',
+          );
+        }
+        final bool isNew = translated.r18Section == 'new';
+        final String html = await fetchPixivLegacyHtml(
+          dio,
+          isNew ? '/new_illust_r18.php' : '/bookmark_new_illust.php',
+          queryParameters: {
+            if (!isNew) 'mode': 'r18',
+            if (isNew && translated.workType != 'all')
+              'type': translated.workType,
+            if (pageNumber > 1) 'p': pageNumber,
+          },
+          cancelToken: cancelToken,
+        );
+        final List<Post> posts = pixivPostsFromLegacyHtml(
+          html,
+          workType: translated.workType,
+        );
+        if (posts.isEmpty && pageNumber == 1) {
+          throw const PixivException(
+            'Pixiv R-18 served no works with the saved '
+            'session. Refresh the Pixiv website session '
+            'and try again.',
+          );
+        }
+        return posts;
       case PixivQueryKind.artwork:
         return [
           await _getPixiv(translated.illustId!, cancelToken: cancelToken),
@@ -6793,40 +7137,82 @@ class PostClient {
         if (start >= children.length) return [];
         return children.sublist(start).take(perPage).toList();
       case PixivQueryKind.ranking:
+        if (translated.r18Ranking) {
+          // Exclusive NSFW section (popular.php?mode=r18):
+          // that page exists only in the phone browser, not
+          // on desktop (Okami 2026-12-10), so the ranking
+          // read below presents as mobile. Never served
+          // while NSFW is off, and R-18 ranking needs the
+          // signed-in session.
+          if (nsfwHiddenSwitch.value) {
+            throw const PixivException(
+              'Pixiv Hot R-18 is hidden while NSFW is off.',
+            );
+          }
+          if (!hasPixivSession(identity.headers)) {
+            throw const PixivException(
+              'Pixiv Hot R-18 needs sign-in. $pixivSessionHelp',
+            );
+          }
+        }
         final Map<String, dynamic> json = await pixivAjaxGet(
           dio,
           '/ranking.php',
           queryParameters: {
-            'mode': 'daily',
-            'content': 'illust',
+            'mode': translated.r18Ranking ? 'daily_r18' : 'daily',
+            'content': translated.workType == 'all'
+                ? 'illust'
+                : translated.workType,
             'format': 'json',
             'p': pageNumber,
           },
           cancelToken: cancelToken,
+          // Hot R-18 and the Pixiv R-18 source home both land
+          // here; popular.php?mode=r18 is mobile-only.
+          mobile: translated.r18Ranking,
         );
-        return pixivPostsFromRanking(json);
+        return pixivPostsFromRanking(
+          json,
+          ugoira: translated.ugoira,
+          r18: translated.r18Ranking,
+        );
       case PixivQueryKind.author:
-        return _pixivAuthorWorks(
+        final List<Post> works = await _pixivAuthorWorks(
           translated.userId!,
           page: pageNumber,
+          workType: translated.workType,
           cancelToken: cancelToken,
         );
+        return works
+            .where((post) => !r18Only || post.rating == Rating.e)
+            .toList();
       case PixivQueryKind.bookmarks:
         final int offset = (pageNumber - 1) * 48;
         final Map<String, dynamic> json = await pixivAjaxGet(
           dio,
           '/ajax/user/${translated.userId}/illusts/bookmarks',
           queryParameters: {
-            'tag': '',
+            'tag': translated.bookmarkTag ?? '',
             'offset': offset,
             'limit': 48,
-            'rest': 'show',
+            'rest': translated.bookmarkPrivate ? 'hide' : 'show',
             'lang': 'en',
           },
           cancelToken: cancelToken,
         );
-        final List<Post> posts = pixivPostsFromBookmarks(json);
-        return posts;
+        final List<Post> posts = pixivPostsFromBookmarks(
+          json,
+          workType: translated.workType,
+        );
+        return posts
+            .where((post) => !r18Only || post.rating == Rating.e)
+            .toList();
+      case PixivQueryKind.novels:
+        return _pixivNovels(
+          translated,
+          page: pageNumber,
+          cancelToken: cancelToken,
+        );
       case PixivQueryKind.search:
         final String word = translated.word;
         final Map<String, dynamic> json = await pixivAjaxGet(
@@ -6838,7 +7224,7 @@ class PostClient {
             'mode': translated.mode,
             'p': pageNumber,
             's_mode': 's_tag',
-            'type': 'all',
+            'type': translated.workType,
             'lang': 'en',
           },
           cancelToken: cancelToken,
@@ -6847,12 +7233,171 @@ class PostClient {
     }
   }
 
+  /// Author/bookmarked novels carry no server rating mode:
+  /// the R-18 source keeps only explicit novels there.
+  List<Post> _pixivNovelRatingFilter(
+    List<Post> posts,
+    PixivSearchQuery translated,
+  ) => translated.mode == 'r18'
+      ? posts.where((post) => post.rating == Rating.e).toList()
+      : posts;
+
+  /// Novels (Reading chip): word search, author novels,
+  /// bookmarked novels, or discovery when empty. Guest reads
+  /// cover all-ages; R18 follows the saved session like
+  /// artworks, and safe mode is forced by the NSFW switch
+  /// through the translated mode.
+  Future<List<Post>> _pixivNovels(
+    PixivSearchQuery translated, {
+    required int page,
+    CancelToken? cancelToken,
+  }) async {
+    if (translated.newestByUsers) {
+      // Newest novels by everyone (/ajax/novel/new, HAR
+      // pixiv-newest-by-users-novel*.har), cursor-chained
+      // like illust; distinct from followed novels (Home).
+      if (translated.mode == 'r18' && !hasPixivSession(identity.headers)) {
+        throw const PixivException(
+          'Pixiv R-18 newest needs sign-in. $pixivSessionHelp',
+        );
+      }
+      final String key = 'novel:${translated.mode}';
+      String lastId = page <= 1
+          ? '0'
+          : (_pixivNewestCursors['$key:$page'] ?? '');
+      if (page > 1 && lastId.isEmpty) {
+        String cursor = '0';
+        for (int p = 1; p < page && p <= 50; p++) {
+          final Map<String, dynamic> walk = await pixivAjaxGet(
+            dio,
+            '/ajax/novel/new',
+            queryParameters: {
+              'lastId': cursor,
+              'limit': 20,
+              'r18': translated.mode == 'r18',
+              'lang': 'en',
+            },
+            cancelToken: cancelToken,
+          );
+          final String? next = pixivNewestLastId(walk);
+          if (next == null) return [];
+          _pixivNewestCursors['$key:${p + 1}'] = next;
+          cursor = next;
+        }
+        lastId = cursor;
+      }
+      final Map<String, dynamic> json = await pixivAjaxGet(
+        dio,
+        '/ajax/novel/new',
+        queryParameters: {
+          'lastId': lastId,
+          'limit': 20,
+          'r18': translated.mode == 'r18',
+          'lang': 'en',
+        },
+        cancelToken: cancelToken,
+      );
+      final String? nextCursor = pixivNewestLastId(json);
+      if (nextCursor != null) {
+        _pixivNewestCursors['$key:${page + 1}'] = nextCursor;
+      }
+      return pixivNovelsFromNewest(json);
+    }
+    if (translated.novelBookmarks && translated.userId != null) {
+      final int offset = (page - 1) * 48;
+      final Map<String, dynamic> json = await pixivAjaxGet(
+        dio,
+        '/ajax/user/${translated.userId}/novels/bookmarks',
+        queryParameters: {
+          'tag': '',
+          'offset': offset,
+          'limit': 48,
+          'rest': 'show',
+          'lang': 'en',
+        },
+        cancelToken: cancelToken,
+      );
+      return _pixivNovelRatingFilter(
+        pixivNovelsFromBookmarks(json),
+        translated,
+      );
+    }
+    if (translated.userId != null && translated.word.isEmpty) {
+      final Map<String, dynamic> top = await pixivAjaxGet(
+        dio,
+        '/ajax/user/${translated.userId}/profile/top',
+        queryParameters: {'lang': 'en'},
+        cancelToken: cancelToken,
+      );
+      final Object? body = top['body'];
+      final Set<int> ids = {};
+      if (body is Map) {
+        final Object? works = body['novels'];
+        if (works is Map) {
+          for (final Object? key in works.keys) {
+            final int? id = int.tryParse(key.toString());
+            if (id != null) ids.add(id);
+          }
+        }
+      }
+      final List<int> sorted = ids.toList()..sort((a, b) => b.compareTo(a));
+      const int perPage = 48;
+      final int start = (page - 1) * perPage;
+      if (start >= sorted.length) return [];
+      final List<int> slice = sorted.sublist(start).take(perPage).toList();
+      final Map<String, dynamic> json = await pixivAjaxGet(
+        dio,
+        '/ajax/user/${translated.userId}/novels',
+        queryParameters: {'ids[]': slice, 'lang': 'en'},
+        cancelToken: cancelToken,
+      );
+      return _pixivNovelRatingFilter(pixivNovelsFromWorks(json), translated);
+    }
+    if (translated.r18Section == 'new' ||
+        translated.r18Section == 'following') {
+      final bool isNew = translated.r18Section == 'new';
+      final String html = await fetchPixivLegacyHtml(
+        dio,
+        isNew ? '/novel/new_r18.php' : '/novel/bookmark_new.php',
+        queryParameters: {if (!isNew) 'mode': 'r18', if (page > 1) 'p': page},
+        cancelToken: cancelToken,
+      );
+      return pixivNovelsFromLegacyHtml(html);
+    }
+    if (translated.word.isEmpty) {
+      if (page > 1) return [];
+      final Map<String, dynamic> json = await pixivAjaxGet(
+        dio,
+        '/ajax/discovery/novels',
+        queryParameters: {'mode': translated.mode, 'limit': 100, 'lang': 'en'},
+        cancelToken: cancelToken,
+      );
+      return pixivNovelsFromDiscovery(json);
+    }
+    final String word = translated.word;
+    final Map<String, dynamic> json = await pixivAjaxGet(
+      dio,
+      '/ajax/search/novels/${Uri.encodeComponent(word)}',
+      queryParameters: {
+        'word': word,
+        'order': translated.order,
+        'mode': translated.mode,
+        'p': page,
+        's_mode': 's_tag',
+        'lang': 'en',
+      },
+      cancelToken: cancelToken,
+    );
+    return pixivNovelsFromSearch(json);
+  }
+
   /// An author's works: profile/top lists the work ids, then
   /// profile/illusts hydrates one page of them (48 at a time,
   /// newest first).
   Future<List<Post>> _pixivAuthorWorks(
     int userId, {
     required int page,
+    String workType = 'all',
     CancelToken? cancelToken,
   }) async {
     final Map<String, dynamic> top = await pixivAjaxGet(
@@ -6890,7 +7435,7 @@ class PostClient {
       },
       cancelToken: cancelToken,
     );
-    return pixivPostsFromWorks(json);
+    return pixivPostsFromWorks(json, workType: workType);
   }
 
   /// Bookmark/un-bookmark (the heart). Writes need the website
@@ -6899,6 +7444,12 @@ class PostClient {
     if (!hasPixivSession(identity.headers)) {
       throw const PixivException(
         'Pixiv bookmarks need sign-in. $pixivSessionHelp',
+      );
+    }
+    if (pixivDecodeNovelPostId(postId) != null) {
+      throw const PixivException(
+        'Bookmarking Pixiv novels is not supported yet; '
+        'use Read to import the novel instead.',
       );
     }
     final int illustId = pixivDecodePagePostId(postId)?.illustId ?? postId;

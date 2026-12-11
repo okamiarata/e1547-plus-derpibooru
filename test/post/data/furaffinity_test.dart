@@ -527,10 +527,22 @@ void main() {
       });
     });
 
-    test('search pagination submits the target page directly', () {
-      expect(furAffinitySearchPageParams(1), {'page': 1});
-      expect(furAffinitySearchPageParams(2), {'page': 2});
-      expect(furAffinitySearchPageParams(3), {'page': 3});
+    test('keyword search pagination submits the target page directly', () {
+      expect(furAffinitySearchPageParams(1, typeFeed: false), {'page': 1});
+      expect(furAffinitySearchPageParams(2, typeFeed: false), {'page': 2});
+      expect(furAffinitySearchPageParams(3, typeFeed: false), {'page': 3});
+    });
+
+    test('home/type pagination advances with next_page=Next', () {
+      expect(furAffinitySearchPageParams(1, typeFeed: true), {'page': 1});
+      expect(furAffinitySearchPageParams(2, typeFeed: true), {
+        'page': 1,
+        'next_page': 'Next',
+      });
+      expect(furAffinitySearchPageParams(3, typeFeed: true), {
+        'page': 2,
+        'next_page': 'Next',
+      });
     });
 
     test('score metatags are dropped', () {

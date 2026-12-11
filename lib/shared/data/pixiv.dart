@@ -26,6 +26,24 @@ import 'dart:convert';
 
 const String pixivBaseUrl = 'https://www.pixiv.net';
 
+/// Mobile browser agent for Pixiv's mobile-only pages.
+/// `popular.php?mode=r18` (the exclusive R-18 popular section,
+/// Okami 2026-12-10) exists only in the phone browser, not on
+/// desktop, so the Hot R-18 / Pixiv R-18 ranking read presents
+/// as mobile instead of depending on the desktop page. Any HAR
+/// of that section must likewise be captured on a phone.
+const String pixivMobileUserAgent =
+    'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 '
+    '(KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36';
+
+/// Host of the Pixiv R-18 only source (Okami 2026-12-10):
+/// Pixiv's general and R-18 homes/categories differ enough to
+/// be two sources. The variant rides in the host path so the
+/// existing general identity is untouched (no migration) and
+/// both identities can share one website session; every
+/// Pixiv read still goes to [pixivBaseUrl].
+const String pixivR18Host = '$pixivBaseUrl/r18';
+
 /// Pixiv's sign-in page. It lives on the accounts subdomain on
 /// every platform; `www.pixiv.net/login` is a 404.
 const String pixivLoginUrl = 'https://accounts.pixiv.net/login';
@@ -44,6 +62,13 @@ const String pixivSessionHelp =
 
 /// Whether [host] (a full URL or bare hostname) is Pixiv.
 bool isPixivHost(String host) => _normalizedHostName(host) == 'pixiv.net';
+
+/// Whether [host] is the Pixiv R-18 only source variant.
+bool isPixivR18Host(String host) {
+  if (!isPixivHost(host)) return false;
+  final Uri? uri = Uri.tryParse(host.trim());
+  return uri != null && uri.path.replaceAll(RegExp(r'/+$'), '') == '/r18';
+}
 
 String _normalizedHostName(String host) {
   String name = host.trim().toLowerCase();
@@ -470,18 +495,43 @@ String pixivArtworkUrl(int illustId) => '$pixivBaseUrl/artworks/$illustId';
 /// Canonical user URL.
 String pixivUserUrl(int userId) => '$pixivBaseUrl/users/$userId';
 
+/// Canonical novel (story) URL.
+String pixivNovelUrl(int novelId) => '$pixivBaseUrl/novel/show.php?id=$novelId';
+
+/// Canonical collection URL. Collection ids exceed int64
+/// (e.g. 67319403105675199155), so they stay strings.
+String pixivCollectionUrl(String collectionId) =>
+    '$pixivBaseUrl/collections/$collectionId';
+
 /// A parsed Pixiv link: an artwork or a user.
 class PixivLink {
-  const PixivLink({required this.kind, required this.id});
+  const PixivLink({required this.kind, required this.id, this.collectionId});
 
-  /// `artwork` or `user`.
+  /// `artwork`, `user`, `novel` or `collection`.
   final String kind;
   final int id;
 
-  String get url => kind == 'user' ? pixivUserUrl(id) : pixivArtworkUrl(id);
+  /// Collection id as text (too large for int64); only for
+  /// kind `collection`, where [id] is 0.
+  final String? collectionId;
+
+  String get url => switch (kind) {
+    'user' => pixivUserUrl(id),
+    'bookmarks' => '${pixivUserUrl(id)}/bookmarks/artworks',
+    'novel-bookmarks' => '${pixivUserUrl(id)}/bookmarks/novels',
+    'novel' => pixivNovelUrl(id),
+    'collection' => pixivCollectionUrl(collectionId ?? ''),
+    'popular-r18' => '$pixivBaseUrl/popular.php?mode=r18',
+    'newest-by-users' => '$pixivBaseUrl/new_illust.php',
+    'user-artworks' => '${pixivUserUrl(id)}/artworks',
+    'user-illustrations' => '${pixivUserUrl(id)}/illustrations',
+    'user-manga' => '${pixivUserUrl(id)}/manga',
+    'user-novels' => '${pixivUserUrl(id)}/novels',
+    _ => pixivArtworkUrl(id),
+  };
 }
 
-/// Parses a Pixiv artwork/user link (with or without `/en/`
+/// Parses a Pixiv artwork/user/novel link (with or without `/en/`
 /// locale prefix, query or fragment), or null.
 PixivLink? parsePixivLink(String link) {
   final Uri? uri = Uri.tryParse(link.trim());
@@ -495,9 +545,71 @@ PixivLink? parsePixivLink(String link) {
       RegExp(r'^[a-z]{2}(-[a-z]{2})?$').hasMatch(segments.first)) {
     segments.removeAt(0);
   }
+  // Novels: /novel/show.php?id=<id> (canonical) and the
+  // /novel/<id> short form. Series links are not a single
+  // readable post, so they do not parse here.
+  if (segments.isNotEmpty && segments.first == 'novel') {
+    final int? novelId = segments.length >= 2 && segments[1] == 'show.php'
+        ? int.tryParse(uri.queryParameters['id'] ?? '')
+        : segments.length == 2
+        ? int.tryParse(segments[1])
+        : null;
+    if (novelId == null || novelId <= 0) return null;
+    return PixivLink(kind: 'novel', id: novelId);
+  }
+  // Exclusive NSFW popular section: /popular.php?mode=r18
+  // (Okami, 2026-12-10). That page exists only in the phone
+  // browser, not on desktop; it resolves in-app to Hot R-18
+  // (read as mobile, see [pixivMobileUserAgent]), which stays
+  // hidden while NSFW is off.
+  if (segments.length == 1 &&
+      segments.first == 'popular.php' &&
+      uri.queryParameters['mode'] == 'r18') {
+    return const PixivLink(kind: 'popular-r18', id: 0);
+  }
+  // "Newest by users" (/new_illust.php, HAR 2026-12-10):
+  // everyone's newest works — not followed users (that is
+  // Home / follow_latest) and not new accounts.
+  if (segments.length == 1 && segments.first == 'new_illust.php') {
+    return const PixivLink(kind: 'newest-by-users', id: 0);
+  }
+  // Collections: /collections/<id> — a synthetic pool of
+  // works (Okami, 2026-12-10). The id overflows int64.
+  if (segments.length >= 2 && segments.first == 'collections') {
+    if (!RegExp(r'^\d+$').hasMatch(segments[1])) return null;
+    return PixivLink(kind: 'collection', id: 0, collectionId: segments[1]);
+  }
   if (segments.length < 2) return null;
   final int? id = int.tryParse(segments[1]);
   if (id == null || id <= 0) return null;
+  // Profile bookmarks: /users/<id>/bookmarks/artworks (and
+  // /novels) — that user's bookmarked works, read through
+  // the bookmarks ajax with the identity's session.
+  if (segments.first == 'users' &&
+      segments.length >= 3 &&
+      segments[2] == 'bookmarks') {
+    return PixivLink(
+      kind: segments.length >= 4 && segments[3] == 'novels'
+          ? 'novel-bookmarks'
+          : 'bookmarks',
+      id: id,
+    );
+  }
+  // Profile "Show more" (Okami 2026-12-10, HAR
+  // pixiv-user-show-more.har): the profile preview is not
+  // the full gallery; Show more goes to the gallery split
+  // by section (/users/<id>/artworks, /illustrations,
+  // /manga, /novels). In-app that is the author search,
+  // with the section as the work-type chip.
+  if (segments.first == 'users' && segments.length >= 3) {
+    return switch (segments[2]) {
+      'artworks' => PixivLink(kind: 'user-artworks', id: id),
+      'illustrations' => PixivLink(kind: 'user-illustrations', id: id),
+      'manga' => PixivLink(kind: 'user-manga', id: id),
+      'novels' => PixivLink(kind: 'user-novels', id: id),
+      _ => PixivLink(kind: 'user', id: id),
+    };
+  }
   return switch (segments.first) {
     'artworks' => PixivLink(kind: 'artwork', id: id),
     'users' => PixivLink(kind: 'user', id: id),
@@ -525,8 +637,31 @@ int pixivPagePostId(int illustId, int page) =>
   return (illustId: postId ~/ 1000, page: page);
 }
 
+/// Novel ids share the numeric space with illust ids, so a
+/// novel Post carries a synthetic id far above both real ids
+/// and multi-page child ids (illust * 1000 + page stays below
+/// 10^12 for any plausible illust id).
+const int pixivNovelPostIdOffset = 900000000000;
+
+int pixivNovelPostId(int novelId) => pixivNovelPostIdOffset + novelId;
+
+/// Decodes a synthetic novel post id, or null for artwork ids.
+int? pixivDecodeNovelPostId(int postId) =>
+    postId > pixivNovelPostIdOffset ? postId - pixivNovelPostIdOffset : null;
+
 /// What a Pixiv search query asks for.
-enum PixivQueryKind { ranking, search, author, bookmarks, artwork, pages }
+enum PixivQueryKind {
+  home,
+  newestByUsers,
+  legacyR18,
+  ranking,
+  search,
+  author,
+  bookmarks,
+  artwork,
+  pages,
+  novels,
+}
 
 class PixivSearchQuery {
   const PixivSearchQuery({
@@ -536,6 +671,14 @@ class PixivSearchQuery {
     this.order = 'date_d',
     this.userId,
     this.illustId,
+    this.novelBookmarks = false,
+    this.workType = 'all',
+    this.r18Ranking = false,
+    this.r18Section,
+    this.bookmarkTag,
+    this.bookmarkPrivate = false,
+    this.newestByUsers = false,
+    this.topFeed = false,
   });
 
   final PixivQueryKind kind;
@@ -551,15 +694,79 @@ class PixivSearchQuery {
 
   final int? userId;
   final int? illustId;
+
+  /// Novels kind only: [userId] is a bookmarks owner
+  /// (`fav:<id> type:reading`), not an author.
+  final bool novelBookmarks;
+
+  /// Pixiv work category: `all`, `illust` (Illustrations),
+  /// `manga` or `ugoira`. The mobile R-18 page (Okami
+  /// 2026-12-10, iPhone SE view) shows Illustrations / Manga /
+  /// Ugoira / Novels; they map to the existing Gallery chips
+  /// Image / Image / Video / Reading — no new Gallery
+  /// category. Word search sends it as the advanced-search
+  /// `type`, the empty query as ranking `content`, and author /
+  /// bookmark lists keep only the matching `illustType`.
+  final String workType;
+
+  /// Ugoira only (the Gallery Video chip, `type:video`).
+  bool get ugoira => workType == 'ugoira';
+
+  /// Mobile R-18 tab (`pixiv:r18-new`, `pixiv:r18-following`,
+  /// `pixiv:r18-rankings`): `new`, `following` or `rankings`.
+  /// Popular is the R-18 source home itself. Rankings reads
+  /// the existing daily R-18 ranking contract; New/Following
+  /// have no verified contract yet and need a mobile HAR.
+  final String? r18Section;
+
+  /// Ranking kind only: the exclusive NSFW popular section
+  /// (`popular.php?mode=r18`, Okami 2026-12-10), a phone-
+  /// browser-only page read as the daily R-18 ranking with a
+  /// mobile agent. Only while NSFW is on and signed in.
+  final bool r18Ranking;
+
+  /// Bookmarks kind only: a favourite (bookmark) tag filter
+  /// (`favtag:<tag>`), sent as the bookmarks ajax `tag`
+  /// parameter. [bookmarkPrivate] reads the private list
+  /// (`rest=hide`) instead of the public one.
+  final String? bookmarkTag;
+  final bool bookmarkPrivate;
+
+  /// "Newest by users" (`pixiv:newest-by-users`, the
+  /// /new_illust.php section, HAR 2026-12-10): everyone's
+  /// newest works via /ajax/illust/new (type illust|manga,
+  /// r18 flag, lastId cursor) or /ajax/novel/new for
+  /// novels. Distinct from newest *followed* (Home,
+  /// /ajax/follow_latest/illust — newest from users the
+  /// account follows, Okami 2026-12-10).
+  final bool newestByUsers;
+
+  /// Initial feed with a category selected (Okami
+  /// 2026-12-10: `pixiv-manga.har` is the initial Pixiv
+  /// feed selecting Manga): empty query + `type:manga` /
+  /// `type:image` reads /ajax/top/manga / /ajax/top/illust
+  /// (HAR-proven, mode param), not followed-latest.
+  final bool topFeed;
 }
+
+/// Query token for a Pixiv favourite tag in Favorites:
+/// `favtag:<percent-encoded tag>` (public) or
+/// `favtagp:<percent-encoded tag>` (private). Encoding keeps
+/// tags with spaces/colons one token.
+String pixivFavouriteTagToken(String tag, {bool private = false}) =>
+    '${private ? 'favtagp' : 'favtag'}:${Uri.encodeComponent(tag)}';
 
 /// Translates an e621-style tag query to a Pixiv request.
 ///
-/// - Empty / `order:rank`: daily ranking (the home surface).
+/// - Empty: personalized Home (Latest works for you;
+///   discovery for guests). `order:rank` alone: daily
+///   ranking (Hot). HAR pixiv-home.har 2026-12-10.
 /// - `user:<id>` / `uploader:<id>`: that author's works. Pixiv
 ///   authors are numeric; a non-numeric name falls back to a
 ///   word search for the name.
 /// - `fav:<id>`: that user's public bookmarks.
+/// - `fav:<id> favtag:<tag>`: bookmarks under one favourite
+///   tag (`favtagp:` for a private tag).
 /// - `id:<n>`: the single artwork.
 /// - `parent:<id>`: the artwork's pages (children), reading
 ///   order.
@@ -567,10 +774,24 @@ class PixivSearchQuery {
 ///   (Pixiv has no questionable tier); `-rating:e` → safe.
 /// - `order:score`/`order:favcount` → popular; `order:id` →
 ///   oldest first.
+/// - `type:reading` (the Gallery Reading chip): novels —
+///   word search, author novels with `user:<id>`, discovery
+///   when empty. Other `type:` values stay artwork search.
+/// - `type:video` / `type:ugoira` (the Gallery Video chip):
+///   ugoira only — Pixiv hides this behind advanced search
+///   (Okami, 2026-12-10). `type:image`/`type:illust` is
+///   Illustrations and `type:manga` is Manga, the other
+///   mobile R-18 categories, both under the Image chip.
+/// - `pixiv:r18-new` / `pixiv:r18-following` /
+///   `pixiv:r18-rankings`: the mobile R-18 tabs beside
+///   Popular (the R-18 home).
+/// - `pixiv:newest-by-users`: everyone's newest works
+///   (/new_illust.php); `pixiv:newest-followed`: newest
+///   from followed users (the signed-in Home).
 /// - Other terms join as search words (underscores become
 ///   spaces, `-term` stays an exclusion, `~` OR is dropped,
 ///   unknown metatags are dropped).
-PixivSearchQuery pixivSearchQuery(String tags) {
+PixivSearchQuery pixivSearchQuery(String tags, {bool r18Only = false}) {
   String mode = 'all';
   String order = 'date_d';
   final List<String> words = [];
@@ -578,7 +799,15 @@ PixivSearchQuery pixivSearchQuery(String tags) {
   int? favId;
   int? artworkId;
   int? parentId;
-  bool ranking = false;
+  bool novels = false;
+  String workType = 'all';
+  String? r18Section;
+  bool r18Ranking = false;
+  bool orderRank = false;
+  String? bookmarkTag;
+  bool bookmarkPrivate = false;
+  bool newestByUsers = false;
+  bool newestFollowed = false;
 
   for (final String raw in tags.split(RegExp(r'\s+'))) {
     if (raw.isEmpty) continue;
@@ -607,7 +836,9 @@ PixivSearchQuery pixivSearchQuery(String tags) {
         case 'order':
           switch (value) {
             case 'rank':
-              ranking = true;
+              // Hot: daily ranking. With words it stays a
+              // word search, as before.
+              orderRank = true;
             case 'score' || 'favcount' || 'score_desc':
               order = 'popular_d';
             case 'id' || 'id_asc':
@@ -620,8 +851,48 @@ PixivSearchQuery pixivSearchQuery(String tags) {
           if (authorId == null && value.isNotEmpty) {
             words.add(value.replaceAll('_', ' '));
           }
+        case 'type':
+          if (!negated &&
+              (value == 'reading' ||
+                  value == 'novel' ||
+                  value == 'novels' ||
+                  value == 'writing')) {
+            novels = true;
+          }
+          if (!negated && (value == 'video' || value == 'ugoira')) {
+            workType = 'ugoira';
+          }
+          if (!negated &&
+              (value == 'image' ||
+                  value == 'illust' ||
+                  value == 'illustration' ||
+                  value == 'illustrations')) {
+            workType = 'illust';
+          }
+          if (!negated && value == 'manga') workType = 'manga';
+        case 'pixiv':
+          if (!negated && value == 'popular-r18') r18Ranking = true;
+          if (!negated && value == 'r18-new') r18Section = 'new';
+          if (!negated && value == 'r18-following') {
+            r18Section = 'following';
+          }
+          if (!negated && value == 'r18-rankings') {
+            r18Section = 'rankings';
+            r18Ranking = true;
+          }
+          if (!negated && value == 'newest-by-users') {
+            newestByUsers = true;
+          }
+          if (!negated && value == 'newest-followed') {
+            newestFollowed = true;
+          }
         case 'fav':
           favId = int.tryParse(value);
+        case 'favtag' || 'favtagp':
+          if (!negated && value.isNotEmpty) {
+            bookmarkTag = Uri.decodeComponent(value);
+            bookmarkPrivate = name == 'favtagp';
+          }
         case 'id':
           artworkId = int.tryParse(value.split(',').first);
         case 'parent':
@@ -641,21 +912,79 @@ PixivSearchQuery pixivSearchQuery(String tags) {
   if (artworkId != null && words.isEmpty) {
     return PixivSearchQuery(kind: PixivQueryKind.artwork, illustId: artworkId);
   }
+  if (novels) {
+    return PixivSearchQuery(
+      kind: PixivQueryKind.novels,
+      word: words.join(' '),
+      mode: r18Only ? 'r18' : mode,
+      order: order,
+      userId: authorId ?? favId,
+      novelBookmarks: authorId == null && favId != null,
+      r18Section: r18Section,
+      newestByUsers: newestByUsers,
+    );
+  }
   if (authorId != null && words.isEmpty) {
-    return PixivSearchQuery(kind: PixivQueryKind.author, userId: authorId);
+    return PixivSearchQuery(
+      kind: PixivQueryKind.author,
+      userId: authorId,
+      workType: workType,
+    );
   }
   if (favId != null && words.isEmpty) {
-    return PixivSearchQuery(kind: PixivQueryKind.bookmarks, userId: favId);
+    return PixivSearchQuery(
+      kind: PixivQueryKind.bookmarks,
+      userId: favId,
+      workType: workType,
+      bookmarkTag: bookmarkTag,
+      bookmarkPrivate: bookmarkPrivate,
+    );
   }
   if (words.isEmpty) {
-    return const PixivSearchQuery(kind: PixivQueryKind.ranking);
+    if (newestByUsers) {
+      return PixivSearchQuery(
+        kind: PixivQueryKind.newestByUsers,
+        mode: r18Only ? 'r18' : mode,
+        workType: workType,
+        newestByUsers: true,
+      );
+    }
+    if (newestFollowed) {
+      return PixivSearchQuery(
+        kind: PixivQueryKind.home,
+        mode: r18Only ? 'r18' : mode,
+        workType: workType,
+      );
+    }
+    if (r18Section == 'new' || r18Section == 'following') {
+      return PixivSearchQuery(
+        kind: PixivQueryKind.legacyR18,
+        mode: 'r18',
+        workType: workType,
+        r18Section: r18Section,
+      );
+    }
+    if (!orderRank && !r18Ranking && !r18Only) {
+      return PixivSearchQuery(
+        kind: PixivQueryKind.home,
+        mode: mode,
+        workType: workType,
+        topFeed: workType == 'manga' || workType == 'illust',
+      );
+    }
+    return PixivSearchQuery(
+      kind: PixivQueryKind.ranking,
+      workType: workType,
+      r18Ranking: r18Ranking || r18Only,
+      r18Section: r18Section,
+    );
   }
   return PixivSearchQuery(
-    kind: ranking && words.isEmpty
-        ? PixivQueryKind.ranking
-        : PixivQueryKind.search,
+    kind: PixivQueryKind.search,
     word: words.join(' '),
-    mode: mode,
+    mode: r18Only ? 'r18' : mode,
     order: order,
+    workType: workType,
+    r18Section: r18Section,
   );
 }

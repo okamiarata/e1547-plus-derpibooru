@@ -51,9 +51,8 @@ class PoolActions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SingleChildScrollView(
+    return HorizontalWheelScrollView(
       primary: false,
-      scrollDirection: Axis.horizontal,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -232,9 +231,8 @@ Future<void> showSyntheticPoolAbout({
         style: Theme.of(context).textTheme.titleLarge,
         softWrap: true,
       ),
-      actions: SingleChildScrollView(
+      actions: HorizontalWheelScrollView(
         primary: false,
-        scrollDirection: Axis.horizontal,
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [

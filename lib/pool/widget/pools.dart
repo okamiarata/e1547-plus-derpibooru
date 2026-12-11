@@ -94,6 +94,18 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
     if (isTailspaceHost(client.host)) {
       return const TailspacePoolsPage();
     }
+    if (isPixivHost(client.host)) {
+      // Pixiv Collections are synthetic pools: the Pools page
+      // is the Collections index (/collection).
+      return AdaptiveScaffold(
+        appBar: const DefaultAppBar(
+          title: Text('Pools'),
+          actions: [ContextDrawerButton()],
+        ),
+        drawer: const RouterDrawer(),
+        body: LimitedWidthLayout(child: const PixivCollectionsPage()),
+      );
+    }
     if (isFurAffinityHost(client.host)) {
       // FurAffinity parent/children chains are synthetic
       // pools: list them (from favorites) instead of a
@@ -128,10 +140,7 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
     }
     // Sources without pools say so honestly instead of running a
     // pool query that can only fail ("Failed to load pools").
-    final String? noPoolsMessage = isPixivHost(client.host)
-        ? 'Pixiv has no pools. Multi-page works page through '
-              'their children in the detail view.'
-        : isRedditHost(client.host)
+    final String? noPoolsMessage = isRedditHost(client.host)
         ? 'Reddit has no pools. Gallery posts page through '
               'their children in the detail view.'
         : isFurPicHost(client.host)

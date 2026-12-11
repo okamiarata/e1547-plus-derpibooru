@@ -385,6 +385,20 @@ void main() {
           );
       expect(furAffinity?.source, furAffinitySource);
       expect(furAffinity?.externalId, '49338772');
+      final GalleryWritingImportIdentity? pixiv =
+          galleryWritingImportIdentityForUrl(
+            'https://www.pixiv.net/novel/show.php?id=26849016',
+          );
+      expect(pixiv?.source, pixivSource);
+      expect(pixiv?.externalId, '26849016');
+      expect(
+        pixiv?.sourceUrl,
+        'https://www.pixiv.net/novel/show.php?id=26849016',
+      );
+      expect(
+        isFanficImportInput('https://www.pixiv.net/novel/show.php?id=26849016'),
+        isTrue,
+      );
       expect(
         galleryWritingImportIdentityForUrl('https://example.com/art/x-1'),
         isNull,
@@ -749,6 +763,52 @@ void main() {
       expect(story.source, wattpadSource);
       expect(story.finished, isTrue);
       expect(story.chapters.single.externalId, '942191589');
+    });
+
+    test('Pixiv novel JSON imports series chapter text by page', () {
+      final FanficStory story = pixivNovelFanficStory({
+        'error': false,
+        'body': {
+          'id': '26849016',
+          'title': 'Gold I Bring to Crown You Anew',
+          'description': 'And thus arrived the first king.',
+          'content':
+              '[chapter:Arrival]\n"Wake up, lazybones."\n\n'
+              'Mao opened her eyes.[newpage]Second page.',
+          'coverUrl': 'https://i.pximg.net/novel-cover/cover.jpg',
+          'userId': '777',
+          'userName': 'Nara Moore',
+          'xRestrict': 0,
+          'wordCount': 968,
+          'tags': {
+            'tags': [
+              {'tag': 'The Apothecary Diaries'},
+            ],
+          },
+          'seriesNavData': {
+            'seriesId': 12345,
+            'title': 'Three Kings and a Princess',
+            'order': 2,
+          },
+        },
+      });
+      expect(story.source, pixivSource);
+      expect(story.externalId, '26849016');
+      expect(story.author, 'Nara Moore');
+      expect(story.authorUrl, 'https://www.pixiv.net/users/777');
+      expect(story.wordCount, 968);
+      expect(story.nsfw, isFalse);
+      expect(story.chapters, hasLength(2));
+      expect(story.chapters.first.title, 'Page 1');
+      expect(
+        story.chapters.first.blocks.map((b) => b.text).join('\n'),
+        contains('Wake up, lazybones.'),
+      );
+      expect(
+        story.chapters.last.blocks.map((b) => b.text).join('\n'),
+        contains('Second page.'),
+      );
+      expect(parsePixivNovelId('https://www.pixiv.net/artworks/123'), isNull);
     });
 
     test('findStoryByExternal misses cleanly', () async {

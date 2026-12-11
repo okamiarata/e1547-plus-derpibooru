@@ -414,6 +414,36 @@ class _FeedsPageState extends State<FeedsPage> {
             return _FeedLoad(feed: feed, error: '$error');
           }
         }
+        if (isFanboxFeedUrl(feed.url)) {
+          try {
+            final List<FeedItem> items = await fetchFanboxFeed(feed.url);
+            return _FeedLoad(feed: feed, items: items);
+          } on Object catch (error) {
+            return _FeedLoad(feed: feed, error: '$error');
+          }
+        }
+        if (pixivFeedVariantForUrl(feed.url) != null) {
+          final IdentityClient identityClient = context.read<IdentityClient>();
+          try {
+            final List<Identity> identities = await identityClient.all();
+            Identity? identity;
+            for (final Identity e in identities) {
+              if (!isPixivHost(e.host)) continue;
+              if (identity == null ||
+                  (e.username != null && hasPixivSession(e.headers)) ||
+                  (identity.username == null && e.username != null)) {
+                identity = e;
+              }
+            }
+            final List<FeedItem> items = await fetchPixivFeed(
+              headers: identity?.headers,
+              variant: pixivFeedVariantForUrl(feed.url)!,
+            );
+            return _FeedLoad(feed: feed, items: items);
+          } on Object catch (error) {
+            return _FeedLoad(feed: feed, error: '$error');
+          }
+        }
         final String? fListPage = fListGroupsFeedPageUrl(feed.url);
         if (fListPage != null) {
           final IdentityClient identityClient = context.read<IdentityClient>();
@@ -759,8 +789,7 @@ class _FeedsPageState extends State<FeedsPage> {
                     // Shortcuts to the saved sections (the same
                     // pages the drawer entries open): three small
                     // buttons above the stream, no clutter.
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
+                    HorizontalWheelScrollView(
                       child: Row(
                         children: [
                           OutlinedButton.icon(
@@ -2698,6 +2727,32 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
     // A Tailspace personal-feed link becomes its virtual feed
     // (Custom Host website session); other Tailspace links are
     // Gallery surfaces and answer honestly here.
+    final String? fanboxUrl = fanboxFeedUrlFromInput(url);
+    if (fanboxUrl != null) {
+      await _subscribeVirtual(
+        fanboxUrl,
+        _category,
+        nsfw: _nsfw,
+        title: fanboxUrl == fanboxHomeFeedUrl
+            ? fanboxFeedTitle
+            : '$fanboxFeedTitle @${fanboxFeedCreatorId(fanboxUrl)}',
+      );
+      return;
+    }
+    final String? pixivisionUrl = pixivisionFeedUrlFromInput(url);
+    if (pixivisionUrl != null) {
+      await _subscribe(pixivisionUrl, _category, nsfw: _nsfw);
+      return;
+    }
+    if (pixivFeedUrlFromInput(url) case final String pixivUrl) {
+      await _subscribeVirtual(
+        pixivUrl,
+        _category,
+        nsfw: _nsfw,
+        title: pixivFeedVariantForUrl(pixivUrl)?.title ?? pixivFeedTitle,
+      );
+      return;
+    }
     if (tailspaceFeedUrlFromInput(url) != null) {
       await _subscribeVirtual(
         tailspaceFeedUrl,
@@ -3217,6 +3272,313 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
                     ),
                   ),
               ],
+            ],
+          ),
+          _FeedSourceGroup(
+            title: 'Pixiv Feeds',
+            icon: Icons.auto_stories,
+            initiallyExpanded:
+                (_selectedSource?.startsWith('pixiv:') ?? false) ||
+                _selectedSource == 'pixivision' ||
+                _selectedSource == 'pixivision-en' ||
+                _selectedSource == 'pixivision-interview' ||
+                _selectedSource == 'pixivision-illustration' ||
+                _selectedSource == 'pixivision-manga' ||
+                _selectedSource == 'pixivision-novels' ||
+                _selectedSource == 'pixivision-how-to-draw' ||
+                _selectedSource == 'pixivision-draw-step-by-step' ||
+                _selectedSource == 'pixivision-textures' ||
+                _selectedSource == 'pixivision-column' ||
+                _selectedSource == 'pixivision-news' ||
+                _selectedSource == 'fanbox',
+            children: [
+              for (final PixivFeedVariant variant in pixivFeedVariants) ...[
+                _RecommendationCard(
+                  icon: Icons.auto_stories,
+                  title: variant.title,
+                  description: variant.description,
+                  note: 'Website session required — personalized feed',
+                  selected: _selectedSource == 'pixiv:${variant.id}',
+                  onTap: _busy
+                      ? null
+                      : () => _selectSource(
+                          'pixiv:${variant.id}',
+                          category: FeedCategory.general,
+                        ),
+                ),
+                if (_selectedSource == 'pixiv:${variant.id}')
+                  _sourceOptions(
+                    onAdd: () => _subscribeVirtual(
+                      variant.url,
+                      _category,
+                      nsfw: _nsfw,
+                      title: variant.title,
+                    ),
+                  ),
+              ],
+              _RecommendationCard(
+                icon: Icons.auto_stories,
+                title: pixivisionFeedTitle,
+                description:
+                    'pixivision: Pixiv editorial features and '
+                    'illustration articles (Japanese).',
+                note: 'Public RSS — no sign-in needed',
+                selected: _selectedSource == 'pixivision',
+                onTap: _busy
+                    ? null
+                    : () => _selectSource(
+                        'pixivision',
+                        category: FeedCategory.general,
+                      ),
+              ),
+              if (_selectedSource == 'pixivision')
+                _sourceOptions(
+                  onAdd: () =>
+                      _subscribe(pixivisionFeedUrl, _category, nsfw: _nsfw),
+                ),
+              _RecommendationCard(
+                icon: Icons.auto_stories,
+                title: pixivisionEnFeedTitle,
+                description:
+                    'pixivision: Pixiv editorial features and '
+                    'illustration articles (English).',
+                note: 'Public RSS — no sign-in needed',
+                selected: _selectedSource == 'pixivision-en',
+                onTap: _busy
+                    ? null
+                    : () => _selectSource(
+                        'pixivision-en',
+                        category: FeedCategory.general,
+                      ),
+              ),
+              if (_selectedSource == 'pixivision-en')
+                _sourceOptions(
+                  onAdd: () =>
+                      _subscribe(pixivisionEnFeedUrl, _category, nsfw: _nsfw),
+                ),
+              _RecommendationCard(
+                icon: Icons.auto_stories,
+                title: pixivisionInterviewFeedTitle,
+                description:
+                    'pixivision Interviews: conversations with '
+                    'popular creators (English).',
+                note: 'Public RSS — no sign-in needed',
+                selected: _selectedSource == 'pixivision-interview',
+                onTap: _busy
+                    ? null
+                    : () => _selectSource(
+                        'pixivision-interview',
+                        category: FeedCategory.general,
+                      ),
+              ),
+              if (_selectedSource == 'pixivision-interview')
+                _sourceOptions(
+                  onAdd: () => _subscribe(
+                    pixivisionInterviewFeedUrl,
+                    _category,
+                    nsfw: _nsfw,
+                  ),
+                ),
+              _RecommendationCard(
+                icon: Icons.auto_stories,
+                title: pixivisionIllustrationFeedTitle,
+                description:
+                    'pixivision Illustrations: themed illustration collections (English).',
+                note: 'Public RSS — no sign-in needed',
+                selected: _selectedSource == 'pixivision-illustration',
+                onTap: _busy
+                    ? null
+                    : () => _selectSource(
+                        'pixivision-illustration',
+                        category: FeedCategory.general,
+                      ),
+              ),
+              if (_selectedSource == 'pixivision-illustration')
+                _sourceOptions(
+                  onAdd: () => _subscribe(
+                    pixivisionIllustrationFeedUrl,
+                    _category,
+                    nsfw: _nsfw,
+                  ),
+                ),
+              _RecommendationCard(
+                icon: Icons.auto_stories,
+                title: pixivisionMangaFeedTitle,
+                description:
+                    'pixivision Manga: manga recommendations and features (English).',
+                note: 'Public RSS — no sign-in needed',
+                selected: _selectedSource == 'pixivision-manga',
+                onTap: _busy
+                    ? null
+                    : () => _selectSource(
+                        'pixivision-manga',
+                        category: FeedCategory.general,
+                      ),
+              ),
+              if (_selectedSource == 'pixivision-manga')
+                _sourceOptions(
+                  onAdd: () => _subscribe(
+                    pixivisionMangaFeedUrl,
+                    _category,
+                    nsfw: _nsfw,
+                  ),
+                ),
+              _RecommendationCard(
+                icon: Icons.auto_stories,
+                title: pixivisionNovelsFeedTitle,
+                description:
+                    'pixivision Novels: recommended web novels '
+                    'and novel materials (English).',
+                note: 'Public RSS — no sign-in needed',
+                selected: _selectedSource == 'pixivision-novels',
+                onTap: _busy
+                    ? null
+                    : () => _selectSource(
+                        'pixivision-novels',
+                        category: FeedCategory.general,
+                      ),
+              ),
+              if (_selectedSource == 'pixivision-novels')
+                _sourceOptions(
+                  onAdd: () => _subscribe(
+                    pixivisionNovelsFeedUrl,
+                    _category,
+                    nsfw: _nsfw,
+                  ),
+                ),
+              _RecommendationCard(
+                icon: Icons.auto_stories,
+                title: pixivisionHowToDrawFeedTitle,
+                description:
+                    'pixivision How to Draw: illustration tutorials and guides (English).',
+                note: 'Public RSS — no sign-in needed',
+                selected: _selectedSource == 'pixivision-how-to-draw',
+                onTap: _busy
+                    ? null
+                    : () => _selectSource(
+                        'pixivision-how-to-draw',
+                        category: FeedCategory.general,
+                      ),
+              ),
+              if (_selectedSource == 'pixivision-how-to-draw')
+                _sourceOptions(
+                  onAdd: () => _subscribe(
+                    pixivisionHowToDrawFeedUrl,
+                    _category,
+                    nsfw: _nsfw,
+                  ),
+                ),
+              _RecommendationCard(
+                icon: Icons.auto_stories,
+                title: pixivisionDrawStepByStepFeedTitle,
+                description:
+                    'pixivision Draw Step by Step: behind-the-art making-ofs (English).',
+                note: 'Public RSS — no sign-in needed',
+                selected: _selectedSource == 'pixivision-draw-step-by-step',
+                onTap: _busy
+                    ? null
+                    : () => _selectSource(
+                        'pixivision-draw-step-by-step',
+                        category: FeedCategory.general,
+                      ),
+              ),
+              if (_selectedSource == 'pixivision-draw-step-by-step')
+                _sourceOptions(
+                  onAdd: () => _subscribe(
+                    pixivisionDrawStepByStepFeedUrl,
+                    _category,
+                    nsfw: _nsfw,
+                  ),
+                ),
+              _RecommendationCard(
+                icon: Icons.auto_stories,
+                title: pixivisionTexturesFeedTitle,
+                description:
+                    'pixivision Textures: free materials and assets for your art (English).',
+                note: 'Public RSS — no sign-in needed',
+                selected: _selectedSource == 'pixivision-textures',
+                onTap: _busy
+                    ? null
+                    : () => _selectSource(
+                        'pixivision-textures',
+                        category: FeedCategory.general,
+                      ),
+              ),
+              if (_selectedSource == 'pixivision-textures')
+                _sourceOptions(
+                  onAdd: () => _subscribe(
+                    pixivisionTexturesFeedUrl,
+                    _category,
+                    nsfw: _nsfw,
+                  ),
+                ),
+              _RecommendationCard(
+                icon: Icons.auto_stories,
+                title: pixivisionColumnFeedTitle,
+                description:
+                    'pixivision Columns: the world of pixiv and its creative community (English).',
+                note: 'Public RSS — no sign-in needed',
+                selected: _selectedSource == 'pixivision-column',
+                onTap: _busy
+                    ? null
+                    : () => _selectSource(
+                        'pixivision-column',
+                        category: FeedCategory.general,
+                      ),
+              ),
+              if (_selectedSource == 'pixivision-column')
+                _sourceOptions(
+                  onAdd: () => _subscribe(
+                    pixivisionColumnFeedUrl,
+                    _category,
+                    nsfw: _nsfw,
+                  ),
+                ),
+              _RecommendationCard(
+                icon: Icons.auto_stories,
+                title: pixivisionNewsFeedTitle,
+                description:
+                    'pixivision News: fresh news from the pixiv creative community (English).',
+                note: 'Public RSS — no sign-in needed',
+                selected: _selectedSource == 'pixivision-news',
+                onTap: _busy
+                    ? null
+                    : () => _selectSource(
+                        'pixivision-news',
+                        category: FeedCategory.general,
+                      ),
+              ),
+              if (_selectedSource == 'pixivision-news')
+                _sourceOptions(
+                  onAdd: () =>
+                      _subscribe(pixivisionNewsFeedUrl, _category, nsfw: _nsfw),
+                ),
+              _RecommendationCard(
+                icon: Icons.auto_stories,
+                title: fanboxFeedTitle,
+                description:
+                    'pixivFANBOX: paste a creator link '
+                    '(fanbox.cc/@creator) in Add a custom feed '
+                    'for their public posts. Supporters-only '
+                    'posts stay on FANBOX.',
+                note: 'Public creator posts — paywall respected',
+                selected: _selectedSource == 'fanbox',
+                onTap: _busy
+                    ? null
+                    : () => _selectSource(
+                        'fanbox',
+                        category: FeedCategory.general,
+                      ),
+              ),
+              if (_selectedSource == 'fanbox')
+                _sourceOptions(
+                  onAdd: () => _subscribeVirtual(
+                    fanboxHomeFeedUrl,
+                    _category,
+                    nsfw: _nsfw,
+                    title: fanboxFeedTitle,
+                  ),
+                ),
             ],
           ),
           _FeedSourceGroup(

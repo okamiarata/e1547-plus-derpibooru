@@ -47,6 +47,10 @@ class SourcePreset {
   /// works, optional WebView sign-in for R18/bookmarks).
   bool get isPixiv => isPixivHost(host);
 
+  /// Pixiv R-18 only variant: same site/session, R-18 home
+  /// and categories. Offered only while NSFW is on.
+  bool get isPixivR18 => isPixivR18Host(host);
+
   /// Whether the site is Reddit (old.reddit.com JSON: guest
   /// reads, optional WebView sign-in when Reddit walls off
   /// guest JSON; read-only either way).
@@ -138,6 +142,10 @@ const List<SourcePreset> sourcePresets = [
   // sign-in is a website session (PHPSESSID from a WebView)
   // unlocking R18 and bookmarks. See PIXIV.md.
   SourcePreset(name: 'Pixiv', host: 'https://www.pixiv.net'),
+  // Pixiv R-18 only: a second source sharing the Pixiv
+  // website session (never a second login), with the R-18
+  // home/categories. Hidden while NSFW is off.
+  SourcePreset(name: 'Pixiv R-18', host: pixivR18Host),
   // Reddit Gallery temporarily discarded 2026-12-08 (black
   // tiles on device, r/furry): no preset/recommendation,
   // existing identities and data are kept, and the Feeds

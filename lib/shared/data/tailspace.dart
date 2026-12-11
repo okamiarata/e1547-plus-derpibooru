@@ -707,11 +707,14 @@ TailspaceSearchQuery tailspaceSearchQuery(String tags) {
     } else if (lower.startsWith('order:')) {
       final String name = lower.substring('order:'.length);
       sort = switch (name) {
+        // Hot is surface-specific: comics use Popularity and
+        // posts use Most liked (both HAR-verified). Keeping a
+        // single comics slug here left merged Hot posts in
+        // Recent order, so its first screen matched Home.
+        'rank' || 'hot' => 'hot',
         'score' ||
         'popularity' ||
         'score_desc' ||
-        'rank' ||
-        'hot' ||
         'popular' => 'score-(popularity)',
         'quality' => 'average-score (quality)',
         // HAR 2026-12-10: comics Your score is
@@ -800,6 +803,7 @@ const Set<String> _tailspacePostsOnlySorts = {'most-liked'};
 
 String? _tailspaceSortForSurface(String? sort, {required bool posts}) {
   if (sort == null) return null;
+  if (sort == 'hot') return posts ? 'most-liked' : 'score-(popularity)';
   if (posts && _tailspaceComicsOnlySorts.contains(sort)) return null;
   if (!posts && _tailspacePostsOnlySorts.contains(sort)) return null;
   return sort;

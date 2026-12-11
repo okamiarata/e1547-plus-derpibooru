@@ -1,4 +1,95 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+
+/// A horizontal scroll view whose chip/section row also moves with a
+/// plain vertical mouse wheel on desktop.
+///
+/// Flutter already handles horizontal wheel/trackpad deltas and
+/// Shift+wheel. This only claims a vertical mouse-wheel delta while the
+/// row can still move in that direction, so at either end the event can
+/// continue to an enclosing vertical scrollable. Touch dragging and
+/// trackpad scrolling keep their native behaviour.
+class HorizontalWheelScrollView extends StatefulWidget {
+  const HorizontalWheelScrollView({
+    super.key,
+    required this.child,
+    this.controller,
+    this.padding,
+    this.physics,
+    this.reverse = false,
+    this.primary,
+    this.clipBehavior = Clip.hardEdge,
+  });
+
+  final Widget child;
+  final ScrollController? controller;
+  final EdgeInsetsGeometry? padding;
+  final ScrollPhysics? physics;
+  final bool reverse;
+  final bool? primary;
+  final Clip clipBehavior;
+
+  @override
+  State<HorizontalWheelScrollView> createState() =>
+      _HorizontalWheelScrollViewState();
+}
+
+class _HorizontalWheelScrollViewState extends State<HorizontalWheelScrollView> {
+  final ScrollController _ownController = ScrollController();
+
+  ScrollController get _controller => widget.controller ?? _ownController;
+
+  @override
+  void dispose() {
+    _ownController.dispose();
+    super.dispose();
+  }
+
+  void _onPointerSignal(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent || event.kind != PointerDeviceKind.mouse) {
+      return;
+    }
+    final Offset scrollDelta = event.scrollDelta;
+    if (scrollDelta.dy == 0 || scrollDelta.dy.abs() <= scrollDelta.dx.abs()) {
+      return;
+    }
+    final ScrollController controller = _controller;
+    if (!controller.hasClients) return;
+    final ScrollPosition position = controller.position;
+    if (widget.physics != null &&
+        !widget.physics!.shouldAcceptUserOffset(position)) {
+      return;
+    }
+    final double delta = widget.reverse ? -scrollDelta.dy : scrollDelta.dy;
+    final double target = (position.pixels + delta).clamp(
+      position.minScrollExtent,
+      position.maxScrollExtent,
+    );
+    if (target == position.pixels) return;
+
+    GestureBinding.instance.pointerSignalResolver.register(event, (_) {
+      if (!mounted || !controller.hasClients) return;
+      controller.position.pointerScroll(delta);
+      event.respond(allowPlatformDefault: false);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => Listener(
+    behavior: HitTestBehavior.translucent,
+    onPointerSignal: _onPointerSignal,
+    child: SingleChildScrollView(
+      controller: _controller,
+      scrollDirection: Axis.horizontal,
+      padding: widget.padding,
+      physics: widget.physics,
+      reverse: widget.reverse,
+      primary: widget.primary,
+      clipBehavior: widget.clipBehavior,
+      child: widget.child,
+    ),
+  );
+}
 
 /// Fades the content of a scrollable at every edge it can still scroll towards.
 ///

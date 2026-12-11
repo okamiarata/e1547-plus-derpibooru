@@ -481,6 +481,51 @@ void main() {
       return dio;
     }
 
+    String searchPage(List<int> ids, {String typeClass = 't-image'}) {
+      final String figures = ids
+          .map(
+            (id) =>
+                '<figure id="sid-$id" class="r-general $typeClass">'
+                '<b><u><a href="/view/$id/">'
+                '<img src="https://t.furaffinity.net/$id.jpg" '
+                'data-width="400" data-height="300"></a></u></b>'
+                '<figcaption><p><a href="/view/$id/">Post $id</a></p>'
+                '<p><a href="/user/tester/">Tester</a></p></figcaption>'
+                '</figure>',
+          )
+          .join();
+      return '<html><body>'
+          '<div class="mobile-navigation"><div class="aligncenter">'
+          '<h2><a href="/user/tester/">Tester</a></h2></div></div>'
+          '<div id="search-results">'
+          '<section id="gallery-search-results">$figures</section>'
+          '</div></body></html>';
+    }
+
+    Dio scriptedSearchDio(
+      List<Map<String, dynamic>> requests,
+      String Function(Map<String, dynamic> params) answer,
+    ) {
+      final Dio dio = Dio(BaseOptions(baseUrl: 'https://furaffinity.net'));
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            final Map<String, dynamic> params = Map.of(options.queryParameters);
+            params['_path'] = options.uri.path;
+            requests.add(params);
+            handler.resolve(
+              Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: answer(params),
+              ),
+            );
+          },
+        ),
+      );
+      return dio;
+    }
+
     test('q=* empty falls back to empty-q recent uploads', () async {
       final List<String?> queries = [];
       final List<Post> posts = await postClient(
@@ -505,6 +550,408 @@ void main() {
         ),
       );
       expect(queries, ['*', '']);
+    });
+
+    test('home paginates with next_page=Next from the previous page', () async {
+      final List<Map<String, dynamic>> requests = [];
+      final PostClient client = postClient(
+        scriptedSearchDio(requests, (params) {
+          if (params['next_page'] == 'Next' && params['page'] == '1') {
+            return searchPage([3, 4]);
+          }
+          if (params['next_page'] == 'Next' && params['page'] == '2') {
+            return searchPage([5]);
+          }
+          return searchPage([1, 2]);
+        }),
+      );
+
+      expect(
+        (await client.page(
+          page: 1,
+          query: const {'tags': ''},
+        )).map((post) => post.id),
+        [1, 2],
+      );
+      expect(
+        (await client.page(
+          page: 2,
+          query: const {'tags': ''},
+        )).map((post) => post.id),
+        [3, 4],
+      );
+      expect(
+        (await client.page(
+          page: 3,
+          query: const {'tags': ''},
+        )).map((post) => post.id),
+        [5],
+      );
+      expect(
+        requests.map(
+          (params) => (params['q'], params['page'], params['next_page']),
+        ),
+        [('*', '1', null), ('*', '1', 'Next'), ('*', '2', 'Next')],
+      );
+      expect(requests.every((params) => params['perpage'] == '72'), isTrue);
+    });
+
+    test('empty-q fallback owns later home pages', () async {
+      final List<Map<String, dynamic>> requests = [];
+      final PostClient client = postClient(
+        scriptedSearchDio(requests, (params) {
+          if (params['q'] == '*') return emptySearch;
+          return params['next_page'] == 'Next'
+              ? searchPage([3])
+              : searchPage([1, 2]);
+        }),
+      );
+
+      expect(
+        (await client.page(
+          page: 1,
+          query: const {'tags': ''},
+        )).map((post) => post.id),
+        [1, 2],
+      );
+      expect(
+        (await client.page(
+          page: 2,
+          query: const {'tags': ''},
+        )).map((post) => post.id),
+        [3],
+      );
+      // No second q=* probe on page 2: the fallback result set
+      // continues with the Next-form contract.
+      expect(
+        requests.map(
+          (params) => (params['q'], params['page'], params['next_page']),
+        ),
+        [('*', '1', null), ('', '1', null), ('', '1', 'Next')],
+      );
+    });
+
+    test('keyword search keeps direct target-page pagination', () async {
+      final List<Map<String, dynamic>> requests = [];
+      final PostClient client = postClient(
+        scriptedSearchDio(
+          requests,
+          (params) => searchPage([int.parse(params['page'] as String)]),
+        ),
+      );
+
+      await client.page(page: 1, query: const {'tags': 'dragon'});
+      await client.page(page: 2, query: const {'tags': 'dragon'});
+      expect(
+        requests.map(
+          (params) => (params['q'], params['page'], params['next_page']),
+        ),
+        [('@keywords dragon', '1', null), ('@keywords dragon', '2', null)],
+      );
+    });
+
+    test('a duplicated raw page does not end the home feed', () async {
+      final List<Map<String, dynamic>> requests = [];
+      final PostClient client = postClient(
+        scriptedSearchDio(requests, (params) {
+          if (params['next_page'] == 'Next' && params['page'] == '2') {
+            return searchPage([3]);
+          }
+          // Page 1 and the first Next window repeat the same ids.
+          return searchPage([1, 2]);
+        }),
+      );
+
+      await client.page(page: 1, query: const {'tags': ''});
+      expect(
+        (await client.page(
+          page: 2,
+          query: const {'tags': ''},
+        )).map((post) => post.id),
+        [3],
+      );
+      expect(requests.map((params) => (params['page'], params['next_page'])), [
+        ('1', null),
+        ('1', 'Next'),
+        ('2', 'Next'),
+      ]);
+    });
+
+    test('Hot paginates like Home with popularity sort', () async {
+      final List<Map<String, dynamic>> requests = [];
+      final PostClient client = postClient(
+        scriptedSearchDio(requests, (params) {
+          if (params['next_page'] == 'Next' && params['page'] == '1') {
+            return searchPage([3, 4]);
+          }
+          return searchPage([1, 2]);
+        }),
+      );
+
+      expect(
+        (await client.page(
+          page: 1,
+          query: const {'tags': 'order:rank'},
+        )).map((post) => post.id),
+        [1, 2],
+      );
+      expect(
+        (await client.page(
+          page: 2,
+          query: const {'tags': 'order:rank'},
+        )).map((post) => post.id),
+        [3, 4],
+      );
+      expect(
+        requests.map(
+          (params) => (
+            params['q'],
+            params['order-by'],
+            params['page'],
+            params['next_page'],
+          ),
+        ),
+        [('*', 'popularity', '1', null), ('*', 'popularity', '1', 'Next')],
+      );
+    });
+
+    test('Video keeps t-image figures FA returns, typed as image', () async {
+      // Regression 48663728450 vs 48580653616: the old build
+      // kept every figure the type-video search returned
+      // (relabelling it mp4); dropping class mismatches
+      // emptied Video because embedded-video submissions are
+      // served as t-image figures. Content must return, with
+      // the real image ext instead of a fake mp4 badge.
+      final List<Map<String, dynamic>> requests = [];
+      final PostClient client = postClient(
+        scriptedSearchDio(requests, (params) {
+          if (params['next_page'] == 'Next' && params['page'] == '1') {
+            return searchPage([2]);
+          }
+          return searchPage([1]);
+        }),
+      );
+
+      final page1 = await client.page(
+        page: 1,
+        query: const {'tags': 'type:video'},
+      );
+      expect(page1.map((post) => post.id), [1]);
+      expect(page1.single.ext, 'jpg');
+      expect(
+        (await client.page(
+          page: 2,
+          query: const {'tags': 'type:video'},
+        )).map((post) => post.id),
+        [2],
+      );
+      expect(requests.map((params) => params['type-video']), everyElement('1'));
+    });
+    test('every type chip keeps returned figures and paginates', () async {
+      // Common regression pattern (Video and Music both
+      // "No posts" on phone): dropping class mismatches
+      // emptied any chip whose FA figures lag the checkbox.
+      // All/Image/Video/Music/Reading/Web share the fix.
+      for (final String tags in [
+        '',
+        'type:image',
+        'type:video',
+        'type:music',
+        'type:reading',
+        'type:web',
+      ]) {
+        final List<Map<String, dynamic>> requests = [];
+        final PostClient client = postClient(
+          scriptedSearchDio(requests, (params) {
+            if (params['next_page'] == 'Next') return searchPage([2]);
+            // Web browses Flash category with direct pages.
+            if (params['cat'] == '7') {
+              return searchPage([int.parse(params['page'] as String)]);
+            }
+            return searchPage([1]);
+          }),
+        );
+        final page1 = await client.page(page: 1, query: {'tags': tags});
+        expect(page1.map((post) => post.id), [1], reason: tags);
+        expect(page1.single.ext, 'jpg', reason: tags);
+        expect(
+          (await client.page(
+            page: 2,
+            query: {'tags': tags},
+          )).map((post) => post.id),
+          [2],
+          reason: tags,
+        );
+      }
+    });
+    test(
+      'Web without keyword browses Flash category, paged directly',
+      () async {
+        // Phone 2026-12-10: Web content showed normal images and
+        // cut. q=* is empty and the empty-q fallback is recent
+        // uploads ignoring type-flash, so operator-free Web must
+        // use Browse cat=7 (Flash) with direct target pages.
+        final List<Map<String, dynamic>> requests = [];
+        final PostClient client = postClient(
+          scriptedSearchDio(requests, (params) {
+            return searchPage([
+              int.parse(params['page'] as String),
+            ], typeClass: 't-flash');
+          }),
+        );
+
+        final page1 = await client.page(
+          page: 1,
+          query: const {'tags': 'type:web'},
+        );
+        final page2 = await client.page(
+          page: 2,
+          query: const {'tags': 'type:web'},
+        );
+        expect(page1.single.ext, 'swf');
+        expect(page2.single.id, 2);
+        expect(
+          requests.map(
+            (params) => (
+              params['_path'],
+              params['cat'],
+              params['page'],
+              params['next_page'],
+              params['q'],
+            ),
+          ),
+          [
+            ('/browse/', '7', '1', null, null),
+            ('/browse/', '7', '2', null, null),
+          ],
+        );
+        expect(
+          requests.every(
+            (params) =>
+                params['rating_general'] == '1' &&
+                params['rating_mature'] == '1' &&
+                params['rating_adult'] == '1' &&
+                params['perpage'] == '72',
+          ),
+          isTrue,
+        );
+      },
+    );
+
+    test('Web keyword search stays on search and keeps t-image', () async {
+      // Dragon HAR: type-flash keyword search legitimately
+      // returns some t-image figures; those stay, typed image.
+      final List<Map<String, dynamic>> requests = [];
+      final PostClient client = postClient(
+        scriptedSearchDio(requests, (params) => searchPage([1])),
+      );
+
+      final posts = await client.page(
+        page: 1,
+        query: const {'tags': 'type:web dragon'},
+      );
+      expect(posts.single.ext, 'jpg');
+      expect(requests.single['_path'], '/search/');
+      expect(requests.single['q'], '@keywords dragon');
+      expect(requests.single['type-flash'], '1');
+    });
+
+    test(
+      'Reading keeps writings across empty-q fallback and Next pages',
+      () async {
+        // Phone 2026-12-10: Reading showed one writing then
+        // "No more posts". Reading must use only story+poetry
+        // checkboxes, keep every t-text figure as txt, let the
+        // empty-q fallback own later pages, and scan past a
+        // duplicated Next window instead of ending the feed.
+        final List<Map<String, dynamic>> requests = [];
+        final PostClient client = postClient(
+          scriptedSearchDio(requests, (params) {
+            if (params['q'] == '*') return emptySearch;
+            if (params['next_page'] == 'Next' && params['page'] == '2') {
+              return searchPage([3, 4], typeClass: 't-text');
+            }
+            return searchPage([1, 2], typeClass: 't-text');
+          }),
+        );
+
+        final page1 = await client.page(
+          page: 1,
+          query: const {'tags': 'type:reading'},
+        );
+        final page2 = await client.page(
+          page: 2,
+          query: const {'tags': 'type:reading'},
+        );
+
+        expect(page1.map((post) => post.id), [1, 2]);
+        expect(page2.map((post) => post.id), [3, 4]);
+        expect(
+          [...page1, ...page2].map((post) => post.ext),
+          everyElement('txt'),
+        );
+        expect(
+          requests.map(
+            (params) => (params['q'], params['page'], params['next_page']),
+          ),
+          [
+            ('*', '1', null),
+            ('', '1', null),
+            ('', '1', 'Next'),
+            ('', '2', 'Next'),
+          ],
+        );
+        for (final Map<String, dynamic> params in requests) {
+          expect(params['type-story'], '1');
+          expect(params['type-poetry'], '1');
+          expect(params.containsKey('type-art'), isFalse);
+          expect(params.containsKey('type-photo'), isFalse);
+          expect(params.containsKey('type-video'), isFalse);
+          expect(params.containsKey('type-music'), isFalse);
+          expect(params.containsKey('type-flash'), isFalse);
+        }
+      },
+    );
+  });
+
+  group('favorites username', () {
+    test('pools favorites use the session user, not the stored name', () async {
+      // Phone 2026-12-10: pools failed with User "okamiarata"
+      // was not found — another source's username stored on
+      // the FA identity. The session navigation names the
+      // real account; favorites must ask for that user.
+      final List<String> paths = [];
+      final Dio dio = Dio(BaseOptions(baseUrl: 'https://furaffinity.net'));
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            paths.add(options.uri.path);
+            final String body = options.uri.path == '/'
+                ? '<html><body><div class="mobile-navigation">'
+                      '<div class="aligncenter"><h2>'
+                      '<a href="/user/realfa/">RealFA</a>'
+                      '</h2></div></div></body></html>'
+                : '<html><body><div class="mobile-navigation">'
+                      '<div class="aligncenter"><h2>'
+                      '<a href="/user/realfa/">RealFA</a>'
+                      '</h2></div></div>'
+                      '<figure id="sid-9" class="r-general t-image">'
+                      '<b><u><a href="/view/9/">'
+                      '<img src="https://t.furaffinity.net/9.jpg" '
+                      'data-width="400" data-height="300"></a></u></b>'
+                      '<figcaption><p><a href="/view/9/">Fav</a></p>'
+                      '<p><a href="/user/artist/">Artist</a></p>'
+                      '</figcaption></figure></body></html>';
+            handler.resolve(
+              Response(requestOptions: options, statusCode: 200, data: body),
+            );
+          },
+        ),
+      );
+
+      final List<Post> posts = await postClient(dio).favorites(page: 1);
+      expect(posts.map((post) => post.id), [9]);
+      expect(paths, ['/', '/favorites/realfa/']);
     });
   });
 

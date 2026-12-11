@@ -222,8 +222,7 @@ class _MaterialsPageState extends State<MaterialsPage> {
                         for (final StudioMaterial material in materials)
                           if (material.provider.isNotEmpty) material.provider,
                       }.toList()..sort();
-                      return SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
+                      return HorizontalWheelScrollView(
                         child: Row(
                           children: [
                             ChoiceChip(
@@ -251,8 +250,7 @@ class _MaterialsPageState extends State<MaterialsPage> {
                     future: _categoriesFuture,
                     builder: (context, snapshot) {
                       final List<String> categories = snapshot.data ?? [];
-                      return SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
+                      return HorizontalWheelScrollView(
                         child: Row(
                           children: [
                             ChoiceChip(

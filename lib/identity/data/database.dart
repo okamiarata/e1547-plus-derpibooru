@@ -108,6 +108,7 @@ class IdentityRepository extends DatabaseAccessor<GeneratedDatabase>
   /// a constraint error whose message embeds the headers —
   /// OAuth reconnects hit exactly that duplicate.
   Future<Identity> add(IdentityRequest item) async {
+    item = await _inheritPixivSession(item);
     final IdentityCompanion companion = item.toCompanion();
     final Identity? existing =
         await (select(identitiesTable)..where(
@@ -138,6 +139,58 @@ class IdentityRepository extends DatabaseAccessor<GeneratedDatabase>
     identitiesTable,
   )..where((tbl) => tbl.id.isIn(items.map((e) => e.id)))).go();
 
+  /// Pixiv general and Pixiv R-18 are two sources sharing one
+  /// website session (Okami 2026-12-10): adding either variant
+  /// inherits the other's signed-in session and user id, so
+  /// the user never signs in twice. The existing general
+  /// identity row itself is never rewritten by this.
+  Future<IdentityRequest> _inheritPixivSession(IdentityRequest item) async {
+    if (!isPixivHost(item.host) || hasPixivSession(item.headers)) {
+      return item;
+    }
+    final List<Identity> all = await select(identitiesTable).get();
+    for (final Identity other in all) {
+      if (!isPixivHost(other.host) || !hasPixivSession(other.headers)) {
+        continue;
+      }
+      final Map<String, String> headers = Map.of(item.headers ?? const {});
+      final String? cookie = other.headers?.entries
+          .where((entry) => entry.key.toLowerCase() == 'cookie')
+          .map((entry) => entry.value)
+          .firstOrNull;
+      if (cookie != null) headers['Cookie'] = cookie;
+      return IdentityRequest(
+        host: item.host,
+        username:
+            other.username ??
+            pixivUserIdFromSession(other.headers)?.toString() ??
+            item.username,
+        headers: headers,
+      );
+    }
+    return item;
+  }
+
+  /// Propagates a Pixiv identity's session cookie (or its
+  /// removal on sign-out) to the other Pixiv variant, keeping
+  /// the shared session in sync whichever source reconnects.
+  Future<void> _syncPixivSession(Identity item) async {
+    if (!isPixivHost(item.host)) return;
+    final String? cookie = item.headers?.entries
+        .where((entry) => entry.key.toLowerCase() == 'cookie')
+        .map((entry) => entry.value)
+        .firstOrNull;
+    final List<Identity> all = await select(identitiesTable).get();
+    for (final Identity other in all) {
+      if (other.id == item.id || !isPixivHost(other.host)) continue;
+      final Map<String, String> headers = Map.of(other.headers ?? const {});
+      headers.removeWhere((key, value) => key.toLowerCase() == 'cookie');
+      if (cookie != null) headers['Cookie'] = cookie;
+      await (update(identitiesTable)..where((tbl) => tbl.id.equals(other.id)))
+          .write(other.copyWith(headers: headers).toInsertable());
+    }
+  }
+
   Future<void> replace(Identity item) async {
     // Renaming onto an existing host+username row (OAuth
     // reconnect on a guest identity) updates that row's
@@ -154,11 +207,13 @@ class IdentityRepository extends DatabaseAccessor<GeneratedDatabase>
       await (update(identitiesTable)
             ..where((tbl) => tbl.id.equals(conflict.id)))
           .write(conflict.copyWith(headers: item.headers).toInsertable());
+      await _syncPixivSession(item);
       return;
     }
     await (update(
       identitiesTable,
     )..where((tbl) => tbl.id.equals(item.id))).write(item.toInsertable());
+    await _syncPixivSession(item);
   }
 }
 

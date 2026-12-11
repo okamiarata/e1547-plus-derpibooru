@@ -52,6 +52,12 @@ class ClientFactory {
     if (isFurAffinityHost(identity.host)) {
       return TraitsRequest(identity: identity.id);
     }
+    // Tailspace Home is its sectioned index, not the merged
+    // browse defaults. Empty home tags made Home read recent
+    // posts + updated comics, which looked like Hot.
+    if (isTailspaceHost(identity.host)) {
+      return TraitsRequest(identity: identity.id, homeTags: 'tailspace:home');
+    }
     return switch (normalizeHostUrl(identity.host)) {
       _e621Host || _e926Host => TraitsRequest(
         identity: identity.id,

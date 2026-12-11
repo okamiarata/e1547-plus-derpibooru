@@ -1,4 +1,5 @@
 import 'package:e1547/post/post.dart';
+import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/data/links.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -108,6 +109,47 @@ void main() {
       expect(
         postPageUrl(post: noSource, host: 'www.deviantart.com'),
         'https://www.deviantart.com/archemistral/art/1410480988',
+      );
+    });
+
+    test('Tailspace Browse/Copy URL is the exact post/comic/page', () {
+      const String exactPost =
+          'https://tailspace.com/artist/JedaySkayVoker/post/4917';
+      final Post post = samplePost(id: tailspacePostSyntheticId(4917)).copyWith(
+        uploaderName: 'JedaySkayVoker',
+        sources: const [
+          exactPost,
+          'https://tailspace.com/artist/JedaySkayVoker',
+        ],
+      );
+      expect(postPageUrl(post: post, host: 'https://tailspace.com'), exactPost);
+      expect(
+        manualPublishedUrl(
+          host: 'tailspace.com',
+          postId: tailspacePostSyntheticId(4917),
+        ),
+        exactPost,
+      );
+
+      const String exactComic =
+          'https://tailspace.com/c/A%20Tale%20of%20Tails%20-%20Chapter%208';
+      final Post comic = samplePost(
+        id: 6056,
+      ).copyWith(sources: const [exactComic]);
+      expect(postPageUrl(post: comic, host: 'tailspace.com'), exactComic);
+
+      const String exactPage = '$exactComic#page-abc123';
+      final Post page = samplePost(
+        id: tailspaceChildPostId(6056, 0),
+      ).copyWith(sources: const [exactPage]);
+      expect(postPageUrl(post: page, host: 'tailspace.com'), exactPage);
+
+      final Post noSource = samplePost(
+        id: tailspacePostSyntheticId(4918),
+      ).copyWith(uploaderName: 'JedaySkayVoker', sources: const []);
+      expect(
+        postPageUrl(post: noSource, host: 'tailspace.com'),
+        'https://tailspace.com/artist/JedaySkayVoker/post/4918',
       );
     });
 

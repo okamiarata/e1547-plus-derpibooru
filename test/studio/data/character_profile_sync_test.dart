@@ -550,6 +550,10 @@ void main() {
       expect(result.roleplayBlocks, isNotEmpty);
       expect(result.isNsfw, isTrue);
       expect(result.nsfwFetishes, contains('Fave: Drama, Rock Bottom'));
+      expect(result.kinks['Fave'], ['Drama', 'Rock Bottom']);
+      expect(result.kinks['Yes'], ['Hugs']);
+      expect(result.kinks['Maybe'], ['Rain']);
+      expect(result.kinks['No'], ['Disgrace']);
       expect(result.nsfwAllowed, contains('Hugs'));
       expect(result.nsfwNotAllowed, 'Disgrace');
       final StudioCharacter applied = result.applyTo(
@@ -669,6 +673,75 @@ void main() {
           'https://static.f-list.net/images/charinline/e4/da/abcdef0123.jpg',
         ),
       );
+    });
+
+    test('bookmark state parses and toggle uses userTrack', () async {
+      const String html = """
+<html><head><title>F-list - Lola</title>
+<meta name="csrf-token" content="test-csrf"/></head><body>
+<span class="taglabel">Gender</span>: Female<br/>
+<span class="taglabel">Orientation</span>: Straight<br/>
+<div class="charactionmenu">
+<a class="bookmarkadd" id="Character_PageAdd"
+   onclick="FList.Character_track('4242');">Bookmark</a>
+</div>
+<div id="tabs-1"><div class='FormattedBlock'>Lola description.</div></div>
+<table><tr>
+<td id="Character_FetishlistFave"><h3>Fave</h3>
+<a class="Character_Fetish">Drama</a><a class="Character_Fetish">drama</a></td>
+</tr></table>
+</body></html>""";
+      final CharacterProfileSyncResult parsed = parseFListCharacterHtml(
+        html,
+        'lola',
+      );
+      expect(parsed.characterId, '4242');
+      expect(parsed.isBookmarked, isFalse);
+      expect(parsed.kinks['Fave'], ['Drama']);
+
+      final List<RequestOptions> requests = [];
+      final Dio dio = Dio()
+        ..httpClientAdapter = _FakeAdapter((options) {
+          requests.add(options);
+          if (options.path.contains('userTrack')) {
+            return _json({'error': '', 'state': 'yes', 'count': 3});
+          }
+          return _html(html);
+        });
+      final bool bookmarked = await toggleFListBookmark(
+        'https://www.f-list.net/c/lola/',
+        dio: dio,
+      );
+      expect(bookmarked, isTrue);
+      final RequestOptions post = requests.last;
+      expect(post.method, 'POST');
+      expect(post.uri.path, '/json/userTrack.json');
+      expect(post.data, {
+        'dest_character_id': '4242',
+        'csrf_token': 'test-csrf',
+      });
+
+      int profileGets = 0;
+      final Dio cachedDio = Dio()
+        ..httpClientAdapter = _FakeAdapter((options) {
+          profileGets++;
+          return _html(html);
+        });
+      final CharacterProfileSyncResult? first =
+          await fetchFListCharacterProfileCached(
+            'https://www.f-list.net/c/lola/',
+            dio: cachedDio,
+            identityId: 987654,
+          );
+      final CharacterProfileSyncResult? second =
+          await fetchFListCharacterProfileCached(
+            'https://www.f-list.net/c/lola/',
+            dio: cachedDio,
+            identityId: 987654,
+          );
+      expect(first?.description, 'Lola description.');
+      expect(second?.description, 'Lola description.');
+      expect(profileGets, 1);
     });
 
     test('kink text outside Fave/Yes/Maybe/No stays out', () {

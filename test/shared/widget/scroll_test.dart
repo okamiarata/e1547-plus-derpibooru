@@ -51,4 +51,95 @@ void main() {
 
     expect(viewport, 300 - 2 * (1 / 2.625));
   });
+
+  Future<({ScrollController horizontal, ScrollController vertical})>
+  showWheelRow(WidgetTester tester, {VoidCallback? onChipTap}) async {
+    final ScrollController horizontal = ScrollController();
+    final ScrollController vertical = ScrollController();
+    addTearDown(horizontal.dispose);
+    addTearDown(vertical.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ListView(
+            controller: vertical,
+            children: [
+              SizedBox(
+                width: 300,
+                height: 56,
+                child: HorizontalWheelScrollView(
+                  controller: horizontal,
+                  child: Row(
+                    children: [
+                      for (int i = 0; i < 8; i++)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: ChoiceChip(
+                            label: Text('Wiki $i'),
+                            selected: false,
+                            onSelected: (_) => onChipTap?.call(),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 1200),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    return (horizontal: horizontal, vertical: vertical);
+  }
+
+  testWidgets('vertical mouse wheel scrolls a horizontal chip row', (
+    tester,
+  ) async {
+    int taps = 0;
+    final controllers = await showWheelRow(tester, onChipTap: () => taps++);
+    await tester.tap(find.text('Wiki 0'));
+    expect(taps, 1);
+
+    final TestPointer mouse = TestPointer(1, PointerDeviceKind.mouse);
+    mouse.hover(tester.getCenter(find.byType(HorizontalWheelScrollView)));
+    await tester.sendEventToBinding(mouse.scroll(const Offset(0, 120)));
+    await tester.pumpAndSettle();
+
+    expect(controllers.horizontal.offset, greaterThan(0));
+    expect(controllers.vertical.offset, 0);
+  });
+
+  testWidgets('wheel at the row end falls through to vertical scroll', (
+    tester,
+  ) async {
+    final controllers = await showWheelRow(tester);
+    controllers.horizontal.jumpTo(
+      controllers.horizontal.position.maxScrollExtent,
+    );
+    await tester.pump();
+
+    final TestPointer mouse = TestPointer(1, PointerDeviceKind.mouse);
+    mouse.hover(tester.getCenter(find.byType(HorizontalWheelScrollView)));
+    await tester.sendEventToBinding(mouse.scroll(const Offset(0, 120)));
+    await tester.pumpAndSettle();
+
+    expect(
+      controllers.horizontal.offset,
+      controllers.horizontal.position.maxScrollExtent,
+    );
+    expect(controllers.vertical.offset, greaterThan(0));
+  });
+
+  testWidgets('vertical trackpad scroll is not converted', (tester) async {
+    final controllers = await showWheelRow(tester);
+    final TestPointer trackpad = TestPointer(1, PointerDeviceKind.trackpad);
+    trackpad.hover(tester.getCenter(find.byType(HorizontalWheelScrollView)));
+    await tester.sendEventToBinding(trackpad.scroll(const Offset(0, 120)));
+    await tester.pumpAndSettle();
+
+    expect(controllers.horizontal.offset, 0);
+    expect(controllers.vertical.offset, greaterThan(0));
+  });
 }

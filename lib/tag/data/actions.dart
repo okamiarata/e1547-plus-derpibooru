@@ -28,7 +28,12 @@ enum TagCategory {
   lore,
   artist,
   contributor,
-  invalid;
+  invalid,
+  // Local-only F-List character profile categories. Their ids
+  // sit outside the server tag-category range so a suggestion
+  // or edit payload can never be mistaken for one of these.
+  gender,
+  sexuality;
 
   Color colorFor(Brightness brightness) => Color(switch (brightness) {
     Brightness.dark => switch (this) {
@@ -41,6 +46,8 @@ enum TagCategory {
       artist => 0xFFFFCA28,
       contributor => 0xFFA8A8A8,
       invalid => 0xFFFF4D6A,
+      gender => 0xFF4DD0E1,
+      sexuality => 0xFFFF7EB6,
     },
     Brightness.light => switch (this) {
       general => 0xFF4A9BE0,
@@ -52,6 +59,8 @@ enum TagCategory {
       artist => 0xFFF7B500,
       contributor => 0xFFA3A3A3,
       invalid => 0xFFF0384F,
+      gender => 0xFF0097A7,
+      sexuality => 0xFFD63384,
     },
   });
 
@@ -75,6 +84,10 @@ enum TagCategory {
         return 2;
       case invalid:
         return 6;
+      case gender:
+        return 100;
+      case sexuality:
+        return 101;
     }
   }
 

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:e1547/account/account.dart';
 import 'package:e1547/app/data/link.dart' as app_link;
+import 'package:e1547/client/client.dart';
 import 'package:e1547/comment/comment.dart';
 import 'package:e1547/flag/flag.dart';
 import 'package:e1547/identity/identity.dart';
@@ -105,15 +106,40 @@ void main() {
         'https://pics.tailspace.com/comics/7739/aaa111-mini.jpg',
       );
       expect(firstPage.relationships.parentId, 7739);
-      // Served mini extension is preserved: reconstructing
-      // -mini.jpg for a -mini.webp page 404s in Children.
+      // Served mini extension is preserved for the preview,
+      // but a -mini.webp thumb is transcoded from a jpg full
+      // page: deriving bbb222.webp 404s every pool page
+      // (feed Open pool, “A Tale of Tails - Chapter 8”).
       expect(posts[2].preview, endsWith('/bbb222-mini.webp'));
-      expect(posts[2].file, endsWith('/bbb222.webp'));
+      expect(posts[2].sample, endsWith('/bbb222.jpg'));
+      expect(posts[2].file, endsWith('/bbb222.jpg'));
       // Detail parse populates the shared cache, so a second
       // client (feed detail override) knows child thumbnails.
       expect(tailspacePostCache[childIds.first]?.preview, firstPage.preview);
       expect(tailspaceDecodeChildPostId(childIds.first)?.comicId, 7739);
       expect(tailspaceDecodeChildPostId(childIds.first)?.pageIndex, 0);
+    });
+
+    test('full media URL maps transcoded minis to jpg', () {
+      expect(
+        tailspaceFullMediaUrl(
+          'https://pics.tailspace.com/comics/1/token-mini.webp',
+        ),
+        'https://pics.tailspace.com/comics/1/token.jpg',
+      );
+      expect(
+        tailspaceFullMediaUrl(
+          'https://pics.tailspace.com/post-media/token-mini.avif?x=1',
+        ),
+        'https://pics.tailspace.com/post-media/token.jpg?x=1',
+      );
+      expect(
+        tailspaceFullMediaUrl(
+          'https://pics.tailspace.com/post-media/token-mini.gif',
+        ),
+        'https://pics.tailspace.com/post-media/token.gif',
+      );
+      expect(tailspaceFullMediaUrl(null), isNull);
     });
 
     test('page dimensions come from img width/height', () {
@@ -212,6 +238,37 @@ void main() {
         isNull,
       );
     });
+
+    test('own user profile data parses without an artist page', () {
+      // Slot-table shape of /user/<name>.data (HAR
+      // tailspace-my-profile 2026-12-10): the own account
+      // is a user, not an artist, so /artist/<name> 404s.
+      final User? user = tailspaceUserFromProfileData(
+        '[{"_1":2},"data",{"_3":4,"_5":6,"_7":8,"_9":10},'
+        '"user",{"_11":12,"_13":14,"_15":16,"_17":18,"_19":20},'
+        '"userParam","someuser","notFound",false,'
+        '"savedLikedCount",3,"username","someuser",'
+        '"bio","Hello there","profilePictureToken","abc123",'
+        '"postCount",2,"comicCount",1]',
+        username: 'someuser',
+      );
+      expect(user?.name, 'someuser');
+      expect(user?.about?.bio, 'Hello there');
+      expect(
+        user?.avatarUrl,
+        'https://pics.tailspace.com/profile-photos/abc123.jpg',
+      );
+      expect(user?.stats?.favoriteCount, 3);
+      expect(user?.stats?.postUploadCount, 3);
+      expect(
+        tailspaceUserFromProfileData(
+          '[{"_1":2},"data",{"_3":4,"_5":6},"user",{},'
+          '"notFound",true]',
+          username: 'someuser',
+        ),
+        isNull,
+      );
+    });
   });
 
   group('search translation', () {
@@ -220,6 +277,19 @@ void main() {
       expect(
         tailspaceSearchQuery('tailspace:home').kind,
         TailspaceQueryKind.home,
+      );
+      expect(
+        ClientFactory()
+            .createDefaultTraits(
+              const Identity(
+                id: 9,
+                host: 'https://tailspace.com',
+                username: null,
+                headers: null,
+              ),
+            )
+            .homeTags,
+        'tailspace:home',
       );
       final TailspaceSearchQuery text = tailspaceSearchQuery('cute_cat');
       expect(text.kind, TailspaceQueryKind.browse);
@@ -358,8 +428,33 @@ void main() {
       );
       expect(tailspaceSearchQuery('rating:q').rating, 'q');
       expect(tailspaceSearchQuery('rating:e').rating, 'e');
-      // Hot is popular: browse?sort=score-(popularity).
-      expect(tailspaceSearchQuery('order:rank').sort, 'score-(popularity)');
+      // Hot is surface-specific: comics Popularity, posts
+      // Most liked. A single comics slug left merged Hot
+      // posts in Recent order, matching Home's first screen.
+      expect(tailspaceSearchQuery('order:rank').sort, 'hot');
+      expect(
+        tailspaceBrowseUrl(
+          'https://tailspace.com/browse',
+          query: tailspaceSearchQuery('order:rank'),
+          page: 1,
+        ),
+        'https://tailspace.com/browse?sort=score-%28popularity%29',
+      );
+      expect(
+        tailspaceBrowseUrl(
+          'https://tailspace.com/browse-posts',
+          query: tailspaceSearchQuery('order:rank'),
+          page: 1,
+        ),
+        'https://tailspace.com/browse-posts?sort=most-liked',
+      );
+      expect(
+        tailspacePostsQueryParameters(
+          query: tailspaceSearchQuery('order:rank'),
+          page: 2,
+        ),
+        containsPair('sort', 'most-liked'),
+      );
       // HAR 2026-12-10: comics Popularity is the same slug.
       expect(
         tailspaceBrowseUrl(
@@ -905,6 +1000,56 @@ void main() {
       expect(explicit.map((post) => post.id), [102]);
     });
 
+    test('Home reads the index and Hot reads popularity', () async {
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) =>
+              options.uri.path == '/' ||
+              options.uri.path == '/browse' ||
+              options.uri.path == '/browse-posts',
+          (_) => _html('<h2>Featured</h2>${load('browse.html')}'),
+        ),
+      ]);
+      final PostClient client = postClient(adapter);
+
+      await client.page(query: {'tags': 'tailspace:home'});
+      expect(adapter.requests.map((options) => options.uri.toString()), [
+        'https://tailspace.com/',
+      ]);
+
+      adapter.requests.clear();
+      await client.page(query: {'tags': 'order:rank'});
+      expect(adapter.requests.map((options) => options.uri.toString()), [
+        'https://tailspace.com/browse-posts?sort=most-liked',
+        'https://tailspace.com/browse?sort=score-%28popularity%29',
+      ]);
+    });
+
+    test('Gallery pool parent query uses full jpg pages', () async {
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) => options.uri.path.startsWith('/c/'),
+          (_) => _html(load('detail.html')),
+        ),
+      ]);
+      final PostClient client = postClient(adapter);
+      // Seed the parent exactly as a Gallery card/detail does,
+      // then open the pool through parent:<comicId>.
+      registerTailspaceComicUrl(
+        7739,
+        'https://tailspace.com/c/Till%20Tampering',
+      );
+      await client.get(id: 7739);
+      final List<Post> pages = await client.page(
+        query: {'tags': 'parent:7739'},
+      );
+      expect(pages, hasLength(2));
+      expect(pages[1].preview, endsWith('/bbb222-mini.webp'));
+      expect(pages[1].sample, endsWith('/bbb222.jpg'));
+      expect(pages[1].file, endsWith('/bbb222.jpg'));
+      expect(pages[1].sources.first, contains('#page-bbb222'));
+    });
+
     test('detail, child get, parent children and byIds', () async {
       final _FakeAdapter adapter = _FakeAdapter([
         (
@@ -1159,7 +1304,7 @@ void main() {
         'https://tailspace.com/c/Till%20Tampering#page-bbb222',
       );
       expect(post?.id, tailspaceChildPostId(7739, 1));
-      expect(post?.file, endsWith('/bbb222.webp'));
+      expect(post?.file, endsWith('/bbb222.jpg'));
       expect(post?.relationships.parentId, 7739);
       expect(
         tailspaceComicPageHash(

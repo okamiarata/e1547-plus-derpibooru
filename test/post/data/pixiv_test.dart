@@ -1,13 +1,17 @@
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
-import 'package:e1547/app/data/link.dart';
+import 'package:drift/native.dart';
+import 'package:e1547/app/app.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/pool/pool.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/data/contact.dart';
 import 'package:e1547/studio/data/links.dart';
+import 'package:e1547/studio/data/feed_parser.dart';
+import 'package:e1547/studio/data/fanbox_feed.dart';
+import 'package:e1547/studio/data/pixiv_feed.dart';
 import 'package:e1547/studio/widget/contact_networks.dart';
 import 'package:e1547/topic/data/client.dart';
 import 'package:e1547/traits/traits.dart';
@@ -37,6 +41,7 @@ void main() {
   Map<String, dynamic> listItem({
     int id = 123456789,
     int xRestrict = 1,
+    int illustType = 0,
     int pageCount = 3,
     String createDate = '2026-01-02T03:04:05+09:00',
     bool bookmarked = true,
@@ -47,6 +52,7 @@ void main() {
     'url': thumb,
     'width': 1200,
     'height': 900,
+    'illustType': illustType,
     'pageCount': pageCount,
     'userId': 4242,
     'userName': 'Artist',
@@ -112,6 +118,65 @@ void main() {
         },
       },
   ];
+
+  Map<String, dynamic> novelBrief({int id = 26849016, int xRestrict = 0}) => {
+    'id': '$id',
+    'title': 'Gold I Bring to Crown You Anew',
+    'description': 'And thus arrived the first king.',
+    'url': 'https://i.pximg.net/c/600x600/novel-cover-master/img/cover.jpg',
+    'tags': ['The Apothecary Diaries', 'Pairin'],
+    'userId': '777',
+    'userName': 'Nara Moore',
+    'xRestrict': xRestrict,
+    'wordCount': 968,
+    'seriesId': '12345',
+    'seriesTitle': 'Three Kings and a Princess',
+    'createDate': '2025-12-29T14:59:00+09:00',
+    'bookmarkData': null,
+  };
+
+  Map<String, dynamic> novelDetail({int xRestrict = 0}) => {
+    'error': false,
+    'message': '',
+    'body': {
+      'id': '26849016',
+      'title': 'Gold I Bring to Crown You Anew',
+      'description': 'And thus arrived the first king.',
+      'content':
+          '[chapter:Arrival]\n"Wake up, lazybones."\n\n'
+          'Mao opened her eyes. [[rb:漢字 > kanji]] '
+          '[[jumpuri:site > https://example.com]] [pixivimage:123]\n'
+          '[newpage]\nSecond page &amp; more.',
+      'coverUrl':
+          'https://i.pximg.net/c/600x600/novel-cover-master/img/cover.jpg',
+      'userId': '777',
+      'userName': 'Nara Moore',
+      'xRestrict': xRestrict,
+      'wordCount': 968,
+      'pageCount': 2,
+      'createDate': '2025-12-29T14:59:00+09:00',
+      'likeCount': 9,
+      'bookmarkCount': 12,
+      'commentCount': 6,
+      'bookmarkData': null,
+      'tags': {
+        'tags': [
+          {
+            'tag': '薬屋のひとりごと',
+            'translation': {'en': 'The Apothecary Diaries'},
+          },
+          {'tag': '白鈴'},
+        ],
+      },
+      'seriesNavData': {
+        'seriesId': 12345,
+        'title': 'Three Kings and a Princess',
+        'order': 2,
+        'prev': {'id': '26849015', 'title': 'First', 'order': 1},
+        'next': {'id': '26849017', 'title': 'Third', 'order': 3},
+      },
+    },
+  };
 
   String nextDataHtml({
     String? pixivId,
@@ -207,10 +272,17 @@ void main() {
     test('ugoira detail is an honest poster frame', () {
       final Post post = pixivPostFromDetail(detail(illustType: 2))!;
       expect(post.file, contains('_p0.png'));
+      expect(post.ext, 'ugoira');
+      expect(post.contentType, GalleryContentType.video);
+      expect(post.type, PostType.image);
       expect(
         post.description,
         contains('Ugoira (animated) — showing the poster frame.'),
       );
+      final Post listed = pixivPostFromListItem(listItem(illustType: 2))!;
+      expect(listed.ext, 'ugoira');
+      expect(listed.contentType, GalleryContentType.video);
+      expect(listed.rating, Rating.e);
     });
 
     test('search, works, bookmarks and ranking pages map', () {
@@ -283,9 +355,58 @@ void main() {
     });
   });
 
+  test('novel brief and detail map as Reading with cover and body', () {
+    final Post brief = pixivNovelFromListItem(novelBrief())!;
+    expect(brief.id, pixivNovelPostId(26849016));
+    expect(brief.ext, 'txt');
+    expect(brief.file, isNull);
+    expect(brief.preview, contains('novel-cover'));
+    expect(brief.rating, Rating.s);
+    expect(brief.uploaderId, 777);
+    expect(brief.uploaderName, 'Nara Moore');
+    expect(brief.description, contains('Three Kings and a Princess'));
+    expect(brief.description, contains('968 word(s)'));
+    expect(brief.sources, ['https://www.pixiv.net/novel/show.php?id=26849016']);
+    expect(brief.pools, isNull);
+
+    final Post detailPost = pixivNovelFromDetail(novelDetail())!;
+    expect(detailPost.ext, 'txt');
+    expect(detailPost.pools, isEmpty);
+    expect(detailPost.tags['general'], contains('The_Apothecary_Diaries'));
+    expect(detailPost.description, contains('#2'));
+    expect(detailPost.description, contains('Arrival'));
+    expect(detailPost.description, contains('Wake up, lazybones.'));
+    expect(detailPost.description, contains('漢字'));
+    expect(detailPost.description, contains('site (https://example.com)'));
+    expect(detailPost.description, contains('Second page & more.'));
+    expect(detailPost.description, isNot(contains('[chapter:')));
+    expect(detailPost.description, isNot(contains('[newpage]')));
+    expect(detailPost.description, contains('Previous: First'));
+    expect(detailPost.description, contains('id=26849017'));
+    expect(pixivNovelFromDetail(novelDetail(xRestrict: 1))!.rating, Rating.e);
+    expect(
+      pixivNovelsFromSearch({
+        'body': {
+          'novel': {
+            'data': [novelBrief()],
+          },
+        },
+      }).single.ext,
+      'txt',
+    );
+    expect(
+      pixivNovelsFromDiscovery({
+        'body': {
+          'novels': [novelBrief()],
+        },
+      }).single.id,
+      pixivNovelPostId(26849016),
+    );
+  });
+
   group('query translation', () {
-    test('empty and order:rank are ranking', () {
-      expect(pixivSearchQuery('').kind, PixivQueryKind.ranking);
+    test('empty is home, order:rank is ranking', () {
+      expect(pixivSearchQuery('').kind, PixivQueryKind.home);
       expect(pixivSearchQuery('order:rank').kind, PixivQueryKind.ranking);
     });
 
@@ -313,6 +434,144 @@ void main() {
       expect(named.word, 'Some Name');
     });
 
+    test('type:reading selects novels for search, author, discovery', () {
+      final PixivSearchQuery search = pixivSearchQuery(
+        'wolf type:reading rating:s',
+      );
+      expect(search.kind, PixivQueryKind.novels);
+      expect(search.word, 'wolf');
+      expect(search.mode, 'safe');
+      expect(pixivSearchQuery('type:reading').kind, PixivQueryKind.novels);
+      final PixivSearchQuery author = pixivSearchQuery('user:777 type:reading');
+      expect(author.kind, PixivQueryKind.novels);
+      expect(author.userId, 777);
+      expect(author.novelBookmarks, isFalse);
+      final PixivSearchQuery fav = pixivSearchQuery('fav:777 type:reading');
+      expect(fav.novelBookmarks, isTrue);
+      expect(pixivSearchQuery('wolf type:image').kind, PixivQueryKind.search);
+    });
+
+    test('type:video selects ugoira search, ranking, author', () {
+      final PixivSearchQuery search = pixivSearchQuery('furry type:video');
+      expect(search.kind, PixivQueryKind.search);
+      expect(search.word, 'furry');
+      expect(search.ugoira, isTrue);
+      final PixivSearchQuery empty = pixivSearchQuery('type:video');
+      expect(empty.kind, PixivQueryKind.home);
+      expect(empty.ugoira, isTrue);
+      expect(pixivSearchQuery('user:777 type:ugoira').ugoira, isTrue);
+      expect(pixivSearchQuery('fav:777 type:video').ugoira, isTrue);
+      expect(pixivSearchQuery('furry').ugoira, isFalse);
+    });
+
+    test('mobile r18 categories and tabs translate', () {
+      // Illustrations / Manga share the Image chip; Ugoira is
+      // Video and Novels Reading — no new Gallery category.
+      expect(pixivSearchQuery('type:image').workType, 'illust');
+      expect(pixivSearchQuery('wolf type:manga').workType, 'manga');
+      expect(pixivSearchQuery('user:777 type:manga').workType, 'manga');
+      expect(pixivSearchQuery('fav:777 type:image').workType, 'illust');
+      expect(pixivSearchQuery('pixiv:r18-new').r18Section, 'new');
+      expect(pixivSearchQuery('pixiv:r18-following').r18Section, 'following');
+      final PixivSearchQuery rankings = pixivSearchQuery(
+        'pixiv:r18-rankings type:manga',
+      );
+      expect(rankings.r18Section, 'rankings');
+      expect(rankings.r18Ranking, isTrue);
+      expect(rankings.workType, 'manga');
+    });
+
+    test('popular r18 link and query stay NSFW-gated', () {
+      final PixivLink? parsed = parsePixivLink(
+        'https://www.pixiv.net/popular.php?mode=r18',
+      );
+      expect(parsed?.kind, 'popular-r18');
+      expect(parsed?.url, 'https://www.pixiv.net/popular.php?mode=r18');
+      final PixivSearchQuery query = pixivSearchQuery(
+        'order:rank pixiv:popular-r18',
+      );
+      expect(query.kind, PixivQueryKind.ranking);
+      expect(query.r18Ranking, isTrue);
+      expect(pixivSearchQuery('order:rank').r18Ranking, isFalse);
+    });
+
+    test('newest by users is everyone, newest followed is home', () {
+      // HAR pixiv-newest-by-users*.har: /new_illust.php,
+      // /ajax/illust/new + /ajax/novel/new, r18 flag.
+      final PixivLink? parsed = parsePixivLink(
+        'https://www.pixiv.net/new_illust.php',
+      );
+      expect(parsed?.kind, 'newest-by-users');
+      final PixivSearchQuery query = pixivSearchQuery(
+        'pixiv:newest-by-users type:manga',
+      );
+      expect(query.kind, PixivQueryKind.newestByUsers);
+      expect(query.workType, 'manga');
+      expect(query.mode, 'all');
+      expect(
+        pixivSearchQuery('pixiv:newest-by-users', r18Only: true).mode,
+        'r18',
+      );
+      final PixivSearchQuery novels = pixivSearchQuery(
+        'pixiv:newest-by-users type:reading',
+      );
+      expect(novels.kind, PixivQueryKind.novels);
+      expect(novels.newestByUsers, isTrue);
+      // Newest followed = signed-in Home, a different feed.
+      expect(
+        pixivSearchQuery('pixiv:newest-followed').kind,
+        PixivQueryKind.home,
+      );
+      // Initial feed selecting Manga = top/manga (HAR parses).
+      expect(pixivSearchQuery('type:manga').topFeed, isTrue);
+      expect(pixivSearchQuery('type:image').topFeed, isTrue);
+      expect(pixivSearchQuery('').topFeed, isFalse);
+      expect(
+        pixivSearchQuery('pixiv:newest-followed type:manga').topFeed,
+        isFalse,
+      );
+      expect(
+        pixivPostsFromNewest({
+          'body': {
+            'illusts': [listItem(id: 5)],
+            'lastId': '5',
+          },
+        }).single.id,
+        5,
+      );
+      // Profile Show more -> gallery by section.
+      expect(
+        parsePixivLink(
+          'https://www.pixiv.net/en/users/83704360/artworks',
+        )?.kind,
+        'user-artworks',
+      );
+      expect(
+        parsePixivLink('https://www.pixiv.net/users/83704360/manga')?.kind,
+        'user-manga',
+      );
+      expect(
+        parsePixivLink('https://www.pixiv.net/users/83704360/novels')?.kind,
+        'user-novels',
+      );
+      expect(
+        pixivNewestLastId({
+          'body': {'lastId': '123'},
+        }),
+        '123',
+      );
+    });
+
+    test('r18 only source forces r18 search, novels and ranking', () {
+      expect(isPixivR18Host(pixivR18Host), isTrue);
+      expect(isPixivR18Host('https://www.pixiv.net'), isFalse);
+      expect(pixivSearchQuery('wolf', r18Only: true).mode, 'r18');
+      expect(pixivSearchQuery('wolf rating:s', r18Only: true).mode, 'r18');
+      expect(pixivSearchQuery('wolf type:reading', r18Only: true).mode, 'r18');
+      expect(pixivSearchQuery('', r18Only: true).r18Ranking, isTrue);
+      expect(pixivSearchQuery('order:rank', r18Only: true).r18Ranking, isTrue);
+    });
+
     test('synthetic page ids round-trip only above the threshold', () {
       expect(pixivPagePostId(123456789, 0), 123456789);
       expect(pixivDecodePagePostId(123456789), isNull);
@@ -320,6 +579,8 @@ void main() {
         illustId: 123456789,
         page: 2,
       ));
+      expect(pixivDecodeNovelPostId(pixivNovelPostId(26849016)), 26849016);
+      expect(pixivDecodeNovelPostId(123456789), isNull);
     });
   });
 
@@ -385,6 +646,34 @@ void main() {
         'https://www.pixiv.net/artworks/123',
       );
       expect(parsePixivLink('https://pixiv.net/users/4242')?.kind, 'user');
+      final PixivLink? novelLink = parsePixivLink(
+        'https://www.pixiv.net/novel/show.php?id=26849016',
+      );
+      expect(novelLink?.kind, 'novel');
+      expect(
+        novelLink?.url,
+        'https://www.pixiv.net/novel/show.php?id=26849016',
+      );
+      expect(
+        parsePixivLink('https://www.pixiv.net/en/novel/26849016')?.kind,
+        'novel',
+      );
+      expect(
+        parsePixivLink('https://www.pixiv.net/novel/series/12345'),
+        isNull,
+      );
+      final Link? novelPostLink = const PixivLinkParser().parse(
+        'https://www.pixiv.net/novel/show.php?id=26849016',
+      );
+      expect(novelPostLink?.type, LinkType.post);
+      expect(novelPostLink?.id, pixivNovelPostId(26849016));
+      expect(
+        manualPublishedUrl(
+          host: 'pixiv.net',
+          postId: pixivNovelPostId(26849016),
+        ),
+        'https://www.pixiv.net/novel/show.php?id=26849016',
+      );
       expect(parsePixivLink('https://example.com/artworks/123'), isNull);
       final Link? postLink = const PixivLinkParser().parse(
         'https://www.pixiv.net/artworks/123',
@@ -471,6 +760,12 @@ void main() {
 
     test('preset exists and both modes have honest local status', () {
       expect(sourcePresets.map((preset) => preset.name), contains('Pixiv'));
+      expect(
+        sourcePresets.map((preset) => preset.name),
+        contains('Pixiv R-18'),
+      );
+      expect(sourcePresetForHost(pixivR18Host)?.name, 'Pixiv R-18');
+      expect(sourcePresetForHost('https://www.pixiv.net')?.name, 'Pixiv');
       expect(isPixivHost('https://www.pixiv.net'), isTrue);
       expect(identityStatus(identity()), IdentityStatus.ok);
       expect(
@@ -499,16 +794,46 @@ void main() {
     });
   });
 
+  group('shared session between Pixiv variants', () {
+    test('adding r18 inherits session; reconnect syncs both', () async {
+      final AppDatabase sqlite = AppDatabase(NativeDatabase.memory());
+      addTearDown(sqlite.close);
+      final IdentityRepository repo = IdentityRepository(sqlite);
+      final Identity general = await repo.add(
+        const IdentityRequest(
+          host: 'https://www.pixiv.net',
+          username: '4242',
+          headers: {'Cookie': 'PHPSESSID=4242_secret'},
+        ),
+      );
+      final Identity r18 = await repo.add(
+        const IdentityRequest(host: pixivR18Host),
+      );
+      expect(r18.username, '4242');
+      expect(hasPixivSession(r18.headers), isTrue);
+      // General identity row untouched by adding the variant.
+      expect((await repo.get(general.id)).host, 'https://www.pixiv.net');
+      await repo.replace(
+        r18.copyWith(headers: const {'Cookie': 'PHPSESSID=4242_new'}),
+      );
+      expect(
+        pixivSessionCookie((await repo.get(general.id)).headers),
+        '4242_new',
+      );
+    });
+  });
+
   group('post and user clients', () {
     PostClient postClient(
       _FakeAdapter adapter, {
       bool signedIn = false,
       bool usernameWithoutSession = false,
+      bool r18 = false,
     }) {
       final Dio dio = _dio(adapter);
       final Identity identity = Identity(
         id: 1,
-        host: 'https://www.pixiv.net',
+        host: r18 ? pixivR18Host : 'https://www.pixiv.net',
         username: signedIn || usernameWithoutSession ? '4242' : null,
         headers: signedIn ? const {'Cookie': 'PHPSESSID=4242_secret'} : null,
       );
@@ -588,9 +913,353 @@ void main() {
           }),
         ),
       ]);
-      final List<Post> posts = await postClient(adapter).page();
+      final List<Post> posts = await postClient(
+        adapter,
+      ).page(query: {'tags': 'order:rank'});
       expect(posts.single.id, 8);
       expect(adapter.requests.single.uri.queryParameters['p'], '1');
+      // The general ranking is not a mobile-only page.
+      expect(
+        adapter.requests.single.headers['User-Agent'],
+        isNot(pixivMobileUserAgent),
+      );
+    });
+
+    test('video chip searches ugoira only and ranks ugoira', () async {
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) => options.uri.path.startsWith('/ajax/search/artworks/'),
+          (_) => _json({
+            'error': false,
+            'body': {
+              'illustManga': {
+                'data': [listItem(illustType: 2)],
+              },
+            },
+          }),
+        ),
+        (
+          (options) => options.uri.path == '/ranking.php',
+          (_) => _json({
+            'contents': [
+              {
+                'illust_id': 8,
+                'title': 'Animated',
+                'url': thumb,
+                'width': 800,
+                'height': 600,
+                'illust_page_count': 1,
+                'user_id': 4242,
+                'user_name': 'Artist',
+              },
+            ],
+          }),
+        ),
+      ]);
+      final PostClient client = postClient(adapter);
+      final List<Post> found = await client.page(
+        query: {'tags': 'furry type:video'},
+      );
+      expect(found.single.ext, 'ugoira');
+      expect(adapter.requests.first.uri.queryParameters['type'], 'ugoira');
+      final List<Post> ranked = await client.page(
+        query: {'tags': 'order:rank type:video'},
+      );
+      expect(ranked.single.ext, 'ugoira');
+      expect(adapter.requests.last.uri.queryParameters['content'], 'ugoira');
+      expect(adapter.requests.last.uri.queryParameters['mode'], 'daily');
+    });
+
+    test('hot r18 needs NSFW on and sign-in', () async {
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) => options.uri.path == '/ranking.php',
+          (_) => _json({
+            'contents': [
+              {
+                'illust_id': 9,
+                'title': 'Spicy',
+                'url': thumb,
+                'width': 800,
+                'height': 600,
+                'illust_page_count': 1,
+                'user_id': 4242,
+                'user_name': 'Artist',
+              },
+            ],
+          }),
+        ),
+      ]);
+      addTearDown(() => nsfwHiddenSwitch.value = false);
+      nsfwHiddenSwitch.value = true;
+      await expectLater(
+        postClient(
+          adapter,
+          signedIn: true,
+        ).page(query: {'tags': 'order:rank pixiv:popular-r18'}),
+        throwsA(
+          isA<PixivException>().having(
+            (error) => error.message,
+            'message',
+            contains('hidden while NSFW is off'),
+          ),
+        ),
+      );
+      expect(adapter.requests, isEmpty);
+      nsfwHiddenSwitch.value = false;
+      await expectLater(
+        postClient(
+          adapter,
+        ).page(query: {'tags': 'order:rank pixiv:popular-r18'}),
+        throwsA(
+          isA<PixivException>().having(
+            (error) => error.message,
+            'message',
+            contains('needs sign-in'),
+          ),
+        ),
+      );
+      final List<Post> posts = await postClient(
+        adapter,
+        signedIn: true,
+      ).page(query: {'tags': 'order:rank pixiv:popular-r18'});
+      expect(posts.single.rating, Rating.e);
+      expect(adapter.requests.single.uri.queryParameters['mode'], 'daily_r18');
+      expect(adapter.requests.single.uri.queryParameters['content'], 'illust');
+      // popular.php?mode=r18 exists only in the phone browser
+      // (Okami 2026-12-10): never fetch that desktop-missing
+      // page; the ranking read presents as mobile.
+      expect(adapter.requests.single.uri.path, '/ranking.php');
+      expect(
+        adapter.requests.single.headers['User-Agent'],
+        pixivMobileUserAgent,
+      );
+    });
+
+    test('r18 source home, search and favorites stay r18', () async {
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) => options.uri.path == '/ranking.php',
+          (_) => _json({
+            'contents': [
+              {
+                'illust_id': 9,
+                'title': 'Spicy',
+                'url': thumb,
+                'width': 800,
+                'height': 600,
+                'illust_page_count': 1,
+                'user_id': 4242,
+                'user_name': 'Artist',
+              },
+            ],
+          }),
+        ),
+        (
+          (options) => options.uri.path.startsWith('/ajax/search/artworks/'),
+          (_) => _json({
+            'error': false,
+            'body': {
+              'illustManga': {
+                'data': [listItem()],
+              },
+            },
+          }),
+        ),
+        (
+          (options) => options.uri.path.contains('/illusts/bookmarks'),
+          (_) => _json({
+            'error': false,
+            'body': {
+              'works': [
+                listItem(id: 111, xRestrict: 0),
+                listItem(id: 222, xRestrict: 1),
+              ],
+            },
+          }),
+        ),
+      ]);
+      addTearDown(() => nsfwHiddenSwitch.value = false);
+      final PostClient client = postClient(adapter, signedIn: true, r18: true);
+      final List<Post> home = await client.page();
+      expect(home.single.rating, Rating.e);
+      expect(adapter.requests.first.uri.queryParameters['mode'], 'daily_r18');
+      // The R-18 source home is the same mobile-only section.
+      expect(adapter.requests.first.uri.path, '/ranking.php');
+      expect(
+        adapter.requests.first.headers['User-Agent'],
+        pixivMobileUserAgent,
+      );
+      await client.page(query: {'tags': 'wolf rating:s'});
+      expect(adapter.requests[1].uri.queryParameters['mode'], 'r18');
+      final List<Post> favs = await client.page(
+        query: {'tags': 'fav:4242 favtag:wolf'},
+      );
+      expect(favs.map((post) => post.id), [222]);
+      nsfwHiddenSwitch.value = true;
+      await expectLater(
+        client.page(),
+        throwsA(
+          isA<PixivException>().having(
+            (error) => error.message,
+            'message',
+            contains('hidden while NSFW is off'),
+          ),
+        ),
+      );
+    });
+
+    test('home is follow_latest signed in, discovery guest', () async {
+      expect(pixivSearchQuery('').kind, PixivQueryKind.home);
+      expect(pixivSearchQuery('order:rank').kind, PixivQueryKind.ranking);
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) => options.uri.path == '/ajax/follow_latest/illust',
+          (_) => _json({
+            'error': false,
+            'body': {
+              'page': {
+                'ids': [123456789],
+                'isLastPage': false,
+              },
+              'thumbnails': {
+                'illust': [listItem()],
+              },
+            },
+          }),
+        ),
+        (
+          (options) => options.uri.path == '/ajax/discovery/artworks',
+          (_) => _json({
+            'error': false,
+            'body': {
+              'recommendedIllusts': [
+                {'illustId': 123456789},
+              ],
+              'thumbnails': {
+                'illust': [listItem()],
+              },
+            },
+          }),
+        ),
+      ]);
+      final List<Post> home = await postClient(adapter, signedIn: true).page();
+      expect(home.single.id, 123456789);
+      expect(adapter.requests.first.uri.path, '/ajax/follow_latest/illust');
+      final List<Post> guest = await postClient(adapter).page();
+      expect(guest.single.id, 123456789);
+      expect(adapter.requests.last.uri.path, '/ajax/discovery/artworks');
+    });
+
+    test('r18 manga/rankings read ranking; new/following legacy', () async {
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) => options.uri.path == '/ranking.php',
+          (_) => _json({
+            'contents': [
+              {
+                'illust_id': 9,
+                'title': 'Spicy manga',
+                'url': thumb,
+                'width': 800,
+                'height': 600,
+                'illust_page_count': 12,
+                'user_id': 4242,
+                'user_name': 'Artist',
+              },
+            ],
+          }),
+        ),
+        (
+          (options) =>
+              options.uri.path == '/new_illust_r18.php' ||
+              options.uri.path == '/bookmark_new_illust.php',
+          (_) => _html(
+            '<a href="/artworks/123456789">'
+            '<img src="$thumb"></a>',
+          ),
+        ),
+      ]);
+      final PostClient client = postClient(adapter, signedIn: true, r18: true);
+      await client.page(query: {'tags': 'type:manga'});
+      expect(adapter.requests.last.uri.queryParameters['mode'], 'daily_r18');
+      expect(adapter.requests.last.uri.queryParameters['content'], 'manga');
+      expect(adapter.requests.last.headers['User-Agent'], pixivMobileUserAgent);
+      await client.page(query: {'tags': 'pixiv:r18-rankings type:video'});
+      expect(adapter.requests.last.uri.queryParameters['content'], 'ugoira');
+      final List<Post> fresh = await client.page(
+        query: {'tags': 'pixiv:r18-new'},
+      );
+      expect(fresh.single.id, 123456789);
+      expect(fresh.single.rating, Rating.e);
+      expect(adapter.requests.last.uri.path, '/new_illust_r18.php');
+      expect(adapter.requests.last.headers['User-Agent'], pixivMobileUserAgent);
+      final List<Post> following = await client.page(
+        query: {'tags': 'pixiv:r18-following'},
+      );
+      expect(following.single.id, 123456789);
+      expect(adapter.requests.last.uri.path, '/bookmark_new_illust.php');
+      expect(adapter.requests.last.uri.queryParameters['mode'], 'r18');
+    });
+
+    test('newest by users chains lastId cursor, manga and novels', () async {
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) => options.uri.path == '/ajax/illust/new',
+          (options) => _json({
+            'error': false,
+            'body': {
+              'illusts': [
+                listItem(
+                  id: options.uri.queryParameters['lastId'] == '0' ? 100 : 90,
+                ),
+              ],
+              'lastId': options.uri.queryParameters['lastId'] == '0'
+                  ? '100'
+                  : '90',
+            },
+          }),
+        ),
+        (
+          (options) => options.uri.path == '/ajax/novel/new',
+          (_) => _json({
+            'error': false,
+            'body': {
+              'novels': [
+                {
+                  'id': 77,
+                  'title': 'Fresh novel',
+                  'url': thumb,
+                  'userId': '4242',
+                  'userName': 'Artist',
+                  'xRestrict': 0,
+                  'tags': ['furry'],
+                },
+              ],
+              'lastId': '77',
+            },
+          }),
+        ),
+      ]);
+      final PostClient client = postClient(adapter);
+      final List<Post> first = await client.page(
+        query: {'tags': 'pixiv:newest-by-users type:manga'},
+      );
+      expect(first.single.id, 100);
+      expect(adapter.requests.last.uri.queryParameters['type'], 'manga');
+      expect(adapter.requests.last.uri.queryParameters['r18'], 'false');
+      expect(adapter.requests.last.uri.queryParameters['lastId'], '0');
+      final List<Post> second = await client.page(
+        page: 2,
+        query: {'tags': 'pixiv:newest-by-users type:manga'},
+      );
+      expect(second.single.id, 90);
+      expect(adapter.requests.last.uri.queryParameters['lastId'], '100');
+      final List<Post> novels = await client.page(
+        query: {'tags': 'pixiv:newest-by-users type:reading'},
+      );
+      expect(novels.single.id, pixivNovelPostId(77));
+      expect(adapter.requests.last.uri.path, '/ajax/novel/new');
     });
 
     test('author works paginate ids newest first with ids[]', () async {
@@ -831,6 +1500,57 @@ void main() {
       );
     });
 
+    test('novel search, discovery and detail fetch as Reading', () async {
+      final _FakeAdapter adapter = _FakeAdapter([
+        (
+          (options) => options.uri.path.startsWith('/ajax/search/novels/'),
+          (_) => _json({
+            'error': false,
+            'body': {
+              'novel': {
+                'data': [novelBrief()],
+              },
+            },
+          }),
+        ),
+        (
+          (options) => options.uri.path == '/ajax/discovery/novels',
+          (_) => _json({
+            'error': false,
+            'body': {
+              'recommendedNovelIds': [5],
+              'thumbnails': {
+                'novel': [novelBrief(id: 5)],
+              },
+            },
+          }),
+        ),
+        (
+          (options) => options.uri.path == '/ajax/novel/26849016',
+          (_) => _json(novelDetail()),
+        ),
+      ]);
+      final PostClient client = postClient(adapter);
+      final List<Post> found = await client.page(
+        query: {'tags': 'wolf type:reading rating:s'},
+      );
+      expect(found.single.ext, 'txt');
+      expect(adapter.requests.first.uri.queryParameters['mode'], 'safe');
+      final List<Post> discovered = await client.page(
+        query: {'tags': 'type:reading'},
+      );
+      expect(discovered.single.id, pixivNovelPostId(5));
+      final Post detailPost = await client.get(id: pixivNovelPostId(26849016));
+      expect(detailPost.description, contains('Wake up, lazybones.'));
+      expect(
+        (await fetchPixivPostByLink(
+          _dio(adapter),
+          'https://www.pixiv.net/novel/show.php?id=26849016',
+        ))?.ext,
+        'txt',
+      );
+    });
+
     test('user client loads profile and searches users', () async {
       final _FakeAdapter adapter = _FakeAdapter([
         (
@@ -949,6 +1669,363 @@ void main() {
         403,
       );
       expect(e.diagnostic, 'HTTP 403 · challenge-page');
+    });
+  });
+  group('Pixiv collections and feed', () {
+    const String collectionHtml =
+        '<html><head><title>NEKO NO ONE-SAN - pixiv</title>'
+        '<meta property="og:title" content="NEKO NO ONE-SAN">'
+        '<meta property="og:image" content="https://i.pximg.net/c/540x540_70/custom-thumb/img/2024/10/28/19/49/54/123762075_p0_custom1200.jpg">'
+        '</head><body>'
+        '<a href="/artworks/123762075"><img src="https://i.pximg.net/c/540x540_70/custom-thumb/img/2024/10/28/19/49/54/123762075_p0_custom1200.jpg" alt="cat 2"></a>'
+        '<a href="/users/15298911">artist-name</a>'
+        '<a href="/artworks/122511390"><img src="https://i.pximg.net/c/250x250_80_a2/img-master/img/2024/09/17/07/38/09/122511390_p0_square1200.jpg"></a>'
+        '<a href="/users/15298911">artist-name</a>'
+        '<a href="/artworks/123762075">dup</a>'
+        '</body></html>';
+
+    test('collection link parses with string id', () {
+      final PixivLink? link = parsePixivLink(
+        'https://www.pixiv.net/collections/67319403105675199155',
+      );
+      expect(link?.kind, 'collection');
+      expect(link?.collectionId, '67319403105675199155');
+      expect(
+        link?.url,
+        'https://www.pixiv.net/collections/67319403105675199155',
+      );
+      final Link? appLink = const PixivLinkParser().parse(link!.url);
+      expect(appLink?.type, LinkType.pool);
+      expect(appLink?.id, link.url);
+    });
+
+    test('collection page parses ordered works, artist, cover', () {
+      final PixivCollection? collection = pixivCollectionFromHtml(
+        collectionHtml,
+        '67319403105675199155',
+      );
+      expect(collection, isNotNull);
+      expect(collection!.title, 'NEKO NO ONE-SAN');
+      expect(collection.artistId, 15298911);
+      expect(collection.artistName, 'artist-name');
+      expect(collection.posts.map((p) => p.id), [123762075, 122511390]);
+      expect(collection.posts.first.preview, contains('123762075_p0'));
+      expect(collection.posts.first.uploaderName, 'artist-name');
+      expect(collection.cover, contains('123762075_p0'));
+    });
+
+    test('collection page without works is null', () {
+      expect(pixivCollectionFromHtml('<html>login</html>', '1'), isNull);
+    });
+
+    test('collections index parses entries in order', () {
+      final List<PixivCollectionEntry> entries = pixivCollectionsFromHtml(
+        '<a href="/collections/111"><img src="https://i.pximg.net/a/1_p0.jpg">First</a>'
+        '<a href="/en/collections/222">Second</a>'
+        '<a href="/collections/111">dup</a>',
+      );
+      expect(entries.map((e) => e.id), ['111', '222']);
+      expect(entries.first.title, 'First');
+      expect(entries.first.cover, contains('pximg'));
+    });
+
+    test('collection ajax tiles and index ajax parse', () {
+      final PixivCollection? collection = pixivCollectionFromAjax({
+        'error': false,
+        'body': {
+          'data': {
+            'detail': {
+              'tiles': [
+                {'type': 'Text'},
+                {'type': 'Work', 'workType': 'illust', 'workId': '123456789'},
+              ],
+            },
+          },
+          'thumbnails': {
+            'illust': [listItem()],
+            'collection': [
+              {
+                'id': '999',
+                'title': 'My collection',
+                'userId': 4242,
+                'userName': 'Artist',
+                'thumbnailImageUrl': thumb,
+              },
+            ],
+          },
+        },
+      }, '999');
+      expect(collection?.title, 'My collection');
+      expect(collection?.posts.single.id, 123456789);
+      expect(collection?.artistId, 4242);
+      final List<PixivCollectionEntry> entries = pixivCollectionsFromAjax({
+        'error': false,
+        'body': {
+          'page': {
+            'recommendCollectionIds': ['999'],
+            'everyoneCollectionIds': ['888'],
+          },
+          'thumbnails': {
+            'collection': [
+              {'id': '888', 'title': 'Everyone', 'thumbnailImageUrl': thumb},
+              {'id': '999', 'title': 'Mine', 'thumbnailImageUrl': thumb},
+            ],
+          },
+        },
+      });
+      expect(entries.map((e) => e.id), ['999', '888']);
+    });
+
+    test('stacc json timeline items link artworks', () {
+      final items = pixivFeedItemsFromJson({
+        'stacc': {
+          'timeline': {
+            '100': {'class': 'status', 'id': '7'},
+          },
+          'status': {
+            '7': {
+              'id': '7',
+              'type': 'add_illust',
+              'post_user': '4242',
+              'ref_illust': '123456789',
+              'post_date': '2026-01-02 03:04:05',
+            },
+          },
+          'illust': {
+            '123456789': {
+              'id': '123456789',
+              'title': 'Moonlit wolf',
+              'url': {'240': thumb},
+            },
+          },
+          'user': {
+            '4242': {'id': '4242', 'name': 'Artist'},
+          },
+        },
+      });
+      expect(items.single.link, 'https://www.pixiv.net/artworks/123456789');
+      expect(items.single.title, 'Moonlit wolf');
+      expect(items.single.summary, contains('Artist'));
+      expect(
+        pixivFeedUrlFromInput(
+          'https://www.pixiv.net/stacc/my/home/favorite/activity',
+        ),
+        'pixiv://stacc/following',
+      );
+    });
+
+    test('stacc link converts and items link artworks', () {
+      expect(
+        pixivFeedUrlFromInput('https://www.pixiv.net/stacc/'),
+        pixivFeedUrl,
+      );
+      expect(pixivFeedUrlFromInput('https://www.pixiv.net/artworks/1'), isNull);
+      final items = pixivFeedItemsFromHtml(collectionHtml);
+      expect(items.map((i) => i.link), [
+        'https://www.pixiv.net/artworks/123762075',
+        'https://www.pixiv.net/artworks/122511390',
+      ]);
+      expect(items.first.imageUrl, contains('123762075_p0'));
+      expect(items.first.feedUrl, pixivFeedUrl);
+    });
+
+    test('pixivision home and tag links become RSS; articles parse', () {
+      expect(
+        pixivisionFeedUrlFromInput('https://www.pixivision.net/ja/'),
+        pixivisionFeedUrl,
+      );
+      expect(
+        pixivisionFeedUrlFromInput('https://www.pixivision.net/en'),
+        pixivisionEnFeedUrl,
+      );
+      expect(
+        pixivisionFeedUrlFromInput('https://www.pixivision.net/en/t/24'),
+        'https://www.pixivision.net/en/t/24/rss',
+      );
+      expect(
+        pixivisionFeedUrlFromInput(
+          'https://www.pixivision.net/en/c/interview/rss',
+        ),
+        pixivisionInterviewFeedUrl,
+      );
+      expect(
+        pixivisionFeedUrlFromInput('https://www.pixivision.net/en/c/interview'),
+        pixivisionInterviewFeedUrl,
+      );
+      expect(pixivisionInterviewFeedTitle, 'pixivision Interview (English)');
+      expect(
+        pixivisionFeedUrlFromInput(
+          'https://www.pixivision.net/en/c/illustration/rss',
+        ),
+        pixivisionIllustrationFeedUrl,
+      );
+      expect(
+        pixivisionFeedUrlFromInput('https://www.pixivision.net/en/c/manga'),
+        pixivisionMangaFeedUrl,
+      );
+      expect(
+        pixivisionFeedUrlFromInput(
+          'https://www.pixivision.net/en/c/novels/rss',
+        ),
+        pixivisionNovelsFeedUrl,
+      );
+      expect(
+        pixivisionFeedUrlFromInput(
+          'https://www.pixivision.net/en/c/how-to-draw/rss',
+        ),
+        pixivisionHowToDrawFeedUrl,
+      );
+      expect(
+        pixivisionFeedUrlFromInput(
+          'https://www.pixivision.net/en/c/draw-step-by-step',
+        ),
+        pixivisionDrawStepByStepFeedUrl,
+      );
+      expect(
+        pixivisionFeedUrlFromInput(
+          'https://www.pixivision.net/en/c/textures/rss',
+        ),
+        pixivisionTexturesFeedUrl,
+      );
+      expect(
+        pixivisionFeedUrlFromInput('https://www.pixivision.net/en/c/textures'),
+        pixivisionTexturesFeedUrl,
+      );
+      expect(pixivisionTexturesFeedTitle, 'pixivision Textures (English)');
+      expect(
+        pixivisionFeedUrlFromInput(
+          'https://www.pixivision.net/en/c/column/rss',
+        ),
+        pixivisionColumnFeedUrl,
+      );
+      expect(
+        pixivisionFeedUrlFromInput('https://www.pixivision.net/en/c/column'),
+        pixivisionColumnFeedUrl,
+      );
+      expect(pixivisionColumnFeedTitle, 'pixivision Column (English)');
+      expect(
+        pixivisionFeedUrlFromInput('https://www.pixivision.net/en/c/news/rss'),
+        pixivisionNewsFeedUrl,
+      );
+      expect(
+        pixivisionFeedUrlFromInput('https://www.pixivision.net/en/c/news'),
+        pixivisionNewsFeedUrl,
+      );
+      expect(pixivisionNewsFeedTitle, 'pixivision News (English)');
+      expect(
+        pixivisionFeedUrlFromInput('https://www.pixivision.net/ja/a/123'),
+        isNull,
+      );
+      final result = parseFeed(
+        '<rss version="2.0"><channel><title>pixivision</title>'
+        '<item><title>Feature</title>'
+        '<link>https://www.pixivision.net/ja/a/123</link>'
+        '<description><![CDATA[<p>Intro</p>'
+        '<img src="https://i.pximg.net/img/1_p0.jpg">]]></description>'
+        '</item></channel></rss>',
+        feedUrl: pixivisionFeedUrl,
+      );
+      expect(result.items.single.title, 'Feature');
+      expect(result.items.single.link, 'https://www.pixivision.net/ja/a/123');
+      expect(result.items.single.imageUrl, contains('pximg'));
+    });
+
+    test('bookmarks link resolves to fav query', () {
+      final PixivLink? link = parsePixivLink(
+        'https://www.pixiv.net/en/users/24986771/bookmarks/artworks',
+      );
+      expect(link?.kind, 'bookmarks');
+      expect(link?.id, 24986771);
+      final Link? appLink = const PixivLinkParser().parse(link!.url);
+      expect(appLink?.type, LinkType.post);
+      expect(appLink?.query?['tags'], 'fav:24986771');
+      expect(pixivSearchQuery('fav:24986771').kind, PixivQueryKind.bookmarks);
+      expect(pixivSearchQuery('fav:24986771').userId, 24986771);
+    });
+
+    test('favourite tags parse public/private and filter bookmarks', () {
+      final List<PixivFavouriteTag> tags = pixivFavouriteTagsFromJson({
+        'error': false,
+        'body': {
+          'public': [
+            {'tag': 'Furry', 'cnt': '12'},
+            {'tag': 'my tag', 'cnt': 3},
+          ],
+          'private': [
+            {'tag': 'Furry', 'cnt': '1'},
+            {'tag': 'secret', 'cnt': '2'},
+          ],
+        },
+      });
+      expect(tags.map((t) => t.tag), ['Furry', 'my tag', 'secret']);
+      expect(tags.first.count, 12);
+      expect(tags.last.private, isTrue);
+      final PixivSearchQuery query = pixivSearchQuery(
+        'fav:4242 ${tags[1].token}',
+      );
+      expect(query.kind, PixivQueryKind.bookmarks);
+      expect(query.bookmarkTag, 'my tag');
+      expect(query.bookmarkPrivate, isFalse);
+      final PixivSearchQuery private = pixivSearchQuery(
+        'fav:4242 ${tags.last.token}',
+      );
+      expect(private.bookmarkTag, 'secret');
+      expect(private.bookmarkPrivate, isTrue);
+    });
+
+    test('fanbox creator links convert; paywall stays a note', () async {
+      expect(
+        fanboxFeedUrlFromInput('https://www.fanbox.cc/@official'),
+        'fanbox://creator/official',
+      );
+      expect(
+        fanboxFeedUrlFromInput('https://official.fanbox.cc/posts/1'),
+        'fanbox://creator/official',
+      );
+      expect(
+        fanboxFeedUrlFromInput('https://www.fanbox.cc'),
+        fanboxHomeFeedUrl,
+      );
+      expect(fanboxFeedUrlFromInput('https://example.com/@x'), isNull);
+      final items = fanboxFeedItemsFromJson({
+        'body': {
+          'posts': [
+            {
+              'id': '10',
+              'title': 'Free post',
+              'creatorId': 'official',
+              'feeRequired': 0,
+              'excerpt': 'Hello',
+              'coverImageUrl': 'https://downloads.fanbox.cc/a.jpg',
+              'publishedDatetime': '2026-12-01T00:00:00+09:00',
+              'hasAdultContent': false,
+            },
+            {
+              'id': '11',
+              'title': 'Paid post',
+              'creatorId': 'official',
+              'feeRequired': 500,
+              'isRestricted': true,
+              'hasAdultContent': true,
+            },
+          ],
+        },
+      }, creatorId: 'official');
+      expect(items.first.link, 'https://www.fanbox.cc/@official/posts/10');
+      expect(items.first.summary, 'Hello');
+      expect(items.last.summary, contains('Supporters-only'));
+      expect(items.last.nsfw, isTrue);
+      await expectLater(
+        fetchFanboxFeed(fanboxHomeFeedUrl),
+        throwsA(isA<FormatException>()),
+      );
+    });
+
+    test('stacc feed without session errors honestly', () async {
+      await expectLater(
+        fetchPixivFeed(headers: const {}),
+        throwsA(isA<PixivException>()),
+      );
     });
   });
 }

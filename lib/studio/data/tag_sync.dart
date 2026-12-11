@@ -87,8 +87,12 @@ CharacterPublicationLink? parseCharacterPublicationLink(String link) {
     );
   }
   final PixivLink? pixiv = parsePixivLink(link);
-  if (pixiv != null && pixiv.kind == 'artwork') {
-    return (host: 'pixiv.net', kind: 'pixiv', id: pixiv.id);
+  if (pixiv != null && (pixiv.kind == 'artwork' || pixiv.kind == 'novel')) {
+    return (
+      host: 'pixiv.net',
+      kind: 'pixiv',
+      id: pixiv.kind == 'novel' ? pixivNovelPostId(pixiv.id) : pixiv.id,
+    );
   }
   final RedditLink? reddit = parseRedditLink(link);
   if (reddit != null && reddit.kind == 'post' && reddit.numericPostId != null) {

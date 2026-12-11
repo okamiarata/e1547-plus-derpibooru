@@ -84,6 +84,65 @@ final List<RouterDrawerDestination> rootDestintations = [
     visible: _visibleInViewer,
   ),
   NamedRouterDrawerDestination(
+    path: '/hot-r18',
+    name: 'Hot R-18',
+    icon: const Icon(Icons.whatshot),
+    // Pixiv's exclusive NSFW popular section
+    // (popular.php?mode=r18, Okami 2026-12-10), a phone-
+    // browser-only page read as mobile: only while the
+    // active identity is Pixiv and NSFW is on.
+    builder: (context) => const PostsPage(
+      params: PostParams(tags: 'order:rank pixiv:popular-r18'),
+    ),
+    unique: true,
+    group: _drawerSearchGroup,
+    visible: (context) =>
+        _visibleInViewer(context) &&
+        isPixivHost(context.watch<IdentityClient>().identity.host) &&
+        !isPixivR18Host(context.watch<IdentityClient>().identity.host) &&
+        !context.watch<Settings>().hideNsfwPublished.value,
+  ),
+  // Mobile R-18 tabs beside Popular (the Pixiv R-18 home):
+  // R-18 New / Following / Rankings (Okami 2026-12-10,
+  // phone-browser view; the page 404s on desktop). Rankings
+  // reuses the daily R-18 ranking contract; New/Following
+  // surface an honest mobile-HAR error until captured.
+  for (final (String, String, IconData, String) tab in [
+    ('/r18-new', 'R-18 New', Icons.fiber_new, 'pixiv:r18-new'),
+    ('/r18-following', 'Following', Icons.people, 'pixiv:r18-following'),
+    ('/r18-rankings', 'Rankings', Icons.leaderboard, 'pixiv:r18-rankings'),
+  ])
+    NamedRouterDrawerDestination(
+      path: tab.$1,
+      name: tab.$2,
+      icon: Icon(tab.$3),
+      builder: (context) => PostsPage(params: PostParams(tags: tab.$4)),
+      unique: true,
+      group: _drawerSearchGroup,
+      visible: (context) =>
+          _visibleInViewer(context) &&
+          isPixivR18Host(context.watch<IdentityClient>().identity.host) &&
+          !context.watch<Settings>().hideNsfwPublished.value,
+    ),
+  // Pixiv "Newest by users" (/new_illust.php, HAR
+  // 2026-12-10): everyone's newest works. Distinct from
+  // Home, which is newest from followed users. In the
+  // R-18 source it reads the r18=true variant.
+  NamedRouterDrawerDestination(
+    path: '/newest-by-users',
+    name: 'Newest by users',
+    icon: const Icon(Icons.fiber_new),
+    builder: (context) =>
+        const PostsPage(params: PostParams(tags: 'pixiv:newest-by-users')),
+    unique: true,
+    group: _drawerSearchGroup,
+    visible: (context) =>
+        _visibleInViewer(context) &&
+        isPixivHost(context.watch<IdentityClient>().identity.host) &&
+        (!isPixivR18Host(context.watch<IdentityClient>().identity.host) ||
+            !context.watch<Settings>().hideNsfwPublished.value),
+  ),
+  NamedRouterDrawerDestination(
     path: '/search',
     name: 'Search',
     icon: const Icon(Icons.search),

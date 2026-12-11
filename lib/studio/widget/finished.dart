@@ -230,8 +230,7 @@ class _FinishedPageState extends State<FinishedPage> {
                   context,
                 ).padding.add(defaultActionListPadding),
                 children: [
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
+                  HorizontalWheelScrollView(
                     child: Row(
                       children: [
                         ChoiceChip(

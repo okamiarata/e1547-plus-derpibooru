@@ -1085,8 +1085,7 @@ class _CreatorComicsPageState extends State<CreatorComicsPage> {
             return Column(
               children: [
                 if (widget.scope == 'fiction')
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
+                  HorizontalWheelScrollView(
                     padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
                     child: Row(
                       children: [

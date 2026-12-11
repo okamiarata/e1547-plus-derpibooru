@@ -1475,7 +1475,9 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
                 const DropdownMenuItem(value: 'manual', child: Text('Manual')),
                 // Values are bare hosts (derpibooru.org, …): the tag
                 // sync reports its source the same way.
-                for (final SourcePreset preset in sourcePresets)
+                for (final SourcePreset preset in sourcePresets.where(
+                  (preset) => !preset.isPixivR18,
+                ))
                   DropdownMenuItem(
                     value: Uri.parse(preset.host).host,
                     child: Text(preset.name),

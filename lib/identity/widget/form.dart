@@ -726,7 +726,11 @@ class _SourcePresetPicker extends StatelessWidget {
               prefixIcon: Icon(Icons.public),
             ),
             items: [
-              for (final SourcePreset preset in sourcePresets)
+              for (final SourcePreset preset in sourcePresets.where(
+                (preset) =>
+                    !preset.isPixivR18 ||
+                    !context.read<Settings>().hideNsfwPublished.value,
+              ))
                 DropdownMenuItem<Object>(
                   value: preset,
                   child: Text(preset.name),

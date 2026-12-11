@@ -362,12 +362,26 @@ Map<String, String> furAffinitySearchParams(
 
 /// Pagination params for FA search page [searchPage] (1-based).
 ///
-/// The current search pagination form submits the target page
-/// directly (`page=2`, `page=3`, ...; HAR captured 2026-12-10),
-/// with no `next_page` field.
-Map<String, Object> furAffinitySearchPageParams(int searchPage) => {
-  'page': searchPage <= 1 ? 1 : searchPage,
-};
+/// The two search contracts are not interchangeable:
+///
+/// - A keyword/author search submits the target page directly
+///   (`page=2`, `page=3`, ...; dragon HARs captured 2026-12-10),
+///   with no `next_page` field.
+/// - The operator-free Home/type feed (`q=*`, or the empty-q
+///   fallback) advances through the form's Next button: page 2
+///   is `page=1&next_page=Next`, page 3 is
+///   `page=2&next_page=Next`, and so on. Sending the target page
+///   directly there repeats/empties the first window, which the
+///   dedup then turned into a false "No more posts" (phone
+///   regression 2026-12-10).
+Map<String, Object> furAffinitySearchPageParams(
+  int searchPage, {
+  required bool typeFeed,
+}) {
+  final int page = searchPage <= 1 ? 1 : searchPage;
+  if (!typeFeed || page == 1) return {'page': page};
+  return {'page': page - 1, 'next_page': 'Next'};
+}
 
 /// FurAffinity rating from a submission `<figure>` CSS class list
 /// (`r-general`/`r-mature`/`r-adult`, e.g. `"r-general t-image"`),
