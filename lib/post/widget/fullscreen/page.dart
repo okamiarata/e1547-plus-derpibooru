@@ -21,6 +21,21 @@ class PostFullscreen extends StatelessWidget {
             builder: (context) {
               switch (post.type) {
                 case PostType.image:
+                  if (post.ext == 'ugoira' ||
+                      post.allTags.any(
+                        (tag) => tag.toLowerCase() == 'ugoira',
+                      )) {
+                    return Center(
+                      child: ContentHero(
+                        tag: post.link,
+                        content: FittedContent(
+                          fit: BoxFit.contain,
+                          aspectRatio: post.safeAspectRatio,
+                        ),
+                        child: PixivUgoiraPlayer(post: post),
+                      ),
+                    );
+                  }
                   return _PostFullscreenImage(post: post);
                 case PostType.audio:
                   // Complete audio viewer: cover thumbnail ->

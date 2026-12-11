@@ -156,6 +156,31 @@ void main() {
     });
   });
 
+  group('linked article reinterpretation', () {
+    test('a tapped link becomes an excerpt reader item', () {
+      final FeedItem item = linkedArticleItem(
+        'https://furryrefuge.example/story/1',
+      );
+      expect(item.link, 'https://furryrefuge.example/story/1');
+      expect(item.isExcerpt, isTrue);
+      expect(item.hasContent, isFalse);
+      expect(item.title, 'furryrefuge.example');
+    });
+
+    test('title and image come from the linked page itself', () {
+      const String page =
+          '<html><head><title>Site — Story</title>'
+          ' <meta property="og:title" content="The linked story">'
+          ' <meta property="og:image" content="/cover.jpg"></head>'
+          ' <body><h1>Heading</h1></body></html>';
+      expect(extractArticleTitle(page), 'The linked story');
+      expect(
+        extractArticleImageUrl(page, 'https://example.com/story/1'),
+        'https://example.com/cover.jpg',
+      );
+    });
+  });
+
   group('FeedReaderPage', () {
     late TestEnvironment env;
     late AppStorage storage;
@@ -189,7 +214,9 @@ void main() {
       await tester.pump();
       expect(find.text('reader-stub:Test article'), findsOneWidget);
       expect(find.text('Test article'), findsOneWidget);
-      expect(find.byTooltip('Open in browser'), findsOneWidget);
+      // Browse + Copy link on top (Okami rule 2026-12-11).
+      expect(find.byTooltip('Browse'), findsOneWidget);
+      expect(find.byTooltip('Copy link'), findsOneWidget);
     });
 
     testWidgets('the reader shows the like and quick-save buttons', (

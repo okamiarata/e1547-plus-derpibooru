@@ -21,6 +21,14 @@ import 'package:e1547/shared/shared.dart';
 import 'package:html/dom.dart';
 import 'package:html/parser.dart' show parse;
 
+/// Exact XHR shape served in HARs flist-bookmarks-list /
+/// flist-bookmark-character (2026-12-11): every F-List JSON
+/// call (getBookmarks, userTrack) is a jQuery XHR.
+const Map<String, String> fListJsonXhrHeaders = {
+  'X-Requested-With': 'XMLHttpRequest',
+  'Accept': 'application/json, text/javascript, */*; q=0.01',
+};
+
 /// Translates the Gallery tag box to an F-List character
 /// search query, or null when the query asks for a non-image
 /// type (F-List Gallery is images only).

@@ -71,8 +71,8 @@ of sending the stored one.
 | e1547 call | FurAffinity request |
 |---|---|
 | Gallery home (empty search) | `GET /browse/` — global Recent Submissions, paged by page number, deduped by submission id |
-| Gallery chips without keyword | `GET /browse/?cat=N&atype=0&species=0&per_page=72` — Image = All (cat=0, image figures kept; cat=1 is All in the select), Music cats 16+17, Reading cats 13+14+15, Web cats 7+40; Video has no browse category and stays on `/search/` |
-| Hot | `GET /search/?q=*&order-by=popularity` (Browse has no popularity sort) |
+| Gallery chips without keyword | `GET /browse/?cat=N&atype=0&species=0&per_page=72` — Image = All (cat=0, image figures kept; cat=1 is All in the select), Music cats 16+17, Reading cats 13+14+15, Web cats 7+40, Video animation cats 37+38+39 (type-video search only filters with a keyword; q=* is empty) |
+| Hot | All: `GET /search/?q=*&order-by=popularity`; by category: Browse cats like the chips (q=* is empty, typed Hot showed "No posts" on phone 2026-12-11; Browse has no popularity sort, so recent within category) |
 | Timeline / Feeds FA feed | `GET /msg/submissions/new@72` — the watched-users submissions feed, paged by sid window (`new~<sid>@72`) |
 | Search | `GET /search/?q=...&order-by=...&order-direction=...&range=all&mode=extended&page=&perpage=72` |
 | Submission | `GET /view/:id` |
@@ -94,12 +94,13 @@ apply: `q=*` comes back empty and the empty-`q` page is recent
 uploads (`query-not-provided`) ignoring the type checkboxes, so
 applying the HAR contract to Home/chips served the same grid under
 every chip, slowly, through a sequential Next-form scan (phone
-2026-12-11). Operator-free feeds therefore read Browse, which filters server-side by category, HAR-verified 2026-12-11 (54 HAR in hidden_files/furaffinity-har-2026-12-11/): the site's own request is `cat=0&atype=0&species=0&rating_general=1&rating_mature=1&rating_adult=1&per_page=72&page=N`; the cat select is 1=All, 2=Artwork (Digital), 3=Artwork (Traditional), 7=Flash, 11=Photography, 13=Story, 14=Poetry, 15=Prose, 16=Music, 17=Podcasts, 36=Pixel Art, 37/38/39=2D/3D/Pixel Animation, 40=Interactive Media. Image has no single category, so it reads All and keeps image figures; Reading merges 13+14+15, Music 16+17, Web 7+40, direct target pages, underscore rating params. The same HAR set proves: detail types page-content-type-image/music/text/flash/embed (embed = embedded video, no Download, opens as web), prev/next as span.parsed_nav_links with self PREV/FIRST on page 1, folders at /gallery/<user>/folder/<id>/<slug>/ listed in /controls/folders/submissions/ as "Name (Folder)", favorites paged by /favorites/<user>/<fav_id>/next, like as GET /fav/<id>/?key=... (302 to the view), tag search q=@keywords <tag>, story/poetry document_viewer?upload_id=, journals /journal/<id>/ and /journals/<user>/, scraps /scraps/<user>/, watches /controls/buddylist/, submissions /controls/submissions/1/, new submissions /msg/submissions/new~<sid>@72/. Video has no
-browse category (video submissions file under Artwork), so the
-Video chip stays on `/search/` with `q=*` and Next-form
-pagination (page 2 is `page=1&next_page=Next`), and its empty
-wildcard is honestly empty: a typed chip never falls back to the
-empty-`q` recent-uploads grid. Hot also stays on `/search/`
+2026-12-11). Operator-free feeds therefore read Browse, which filters server-side by category, HAR-verified 2026-12-11 (54 HAR in hidden_files/furaffinity-har-2026-12-11/): the site's own request is `cat=0&atype=0&species=0&rating_general=1&rating_mature=1&rating_adult=1&per_page=72&page=N`; the cat select is 1=All, 2=Artwork (Digital), 3=Artwork (Traditional), 7=Flash, 11=Photography, 13=Story, 14=Poetry, 15=Prose, 16=Music, 17=Podcasts, 36=Pixel Art, 37/38/39=2D/3D/Pixel Animation, 40=Interactive Media. Image has no single category, so it reads All and keeps image figures; Reading merges 13+14+15, Music 16+17, Web 7+40, direct target pages, underscore rating params. The same HAR set proves: detail types page-content-type-image/music/text/flash/embed (embed = embedded video, no Download, opens as web), prev/next as span.parsed_nav_links with self PREV/FIRST on page 1, folders at /gallery/<user>/folder/<id>/<slug>/ listed in /controls/folders/submissions/ as "Name (Folder)", favorites paged by /favorites/<user>/<fav_id>/next, like as GET /fav/<id>/?key=... (302 to the view), tag search q=@keywords <tag>, story/poetry document_viewer?upload_id=, journals /journal/<id>/ and /journals/<user>/, scraps /scraps/<user>/, watches /controls/buddylist/, submissions /controls/submissions/1/, new submissions /msg/submissions/new~<sid>@72/. Video without a keyword
+reads Browse animation cats 37+38+39: the type-video search only
+filters with a keyword (dragon HAR) and `q=*` comes back empty,
+so the chip showed "No posts" on phone 2026-12-11 while every
+Browse chip loaded. Keyword Video searches keep type-video on
+`/search/`; a typed chip never falls back to the empty-`q`
+recent-uploads grid. Hot also stays on `/search/`
 (popularity sort, Next-form); only there may the empty-`q`
 fallback own the walk. A raw page that fully dedupes is scanned
 past (bounded), never declared the end. Type checkboxes are the

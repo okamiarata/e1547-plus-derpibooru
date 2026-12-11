@@ -877,6 +877,10 @@ Future<bool> toggleFListBookmark(String link, {required Dio dio}) async {
               ? 'warning=1'
               : 'warning=1; $cookie',
           'Referer': fListProfileUrl(name),
+          // HAR flist-bookmark-character: jQuery XHR shape.
+          'X-Requested-With': 'XMLHttpRequest',
+          HttpHeaders.acceptHeader:
+              'application/json, text/javascript, */*; q=0.01',
         },
       ),
     );
@@ -1590,6 +1594,10 @@ Future<FListSearchResultsPage> fetchFListCharacterFeed(
           headers: {
             HttpHeaders.cookieHeader: _fListCookieHeader(cookieHeader),
             'Referer': 'https://www.f-list.net/bookmarks.php',
+            // HAR flist-bookmarks-list: jQuery XHR shape.
+            'X-Requested-With': 'XMLHttpRequest',
+            HttpHeaders.acceptHeader:
+                'application/json, text/javascript, */*; q=0.01',
           },
         ),
       );

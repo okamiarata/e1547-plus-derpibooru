@@ -224,6 +224,41 @@ void main() {
     expect(find.byType(RawImage), findsWidgets);
   });
 
+  testWidgets('a FurAffinity list thumb that will not load falls back '
+      'to the same thumb at the detail size', (tester) async {
+    final Uint8List png = await pngOf(tester);
+    // List shape: sample == preview == thumb, no file.
+    const String thumb = 'https://t.furaffinity.net/62865919@400-1.jpg';
+    const String detail = 'https://t.furaffinity.net/62865919@600-1.jpg';
+    final SelectiveImageCacheManager images = SelectiveImageCacheManager(png, {
+      thumb,
+    });
+
+    await tester.pumpWidget(
+      Provider<BaseCacheManager>.value(
+        value: images,
+        child: MaterialApp(
+          home: RawPostImageWidget(
+            post: samplePost(sample: thumb, preview: thumb),
+            size: PostImageSize.preview,
+          ),
+        ),
+      ),
+    );
+    for (int i = 0; i < 8; i++) {
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+    }
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(images.requested, contains(detail));
+    expect(find.byIcon(Icons.warning_amber_outlined), findsNothing);
+    expect(find.byType(RawImage), findsWidgets);
+  });
+
   testWidgets('shows no image for a post without files', (tester) async {
     await tester.pumpWidget(
       Provider<BaseCacheManager>.value(

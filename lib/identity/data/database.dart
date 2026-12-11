@@ -139,18 +139,25 @@ class IdentityRepository extends DatabaseAccessor<GeneratedDatabase>
     identitiesTable,
   )..where((tbl) => tbl.id.isIn(items.map((e) => e.id)))).go();
 
-  /// Pixiv general and Pixiv R-18 are two sources sharing one
-  /// website session (Okami 2026-12-10): adding either variant
-  /// inherits the other's signed-in session and user id, so
-  /// the user never signs in twice. The existing general
-  /// identity row itself is never rewritten by this.
+  /// Pixiv general, Pixiv R-18 and BOOTH share one Pixiv
+  /// sign-in (Okami 2026-12-10/11): adding any of them
+  /// inherits the family session jar and user id, so the
+  /// user never signs in twice. BOOTH was added as a bare
+  /// guest preset and never received the jar stored on the
+  /// Pixiv identity, so its listing failed on the phone
+  /// (2026-12-11) while Pixiv itself was signed in.
+  bool _isPixivFamilyIdentityHost(String host) =>
+      isPixivHost(host) || isBoothHost(host);
+
   Future<IdentityRequest> _inheritPixivSession(IdentityRequest item) async {
-    if (!isPixivHost(item.host) || hasPixivSession(item.headers)) {
+    if (!_isPixivFamilyIdentityHost(item.host) ||
+        hasPixivFamilySession(item.headers, item.host)) {
       return item;
     }
     final List<Identity> all = await select(identitiesTable).get();
     for (final Identity other in all) {
-      if (!isPixivHost(other.host) || !hasPixivSession(other.headers)) {
+      if (!_isPixivFamilyIdentityHost(other.host) ||
+          !hasPixivFamilySession(other.headers, other.host)) {
         continue;
       }
       final Map<String, String> headers = Map.of(item.headers ?? const {});
@@ -171,24 +178,62 @@ class IdentityRepository extends DatabaseAccessor<GeneratedDatabase>
     return item;
   }
 
-  /// Propagates a Pixiv identity's session cookie (or its
-  /// removal on sign-out) to the other Pixiv variant, keeping
-  /// the shared session in sync whichever source reconnects.
+  /// Propagates a family identity's session jar (or its
+  /// removal on sign-out) to the other family sources
+  /// (Pixiv variants and BOOTH), keeping the shared session
+  /// in sync whichever source reconnects.
   Future<void> _syncPixivSession(Identity item) async {
-    if (!isPixivHost(item.host)) return;
+    if (!_isPixivFamilyIdentityHost(item.host)) return;
     final String? cookie = item.headers?.entries
         .where((entry) => entry.key.toLowerCase() == 'cookie')
         .map((entry) => entry.value)
         .firstOrNull;
     final List<Identity> all = await select(identitiesTable).get();
     for (final Identity other in all) {
-      if (other.id == item.id || !isPixivHost(other.host)) continue;
+      if (other.id == item.id || !_isPixivFamilyIdentityHost(other.host)) {
+        continue;
+      }
       final Map<String, String> headers = Map.of(other.headers ?? const {});
       headers.removeWhere((key, value) => key.toLowerCase() == 'cookie');
       if (cookie != null) headers['Cookie'] = cookie;
       await (update(identitiesTable)..where((tbl) => tbl.id.equals(other.id)))
           .write(other.copyWith(headers: headers).toInsertable());
     }
+  }
+
+  /// Heals a family identity created before the jar was
+  /// shared with it (the BOOTH guest preset, 2026-12-11):
+  /// copies the jar from a signed-in sibling and persists
+  /// it, so activating BOOTH uses the Pixiv session instead
+  /// of reading as a bare guest. No-op when it already has
+  /// its own session or no sibling is signed in.
+  Future<Identity> healPixivFamilySession(Identity item) async {
+    if (!_isPixivFamilyIdentityHost(item.host) ||
+        hasPixivFamilySession(item.headers, item.host)) {
+      return item;
+    }
+    final List<Identity> all = await select(identitiesTable).get();
+    for (final Identity other in all) {
+      if (other.id == item.id ||
+          !_isPixivFamilyIdentityHost(other.host) ||
+          !hasPixivFamilySession(other.headers, other.host)) {
+        continue;
+      }
+      final String? cookie = other.headers?.entries
+          .where((entry) => entry.key.toLowerCase() == 'cookie')
+          .map((entry) => entry.value)
+          .firstOrNull;
+      if (cookie == null) continue;
+      final Map<String, String> headers = Map.of(item.headers ?? const {});
+      headers.removeWhere((key, value) => key.toLowerCase() == 'cookie');
+      headers['Cookie'] = cookie;
+      final Identity healed = item.copyWith(headers: headers);
+      await (update(
+        identitiesTable,
+      )..where((tbl) => tbl.id.equals(item.id))).write(healed.toInsertable());
+      return healed;
+    }
+    return item;
   }
 
   Future<void> replace(Identity item) async {

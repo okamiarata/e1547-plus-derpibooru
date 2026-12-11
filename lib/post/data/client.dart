@@ -917,10 +917,16 @@ class PostClient {
     final Set<GalleryContentType> requestedTypes = galleryContentTypesFromTags(
       tags,
     );
-    // Hot sorts by popularity on the search route: Browse has
-    // no popularity sort, and Hot loads on phone as-is.
+    // Hot All sorts by popularity on the search route (its
+    // empty-q fallback owns the walk). Hot by category cannot:
+    // q=* is empty and a typed chip never falls back, so only
+    // All loaded on phone (2026-12-11). Typed Hot therefore
+    // reads the same Browse categories as the Home chips —
+    // Browse has no popularity sort, so it is recent within
+    // the category, honestly, instead of "No posts".
     final bool isHot = searchParams['order-by'] == 'popularity';
-    final List<int>? browseCats = typeFeed && !isHot
+    final List<int>? browseCats =
+        typeFeed && (!isHot || requestedTypes.isNotEmpty)
         ? _furAffinityBrowseCats(requestedTypes)
         : null;
     if (browseCats != null) {
@@ -1054,9 +1060,15 @@ class PostClient {
   /// Interactive Media=40. There is no single Image category
   /// (Artwork Digital=2, Traditional=3, Photography=11,
   /// Pixel Art=36, ...), so Image reads the All feed and
-  /// keeps its image figures. Video has no browse category
-  /// either (2D/3D/Pixel Animation=37/38/39 are animation,
-  /// not the type-video search), so it stays on `/search/`.
+  /// keeps its image figures. Video reads the animation
+  /// categories (2D/3D/Pixel Animation=37/38/39): the
+  /// type-video search only filters with a keyword (dragon
+  /// HAR, 10 t-video figures), and the operator-free q=*
+  /// wildcard comes back empty, so the Video chip showed
+  /// "No posts" on phone (2026-12-11) while every Browse
+  /// chip loaded. Animation is where video submissions
+  /// file on the site; keyword Video searches keep the
+  /// exact type-video search contract.
   static List<int>? _furAffinityBrowseCats(Set<GalleryContentType> types) {
     if (types.isEmpty) return <int>[];
     if (types.length != 1) return null;
@@ -1065,7 +1077,7 @@ class PostClient {
       GalleryContentType.music => const [16, 17],
       GalleryContentType.reading => const [13, 14, 15],
       GalleryContentType.web => const [7, 40],
-      GalleryContentType.video => null,
+      GalleryContentType.video => const [37, 38, 39],
       GalleryContentType.all => <int>[],
     };
   }
@@ -2626,6 +2638,15 @@ class PostClient {
     // Twitter is guest-only and read-only: there is no account,
     // so there are no server-side favorites.
     _throwIfTwitter('Server-side favorites');
+    if (_isFList) {
+      // Favorites = bookmarked characters' images.
+      return _searchFList(
+        page: page,
+        limit: limit,
+        query: {'tags': 'fav:me'},
+        cancelToken: cancelToken,
+      );
+    }
     if (_isDeviantArt) {
       // Favourites are the signed-in account's collections.
       final DeviantArtSession? session = deviantArtSession.session;
@@ -5131,6 +5152,11 @@ class PostClient {
       'Referer': favoritesUser != null
           ? 'https://www.f-list.net/bookmarks.php'
           : 'https://www.f-list.net/experimental/search.php',
+      // Every F-List JSON call in the HARs is an XHR; without
+      // this header getBookmarks.json does not answer as the
+      // bookmarks page expects (phone 2026-12-11: Favorites
+      // only showed the generic "Failed to load posts").
+      ...fListJsonXhrHeaders,
     };
     try {
       if (favoritesUser != null) {
@@ -5229,7 +5255,18 @@ class PostClient {
       return posts.where((post) => seen.add(post.id)).toList();
     } on DioException catch (e) {
       throw UnsupportedError(
-        'F-List gallery did not answer (${e.type.name}). '
+        'F-List gallery did not answer (${e.type.name}'
+        '${e.response?.statusCode == null ? '' : ' ${e.response!.statusCode}'}). '
+        'Reconnect the F-List website session in Characters '
+        'sources and try again.',
+      );
+    } on UnsupportedError {
+      rethrow;
+    } on Object catch (e) {
+      // Never the bare "Failed to load posts": name the
+      // failure so the next phone report is diagnosable.
+      throw UnsupportedError(
+        'F-List gallery answered unreadably (${e.runtimeType}). '
         'Reconnect the F-List website session in Characters '
         'sources and try again.',
       );
@@ -5265,6 +5302,7 @@ class PostClient {
           ? 'warning=1'
           : 'warning=1; $cookie',
       'Referer': profileUrl,
+      ...fListJsonXhrHeaders,
     };
     try {
       final Response<dynamic> profile = await dio.get<dynamic>(
@@ -5425,9 +5463,14 @@ class PostClient {
               'session needs reconnecting opening BOOTH '
               'during capture.',
         _ =>
-          'BOOTH served no items for this listing. The '
-              'shop may be empty or the search may have '
-              'no results.',
+          hasPixivFamilySession(identity.headers, 'booth.pm')
+              ? 'BOOTH served no items for this listing. The '
+                    'shop may be empty or the search may have '
+                    'no results.'
+              : 'BOOTH served no items and no Pixiv session '
+                    'is saved for it. Reconnect the Pixiv '
+                    'website session opening BOOTH during '
+                    'capture, then try again.',
       });
     }
     for (final Post post in posts) {

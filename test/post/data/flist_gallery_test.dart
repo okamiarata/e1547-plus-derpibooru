@@ -54,6 +54,13 @@ void main() {
       );
     });
 
+    test('JSON XHR headers match bookmarks HARs', () {
+      expect(fListJsonXhrHeaders, {
+        'X-Requested-With': 'XMLHttpRequest',
+        'Accept': 'application/json, text/javascript, */*; q=0.01',
+      });
+    });
+
     test('bookmarks paging uses the site amount=50 contract', () {
       // HARs flist-bookmarks1/2: amount is only ever 20/50.
       expect(fListBookmarksPage(1), (offset: 0, amount: 50, skip: 0, take: 10));

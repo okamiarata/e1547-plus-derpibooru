@@ -78,7 +78,10 @@ class _LinkedJournalTextState extends State<LinkedJournalText> {
 /// the destination: Gallery posts, e621/Philomena tag wikis,
 /// MediaWiki articles, Urban Dictionary terms, getfursu.it
 /// creator fiches and direct media.
-/// Only genuinely external pages go to the browser.
+/// Any other web page is reinterpreted as an article in the
+/// feed reader (embedded WebView only if extraction fails);
+/// the external browser is the last resort, for non-web
+/// schemes and complex files.
 Future<void> openInlineLink(
   BuildContext context,
   String url, {
@@ -135,7 +138,7 @@ Future<void> openInlineLink(
       ).showSnackBar(SnackBar(content: Text(message)));
       return;
     }
-    await launch(trimmed);
+    await _openLinkedArticle(context, trimmed);
     return;
   }
 
@@ -263,5 +266,20 @@ Future<void> openInlineLink(
     return;
   }
 
-  await launch(trimmed);
+  await _openLinkedArticle(context, trimmed);
+}
+
+/// Opens [url] reinterpreted in the feed reader. Non-web
+/// schemes (mailto:, tel:) still go to the system.
+Future<void> _openLinkedArticle(BuildContext context, String url) async {
+  final Uri? uri = Uri.tryParse(url);
+  if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+    await launch(url);
+    return;
+  }
+  await Navigator.of(context).push(
+    MaterialPageRoute(
+      builder: (context) => FeedReaderPage(item: linkedArticleItem(url)),
+    ),
+  );
 }

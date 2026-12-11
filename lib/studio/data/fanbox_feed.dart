@@ -26,6 +26,15 @@ import 'package:e1547/studio/data/feed.dart';
 /// via `api.booth.pm/pixiv/shops/show.json`), post body
 /// (`post.info` blocks) and like (`post.likePost` with the
 /// `csrfToken` the home page embeds).
+/// Readable FANBOX failure (never a raw FormatException in
+/// the UI, Okami 2026-12-11).
+class FanboxException implements Exception {
+  const FanboxException(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
 const String fanboxHomeFeedUrl = 'fanbox://home';
 const String fanboxFeedTitle = 'pixivFANBOX';
 
@@ -205,14 +214,14 @@ Future<Object?> _fanboxGet(
     );
   } on DioException catch (e) {
     final int? status = e.response?.statusCode;
-    throw FormatException(
+    throw FanboxException(
       'Could not reach FANBOX'
       '${status != null ? ' (HTTP $status)' : ''}. '
       'Check your connection and try again.',
     );
   }
   if (response.statusCode != 200) {
-    throw FormatException(
+    throw FanboxException(
       'FANBOX answered HTTP ${response.statusCode} for $path.',
     );
   }
@@ -233,6 +242,12 @@ Future<List<FeedItem>> fetchFanboxFeed(
   String url, {
   Dio? dio,
   Map<String, String>? headers,
+}) => pixivFamilyGate(() => _fetchFanboxFeed(url, dio: dio, headers: headers));
+
+Future<List<FeedItem>> _fetchFanboxFeed(
+  String url, {
+  Dio? dio,
+  Map<String, String>? headers,
 }) async {
   final String? cookie = pixivFamilyCookieHeader(headers, 'api.fanbox.cc');
   final Dio client = dio ?? Dio();
@@ -250,7 +265,7 @@ Future<List<FeedItem>> fetchFanboxFeed(
       creatorId: creatorId,
     );
     if (items.isEmpty) {
-      throw FormatException(
+      throw FanboxException(
         'FANBOX served no public posts for @$creatorId. '
         'Their posts may all be supporters-only.',
       );
@@ -273,16 +288,18 @@ Future<List<FeedItem>> fetchFanboxFeed(
         )
         .toList();
     if (items.isEmpty) {
-      throw FormatException('FANBOX served no posts tagged #$tag.');
+      throw FanboxException('FANBOX served no posts tagged #$tag.');
     }
     return items;
   }
   if (url == fanboxHomeFeedUrl) {
     if (cookie == null) {
-      throw const FormatException(
-        'The FANBOX home needs your Pixiv sign-in: reconnect '
-        'the Pixiv website session and open FANBOX during '
-        'the capture so its session is saved too.',
+      throw const FanboxException(
+        'The FANBOX home needs the FANBOX cookie from your '
+        'Pixiv sign-in, which is only minted by opening '
+        'FANBOX once while signed in. Reconnect the Pixiv '
+        'website session and open FANBOX during the capture; '
+        'creator and tag feeds keep working meanwhile.',
       );
     }
     Object? payload = await _fanboxGet(
@@ -315,7 +332,7 @@ Future<List<FeedItem>> fetchFanboxFeed(
       );
     }
     if (items.isEmpty) {
-      throw const FormatException(
+      throw const FanboxException(
         'FANBOX home served no posts. Follow some creators '
         'on FANBOX, or reconnect the Pixiv session opening '
         'FANBOX during the capture.',
@@ -330,7 +347,7 @@ Future<List<FeedItem>> fetchFanboxFeed(
         )
         .toList();
   }
-  throw FormatException('Not a FANBOX feed: $url');
+  throw FanboxException('Not a FANBOX feed: $url');
 }
 
 /// One creator from `creator.search` / `creator.get`.
@@ -497,7 +514,7 @@ Future<FanboxCreatorProfile> fetchFanboxCreatorProfile(
     payload is Map ? payload['body'] : null,
   );
   if (creator == null) {
-    throw FormatException('FANBOX served no creator @$creatorId.');
+    throw FanboxException('FANBOX served no creator @$creatorId.');
   }
   final Object? plansPayload = await _fanboxGet(
     client,
@@ -639,14 +656,14 @@ Future<FeedItem> fetchFanboxPost(
   final Object? body = payload is Map ? payload['body'] : null;
   final Object? post = body is Map ? body['post'] : null;
   if (post is! Map) {
-    throw FormatException('FANBOX served no post $postId.');
+    throw FanboxException('FANBOX served no post $postId.');
   }
   final List<FeedItem> items = fanboxFeedItemsFromJson({
     'body': {
       'posts': [post],
     },
   }, creatorId: _string(post['creatorId']));
-  if (items.isEmpty) throw FormatException('FANBOX served no post $postId.');
+  if (items.isEmpty) throw FanboxException('FANBOX served no post $postId.');
   final String html = fanboxPostBodyHtml(post);
   return items.first.copyWith(content: html.isEmpty ? null : html);
 }
@@ -661,7 +678,7 @@ Future<void> likeFanboxPost(
 }) async {
   final String? cookie = pixivFamilyCookieHeader(headers, 'api.fanbox.cc');
   if (cookie == null) {
-    throw const FormatException(
+    throw const FanboxException(
       'Reconnect the Pixiv website session opening FANBOX '
       'during the capture to like FANBOX posts.',
     );
@@ -679,7 +696,7 @@ Future<void> likeFanboxPost(
     r'"csrfToken":"([^"]+)"',
   ).firstMatch(page.data?.toString() ?? '')?.group(1);
   if (csrf == null) {
-    throw const FormatException(
+    throw const FanboxException(
       'FANBOX session expired: reconnect the Pixiv website '
       'session opening FANBOX during the capture.',
     );
@@ -700,6 +717,6 @@ Future<void> likeFanboxPost(
     ),
   );
   if (response.statusCode != 200) {
-    throw FormatException('FANBOX like failed (HTTP ${response.statusCode}).');
+    throw FanboxException('FANBOX like failed (HTTP ${response.statusCode}).');
   }
 }

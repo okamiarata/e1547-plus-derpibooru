@@ -66,6 +66,7 @@ class IdentityClient extends IdentityRepository with ChangeNotifier {
       result = await add(await onCreate!());
       stream = _find(result.id);
     }
+    result = await healPixivFamilySession(result);
     _identity = result;
     _subscription = stream!.listen(_onChanged);
     if (_disposed) return;

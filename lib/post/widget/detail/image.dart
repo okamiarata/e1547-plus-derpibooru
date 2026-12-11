@@ -280,7 +280,13 @@ class PostDetailImageDisplay extends StatelessWidget {
                           fallbackIcon: mediaKindIcon(postMediaKind(post)),
                         ),
                       ),
-                      PostType.image => PostDetailImage(post: post),
+                      PostType.image =>
+                        post.ext == 'ugoira' ||
+                                post.allTags.any(
+                                  (tag) => tag.toLowerCase() == 'ugoira',
+                                )
+                            ? PixivUgoiraPlayer(post: post)
+                            : PostDetailImage(post: post),
                     },
             ),
           ),

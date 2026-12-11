@@ -200,9 +200,9 @@ extension PostTyping on PostSummary {
       case 'avif':
       // Writing/text posts carry a cover image as preview.
       case 'txt':
-      // Pixiv ugoira: only the poster frame is served to the
-      // viewer (no frame-zip player), so the detail stays an
-      // image; contentType below still files it under Video.
+      // Pixiv ugoira plays its frames in the viewer, not
+      // through media_kit, so the detail stays image-typed;
+      // contentType below files it under Video.
       case 'ugoira':
         return PostType.image;
       default:
@@ -222,7 +222,10 @@ enum GalleryContentType { all, image, video, music, reading, web }
 extension PostContentType on PostSummary {
   GalleryContentType get contentType {
     if (ext == 'txt') return GalleryContentType.reading;
-    if (ext == 'ugoira') return GalleryContentType.video;
+    if (ext == 'ugoira' ||
+        allTags.any((tag) => tag.toLowerCase() == 'ugoira')) {
+      return GalleryContentType.video;
+    }
     // Animated GIFs belong to the existing Video category,
     // while PostType stays image so the image viewer plays
     // the animation instead of handing it to the video player.

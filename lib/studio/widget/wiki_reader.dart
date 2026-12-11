@@ -307,6 +307,8 @@ class _WikiReaderPageState extends State<WikiReaderPage> {
                   ),
                 ),
               ),
+            if (widget.articleUrl.isNotEmpty)
+              BrowseCopyLinkActions(url: widget.articleUrl),
             if (_loading)
               const Padding(
                 padding: EdgeInsets.all(12),

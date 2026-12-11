@@ -297,6 +297,14 @@ Future<List<FeedItem>> fetchPixivFeed({
   required Map<String, String>? headers,
   Dio? dio,
   PixivFeedVariant variant = _allVariant,
+}) => pixivFamilyGate(
+  () => _fetchPixivFeed(headers: headers, dio: dio, variant: variant),
+);
+
+Future<List<FeedItem>> _fetchPixivFeed({
+  required Map<String, String>? headers,
+  Dio? dio,
+  PixivFeedVariant variant = _allVariant,
 }) async {
   final bool signed = hasPixivSession(headers);
   final bool guestOk = variant.id == 'everyone';
@@ -307,7 +315,9 @@ Future<List<FeedItem>> fetchPixivFeed({
     );
   }
   final Dio client = dio ?? Dio();
-  final String? cookie = headers?['Cookie'] ?? headers?['cookie'];
+  // Host-scoped family cookie: FANBOX/BOOTH session cookies
+  // in the jar never travel to pixiv.net (the raw jar did).
+  final String? cookie = pixivFamilyCookieHeader(headers, 'www.pixiv.net');
   final String? browserAgent = philomenaBrowserUserAgent(headers);
   bool challenged(Response response) =>
       response.statusCode == 403 ||
@@ -321,12 +331,27 @@ Future<List<FeedItem>> fetchPixivFeed({
         options: Options(
           responseType: ResponseType.plain,
           headers: {
-            'Referer': '$pixivBaseUrl/',
-            'Accept-Language': 'en-US,en;q=0.9',
-            if (ajax) 'Accept': 'application/json',
+            // Header shape from pixiv-feeds.har (2026-12-11,
+            // Mine + two pagination pages, all 200): the
+            // activity JSON is an XHR from the stacc page
+            // itself, not a bare fetch from the site root —
+            // the root Referer, no X-Requested-With and a
+            // plain `application/json` Accept were the shape
+            // the phone's bot check answered.
+            'Referer': ajax
+                ? '$pixivBaseUrl${variant.path}?mode=unify'
+                : '$pixivBaseUrl/stacc',
+            'Accept-Language':
+                'es-MX,es-US;q=0.9,es;q=0.8,en-US;q=0.7,en;q=0.6',
+            'Accept': ajax
+                ? 'application/json, text/javascript, */*; q=0.01'
+                : 'text/html,application/xhtml+xml,application/xml;'
+                      'q=0.9,image/avif,image/webp,*/*;q=0.8',
+            if (ajax) 'X-Requested-With': 'XMLHttpRequest',
             'sec-fetch-dest': ajax ? 'empty' : 'document',
             'sec-fetch-mode': ajax ? 'cors' : 'navigate',
-            'sec-fetch-site': ajax ? 'same-origin' : 'none',
+            'sec-fetch-site': 'same-origin',
+            if (!ajax) 'sec-fetch-user': '?1',
             if (!ajax) 'Upgrade-Insecure-Requests': '1',
             if (browserAgent != null) 'User-Agent': browserAgent,
             if ((cookieOverride ?? cookie)?.isNotEmpty ?? false)
@@ -358,7 +383,23 @@ Future<List<FeedItem>> fetchPixivFeed({
   }
 
   Future<Response> getWithFallback(String url) async {
-    Response response = await get(url);
+    Response response;
+    try {
+      response = await get(url);
+    } on PixivException {
+      // Everyone is public: a network-level failure of the
+      // signed transport (phone 2026-12-11: "Could not reach
+      // Pixiv" while the personal variants got the bot check)
+      // still gets the real-guest retry below.
+      if (!guestOk || !signed) rethrow;
+      response = await get(url, cookieOverride: '');
+      if (!challenged(response)) return response;
+      throw PixivChallengeException(
+        pixivChallengeHelp,
+        'http-403',
+        response.statusCode,
+      );
+    }
     if (!challenged(response)) return response;
     // Strip-and-retry, like Gallery: only the transport
     // cookies go, the session cookie stays.

@@ -7,6 +7,7 @@ import 'package:e1547/app/app.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
@@ -175,11 +176,49 @@ String buildFeedReaderHtml({
   } else {
     html.write(
       '<p>The feed published no readable body for this item — '
-      'use “Open in browser” above to read the full article.</p>',
+      'use “Browse” above to read the full article.</p>',
     );
   }
   html.write('</body></html>');
   return html.toString();
+}
+
+/// Browse + Copy link app-bar actions for a reinterpreted or
+/// embedded page (rule, Okami 2026-12-11): always on top, so
+/// the original page is one tap away either way.
+class BrowseCopyLinkActions extends StatelessWidget {
+  const BrowseCopyLinkActions({super.key, required this.url});
+
+  final String url;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          icon: const Icon(Icons.link),
+          tooltip: 'Copy link',
+          onPressed: () async {
+            await Clipboard.setData(ClipboardData(text: url));
+            if (context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  duration: const Duration(seconds: 2),
+                  content: Text('Copied link: $url'),
+                ),
+              );
+            }
+          },
+        ),
+        IconButton(
+          icon: const Icon(Icons.open_in_browser),
+          tooltip: 'Browse',
+          onPressed: () => launch(url),
+        ),
+      ],
+    );
+  }
 }
 
 /// The in-app reader for a feed item (Feeds mode): the item's
@@ -190,7 +229,9 @@ String buildFeedReaderHtml({
 ///   JavaScript is on (a YouTube embed and real article pages
 ///   need it), but the injected body is sanitized first, so no
 ///   feed script ever runs. Links to other sites open in the
-///   browser; same-site links stay in the reader.
+///   article reinterpreted in a new reader page (embedded
+///   WebView only when extraction fails), never straight to
+///   the external browser.
 /// - Windows and Linux: `webview_flutter` has no implementation
 ///   there, so the article opens in a `desktop_webview_window`
 ///   native window (the same stack the Philomena website helper
@@ -198,9 +239,10 @@ String buildFeedReaderHtml({
 /// - When the feed carried no readable body, the reader loads
 ///   the article URL itself in the same WebView instead.
 ///
-/// "Open in browser" stays in the app bar (the old tap
-/// behavior), as an option — the reader is the default, not the
-/// only way out.
+/// Rule (Okami, 2026-12-11): reinterpret the feed result in
+/// the app whenever possible; when it cannot be extracted,
+/// the embedded WebView loads the page itself — and either
+/// way the app bar carries Browse and Copy link on top.
 class FeedReaderPage extends StatefulWidget {
   const FeedReaderPage({super.key, required this.item, this.contentBuilder});
 
@@ -224,6 +266,12 @@ class _FeedReaderPageState extends State<FeedReaderPage> {
   bool _error = false;
 
   bool _started = false;
+
+  /// True while the reader itself loads the article URL in
+  /// the embedded WebView (no extractable body): that first
+  /// load and its redirects stay; taps after it finishes go
+  /// through [openInlineLink] like every other link.
+  bool _embeddedInitialLoad = false;
 
   @override
   void initState() {
@@ -258,6 +306,7 @@ class _FeedReaderPageState extends State<FeedReaderPage> {
       ..setNavigationDelegate(
         NavigationDelegate(
           onPageFinished: (_) async {
+            _embeddedInitialLoad = false;
             if (mounted) setState(() => _loading = false);
             await _controller?.runJavaScript(r'''
               (function() {
@@ -287,26 +336,25 @@ class _FeedReaderPageState extends State<FeedReaderPage> {
           },
           onNavigationRequest: (request) {
             final Uri? uri = Uri.tryParse(request.url);
-            final Uri base = Uri.parse(widget.item.link);
             if (uri == null) return NavigationDecision.prevent;
-            // The injected document itself and same-site links
-            // stay in the reader; anything else is an external
-            // link and opens in the browser instead.
+            // The injected document itself, same-page anchors
+            // and the reader's own embedded first load stay;
+            // every tapped link — same-site or external — is
+            // reinterpreted in-app (Gallery post, wiki, media,
+            // or a new reader page for the linked article),
+            // never sent straight to the external browser.
             if (uri.scheme == 'about' || uri.scheme == 'data') {
               return NavigationDecision.navigate;
             }
-            if (parseCharacterPublicationLink(request.url) != null ||
-                isWikiArticleUrl(request.url) ||
-                isDirectImageUrl(request.url) ||
-                isDirectVideoUrl(request.url) ||
-                isYouTubeUrl(request.url)) {
-              openInlineLink(context, request.url);
-              return NavigationDecision.prevent;
-            }
-            if (uri.host == base.host) {
+            if (_embeddedInitialLoad) {
               return NavigationDecision.navigate;
             }
-            launch(request.url);
+            final Uri base = Uri.parse(_item.link);
+            if (uri.hasFragment &&
+                uri.removeFragment() == base.removeFragment()) {
+              return NavigationDecision.navigate;
+            }
+            openInlineLink(context, request.url);
             return NavigationDecision.prevent;
           },
         ),
@@ -356,6 +404,7 @@ class _FeedReaderPageState extends State<FeedReaderPage> {
         baseUrl: item.link,
       );
     } else {
+      _embeddedInitialLoad = true;
       _controller!.loadRequest(Uri.parse(item.link));
     }
   }
@@ -413,11 +462,7 @@ class _FeedReaderPageState extends State<FeedReaderPage> {
                 tooltip: 'Reload',
                 onPressed: _reload,
               ),
-            IconButton(
-              icon: const Icon(Icons.open_in_browser),
-              tooltip: 'Open in browser',
-              onPressed: () => launch(widget.item.link),
-            ),
+            BrowseCopyLinkActions(url: widget.item.link),
           ],
         ),
       ),
@@ -457,7 +502,7 @@ class _FeedReaderPageState extends State<FeedReaderPage> {
             OutlinedButton.icon(
               onPressed: () => launch(widget.item.link),
               icon: const Icon(Icons.open_in_browser),
-              label: const Text('Open in browser'),
+              label: const Text('Browse'),
             ),
           ],
         ),
@@ -570,7 +615,7 @@ class _FeedReaderDesktopState extends State<_FeedReaderDesktop> {
         action: OutlinedButton.icon(
           onPressed: () => launch(widget.item.link),
           icon: const Icon(Icons.open_in_browser),
-          label: const Text('Open in browser'),
+          label: const Text('Browse'),
         ),
       );
     }
@@ -592,7 +637,7 @@ class _FeedReaderDesktopState extends State<_FeedReaderDesktop> {
           OutlinedButton.icon(
             onPressed: () => launch(widget.item.link),
             icon: const Icon(Icons.open_in_browser),
-            label: const Text('Open in browser'),
+            label: const Text('Browse'),
           ),
         ],
       ),

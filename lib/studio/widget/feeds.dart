@@ -30,7 +30,7 @@ Future<Map<String, String>?> fanboxSessionHeaders(BuildContext context) async {
   try {
     Identity? identity;
     for (final Identity e in await context.read<IdentityClient>().all()) {
-      if (!isPixivHost(e.host)) continue;
+      if (!isPixivHost(e.host) && !isBoothHost(e.host)) continue;
       if (identity == null ||
           (hasPixivFamilySession(e.headers, 'fanbox.cc') &&
               !hasPixivFamilySession(identity.headers, 'fanbox.cc'))) {
@@ -528,7 +528,16 @@ class _FeedsPageState extends State<FeedsPage> {
     }
   }
 
-  late Future<_FeedsData> _dataFuture = _load();
+  /// Progressive stream state (Okami 2026-12-11): Feeds used
+  /// to await EVERY source before first paint, so one slow
+  /// source held the whole section on the spinner. Now local
+  /// journals paint first and each source merges in as it
+  /// lands; [_loading] only drives a slim progress bar once
+  /// something is on screen.
+  _FeedsData? _data;
+  bool _loading = true;
+  Object? _loadError;
+  int _loadGeneration = 0;
 
   FeedCategory? _filter;
 
@@ -558,283 +567,341 @@ class _FeedsPageState extends State<FeedsPage> {
   /// [_refreshStories]) — same override rule as journals.
   List<CharacterStory>? _storiesOverride;
 
-  Future<_FeedsData> _load() async {
-    final List<FeedSubscription> allFeeds = await _repository.all();
-    final List<FeedSubscription> feeds = widget.fanboxOnly
-        ? [
-            for (final FeedSubscription feed in allFeeds)
-              if (isFanboxFeedUrl(feed.url)) feed,
-          ]
-        : allFeeds;
-    // Journals are one more feed source: every journal entry
-    // (notes of type journal only — plain notes stay out of
-    // the stream) joins the merged stream, newest first by
-    // updated date (the same order the Journal page lists
-    // them in).
-    final List<StudioNote> journals = widget.fanboxOnly
-        ? const []
-        : (await _studioRepository.allNotes())
-              .where((note) => note.isJournal)
-              .toList();
-    // Stories/Fanfics/Characters do NOT appear in Feeds
-    // (Okami 2026-12-08): they live in Fiction. Their data
-    // and marks are untouched.
-    final List<_FeedLoad> loads = await Future.wait(
-      feeds.map((feed) async {
-        // The FurAffinity feed is not a URL: it loads in-app from
-        // the watched-submissions home feed (see
-        // [FurAffinityFeedSource]) — never through FeedClient.
-        if (feed.url == furAffinityFeedUrl) {
-          return _loadFurAffinityFeed(feed);
-        }
-        if (isDeviantArtWatchFeedUrl(feed.url)) {
-          // Followed entries (journals/status updates) through
-          // the official API with the saved Gallery session —
-          // never the website session/CSRF route.
-          try {
-            final List<Identity> identities = await context
-                .read<IdentityClient>()
-                .all();
-            Identity? identity;
-            for (final Identity e in identities) {
-              if (!isDeviantArtHost(e.host)) continue;
-              if (hasDeviantArtSession(e.headers)) {
-                identity = e;
-                break;
-              }
-              identity ??= e;
-            }
-            final List<FeedItem> items = await fetchDeviantArtWatchFeed(
-              feed.url,
-              headers: identity?.headers,
-            );
-            return _FeedLoad(
-              feed: feed,
-              items: [
-                for (final FeedItem item in items)
-                  if (item.nsfw == feed.nsfw)
-                    item
-                  else
-                    item.copyWith(nsfw: feed.nsfw),
-              ],
-            );
-          } on Object catch (error) {
-            return _FeedLoad(feed: feed, error: '$error');
-          }
-        }
-        if (soFurryFeedVariantForUrl(feed.url) != null) {
-          final IdentityClient identityClient = context.read<IdentityClient>();
-          try {
-            final List<Identity> identities = await identityClient.all();
-            Identity? identity;
-            for (final Identity e in identities) {
-              if (!isSoFurryHost(e.host)) continue;
-              if (identity == null ||
-                  (e.username != null &&
-                      soFurryWebsiteCookie(e.headers) != null) ||
-                  (identity.username == null && e.username != null)) {
-                identity = e;
-              }
-            }
-            final List<FeedItem> items = await fetchSoFurryFeed(
-              cookie: identity == null
-                  ? null
-                  : soFurryWebsiteCookie(identity.headers),
-              variant: soFurryFeedVariantForUrl(feed.url),
-            );
-            return _FeedLoad(feed: feed, items: items);
-          } on Object catch (error) {
-            try {
-              final List<Identity> identities = await identityClient.all();
-              for (final Identity e in identities) {
-                if (isSoFurryHost(e.host) && e.username != null) {
-                  if (mounted) {
-                    WidgetsBinding.instance.addPostFrameCallback((_) {
-                      if (mounted) {
-                        unawaited(maybeOpenSoFurryWebsiteSession(context, e));
-                      }
-                    });
-                  }
-                  break;
-                }
-              }
-            } on Object catch (_) {}
-            return _FeedLoad(feed: feed, error: '$error');
-          }
-        }
-        if (feed.url == tailspaceFeedUrl) {
-          final IdentityClient identityClient = context.read<IdentityClient>();
-          try {
-            final List<Identity> identities = await identityClient.all();
-            Identity? identity;
-            for (final Identity e in identities) {
-              if (!isTailspaceHost(e.host)) continue;
-              if (identity == null ||
-                  (e.username != null && hasCustomHostSession(e.headers)) ||
-                  (identity.username == null && e.username != null)) {
-                identity = e;
-              }
-            }
-            final List<FeedItem> items = await fetchTailspaceFeed(
-              cookie: customHostCookieHeader(identity?.headers),
-            );
-            return _FeedLoad(feed: feed, items: items);
-          } on Object catch (error) {
-            try {
-              final List<Identity> identities = await identityClient.all();
-              for (final Identity e in identities) {
-                if (isTailspaceHost(e.host) && e.username != null) {
-                  if (mounted) {
-                    WidgetsBinding.instance.addPostFrameCallback((_) {
-                      if (mounted) {
-                        unawaited(maybeOpenTailspaceWebsiteSession(context, e));
-                      }
-                    });
-                  }
-                  break;
-                }
-              }
-            } on Object catch (_) {}
-            return _FeedLoad(feed: feed, error: '$error');
-          }
-        }
-        if (isFanboxFeedUrl(feed.url)) {
-          try {
-            final List<FeedItem> items = await fetchFanboxFeed(
-              feed.url,
-              headers: await fanboxSessionHeaders(context),
-            );
-            return _FeedLoad(feed: feed, items: items);
-          } on Object catch (error) {
-            return _FeedLoad(feed: feed, error: '$error');
-          }
-        }
-        if (feed.url.startsWith('booth://')) {
-          // BOOTH moved to Gallery (Okami 2026-12-11); a
-          // subscription from its brief feed round no longer
-          // loads here.
-          return _FeedLoad(
-            feed: feed,
-            error:
-                'BOOTH is a Gallery source now: add BOOTH in '
-                'Gallery sources and search user:<shop>. '
-                'This feed subscription can be removed.',
-          );
-        }
-        if (pixivFeedVariantForUrl(feed.url) != null) {
-          final IdentityClient identityClient = context.read<IdentityClient>();
-          try {
-            final List<Identity> identities = await identityClient.all();
-            Identity? identity;
-            for (final Identity e in identities) {
-              if (!isPixivHost(e.host)) continue;
-              // Prefer the identity carrying the saved
-              // session (username or not), then a named one:
-              // picking a guest identity first made every
-              // stacc card answer with a bot check although
-              // a session was saved (Okami 2026-12-11).
-              final bool better =
-                  identity == null ||
-                  (hasPixivSession(e.headers) &&
-                      !hasPixivSession(identity.headers)) ||
-                  (hasPixivSession(e.headers) ==
-                          hasPixivSession(identity.headers) &&
-                      identity.username == null &&
-                      e.username != null);
-              if (better) identity = e;
-            }
-            // Same transport as Gallery: the identity's own
-            // Dio (captured browser agent, dart:io adapter,
-            // transport-strip retry), not a bare Dio with
-            // only the Cookie header.
-            final Dio? dio = identity == null
-                ? null
-                : createDefaultDio(identity);
-            try {
-              final List<FeedItem> items = await fetchPixivFeed(
-                headers: identity?.headers,
-                dio: dio,
-                variant: pixivFeedVariantForUrl(feed.url)!,
-              );
-              return _FeedLoad(feed: feed, items: items);
-            } finally {
-              dio?.close();
-            }
-          } on Object catch (error) {
-            return _FeedLoad(feed: feed, error: '$error');
-          }
-        }
-        final String? fListPage = fListGroupsFeedPageUrl(feed.url);
-        if (fListPage != null) {
-          final IdentityClient identityClient = context.read<IdentityClient>();
-          try {
-            final List<Identity> identities = await identityClient.all();
-            Identity? identity;
-            for (final Identity e in identities) {
-              if (!isFListHost(e.host)) continue;
-              if (identity == null ||
-                  (e.username != null && hasFListSession(e.headers))) {
-                identity = e;
-              }
-            }
-            final Dio dio = Dio();
-            try {
-              final FListGroupListing listing = await fetchFListGroupListing(
-                dio,
-                fListPage,
-                headers: identity?.headers,
-              );
-              return _FeedLoad(
-                feed: feed,
-                items: fListGroupFeedItems(listing, feedUrl: feed.url),
-              );
-            } finally {
-              dio.close();
-            }
-          } on Object catch (error) {
-            return _FeedLoad(feed: feed, error: '$error');
-          }
-        }
-        try {
-          final FeedParseResult result = await _client.fetchFeed(
-            feed.url,
-            nsfw: feed.nsfw,
-          );
-          // Keep the stored title in sync with the feed's own
-          // title: a feed that renames itself renames its card
-          // header and source-sheet row, without touching the
-          // URL or category.
-          final String? fetchedTitle = result.title?.trim();
-          if (fetchedTitle != null &&
-              fetchedTitle.isNotEmpty &&
-              fetchedTitle != feed.title) {
-            await _repository.update(feed.copyWith(title: fetchedTitle));
-          }
-          return _FeedLoad(
-            feed: feed,
-            items: [
-              for (final FeedItem item in result.items)
-                if (item.nsfw == feed.nsfw)
-                  item
-                else
-                  item.copyWith(nsfw: feed.nsfw),
+  Future<void> _load() async {
+    final int generation = ++_loadGeneration;
+    bool current() => mounted && generation == _loadGeneration;
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _loadError = null;
+      });
+    }
+    try {
+      final List<FeedSubscription> allFeeds = await _repository.all();
+      final List<FeedSubscription> feeds = widget.fanboxOnly
+          ? [
+              for (final FeedSubscription feed in allFeeds)
+                if (isFanboxFeedUrl(feed.url)) feed,
+            ]
+          : allFeeds;
+      // Journals are one more feed source: every journal entry
+      // (notes of type journal only — plain notes stay out of
+      // the stream) joins the merged stream, newest first by
+      // updated date (the same order the Journal page lists
+      // them in).
+      final List<StudioNote> journals = widget.fanboxOnly
+          ? const []
+          : (await _studioRepository.allNotes())
+                .where((note) => note.isJournal)
+                .toList();
+      // Stories/Fanfics/Characters do NOT appear in Feeds
+      // (Okami 2026-12-08): they live in Fiction. Their data
+      // and marks are untouched.
+      final List<_FeedLoad> loads = [];
+      void emit() {
+        if (!current()) return;
+        setState(() {
+          _data = _FeedsData(
+            feeds: [
+              ...feeds,
+              if (loads.any((l) => l.feed.url == tagFeedSubscription().url))
+                tagFeedSubscription(),
             ],
+            loads: List.of(loads),
+            journals: journals,
           );
-        } on FeedParseException catch (error) {
-          return _FeedLoad(feed: feed, error: error.message);
-        }
-      }),
-    );
-    // The tag-posts load (dedicated build 3, Part 3): the posts
-    // of the subscribed tags whose add-to-feed toggle is ON, as
-    // feed items under the virtual tag feed — merged into the
-    // stream with the RSS items. OFF tags never reach this load.
-    final _FeedLoad? tagLoad = widget.fanboxOnly ? null : await _loadTagFeed();
-    return _FeedsData(
-      feeds: [...feeds, if (tagLoad != null) tagFeedSubscription()],
-      loads: [...loads, if (tagLoad != null) tagLoad],
-      journals: journals,
-    );
+        });
+      }
+
+      // Local journals (and the subscription list) paint at
+      // once; network sources merge in below as they land.
+      emit();
+      // Tag posts run concurrently, not after every feed.
+      final Future<void> tagFuture = widget.fanboxOnly
+          ? Future<void>.value()
+          : _loadTagFeed().then((tagLoad) {
+              if (tagLoad != null) {
+                loads.add(tagLoad);
+                emit();
+              }
+            });
+      await Future.wait(
+        feeds
+            .map((feed) async {
+              // The FurAffinity feed is not a URL: it loads in-app from
+              // the watched-submissions home feed (see
+              // [FurAffinityFeedSource]) — never through FeedClient.
+              if (feed.url == furAffinityFeedUrl) {
+                return _loadFurAffinityFeed(feed);
+              }
+              if (isDeviantArtWatchFeedUrl(feed.url)) {
+                // Followed entries (journals/status updates) through
+                // the official API with the saved Gallery session —
+                // never the website session/CSRF route.
+                try {
+                  final List<Identity> identities = await context
+                      .read<IdentityClient>()
+                      .all();
+                  Identity? identity;
+                  for (final Identity e in identities) {
+                    if (!isDeviantArtHost(e.host)) continue;
+                    if (hasDeviantArtSession(e.headers)) {
+                      identity = e;
+                      break;
+                    }
+                    identity ??= e;
+                  }
+                  final List<FeedItem> items = await fetchDeviantArtWatchFeed(
+                    feed.url,
+                    headers: identity?.headers,
+                  );
+                  return _FeedLoad(
+                    feed: feed,
+                    items: [
+                      for (final FeedItem item in items)
+                        if (item.nsfw == feed.nsfw)
+                          item
+                        else
+                          item.copyWith(nsfw: feed.nsfw),
+                    ],
+                  );
+                } on Object catch (error) {
+                  return _FeedLoad(feed: feed, error: '$error');
+                }
+              }
+              if (soFurryFeedVariantForUrl(feed.url) != null) {
+                final IdentityClient identityClient = context
+                    .read<IdentityClient>();
+                try {
+                  final List<Identity> identities = await identityClient.all();
+                  Identity? identity;
+                  for (final Identity e in identities) {
+                    if (!isSoFurryHost(e.host)) continue;
+                    if (identity == null ||
+                        (e.username != null &&
+                            soFurryWebsiteCookie(e.headers) != null) ||
+                        (identity.username == null && e.username != null)) {
+                      identity = e;
+                    }
+                  }
+                  final List<FeedItem> items = await fetchSoFurryFeed(
+                    cookie: identity == null
+                        ? null
+                        : soFurryWebsiteCookie(identity.headers),
+                    variant: soFurryFeedVariantForUrl(feed.url),
+                  );
+                  return _FeedLoad(feed: feed, items: items);
+                } on Object catch (error) {
+                  try {
+                    final List<Identity> identities = await identityClient
+                        .all();
+                    for (final Identity e in identities) {
+                      if (isSoFurryHost(e.host) && e.username != null) {
+                        if (mounted) {
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (mounted) {
+                              unawaited(
+                                maybeOpenSoFurryWebsiteSession(context, e),
+                              );
+                            }
+                          });
+                        }
+                        break;
+                      }
+                    }
+                  } on Object catch (_) {}
+                  return _FeedLoad(feed: feed, error: '$error');
+                }
+              }
+              if (feed.url == tailspaceFeedUrl) {
+                final IdentityClient identityClient = context
+                    .read<IdentityClient>();
+                try {
+                  final List<Identity> identities = await identityClient.all();
+                  Identity? identity;
+                  for (final Identity e in identities) {
+                    if (!isTailspaceHost(e.host)) continue;
+                    if (identity == null ||
+                        (e.username != null &&
+                            hasCustomHostSession(e.headers)) ||
+                        (identity.username == null && e.username != null)) {
+                      identity = e;
+                    }
+                  }
+                  final List<FeedItem> items = await fetchTailspaceFeed(
+                    cookie: customHostCookieHeader(identity?.headers),
+                  );
+                  return _FeedLoad(feed: feed, items: items);
+                } on Object catch (error) {
+                  try {
+                    final List<Identity> identities = await identityClient
+                        .all();
+                    for (final Identity e in identities) {
+                      if (isTailspaceHost(e.host) && e.username != null) {
+                        if (mounted) {
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (mounted) {
+                              unawaited(
+                                maybeOpenTailspaceWebsiteSession(context, e),
+                              );
+                            }
+                          });
+                        }
+                        break;
+                      }
+                    }
+                  } on Object catch (_) {}
+                  return _FeedLoad(feed: feed, error: '$error');
+                }
+              }
+              if (isFanboxFeedUrl(feed.url)) {
+                try {
+                  final List<FeedItem> items = await fetchFanboxFeed(
+                    feed.url,
+                    headers: await fanboxSessionHeaders(context),
+                  );
+                  return _FeedLoad(feed: feed, items: items);
+                } on Object catch (error) {
+                  return _FeedLoad(feed: feed, error: '$error');
+                }
+              }
+              if (feed.url.startsWith('booth://')) {
+                // BOOTH moved to Gallery (Okami 2026-12-11); a
+                // subscription from its brief feed round no longer
+                // loads here.
+                return _FeedLoad(
+                  feed: feed,
+                  error:
+                      'BOOTH is a Gallery source now: add BOOTH in '
+                      'Gallery sources and search user:<shop>. '
+                      'This feed subscription can be removed.',
+                );
+              }
+              if (pixivFeedVariantForUrl(feed.url) != null) {
+                final IdentityClient identityClient = context
+                    .read<IdentityClient>();
+                try {
+                  final List<Identity> identities = await identityClient.all();
+                  Identity? identity;
+                  for (final Identity e in identities) {
+                    if (!isPixivHost(e.host) && !isBoothHost(e.host)) continue;
+                    // Prefer the identity carrying the saved
+                    // session (username or not), then a named one:
+                    // picking a guest identity first made every
+                    // stacc card answer with a bot check although
+                    // a session was saved (Okami 2026-12-11).
+                    final bool better =
+                        identity == null ||
+                        (hasPixivSession(e.headers) &&
+                            !hasPixivSession(identity.headers)) ||
+                        (hasPixivSession(e.headers) ==
+                                hasPixivSession(identity.headers) &&
+                            identity.username == null &&
+                            e.username != null);
+                    if (better) identity = e;
+                  }
+                  // Same transport as Gallery: the identity's own
+                  // Dio (captured browser agent, dart:io adapter,
+                  // transport-strip retry), not a bare Dio with
+                  // only the Cookie header.
+                  final Dio? dio = identity == null
+                      ? null
+                      : createDefaultDio(identity);
+                  try {
+                    final List<FeedItem> items = await fetchPixivFeed(
+                      headers: identity?.headers,
+                      dio: dio,
+                      variant: pixivFeedVariantForUrl(feed.url)!,
+                    );
+                    return _FeedLoad(feed: feed, items: items);
+                  } finally {
+                    dio?.close();
+                  }
+                } on Object catch (error) {
+                  return _FeedLoad(feed: feed, error: '$error');
+                }
+              }
+              final String? fListPage = fListGroupsFeedPageUrl(feed.url);
+              if (fListPage != null) {
+                final IdentityClient identityClient = context
+                    .read<IdentityClient>();
+                try {
+                  final List<Identity> identities = await identityClient.all();
+                  Identity? identity;
+                  for (final Identity e in identities) {
+                    if (!isFListHost(e.host)) continue;
+                    if (identity == null ||
+                        (e.username != null && hasFListSession(e.headers))) {
+                      identity = e;
+                    }
+                  }
+                  final Dio dio = Dio();
+                  try {
+                    final FListGroupListing listing =
+                        await fetchFListGroupListing(
+                          dio,
+                          fListPage,
+                          headers: identity?.headers,
+                        );
+                    return _FeedLoad(
+                      feed: feed,
+                      items: fListGroupFeedItems(listing, feedUrl: feed.url),
+                    );
+                  } finally {
+                    dio.close();
+                  }
+                } on Object catch (error) {
+                  return _FeedLoad(feed: feed, error: '$error');
+                }
+              }
+              try {
+                final FeedParseResult result = await _client.fetchFeed(
+                  feed.url,
+                  nsfw: feed.nsfw,
+                );
+                // Keep the stored title in sync with the feed's own
+                // title: a feed that renames itself renames its card
+                // header and source-sheet row, without touching the
+                // URL or category.
+                final String? fetchedTitle = result.title?.trim();
+                if (fetchedTitle != null &&
+                    fetchedTitle.isNotEmpty &&
+                    fetchedTitle != feed.title) {
+                  await _repository.update(feed.copyWith(title: fetchedTitle));
+                }
+                return _FeedLoad(
+                  feed: feed,
+                  items: [
+                    for (final FeedItem item in result.items)
+                      if (item.nsfw == feed.nsfw)
+                        item
+                      else
+                        item.copyWith(nsfw: feed.nsfw),
+                  ],
+                );
+              } on FeedParseException catch (error) {
+                return _FeedLoad(feed: feed, error: error.message);
+              }
+            })
+            .map(
+              (future) => future.then((load) {
+                loads.add(load);
+                emit();
+              }),
+            ),
+      );
+      await tagFuture;
+      if (current()) {
+        setState(() => _loading = false);
+      }
+    } on Object catch (error) {
+      if (current()) {
+        setState(() {
+          _loading = false;
+          if (_data == null) _loadError = error;
+        });
+      }
+    }
   }
 
   /// One tag-posts load: the ON-toggle tags' posts as feed items
@@ -914,6 +981,9 @@ class _FeedsPageState extends State<FeedsPage> {
   void initState() {
     super.initState();
     _filter = widget.initialCategory;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_load());
+    });
     FeedRepository.version.addListener(_refresh);
     // A tag toggle (or a subscription add/remove in the manage
     // page) reloads the main feed too: the ON-toggle tags are
@@ -964,15 +1034,11 @@ class _FeedsPageState extends State<FeedsPage> {
 
   void _refresh() {
     if (!mounted) return;
-    // Block body: the arrow form `() => _dataFuture = _load()`
-    // returns the Future, and setState asserts its callback
-    // does not return one (thrown whenever a feed update
-    // notifies the repository version listener).
     setState(() {
-      _dataFuture = _load();
       _journalsOverride = null;
       _storiesOverride = null;
     });
+    unawaited(_load());
   }
 
   /// Reloads ONLY the journals (local query, no network): a
@@ -1048,20 +1114,19 @@ class _FeedsPageState extends State<FeedsPage> {
           ]),
           builder: (context, _) => ValueListenableBuilder<int>(
             valueListenable: FeedRepository.version,
-            builder: (context, _, _) => FutureBuilder<_FeedsData>(
-              future: _dataFuture,
-              builder: (context, snapshot) {
-                if (snapshot.connectionState == ConnectionState.waiting) {
+            builder: (context, _, _) => Builder(
+              builder: (context) {
+                if (_data == null && _loading) {
                   return const Center(child: HexagonalLoadingIndicator());
                 }
-                if (snapshot.hasError) {
+                if (_data == null && _loadError != null) {
                   return const IconMessage(
                     icon: Icon(Icons.warning_amber),
                     title: Text('Failed to load the feeds'),
                   );
                 }
                 final _FeedsData data =
-                    snapshot.data ?? const _FeedsData(feeds: [], loads: []);
+                    _data ?? const _FeedsData(feeds: [], loads: []);
                 // A journal or story edit since the last full load
                 // replaces only the journals/stories of the
                 // stream (see [_refreshJournals] and
@@ -1077,7 +1142,9 @@ class _FeedsPageState extends State<FeedsPage> {
                 // The empty state only shows when there is nothing
                 // at all to read — journals or stories alone are
                 // a stream too, even with no feed subscribed.
-                if (effective.feeds.isEmpty && effective.journals.isEmpty) {
+                if (!_loading &&
+                    effective.feeds.isEmpty &&
+                    effective.journals.isEmpty) {
                   return _emptyState(context);
                 }
                 final List<_FeedLoad> visible = _visibleLoads(effective);
@@ -1112,6 +1179,7 @@ class _FeedsPageState extends State<FeedsPage> {
                     context,
                   ).padding.add(defaultActionListPadding),
                   children: [
+                    if (_loading) const LinearProgressIndicator(),
                     // Shortcuts to the saved sections (the same
                     // pages the drawer entries open): three small
                     // buttons above the stream, no clutter.
@@ -1168,7 +1236,7 @@ class _FeedsPageState extends State<FeedsPage> {
                       _savedStream()
                     else ...[
                       for (final _FeedLoad load in failed) _errorCard(load),
-                      if (merged.isEmpty && failed.isEmpty)
+                      if (!_loading && merged.isEmpty && failed.isEmpty)
                         const Card(
                           child: ListTile(
                             leading: Icon(Icons.inbox),
@@ -1852,10 +1920,15 @@ class _FeedsPageState extends State<FeedsPage> {
         .read<Settings>()
         .customHostsEnabled
         .value;
+    final String cleanError = error.startsWith('FormatException: ')
+        ? error.substring('FormatException: '.length)
+        : error;
     final String shownError =
         load.feed.url == tailspaceFeedUrl && !customHostsEnabled
-        ? '$error Enable custom hosts in Sources first.'
-        : error;
+        ? '$cleanError Enable custom hosts in Sources first.'
+        : cleanError;
+    final bool fanboxSessionError =
+        sessionError && isFanboxFeedUrl(load.feed.url);
     final String? initialSource = load.feed.url == tailspaceFeedUrl
         ? 'tailspace'
         : load.feed.url == furAffinityFeedUrl
@@ -1894,7 +1967,9 @@ class _FeedsPageState extends State<FeedsPage> {
               FilledButton.icon(
                 onPressed: () => _addSessionSource(load, initialSource),
                 icon: const Icon(Icons.add),
-                label: const Text('Add source'),
+                label: Text(
+                  fanboxSessionError ? 'Reconnect Pixiv session' : 'Add source',
+                ),
               ),
             ],
           ],
@@ -1933,7 +2008,9 @@ class _FeedsPageState extends State<FeedsPage> {
       );
       return;
     }
-    final String? host = soFurryFeedVariantForUrl(load.feed.url) != null
+    final String? host = isFanboxFeedUrl(load.feed.url)
+        ? 'https://www.pixiv.net'
+        : soFurryFeedVariantForUrl(load.feed.url) != null
         ? 'https://sofurry.com'
         : load.feed.url == furAffinityFeedUrl
         ? 'https://furaffinity.net'

@@ -186,6 +186,60 @@ void main() {
     expect(find.text('Add a feed'), findsOneWidget);
   });
 
+  testWidgets('a slow feed does not hold the stream on the spinner', (
+    tester,
+  ) async {
+    await resetFeeds();
+    await repository.insert(
+      FeedSubscription(
+        url: 'https://example.com/fast.xml',
+        category: FeedCategory.news,
+      ),
+    );
+    await repository.insert(
+      FeedSubscription(
+        url: 'https://example.com/slow.xml',
+        category: FeedCategory.news,
+      ),
+    );
+    final Completer<void> slow = Completer<void>();
+    final Dio dio = Dio();
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) async {
+          if (options.uri.toString().contains('slow')) await slow.future;
+          handler.resolve(
+            Response<String>(
+              requestOptions: options,
+              data: taggedRss,
+              statusCode: 200,
+            ),
+          );
+        },
+      ),
+    );
+    await tester.pumpWidget(
+      wrap(
+        FeedsPage(
+          client: FeedClient(dio: dio),
+          readerContentBuilder: readerStub,
+        ),
+      ),
+    );
+    await pumpUntil(
+      tester,
+      () => find.text('First item').evaluate().isNotEmpty,
+    );
+    // Fast feed painted while the slow one is still pending.
+    expect(find.text('First item'), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    slow.complete();
+    await tester.pumpAndSettle();
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    await resetFeeds();
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('FeedsPage home variant hides the manage button', (tester) async {
     await tester.pumpWidget(wrap(const FeedsPage(manage: false)));
     await tester.pumpAndSettle();

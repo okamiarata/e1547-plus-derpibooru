@@ -170,8 +170,8 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
   /// URL, and either can fail while the other serves.
   String? _overrideUrl;
 
-  /// Whether the fallback URL has already been tried.
-  bool _fallbackUsed = false;
+  /// Fallback URLs already tried for this post/size.
+  final Set<String> _fallbackTried = {};
 
   /// A tile must never wait forever: if the CDN has not
   /// delivered in time, show the error and retry (evicting
@@ -245,7 +245,7 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
     final String? url = _url;
     if (fallback == null || url == null) return;
     if (_retryUrl == fallback && _retryTimer != null) return;
-    _fallbackUsed = true;
+    _fallbackTried.addAll([url, fallback]);
     _retryUrl = fallback;
     _retryTimer?.cancel();
     _retryTimer = Timer(const Duration(milliseconds: 300), () {
@@ -294,15 +294,44 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
   /// The other size URL to try when the requested one will
   /// not load, or null when there is no different one.
   String? get _fallbackUrl {
-    if (_overrideUrl != null || _fallbackUsed) return null;
-    final String? current = _baseUrl;
-    final String? candidate = switch (widget.size) {
+    final String? current = _url;
+    if (current == null) return null;
+    final String? otherSize = switch (widget.size) {
       PostImageSize.preview => widget.post.sample ?? widget.post.file,
       PostImageSize.sample => widget.post.file ?? widget.post.preview,
       PostImageSize.file => widget.post.sample ?? widget.post.preview,
     };
-    if (candidate == null || candidate == current) return null;
-    return candidate;
+    final List<String?> candidates = [
+      otherSize,
+      // A FurAffinity list post carries the same thumb as
+      // sample and preview and no file, so there is no other
+      // size URL: the same thumb at another served size
+      // (@600 is the detail preview, @200/@300/@400 the list
+      // sizes) is a different URL the CDN may serve while
+      // the grid size is 403/429ing (phone evidence
+      // 2026-12-11: Favorites warning tiles that loaded on
+      // open, where the detail @600 replaced the thumb).
+      ..._furAffinityThumbSizes(current),
+    ];
+    for (final String? candidate in candidates) {
+      if (candidate == null ||
+          candidate == current ||
+          _fallbackTried.contains(candidate)) {
+        continue;
+      }
+      return candidate;
+    }
+    return null;
+  }
+
+  static Iterable<String> _furAffinityThumbSizes(String url) sync* {
+    final RegExpMatch? match = RegExp(
+      r'^(https://t\.furaffinity\.net/\d+)@\d+(-\d+\.[a-z]+)$',
+    ).firstMatch(url);
+    if (match == null) return;
+    for (final int size in const [600, 400, 200]) {
+      yield '${match.group(1)}@$size${match.group(2)}';
+    }
   }
 
   bool get _wide => widget.post.width > widget.post.height;
@@ -345,7 +374,7 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
       // A different post (or size): the fallback belonged to
       // the old URL and must not leak into this one.
       _overrideUrl = null;
-      _fallbackUsed = false;
+      _fallbackTried.clear();
       _attempt = 0;
       _retryUrl = null;
       _retryTimer?.cancel();

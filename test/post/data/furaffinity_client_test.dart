@@ -720,6 +720,34 @@ void main() {
       );
     });
 
+    test('Hot by category reads Browse cats, All stays search', () async {
+      // Phone 2026-12-11: Hot only loaded All; typed Hot was
+      // q=* (empty) with no fallback. Typed Hot reads the
+      // Browse categories like the Home chips.
+      for (final (String tags, List<String> cats) in [
+        ('order:rank type:video', ['37', '38', '39']),
+        ('order:rank type:music', ['16', '17']),
+        ('order:rank type:reading', ['13', '14', '15']),
+        ('order:rank type:web', ['7', '40']),
+        ('order:rank type:image', ['0']),
+      ]) {
+        final List<Map<String, dynamic>> requests = [];
+        final List<Post> posts = await postClient(
+          scriptedSearchDio(
+            requests,
+            (params) => searchPage([int.parse(params['page'] as String)]),
+          ),
+        ).page(page: 1, query: {'tags': tags});
+        expect(posts.map((post) => post.id), [1], reason: tags);
+        expect(requests.map((params) => params['cat']), cats, reason: tags);
+        expect(
+          requests.every((params) => params['_path'] == '/browse/'),
+          isTrue,
+          reason: tags,
+        );
+      }
+    });
+
     test('Video keeps t-image figures FA returns, typed as image', () async {
       // Regression 48663728450 vs 48580653616: the old build
       // kept every figure the type-video search returned
@@ -730,10 +758,7 @@ void main() {
       final List<Map<String, dynamic>> requests = [];
       final PostClient client = postClient(
         scriptedSearchDio(requests, (params) {
-          if (params['next_page'] == 'Next' && params['page'] == '1') {
-            return searchPage([2]);
-          }
-          return searchPage([1]);
+          return searchPage([int.parse(params['page'] as String)]);
         }),
       );
 
@@ -750,31 +775,42 @@ void main() {
         )).map((post) => post.id),
         [2],
       );
-      expect(requests.map((params) => params['type-video']), everyElement('1'));
-      // Video has no Browse category, so it stays on the
-      // search route — and a typed chip never falls back to
-      // the empty-q recent-uploads grid.
+      // Video without a keyword reads Browse animation
+      // cats 37+38+39: type-video search only filters with
+      // a keyword and q=* is empty ("No posts", phone
+      // 2026-12-11). Never the empty-q recent grid.
+      expect(requests.map((params) => params['cat']), [
+        '37',
+        '38',
+        '39',
+        '37',
+        '38',
+        '39',
+      ]);
       expect(
         requests.every(
-          (params) => params['_path'] == '/search/' && params['q'] == '*',
+          (params) => params['_path'] == '/browse/' && params['q'] == null,
         ),
         isTrue,
       );
     });
 
     test(
-      'Video chip empty wildcard is honestly empty, no fallback grid',
+      'Video chip empty Browse is honestly empty, no fallback grid',
       () async {
         // Serving recent uploads under the Video chip is what
         // made every chip identical (phone 2026-12-11).
         final List<Map<String, dynamic>> requests = [];
-        final List<Post> posts = await postClient(
-          scriptedSearchDio(requests, (params) => emptySearch),
-        ).page(page: 1, query: const {'tags': 'type:video'});
-        expect(posts, isEmpty);
-        expect(requests.length, 1);
-        expect(requests.single['q'], '*');
-        expect(requests.single['type-video'], '1');
+        // All three animation cats empty on page 1 is the
+        // Browse page-1 error, never a fallback grid.
+        await expectLater(
+          postClient(
+            scriptedSearchDio(requests, (params) => emptySearch),
+          ).page(page: 1, query: const {'tags': 'type:video'}),
+          throwsA(isA<UnsupportedError>()),
+        );
+        expect(requests.map((params) => params['cat']), ['37', '38', '39']);
+        expect(requests.every((params) => params['q'] == null), isTrue);
       },
     );
 
@@ -805,8 +841,8 @@ void main() {
       // Common regression pattern (Video and Music both
       // "No posts" on phone): dropping class mismatches
       // emptied any chip whose FA figures lag the checkbox.
-      // All/Image/Music/Reading/Web read Browse categories
-      // without a keyword; Video stays on search. All keep
+      // All chips read Browse categories without a keyword
+      // (Video = animation 37+38+39). All keep
       // every returned figure with its real type.
       for (final String tags in [
         '',

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
-import 'package:e1547/app/data/link.dart';
+import 'package:drift/native.dart';
+import 'package:e1547/app/app.dart';
 import 'package:e1547/identity/identity.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
@@ -126,6 +127,38 @@ void main() {
     expect(parsed?.kind, 'booth');
     expect(parsed?.id, 111);
     expect(parseCharacterPublicationLink('https://sake-n.booth.pm/'), isNull);
+  });
+
+  test('BOOTH identity uses the Pixiv family session, not guest', () async {
+    final AppDatabase db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final IdentityRepository repo = IdentityRepository(db);
+    const Map<String, String> jar = {
+      'Cookie': 'PHPSESSID=1_x; FANBOXSESSID=y; _plaza_session_nktz7u=z',
+    };
+    // BOOTH guest created first (the phone state), Pixiv
+    // signed in after: activating BOOTH heals it from Pixiv.
+    final Identity booth = await repo.add(
+      const IdentityRequest(host: 'https://booth.pm'),
+    );
+    expect(hasPixivFamilySession(booth.headers, 'booth.pm'), isFalse);
+    await repo.add(
+      const IdentityRequest(
+        host: 'https://www.pixiv.net',
+        username: '1',
+        headers: jar,
+      ),
+    );
+    final Identity healed = await repo.healPixivFamilySession(booth);
+    expect(
+      pixivFamilyCookieHeader(healed.headers, 'booth.pm'),
+      '_plaza_session_nktz7u=z',
+    );
+    // A fresh BOOTH identity inherits the jar on creation.
+    final Identity booth2 = await repo.add(
+      const IdentityRequest(host: 'https://booth.pm', username: 'other'),
+    );
+    expect(hasPixivFamilySession(booth2.headers, 'booth.pm'), isTrue);
   });
 
   test('BOOTH is a Gallery preset, guest-only', () {

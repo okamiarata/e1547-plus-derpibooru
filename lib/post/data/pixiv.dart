@@ -1,3 +1,6 @@
+import 'dart:typed_data';
+
+import 'package:archive/archive.dart';
 import 'package:dio/dio.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
@@ -11,8 +14,8 @@ import 'package:e1547/user/user.dart';
 /// a manga. List items carry only a thumbnail URL; the
 /// master1200 sample is derived from it and the detail fetch
 /// replaces it with the original. Ugoira (animated) works carry
-/// ext `ugoira` (Video chip + play badge) and show their poster
-/// frame — no frame-zip player, so never a fake video file.
+/// ext `ugoira` (Video chip + play badge) and play their real
+/// frames in the viewer (see [fetchPixivUgoira]).
 /// Rating comes from `xRestrict` (0 all-ages → s, 1 R18 /
 /// 2 R18G → e; Pixiv has no questionable tier).
 
@@ -88,6 +91,13 @@ List<String> _listTags(Object? value) {
   }
   return tags;
 }
+
+/// Whether served tags mark a work as ugoira. Some payloads
+/// carry the `Ugoira` tag without `illustType` (Okami phone
+/// evidence 2026-12-11: grid showed the image icon), so the
+/// tag alone also files the work as video.
+bool _hasUgoiraTag(List<String> tags) =>
+    tags.any((tag) => tag.toLowerCase() == 'ugoira');
 
 /// Tags of a detail payload: `{tags: {tags: [{tag,
 /// translation: {en}}]}}`. The English translation rides along
@@ -219,7 +229,9 @@ Post? pixivPostFromListItem(Object? value) {
     preview: thumb,
     width: _int(item['width']) > 0 ? _int(item['width']) : 1000,
     height: _int(item['height']) > 0 ? _int(item['height']) : 1000,
-    ext: _int(item['illustType']) == 2 ? 'ugoira' : _extensionOf(sample, 'jpg'),
+    ext: _int(item['illustType']) == 2 || _hasUgoiraTag(_listTags(item['tags']))
+        ? 'ugoira'
+        : _extensionOf(sample, 'jpg'),
     size: 0,
     variants: null,
     tags: {'general': _listTags(item['tags'])},
@@ -470,7 +482,8 @@ Post? pixivPostFromDetail(
     height = _int(_map(pages[page])['height']);
   }
 
-  final bool ugoira = _int(body['illustType']) == 2;
+  final bool ugoira =
+      _int(body['illustType']) == 2 || _hasUgoiraTag(_detailTags(body['tags']));
   final String title = _string(body['title']) ?? '';
   String description = _string(body['description']) ?? '';
   // Detail descriptions carry HTML (<br>, links): strip tags for
@@ -527,7 +540,6 @@ Post? pixivPostFromDetail(
     description: [
       title,
       description,
-      if (ugoira) 'Ugoira (animated) — showing the poster frame.',
       if (page > 0) 'Page ${page + 1} of $pageCount.',
     ].where((s) => s.isNotEmpty).join('\n\n'),
     sources: [pixivArtworkUrl(id)],
@@ -997,6 +1009,132 @@ Future<Map<String, dynamic>> pixivAjaxGet(
   );
 }
 
+/// One ugoira frame: image bytes + how long it shows.
+class PixivUgoiraFrame {
+  const PixivUgoiraFrame({required this.bytes, required this.delay});
+
+  final Uint8List bytes;
+  final Duration delay;
+}
+
+/// A decoded ugoira: frames in served order, looping.
+class PixivUgoira {
+  const PixivUgoira({required this.frames});
+
+  final List<PixivUgoiraFrame> frames;
+
+  Duration get totalDuration =>
+      frames.fold(Duration.zero, (sum, frame) => sum + frame.delay);
+}
+
+/// Parses `/ajax/illust/<id>/ugoira_meta`: the frame zip URL
+/// (`src`, the 600px set; `originalSrc` is far heavier) and
+/// the frame list (`file` + `delay` ms). Null when malformed.
+({String src, List<({String file, int delayMs})> frames})?
+pixivUgoiraMetaFromJson(Map<String, dynamic> json) {
+  final Map<String, dynamic> body = _map(json['body']);
+  final String? src = _string(body['src']) ?? _string(body['originalSrc']);
+  if (src == null || !src.startsWith('https://')) return null;
+  final List<({String file, int delayMs})> frames = [
+    for (final Object? raw in _list(body['frames']))
+      if (_string(_map(raw)['file']) case final String file)
+        (file: file, delayMs: _int(_map(raw)['delay'])),
+  ];
+  if (frames.isEmpty) return null;
+  return (src: src, frames: frames);
+}
+
+/// Decodes the ugoira frame zip into ordered frames. A frame
+/// missing from the zip is skipped; delays are clamped so a
+/// malformed 0/huge delay cannot freeze or spin the player.
+PixivUgoira? pixivUgoiraFromZip(
+  List<int> zipBytes,
+  List<({String file, int delayMs})> frameMeta,
+) {
+  final Archive archive;
+  try {
+    archive = ZipDecoder().decodeBytes(zipBytes);
+  } on Object catch (_) {
+    return null;
+  }
+  final Map<String, Uint8List> byName = {};
+  for (final ArchiveFile file in archive.files) {
+    if (!file.isFile) continue;
+    final Object? content = file.content;
+    if (content is List<int>) {
+      byName[file.name.split('/').last] = Uint8List.fromList(content);
+    }
+  }
+  final List<PixivUgoiraFrame> frames = [
+    for (final ({String file, int delayMs}) meta in frameMeta)
+      if (byName[meta.file.split('/').last] case final Uint8List bytes)
+        PixivUgoiraFrame(
+          bytes: bytes,
+          delay: Duration(milliseconds: meta.delayMs.clamp(10, 10000)),
+        ),
+  ];
+  return frames.isEmpty ? null : PixivUgoira(frames: frames);
+}
+
+final Map<int, Future<PixivUgoira>> _pixivUgoiraCache = {};
+
+/// Fetches and decodes an ugoira's frames with the identity's
+/// session/guest transport (R18 ugoira needs the session, like
+/// the detail). The zip lives on i.pximg.net and needs the
+/// Pixiv Referer, same as its images. Cached per illust id;
+/// a failure evicts so reopening retries.
+Future<PixivUgoira> fetchPixivUgoira(Dio dio, int illustId) {
+  final Future<PixivUgoira>? cached = _pixivUgoiraCache[illustId];
+  if (cached != null) return cached;
+  final Future<PixivUgoira> future = () async {
+    final Map<String, dynamic> json = await pixivAjaxGet(
+      dio,
+      '/ajax/illust/$illustId/ugoira_meta',
+      queryParameters: {'lang': 'en'},
+    );
+    final meta = pixivUgoiraMetaFromJson(json);
+    if (meta == null) {
+      throw const PixivException(
+        'Pixiv served no ugoira frames for this work.',
+      );
+    }
+    final Response<List<int>> response;
+    try {
+      response = await dio.get<List<int>>(
+        meta.src,
+        options: Options(
+          responseType: ResponseType.bytes,
+          headers: {'Referer': '$pixivBaseUrl/'},
+        ),
+      );
+    } on DioException catch (e) {
+      throw PixivException(
+        'Could not download the ugoira frames'
+        '${e.response?.statusCode != null ? ' (HTTP ${e.response!.statusCode})' : ''}. '
+        'Check your connection and try again.',
+        statusCode: e.response?.statusCode,
+      );
+    }
+    final PixivUgoira? ugoira = response.data == null
+        ? null
+        : pixivUgoiraFromZip(response.data!, meta.frames);
+    if (ugoira == null) {
+      throw const PixivException('The ugoira frame archive could not be read.');
+    }
+    return ugoira;
+  }();
+  _pixivUgoiraCache[illustId] = future;
+  future.then<void>(
+    (_) {},
+    onError: (Object _) {
+      if (identical(_pixivUgoiraCache[illustId], future)) {
+        _pixivUgoiraCache.remove(illustId);
+      }
+    },
+  );
+  return future;
+}
+
 /// One Pixiv collection (`/collections/<id>`): a synthetic
 /// pool of works in the collection's own order (Okami,
 /// 2026-12-10). No documented ajax contract exists, so the
@@ -1125,7 +1263,9 @@ PixivCollection? pixivCollectionFromHtml(String html, String collectionId) {
         preview: thumbs[id],
         width: 1000,
         height: 1000,
-        ext: _extensionOf(thumbs[id], 'jpg'),
+        ext: pixivIllustTypeOf(id) == 2
+            ? 'ugoira'
+            : _extensionOf(thumbs[id], 'jpg'),
         size: 0,
         variants: null,
         tags: const {'general': []},

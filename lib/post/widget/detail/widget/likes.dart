@@ -12,7 +12,9 @@ import 'package:like_button/like_button.dart';
 /// [host]. Read-only sources (including Commissions.gg and the
 /// other Custom Host galleries) must not show a like button that
 /// can only fail; Tailspace is the Custom Host exception because
-/// its like/save toggle is implemented.
+/// its like/save toggle is implemented. F-List's heart is the
+/// character bookmark (Okami, 2026-12-11 — no separate Bookmark
+/// button, but the heart itself must show).
 bool supportsPostFavorite(String host) =>
     !isTwitterHost(host) &&
     !isYerfHost(host) &&
@@ -21,8 +23,7 @@ bool supportsPostFavorite(String host) =>
     !isFursuitDbHost(host) &&
     !isFurPicHost(host) &&
     !isCustomHostGalleryHost(host) &&
-    !isWildDreamHost(host) &&
-    !isFListHost(host);
+    !isWildDreamHost(host);
 
 class LikeDisplay extends StatelessWidget {
   const LikeDisplay({super.key, required this.post});
@@ -265,6 +266,7 @@ class FavoriteButton extends StatelessWidget {
                         isDeviantArtHost(client.identity.host) ||
                         isSoFurryHost(client.identity.host) ||
                         isTailspaceHost(client.identity.host) ||
+                        isFListHost(client.identity.host) ||
                         isBoothHost(client.identity.host))
                     ? ''
                     : switch (error) {
@@ -302,6 +304,7 @@ class FavoriteButton extends StatelessWidget {
                   !isReadOnlyCustomHostGalleryHost(client.identity.host) &&
                   !isWildDreamHost(client.identity.host) &&
                   !isBoothHost(client.identity.host) &&
+                  !isFListHost(client.identity.host) &&
                   !isSoFurryHost(client.identity.host)) {
                 // upvote is best-effort once the favorite succeeded
                 await client.posts.useVote(id: post.id).mutate((

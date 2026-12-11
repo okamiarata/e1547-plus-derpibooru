@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:archive/archive.dart';
 import 'package:dio/dio.dart';
 import 'package:drift/native.dart';
 import 'package:e1547/app/app.dart';
@@ -282,20 +283,50 @@ void main() {
       expect(post.sources, ['https://www.pixiv.net/artworks/123456789']);
     });
 
-    test('ugoira detail is an honest poster frame', () {
+    test('ugoira is video by illustType and by Ugoira tag', () {
       final Post post = pixivPostFromDetail(detail(illustType: 2))!;
       expect(post.file, contains('_p0.png'));
       expect(post.ext, 'ugoira');
       expect(post.contentType, GalleryContentType.video);
       expect(post.type, PostType.image);
-      expect(
-        post.description,
-        contains('Ugoira (animated) — showing the poster frame.'),
-      );
       final Post listed = pixivPostFromListItem(listItem(illustType: 2))!;
       expect(listed.ext, 'ugoira');
       expect(listed.contentType, GalleryContentType.video);
       expect(listed.rating, Rating.e);
+      // Tag-only payload (no illustType): still video in grid.
+      final Map<String, dynamic> tagged = listItem(illustType: 0);
+      tagged['tags'] = ['Ugoira', 'wolf'];
+      final Post byTag = pixivPostFromListItem(tagged)!;
+      expect(byTag.ext, 'ugoira');
+      expect(byTag.contentType, GalleryContentType.video);
+      expect(postMediaKind(byTag), MediaKind.video);
+    });
+
+    test('ugoira meta + zip decode into ordered frames', () {
+      final meta = pixivUgoiraMetaFromJson({
+        'body': {
+          'src': 'https://i.pximg.net/img-zip-ugoira/img/1_ugoira600x600.zip',
+          'originalSrc': 'https://i.pximg.net/img-zip-ugoira/img/1.zip',
+          'frames': [
+            {'file': '000000.jpg', 'delay': 100},
+            {'file': '000001.jpg', 'delay': 0},
+            {'file': 'missing.jpg', 'delay': 50},
+          ],
+        },
+      })!;
+      expect(meta.src, contains('ugoira600x600'));
+      final Archive archive = Archive()
+        ..addFile(ArchiveFile.bytes('000001.jpg', [2, 2]))
+        ..addFile(ArchiveFile.bytes('000000.jpg', [1]));
+      final List<int> zip = ZipEncoder().encode(archive);
+      final PixivUgoira ugoira = pixivUgoiraFromZip(zip, meta.frames)!;
+      expect(ugoira.frames, hasLength(2));
+      expect(ugoira.frames.first.bytes, [1]);
+      expect(ugoira.frames.first.delay, const Duration(milliseconds: 100));
+      // Malformed 0 delay is clamped, never a spin.
+      expect(ugoira.frames.last.delay, const Duration(milliseconds: 10));
+      expect(pixivUgoiraMetaFromJson({'body': {}}), isNull);
+      expect(pixivUgoiraFromZip([1, 2, 3], meta.frames), isNull);
     });
 
     test('search, works, bookmarks and ranking pages map', () {
@@ -2907,7 +2938,7 @@ void main() {
       expect(items.last.nsfw, isTrue);
       await expectLater(
         fetchFanboxFeed(fanboxHomeFeedUrl),
-        throwsA(isA<FormatException>()),
+        throwsA(isA<FanboxException>()),
       );
     });
 
@@ -3079,7 +3110,7 @@ void main() {
       // No session: home errors honestly, no separate login.
       await expectLater(
         fetchFanboxFeed(fanboxHomeFeedUrl, dio: dio),
-        throwsA(isA<FormatException>()),
+        throwsA(isA<FanboxException>()),
       );
     });
 
@@ -3251,7 +3282,7 @@ void main() {
       // No session: home errors honestly, no separate login.
       await expectLater(
         fetchFanboxFeed(fanboxHomeFeedUrl, dio: dio),
-        throwsA(isA<FormatException>()),
+        throwsA(isA<FanboxException>()),
       );
     });
 
@@ -3354,6 +3385,17 @@ void main() {
       expect(retry.headers['User-Agent'], 'BrowserUA');
       expect(retry.headers['sec-fetch-mode'], 'navigate');
       expect(retry.extra['pixivNoGuestFallback'], isTrue);
+      // HAR shape (pixiv-feeds.har 2026-12-11): the activity
+      // JSON is an XHR from the stacc page itself.
+      final RequestOptions json = adapter.requests.last;
+      expect(json.uri.path, endsWith('.json'));
+      expect(json.headers['X-Requested-With'], 'XMLHttpRequest');
+      expect(json.headers['Referer'], 'https://www.pixiv.net/stacc?mode=unify');
+      expect(
+        json.headers['Accept'],
+        'application/json, text/javascript, */*; q=0.01',
+      );
+      expect(json.headers['sec-fetch-site'], 'same-origin');
     });
 
     test(

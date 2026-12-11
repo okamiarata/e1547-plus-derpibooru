@@ -107,6 +107,40 @@ void main() {
     });
   });
 
+  group('F-List', () {
+    setUp(() async {
+      await env.dispose();
+      env = await TestEnvironment.start(
+        credentials: const Credentials(username: 'tester', password: 'key'),
+        host: 'https://www.f-list.net',
+      );
+    });
+
+    displayTest('the heart shows and bookmarks the character', (tester) async {
+      final Post post = samplePost(id: 20639812);
+      await tester.pumpWidget(
+        env.app(
+          Scaffold(
+            body: Column(
+              children: [
+                LikeDisplay(post: post),
+                FavoriteButton(post: post),
+                PostDetailActions(post: post),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(supportsPostFavorite('https://www.f-list.net'), isTrue);
+      // LikeDisplay count, FavoriteButton and detail FAB heart,
+      // next to the quick-save "+".
+      expect(find.byIcon(Icons.favorite), findsNWidgets(3));
+      expect(find.byIcon(Icons.add), findsOneWidget);
+    });
+  });
+
   group('Commissions.gg', () {
     setUp(() async {
       await env.dispose();

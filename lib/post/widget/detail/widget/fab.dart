@@ -48,7 +48,10 @@ class PostDetailActions extends StatelessWidget {
     crossAxisAlignment: CrossAxisAlignment.end,
     children: [
       PostDetailQuickSave(post: post),
-      if (context.read<Client>().hasLogin &&
+      // F-List's heart is the character bookmark; its identity
+      // may carry only the website session, no username.
+      if ((context.read<Client>().hasLogin ||
+              hasFListSession(context.read<Client>().identity.headers)) &&
           supportsPostFavorite(context.read<Client>().identity.host)) ...[
         const SizedBox(height: 12),
         PostDetailFab(post: post),

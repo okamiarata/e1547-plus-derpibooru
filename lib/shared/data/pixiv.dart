@@ -22,6 +22,8 @@
 /// (see `mediaHttpHeaders`).
 library;
 
+import 'dart:async';
+
 import 'dart:convert';
 
 const String pixivBaseUrl = 'https://www.pixiv.net';
@@ -1148,4 +1150,19 @@ PixivSearchQuery pixivSearchQuery(String tags, {bool r18Only = false}) {
     workType: workType,
     r18Section: r18Section,
   );
+}
+
+/// Serializes Pixiv-family feed reads (Pixiv stacc variants +
+/// FANBOX): Feeds loads every subscription at once, and four
+/// stacc variants plus FANBOX hitting the family hosts in
+/// parallel with the same session answered with a bot check
+/// on every card (phone 2026-12-11), while Gallery's single
+/// reads pass. One family read at a time; other feeds still
+/// load in parallel and paint progressively.
+Future<void> _pixivFamilyTail = Future<void>.value();
+
+Future<T> pixivFamilyGate<T>(Future<T> Function() run) {
+  final Future<T> result = _pixivFamilyTail.then((_) => run());
+  _pixivFamilyTail = result.then<void>((_) {}, onError: (_) {});
+  return result;
 }

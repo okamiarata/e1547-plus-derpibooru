@@ -20,6 +20,12 @@ MediaKind postMediaKind(PostSummary post) {
   // Reading posts carry a JPG cover/avatar: the ext wins, so
   // the corner sign is the book, never the image icon.
   if (post.ext == 'txt') return MediaKind.book;
+  // Pixiv ugoira: some payloads carry only the Ugoira tag,
+  // no illustType/ext (Okami 2026-12-11) — still video.
+  if (post.ext == 'ugoira' ||
+      post.allTags.any((tag) => tag.toLowerCase() == 'ugoira')) {
+    return MediaKind.video;
+  }
   // Yerf archive GIFs are still images: no play sign in pools.
   if (post.ext == 'gif' &&
       [

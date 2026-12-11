@@ -764,6 +764,12 @@ void main() {
         'dest_character_id': '4242',
         'csrf_token': 'test-csrf',
       });
+      // HAR flist-bookmark-character: jQuery XHR shape.
+      expect(post.headers['X-Requested-With'], 'XMLHttpRequest');
+      expect(
+        post.headers['accept'],
+        'application/json, text/javascript, */*; q=0.01',
+      );
 
       int profileGets = 0;
       final Dio cachedDio = Dio()

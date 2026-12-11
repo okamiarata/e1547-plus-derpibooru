@@ -224,7 +224,17 @@ class FeedClient {
           _imageCount(body) > _imageCount(item.content) && bodyLength >= 100;
       if (bodyLength < 200 && !moreImages) return item;
       if (bodyLength <= excerptLength && !moreImages) return item;
-      return item.copyWith(content: body, isExcerpt: false);
+      final String host = Uri.tryParse(item.link)?.host ?? '';
+      final bool placeholderTitle =
+          item.title.trim().isEmpty || item.title.trim() == host;
+      return item.copyWith(
+        title: placeholderTitle
+            ? (extractArticleTitle(pageHtml) ?? item.title)
+            : item.title,
+        imageUrl: item.imageUrl ?? extractArticleImageUrl(pageHtml, item.link),
+        content: body,
+        isExcerpt: false,
+      );
     } on Object catch (_) {
       return item;
     }
@@ -639,4 +649,57 @@ void _stripArticleChrome(dom.Element root) {
       element.remove();
     }
   }
+}
+
+/// The reader item for a hyperlink tapped inside a feed (or
+/// journal/wiki) article: no body yet, marked excerpt so the
+/// reader fetches and reinterprets the linked page in-app
+/// ([FeedClient.fetchFullArticle]); only when extraction
+/// fails does the reader load the page in its embedded
+/// WebView — the external browser is never the first resort.
+FeedItem linkedArticleItem(String url) {
+  final Uri? uri = Uri.tryParse(url.trim());
+  final String host = uri?.host ?? url.trim();
+  return FeedItem(
+    title: host,
+    link: url.trim(),
+    isExcerpt: true,
+    feedTitle: host,
+    feedUrl: url.trim(),
+  );
+}
+
+/// The article's own title from a full page: og:title, then
+/// the first h1, then the document title.
+String? extractArticleTitle(String pageHtml) {
+  if (pageHtml.trim().isEmpty) return null;
+  final dom.Document document = html_parser.parse(pageHtml);
+  final String? og = document
+      .querySelector('meta[property="og:title"]')
+      ?.attributes['content']
+      ?.trim();
+  if (og != null && og.isNotEmpty) return og;
+  final String h1 =
+      document
+          .querySelector('h1')
+          ?.text
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim() ??
+      '';
+  if (h1.isNotEmpty) return h1;
+  final String title = document.querySelector('title')?.text.trim() ?? '';
+  return title.isEmpty ? null : title;
+}
+
+/// The article's featured image (og:image), resolved against
+/// the article URL.
+String? extractArticleImageUrl(String pageHtml, String itemLink) {
+  if (pageHtml.trim().isEmpty) return null;
+  final dom.Document document = html_parser.parse(pageHtml);
+  final String? og = document
+      .querySelector('meta[property="og:image"]')
+      ?.attributes['content']
+      ?.trim();
+  if (og == null || og.isEmpty) return null;
+  return Uri.tryParse(itemLink)?.resolve(og).toString() ?? og;
 }
