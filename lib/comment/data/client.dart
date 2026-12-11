@@ -55,6 +55,8 @@ class CommentClient {
 
   bool get _isWildDream => isWildDreamHost(identity.host);
 
+  bool get _isBooth => isBoothHost(identity.host);
+
   bool get _isSoFurry => isSoFurryHost(identity.host);
 
   /// Throws when this host has no comments at all.
@@ -92,6 +94,9 @@ class CommentClient {
       throw UnsupportedError(
         'Comments are not available in the app for WildDream.',
       );
+    }
+    if (_isBooth) {
+      throw UnsupportedError('Comments are not available on BOOTH.');
     }
     if (_isSoFurry) {
       throw UnsupportedError(

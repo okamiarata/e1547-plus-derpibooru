@@ -252,6 +252,32 @@ class GalleryContentTypeBar extends StatelessWidget {
                     (value) => value.copyWith(tags: tags.join(' ')),
                   );
                 }
+                if (isBoothHost(client.identity.host)) {
+                  // BOOTH browse categories onto existing
+                  // chips (HAR 2026-12-11): Image=
+                  // Illustration, Music=Music, Reading=
+                  // Novels & Books. Video/Web have no BOOTH
+                  // category and keep the local filter.
+                  final params = context.read<PostParamsController>();
+                  final List<String> tags = (params.value.tags ?? '')
+                      .split(RegExp(r'\s+'))
+                      .where(
+                        (t) =>
+                            t.isNotEmpty &&
+                            !t.toLowerCase().startsWith('type:'),
+                      )
+                      .toList();
+                  final String? token = switch (type) {
+                    GalleryContentType.image => 'type:image',
+                    GalleryContentType.music => 'type:music',
+                    GalleryContentType.reading => 'type:reading',
+                    _ => null,
+                  };
+                  if (token != null) tags.add(token);
+                  params.update(
+                    (value) => value.copyWith(tags: tags.join(' ')),
+                  );
+                }
               },
             ),
             const SizedBox(width: 8),

@@ -33,6 +33,7 @@ class ArtistDisplay extends StatelessWidget {
         isFursuitDbHost(host) ||
         isReadOnlyCustomHostGalleryHost(host) ||
         isWildDreamHost(host) ||
+        isBoothHost(host) ||
         isSoFurryHost(host);
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -208,6 +209,7 @@ class ArtistName extends StatelessWidget {
         isAnthroArtHost(host) ||
         isReadOnlyCustomHostGalleryHost(host) ||
         isWildDreamHost(host) ||
+        isBoothHost(host) ||
         isSoFurryHost(host)) {
       // Big artist name is tappable too (Okami 2026-12-08):
       // same profile/uploads navigation as the small button.

@@ -51,10 +51,114 @@ const String pixivLoginUrl = 'https://accounts.pixiv.net/login';
 /// Cookie names that carry a Pixiv website session.
 const Set<String> pixivSessionCookieNames = {'PHPSESSID'};
 
+/// The Pixiv family (Okami 2026-12-11): Pixiv, FANBOX,
+/// pixivision and BOOTH all sign in with the Pixiv account,
+/// so they share ONE saved session and never ask for a
+/// separate login. Each service still mints its own session
+/// cookie on its own domain after that sign-in
+/// (`PHPSESSID` on pixiv.net, `FANBOXSESSID` on fanbox.cc,
+/// the plaza session on booth.pm; pixivision reads public
+/// RSS/articles and needs no cookie), so the family jar is
+/// stored together on the Pixiv identity but a cookie only
+/// ever travels to its own host — see
+/// [pixivFamilyCookieHeader].
+const Set<String> fanboxSessionCookieNames = {'FANBOXSESSID'};
+const Set<String> boothSessionCookieNames = {
+  '_plaza_session_nktz7u',
+  '_booth_session',
+};
+
+/// Every session cookie name in the family jar.
+const Set<String> pixivFamilySessionCookieNames = {
+  ...pixivSessionCookieNames,
+  ...fanboxSessionCookieNames,
+  ...boothSessionCookieNames,
+};
+
+/// Origins the Pixiv capture harvests family cookies from,
+/// in order (the www Pixiv origin stays last: its cookies
+/// win name clashes, see scopeCaptureHarvest).
+const List<String> pixivFamilyCaptureUrls = [
+  'https://accounts.pixiv.net',
+  'https://www.fanbox.cc',
+  'https://booth.pm',
+  'https://www.pixivision.net',
+  'https://www.pixiv.net',
+];
+
+String _bareHostName(String host) {
+  String name = _normalizedHostName(host);
+  return name;
+}
+
+/// Whether [host] is a Pixiv-family service.
+bool isPixivFamilyHost(String host) {
+  final String name = _bareHostName(host);
+  return name == 'pixiv.net' ||
+      name.endsWith('.pixiv.net') ||
+      name == 'fanbox.cc' ||
+      name.endsWith('.fanbox.cc') ||
+      name == 'pixivision.net' ||
+      name.endsWith('.pixivision.net') ||
+      name == 'booth.pm' ||
+      name.endsWith('.booth.pm');
+}
+
+/// Session cookie names that may travel to [host]: only the
+/// service's own. pixivision gets none (public reads; no
+/// session cookie name is verified for it, so none is
+/// invented or leaked there).
+Set<String> pixivFamilySessionCookieNamesForHost(String host) {
+  final String name = _bareHostName(host);
+  if (name == 'pixiv.net' || name.endsWith('.pixiv.net')) {
+    return pixivSessionCookieNames;
+  }
+  if (name == 'fanbox.cc' || name.endsWith('.fanbox.cc')) {
+    return fanboxSessionCookieNames;
+  }
+  if (name == 'booth.pm' || name.endsWith('.booth.pm')) {
+    return boothSessionCookieNames;
+  }
+  return const {};
+}
+
+/// The `Cookie` header value the family jar may send to
+/// [host], or null when it holds nothing for that host.
+/// Non-session cookies (Cloudflare transport) only travel
+/// to pixiv.net, the host that minted them.
+String? pixivFamilyCookieHeader(Map<String, String>? headers, String host) {
+  final Map<String, String> jar = _parseCookieHeader(
+    _storedCookieHeader(headers),
+  );
+  if (jar.isEmpty) return null;
+  final Set<String> allowed = pixivFamilySessionCookieNamesForHost(host);
+  final bool pixiv = allowed == pixivSessionCookieNames;
+  final List<String> pairs = [
+    for (final MapEntry<String, String> entry in jar.entries)
+      if (allowed.contains(entry.key) ||
+          (pixiv && !pixivFamilySessionCookieNames.contains(entry.key)))
+        '${entry.key}=${entry.value}',
+  ];
+  return pairs.isEmpty ? null : pairs.join('; ');
+}
+
+/// Whether the family jar holds a session for [host].
+bool hasPixivFamilySession(Map<String, String>? headers, String host) =>
+    pixivFamilyCookieHeader(headers, host) != null;
+
 const String pixivChallengeHelp =
     'Pixiv answered with a bot check instead of content. '
     'Sign in on the website (Edit account → Website session) '
     'so the app carries your session, then try again.';
+
+/// Challenge wording when a session IS saved: never tell the
+/// user to sign in as if there were none (Okami 2026-12-11,
+/// Pixiv feed cards). The saved session may need refreshing
+/// because its browser check expired.
+const String pixivChallengeWithSessionHelp =
+    'Pixiv answered with a bot check even with your saved '
+    'session. Refresh the Pixiv website session (Edit '
+    'account → Website session) and try again.';
 
 const String pixivSessionHelp =
     'That needs a Pixiv sign-in. Open this account, tap Edit, '
@@ -507,7 +611,8 @@ String pixivCollectionUrl(String collectionId) =>
 class PixivLink {
   const PixivLink({required this.kind, required this.id, this.collectionId});
 
-  /// `artwork`, `user`, `novel` or `collection`.
+  /// `artwork`, `user`, `novel`, `collection` or
+  /// `collections-index`.
   final String kind;
   final int id;
 
@@ -521,8 +626,10 @@ class PixivLink {
     'novel-bookmarks' => '${pixivUserUrl(id)}/bookmarks/novels',
     'novel' => pixivNovelUrl(id),
     'collection' => pixivCollectionUrl(collectionId ?? ''),
+    'collections-index' => '$pixivBaseUrl/collections',
     'popular-r18' => '$pixivBaseUrl/popular.php?mode=r18',
     'newest-by-users' => '$pixivBaseUrl/new_illust.php',
+    'newest-followed' => '$pixivBaseUrl/following',
     'user-artworks' => '${pixivUserUrl(id)}/artworks',
     'user-illustrations' => '${pixivUserUrl(id)}/illustrations',
     'user-manga' => '${pixivUserUrl(id)}/manga',
@@ -540,8 +647,9 @@ PixivLink? parsePixivLink(String link) {
   final List<String> segments = uri.pathSegments
       .where((segment) => segment.isNotEmpty)
       .toList();
-  // Drop a locale prefix (/en/artworks/..., /ja/users/...).
-  if (segments.length >= 3 &&
+  // Drop a locale prefix (/en/artworks/..., /ja/users/...,
+  // /en/collections): at least the locale plus one segment.
+  if (segments.length >= 2 &&
       RegExp(r'^[a-z]{2}(-[a-z]{2})?$').hasMatch(segments.first)) {
     segments.removeAt(0);
   }
@@ -559,9 +667,11 @@ PixivLink? parsePixivLink(String link) {
   }
   // Exclusive NSFW popular section: /popular.php?mode=r18
   // (Okami, 2026-12-10). That page exists only in the phone
-  // browser, not on desktop; it resolves in-app to Hot R-18
-  // (read as mobile, see [pixivMobileUserAgent]), which stays
-  // hidden while NSFW is off.
+  // browser, not on desktop; it resolves in-app to the R-18
+  // ranking (read as mobile, see [pixivMobileUserAgent]),
+  // the Pixiv R-18 source's Hot, which stays hidden while
+  // NSFW is off. The general Hot combines both rankings
+  // instead of linking here (Okami 2026-12-11).
   if (segments.length == 1 &&
       segments.first == 'popular.php' &&
       uri.queryParameters['mode'] == 'r18') {
@@ -569,15 +679,29 @@ PixivLink? parsePixivLink(String link) {
   }
   // "Newest by users" (/new_illust.php, HAR 2026-12-10):
   // everyone's newest works — not followed users (that is
-  // Home / follow_latest) and not new accounts.
+  // the separate /following section) and not new accounts.
   if (segments.length == 1 && segments.first == 'new_illust.php') {
     return const PixivLink(kind: 'newest-by-users', id: 0);
+  }
+  // "Newest followed" (/following, Okami 2026-12-10): new
+  // works from followed users — a separate section, not
+  // Home (Discovery).
+  if (segments.length == 1 && segments.first == 'following') {
+    return const PixivLink(kind: 'newest-followed', id: 0);
   }
   // Collections: /collections/<id> — a synthetic pool of
   // works (Okami, 2026-12-10). The id overflows int64.
   if (segments.length >= 2 && segments.first == 'collections') {
     if (!RegExp(r'^\d+$').hasMatch(segments[1])) return null;
     return PixivLink(kind: 'collection', id: 0, collectionId: segments[1]);
+  }
+  // Collections index: /collections ("All collections", the
+  // reference Okami passed 2026-12-11) and /collection (the
+  // Collection Feature landing page) — both open the Pools
+  // page, which is the Collections index. Neither carries an id.
+  if (segments.length == 1 &&
+      (segments.first == 'collections' || segments.first == 'collection')) {
+    return const PixivLink(kind: 'collections-index', id: 0);
   }
   if (segments.length < 2) return null;
   final int? id = int.tryParse(segments[1]);
@@ -652,6 +776,7 @@ int? pixivDecodeNovelPostId(int postId) =>
 /// What a Pixiv search query asks for.
 enum PixivQueryKind {
   home,
+  newestFollowed,
   newestByUsers,
   legacyR18,
   ranking,
@@ -678,7 +803,8 @@ class PixivSearchQuery {
     this.bookmarkTag,
     this.bookmarkPrivate = false,
     this.newestByUsers = false,
-    this.topFeed = false,
+    this.newestFollowed = false,
+    this.ranking = false,
   });
 
   final PixivQueryKind kind;
@@ -714,15 +840,18 @@ class PixivSearchQuery {
 
   /// Mobile R-18 tab (`pixiv:r18-new`, `pixiv:r18-following`,
   /// `pixiv:r18-rankings`): `new`, `following` or `rankings`.
-  /// Popular is the R-18 source home itself. Rankings reads
-  /// the existing daily R-18 ranking contract; New/Following
-  /// have no verified contract yet and need a mobile HAR.
+  /// Popular is the Pixiv R-18 source's Hot, not its Home
+  /// (that is Discovery with mode=r18). Rankings reads the
+  /// existing daily R-18 ranking contract; New/Following have
+  /// no verified contract yet and need a mobile HAR.
   final String? r18Section;
 
   /// Ranking kind only: the exclusive NSFW popular section
   /// (`popular.php?mode=r18`, Okami 2026-12-10), a phone-
   /// browser-only page read as the daily R-18 ranking with a
-  /// mobile agent. Only while NSFW is on and signed in.
+  /// mobile agent. Only while NSFW is on and signed in. The
+  /// general Hot does not use this alone: with NSFW on it
+  /// combines `daily` and `daily_r18` (Okami 2026-12-11).
   final bool r18Ranking;
 
   /// Bookmarks kind only: a favourite (bookmark) tag filter
@@ -736,17 +865,35 @@ class PixivSearchQuery {
   /// /new_illust.php section, HAR 2026-12-10): everyone's
   /// newest works via /ajax/illust/new (type illust|manga,
   /// r18 flag, lastId cursor) or /ajax/novel/new for
-  /// novels. Distinct from newest *followed* (Home,
-  /// /ajax/follow_latest/illust — newest from users the
-  /// account follows, Okami 2026-12-10).
+  /// novels. Distinct from newest *followed*
+  /// (`pixiv:newest-followed`, /following), which reads
+  /// /ajax/follow_latest/illust|novel — newest from users
+  /// the account follows (Okami 2026-12-10).
   final bool newestByUsers;
 
-  /// Initial feed with a category selected (Okami
-  /// 2026-12-10: `pixiv-manga.har` is the initial Pixiv
-  /// feed selecting Manga): empty query + `type:manga` /
-  /// `type:image` reads /ajax/top/manga / /ajax/top/illust
-  /// (HAR-proven, mode param), not followed-latest.
-  final bool topFeed;
+  /// "Newest followed" (`pixiv:newest-followed`, the
+  /// /following section): newest works from followed users
+  /// only, via /ajax/follow_latest/illust (artworks) or
+  /// /ajax/follow_latest/novel (novels). A separate section
+  /// from Home, which is Discovery (Okami 2026-12-10).
+  /// Followed has the site's three modes (Okami 2026-12-11):
+  /// /following (combined, ajax `mode=all`), /following?mode=safe
+  /// (only safe) and /following?mode=r18 (only NSFW) — the
+  /// ajax takes the same `mode`, which already flows from the
+  /// query: NSFW off appends `rating:s` (safe), NSFW on leaves
+  /// `all` (combined), the R-18 source forces `r18`. Only
+  /// `mode=all` is HAR-verified on the ajax
+  /// (pixiv-newest-followed.har); `safe`/`r18` there are by
+  /// analogy with the page params, to confirm on the phone.
+  final bool newestFollowed;
+
+  /// Novels kind only: Hot (`order:rank` + `type:reading`)
+  /// reads the novels ranking (`/ajax/ranking/novel`,
+  /// HAR pixiv-rankings-novel.har 2026-12-10) instead of
+  /// Discovery novels — Hot uses the ranking of the chip's
+  /// format (Okami 2026-12-11): image, video (ugoira) and
+  /// writing (novels) each have their own ranking.
+  final bool ranking;
 }
 
 /// Query token for a Pixiv favourite tag in Favorites:
@@ -758,9 +905,17 @@ String pixivFavouriteTagToken(String tag, {bool private = false}) =>
 
 /// Translates an e621-style tag query to a Pixiv request.
 ///
-/// - Empty: personalized Home (Latest works for you;
-///   discovery for guests). `order:rank` alone: daily
-///   ranking (Hot). HAR pixiv-home.har 2026-12-10.
+/// - Empty: Home is Discovery (`/ajax/discovery/artworks`,
+///   HAR pixiv-discovery.har 2026-12-10) for signed-in and
+///   guest alike — not the followed-users feed and not the
+///   index-base street mix (`POST /ajax/street/v2/main`,
+///   which does not show NSFW). In the R-18 source,
+///   Discovery reads `mode=r18`. `order:rank` alone: Hot —
+///   the daily ranking, combined with the daily R-18
+///   ranking when NSFW is on (Okami 2026-12-11; Pixiv
+///   keeps one ranking per mode, so they are interleaved,
+///   never a single mixed ranking). HAR pixiv-home.har
+///   2026-12-10.
 /// - `user:<id>` / `uploader:<id>`: that author's works. Pixiv
 ///   authors are numeric; a non-numeric name falls back to a
 ///   word search for the name.
@@ -787,7 +942,8 @@ String pixivFavouriteTagToken(String tag, {bool private = false}) =>
 ///   Popular (the R-18 home).
 /// - `pixiv:newest-by-users`: everyone's newest works
 ///   (/new_illust.php); `pixiv:newest-followed`: newest
-///   from followed users (the signed-in Home).
+///   from followed users (/following, /ajax/follow_latest)
+///   — a separate section, not Home.
 /// - Other terms join as search words (underscores become
 ///   spaces, `-term` stays an exclusion, `~` OR is dropped,
 ///   unknown metatags are dropped).
@@ -922,6 +1078,8 @@ PixivSearchQuery pixivSearchQuery(String tags, {bool r18Only = false}) {
       novelBookmarks: authorId == null && favId != null,
       r18Section: r18Section,
       newestByUsers: newestByUsers,
+      newestFollowed: newestFollowed,
+      ranking: orderRank,
     );
   }
   if (authorId != null && words.isEmpty) {
@@ -951,9 +1109,10 @@ PixivSearchQuery pixivSearchQuery(String tags, {bool r18Only = false}) {
     }
     if (newestFollowed) {
       return PixivSearchQuery(
-        kind: PixivQueryKind.home,
+        kind: PixivQueryKind.newestFollowed,
         mode: r18Only ? 'r18' : mode,
         workType: workType,
+        newestFollowed: true,
       );
     }
     if (r18Section == 'new' || r18Section == 'following') {
@@ -964,19 +1123,21 @@ PixivSearchQuery pixivSearchQuery(String tags, {bool r18Only = false}) {
         r18Section: r18Section,
       );
     }
-    if (!orderRank && !r18Ranking && !r18Only) {
+    if (orderRank || r18Ranking) {
       return PixivSearchQuery(
-        kind: PixivQueryKind.home,
-        mode: mode,
+        kind: PixivQueryKind.ranking,
         workType: workType,
-        topFeed: workType == 'manga' || workType == 'illust',
+        r18Ranking: r18Ranking || r18Only,
+        r18Section: r18Section,
       );
     }
+    // Home is Discovery (Okami 2026-12-10), for signed-in
+    // and guest alike; the R-18 source reads it with
+    // mode=r18. Following lives in its own section above.
     return PixivSearchQuery(
-      kind: PixivQueryKind.ranking,
+      kind: PixivQueryKind.home,
+      mode: r18Only ? 'r18' : mode,
       workType: workType,
-      r18Ranking: r18Ranking || r18Only,
-      r18Section: r18Section,
     );
   }
   return PixivSearchQuery(

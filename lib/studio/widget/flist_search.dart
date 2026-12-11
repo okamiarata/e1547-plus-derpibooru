@@ -165,9 +165,16 @@ class _FListSearchPageState extends State<FListSearchPage> {
         _autoSessionOffered = true;
         await _openSession();
       }
-    } on Object catch (e) {
+    } on Object {
+      // Never surface a raw exception (cast, format, …) to
+      // Okami; the parsers already name session problems.
       if (!mounted) return;
-      setState(() => _error = e.toString());
+      setState(
+        () => _error =
+            'F-List answered with an unreadable response. '
+            'Reconnect the F-List website session in '
+            'Characters sources and try again.',
+      );
     } finally {
       if (mounted) setState(() => _loading = false);
     }

@@ -148,6 +148,82 @@ void main() {
     expect(find.byType(RawImage), findsWidgets);
   });
 
+  testWidgets('a detail preview that will not load falls back to the '
+      'real file instead of a dead warning', (tester) async {
+    final Uint8List png = await pngOf(tester);
+    const String preview = 'https://t.furaffinity.net/67176439@600-1.jpg';
+    const String file =
+        'https://d.furaffinity.net/art/anhes/1/1.anhes_lion.jpg';
+    final SelectiveImageCacheManager images = SelectiveImageCacheManager(png, {
+      preview,
+    });
+
+    await tester.pumpWidget(
+      Provider<BaseCacheManager>.value(
+        value: images,
+        child: MaterialApp(
+          home: RawPostImageWidget(
+            post: samplePost(file: file, sample: preview, preview: preview),
+            size: PostImageSize.sample,
+          ),
+        ),
+      ),
+    );
+    // Retries of the preview (0.9s + 1.8s + 2.7s), then the
+    // fallback to the real file URL the page carries.
+    for (int i = 0; i < 8; i++) {
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+    }
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(images.requested, contains(file));
+    expect(find.byIcon(Icons.warning_amber_outlined), findsNothing);
+    expect(find.byType(RawImage), findsWidgets);
+  });
+
+  testWidgets('a file that will not load falls back to the preview', (
+    tester,
+  ) async {
+    final Uint8List png = await pngOf(tester);
+    // Different URLs from the test above: the global image
+    // cache would otherwise serve its successful load and
+    // this failure would never happen.
+    const String preview = 'https://t.furaffinity.net/67176440@600-1.jpg';
+    const String file =
+        'https://d.furaffinity.net/art/anhes/2/2.anhes_lion.jpg';
+    final SelectiveImageCacheManager images = SelectiveImageCacheManager(png, {
+      file,
+    });
+
+    await tester.pumpWidget(
+      Provider<BaseCacheManager>.value(
+        value: images,
+        child: MaterialApp(
+          home: RawPostImageWidget(
+            post: samplePost(file: file, sample: preview, preview: preview),
+            size: PostImageSize.file,
+          ),
+        ),
+      ),
+    );
+    for (int i = 0; i < 8; i++) {
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+    }
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(images.requested, contains(preview));
+    expect(find.byIcon(Icons.warning_amber_outlined), findsNothing);
+    expect(find.byType(RawImage), findsWidgets);
+  });
+
   testWidgets('shows no image for a post without files', (tester) async {
     await tester.pumpWidget(
       Provider<BaseCacheManager>.value(
@@ -214,6 +290,47 @@ class FlakyImageCacheManager implements BaseCacheManager {
       );
     }
     final file = MemoryFileSystem().file('flaky-${url.hashCode}.png')
+      ..writeAsBytesSync(bytes);
+    return Stream<FileResponse>.value(
+      FileInfo(file, FileSource.Cache, DateTime(9999), url),
+    );
+  }
+
+  @override
+  Future<void> removeFile(String url, {String? key}) async {
+    evicted.add(url);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('${invocation.memberName} only serves images');
+}
+
+/// Serves [bytes] for every URL except [failing], which always
+/// errors: one size's URL is dead while the other size serves
+/// (the FurAffinity detail preview vs the real file).
+class SelectiveImageCacheManager implements BaseCacheManager {
+  SelectiveImageCacheManager(this.bytes, this.failing);
+
+  final Uint8List bytes;
+  final Set<String> failing;
+  final List<String> requested = [];
+  final List<String> evicted = [];
+
+  @override
+  Stream<FileResponse> getFileStream(
+    String url, {
+    String? key,
+    Map<String, String>? headers,
+    bool? withProgress,
+  }) {
+    requested.add(url);
+    if (failing.contains(url)) {
+      return Stream<FileResponse>.error(
+        HttpException('404', uri: Uri.parse(url)),
+      );
+    }
+    final file = MemoryFileSystem().file('sel-${url.hashCode}.png')
       ..writeAsBytesSync(bytes);
     return Stream<FileResponse>.value(
       FileInfo(file, FileSource.Cache, DateTime(9999), url),

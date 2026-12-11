@@ -652,6 +652,37 @@ void main() {
       expect(isSoFurryPartialPost(posts.first), isFalse);
     });
 
+    test('list row folders register as detected pools', () {
+      // Likes/gallery rows carrying `folders` detect the pool
+      // without opening the detail, and the aggregate the
+      // Pools page lists contains it exactly once.
+      final Post post = soFurryPostFromItem({
+        'id': 'likedrow1',
+        'title': 'A liked page',
+        'type': 11,
+        'rating': 0,
+        'author': {'handle': 'undeadkitty13'},
+        'thumbUrl': 'https://sofurryfiles.com/thumb/likedrow1.webp',
+        'folders': [
+          {'id': 'carnalbeast', 'name': 'Carnal Beast'},
+        ],
+        'content': [
+          {
+            'displayUrl': 'https://sofurryfiles.com/likedrow1.png',
+            'extension': 'png',
+          },
+        ],
+      })!;
+      final SoFurryFolderPool folder = soFurryFoldersForPost(post.id).single;
+      expect(folder.title, 'Carnal Beast');
+      expect(folder.cover, contains('likedrow1'));
+      final List<SoFurryFolderPool> detected = soFurryDetectedFolderPools()
+          .where((pool) => pool.poolKey == folder.poolKey)
+          .toList();
+      expect(detected.length, 1);
+      expect(detected.single.username, 'undeadkitty13');
+    });
+
     test('devalue-packed detail unpacks', () {
       // Root references indices: submission map at 1, author
       // at 2, content list at 3, file at 4.

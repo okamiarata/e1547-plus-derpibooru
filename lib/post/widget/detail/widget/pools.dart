@@ -33,6 +33,69 @@ class PoolDisplay extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final Client client = context.watch<Client>();
+    if (isPixivHost(client.host)) {
+      // A multi-page Pixiv work is a pool (Okami 2026-12-11):
+      // the browser's Read view scrolls its pages
+      // continuously, and the app already has that reader in
+      // [SyntheticChainPoolPage] — no new Read button, the
+      // existing Pools section opens it, with the shared
+      // reader/grid toggle and About (Subscribe, NSFW/AI
+      // marks, Send to Comics). One detail + `/pages` fetch
+      // serves every page, chained in reading order; a page
+      // opened on its own pools to its parent the same way.
+      // This is any multi-image work, not only manga: a plain
+      // multi-image illustration (e.g. #153082651, 1/4 with
+      // "Show all" on the site, Okami 2026-12-11) appears as
+      // a pool too, as well as a post — never pool-only.
+      final int? rootId = post.relationships.children.isNotEmpty
+          ? post.id
+          : post.relationships.parentId;
+      if (rootId != null) {
+        final int pageCount = post.relationships.children.isNotEmpty
+            ? post.relationships.children.length + 1
+            : 0;
+        final String title = post.description.split('\n').first.trim().isEmpty
+            ? 'Pixiv artwork'
+            : post.description.split('\n').first.trim();
+        // Manga opens as a sliding reader; a multi-image
+        // illustration opens as an expandable grid with "Show
+        // all" (Okami 2026-12-11). The type comes from the
+        // parsers' illustType record; unknown (HTML fallbacks
+        // serve no illustType) reads as illustration, so its
+        // pages still unfold in the grid. Both open through
+        // the shared [openPixivMultiPagePool], also used by
+        // the Pools page search.
+        final bool isManga = pixivIllustTypeOf(rootId) == 1;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const RelationHeader(title: 'Pools'),
+            ListTile(
+              leading: _poolCover(
+                post.preview ?? post.sample,
+                kind: postMediaKind(post),
+              ),
+              title: Text(title, maxLines: 2),
+              subtitle: Text(
+                pageCount > 0
+                    ? '$pageCount pages · ${isManga ? 'Open pool' : 'Show all'}'
+                    : isManga
+                    ? 'Open pool'
+                    : 'Show all',
+              ),
+              trailing: const Icon(Icons.arrow_right),
+              onTap: () => openPixivMultiPagePool(
+                context,
+                client,
+                rootId: rootId,
+                title: title,
+              ),
+            ),
+            const Divider(),
+          ],
+        );
+      }
+    }
     if (isPhilomenaHost(client.host)) {
       // Philomena has no pools: a comic is a set of images sharing a
       // `comic:<name>` tag (a series, `series:<name>`), so the Pools
@@ -50,38 +113,73 @@ class PoolDisplay extends StatelessWidget {
         ],
       );
     }
-    if (isTailspaceHost(client.host) &&
-        post.sources.any((s) => s.contains('tailspace.com/c/'))) {
-      final Pool pool = tailspacePoolFromPost(post);
+    if (isTailspaceHost(client.host)) {
+      // Comics and artist collections are both pools (Okami,
+      // 2026-12-11): a post in a collection ("My Little Pony
+      // · 3 of 568", collection=13) shows its collection
+      // here, not only "tailspace post" and the artist.
+      final bool isComic = post.sources.any(
+        (s) => s.contains('tailspace.com/c/'),
+      );
+      final List<TailspaceCollectionPool> collections =
+          tailspaceCollectionsForPost(post.id);
+      if (!isComic && collections.isEmpty) {
+        return const SizedBox.shrink();
+      }
+      final Pool? pool = isComic ? tailspacePoolFromPost(post) : null;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const RelationHeader(title: 'Pools'),
-          ListTile(
-            leading: _poolCover(
-              post.preview ?? post.sample,
-              kind: postMediaKind(post),
-            ),
-            title: Text(pool.name, maxLines: 2),
-            subtitle: Text(
-              pool.postCount > 0
-                  ? '${pool.postCount} pages · Open pool'
-                  : 'Open pool',
-            ),
-            trailing: const Icon(Icons.arrow_right),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (context) => Provider<Client>.value(
-                  value: client,
-                  child: TailspacePoolReaderPage(
-                    pool: pool,
-                    cover: post.preview,
-                    url: post.sources.firstOrNull,
+          for (final TailspaceCollectionPool collection in collections)
+            ListTile(
+              leading: _poolCover(
+                collection.cover ?? post.preview ?? post.sample,
+                kind: postMediaKind(post),
+              ),
+              title: Text(collection.title, maxLines: 2),
+              subtitle: Text(
+                collection.count == null
+                    ? 'Collection pool · ${collection.artist}'
+                    : 'Collection pool · ${collection.count} posts · '
+                          '${collection.artist}',
+              ),
+              trailing: const Icon(Icons.arrow_right),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (context) => Provider<Client>.value(
+                    value: client,
+                    child: TailspaceCollectionPoolPage(pool: collection),
                   ),
                 ),
               ),
             ),
-          ),
+          if (pool != null)
+            ListTile(
+              leading: _poolCover(
+                post.preview ?? post.sample,
+                kind: postMediaKind(post),
+              ),
+              title: Text(pool.name, maxLines: 2),
+              subtitle: Text(
+                pool.postCount > 0
+                    ? '${pool.postCount} pages · Open pool'
+                    : 'Open pool',
+              ),
+              trailing: const Icon(Icons.arrow_right),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (context) => Provider<Client>.value(
+                    value: client,
+                    child: TailspacePoolReaderPage(
+                      pool: pool,
+                      cover: post.preview,
+                      url: post.sources.firstOrNull,
+                    ),
+                  ),
+                ),
+              ),
+            ),
           const Divider(),
         ],
       );

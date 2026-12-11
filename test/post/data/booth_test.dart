@@ -1,0 +1,230 @@
+import 'dart:convert';
+
+import 'package:e1547/app/data/link.dart';
+import 'package:e1547/identity/identity.dart';
+import 'package:e1547/post/post.dart';
+import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/data/tag_sync.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  group('parseBoothLink', () {
+    test('item, shop and search links', () {
+      expect(
+        parseBoothLink('https://booth.pm/en/items/5502722')?.itemId,
+        5502722,
+      );
+      expect(parseBoothLink('sake-n.booth.pm/items')?.shop, 'sake-n');
+      expect(
+        parseBoothLink('https://booth.pm/en/search/vroid?adult=include')?.query,
+        'vroid',
+      );
+      expect(parseBoothLink('https://example.com/@x'), isNull);
+    });
+
+    test('link parser resolves to Gallery post/user/search', () {
+      const parser = BoothLinkParser();
+      expect(parser.parse('https://booth.pm/en/items/111')?.id, 111);
+      expect(parser.parse('https://test.booth.pm/')?.id, 'test');
+      expect(parser.parse('https://booth.pm/en/search/dragon')?.query, {
+        'tags': 'dragon',
+      });
+    });
+  });
+
+  group('boothSearchQuery', () {
+    test('home, hot, keyword, shop and item', () {
+      expect(boothSearchQuery('').kind, BoothQueryKind.home);
+      expect(boothSearchQuery('order:rank').popular, isTrue);
+      // Display filters HAR: Popularity/New/Loves/Price.
+      expect(boothSearchQuery('order:loves').sort, 'wish_lists');
+      expect(
+        boothListingUrl(boothSearchQuery('order:price_asc'), page: 1),
+        contains('sort=price_asc'),
+      );
+      expect(
+        boothListingUrl(
+          boothSearchQuery('category:music_general order:price_desc'),
+          page: 1,
+        ),
+        allOf(
+          contains('/browse/Music%20(General)'),
+          contains('sort=price_desc'),
+        ),
+      );
+      expect(boothCategories, contains('Arts'));
+      expect(boothCanonicalCategory('3d props'), '3D Props');
+      expect(boothSearchQuery('dragon').keyword, 'dragon');
+      expect(boothSearchQuery('user:Sake-N').shop, 'sake-n');
+      expect(boothSearchQuery('id:111').itemId, 111);
+      expect(
+        boothListingUrl(boothSearchQuery('order:rank'), page: 2),
+        contains('sort=popularity'),
+      );
+      expect(
+        boothListingUrl(boothSearchQuery('user:sake-n'), page: 3),
+        'https://sake-n.booth.pm/items?page=3',
+      );
+    });
+  });
+
+  test('listing parses grid posts with yen price, shop and adult mark', () {
+    final posts = boothPostsFromHtml('''
+      <ul>
+        <li class="item-card l-card" data-product-id="111" data-product-brand="sake-n">
+          <a class="js-thumbnail-image item-card__thumbnail-image" data-original="https://booth.pximg.net/a.jpg" style="background-image: url(https://booth.pximg.net/a.jpg);" href="https://booth.pm/en/items/111"></a>
+          <div class="item-card__category"><a class="item-card__category-anchor" href="https://booth.pm/en/browse/Goods">Goods</a></div>
+          <div class="item-card__title"><a href="/en/items/111">Acrylic stand</a></div>
+          <a href="https://sake-n.booth.pm/"><img class="user-avatar" src="https://booth.pximg.net/avatar.jpg"><div class="item-card__shop-name">Sake Shop</div></a>
+          <div class="price">1,500 JPY</div>
+        </li>
+        <li class="item-card l-card" data-product-id="222" data-product-brand="fallback">
+          <a class="js-thumbnail-image" data-original="//booth.pximg.net/b.jpg" href="https://booth.pm/en/items/222"></a>
+          <div class="l-item-card-badge"><span class="badge adult">Adult</span></div>
+          <div class="item-card__title"><a href="/en/items/222">Doujinshi</a></div>
+          <div class="price">800 JPY</div>
+        </li>
+        <li class="item"><a href="/en/items/111">dupe</a></li>
+      </ul>
+      ''', shop: 'fallback');
+    expect(posts, hasLength(2));
+    expect(posts.first.id, 111);
+    expect(posts.first.uploaderName, 'sake-n');
+    expect(posts.first.description, contains('Price: 1,500 JPY'));
+    expect(posts.first.preview, 'https://booth.pximg.net/a.jpg');
+    expect(posts.first.description, contains('Category: Goods'));
+    expect(posts.first.description, contains('Sake Shop'));
+    expect(posts.first.sources.first, 'https://booth.pm/en/items/111');
+    expect(posts.first.rating, Rating.s);
+    expect(posts.last.rating, Rating.e);
+    expect(posts.last.uploaderName, 'fallback');
+    expect(posts.last.preview, 'https://booth.pximg.net/b.jpg');
+  });
+
+  test('detail parses title, price, shop and adult mark', () {
+    final post = boothPostFromDetailHtml('''
+      <html><head>
+        <meta property="og:title" content="Big Doujin">
+        <meta property="og:image" content="https://booth.pximg.net/c.jpg">
+        <meta property="og:description" content="A book.">
+      </head><body>
+        <a href="https://sake-n.booth.pm/">shop</a>
+        <span class="badge adult">Adult</span><div>2,200 JPY</div>
+      </body></html>
+      ''', id: 333);
+    expect(post.description, contains('Big Doujin'));
+    expect(post.description, contains('Price: 2,200 JPY'));
+    expect(post.uploaderName, 'sake-n');
+    expect(post.rating, Rating.e);
+    expect(post.preview, 'https://booth.pximg.net/c.jpg');
+  });
+
+  test('BOOTH item is a publication link (FANBOX body link)', () {
+    final parsed = parseCharacterPublicationLink(
+      'https://booth.pm/en/items/111',
+    );
+    expect(parsed?.kind, 'booth');
+    expect(parsed?.id, 111);
+    expect(parseCharacterPublicationLink('https://sake-n.booth.pm/'), isNull);
+  });
+
+  test('BOOTH is a Gallery preset, guest-only', () {
+    final preset = sourcePresets.where((p) => p.name == 'BOOTH').single;
+    expect(preset.host, 'https://booth.pm');
+    expect(preset.isBooth, isTrue);
+  });
+
+  test('adult switch, category, tag and account kinds (HAR)', () {
+    expect(
+      boothListingUrl(boothSearchQuery('rating:s'), page: 2),
+      'https://booth.pm/en/items?page=2&sort=new',
+    );
+    expect(
+      boothListingUrl(boothSearchQuery('rating:e'), page: 2),
+      contains('adult=only'),
+    );
+    expect(
+      boothListingUrl(boothSearchQuery(''), page: 2),
+      contains('adult=include'),
+    );
+    expect(
+      boothListingUrl(boothSearchQuery('type:music'), page: 1),
+      contains('/en/browse/Music'),
+    );
+    expect(
+      boothListingUrl(boothSearchQuery('furry tag:Original'), page: 2),
+      contains('tags%5B%5D=Original'),
+    );
+    expect(boothSearchQuery('fav:me').kind, BoothQueryKind.favorites);
+    expect(boothSearchQuery('following:me').kind, BoothQueryKind.following);
+    expect(boothSearchQuery('library:me').kind, BoothQueryKind.library);
+    expect(boothSearchQuery('history:me').kind, BoothQueryKind.history);
+  });
+
+  test('shop data-item JSON and wish/history item lists', () {
+    final item = {
+      'id': 8850274,
+      'name': 'Acrylic stand',
+      'price': '6,500 JPY',
+      'is_adult': false,
+      'category': {
+        'name': {'en': 'Acrylic Figure'},
+        'url': 'https://booth.pm/en/browse/Acrylic%20Figure',
+      },
+      'shop': {'name': 'Yamame BOOTH', 'url': 'https://yamame513.booth.pm/'},
+      'thumbnail_image_urls': ['https://booth.pximg.net/c.jpg'],
+      'music': null,
+    };
+    final posts = boothPostsFromHtml(
+      '<span class="shop-name-label">Yamame BOOTH</span>'
+      '<ul><li class="js-mount-point-shop-item-card"'
+      'data-item="${jsonEncode(item).replaceAll('"', '&quot;')}"></li></ul>',
+      shop: 'yamame513',
+    );
+    expect(posts.single.uploaderName, 'yamame513');
+    expect(posts.single.preview, 'https://booth.pximg.net/c.jpg');
+    final wish = boothPostsFromItemListJson({
+      'items': [item],
+      'pagination': {},
+    }, favorited: true);
+    expect(wish.single.isFavorited, isTrue);
+    expect(boothPostsFromItemListJson([item]).single.id, 8850274);
+  });
+
+  test('detail JSON: music sound, tracks, wish state', () {
+    final post = boothPostFromDetailJson({
+      'id': 6801491,
+      'name': 'Best Album',
+      'price': '1,500 JPY~',
+      'is_adult': false,
+      'published_at': '2025-04-18T19:34:06.000+09:00',
+      'description': 'Album.',
+      'wish_lists_count': 682,
+      'wished': true,
+      'category': {'name': 'Music (General)'},
+      'shop': {'name': '7uta.com SHOP', 'subdomain': '7uta-nayuta'},
+      'images': [
+        {'original': 'https://booth.pximg.net/cover.jpg'},
+      ],
+      'sound': {
+        'full_url': 'https://s6.booth.pm/x/full/a.mp3',
+        'short_url': 'https://s6.booth.pm/x/short/a.mp3',
+      },
+      'tracks': [
+        [
+          {'track_number': 1, 'title': 'Song', 'artist': 'nayuta'},
+        ],
+      ],
+      'tags': [
+        {'name': 'Original'},
+      ],
+    }, id: 6801491);
+    expect(post.ext, 'mp3');
+    expect(post.file, contains('/full/'));
+    expect(post.preview, 'https://booth.pximg.net/cover.jpg');
+    expect(post.uploaderName, '7uta-nayuta');
+    expect(post.favCount, 682);
+    expect(post.isFavorited, isTrue);
+    expect(post.description, contains('1. Song — nayuta'));
+  });
+}

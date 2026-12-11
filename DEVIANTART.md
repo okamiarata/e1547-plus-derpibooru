@@ -70,7 +70,8 @@ keeps working.
 
 | Query / page | Signed in | Guest |
 |---|---|---|
-| Empty (home) | `browse/deviantsyouwatch` (watched feed) | own gallery RSS, else empty |
+| Empty (home) | `browse/newest` (`q=`), falling back to `browse/popular` if it answers "Api endpoint not found." (Okami's phone, 2026-12-11) | new/general RSS |
+| Hot (`order:rank`) | `browse/deviantsyouwatch` (watched feed) | honest sign-in error |
 | `user:<name>` | `gallery/all` | gallery RSS |
 | `fav:<name>` / Favorites | `collections/all` | honest sign-in error |
 | `collection:<folderid>` | `collections/{folderid}` | honest sign-in error |

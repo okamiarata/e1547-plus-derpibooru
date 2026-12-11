@@ -1,0 +1,1010 @@
+/// BOOTH Gallery parsing: listing cards (`li.item-card` on
+/// the market listing, `li.item` on a shop page) and the item
+/// detail page, read as guest HTML. See shared booth.dart
+/// for the source contract. The card parser is the one first
+/// written for the short-lived BOOTH feed (2026-12-11),
+/// moved here when Okami placed BOOTH in Gallery instead;
+/// there is no second BOOTH parser.
+library;
+
+import 'dart:convert';
+
+import 'package:dio/dio.dart';
+import 'package:e1547/post/post.dart';
+import 'package:e1547/shared/shared.dart';
+import 'package:e1547/user/user.dart';
+import 'package:html/dom.dart';
+import 'package:html/parser.dart' show parse;
+
+class BoothException implements Exception {
+  const BoothException(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
+enum BoothQueryKind {
+  home,
+  search,
+  shop,
+  item,
+  category,
+  favorites,
+  following,
+  library,
+  history,
+}
+
+/// Every browse category served in HAR booth-categories
+/// (2026-12-11), canonical spelling for `category:`.
+const List<String> boothCategories = [
+  'Arts',
+  'Paintings, artworks (other)',
+  'Art',
+  'Primo Art',
+  'Sculptures, objects',
+  'Materials (Other)',
+  'Software',
+  'Background Images',
+  'Graphics',
+  'Books (Other)',
+  'Stickers',
+  'Manga',
+  'Acrylic Keychains',
+  '3D Props',
+  'Illustration & CG collections',
+  'Illustrations',
+  'Light Novels',
+  'Goods (Other)',
+  'Acrylic Figure',
+  'T-Shirts',
+  'Illustration (Other)',
+  'Wallpapers',
+  'Music (General)',
+  '3D Environments / World',
+  '3D Accessories',
+  '3D Textures',
+  'Keychains & Charms & Straps',
+  'Can Badge',
+  'Computer Games',
+  'Tabletop RPG',
+  'Tech Books',
+  'Plushies',
+  '3D Tools & Systems',
+  'Photos',
+  'Figures',
+  'Postcards',
+  'Cards (Other)',
+  '3D Clothing',
+  'Dolls',
+  '3D Models (Other)',
+  'Icons',
+  'Stationery',
+  'Background Music',
+  'Calendars',
+  '3D Characters',
+  'Posters',
+  'VRoid',
+  'Sound Effects',
+  'Tabletop Games',
+  'Tote bags',
+  'Glasses & Tumblers & Mugs',
+  'Music (Other)',
+  'Picture Books',
+  'Quiz',
+  'Animation',
+  'Earrings',
+  'Accessories (Other)',
+  'Voices',
+  'Parkas',
+  'Photobooks',
+  '3D Motion & Animation',
+  'Tapestries',
+  'Acrylic Block',
+  'clear_file_folder',
+  'Towels',
+  'Murder Mystery Games',
+  'Fonts',
+  'Travel',
+  'Vocaloid',
+  'iPhone Cases',
+  'Pouch',
+  'Game Music',
+  'sweatshirt',
+  'Essays',
+  'Body-pillow Covers',
+  'Cosplay Photos',
+  'Game-related Items',
+  'Cushions & Covers',
+  'Cosplay (Other)',
+  'Hardware & Gadget',
+  'Puzzle',
+  'Necklaces',
+  '3D Hair',
+  'Fashion (Other)',
+  'Coasters',
+  'Bracelets',
+  'Audio Goods (Other)',
+  'Criticism',
+  'Graphics (3D)',
+  '4-panel Comics',
+  'Hair Accessories',
+  'Poetry & Haiku & Tanka',
+  'Mousepad',
+  'Hats &  Caps',
+  'Playmats',
+  'Eyeglass cleaning cloths',
+  'Live-action works',
+  'Masking Tape',
+  'Bags',
+  'Commuter pass',
+  'Magnets',
+  'Cooking & Gourmet',
+  'Mirrors',
+  'Blankets',
+  'Logos',
+  'Tutorials',
+  'Crafts',
+  'sacoche',
+  'Acrylic Badge',
+  'Pin Badge',
+  'History',
+  'ASMR',
+  'Drama CDs',
+  'Card Sleeves',
+  'Badges',
+  'Brooches',
+  'Clocks',
+  '3D Shoes',
+  'Mobile Batteries',
+  'Ring Grip',
+  'Card cases',
+  'Smartphone Stand',
+  'Pendants',
+  'Smartphone Cases',
+  'Pillow Cover',
+  'Pen Case',
+  '3DCG',
+  'Cosplay Outfits',
+  'Woodcuts',
+  'Cosplay Accessories',
+  'Pencil Board',
+  'Cosplay CDs',
+  'Stamping Mat',
+  'Seal Case',
+  'Tights',
+  'Cosplay Videos',
+  'Folding screen',
+  'Laminated Cards',
+];
+
+String boothCanonicalCategory(String name) {
+  final String key = name
+      .toLowerCase()
+      .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+      .trim();
+  for (final String category in boothCategories) {
+    if (category.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim() ==
+        key) {
+      return category;
+    }
+  }
+  return name;
+}
+
+class BoothSearchQuery {
+  const BoothSearchQuery({
+    required this.kind,
+    this.keyword = '',
+    this.shop,
+    this.itemId,
+    this.rating,
+    this.popular = false,
+    this.sort = 'new',
+    this.category,
+    this.tags = const [],
+  });
+  final BoothQueryKind kind;
+  final String keyword;
+  final String? shop;
+  final int? itemId;
+  final String? rating;
+  final bool popular;
+  final String sort;
+  final String? category;
+  final List<String> tags;
+}
+
+/// Gallery query translation: empty is the newest listing,
+/// `order:rank` the popularity listing (Hot), plain words a
+/// keyword search, `user:`/`artist:`/`shop:` that creator's
+/// shop, `id:` one item, `rating:s|e` a local filter.
+BoothSearchQuery boothSearchQuery(String tags) {
+  String? shop;
+  int? itemId;
+  String? rating;
+  bool popular = false;
+  String sort = 'new';
+  String? category;
+  bool favorites = false;
+  bool following = false;
+  bool library = false;
+  bool history = false;
+  final List<String> boothTags = [];
+  final List<String> words = [];
+  for (final String raw in tags.trim().split(RegExp(r'\s+'))) {
+    if (raw.isEmpty) continue;
+    String token = raw.trim();
+    if (token.startsWith('~')) token = token.substring(1);
+    if (token.isEmpty) continue;
+    final String lower = token.toLowerCase();
+    if (lower.startsWith('user:') ||
+        lower.startsWith('artist:') ||
+        lower.startsWith('shop:') ||
+        lower.startsWith('uploader:')) {
+      final String name = token
+          .substring(token.indexOf(':') + 1)
+          .replaceFirst('@', '')
+          .replaceAll('.booth.pm', '')
+          .trim()
+          .toLowerCase();
+      if (isBoothShopName(name)) shop = name;
+    } else if (lower.startsWith('id:')) {
+      itemId = int.tryParse(token.substring(3));
+    } else if (lower.startsWith('order:') || lower.startsWith('sort:')) {
+      // Display filters (HAR booth-display-filters):
+      // Popularity / New / Sort by Loves / Price high-low.
+      sort = switch (lower.substring(lower.indexOf(':') + 1)) {
+        'rank' || 'score' || 'popularity' || 'popular' => 'popularity',
+        'loves' || 'wish_lists' || 'wishlists' || 'favcount' => 'wish_lists',
+        'price_desc' || 'price_high' || '-price' => 'price_desc',
+        'price_asc' || 'price_low' || 'price' => 'price_asc',
+        _ => 'new',
+      };
+      popular = sort == 'popularity';
+    } else if (lower == 'rating:s' || lower == '-rating:e') {
+      rating = 's';
+    } else if (lower == 'rating:e') {
+      rating = 'e';
+    } else if (lower.startsWith('fav:')) {
+      // Favorites = the signed-in wish list (HAR
+      // booth-my-likes: wish_list_name_items.json). Only
+      // your own list exists; the name is ignored.
+      favorites = true;
+    } else if (lower == 'following:' || lower == 'following:me') {
+      following = true;
+    } else if (lower == 'library:' || lower == 'library:me') {
+      library = true;
+    } else if (lower == 'history:' || lower == 'history:me') {
+      history = true;
+    } else if (lower.startsWith('category:')) {
+      category = boothCanonicalCategory(
+        token.substring(token.indexOf(':') + 1).replaceAll('_', ' ').trim(),
+      );
+    } else if (lower.startsWith('type:')) {
+      // Existing Gallery chips onto BOOTH browse categories
+      // (HAR: Comics/Illustration/Novels & Books/Goods;
+      // Music parent of Music (General)). No new category.
+      category = switch (lower.substring(5)) {
+        'image' => 'Illustration',
+        'music' => 'Music',
+        'reading' => 'Novels & Books',
+        'comics' || 'manga' => 'Comics',
+        'goods' => 'Goods',
+        _ => category,
+      };
+    } else if (lower.startsWith('tag:')) {
+      final String tag = token.substring(4).replaceAll('_', ' ').trim();
+      if (tag.isNotEmpty) boothTags.add(tag);
+    } else if (!lower.contains(':')) {
+      words.add(token);
+    }
+  }
+  if (favorites) {
+    return BoothSearchQuery(kind: BoothQueryKind.favorites, rating: rating);
+  }
+  if (following) {
+    return BoothSearchQuery(kind: BoothQueryKind.following, rating: rating);
+  }
+  if (library) {
+    return BoothSearchQuery(kind: BoothQueryKind.library, rating: rating);
+  }
+  if (history) {
+    return BoothSearchQuery(kind: BoothQueryKind.history, rating: rating);
+  }
+  if (itemId != null && itemId > 0) {
+    return BoothSearchQuery(
+      kind: BoothQueryKind.item,
+      itemId: itemId,
+      rating: rating,
+    );
+  }
+  if (shop != null) {
+    return BoothSearchQuery(
+      kind: BoothQueryKind.shop,
+      shop: shop,
+      keyword: words.join(' '),
+      rating: rating,
+      tags: boothTags,
+    );
+  }
+  if (category != null && category.isNotEmpty) {
+    return BoothSearchQuery(
+      kind: BoothQueryKind.category,
+      keyword: words.join(' '),
+      rating: rating,
+      popular: popular,
+      sort: sort,
+      category: category,
+      tags: boothTags,
+    );
+  }
+  if (words.isEmpty) {
+    return BoothSearchQuery(
+      kind: BoothQueryKind.home,
+      rating: rating,
+      popular: popular,
+      sort: sort,
+      tags: boothTags,
+    );
+  }
+  return BoothSearchQuery(
+    kind: BoothQueryKind.search,
+    keyword: words.join(' '),
+    rating: rating,
+    popular: popular,
+    tags: boothTags,
+  );
+}
+
+String boothListingUrl(BoothSearchQuery query, {required int page}) {
+  // HAR adult switch: safe omits it, mixed is
+  // adult=include, adult-only is adult=only. The app NSFW
+  // switch arrives as rating:s (danbooruSafeOnlyTags-style
+  // local policy / explicit token), never written to the
+  // BOOTH account.
+  final String adult = switch (query.rating) {
+    's' => '',
+    'e' => '&adult=only',
+    _ => '&adult=include',
+  };
+  final String tags = query.tags
+      .map((tag) => '&tags%5B%5D=${Uri.encodeComponent(tag)}')
+      .join();
+  final String sort = query.sort;
+  return switch (query.kind) {
+    BoothQueryKind.shop => boothShopItemsUrl(query.shop!, page: page),
+    BoothQueryKind.category =>
+      '$boothBaseUrl/en/browse/${Uri.encodeComponent(query.category!)}'
+          '?page=$page&sort=$sort$adult$tags',
+    BoothQueryKind.search =>
+      '$boothBaseUrl/en/search/${Uri.encodeComponent(query.keyword)}'
+          '?page=$page&sort=$sort$adult$tags',
+    BoothQueryKind.favorites =>
+      'https://accounts.booth.pm/wish_list_name_items.json?page=$page',
+    BoothQueryKind.following => 'https://accounts.booth.pm/following',
+    BoothQueryKind.library => 'https://accounts.booth.pm/library',
+    BoothQueryKind.history => '$boothBaseUrl/history.json',
+    _ => '$boothBaseUrl/en/items?page=$page&sort=$sort$adult$tags',
+  };
+}
+
+String _extensionOf(String? url) {
+  final String path = Uri.tryParse(url ?? '')?.path.toLowerCase() ?? '';
+  final int dot = path.lastIndexOf('.');
+  if (dot < 0) return 'jpg';
+  final String ext = path.substring(dot + 1);
+  return RegExp(r'^[a-z0-9]{2,5}$').hasMatch(ext) ? ext : 'jpg';
+}
+
+Post _boothPost({
+  required int id,
+  required String title,
+  required String? cover,
+  required String price,
+  required String shop,
+  required String shopName,
+  required bool adult,
+  String extra = '',
+  String? file,
+  String? category,
+  List<String> itemTags = const [],
+  int favCount = 0,
+  bool isFavorited = false,
+  DateTime? createdAt,
+}) {
+  final String description = [
+    title,
+    if (price.isNotEmpty) 'Price: $price',
+    if (shopName.isNotEmpty) 'Shop: $shopName',
+    if (shop.isNotEmpty) 'Shop: ${boothShopUrl(shop)}',
+    if (category != null && category.isNotEmpty) 'Category: $category',
+    if (extra.isNotEmpty) extra,
+    'Buy on BOOTH (manual checkout${adult ? ', adult item' : ''}): ${boothItemUrl(id)}',
+  ].join('\n');
+  return Post(
+    id: id,
+    file: file ?? cover,
+    sample: cover,
+    preview: cover,
+    width: 0,
+    height: 0,
+    ext: _extensionOf(file ?? cover),
+    size: 0,
+    variants: null,
+    tags: {
+      'general': [
+        if (adult) 'adult',
+        'booth_item',
+        if (category != null && category.isNotEmpty)
+          category.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '_'),
+        ...itemTags.map(
+          (tag) => tag.toLowerCase().replaceAll(RegExp(r'\s+'), '_'),
+        ),
+      ],
+      if (shop.isNotEmpty) 'artist': [shop],
+    },
+    uploaderId: 0,
+    uploaderName: shop.isEmpty ? null : shop,
+    createdAt: createdAt ?? DateTime.fromMillisecondsSinceEpoch(0),
+    updatedAt: null,
+    score: 0,
+    vote: null,
+    isDeleted: false,
+    rating: adult ? Rating.e : Rating.s,
+    favCount: favCount,
+    isFavorited: isFavorited,
+    commentCount: 0,
+    description: description,
+    sources: [boothItemUrl(id), if (shop.isNotEmpty) boothShopUrl(shop)],
+    pools: const [],
+    relationships: const Relationships(
+      parentId: null,
+      hasChildren: false,
+      hasActiveChildren: null,
+      children: [],
+    ),
+  );
+}
+
+/// One item object as served in shop `data-item` JSON, the
+/// wish-list/history JSON lists and related-items payloads
+/// (HAR 2026-12-11): id, name, price, is_adult, category,
+/// shop {name,url,thumbnail_url}, thumbnail_image_urls,
+/// music. Returns null for a malformed entry.
+Post? boothPostFromItemJson(Object? raw, {bool favorited = false}) {
+  if (raw is! Map) return null;
+  final Map<dynamic, dynamic> item = raw;
+  final int? id = (item['id'] as num?)?.toInt();
+  if (id == null || id <= 0) return null;
+  final Map<dynamic, dynamic> shopMap = item['shop'] is Map
+      ? item['shop'] as Map
+      : const {};
+  String shop = '';
+  final BoothLink? shopLink = parseBoothLink(shopMap['url']?.toString() ?? '');
+  if (shopLink?.kind == 'shop') shop = shopLink!.shop!;
+  final List<dynamic> thumbs = item['thumbnail_image_urls'] is List
+      ? item['thumbnail_image_urls'] as List
+      : const [];
+  final String? cover = thumbs.isEmpty ? null : thumbs.first.toString();
+  final Map<dynamic, dynamic> categoryMap = item['category'] is Map
+      ? item['category'] as Map
+      : const {};
+  final Object? categoryName = categoryMap['name'];
+  final String category = categoryName is Map
+      ? (categoryName['en']?.toString() ?? '')
+      : (categoryName?.toString() ?? '');
+  final bool adult = item['is_adult'] == true;
+  final bool music = item['music'] != null;
+  return _boothPost(
+    id: id,
+    title: item['name']?.toString() ?? 'BOOTH item $id',
+    cover: cover,
+    price: item['price']?.toString() ?? '',
+    shop: shop,
+    shopName: shopMap['name']?.toString() ?? '',
+    adult: adult,
+    category: category,
+    extra: music ? 'Music item: open it for the audio preview.' : '',
+    isFavorited: favorited,
+  );
+}
+
+/// Item list JSON: wish list (`{items:[...],pagination}`),
+/// history (bare list) and related items share the item
+/// object above.
+List<Post> boothPostsFromItemListJson(Object? raw, {bool favorited = false}) {
+  final List<dynamic> items = switch (raw) {
+    final List<dynamic> list => list,
+    final Map<dynamic, dynamic> map when map['items'] is List =>
+      map['items'] as List,
+    _ => const [],
+  };
+  final Set<int> seen = {};
+  return [
+    for (final Object? item in items)
+      if (boothPostFromItemJson(item, favorited: favorited) case final Post post
+          when seen.add(post.id))
+        post,
+  ];
+}
+
+/// Parses one BOOTH listing page into grid posts in served
+/// order. Market/search/category cards are `li.item-card`
+/// with the cover as a background/`data-original` anchor
+/// (the only `<img>` is the shop avatar — never the cover,
+/// HAR 2026-12-11) and a `badge adult` mark; shop pages
+/// serve `li.js-mount-point-shop-item-card` with the whole
+/// item as `data-item` JSON. [shop] is the shop being
+/// listed, when known.
+List<Post> boothPostsFromHtml(String html, {String? shop}) {
+  final Document document = parse(html);
+  final String pageShopName =
+      document.querySelector('.shop-name-label')?.text.trim() ??
+      document.querySelector('div.shop-name > span')?.text.trim() ??
+      '';
+  final List<Post> posts = [];
+  final Set<int> seen = {};
+  for (final Element card in document.querySelectorAll(
+    'li.js-mount-point-shop-item-card[data-item]',
+  )) {
+    try {
+      final Post? post = boothPostFromItemJson(
+        jsonDecode(card.attributes['data-item'] ?? ''),
+      );
+      if (post != null && seen.add(post.id)) posts.add(post);
+    } on Object {
+      continue;
+    }
+  }
+  for (final Element card in document.querySelectorAll(
+    'li.item-card, li.item',
+  )) {
+    final Element? anchor = card.querySelector('a[href*="/items/"]');
+    final String href = anchor?.attributes['href']?.trim() ?? '';
+    final int? id =
+        int.tryParse(card.attributes['data-product-id'] ?? '') ??
+        int.tryParse(
+          Uri.tryParse(
+                href,
+              )?.pathSegments.where((s) => s.isNotEmpty).lastOrNull ??
+              '',
+        );
+    if (id == null || id <= 0 || !seen.add(id)) continue;
+    final Element? thumb = card.querySelector(
+      '.item-card__thumbnail-image, a[data-original]',
+    );
+    String? cover =
+        thumb?.attributes['data-original'] ??
+        RegExp(
+          r'url\(([^)]+)\)',
+        ).firstMatch(thumb?.attributes['style'] ?? '')?.group(1);
+    if (cover == null || cover.isEmpty) {
+      // Legacy card shape only: an img that is not the shop
+      // avatar.
+      for (final Element image in card.querySelectorAll('img')) {
+        final String classes = image.classes.join(' ');
+        if (classes.contains('user-avatar') || classes.contains('shop')) {
+          continue;
+        }
+        cover = image.attributes['src'] ?? image.attributes['data-src'];
+        if (cover != null && cover.isNotEmpty) break;
+      }
+    }
+    if (cover != null && cover.startsWith('//')) cover = 'https:$cover';
+    String title =
+        card.querySelector('.item-card__title a')?.text.trim() ??
+        card.querySelector('.item-name')?.text.trim() ??
+        card.attributes['data-product-name']?.trim() ??
+        '';
+    final String price =
+        card
+            .querySelector('.price')
+            ?.text
+            .trim()
+            .replaceAll(RegExp(r'\s+'), ' ') ??
+        '';
+    String cardShop = card.attributes['data-product-brand']?.trim() ?? '';
+    if (cardShop.isEmpty) {
+      for (final Element link in card.querySelectorAll('a[href]')) {
+        final BoothLink? parsed = parseBoothLink(link.attributes['href'] ?? '');
+        if (parsed?.kind == 'shop') {
+          cardShop = parsed!.shop!;
+          break;
+        }
+      }
+    }
+    if (cardShop.isEmpty) cardShop = shop ?? '';
+    final String shopName =
+        card.querySelector('.item-card__shop-name')?.text.trim() ??
+        pageShopName;
+    final String category =
+        card.querySelector('.item-card__category-anchor')?.text.trim() ?? '';
+    final bool adult = card.querySelector('.badge.adult, div.adult') != null;
+    posts.add(
+      _boothPost(
+        id: id,
+        title: title.isEmpty ? 'BOOTH item $id' : title,
+        cover: (cover == null || cover.isEmpty) ? null : cover,
+        price: price,
+        shop: cardShop.toLowerCase(),
+        shopName: shopName,
+        adult: adult,
+        category: category,
+      ),
+    );
+  }
+  return posts;
+}
+
+/// Item detail from `/en/items/<id>.json` (HAR open-post +
+/// music-post): name, price, shop subdomain, is_adult,
+/// published_at, description, tags, category, images,
+/// wish count/state and, for music, `sound` preview mp3 +
+/// track list. The audio file is the post file (cover as
+/// preview) so the shared audio viewer plays it.
+Post boothPostFromDetailJson(Object? raw, {required int id, Post? listPost}) {
+  final Map<dynamic, dynamic> item = raw is Map ? raw : const {};
+  final Map<dynamic, dynamic> shopMap = item['shop'] is Map
+      ? item['shop'] as Map
+      : const {};
+  final String shop =
+      shopMap['subdomain']?.toString() ?? listPost?.uploaderName ?? '';
+  final List<dynamic> images = item['images'] is List
+      ? item['images'] as List
+      : const [];
+  String? cover;
+  if (images.isNotEmpty && images.first is Map) {
+    cover = (images.first as Map)['original']?.toString();
+  }
+  final Map<dynamic, dynamic> sound = item['sound'] is Map
+      ? item['sound'] as Map
+      : const {};
+  final String? audio =
+      sound['full_url']?.toString() ?? sound['short_url']?.toString();
+  final List<String> trackLines = [];
+  if (item['tracks'] is List) {
+    for (final Object? disc in item['tracks'] as List) {
+      if (disc is List) {
+        for (final Object? track in disc) {
+          if (track is Map) {
+            trackLines.add(
+              '${track['track_number']}. ${track['title']}'
+              '${track['artist'] != null ? ' — ${track['artist']}' : ''}',
+            );
+          }
+        }
+      }
+    }
+  }
+  final Map<dynamic, dynamic> categoryMap = item['category'] is Map
+      ? item['category'] as Map
+      : const {};
+  final List<String> tags = [
+    if (item['tags'] is List)
+      for (final Object? tag in item['tags'] as List)
+        if (tag is Map && tag['name'] != null) tag['name'].toString(),
+  ];
+  final String description = (item['description']?.toString() ?? '')
+      .replaceAll(RegExp(r'<[^>]+>'), '')
+      .trim();
+  return _boothPost(
+    id: id,
+    title: item['name']?.toString() ?? 'BOOTH item $id',
+    cover: cover ?? listPost?.preview,
+    file: (audio == null || audio.isEmpty) ? null : audio,
+    price: item['price']?.toString() ?? '',
+    shop: shop,
+    shopName: shopMap['name']?.toString() ?? '',
+    adult: item['is_adult'] == true || listPost?.rating == Rating.e,
+    category: categoryMap['name']?.toString(),
+    itemTags: tags,
+    favCount: (item['wish_lists_count'] as num?)?.toInt() ?? 0,
+    isFavorited: item['wished'] == true,
+    createdAt: DateTime.tryParse(item['published_at']?.toString() ?? ''),
+    extra: [
+      if (description.isNotEmpty) description,
+      if (trackLines.isNotEmpty) 'Tracks:\n${trackLines.join('\n')}',
+      if (item['shipping_info'] != null) 'Shipping: ${item['shipping_info']}',
+      if (item['is_sold_out'] == true) 'Sold out.',
+    ].join('\n\n'),
+  );
+}
+
+/// One BOOTH item detail page as a post, merged onto the
+/// listed card when there is one (its shop/price survive).
+/// Fallback when the detail JSON does not answer.
+Post boothPostFromDetailHtml(String html, {required int id, Post? listPost}) {
+  final Document document = parse(html);
+  String meta(String property) =>
+      document
+          .querySelector('meta[property="$property"]')
+          ?.attributes['content']
+          ?.trim() ??
+      '';
+  String title = meta('og:title');
+  if (title.isEmpty) {
+    title = document.querySelector('h1')?.text.trim() ?? '';
+  }
+  if (title.isEmpty) title = document.querySelector('title')?.text.trim() ?? '';
+  String? cover = meta('og:image');
+  if (cover.isEmpty) cover = listPost?.preview;
+  if (cover != null && cover.startsWith('//')) cover = 'https:$cover';
+  final String price =
+      RegExp(r'[\d,]+\s?JPY').firstMatch(document.body?.text ?? '')?.group(0) ??
+      '';
+  String shop = listPost?.uploaderName ?? '';
+  if (shop.isEmpty) {
+    for (final Element link in document.querySelectorAll('a[href]')) {
+      final BoothLink? parsed = parseBoothLink(link.attributes['href'] ?? '');
+      if (parsed?.kind == 'shop') {
+        shop = parsed!.shop!;
+        break;
+      }
+    }
+  }
+  final bool adult =
+      document.querySelector('.badge.adult') != null ||
+      listPost?.rating == Rating.e;
+  final Post post = _boothPost(
+    id: id,
+    title: title.isEmpty ? 'BOOTH item $id' : title,
+    cover: (cover == null || cover.isEmpty) ? listPost?.preview : cover,
+    price: price,
+    shop: shop,
+    shopName: '',
+    adult: adult,
+    extra: meta('og:description'),
+  );
+  if (listPost != null && price.isEmpty) {
+    return post.copyWith(description: listPost.description);
+  }
+  return post;
+}
+
+/// Shops followed by the signed-in account
+/// (`accounts.booth.pm/following`, HAR my-follows): shop
+/// links with their newest item links. Returned as posts
+/// of those items so Following is a grid; the shop itself
+/// stays selectable on each post.
+List<Post> boothPostsFromFollowingHtml(String html) {
+  final Document document = parse(html);
+  final Set<int> seen = {};
+  final List<Post> posts = [];
+  String currentShop = '';
+  String currentName = '';
+  for (final Element link in document.querySelectorAll('a[href]')) {
+    final String href = link.attributes['href'] ?? '';
+    final BoothLink? parsed = parseBoothLink(href);
+    if (parsed?.kind == 'shop') {
+      currentShop = parsed!.shop!;
+      final String text = link.text.trim();
+      if (text.isNotEmpty) currentName = text;
+      continue;
+    }
+    if (parsed?.kind == 'item' && parsed!.itemId != null) {
+      if (!seen.add(parsed.itemId!)) continue;
+      final Element? image = link.querySelector('img');
+      String? cover = image?.attributes['src'] ?? image?.attributes['data-src'];
+      if (cover != null && cover.startsWith('//')) cover = 'https:$cover';
+      posts.add(
+        _boothPost(
+          id: parsed.itemId!,
+          title: image?.attributes['alt']?.trim().isNotEmpty == true
+              ? image!.attributes['alt']!.trim()
+              : 'BOOTH item ${parsed.itemId}',
+          cover: cover,
+          price: '',
+          shop: currentShop,
+          shopName: currentName,
+          adult: false,
+        ),
+      );
+    }
+  }
+  return posts;
+}
+
+/// Library (`accounts.booth.pm/library`, HAR my-library):
+/// bought/gift/free-download items. The captured library
+/// was empty ("You have no downloadable items yet") and
+/// served no item list JSON, so only item links present in
+/// the HTML are read; empty stays honestly empty.
+List<Post> boothPostsFromLibraryHtml(String html) =>
+    boothPostsFromFollowingHtml(html);
+
+/// The shop as a user, from its shop page (name label +
+/// items). Avatar is not carried by User; name only.
+User? boothUserFromShopHtml(String html, {required String shop}) {
+  final Document document = parse(html);
+  final String name =
+      document.querySelector('.shop-name-label')?.text.trim() ??
+      document.querySelector('div.shop-name > span')?.text.trim() ??
+      '';
+  final bool hasItems =
+      document.querySelector(
+        'li.js-mount-point-shop-item-card, li.item-card, li.item',
+      ) !=
+      null;
+  if (name.isEmpty && !hasItems) return null;
+  return User(
+    id: 0,
+    name: shop,
+    avatarId: null,
+    about: UserAbout(
+      bio: [if (name.isNotEmpty) name, boothShopUrl(shop)].join('\n'),
+      comission: null,
+    ),
+    stats: const UserStats(
+      createdAt: null,
+      levelString: 'BOOTH shop',
+      favoriteCount: null,
+      postUpdateCount: null,
+      postUploadCount: null,
+      forumPostCount: null,
+      commentCount: null,
+      poolUpdateCount: null,
+      artistUpdateCount: null,
+      wikiUpdateCount: null,
+      noteUpdateCount: null,
+      uploadKarma: null,
+      uploadSlots: null,
+      positiveFeedbackCount: null,
+      neutralFeedbackCount: null,
+      negativeFeedbackCount: null,
+    ),
+  );
+}
+
+bool isBoothPartialPost(Post post) =>
+    post.createdAt.millisecondsSinceEpoch == 0 && post.width == 0;
+
+/// Guest HTML GET for BOOTH pages, with readable errors.
+Future<String> boothHtmlGet(
+  Dio dio,
+  String url, {
+  CancelToken? cancelToken,
+}) async {
+  final Response response;
+  try {
+    response = await dio.get(
+      url,
+      cancelToken: cancelToken,
+      options: Options(
+        responseType: ResponseType.plain,
+        headers: const {
+          'Accept-Language': 'en',
+          'Accept': 'text/html,application/json',
+        },
+        validateStatus: (status) => status != null && status < 500,
+      ),
+    );
+  } on DioException catch (e) {
+    final int? status = e.response?.statusCode;
+    throw BoothException(
+      'Could not reach BOOTH'
+      '${status != null ? ' (HTTP $status)' : ''}. '
+      'Check your connection and try again.',
+    );
+  }
+  if (response.statusCode != 200) {
+    throw BoothException(
+      'BOOTH served no page for $url '
+      '(HTTP ${response.statusCode}). The shop or item may '
+      'not exist.',
+    );
+  }
+  return response.data?.toString() ?? '';
+}
+
+/// JSON GET for BOOTH item/wish/history payloads, with the
+/// shared Pixiv-family session cookie filtered to booth.pm
+/// hosts by the Dio interceptor. Readable errors; a login
+/// redirect/HTML answer is named as a session problem.
+Future<Object?> boothJsonGet(
+  Dio dio,
+  String url, {
+  CancelToken? cancelToken,
+}) async {
+  final String body = await boothHtmlGet(dio, url, cancelToken: cancelToken);
+  try {
+    return jsonDecode(body);
+  } on Object {
+    throw const BoothException(
+      'BOOTH did not answer with data. If this needs your '
+      'account, reconnect the Pixiv session opening BOOTH '
+      'during capture, then try again.',
+    );
+  }
+}
+
+/// CSRF token from a BOOTH page meta (never logged).
+String? boothCsrfToken(String html) =>
+    RegExp(
+      r'<meta[^>]*name="csrf-token"[^>]*content="([^"]+)"',
+    ).firstMatch(html)?.group(1) ??
+    RegExp(
+      r'<meta[^>]*content="([^"]+)"[^>]*name="csrf-token"',
+    ).firstMatch(html)?.group(1);
+
+/// Add to the BOOTH wish list — the heart (HAR open-post:
+/// POST /items/<id>/wish_list with x-csrf-token from the
+/// item page, answering {wish_lists_count, wished}). Only
+/// the add direction is captured; removal is not guessed.
+Future<({int count, bool wished})> boothAddToWishList(
+  Dio dio,
+  int id, {
+  CancelToken? cancelToken,
+}) async {
+  final String html = await boothHtmlGet(
+    dio,
+    boothItemUrl(id),
+    cancelToken: cancelToken,
+  );
+  final String? csrf = boothCsrfToken(html);
+  if (csrf == null) {
+    throw const BoothException(
+      'BOOTH wish list needs sign-in. Reconnect the Pixiv '
+      'session opening BOOTH during capture, then try again.',
+    );
+  }
+  try {
+    final Response response = await dio.post(
+      '$boothBaseUrl/items/$id/wish_list',
+      cancelToken: cancelToken,
+      options: Options(
+        responseType: ResponseType.plain,
+        headers: {
+          'Accept': 'application/json',
+          'X-CSRF-Token': csrf,
+          'Referer': boothItemUrl(id),
+        },
+        validateStatus: (status) => status != null && status < 500,
+      ),
+    );
+    if (response.statusCode != 200) {
+      throw BoothException(
+        'BOOTH wish list did not answer (HTTP '
+        '${response.statusCode}). Reconnect the Pixiv '
+        'session opening BOOTH during capture.',
+      );
+    }
+    final Object? decoded = jsonDecode(response.data?.toString() ?? '');
+    if (decoded is Map) {
+      return (
+        count: (decoded['wish_lists_count'] as num?)?.toInt() ?? 0,
+        wished: decoded['wished'] == true,
+      );
+    }
+  } on BoothException {
+    rethrow;
+  } on Object {
+    throw const BoothException(
+      'BOOTH wish list did not answer. Reconnect the Pixiv '
+      'session opening BOOTH during capture.',
+    );
+  }
+  throw const BoothException('BOOTH wish list did not answer.');
+}
+
+/// One BOOTH item by its link, for the shared publication
+/// resolver: a BOOTH link inside a FANBOX post (or anywhere
+/// inline) opens the Gallery detail, and Browse there is
+/// how the user reaches BOOTH in the browser if they like
+/// the item (Okami 2026-12-11).
+Future<Post?> fetchBoothPostByLink(Dio dio, String link) async {
+  final BoothLink? parsed = parseBoothLink(link);
+  if (parsed == null || parsed.kind != 'item' || parsed.itemId == null) {
+    return null;
+  }
+  try {
+    final Object? json = await boothJsonGet(
+      dio,
+      '$boothBaseUrl/en/items/${parsed.itemId}.json',
+    );
+    return boothPostFromDetailJson(json, id: parsed.itemId!);
+  } on Object {
+    final String html = await boothHtmlGet(dio, boothItemUrl(parsed.itemId!));
+    return boothPostFromDetailHtml(html, id: parsed.itemId!);
+  }
+}

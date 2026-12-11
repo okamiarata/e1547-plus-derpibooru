@@ -643,6 +643,12 @@ class AccountClient with Disposable {
       fursuitDbAvailable.value = true;
       return;
     }
+    if (isBoothHost(identity.host)) {
+      // BOOTH is guest-only: the item listing proves the
+      // shop answers.
+      await boothHtmlGet(dio, '$boothBaseUrl/en/items?page=1');
+      return;
+    }
     if (isWildDreamHost(identity.host)) {
       // WildDream is guest-only: the art index proves the
       // site answers (www first, mirror fallback inside).
@@ -862,6 +868,7 @@ class AccountClient with Disposable {
     if (isFurPicHost(identity.host)) return;
     if (isCustomHostGalleryHost(identity.host)) return;
     if (isWildDreamHost(identity.host)) return;
+    if (isBoothHost(identity.host)) return;
     if (isSoFurryHost(identity.host)) return;
     try {
       if (!listEquals(previous.denylist, traits.denylist)) {
@@ -900,6 +907,7 @@ class AccountClient with Disposable {
         isFurPicHost(identity.host) ||
         isCustomHostGalleryHost(identity.host) ||
         isWildDreamHost(identity.host) ||
+        isBoothHost(identity.host) ||
         isSoFurryHost(identity.host)) {
       return null;
     }

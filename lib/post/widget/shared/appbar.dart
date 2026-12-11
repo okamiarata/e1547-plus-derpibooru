@@ -72,6 +72,7 @@ List<PopupMenuItem<VoidCallback>> postMenuUserActions(
       isFursuitDbHost(host) ||
       isReadOnlyCustomHostGalleryHost(host) ||
       isWildDreamHost(host) ||
+      isBoothHost(host) ||
       isSoFurryHost(host) ||
       isTwitterHost(host) ||
       isDeviantArtHost(host) ||

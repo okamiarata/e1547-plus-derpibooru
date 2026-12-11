@@ -163,7 +163,8 @@ class _AccountFormState extends State<AccountForm> {
             isAnthroArtHost(hostController.text) ||
             isFursuitDbHost(hostController.text) ||
             isFurPicHost(hostController.text) ||
-            isWildDreamHost(hostController.text)) &&
+            isWildDreamHost(hostController.text) ||
+            isBoothHost(hostController.text)) &&
         withAuth != false) {
       setState(() => withAuth = false);
     }
@@ -419,6 +420,9 @@ class _AccountFormState extends State<AccountForm> {
                 if (isWildDreamHost(hostController.text)) {
                   return const _WildDreamAddInfoCard();
                 }
+                if (isBoothHost(hostController.text)) {
+                  return const _BoothAddInfoCard();
+                }
                 if (isTailspaceHost(hostController.text)) {
                   return const _TailspaceAddInfoCard();
                 }
@@ -513,7 +517,8 @@ class _AccountFormState extends State<AccountForm> {
                         !isAnthroArtHost(hostController.text) &&
                         !isFursuitDbHost(hostController.text) &&
                         !isFurPicHost(hostController.text) &&
-                        !isWildDreamHost(hostController.text),
+                        !isWildDreamHost(hostController.text) &&
+                        !isBoothHost(hostController.text),
                     onChanged: (value) => setState(() {
                       withAuth = value;
                       error = null;
@@ -1197,6 +1202,26 @@ class _RedditAddInfoCard extends StatelessWidget {
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _BoothAddInfoCard extends StatelessWidget {
+  const _BoothAddInfoCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Card(
+      margin: EdgeInsets.only(top: 12),
+      child: ListTile(
+        leading: Icon(Icons.storefront),
+        title: Text('BOOTH'),
+        subtitle: Text(
+          'Guest shop gallery: no account or sign-in. '
+          'Search items, or user:<shop> for a creator shop. '
+          'Prices in yen; buying stays manual on BOOTH.',
         ),
       ),
     );

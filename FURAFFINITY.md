@@ -71,6 +71,8 @@ of sending the stored one.
 | e1547 call | FurAffinity request |
 |---|---|
 | Gallery home (empty search) | `GET /browse/` — global Recent Submissions, paged by page number, deduped by submission id |
+| Gallery chips without keyword | `GET /browse/?cat=N&atype=0&species=0&per_page=72` — Image = All (cat=0, image figures kept; cat=1 is All in the select), Music cats 16+17, Reading cats 13+14+15, Web cats 7+40; Video has no browse category and stays on `/search/` |
+| Hot | `GET /search/?q=*&order-by=popularity` (Browse has no popularity sort) |
 | Timeline / Feeds FA feed | `GET /msg/submissions/new@72` — the watched-users submissions feed, paged by sid window (`new~<sid>@72`) |
 | Search | `GET /search/?q=...&order-by=...&order-direction=...&range=all&mode=extended&page=&perpage=72` |
 | Submission | `GET /view/:id` |
@@ -83,35 +85,61 @@ List endpoints that paginate by URL (favorites, gallery, scraps,
 feed) are fetched by a URL-chain walker (`_faPagedList`): each
 page's "Next" form action (which carries a server-side id token)
 is cached per page number, and a requested page walks forward from
-the highest cached page. Search pagination has two contracts (phone regression
-2026-12-10): keyword/author searches submit the target page
-directly (`page=2`, dragon HARs), while the operator-free
-Home/type/Hot feed (`q=*`, or the empty-`q` fallback, which
-then owns the rest of the walk) advances through the form's
-Next button — page 2 is `page=1&next_page=Next`, page 3 is
-`page=2&next_page=Next`. A raw page that fully dedupes is
-scanned past (bounded), never declared the end. Type
-checkboxes are the server filter: every figure returned is
-kept with its real parsed type (embedded-video submissions
-arrive as `t-image`); figures are never relabelled to the
-chip nor dropped for class mismatch. Exception: operator-free
-Web/Flash does not use search at all — `q=*` is empty and the
-empty-`q` fallback is recent uploads (`query-not-provided`)
-ignoring `type-flash`, which showed normal images under Web
-content (phone 2026-12-10); it reads Browse category 7
-(Flash) instead, `cat=7` with direct target pages and
-underscore rating params. Keyword Web search stays on
-`/search/` with `type-flash`, where legit `t-image` figures
-(dragon HAR) are kept typed as image. Favorites/pools resolve
-the username from the session navigation, not the stored
-identity name, which can belong to another source.
+the highest cached page. Search pagination has two contracts, and
+the dragon HARs (2026-12-10) only cover one of them: every FA HAR
+received is a keyword search (`q=dragon`/`q=futanari`), where the
+type checkboxes filter server-side and the target page submits
+directly (`page=2`). Without a keyword that contract does not
+apply: `q=*` comes back empty and the empty-`q` page is recent
+uploads (`query-not-provided`) ignoring the type checkboxes, so
+applying the HAR contract to Home/chips served the same grid under
+every chip, slowly, through a sequential Next-form scan (phone
+2026-12-11). Operator-free feeds therefore read Browse, which filters server-side by category, HAR-verified 2026-12-11 (54 HAR in hidden_files/furaffinity-har-2026-12-11/): the site's own request is `cat=0&atype=0&species=0&rating_general=1&rating_mature=1&rating_adult=1&per_page=72&page=N`; the cat select is 1=All, 2=Artwork (Digital), 3=Artwork (Traditional), 7=Flash, 11=Photography, 13=Story, 14=Poetry, 15=Prose, 16=Music, 17=Podcasts, 36=Pixel Art, 37/38/39=2D/3D/Pixel Animation, 40=Interactive Media. Image has no single category, so it reads All and keeps image figures; Reading merges 13+14+15, Music 16+17, Web 7+40, direct target pages, underscore rating params. The same HAR set proves: detail types page-content-type-image/music/text/flash/embed (embed = embedded video, no Download, opens as web), prev/next as span.parsed_nav_links with self PREV/FIRST on page 1, folders at /gallery/<user>/folder/<id>/<slug>/ listed in /controls/folders/submissions/ as "Name (Folder)", favorites paged by /favorites/<user>/<fav_id>/next, like as GET /fav/<id>/?key=... (302 to the view), tag search q=@keywords <tag>, story/poetry document_viewer?upload_id=, journals /journal/<id>/ and /journals/<user>/, scraps /scraps/<user>/, watches /controls/buddylist/, submissions /controls/submissions/1/, new submissions /msg/submissions/new~<sid>@72/. Video has no
+browse category (video submissions file under Artwork), so the
+Video chip stays on `/search/` with `q=*` and Next-form
+pagination (page 2 is `page=1&next_page=Next`), and its empty
+wildcard is honestly empty: a typed chip never falls back to the
+empty-`q` recent-uploads grid. Hot also stays on `/search/`
+(popularity sort, Next-form); only there may the empty-`q`
+fallback own the walk. A raw page that fully dedupes is scanned
+past (bounded), never declared the end. Type checkboxes are the
+server filter on keyword search: every figure returned is kept
+with its real parsed type (embedded-video submissions arrive as
+`t-image`); figures are never relabelled to the chip nor dropped
+for class mismatch. Favorites/pools resolve the username from
+the session navigation, not the stored identity name, which can
+belong to another source.
+
+Pools come in both FA groupings, and both are detected: folder
+pools (from the folder links on the submission page) and
+prev/next series pools (from the Prev/Next/First links artists
+put in the description, walked to the first page). A favorite
+can be in a folder and in a series at once; gating the chain
+walk on "no folders" hid every series pool once folder
+detection worked (phone 2026-12-11), so the scan lists both,
+skipping only a series whose root is already listed.
+
+HAR coverage gaps (2026-12-11): no received HAR covers Home or
+chips without a keyword, Browse categories, a `/view/`
+submission detail (image file/preview, prev/next series links,
+fav button), the favorites page, or a folder page. Concrete
+captures that would pin those surfaces: Browse recent + one
+category page with next-page click; an image submission detail;
+a series submission detail showing its Prev/Next links;
+favorites + one folder page. Until then those contracts rest on
+fixtures, the public category listing, and phone evidence.
 
 ## Post mapping (`lib/post/data/furaffinity.dart`)
 
 - `file` = full `d.furaffinity.net` URL (`data-fullview-src`, else
   the Download link); `preview`/`sample` = `t.furaffinity.net`
-  thumb (`data-preview-src`). FurAffinity serves one full file +
-  thumbs, no medium/large ladder.
+  thumb (`data-preview-src`, the `@600` preview on detail pages).
+  FurAffinity serves one full file + thumbs, no medium/large
+  ladder. The detail shows `sample`; if that URL will not load,
+  the image widget falls back to the real `file` URL (and vice
+  versa) after retries instead of leaving a dead warning
+  (phone 2026-12-11, detail #67176439: warning in-app, image
+  fine in the browser and in the pool cover).
 - List figures carry no file URL: the thumb stands in for
   file/sample/preview, and the thumb's `data-width`/`data-height`
   keep the aspect ratio real (0/0 would be NaN). Opening a tile

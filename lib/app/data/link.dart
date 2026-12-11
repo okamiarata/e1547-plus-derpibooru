@@ -235,6 +235,7 @@ class E621LinkParser extends BranchLinkParser {
     const FurAffinityLinkParser(),
     const PhilomenaLinkParser(),
     const YerfLinkParser(),
+    const BoothLinkParser(),
   ];
 
   /// Host-aware parsers run first; the e621 leaf paths below
@@ -366,6 +367,13 @@ class PixivLinkParser extends LinkParser {
         id: parsed.url,
         host: 'https://www.pixiv.net',
       ),
+      // Bare /collections (or /collection): the Collections
+      // index opens the Pools page, not a single pool.
+      'collections-index' => Link(
+        type: LinkType.pool,
+        id: parsed.url,
+        host: 'https://www.pixiv.net',
+      ),
       'popular-r18' => const Link(
         type: LinkType.post,
         query: {'tags': 'order:rank pixiv:popular-r18'},
@@ -394,6 +402,11 @@ class PixivLinkParser extends LinkParser {
       'newest-by-users' => const Link(
         type: LinkType.post,
         query: {'tags': 'pixiv:newest-by-users'},
+        host: 'https://www.pixiv.net',
+      ),
+      'newest-followed' => const Link(
+        type: LinkType.post,
+        query: {'tags': 'pixiv:newest-followed'},
         host: 'https://www.pixiv.net',
       ),
       _ => null,
@@ -694,6 +707,11 @@ extension LinkOnTapExtension on LinkParser {
                   PixivCollectionPoolPage(collectionId: pixiv.collectionId!),
             );
           }
+          if (pixiv != null && pixiv.kind == 'collections-index') {
+            // Bare /collections: the Pools page is the
+            // Collections index for Pixiv hosts.
+            return navWrapper((context) => const PoolsPage(), true);
+          }
         }
         int? id = result.id as int?;
         if (id != null) {
@@ -896,5 +914,37 @@ class YerfLinkParser extends LinkParser {
       id: parsed.slug,
       host: 'https://yerf.metafur.org',
     );
+  }
+}
+
+/// BOOTH links (`booth.pm/en/items/<id>`, `<shop>.booth.pm`,
+/// `/en/search/<keyword>`): an item resolves to the Gallery
+/// post, a shop to its user page, a search to the Gallery
+/// search. Host-aware like anthro.art.
+class BoothLinkParser extends LinkParser {
+  const BoothLinkParser();
+
+  @override
+  Link? parse(String link) {
+    final BoothLink? parsed = parseBoothLink(link);
+    if (parsed == null) return null;
+    return switch (parsed.kind) {
+      'item' when parsed.itemId != null => Link(
+        type: LinkType.post,
+        id: parsed.itemId,
+        host: 'https://booth.pm',
+      ),
+      'shop' when parsed.shop != null => Link(
+        type: LinkType.user,
+        id: parsed.shop,
+        host: 'https://booth.pm',
+      ),
+      'search' when parsed.query != null => Link(
+        type: LinkType.post,
+        query: {'tags': parsed.query!},
+        host: 'https://booth.pm',
+      ),
+      _ => null,
+    };
   }
 }

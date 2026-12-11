@@ -39,9 +39,11 @@ Pool tailspacePoolFromPost(Post post) {
   );
 }
 
-/// Tailspace Pools: each comic is a pool. Search by tags and
-/// artist selection reuse the existing Tailspace browse/artist
-/// translation; results are comics (pools), never pages.
+/// Tailspace Pools: each comic is a pool, and each artist
+/// collection (folder) is a pool too (Okami, 2026-12-11).
+/// Search by tags and artist selection reuse the existing
+/// Tailspace browse/artist translation; results are comics
+/// and detected collections, never pages.
 class TailspacePoolsPage extends StatefulWidget {
   const TailspacePoolsPage({super.key, this.initialQuery = ''});
 
@@ -56,6 +58,7 @@ class _TailspacePoolsPageState extends State<TailspacePoolsPage> {
     text: widget.initialQuery,
   );
   List<Post> _posts = const [];
+  List<TailspaceCollectionPool> _collections = const [];
   bool _loading = true;
   String? _error;
   int _page = 1;
@@ -64,6 +67,31 @@ class _TailspacePoolsPageState extends State<TailspacePoolsPage> {
   void initState() {
     super.initState();
     _load(reset: true);
+  }
+
+  /// Detected collections matching the current search: an
+  /// `artist:`/`user:` search keeps that artist's
+  /// collections, plain words match title/artist, empty
+  /// keeps all detected.
+  List<TailspaceCollectionPool> _matchingCollections() {
+    final String query = _controller.text.trim().toLowerCase();
+    final List<TailspaceCollectionPool> all =
+        tailspaceDetectedCollectionPools();
+    if (query.isEmpty) return all;
+    final RegExpMatch? artist = RegExp(
+      r'(?:artist|user|uploader):([^\s]+)',
+    ).firstMatch(query);
+    if (artist != null) {
+      final String name = artist.group(1)!.replaceAll('_', ' ');
+      return all.where((pool) => pool.artist.toLowerCase() == name).toList();
+    }
+    return all
+        .where(
+          (pool) =>
+              pool.title.toLowerCase().contains(query) ||
+              pool.artist.toLowerCase().contains(query),
+        )
+        .toList();
   }
 
   Future<void> _load({bool reset = false}) async {
@@ -85,6 +113,9 @@ class _TailspacePoolsPageState extends State<TailspacePoolsPage> {
       if (!mounted) return;
       setState(() {
         _posts = reset ? posts : [..._posts, ...posts];
+        // The search read may have detected collections on
+        // the artist page; they belong in Pools too.
+        _collections = _matchingCollections();
         _loading = false;
       });
     } on Object catch (error) {
@@ -94,6 +125,75 @@ class _TailspacePoolsPageState extends State<TailspacePoolsPage> {
         _error = '$error';
       });
     }
+  }
+
+  Widget _collectionCard(TailspaceCollectionPool pool) {
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => preserveClientRoute(
+              context,
+              TailspaceCollectionPoolPage(pool: pool),
+            ),
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: pool.cover == null
+                  ? const Center(child: Icon(Icons.folder_outlined))
+                  : Image.network(
+                      pool.cover!,
+                      fit: BoxFit.cover,
+                      width: double.infinity,
+                      headers: mediaHttpHeaders(pool.cover!),
+                      errorBuilder: (_, _, _) =>
+                          const Center(child: Icon(Icons.folder_outlined)),
+                    ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    pool.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  InkWell(
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (context) => preserveClientRoute(
+                          context,
+                          TailspacePoolsPage(
+                            initialQuery: 'artist:${pool.artist}',
+                          ),
+                        ),
+                      ),
+                    ),
+                    child: Text(
+                      pool.artist,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    pool.count == null
+                        ? 'Collection pool'
+                        : 'Collection pool · ${pool.count} posts',
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -129,7 +229,7 @@ class _TailspacePoolsPageState extends State<TailspacePoolsPage> {
                 ? const Center(child: HexagonalLoadingIndicator())
                 : _error != null
                 ? Center(child: Text(_error!))
-                : _posts.isEmpty
+                : _posts.isEmpty && _collections.isEmpty
                 ? const Center(child: Text('No pools found'))
                 : GridView.builder(
                     padding: const EdgeInsets.all(12),
@@ -140,8 +240,12 @@ class _TailspacePoolsPageState extends State<TailspacePoolsPage> {
                           crossAxisSpacing: 12,
                           mainAxisSpacing: 12,
                         ),
-                    itemCount: _posts.length + 1,
+                    itemCount: _collections.length + _posts.length + 1,
                     itemBuilder: (context, index) {
+                      if (index < _collections.length) {
+                        return _collectionCard(_collections[index]);
+                      }
+                      index -= _collections.length;
                       if (index == _posts.length) {
                         return Center(
                           child: TextButton(
@@ -313,6 +417,90 @@ class TailspacePoolReaderPage extends StatelessWidget {
                         ),
                       ),
                     ),
+                ],
+              ),
+              body: LimitedWidthLayout(
+                child: ListenableBuilder(
+                  listenable: context.watch<Settings>().tileSize,
+                  builder: (context, child) => TileLayout(
+                    tileSize: context.watch<Settings>().tileSize.value,
+                    child: const PostList(),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Pool reader for one Tailspace collection: its posts in
+/// served order through the verified artist-gallery query,
+/// with About (Subscribe, NSFW/AI marks, Send to Comics)
+/// and the artist selectable to their pools.
+class TailspaceCollectionPoolPage extends StatelessWidget {
+  const TailspaceCollectionPoolPage({super.key, required this.pool});
+
+  final TailspaceCollectionPool pool;
+
+  @override
+  Widget build(BuildContext context) {
+    final client = context.watch<Client>();
+    return FilterControllerProvider(
+      create: (_) => PostFilter(client),
+      keys: (_) => [client],
+      child: ChangeNotifierProvider(
+        create: (_) => PostParamsController(
+          initial: PostParams(
+            tags: 'user:${pool.artist} collection:${pool.collectionId}',
+          ),
+          canSearch: false,
+        ),
+        child: ChangeNotifierProvider(
+          create: (_) => PostDisplayController(PostDisplayType.comic),
+          child: PostPageQueryBuilder(
+            builder: (context, state, query) => AdaptiveScaffold(
+              appBar: DefaultAppBar(
+                title: Text(pool.title),
+                actions: [
+                  IconButton(
+                    icon: const Icon(Icons.info_outline),
+                    tooltip: 'About',
+                    onPressed: () => showSyntheticPoolAbout(
+                      context: context,
+                      title: pool.title,
+                      shareUrl: pool.url,
+                      poolKey: pool.poolKey,
+                      artist: pool.artist,
+                      cover: pool.cover,
+                      count: pool.count,
+                      pages: state.data?.pages.expand((p) => p).toList(),
+                    ),
+                  ),
+                  const ContextDrawerButton(),
+                ],
+              ),
+              endDrawer: ContextDrawer(
+                title: const Text('Pool'),
+                children: [
+                  const PoolReaderSwitch(),
+                  ListTile(
+                    leading: const Icon(Icons.person),
+                    title: Text(pool.artist),
+                    subtitle: const Text('Artist pools'),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (context) => preserveClientRoute(
+                          context,
+                          TailspacePoolsPage(
+                            initialQuery: 'artist:${pool.artist}',
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 ],
               ),
               body: LimitedWidthLayout(

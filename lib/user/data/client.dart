@@ -78,10 +78,20 @@ class UserClient {
 
   bool get _isWildDream => isWildDreamHost(identity.host);
 
+  bool get _isBooth => isBoothHost(identity.host);
+
   bool get _isSoFurry => isSoFurryHost(identity.host);
+
+  bool get _isFList => isFListHost(identity.host);
 
   // Technically missing users()
   Future<User> get({required int id, CancelToken? cancelToken}) async {
+    if (_isFList) {
+      throw UnsupportedError(
+        'F-List users cannot be looked up by numeric id. '
+        'Use the character name instead.',
+      );
+    }
     if (_isAnthroArt) {
       throw UnsupportedError(
         'anthro.art users cannot be looked up by numeric id. '
@@ -116,6 +126,12 @@ class UserClient {
       throw UnsupportedError(
         'WildDream users cannot be looked up by numeric id. '
         'Use the username instead.',
+      );
+    }
+    if (_isBooth) {
+      throw UnsupportedError(
+        'BOOTH shops cannot be looked up by numeric id. '
+        'Use the shop name instead.',
       );
     }
     if (_isSoFurry) {
@@ -205,6 +221,78 @@ class UserClient {
     required String name,
     CancelToken? cancelToken,
   }) async {
+    if (_isFList) {
+      // F-List users are characters (/c/<name>); the account
+      // username itself may not be a character, so the own
+      // profile still loads from the saved identity/session
+      // instead of 404ing on a Danbooru-style route.
+      final String username = name.trim().replaceFirst('@', '');
+      final String? own = identity.username?.trim().toLowerCase();
+      final bool isOwn = own != null && username.toLowerCase() == own;
+      User buildUser() => User(
+        id: 0,
+        name: username,
+        avatarId: null,
+        about: null,
+        stats: null,
+        avatarUrl: fListAvatarUrl(username),
+      );
+      try {
+        final String? cookie = customHostCookieHeader(identity.headers);
+        final Response<dynamic> response = await dio.get<dynamic>(
+          'https://www.f-list.net/c/${Uri.encodeComponent(username)}',
+          options: Options(
+            responseType: ResponseType.plain,
+            headers: {
+              'Cookie': cookie == null || cookie.isEmpty
+                  ? 'warning=1'
+                  : 'warning=1; $cookie',
+            },
+          ),
+          cancelToken: cancelToken,
+        );
+        final profile = fListUserFromProfileHtml(
+          '${response.data ?? ''}',
+          name: username,
+        );
+        if (profile.exists || isOwn) return buildUser();
+      } on DioException {
+        if (isOwn) return buildUser();
+      }
+      throw UnsupportedError(
+        'Could not load user $username on F-List: the '
+        'character does not exist, or the saved website '
+        'session was not accepted. Reconnect the F-List '
+        'website session in Characters sources and try again.',
+      );
+    }
+    if (_isBooth) {
+      // The shop items page proves the shop and carries its
+      // items; an unknown shop has neither name nor items.
+      final String shop = name
+          .trim()
+          .replaceFirst('@', '')
+          .replaceAll('.booth.pm', '')
+          .toLowerCase();
+      if (!isBoothShopName(shop)) {
+        throw UnsupportedError(
+          'Could not load shop $name on BOOTH: not a shop name.',
+        );
+      }
+      final String html = await boothHtmlGet(
+        dio,
+        boothShopItemsUrl(shop),
+        cancelToken: cancelToken,
+      );
+      final User? user = boothUserFromShopHtml(html, shop: shop);
+      if (user == null) {
+        throw UnsupportedError(
+          'Could not load shop $name on BOOTH: the shop does '
+          'not exist or has no items.',
+        );
+      }
+      return user;
+    }
     if (_isAnthroArt) {
       // The gallery page carries the user's postsData blob; an
       // unknown user has no usable blob (or 404s), so the user
@@ -429,14 +517,54 @@ class UserClient {
       return user;
     }
     if (_isPixiv) {
-      final int? id = int.tryParse(name.trim());
-      if (id == null) {
+      final String trimmed = name.trim();
+      final int? id = int.tryParse(trimmed);
+      if (id != null) {
+        return get(id: id, cancelToken: cancelToken);
+      }
+      // Own profile (Okami 2026-12-11): the identity username
+      // is a display name, not an id — resolve the numeric id
+      // from the saved session (`PHPSESSID` carries
+      // `<userId>_<token>`), never hardcoded.
+      final String? ownName = identity.username?.trim();
+      if (ownName != null &&
+          ownName.isNotEmpty &&
+          ownName.toLowerCase() == trimmed.toLowerCase()) {
+        final int? selfId =
+            pixivUserIdFromSession(identity.headers) ?? int.tryParse(ownName);
+        if (selfId == null) {
+          throw UnsupportedError(
+            'Could not open your Pixiv profile: the app cannot '
+            'find your numeric user id without a sign-in. Sign '
+            'in to Pixiv (Edit account → Website session), or '
+            'open your profile by its link '
+            '(pixiv.net/users/<id>).',
+          );
+        }
+        return get(id: selfId, cancelToken: cancelToken);
+      }
+      // Any other display name: resolve it through Pixiv user
+      // search first, then open the numeric id it returns.
+      final Map<String, dynamic> json = await pixivAjaxGet(
+        dio,
+        '/ajax/search/users/${Uri.encodeComponent(trimmed)}',
+        queryParameters: {
+          'word': trimmed,
+          'p': 1,
+          's_mode': 's_usr',
+          'lang': 'en',
+        },
+        cancelToken: cancelToken,
+      );
+      final int? foundId = pixivUserIdFromSearchResults(json, trimmed);
+      if (foundId == null) {
         throw UnsupportedError(
-          'Pixiv users are looked up by numeric id '
-          '(pixiv.net/users/<id>), not by display name.',
+          'Could not find a Pixiv user named $trimmed. Open the '
+          'profile by its numeric id (pixiv.net/users/<id>) or '
+          'paste its profile link instead.',
         );
       }
-      return get(id: id, cancelToken: cancelToken);
+      return get(id: foundId, cancelToken: cancelToken);
     }
     if (_isBluesky) {
       final String actor = normalizeBlueskyIdentifier(name);
@@ -878,6 +1006,12 @@ class UserClient {
       throw UnsupportedError(
         'User lists are not available on WildDream: search '
         'works by user: instead.',
+      );
+    }
+    if (_isBooth) {
+      throw UnsupportedError(
+        'User lists are not available on BOOTH: search '
+        'items by user:<shop> instead.',
       );
     }
     if (_isSoFurry) {

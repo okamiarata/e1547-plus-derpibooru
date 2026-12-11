@@ -28,6 +28,26 @@ Future<String?> furAffinitySessionCookie(BuildContext context) async {
   return null;
 }
 
+/// The stored Tailspace website session cookie of the first
+/// signed-in Tailspace identity, or `null`. Feed/link
+/// resolution reads the post detail the same way Gallery does
+/// (with the session), never as a guest that can be served a
+/// login shell and then fall back to an embedded browser.
+Future<String?> tailspaceSessionCookie(BuildContext context) async {
+  final List<Identity> identities = await context.read<IdentityClient>().all();
+  Identity? match;
+  for (final Identity identity in identities) {
+    if (!isTailspaceHost(identity.host)) continue;
+    if (match == null ||
+        (identity.username != null &&
+            customHostCookieHeader(identity.headers) != null) ||
+        (match.username == null && identity.username != null)) {
+      match = identity;
+    }
+  }
+  return customHostCookieHeader(match?.headers);
+}
+
 /// Tags synced from a publication where the character already
 /// appears, so the user does not have to type them by hand.
 ///
@@ -110,6 +130,10 @@ CharacterPublicationLink? parseCharacterPublicationLink(String link) {
       fursuitDb.suitId != null) {
     return (host: 'db.fursuit.me', kind: 'fursuitdb', id: fursuitDb.suitId!);
   }
+  final BoothLink? booth = parseBoothLink(link);
+  if (booth != null && booth.kind == 'item' && booth.itemId != null) {
+    return (host: 'booth.pm', kind: 'booth', id: booth.itemId!);
+  }
   final WildDreamLink? wildDream = parseWildDreamLink(link);
   if (wildDream != null &&
       wildDream.kind == 'post' &&
@@ -133,6 +157,17 @@ CharacterPublicationLink? parseCharacterPublicationLink(String link) {
       kind: 'tailspace',
       id: registerTailspaceComicLink(link),
     );
+  }
+  // A browse post (`/artist/<name>/post/<id>`) is a publication
+  // too: without this the feed card fell back to the embedded
+  // browser reader instead of the Gallery detail (phone
+  // evidence 2026-12-11; the same post opened fine in Gallery).
+  if (tailspace != null &&
+      tailspace.kind == 'post' &&
+      tailspace.postId != null) {
+    final int synthetic = tailspacePostSyntheticId(tailspace.postId!);
+    registerTailspacePostUrl(synthetic, tailspace.url);
+    return (host: 'tailspace.com', kind: 'tailspace', id: synthetic);
   }
   final FurPicLink? furPic = parseFurPicLink(link);
   if (furPic != null) {

@@ -241,6 +241,11 @@ void main() {
   testWidgets('characters sources sheet lists only its section', (
     tester,
   ) async {
+    // Phone width: the F-List actions used to overflow their
+    // tile and overlap the icon here (Okami, 2026-12-11).
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
     await tester.pumpWidget(
       wrap(
         Builder(
@@ -268,5 +273,30 @@ void main() {
     expect(find.text('Wolfery'), findsNothing);
     expect(find.text('e621'), findsNothing);
     expect(find.text('Derpibooru'), findsNothing);
+    // F-List actions sit in their own horizontally scrollable
+    // row under the tile, not overflowing it.
+    await tester.ensureVisible(find.text('Search'));
+    await env.settle(tester, animating: true);
+    expect(tester.takeException(), isNull);
+    expect(
+      find.ancestor(
+        of: find.text('Search'),
+        matching: find.byType(HorizontalWheelScrollView),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      tester.getRect(find.text('Search')).top,
+      greaterThanOrEqualTo(tester.getRect(find.text('F-List')).bottom),
+    );
+    await tester.drag(
+      find.byType(HorizontalWheelScrollView).last,
+      const Offset(-600, 0),
+    );
+    await env.settle(tester, animating: true);
+    expect(tester.takeException(), isNull);
+    final Rect myCharacters = tester.getRect(find.text('My characters'));
+    expect(myCharacters.left, greaterThanOrEqualTo(0));
+    expect(myCharacters.right, lessThanOrEqualTo(360));
   });
 }

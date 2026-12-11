@@ -54,6 +54,59 @@ void main() {
       );
     });
 
+    test('bookmarks paging uses the site amount=50 contract', () {
+      // HARs flist-bookmarks1/2: amount is only ever 20/50.
+      expect(fListBookmarksPage(1), (offset: 0, amount: 50, skip: 0, take: 10));
+      expect(fListBookmarksPage(2), (
+        offset: 0,
+        amount: 50,
+        skip: 10,
+        take: 10,
+      ));
+      expect(fListBookmarksPage(6), (
+        offset: 50,
+        amount: 50,
+        skip: 0,
+        take: 10,
+      ));
+      expect(
+        fListCharacterImagesUrl(['111', '222']),
+        'https://www.f-list.net/json/getCharacterImages.json'
+        '?ids%5B%5D=111&ids%5B%5D=222',
+      );
+    });
+
+    test('text JSON and malformed shapes fail honestly, not cast', () {
+      expect(
+        fListBookmarkCharacterIds(
+          '{"characters":[{"character_id":"111"}],"error":""}',
+        ),
+        ['111'],
+      );
+      expect(
+        () => fListBookmarkCharacterIds('<html>warning/login</html>'),
+        throwsA(isA<UnsupportedError>()),
+      );
+      expect(
+        fListBookmarkCharacterIds({
+          'characters': {'111': {}},
+          'error': '',
+        }),
+        isEmpty,
+      );
+      expect(
+        () => fListGalleryPostsFromImages('<html>login</html>'),
+        throwsA(isA<UnsupportedError>()),
+      );
+      expect(
+        fListGalleryPostsFromImages({
+          'images': {'x': 1},
+          'error': '',
+        }),
+        isEmpty,
+      );
+    });
+
     test('character ids and image posts parse from HAR shapes', () {
       expect(
         fListGalleryCharacterIds({
@@ -109,6 +162,30 @@ void main() {
       expect(
         posts.single.file,
         'https://static.f-list.net/images/charimage/12345678.png',
+      );
+    });
+    test('bookmark action and user profile parse', () {
+      final action = fListBookmarkActionFromProfileHtml(
+        '<meta name="csrf-token" content="tok">'
+        '<a id="Character_PageAdd" class="bookmarkdel" '
+        "onclick=\"FList.Character_track('123')\">x</a>",
+      );
+      expect(action.characterId, '123');
+      expect(action.isBookmarked, isTrue);
+      expect(action.csrf, 'tok');
+      expect(
+        fListUserFromProfileHtml(
+          '<title>okamiarata - F-list</title>',
+          name: 'okamiarata',
+        ).exists,
+        isTrue,
+      );
+      expect(
+        fListUserFromProfileHtml(
+          '<title>F-list - Warning</title>',
+          name: 'okamiarata',
+        ).exists,
+        isFalse,
       );
     });
   });

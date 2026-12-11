@@ -57,6 +57,54 @@ void main() {
     expect(find.byType(GridView), findsOneWidget);
   });
 
+  testWidgets('pools page lists detected artist pools and pools '
+      'found scanning likes, not only own folders', (tester) async {
+    // Detected earlier on a post detail (Okami, 2026-12-11:
+    // "Carnal Beast" by undeadkitty13), own folders empty.
+    registerSoFurryFoldersForPost(692552556, const [
+      SoFurryFolderPool(
+        id: 'carnal1',
+        username: 'undeadkitty13',
+        title: 'Carnal Beast',
+        url:
+            'https://sofurry.com/u/undeadkitty13/gallery'
+            '?folder=carnal1',
+      ),
+    ]);
+    await tester.pumpWidget(
+      app(
+        SoFurryFoldersPage(
+          username: 'okamiarata',
+          ownFoldersLoader: (_) async => const [],
+          likesLoader: (page, _) async =>
+              page == 1 ? [samplePost(id: 424242)] : const [],
+          galleryLoader: (_, _) async => const [],
+          detailLoader: (id, _) async {
+            registerSoFurryFoldersForPost(id, const [
+              SoFurryFolderPool(
+                id: 'liked1',
+                username: 'someartist',
+                title: 'Liked Series',
+                url:
+                    'https://sofurry.com/u/someartist/gallery'
+                    '?folder=liked1',
+                count: 12,
+              ),
+            ]);
+            return samplePost(id: id);
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Carnal Beast'), findsOneWidget);
+    expect(find.textContaining('undeadkitty13'), findsOneWidget);
+    expect(find.text('Liked Series'), findsOneWidget);
+    expect(find.textContaining('someartist'), findsOneWidget);
+    expect(find.text('No folders yet'), findsNothing);
+    expect(find.textContaining('Scan complete'), findsOneWidget);
+  });
+
   testWidgets('folder pool post swipes to previous and next page', (
     tester,
   ) async {

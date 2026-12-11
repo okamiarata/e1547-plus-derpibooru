@@ -96,7 +96,7 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
     }
     if (isPixivHost(client.host)) {
       // Pixiv Collections are synthetic pools: the Pools page
-      // is the Collections index (/collection).
+      // is the Collections index (/collections).
       return AdaptiveScaffold(
         appBar: const DefaultAppBar(
           title: Text('Pools'),
@@ -153,6 +153,9 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
               'photos are child posts in the gallery.'
         : isWildDreamHost(client.host)
         ? 'WildDream has no pools in the app.'
+        : isBoothHost(client.host)
+        ? 'BOOTH has no pools in the app. Creator shops are '
+              'in the gallery (user:<shop>).'
         : isAnthroArtHost(client.host)
         ? 'anthro.art has no pools in the app. Comic pages are '
               'ordinary posts in the gallery.'
@@ -780,12 +783,19 @@ class _FurAffinityPoolsPageState extends State<FurAffinityPoolsPage> {
             _folders.add((folder: folder, cover: post));
           }
         }
-        // A folder pool already lists every page in a couple of
-        // paced requests; walking the prev/next chain detail by
-        // detail would only duplicate it slowly.
+        // Folder pools and prev/next series are different
+        // groupings: a favorite can sit in a folder and in a
+        // linked series at once, and both must be detected
+        // (Okami, 2026-12-11: gating the chain walk on "no
+        // folders" hid every series pool once folder
+        // detection started working). A series whose root is
+        // already listed is not walked again.
+        final int? poolRoot = (post.pools?.isNotEmpty ?? false)
+            ? post.pools!.first
+            : null;
         final bool inChain =
-            furAffinityFoldersForPost(post.id).isEmpty &&
-            ((post.pools?.isNotEmpty ?? false) ||
+            (poolRoot == null || !_roots.contains(poolRoot)) &&
+            (poolRoot != null ||
                 post.relationships.parentId != null ||
                 post.relationships.children.isNotEmpty);
         if (!inChain) {

@@ -37,8 +37,6 @@ class DescriptionDisplay extends StatelessWidget {
             characterName: post.uploaderName ?? '',
           ),
           const SizedBox(height: 8),
-          _FListBookmarkButton(profileUrl: post.sources.first),
-          const SizedBox(height: 8),
         ],
         if (post.description.trim().isNotEmpty)
           _DescriptionCard(text: post.description),
@@ -130,96 +128,6 @@ class _FListCharacterDescriptionState
         }
         return _DescriptionCard(text: description);
       },
-    );
-  }
-}
-
-/// Favorite/Bookmark toggle for the F-List character who owns
-/// this image. Initial state comes from the same cached
-/// profile read as the description; tapping toggles through
-/// the site's verified userTrack route with the original
-/// session. Failure is an honest snackbar, never a fake state.
-class _FListBookmarkButton extends StatefulWidget {
-  const _FListBookmarkButton({required this.profileUrl});
-
-  final String profileUrl;
-
-  @override
-  State<_FListBookmarkButton> createState() => _FListBookmarkButtonState();
-}
-
-class _FListBookmarkButtonState extends State<_FListBookmarkButton> {
-  bool? _bookmarked;
-  bool _busy = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _loadState();
-  }
-
-  @override
-  void didUpdateWidget(_FListBookmarkButton oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.profileUrl != oldWidget.profileUrl) {
-      _bookmarked = null;
-      _loadState();
-    }
-  }
-
-  Future<void> _loadState() async {
-    final Client client = context.read<Client>();
-    final CharacterProfileSyncResult? profile =
-        await fetchFListCharacterProfileCached(
-          widget.profileUrl,
-          dio: client.dio,
-          identityId: client.identity.id,
-        );
-    if (!mounted) return;
-    setState(() => _bookmarked = profile?.isBookmarked);
-  }
-
-  Future<void> _toggle() async {
-    final Client client = context.read<Client>();
-    final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
-    setState(() => _busy = true);
-    try {
-      final bool next = await toggleFListBookmark(
-        widget.profileUrl,
-        dio: client.dio,
-      );
-      if (!mounted) return;
-      setState(() => _bookmarked = next);
-    } on Object catch (error) {
-      if (!mounted) return;
-      messenger.showSnackBar(
-        SnackBar(
-          duration: const Duration(seconds: 5),
-          content: Text(
-            error is CharacterProfileSyncException
-                ? error.message
-                : 'F-List bookmark failed. Try again.',
-          ),
-        ),
-      );
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final bool bookmarked = _bookmarked ?? false;
-    return FilledButton.tonalIcon(
-      onPressed: _busy ? null : _toggle,
-      icon: Icon(bookmarked ? Icons.bookmark : Icons.bookmark_border),
-      label: Text(
-        _busy
-            ? 'Working…'
-            : bookmarked
-            ? 'Remove bookmark'
-            : 'Bookmark character',
-      ),
     );
   }
 }

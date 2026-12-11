@@ -209,11 +209,21 @@ class FeedClient {
       final Response<String> response = await _dio.get<String>(item.link);
       final int? status = response.statusCode;
       if (status != null && (status < 200 || status >= 300)) return item;
-      final String? body = extractArticleBodyHtml(response.data ?? '');
+      final String pageHtml = response.data ?? '';
+      final String? body =
+          extractPixivisionArticleHtml(pageHtml, item.link) ??
+          extractArticleBodyHtml(pageHtml);
       if (body == null) return item;
       final int excerptLength = _plainLength(item.content);
       final int bodyLength = _plainLength(body);
-      if (bodyLength < 200 || bodyLength <= excerptLength) return item;
+      // A pixivision collection article is mostly work images:
+      // its text may barely beat the excerpt while carrying
+      // every image the RSS omitted, so more images also
+      // counts as the full body.
+      final bool moreImages =
+          _imageCount(body) > _imageCount(item.content) && bodyLength >= 100;
+      if (bodyLength < 200 && !moreImages) return item;
+      if (bodyLength <= excerptLength && !moreImages) return item;
       return item.copyWith(content: body, isExcerpt: false);
     } on Object catch (_) {
       return item;
@@ -442,6 +452,7 @@ String? extractArticleBodyHtml(String pageHtml) {
     for (final dom.Element candidate in document.querySelectorAll(selector)) {
       final dom.Element clone = candidate.clone(true);
       _stripArticleChrome(clone);
+      _normalizeArticleImages(clone);
       final int length = clone.text
           .replaceAll(RegExp(r'\s+'), ' ')
           .trim()
@@ -463,6 +474,139 @@ String? extractArticleBodyHtml(String pageHtml) {
   if (best == null || bestLength < 200) return null;
   final String html = best.innerHtml.trim();
   return html.isEmpty ? null : html;
+}
+
+int _imageCount(String? html) => html == null
+    ? 0
+    : RegExp(r'<img\b', caseSensitive: false).allMatches(html).length;
+
+/// Full pixivision article body (Okami 2026-12-11): the RSS
+/// carries only the intro and a "View more" link, while the
+/// article page carries every featured work image with its
+/// title/artist links. Extracts the article container,
+/// normalizes lazy images, and cuts the related/share/tag
+/// furniture that follows the article proper. Null for any
+/// other host, so generic extraction stays in charge there.
+String? extractPixivisionArticleHtml(String pageHtml, String itemLink) {
+  final String host = Uri.tryParse(itemLink)?.host.toLowerCase() ?? '';
+  if (host != 'pixivision.net' && host != 'www.pixivision.net') return null;
+  if (pageHtml.trim().isEmpty) return null;
+  final dom.Document document = html_parser.parse(pageHtml);
+  final dom.Element? container =
+      document.querySelector('article') ??
+      document.querySelector('main') ??
+      document.body;
+  if (container == null) return null;
+  final dom.Element clone = container.clone(true);
+  _stripArticleChrome(clone);
+  for (final String selector in const [
+    '[class*="share"]',
+    '[class*="related"]',
+    '[class*="recommend"]',
+    '[class*="sns"]',
+  ]) {
+    for (final dom.Element element
+        in clone.querySelectorAll(selector).toList()) {
+      element.remove();
+    }
+  }
+  _truncateAtArticleEndMarkers(clone);
+  _normalizeArticleImages(clone);
+  final String html = clone.innerHtml.trim();
+  if (html.isEmpty) return null;
+  final int textLength = clone.text
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim()
+      .length;
+  if (textLength < 100 && _imageCount(html) == 0) return null;
+  return html;
+}
+
+/// Removes a trailing section (related articles, share, tags,
+/// follow prompts) and everything after it, at every ancestor
+/// level up to [root]. Markers are the section headings the
+/// site serves after the article proper.
+void _truncateAtArticleEndMarkers(dom.Element root) {
+  const List<String> markers = [
+    'Newest articles tagged',
+    'If you liked',
+    'Share this article',
+    'Follow pixivision',
+    'Stay updated with pixivision',
+    'Tags:',
+  ];
+  for (final dom.Element element
+      in root.querySelectorAll('h1, h2, h3, h4, section, div, p').toList()) {
+    final String text = element.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (text.length > 120) continue;
+    if (!markers.any(text.startsWith)) continue;
+    dom.Element? node = element;
+    bool first = true;
+    while (node != null && node != root) {
+      final dom.Element? parent = node.parent;
+      if (parent != null) {
+        final int index = parent.nodes.indexOf(node);
+        if (index >= 0) {
+          for (final dom.Node sibling
+              in parent.nodes.sublist(index + 1).toList()) {
+            sibling.remove();
+          }
+        }
+      }
+      // Only the marker section itself goes; ancestors hold
+      // the article content before it and stay.
+      if (first) node.remove();
+      first = false;
+      node = parent;
+    }
+    return;
+  }
+}
+
+/// Lazy article images carry the real URL in data-src /
+/// data-original / srcset, and some work tiles only as a CSS
+/// background; the reader WebView has no site JS to swap them
+/// in, so resolve every one to a plain `<img src>`.
+void _normalizeArticleImages(dom.Element root) {
+  for (final dom.Element img in root.querySelectorAll('img').toList()) {
+    String? src = img.attributes['src']?.trim();
+    if (src == null ||
+        src.isEmpty ||
+        src.startsWith('data:') ||
+        src.contains('placeholder')) {
+      src =
+          img.attributes['data-src']?.trim() ??
+          img.attributes['data-original']?.trim() ??
+          img.attributes['data-lazy-src']?.trim();
+    }
+    if ((src == null || src.isEmpty) &&
+        (img.attributes['srcset']?.trim().isNotEmpty ?? false)) {
+      src = img.attributes['srcset']!.trim().split(RegExp(r'\s+')).first;
+    }
+    if (src != null && src.isNotEmpty && !src.startsWith('data:')) {
+      img.attributes['src'] = src;
+    }
+    img.attributes.remove('srcset');
+    img.attributes.remove('data-src');
+    img.attributes.remove('data-original');
+    img.attributes.remove('data-lazy-src');
+    img.attributes.remove('loading');
+  }
+  for (final dom.Element element in root.querySelectorAll('[style]').toList()) {
+    final String style = element.attributes['style'] ?? '';
+    final RegExpMatch? match = RegExp(
+      r'''background(?:-image)?\s*:[^;]*url\(\s*["']?([^"')]+)["']?\s*\)''',
+      caseSensitive: false,
+    ).firstMatch(style);
+    final String? url = match?.group(1)?.trim();
+    if (url == null || url.isEmpty || url.startsWith('data:')) continue;
+    if (element.querySelector('img') != null) continue;
+    final dom.Element img = dom.Element.tag('img')
+      ..attributes['src'] = url
+      ..attributes['alt'] = element.attributes['aria-label'] ?? '';
+    element.nodes.insert(0, img);
+    element.attributes.remove('style');
+  }
 }
 
 void _stripArticleChrome(dom.Element root) {

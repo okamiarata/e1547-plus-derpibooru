@@ -142,12 +142,14 @@ class PixivDesktopSessionCapturePage extends DesktopSessionCapturePage {
   const PixivDesktopSessionCapturePage({super.key, required super.identity})
     : super(
         signInUrl: pixivLoginUrl,
-        sessionCookieNames: pixivSessionCookieNames,
+        sessionCookieNames: pixivFamilySessionCookieNames,
         instructions:
             'Sign in with your Pixiv account in the browser '
             'window that just opened (solve the bot check if it '
-            'appears). When the Confirm button lights up, tap it '
-            'to save the session.',
+            'appears). FANBOX, BOOTH and pixivision use this same '
+            'sign-in: open them from Pixiv in that window and '
+            'their sessions save together. When the Confirm '
+            'button lights up, tap it to save the session.',
         notSignedInMessage:
             'No website session found yet — sign in on the '
             'website first, then tap Confirm.',
@@ -261,7 +263,8 @@ class _DesktopSessionCapturePageState extends State<DesktopSessionCapturePage> {
     if (isFurAffinityHost(widget.identity.host)) {
       return furAffinityCaptureSessionReady(cookies: _cookies, pageHtml: html);
     }
-    if (isPixivHost(widget.identity.host)) {
+    if (isPixivHost(widget.identity.host) ||
+        isBoothHost(widget.identity.host)) {
       return pixivCaptureSessionReady(cookies: _cookies, pageHtml: html);
     }
     if (isRedditHost(widget.identity.host)) {
@@ -650,7 +653,19 @@ Map<String, String> selectDesktopSessionCookies(
   final Map<String, String> selected = {};
   final Map<String, int> scores = {};
   for (final WebviewCookie cookie in cookies) {
-    if (!_cookieBelongsToHost(cookie.domain, host)) continue;
+    if (!_cookieBelongsToHost(cookie.domain, host)) {
+      // Pixiv family (Okami 2026-12-11): FANBOX/BOOTH sign
+      // in with the Pixiv account and mint their own session
+      // cookie on their own domain; harvest only that name
+      // into the shared jar.
+      final String domain = cookie.domain.startsWith('.')
+          ? cookie.domain.substring(1).toLowerCase()
+          : cookie.domain.toLowerCase();
+      if (!isPixivFamilyHost(host) ||
+          !pixivFamilySessionCookieNamesForHost(domain).contains(cookie.name)) {
+        continue;
+      }
+    }
     if (cookie.value.isEmpty) continue;
     final String value = cookie.name == 'PHPSESSID'
         ? normalizePixivSessionCookieValue(cookie.value)
@@ -755,7 +770,7 @@ Future<bool> saveDesktopWebSession({
   if (isFurAffinityHost(identity.host)) {
     return furAffinityCaptureHasSession(cookies.keys);
   }
-  if (isPixivHost(identity.host)) {
+  if (isPixivHost(identity.host) || isBoothHost(identity.host)) {
     return isSignedPixivSessionCookieValue(cookies['PHPSESSID']);
   }
   if (isRedditHost(identity.host)) {
@@ -817,7 +832,7 @@ Future<bool> savePixivDesktopWebSession({
   client: client,
   identity: identity,
   cookies: cookies,
-  sessionCookieNames: pixivSessionCookieNames,
+  sessionCookieNames: pixivFamilySessionCookieNames,
   userAgent: userAgent,
   webStorage: webStorage,
 );

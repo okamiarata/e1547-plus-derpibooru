@@ -854,20 +854,58 @@ class DeviantArtApiClient {
     cancelToken: cancelToken,
   );
 
+  /// Popular deviations overall (`browse/popular`): the
+  /// official-API general browse. Also the Gallery Home
+  /// fallback when `browse/newest` is gone (below).
+  Future<({List<Map<String, dynamic>> results, bool hasMore, int? nextOffset})>
+  browsePopular({
+    required int offset,
+    required int limit,
+    CancelToken? cancelToken,
+  }) => _deviationPage(
+    'browse/popular',
+    offset: offset,
+    limit: limit,
+    query: {'q': ''},
+    cancelToken: cancelToken,
+  );
+
   /// Newest deviations overall (`browse/newest`): the
   /// Gallery Home (Okami 2026-12-10: Home is new/general,
-  /// not the followed feed).
+  /// not the followed feed). The endpoint takes the search
+  /// term `q` (empty for everything), like `browse/popular`.
+  /// On Okami's phone (2026-12-11) Home answered "Api
+  /// endpoint not found." — if DeviantArt has retired
+  /// `browse/newest`, fall back to the still-valid
+  /// `browse/popular` instead of showing that error; any
+  /// other failure (session, rate limit, network) still
+  /// surfaces honestly.
   Future<({List<Map<String, dynamic>> results, bool hasMore, int? nextOffset})>
   browseNewest({
     required int offset,
     required int limit,
     CancelToken? cancelToken,
-  }) => _deviationPage(
-    'browse/newest',
-    offset: offset,
-    limit: limit,
-    cancelToken: cancelToken,
-  );
+  }) async {
+    try {
+      return await _deviationPage(
+        'browse/newest',
+        offset: offset,
+        limit: limit,
+        query: {'q': ''},
+        cancelToken: cancelToken,
+      );
+    } on DeviantArtException catch (e) {
+      final bool endpointGone =
+          e.statusCode == 404 ||
+          e.message.toLowerCase().contains('endpoint not found');
+      if (!endpointGone) rethrow;
+      return browsePopular(
+        offset: offset,
+        limit: limit,
+        cancelToken: cancelToken,
+      );
+    }
+  }
 
   /// The watched-deviants feed (`browse/deviantsyouwatch`,
   /// `feed` scope): Hot has no DeviantArt equivalent, so it
@@ -930,6 +968,26 @@ class DeviantArtApiClient {
     offset: offset,
     limit: limit,
     query: {'q': query, 'category_path': 'literature', 'timerange': 'alltime'},
+    cancelToken: cancelToken,
+  );
+
+  /// Newest literature search (`browse/newest` scoped to the
+  /// `literature` category path): the second official route
+  /// fanfic search tries when `browse/popular` answers empty
+  /// for a term (its `q` handling is known-flaky upstream).
+  /// A retired endpoint surfaces as [DeviantArtException] and
+  /// the caller keeps the popular/RSS results.
+  Future<({List<Map<String, dynamic>> results, bool hasMore, int? nextOffset})>
+  browseLiteratureNewest({
+    required String query,
+    required int offset,
+    required int limit,
+    CancelToken? cancelToken,
+  }) => _deviationPage(
+    'browse/newest',
+    offset: offset,
+    limit: limit,
+    query: {'q': query, 'category_path': 'literature'},
     cancelToken: cancelToken,
   );
 

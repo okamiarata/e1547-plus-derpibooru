@@ -163,6 +163,50 @@ void main() {
       expect(page2.nextUrl, '$fListSearchEndpoint?offset=20');
     });
 
+    test('search reads PHP empty arrays without a cast error', () {
+      // Okami, 2026-12-11: searching "stolas" died with
+      // "type 'List<dynamic>' is not a subtype of type
+      // 'Map<dynamic, dynamic>?' in type cast" — PHP serves
+      // empty associative arrays as [] (properties/error).
+      final page = parseFListSearchJson(
+        '{"listing":[{"name":"Stolas","properties":[],"last_online":0},'
+        '{"name":"Stolas Prince","properties":{"species":["Owl"]}}],'
+        '"total":"2","error":[]}',
+        offset: 0,
+      );
+      expect(page.results.map((r) => r.name), ['Stolas', 'Stolas Prince']);
+      expect(page.results.first.subtitle, isNull);
+      expect(page.results.last.subtitle, 'Species: Owl');
+      expect(page.nextUrl, isNull);
+      // Bare-list and map-shaped listings read the same way.
+      expect(
+        parseFListSearchJson([
+          {'name': 'Stolas', 'properties': []},
+        ], offset: 0).results.single.name,
+        'Stolas',
+      );
+      expect(
+        parseFListSearchJson({
+          'listing': {
+            '0': {'name': 'Stolas', 'properties': []},
+          },
+          'total': 1,
+          'error': [],
+        }, offset: 0).results.single.name,
+        'Stolas',
+      );
+      // Unreadable answers are a readable exception, never
+      // a raw cast/format error.
+      expect(
+        () => parseFListSearchJson('<html>nope</html>', offset: 0),
+        throwsA(isA<CharacterProfileSyncException>()),
+      );
+      expect(
+        () => parseFListSearchJson(42, offset: 0),
+        throwsA(isA<CharacterProfileSyncException>()),
+      );
+    });
+
     test('search error from the site is surfaced', () {
       expect(
         () => parseFListSearchJson({

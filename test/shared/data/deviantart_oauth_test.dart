@@ -302,6 +302,24 @@ void main() {
                 ],
               });
             }
+          case '/api/browse/newest':
+            // Okami's phone (2026-12-11): Home answered
+            // "Api endpoint not found."
+            json({'error_description': 'Api endpoint not found.'}, 404);
+          case '/api/browse/popular':
+            json({
+              'has_more': true,
+              'next_offset': 24,
+              'results': [
+                {
+                  'deviationid': 'uuid-popular',
+                  'url': 'https://www.deviantart.com/someone/art/Y-44',
+                  'title': 'Y',
+                  'author': {'username': 'someone'},
+                  'content': {'src': 'https://img.example/y.jpg'},
+                },
+              ],
+            });
           case '/api/browse/userjournals':
             expect(request.uri.queryParameters['username'], isNotEmpty);
             json({
@@ -422,6 +440,22 @@ void main() {
       expect(requests.last.query, contains('mode=newest'));
       expect(tokenCalls, 1);
       expect(page.results.single['deviationid'], 'uuid-9');
+    });
+
+    test('Home falls back to browse/popular when newest is gone', () async {
+      final DeviantArtSessionStore store = storeWith(
+        expiresAt: DateTime.now().add(const Duration(hours: 1)),
+      );
+      final page = await client(store).browseNewest(offset: 0, limit: 24);
+      expect(page.results.single['deviationid'], 'uuid-popular');
+      expect(page.hasMore, isTrue);
+      expect(requests.map((r) => r.path), [
+        '/api/browse/newest',
+        '/api/browse/popular',
+      ]);
+      // Both browse routes carry the (empty) search term.
+      expect(requests.first.query, contains('q='));
+      expect(requests.last.query, contains('q='));
     });
 
     test('fave posts the deviation id', () async {

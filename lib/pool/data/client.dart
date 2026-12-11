@@ -75,6 +75,8 @@ class PoolClient {
 
   bool get _isWildDream => isWildDreamHost(identity.host);
 
+  bool get _isBooth => isBoothHost(identity.host);
+
   bool get _isSoFurry => isSoFurryHost(identity.host);
 
   /// Query parameters authenticating a Philomena request, or empty
@@ -139,6 +141,9 @@ class PoolClient {
     if (_isWildDream) {
       throw UnsupportedError('Pools are not available on WildDream.');
     }
+    if (_isBooth) {
+      throw UnsupportedError('Pools are not available on BOOTH.');
+    }
     if (_isSoFurry) {
       throw UnsupportedError(
         'Pools are not available on SoFurry; your folders are on the Pools page.',
@@ -202,6 +207,9 @@ class PoolClient {
     }
     if (_isWildDream) {
       throw UnsupportedError('Pools are not available on WildDream.');
+    }
+    if (_isBooth) {
+      throw UnsupportedError('Pools are not available on BOOTH.');
     }
     if (_isSoFurry) {
       throw UnsupportedError(

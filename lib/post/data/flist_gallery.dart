@@ -14,6 +14,8 @@
 /// and hides with the global NSFW switch off.
 library;
 
+import 'dart:convert';
+
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:html/dom.dart';
@@ -112,10 +114,49 @@ String? fListFavoritesUser(String tags) {
   return null;
 }
 
+/// Decodes an F-List JSON answer that Dio handed over as
+/// text (the endpoints sometimes answer JSON under a
+/// text/html content type, which Dio does not decode).
+/// The warning/login page and any other non-JSON text
+/// decode to null so callers can fail honestly instead of
+/// crashing on a cast (phone 2026-12-11: Favorites showed
+/// only the generic "Failed to load posts").
+Object? fListDecodeJson(Object? data) {
+  if (data is! String) return data;
+  try {
+    return jsonDecode(data);
+  } on FormatException {
+    return null;
+  }
+}
+
+/// Bookmarks paging (HARs flist-bookmarks1/2): the site
+/// only ever asks getBookmarks.json for amount=20 (profile
+/// widget) or amount=50 (bookmarks.php); Gallery pages are
+/// 10 characters, so one amount=50 answer serves five
+/// Gallery pages. Returns the request offset for [page]
+/// (1-based) and the 10-id chunk to take from that answer.
+({int offset, int amount, int skip, int take}) fListBookmarksPage(int page) {
+  final int index = page < 1 ? 0 : page - 1;
+  return (
+    offset: (index ~/ 5) * 50,
+    amount: 50,
+    skip: (index % 5) * 10,
+    take: 10,
+  );
+}
+
+/// getCharacterImages.json URL exactly as the site builds
+/// it (HAR: ids%5B%5D=<id> repeated).
+String fListCharacterImagesUrl(List<String> ids) =>
+    'https://www.f-list.net/json/getCharacterImages.json?'
+    '${ids.map((id) => 'ids%5B%5D=${Uri.encodeQueryComponent(id)}').join('&')}';
+
 /// Bookmarked character ids from one getBookmarks.json
 /// response (same endpoint Characters sources uses; entries
 /// carry `character_id`, display `name`, `friendlyname`).
-List<String> fListBookmarkCharacterIds(Object? data) {
+List<String> fListBookmarkCharacterIds(Object? rawData) {
+  final Object? data = fListDecodeJson(rawData);
   if (data is! Map) {
     throw UnsupportedError(
       'F-List bookmarks answered with an unreadable response. '
@@ -131,8 +172,10 @@ List<String> fListBookmarkCharacterIds(Object? data) {
       'sources and try again.',
     );
   }
-  final List<dynamic> characters =
-      data['characters'] as List<dynamic>? ?? const [];
+  final Object? rawCharacters = data['characters'];
+  final List<dynamic> characters = rawCharacters is List
+      ? rawCharacters
+      : const [];
   final List<String> ids = [];
   final Set<String> seen = {};
   for (final dynamic entry in characters) {
@@ -144,13 +187,15 @@ List<String> fListBookmarkCharacterIds(Object? data) {
 }
 
 /// Character ids from one searchCharacters2.json response.
-List<String> fListGalleryCharacterIds(Object? data) {
+List<String> fListGalleryCharacterIds(Object? rawData) {
+  final Object? data = fListDecodeJson(rawData);
   if (data is! Map) return const [];
   final String error = '${data['error'] ?? ''}'.trim();
   if (error.isNotEmpty) {
     throw UnsupportedError('F-List search failed: $error');
   }
-  final List<dynamic> listing = data['listing'] as List<dynamic>? ?? const [];
+  final Object? rawListing = data['listing'];
+  final List<dynamic> listing = rawListing is List ? rawListing : const [];
   return [
     for (final dynamic entry in listing)
       if (entry is Map && '${entry['id'] ?? ''}'.trim().isNotEmpty)
@@ -159,13 +204,21 @@ List<String> fListGalleryCharacterIds(Object? data) {
 }
 
 /// Posts from one getCharacterImages.json response.
-List<Post> fListGalleryPostsFromImages(Object? data) {
-  if (data is! Map) return const [];
+List<Post> fListGalleryPostsFromImages(Object? rawData) {
+  final Object? data = fListDecodeJson(rawData);
+  if (data is! Map) {
+    throw UnsupportedError(
+      'F-List gallery answered with an unreadable response. '
+      'Reconnect the F-List website session in Characters '
+      'sources and try again.',
+    );
+  }
   final String error = '${data['error'] ?? ''}'.trim();
   if (error.isNotEmpty) {
     throw UnsupportedError('F-List gallery failed: $error');
   }
-  final List<dynamic> images = data['images'] as List<dynamic>? ?? const [];
+  final Object? rawImages = data['images'];
+  final List<dynamic> images = rawImages is List ? rawImages : const [];
   final List<Post> posts = [];
   final Set<int> seen = {};
   for (final dynamic entry in images) {
@@ -287,3 +340,65 @@ List<Post> fListGalleryPostsFromBrowseHtml(String html) {
   }
   return posts;
 }
+
+/// Bookmark action served on an F-List profile page: the
+/// action menu serves `#Character_PageAdd` as `bookmarkadd`
+/// or `bookmarkdel`, with `FList.Character_track('<id>')`
+/// as its click handler, plus the page CSRF token (HAR
+/// character-open / flist-bookmarks2, 2026-12-10). The
+/// existing like (heart) is the bookmark toggle in Gallery
+/// (Okami, 2026-12-11: no separate Bookmark button).
+({String? characterId, bool? isBookmarked, String? csrf})
+fListBookmarkActionFromProfileHtml(String html) {
+  final Document doc = parse(html);
+  final Element? action = doc.querySelector('#Character_PageAdd');
+  final String onclick = action?.attributes['onclick'] ?? '';
+  final String? id = RegExp(
+    r'Character_track\(.(\d+).\)',
+  ).firstMatch(onclick)?.group(1);
+  final Set<String> classes = action?.classes ?? const {};
+  final String? csrf = doc
+      .querySelector('meta[name="csrf-token"]')
+      ?.attributes['content']
+      ?.trim();
+  return (
+    characterId: id,
+    isBookmarked: classes.contains('bookmarkdel')
+        ? true
+        : classes.contains('bookmarkadd')
+        ? false
+        : null,
+    csrf: csrf == null || csrf.isEmpty ? null : csrf,
+  );
+}
+
+/// Whether an F-List profile page proves the character
+/// exists (not the warning/login page, not a missing
+/// character), with the served display name when present.
+/// F-List users are characters: /c/<name> is the profile
+/// route (HAR flist-open-user); there is no /users/<id>.json
+/// (phone 2026-12-11: own user okamiarata 404'd there).
+({bool exists, String name}) fListUserFromProfileHtml(
+  String html, {
+  required String name,
+}) {
+  final String lower = html.toLowerCase();
+  if (lower.contains('f-list - warning') ||
+      lower.contains('type="password"') ||
+      lower.contains('character not found') ||
+      lower.contains('does not exist')) {
+    return (exists: false, name: name);
+  }
+  final Document doc = parse(html);
+  final String title = doc.querySelector('title')?.text.trim() ?? '';
+  final bool exists =
+      doc.querySelector('#Character_PageAdd') != null ||
+      title.toLowerCase().contains(name.toLowerCase());
+  return (exists: exists, name: name);
+}
+
+/// F-List avatar for a character name (bookmarks.php serves
+/// images/avatar/<name lowercased>.png).
+String fListAvatarUrl(String name) =>
+    'https://static.f-list.net/images/avatar/'
+    '${Uri.encodeComponent(name.trim().toLowerCase())}.png';

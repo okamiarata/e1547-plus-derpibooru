@@ -273,12 +273,14 @@ CookieCapturePage pixivWebSessionCapturePage(
     initialUrl: pixivLoginUrl,
     captureAllCookies: true,
     useDefaultUserAgent: true,
-    sessionCookieNames: pixivSessionCookieNames,
+    sessionCookieNames: pixivFamilySessionCookieNames,
     targetIdentity: identity,
     instructions: Text(
       'Sign in with your Pixiv account (solve the bot check if '
-      'it appears). When the check button lights up, tap it to '
-      'save the session.',
+      'it appears). FANBOX, BOOTH and pixivision use this same '
+      'sign-in: open them from Pixiv in this page and their '
+      'sessions save together — no separate login. When the '
+      'check button lights up, tap it to save the session.',
       style: Theme.of(context).textTheme.bodySmall,
     ),
   );
@@ -298,7 +300,9 @@ class PixivWebSessionSection extends StatelessWidget {
     final String? cookie = headers[HttpHeaders.cookieHeader];
     if (cookie == null) return;
     final Map<String, String> cookies = parseCookieHeader(cookie)
-      ..removeWhere((name, value) => pixivSessionCookieNames.contains(name));
+      ..removeWhere(
+        (name, value) => pixivFamilySessionCookieNames.contains(name),
+      );
     if (cookies.isEmpty) {
       headers.remove(HttpHeaders.cookieHeader);
       headers.remove(customHostWebStorageSessionHeader);
@@ -332,8 +336,10 @@ class PixivWebSessionSection extends StatelessWidget {
                         'first, then connect the website session to '
                         'unlock R18 works and bookmarks.'
                   : 'Pixiv has no API key: R18 works and bookmarks '
-                        'need a website session. Sign in on the '
-                        'website and the app saves the session.',
+                        'need a website session. FANBOX, BOOTH and '
+                        'pixivision share this same Pixiv sign-in. '
+                        'Sign in on the website and the app saves '
+                        'the session.',
               style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(height: 8),
@@ -735,7 +741,7 @@ Widget hostSessionCapturePage(BuildContext context, Identity identity) {
     if (isPhilomenaHost(identity.host)) {
       return PhilomenaDesktopSessionCapturePage(identity: identity);
     }
-    if (isPixivHost(identity.host)) {
+    if (isPixivHost(identity.host) || isBoothHost(identity.host)) {
       return PixivDesktopSessionCapturePage(identity: identity);
     }
     if (isRedditHost(identity.host)) {
@@ -755,7 +761,7 @@ Widget hostSessionCapturePage(BuildContext context, Identity identity) {
   if (isPhilomenaHost(identity.host)) {
     return philomenaWebSessionCapturePage(context, identity);
   }
-  if (isPixivHost(identity.host)) {
+  if (isPixivHost(identity.host) || isBoothHost(identity.host)) {
     return pixivWebSessionCapturePage(context, identity);
   }
   if (isRedditHost(identity.host)) {

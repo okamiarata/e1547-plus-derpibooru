@@ -453,33 +453,12 @@ void main() {
     );
   });
 
-  group('home search empty regression', () {
+  group('home and chips without keyword (Browse)', () {
     const String emptySearch = '''
 <html><body>
 <div class="mobile-navigation"><div class="aligncenter"><h2><a href="/user/tester/">Tester</a></h2></div></div>
 <div id="search-results"><section id="gallery-search-results"></section></div>
 </body></html>''';
-
-    Dio searchDio(List<String?> queries, {required bool fallbackWorks}) {
-      final Dio dio = Dio(BaseOptions(baseUrl: 'https://furaffinity.net'));
-      dio.interceptors.add(
-        InterceptorsWrapper(
-          onRequest: (options, handler) {
-            queries.add(options.queryParameters['q'] as String?);
-            handler.resolve(
-              Response(
-                requestOptions: options,
-                statusCode: 200,
-                data: fallbackWorks && options.queryParameters['q'] == ''
-                    ? loadFixture('search.html')
-                    : emptySearch,
-              ),
-            );
-          },
-        ),
-      );
-      return dio;
-    }
 
     String searchPage(List<int> ids, {String typeClass = 't-image'}) {
       final String figures = ids
@@ -526,20 +505,35 @@ void main() {
       return dio;
     }
 
-    test('q=* empty falls back to empty-q recent uploads', () async {
-      final List<String?> queries = [];
+    test('Home without keyword reads Browse recent in one fetch', () async {
+      // The dragon HARs only cover keyword search: without a
+      // keyword q=* comes back empty and the empty-q fallback
+      // is recent uploads ignoring the type checkboxes, so
+      // every chip showed the same grid (phone 2026-12-11).
+      // Operator-free feeds read Browse instead: one direct
+      // fetch, no Next-form walk, so the grid fills at once.
+      final List<Map<String, dynamic>> requests = [];
       final List<Post> posts = await postClient(
-        searchDio(queries, fallbackWorks: true),
+        scriptedSearchDio(requests, (params) => searchPage([1, 2])),
       ).page(page: 1, query: const {'tags': ''});
-      expect(queries, ['*', '']);
-      expect(posts, isNotEmpty);
+      expect(posts.map((post) => post.id), [1, 2]);
+      expect(requests.length, 1);
+      expect(requests.single['_path'], '/browse/');
+      expect(requests.single['cat'], '0');
+      expect(requests.single['atype'], '0');
+      expect(requests.single['species'], '0');
+      expect(requests.single.containsKey('q'), isFalse);
+      expect(requests.single['page'], '1');
+      expect(requests.single['per_page'], '72');
+      expect(requests.single['rating_general'], '1');
+      expect(requests.single['rating_adult'], '1');
     });
 
     test('home still empty throws instead of false No posts', () async {
-      final List<String?> queries = [];
+      final List<Map<String, dynamic>> requests = [];
       await expectLater(
         postClient(
-          searchDio(queries, fallbackWorks: false),
+          scriptedSearchDio(requests, (params) => emptySearch),
         ).page(page: 1, query: const {'tags': ''}),
         throwsA(
           isA<UnsupportedError>().having(
@@ -549,20 +543,19 @@ void main() {
           ),
         ),
       );
-      expect(queries, ['*', '']);
+      expect(requests.length, 1);
+      expect(requests.single['_path'], '/browse/');
     });
 
-    test('home paginates with next_page=Next from the previous page', () async {
+    test('Home paginates Browse with direct target pages', () async {
       final List<Map<String, dynamic>> requests = [];
       final PostClient client = postClient(
         scriptedSearchDio(requests, (params) {
-          if (params['next_page'] == 'Next' && params['page'] == '1') {
-            return searchPage([3, 4]);
-          }
-          if (params['next_page'] == 'Next' && params['page'] == '2') {
-            return searchPage([5]);
-          }
-          return searchPage([1, 2]);
+          return switch (params['page']) {
+            '2' => searchPage([3, 4]),
+            '3' => searchPage([5]),
+            _ => searchPage([1, 2]),
+          };
         }),
       );
 
@@ -589,14 +582,27 @@ void main() {
       );
       expect(
         requests.map(
-          (params) => (params['q'], params['page'], params['next_page']),
+          (params) => (
+            params['_path'],
+            params['page'],
+            params['next_page'],
+            params['q'],
+          ),
         ),
-        [('*', '1', null), ('*', '1', 'Next'), ('*', '2', 'Next')],
+        [
+          ('/browse/', '1', null, null),
+          ('/browse/', '2', null, null),
+          ('/browse/', '3', null, null),
+        ],
       );
-      expect(requests.every((params) => params['perpage'] == '72'), isTrue);
+      expect(requests.every((params) => params['per_page'] == '72'), isTrue);
     });
 
-    test('empty-q fallback owns later home pages', () async {
+    test('empty-q fallback owns later Hot pages', () async {
+      // Hot stays on the search route (Browse has no
+      // popularity sort); its untyped wildcard may still fall
+      // back to the recent-uploads page, which then owns the
+      // rest of the walk with Next-form pagination.
       final List<Map<String, dynamic>> requests = [];
       final PostClient client = postClient(
         scriptedSearchDio(requests, (params) {
@@ -610,14 +616,14 @@ void main() {
       expect(
         (await client.page(
           page: 1,
-          query: const {'tags': ''},
+          query: const {'tags': 'order:rank'},
         )).map((post) => post.id),
         [1, 2],
       );
       expect(
         (await client.page(
           page: 2,
-          query: const {'tags': ''},
+          query: const {'tags': 'order:rank'},
         )).map((post) => post.id),
         [3],
       );
@@ -654,10 +660,9 @@ void main() {
       final List<Map<String, dynamic>> requests = [];
       final PostClient client = postClient(
         scriptedSearchDio(requests, (params) {
-          if (params['next_page'] == 'Next' && params['page'] == '2') {
-            return searchPage([3]);
-          }
-          // Page 1 and the first Next window repeat the same ids.
+          if (params['page'] == '3') return searchPage([3]);
+          // Browse pages 1 and 2 repeat the same ids (new
+          // uploads shifted the window between fetches).
           return searchPage([1, 2]);
         }),
       );
@@ -670,14 +675,14 @@ void main() {
         )).map((post) => post.id),
         [3],
       );
-      expect(requests.map((params) => (params['page'], params['next_page'])), [
-        ('1', null),
-        ('1', 'Next'),
-        ('2', 'Next'),
+      expect(requests.map((params) => (params['_path'], params['page'])), [
+        ('/browse/', '1'),
+        ('/browse/', '2'),
+        ('/browse/', '3'),
       ]);
     });
 
-    test('Hot paginates like Home with popularity sort', () async {
+    test('Hot stays on search with popularity sort and Next pages', () async {
       final List<Map<String, dynamic>> requests = [];
       final PostClient client = postClient(
         scriptedSearchDio(requests, (params) {
@@ -746,12 +751,63 @@ void main() {
         [2],
       );
       expect(requests.map((params) => params['type-video']), everyElement('1'));
+      // Video has no Browse category, so it stays on the
+      // search route — and a typed chip never falls back to
+      // the empty-q recent-uploads grid.
+      expect(
+        requests.every(
+          (params) => params['_path'] == '/search/' && params['q'] == '*',
+        ),
+        isTrue,
+      );
+    });
+
+    test(
+      'Video chip empty wildcard is honestly empty, no fallback grid',
+      () async {
+        // Serving recent uploads under the Video chip is what
+        // made every chip identical (phone 2026-12-11).
+        final List<Map<String, dynamic>> requests = [];
+        final List<Post> posts = await postClient(
+          scriptedSearchDio(requests, (params) => emptySearch),
+        ).page(page: 1, query: const {'tags': 'type:video'});
+        expect(posts, isEmpty);
+        expect(requests.length, 1);
+        expect(requests.single['q'], '*');
+        expect(requests.single['type-video'], '1');
+      },
+    );
+
+    test('Image and Music chips filter by Browse category', () async {
+      // HAR 2026-12-11: cat=1 is All, not Visual Art. Image
+      // reads Browse All (cat=0) keeping image figures;
+      // Music merges Music=16 + Podcasts=17.
+      final List<Map<String, dynamic>> imageRequests = [];
+      final List<Post> imagePosts = await postClient(
+        scriptedSearchDio(
+          imageRequests,
+          (params) => searchPage([1], typeClass: 't-text') + searchPage([2]),
+        ),
+      ).page(page: 1, query: const {'tags': 'type:image'});
+      expect(imagePosts.map((post) => post.id), [2]);
+      expect(imageRequests.single['_path'], '/browse/');
+      expect(imageRequests.single['cat'], '0');
+      expect(imageRequests.single.containsKey('q'), isFalse);
+
+      final List<Map<String, dynamic>> musicRequests = [];
+      final List<Post> musicPosts = await postClient(
+        scriptedSearchDio(musicRequests, (params) => searchPage([1])),
+      ).page(page: 1, query: const {'tags': 'type:music'});
+      expect(musicPosts.map((post) => post.id), [1]);
+      expect(musicRequests.map((params) => params['cat']), ['16', '17']);
     });
     test('every type chip keeps returned figures and paginates', () async {
       // Common regression pattern (Video and Music both
       // "No posts" on phone): dropping class mismatches
       // emptied any chip whose FA figures lag the checkbox.
-      // All/Image/Video/Music/Reading/Web share the fix.
+      // All/Image/Music/Reading/Web read Browse categories
+      // without a keyword; Video stays on search. All keep
+      // every returned figure with its real type.
       for (final String tags in [
         '',
         'type:image',
@@ -764,11 +820,9 @@ void main() {
         final PostClient client = postClient(
           scriptedSearchDio(requests, (params) {
             if (params['next_page'] == 'Next') return searchPage([2]);
-            // Web browses Flash category with direct pages.
-            if (params['cat'] == '7') {
-              return searchPage([int.parse(params['page'] as String)]);
-            }
-            return searchPage([1]);
+            // Browse chips page directly; Reading merges the
+            // story+poetry cats (dedupe collapses repeats).
+            return searchPage([int.parse(params['page'] as String)]);
           }),
         );
         final page1 = await client.page(page: 1, query: {'tags': tags});
@@ -822,7 +876,9 @@ void main() {
           ),
           [
             ('/browse/', '7', '1', null, null),
+            ('/browse/', '40', '1', null, null),
             ('/browse/', '7', '2', null, null),
+            ('/browse/', '40', '2', null, null),
           ],
         );
         expect(
@@ -831,7 +887,7 @@ void main() {
                 params['rating_general'] == '1' &&
                 params['rating_mature'] == '1' &&
                 params['rating_adult'] == '1' &&
-                params['perpage'] == '72',
+                params['per_page'] == '72',
           ),
           isTrue,
         );
@@ -857,21 +913,24 @@ void main() {
     });
 
     test(
-      'Reading keeps writings across empty-q fallback and Next pages',
+      'Reading without keyword browses Story and Poetry categories',
       () async {
-        // Phone 2026-12-10: Reading showed one writing then
-        // "No more posts". Reading must use only story+poetry
-        // checkboxes, keep every t-text figure as txt, let the
-        // empty-q fallback own later pages, and scan past a
-        // duplicated Next window instead of ending the feed.
+        // Phone 2026-12-10/11: Reading showed the same grid
+        // as every other chip, then "No more posts". Without
+        // a keyword the search checkboxes do not filter;
+        // Browse categories do (Story=13, Poetry=14, Prose=15), read
+        // in lockstep and merged, writings kept as txt.
         final List<Map<String, dynamic>> requests = [];
         final PostClient client = postClient(
           scriptedSearchDio(requests, (params) {
-            if (params['q'] == '*') return emptySearch;
-            if (params['next_page'] == 'Next' && params['page'] == '2') {
-              return searchPage([3, 4], typeClass: 't-text');
-            }
-            return searchPage([1, 2], typeClass: 't-text');
+            final int page = int.parse(params['page'] as String);
+            return switch ((params['cat'], page)) {
+              ('13', 1) => searchPage([1], typeClass: 't-text'),
+              ('14', 1) => searchPage([2], typeClass: 't-text'),
+              ('15', 1) => searchPage([5], typeClass: 't-text'),
+              ('13', 2) => searchPage([3], typeClass: 't-text'),
+              _ => searchPage([4], typeClass: 't-text'),
+            };
           }),
         );
 
@@ -884,7 +943,7 @@ void main() {
           query: const {'tags': 'type:reading'},
         );
 
-        expect(page1.map((post) => post.id), [1, 2]);
+        expect(page1.map((post) => post.id), [1, 2, 5]);
         expect(page2.map((post) => post.id), [3, 4]);
         expect(
           [...page1, ...page2].map((post) => post.ext),
@@ -892,23 +951,22 @@ void main() {
         );
         expect(
           requests.map(
-            (params) => (params['q'], params['page'], params['next_page']),
+            (params) =>
+                (params['_path'], params['cat'], params['page'], params['q']),
           ),
           [
-            ('*', '1', null),
-            ('', '1', null),
-            ('', '1', 'Next'),
-            ('', '2', 'Next'),
+            ('/browse/', '13', '1', null),
+            ('/browse/', '14', '1', null),
+            ('/browse/', '15', '1', null),
+            ('/browse/', '13', '2', null),
+            ('/browse/', '14', '2', null),
+            ('/browse/', '15', '2', null),
           ],
         );
         for (final Map<String, dynamic> params in requests) {
-          expect(params['type-story'], '1');
-          expect(params['type-poetry'], '1');
-          expect(params.containsKey('type-art'), isFalse);
-          expect(params.containsKey('type-photo'), isFalse);
-          expect(params.containsKey('type-video'), isFalse);
-          expect(params.containsKey('type-music'), isFalse);
-          expect(params.containsKey('type-flash'), isFalse);
+          expect(params['rating_general'], '1');
+          expect(params.containsKey('type-story'), isFalse);
+          expect(params.containsKey('type-poetry'), isFalse);
         }
       },
     );

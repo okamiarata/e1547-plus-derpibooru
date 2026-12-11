@@ -165,6 +165,14 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
   bool _loaded = false;
   bool _timedOut = false;
 
+  /// The other size's URL, once the requested one has failed
+  /// for good: the same image is served under more than one
+  /// URL, and either can fail while the other serves.
+  String? _overrideUrl;
+
+  /// Whether the fallback URL has already been tried.
+  bool _fallbackUsed = false;
+
   /// A tile must never wait forever: if the CDN has not
   /// delivered in time, show the error and retry (evicting
   /// the hung cache entry) instead of a black tile.
@@ -183,7 +191,15 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
 
   void _scheduleRetry() {
     final String? url = _url;
-    if (url == null || _attempt >= _maxRetries) return;
+    if (url == null) return;
+    if (_attempt >= _maxRetries) {
+      // Retrying the same URL is done; the post carries the
+      // same image under another size's URL (the detail
+      // preview and the real file are different URLs), so
+      // try that one before leaving a dead warning tile.
+      _scheduleFallback();
+      return;
+    }
     if (_retryUrl == url && _retryTimer != null) return;
     _retryUrl = url;
     _retryTimer?.cancel();
@@ -217,13 +233,77 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
     });
   }
 
-  String? get _url =>
-      switch (widget.size) {
-        PostImageSize.preview => widget.post.preview,
-        PostImageSize.sample => widget.post.sample,
-        PostImageSize.file => widget.post.file,
+  /// Switches to the post's other size URL once the requested
+  /// one has failed for good. The detail preview (`@600` on
+  /// FurAffinity) and the real file are different URLs for the
+  /// same image, and either can fail while the other serves
+  /// (phone evidence 2026-12-11: FurAffinity detail #67176439
+  /// showed the warning while the same image's thumb served
+  /// in the pool cover, and the browser showed the file).
+  void _scheduleFallback() {
+    final String? fallback = _fallbackUrl;
+    final String? url = _url;
+    if (fallback == null || url == null) return;
+    if (_retryUrl == fallback && _retryTimer != null) return;
+    _fallbackUsed = true;
+    _retryUrl = fallback;
+    _retryTimer?.cancel();
+    _retryTimer = Timer(const Duration(milliseconds: 300), () {
+      _retryTimer = null;
+      if (!mounted || _url == fallback) return;
+      // Drop the failed entry from both caches so the fallback
+      // load is not served the same failure.
+      final BaseCacheManager cacheManager = context.read<BaseCacheManager>();
+      PaintingBinding.instance.imageCache.evict(
+        CachedNetworkImageProvider(
+          url,
+          headers: mediaHttpHeaders(url),
+          cacheManager: cacheManager,
+        ),
+      );
+      unawaited(
+        Future<void>(() async {
+          try {
+            await cacheManager.removeFile(url);
+          } on Object {
+            // A cache that cannot evict still gets the fallback.
+          }
+        }),
+      );
+      _stream?.removeListener(_listener);
+      _stream = null;
+      _held = null;
+      _overrideUrl = fallback;
+      setState(() => _attempt = 0);
+      _armTimeout();
+    });
+  }
+
+  static String? _baseUrlFor(PostSummary post, PostImageSize size) =>
+      switch (size) {
+        PostImageSize.preview => post.preview,
+        PostImageSize.sample => post.sample,
+        PostImageSize.file => post.file,
       } ??
-      widget.post.file;
+      post.file;
+
+  String? get _baseUrl => _baseUrlFor(widget.post, widget.size);
+
+  String? get _url => _overrideUrl ?? _baseUrl;
+
+  /// The other size URL to try when the requested one will
+  /// not load, or null when there is no different one.
+  String? get _fallbackUrl {
+    if (_overrideUrl != null || _fallbackUsed) return null;
+    final String? current = _baseUrl;
+    final String? candidate = switch (widget.size) {
+      PostImageSize.preview => widget.post.sample ?? widget.post.file,
+      PostImageSize.sample => widget.post.file ?? widget.post.preview,
+      PostImageSize.file => widget.post.sample ?? widget.post.preview,
+    };
+    if (candidate == null || candidate == current) return null;
+    return candidate;
+  }
 
   bool get _wide => widget.post.width > widget.post.height;
 
@@ -261,7 +341,17 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
   @override
   void didUpdateWidget(RawPostImageWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (_url != _retryUrl) {
+    if (_baseUrlFor(oldWidget.post, oldWidget.size) != _baseUrl) {
+      // A different post (or size): the fallback belonged to
+      // the old URL and must not leak into this one.
+      _overrideUrl = null;
+      _fallbackUsed = false;
+      _attempt = 0;
+      _retryUrl = null;
+      _retryTimer?.cancel();
+      _retryTimer = null;
+      _armTimeout();
+    } else if (_url != _retryUrl) {
       _attempt = 0;
       _retryUrl = null;
       _retryTimer?.cancel();

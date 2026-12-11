@@ -205,6 +205,23 @@ void main() {
       );
     });
 
+    test('detail without page images reads pages from .data', () {
+      final String html = load(
+        'detail.html',
+      ).replaceAll(RegExp(r'<img src="https://pics[^>]*page [12][^>]*>'), '');
+      final List<Post> posts = tailspaceComicPostsFromDetailHtml(
+        html,
+        dataText:
+            '[{"_1": 2}, "pages", [3, 13], {"_4": 5, "_6": 7, "_8": 9, "_10": 11}, "token", "aaa111", "pageNumber", 1, "widthPx", 800, "heightPx", 1200, 1200, {"_4": 14, "_6": 15, "_8": 16, "_10": 17}, "bbb222", 2, 700, 1000]',
+      );
+      expect(posts, hasLength(3));
+      expect(posts[1].preview, endsWith('/aaa111-mini.webp'));
+      expect(posts[1].file, endsWith('/aaa111.jpg'));
+      expect(posts[1].width, 800);
+      expect(posts[2].height, 1000);
+      expect(posts.first.relationships.children, hasLength(2));
+    });
+
     test('unavailable detail throws readably', () {
       expect(
         () => tailspaceComicPostsFromDetailHtml('<html><body>gone</body>'),
@@ -917,7 +934,7 @@ void main() {
         '<span>Neo</span></div>'
         '<h2>Popular this week</h2>${load('browse.html')}',
       );
-      expect(result.hasNextPage, isFalse);
+      expect(result.hasNextPage, isTrue);
       expect(result.posts.map((post) => post.id), [
         101,
         102,
@@ -942,6 +959,82 @@ void main() {
       expect(
         post.sources.first,
         'https://tailspace.com/artist/Jackaloo/post/4913',
+      );
+    });
+    test('post detail detects its collection as a pool', () {
+      // Okami, 2026-12-11: the Gallery detail showed only
+      // "tailspace post" and the artist, no Pools, for a post
+      // in JedaySkayVoker's collection=13 ("My Little Pony ·
+      // 3 of 568" on the site). Collections are pools too.
+      final post = tailspacePostDetailFromHtml(
+        '<html><body><h1>Night patrol</h1>'
+        '<img src="https://pics.tailspace.com/post-media/abc-mini.jpg">'
+        '<a href="/artist/JedaySkayVoker?tab=gallery&collection=13#work">'
+        'My Little Pony 3 of 568</a>'
+        '<a href="/artist/OtherArtist?tab=gallery&collection=99">'
+        'Not mine 1 of 2</a>'
+        '</body></html>',
+        artist: 'JedaySkayVoker',
+        postId: 4596,
+      );
+      final List<TailspaceCollectionPool> collections =
+          tailspaceCollectionsForPost(post.id);
+      expect(collections, hasLength(1));
+      expect(collections.single.artist, 'JedaySkayVoker');
+      expect(collections.single.collectionId, 13);
+      expect(collections.single.title, 'My Little Pony');
+      expect(collections.single.count, 568);
+      expect(
+        collections.single.url,
+        'https://tailspace.com/artist/JedaySkayVoker'
+        '?tab=gallery&collection=13',
+      );
+      // And it is listed among the detected pools for the
+      // Pools page.
+      expect(
+        tailspaceDetectedCollectionPools().map((pool) => pool.poolKey),
+        contains('tailspace-collection:JedaySkayVoker:13'),
+      );
+    });
+    test('creator paginated JSON reads collection page 2+', () {
+      // HAR tailspace-open-folder 2026-12-11: pages 2-13 of
+      // collection=13, 45 posts a page, plain JSON.
+      final page = tailspaceCreatorPostsFromPaginatedJson(
+        '{"success":true,"error":null,"data":{"posts":['
+        '{"id":1970,"postType":"general","title":"Pony",'
+        '"description":"{\\"type\\":\\"doc\\",\\"content\\":[{\\"type\\":'
+        '\\"paragraph\\",\\"content\\":[{\\"type\\":\\"text\\",'
+        '\\"text\\":\\"Body\\"}]}]}","rating":"explicit",'
+        '"releasedAt":"2026-11-02T19:00:00.000Z",'
+        '"creator":{"username":"JedaySkayVoker"},'
+        '"tags":[{"name":"pony"}],'
+        '"media":[{"token":"tok123","fileType":"jpg",'
+        '"mediaKind":"image","widthPx":1920,"heightPx":1080}],'
+        '"likeCount":4,"commentCount":1,"yourLike":true,'
+        '"collectionId":13}],"hasNextPage":true}}',
+        artist: 'JedaySkayVoker',
+        collectionId: 13,
+      );
+      expect(page, isNotNull);
+      expect(page!.hasNextPage, isTrue);
+      final post = page.posts.single;
+      expect(post.id, tailspacePostSyntheticId(1970));
+      expect(
+        post.preview,
+        'https://pics.tailspace.com/post-media/tok123-mini.jpg',
+      );
+      expect(post.file, 'https://pics.tailspace.com/post-media/tok123.jpg');
+      expect(post.width, 1920);
+      expect(post.rating, Rating.e);
+      expect(post.isFavorited, isTrue);
+      expect(post.description, contains('Body'));
+      expect(tailspaceCollectionsForPost(post.id).single.collectionId, 13);
+      expect(
+        tailspaceCreatorPostsFromPaginatedJson(
+          '<html>log in</html>',
+          artist: 'JedaySkayVoker',
+        ),
+        isNull,
       );
     });
   });
@@ -1007,7 +1100,11 @@ void main() {
               options.uri.path == '/' ||
               options.uri.path == '/browse' ||
               options.uri.path == '/browse-posts',
-          (_) => _html('<h2>Featured</h2>${load('browse.html')}'),
+          (options) => _html(
+            options.uri.queryParameters['page'] == '2'
+                ? load('browse.html').replaceAll('101', '103')
+                : '<h2>Featured</h2>${load('browse.html')}',
+          ),
         ),
       ]);
       final PostClient client = postClient(adapter);
@@ -1016,6 +1113,18 @@ void main() {
       expect(adapter.requests.map((options) => options.uri.toString()), [
         'https://tailspace.com/',
       ]);
+      // Home keeps scrolling: page 2 reads paginated browse,
+      // deduped against the index page.
+      adapter.requests.clear();
+      final List<Post> homePage2 = await client.page(
+        page: 2,
+        query: {'tags': 'tailspace:home'},
+      );
+      expect(
+        adapter.requests.map((options) => options.uri.path),
+        containsAll(['/browse-posts', '/browse']),
+      );
+      expect(homePage2.map((post) => post.id), [103]);
 
       adapter.requests.clear();
       await client.page(query: {'tags': 'order:rank'});

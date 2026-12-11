@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
+import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/data/feed.dart';
 
 /// pixivFANBOX as a feed (Okami 2026-12-10). A creator's
@@ -9,11 +10,22 @@ import 'package:e1547/studio/data/feed.dart';
 /// creator page reads; verified public in RSSHub's fanbox
 /// route notes). Paywalled posts stay paywalled: a restricted
 /// post becomes a Card with its public title/excerpt/cover
-/// and a supporters-only note, never its body. The followed-
-/// creators home needs a FANBOX website session whose
-/// contract is not mapped yet, so that surface answers
-/// honestly until a HAR maps it — no endpoint is invented
-/// and no credentials are borrowed.
+/// and a supporters-only note, never its body.
+///
+/// FANBOX signs in with the Pixiv account (Okami
+/// 2026-12-11), so it reuses the saved Pixiv session: the
+/// caller passes the Pixiv identity's headers and only the
+/// FANBOX session cookie (`FANBOXSESSID`, harvested in the
+/// same capture) travels to api.fanbox.cc — the Pixiv
+/// `PHPSESSID` never leaves pixiv.net, and no separate
+/// FANBOX login is ever asked for. The 13 HARs Okami sent
+/// 2026-12-11 map the rest: followed home
+/// (`post.listHome` + `nextUrl`), creator/tag search
+/// (`creator.search`, `tag.search`, `post.listTagged`),
+/// profile (`creator.get`, `plan.listCreator`, BOOTH shop
+/// via `api.booth.pm/pixiv/shops/show.json`), post body
+/// (`post.info` blocks) and like (`post.likePost` with the
+/// `csrfToken` the home page embeds).
 const String fanboxHomeFeedUrl = 'fanbox://home';
 const String fanboxFeedTitle = 'pixivFANBOX';
 
@@ -31,15 +43,58 @@ String? fanboxFeedCreatorId(String url) {
   return id.isEmpty ? null : id;
 }
 
-bool isFanboxFeedUrl(String url) =>
-    url == fanboxHomeFeedUrl || fanboxFeedCreatorId(url) != null;
+String fanboxTagFeedUrl(String tag) =>
+    'fanbox://tag/${Uri.encodeComponent(tag.trim())}';
 
-/// Virtual feed URL for a pasted FANBOX link: a creator page
-/// (`<creator>.fanbox.cc`, `fanbox.cc/@<creator>`, or a post
-/// under one) subscribes that creator's public posts; the
-/// bare home subscribes the followed-creators surface.
+String? fanboxFeedTag(String url) {
+  final Uri? uri = Uri.tryParse(url);
+  if (uri == null || uri.scheme != 'fanbox' || uri.host != 'tag') return null;
+  final String tag = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .join('/');
+  return tag.isEmpty ? null : Uri.decodeComponent(tag);
+}
+
+bool isFanboxFeedUrl(String url) =>
+    url == fanboxHomeFeedUrl ||
+    fanboxFeedCreatorId(url) != null ||
+    fanboxFeedTag(url) != null;
+
+/// Post id of a FANBOX post link
+/// (`fanbox.cc/@creator/posts/<id>`), or null.
+String? fanboxPostIdFromLink(String link) {
+  final Uri? uri = Uri.tryParse(link);
+  if (uri == null) return null;
+  final String host = uri.host.toLowerCase();
+  if (host != 'fanbox.cc' && !host.endsWith('.fanbox.cc')) return null;
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  final int i = segments.indexOf('posts');
+  if (i < 0 || i + 1 >= segments.length) return null;
+  return RegExp(r'^\d+$').hasMatch(segments[i + 1]) ? segments[i + 1] : null;
+}
+
+/// Virtual feed URL for a pasted FANBOX link or creator
+/// name (Okami 2026-12-11: the FANBOX feed is per profile,
+/// so URL, username or a creator search must be includable):
+/// a creator page (`<creator>.fanbox.cc`,
+/// `fanbox.cc/@<creator>`, or a post under one), a bare
+/// `@<creator>` or a bare creatorId subscribes that
+/// creator's public posts; the bare home subscribes the
+/// followed-creators surface (`post.listHome`, HAR
+/// 2026-12-11). Creator/tag search is [searchFanbox].
 String? fanboxFeedUrlFromInput(String input) {
-  final Uri? uri = Uri.tryParse(input.trim());
+  String text = input.trim();
+  if (text.isEmpty) return null;
+  final RegExpMatch? bare = RegExp(
+    r'^@([A-Za-z0-9][A-Za-z0-9._-]*)$',
+  ).firstMatch(text);
+  if (bare != null) {
+    return fanboxCreatorFeedUrl(bare.group(1)!);
+  }
+  if (!text.contains('://')) text = 'https://$text';
+  final Uri? uri = Uri.tryParse(text);
   if (uri == null) return null;
   final String host = uri.host.toLowerCase();
   if (host != 'fanbox.cc' && !host.endsWith('.fanbox.cc')) return null;
@@ -55,6 +110,19 @@ String? fanboxFeedUrlFromInput(String input) {
     return fanboxCreatorFeedUrl(sub);
   }
   return segments.isEmpty ? fanboxHomeFeedUrl : null;
+}
+
+/// The FANBOX card's own field: everything
+/// [fanboxFeedUrlFromInput] accepts, plus a bare creatorId
+/// with no `@` (unambiguous there, unlike the generic
+/// custom-feed field where a bare word could be any host).
+String? fanboxCreatorFeedUrlFromInput(String input) {
+  final String? url = fanboxFeedUrlFromInput(input);
+  if (url != null) return url;
+  final RegExpMatch? bare = RegExp(
+    r'^([A-Za-z0-9][A-Za-z0-9_-]*)$',
+  ).firstMatch(input.trim());
+  return bare == null ? null : fanboxCreatorFeedUrl(bare.group(1)!);
 }
 
 String _string(Object? value) => value?.toString().trim() ?? '';
@@ -79,7 +147,13 @@ List<FeedItem> fanboxFeedItemsFromJson(
     final int fee = int.tryParse(_string(entry['feeRequired'])) ?? 0;
     final bool restricted = entry['isRestricted'] == true || fee > 0;
     final String excerpt = _string(entry['excerpt']);
-    final String cover = _string(entry['coverImageUrl']);
+    // List items carry cover:{url}; post.info coverImageUrl.
+    String cover = _string(entry['coverImageUrl']);
+    if (cover.isEmpty && entry['cover'] is Map) {
+      cover = _string((entry['cover'] as Map)['url']);
+    }
+    final Object? user = entry['user'];
+    final String author = user is Map ? _string(user['name']) : '';
     items.add(
       FeedItem(
         title: _string(entry['title']).isEmpty
@@ -87,14 +161,17 @@ List<FeedItem> fanboxFeedItemsFromJson(
             : _string(entry['title']),
         link: 'https://www.fanbox.cc/@$creator/posts/$id',
         summary: [
+          if (author.isNotEmpty) author,
           if (excerpt.isNotEmpty) excerpt,
           if (restricted)
-            'Supporters-only post on FANBOX'
-                '${fee > 0 ? ' (¥$fee plan)' : ''} — '
-                'open it on FANBOX with your own access.',
+            'Supporters-only post on FANBOX${fee > 0 ? ' (¥$fee plan)' : ''} — open it on FANBOX with your own access.',
         ].join('\n'),
         imageUrl: cover.isEmpty ? null : cover,
         published: DateTime.tryParse(_string(entry['publishedDatetime'])),
+        tags: [
+          for (final Object? tag in (entry['tags'] as List? ?? const []))
+            if (_string(tag).isNotEmpty) _string(tag),
+        ],
         nsfw: entry['hasAdultContent'] == true,
         feedTitle: '$fanboxFeedTitle @$creator',
         feedUrl: fanboxCreatorFeedUrl(creator),
@@ -104,32 +181,24 @@ List<FeedItem> fanboxFeedItemsFromJson(
   return items;
 }
 
-/// Fetches one FANBOX virtual feed. Creator feeds read the
-/// public post list; the followed home needs a mapped
-/// website session and says so instead of guessing.
-Future<List<FeedItem>> fetchFanboxFeed(String url, {Dio? dio}) async {
-  final String? creatorId = fanboxFeedCreatorId(url);
-  if (creatorId == null) {
-    throw const FormatException(
-      'The FANBOX followed-creators feed needs your FANBOX '
-      'website session, whose contract is not mapped yet. '
-      'Paste a creator link (fanbox.cc/@creator) to follow '
-      'their public posts, or send a fanbox-home.har '
-      'recorded while reloading fanbox.cc signed in and '
-      'scrolling your home feed (no Cookie/Authorization).',
-    );
-  }
-  final Dio client = dio ?? Dio();
+Future<Object?> _fanboxGet(
+  Dio client,
+  String path, {
+  Map<String, Object?>? query,
+  String? cookie,
+  String host = 'api.fanbox.cc',
+}) async {
   final Response response;
   try {
     response = await client.get(
-      'https://api.fanbox.cc/post.listCreator',
-      queryParameters: {'creatorId': creatorId, 'limit': 20},
+      'https://$host$path',
+      queryParameters: query,
       options: Options(
         responseType: ResponseType.plain,
-        headers: const {
+        headers: {
           'Origin': 'https://www.fanbox.cc',
           'Referer': 'https://www.fanbox.cc/',
+          if (cookie != null && host.endsWith('fanbox.cc')) 'Cookie': cookie,
         },
         validateStatus: (status) => status != null && status < 500,
       ),
@@ -144,26 +213,493 @@ Future<List<FeedItem>> fetchFanboxFeed(String url, {Dio? dio}) async {
   }
   if (response.statusCode != 200) {
     throw FormatException(
-      'FANBOX served no public posts for @$creatorId '
-      '(HTTP ${response.statusCode}). The creator may not '
-      'exist or may be supporters-only.',
+      'FANBOX answered HTTP ${response.statusCode} for $path.',
     );
   }
-  Object? payload;
   try {
-    payload = jsonDecode(response.data?.toString() ?? '');
+    return jsonDecode(response.data?.toString() ?? '');
   } on FormatException {
-    payload = null;
+    return null;
   }
-  final List<FeedItem> items = fanboxFeedItemsFromJson(
-    payload,
+}
+
+/// Fetches one FANBOX virtual feed: a creator's posts, a
+/// tag's posts (`post.listTagged`), or the followed home
+/// (`post.listHome`, following its `nextUrl` once; HAR
+/// 2026-12-11). The home needs the shared Pixiv session's
+/// FANBOX cookie; without it the error says how to get it
+/// instead of asking for a separate FANBOX login.
+Future<List<FeedItem>> fetchFanboxFeed(
+  String url, {
+  Dio? dio,
+  Map<String, String>? headers,
+}) async {
+  final String? cookie = pixivFamilyCookieHeader(headers, 'api.fanbox.cc');
+  final Dio client = dio ?? Dio();
+  final String? creatorId = fanboxFeedCreatorId(url);
+  final String? tag = fanboxFeedTag(url);
+  if (creatorId != null) {
+    final Object? payload = await _fanboxGet(
+      client,
+      '/post.listCreator',
+      query: {'creatorId': creatorId, 'limit': 20},
+      cookie: cookie,
+    );
+    final List<FeedItem> items = fanboxFeedItemsFromJson(
+      payload,
+      creatorId: creatorId,
+    );
+    if (items.isEmpty) {
+      throw FormatException(
+        'FANBOX served no public posts for @$creatorId. '
+        'Their posts may all be supporters-only.',
+      );
+    }
+    return items;
+  }
+  if (tag != null) {
+    final Object? payload = await _fanboxGet(
+      client,
+      '/post.listTagged',
+      query: {'tag': tag},
+      cookie: cookie,
+    );
+    final List<FeedItem> items = fanboxFeedItemsFromJson(payload, creatorId: '')
+        .map(
+          (item) => item.copyWith(
+            feedTitle: '$fanboxFeedTitle #$tag',
+            feedUrl: fanboxTagFeedUrl(tag),
+          ),
+        )
+        .toList();
+    if (items.isEmpty) {
+      throw FormatException('FANBOX served no posts tagged #$tag.');
+    }
+    return items;
+  }
+  if (url == fanboxHomeFeedUrl) {
+    if (cookie == null) {
+      throw const FormatException(
+        'The FANBOX home needs your Pixiv sign-in: reconnect '
+        'the Pixiv website session and open FANBOX during '
+        'the capture so its session is saved too.',
+      );
+    }
+    Object? payload = await _fanboxGet(
+      client,
+      '/post.listHome',
+      query: {'limit': 10},
+      cookie: cookie,
+    );
+    final List<FeedItem> items = fanboxFeedItemsFromJson(
+      payload,
+      creatorId: '',
+    );
+    // One nextUrl page more, deduped by link.
+    final Object? body = payload is Map ? payload['body'] : null;
+    final String nextUrl = body is Map ? _string(body['nextUrl']) : '';
+    final Uri? next = Uri.tryParse(nextUrl);
+    if (next != null && next.host == 'api.fanbox.cc') {
+      payload = await _fanboxGet(
+        client,
+        next.path,
+        query: next.queryParameters,
+        cookie: cookie,
+      );
+      final Set<String> seen = {for (final item in items) item.link};
+      items.addAll(
+        fanboxFeedItemsFromJson(
+          payload,
+          creatorId: '',
+        ).where((item) => seen.add(item.link)),
+      );
+    }
+    if (items.isEmpty) {
+      throw const FormatException(
+        'FANBOX home served no posts. Follow some creators '
+        'on FANBOX, or reconnect the Pixiv session opening '
+        'FANBOX during the capture.',
+      );
+    }
+    return items
+        .map(
+          (item) => item.copyWith(
+            feedTitle: '$fanboxFeedTitle home',
+            feedUrl: fanboxHomeFeedUrl,
+          ),
+        )
+        .toList();
+  }
+  throw FormatException('Not a FANBOX feed: $url');
+}
+
+/// One creator from `creator.search` / `creator.get`.
+class FanboxCreator {
+  const FanboxCreator({
+    required this.creatorId,
+    required this.userId,
+    required this.name,
+    this.iconUrl,
+    this.coverImageUrl,
+    this.description = '',
+    this.hasAdultContent = false,
+    this.isFollowed = false,
+    this.hasBoothShop = false,
+    this.profileLinks = const [],
+  });
+
+  final String creatorId;
+  final String userId;
+  final String name;
+  final String? iconUrl;
+  final String? coverImageUrl;
+  final String description;
+  final bool hasAdultContent;
+  final bool isFollowed;
+  final bool hasBoothShop;
+  final List<String> profileLinks;
+}
+
+FanboxCreator? fanboxCreatorFromJson(Object? entry) {
+  if (entry is! Map) return null;
+  final String creatorId = _string(entry['creatorId']);
+  if (creatorId.isEmpty) return null;
+  final Object? user = entry['user'];
+  return FanboxCreator(
     creatorId: creatorId,
+    userId: user is Map ? _string(user['userId']) : '',
+    name: user is Map && _string(user['name']).isNotEmpty
+        ? _string(user['name'])
+        : creatorId,
+    iconUrl: user is Map && _string(user['iconUrl']).isNotEmpty
+        ? _string(user['iconUrl'])
+        : null,
+    coverImageUrl: _string(entry['coverImageUrl']).isEmpty
+        ? null
+        : _string(entry['coverImageUrl']),
+    description: _string(entry['description']),
+    hasAdultContent: entry['hasAdultContent'] == true,
+    isFollowed: entry['isFollowed'] == true,
+    hasBoothShop: entry['hasBoothShop'] == true,
+    profileLinks: [
+      for (final Object? link in (entry['profileLinks'] as List? ?? const []))
+        if (_string(link).isNotEmpty) _string(link),
+    ],
   );
-  if (items.isEmpty) {
-    throw FormatException(
-      'FANBOX served no public posts for @$creatorId. '
-      'Their posts may all be supporters-only.',
+}
+
+class FanboxSearchResults {
+  const FanboxSearchResults({this.creators = const [], this.tags = const []});
+  final List<FanboxCreator> creators;
+
+  /// (tag, post count) from `tag.search`.
+  final List<({String tag, int count})> tags;
+}
+
+/// "Search Creators and tags" (HAR 2026-12-11):
+/// `creator.search?q=&page=0` + `tag.search?q=`.
+Future<FanboxSearchResults> searchFanbox(
+  String query, {
+  Dio? dio,
+  Map<String, String>? headers,
+}) async {
+  final String? cookie = pixivFamilyCookieHeader(headers, 'api.fanbox.cc');
+  final Dio client = dio ?? Dio();
+  final Object? creatorsPayload = await _fanboxGet(
+    client,
+    '/creator.search',
+    query: {'q': query.trim(), 'page': 0},
+    cookie: cookie,
+  );
+  final Object? tagsPayload = await _fanboxGet(
+    client,
+    '/tag.search',
+    query: {'q': query.trim()},
+    cookie: cookie,
+  );
+  final Object? cBody = creatorsPayload is Map ? creatorsPayload['body'] : null;
+  final Object? tBody = tagsPayload is Map ? tagsPayload['body'] : null;
+  return FanboxSearchResults(
+    creators: [
+      for (final Object? e
+          in (cBody is Map ? cBody['creators'] as List? : null) ?? const [])
+        if (fanboxCreatorFromJson(e) case final FanboxCreator c) c,
+    ],
+    tags: [
+      for (final Object? e in (tBody as List?) ?? const [])
+        if (e is Map && _string(e['value']).isNotEmpty)
+          (
+            tag: _string(e['value']),
+            count: int.tryParse(_string(e['count'])) ?? 0,
+          ),
+    ],
+  );
+}
+
+/// A creator's Plan tab entry (`plan.listCreator`).
+class FanboxPlan {
+  const FanboxPlan({
+    required this.title,
+    required this.fee,
+    this.description = '',
+    this.coverImageUrl,
+  });
+  final String title;
+  final int fee;
+  final String description;
+  final String? coverImageUrl;
+}
+
+/// A BOOTH Shop item (`api.booth.pm/pixiv/shops/show.json`).
+class FanboxShopItem {
+  const FanboxShopItem({
+    required this.name,
+    required this.url,
+    this.imageUrl,
+    this.price = '',
+    this.adult = false,
+  });
+  final String name;
+  final String url;
+  final String? imageUrl;
+  final String price;
+  final bool adult;
+}
+
+/// Creator profile with its Posts/Plan/Shop sections.
+class FanboxCreatorProfile {
+  const FanboxCreatorProfile({
+    required this.creator,
+    this.plans = const [],
+    this.shopUrl,
+    this.shopItems = const [],
+  });
+  final FanboxCreator creator;
+  final List<FanboxPlan> plans;
+  final String? shopUrl;
+  final List<FanboxShopItem> shopItems;
+}
+
+Future<FanboxCreatorProfile> fetchFanboxCreatorProfile(
+  String creatorId, {
+  Dio? dio,
+  Map<String, String>? headers,
+}) async {
+  final String? cookie = pixivFamilyCookieHeader(headers, 'api.fanbox.cc');
+  final Dio client = dio ?? Dio();
+  final Object? payload = await _fanboxGet(
+    client,
+    '/creator.get',
+    query: {'creatorId': creatorId},
+    cookie: cookie,
+  );
+  final FanboxCreator? creator = fanboxCreatorFromJson(
+    payload is Map ? payload['body'] : null,
+  );
+  if (creator == null) {
+    throw FormatException('FANBOX served no creator @$creatorId.');
+  }
+  final Object? plansPayload = await _fanboxGet(
+    client,
+    '/plan.listCreator',
+    query: {'creatorId': creatorId},
+    cookie: cookie,
+  );
+  final Object? pBody = plansPayload is Map ? plansPayload['body'] : null;
+  final List<FanboxPlan> plans = [
+    for (final Object? e
+        in (pBody is Map ? pBody['plans'] as List? : null) ?? const [])
+      if (e is Map)
+        FanboxPlan(
+          title: _string(e['title']),
+          fee: int.tryParse(_string(e['fee'])) ?? 0,
+          description: _string(e['description']),
+          coverImageUrl: _string(e['coverImageUrl']).isEmpty
+              ? null
+              : _string(e['coverImageUrl']),
+        ),
+  ];
+  String? shopUrl;
+  List<FanboxShopItem> shopItems = const [];
+  if (creator.hasBoothShop && creator.userId.isNotEmpty) {
+    try {
+      final Object? shop = await _fanboxGet(
+        client,
+        '/pixiv/shops/show.json',
+        query: {'pixiv_user_id': creator.userId, 'adult': 'include'},
+        host: 'api.booth.pm',
+      );
+      final Object? sBody = shop is Map ? shop['body'] : null;
+      if (sBody is Map) {
+        shopUrl = _string(sBody['url']).isEmpty ? null : _string(sBody['url']);
+        shopItems = [
+          for (final Object? e in (sBody['items'] as List?) ?? const [])
+            if (e is Map && _string(e['url']).isNotEmpty)
+              FanboxShopItem(
+                name: _string(e['name']),
+                url: _string(e['url']),
+                imageUrl: _string(e['image']).isEmpty
+                    ? null
+                    : _string(e['image']),
+                price: _string(e['price_str']),
+                adult: e['adult'] == true,
+              ),
+        ];
+      }
+    } on Object catch (_) {
+      // Shop is a section, not the profile: keep Plans/Posts.
+    }
+  }
+  return FanboxCreatorProfile(
+    creator: creator,
+    plans: plans,
+    shopUrl: shopUrl,
+    shopItems: shopItems,
+  );
+}
+
+String _escapeHtml(String text) => text
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+
+/// `post.info` body blocks -> reader HTML. Restricted posts
+/// serve `body: null`: only the public excerpt/cover and
+/// the supporters-only note, never invented body text.
+String fanboxPostBodyHtml(Map post) {
+  final Object? body = post['body'];
+  if (body is! Map) return '';
+  final Map imageMap = body['imageMap'] is Map
+      ? body['imageMap'] as Map
+      : const {};
+  final Map fileMap = body['fileMap'] is Map
+      ? body['fileMap'] as Map
+      : const {};
+  final Map urlEmbedMap = body['urlEmbedMap'] is Map
+      ? body['urlEmbedMap'] as Map
+      : const {};
+  final StringBuffer html = StringBuffer();
+  for (final Object? block in (body['blocks'] as List?) ?? const []) {
+    if (block is! Map) continue;
+    switch (_string(block['type'])) {
+      case 'p':
+        final String text = _string(block['text']);
+        if (text.isNotEmpty) {
+          html.write('<p>${_escapeHtml(text).replaceAll('\n', '<br>')}</p>');
+        }
+      case 'header':
+        html.write('<h2>${_escapeHtml(_string(block['text']))}</h2>');
+      case 'image':
+        final Object? image = imageMap[_string(block['imageId'])];
+        if (image is Map) {
+          final String url = _string(image['originalUrl']).isNotEmpty
+              ? _string(image['originalUrl'])
+              : _string(image['thumbnailUrl']);
+          if (url.isNotEmpty) {
+            html.write('<p><img src="${_escapeHtml(url)}"></p>');
+          }
+        }
+      case 'file':
+        final Object? file = fileMap[_string(block['fileId'])];
+        if (file is Map && _string(file['url']).isNotEmpty) {
+          html.write(
+            '<p><a href="${_escapeHtml(_string(file['url']))}">'
+            '${_escapeHtml(_string(file['name']).isEmpty ? 'File' : _string(file['name']))}</a></p>',
+          );
+        }
+      case 'url_embed':
+        final Object? embed = urlEmbedMap[_string(block['urlEmbedId'])];
+        if (embed is Map && _string(embed['url']).isNotEmpty) {
+          html.write(
+            '<p><a href="${_escapeHtml(_string(embed['url']))}">'
+            '${_escapeHtml(_string(embed['url']))}</a></p>',
+          );
+        }
+    }
+  }
+  return html.toString();
+}
+
+/// Opens one FANBOX post with `post.info` (HAR 2026-12-11),
+/// as a reader item. BOOTH links inside the body resolve
+/// to Gallery through the reader's inline-link handling.
+Future<FeedItem> fetchFanboxPost(
+  String postId, {
+  Dio? dio,
+  Map<String, String>? headers,
+}) async {
+  final String? cookie = pixivFamilyCookieHeader(headers, 'api.fanbox.cc');
+  final Object? payload = await _fanboxGet(
+    dio ?? Dio(),
+    '/post.info',
+    query: {'postId': postId},
+    cookie: cookie,
+  );
+  final Object? body = payload is Map ? payload['body'] : null;
+  final Object? post = body is Map ? body['post'] : null;
+  if (post is! Map) {
+    throw FormatException('FANBOX served no post $postId.');
+  }
+  final List<FeedItem> items = fanboxFeedItemsFromJson({
+    'body': {
+      'posts': [post],
+    },
+  }, creatorId: _string(post['creatorId']));
+  if (items.isEmpty) throw FormatException('FANBOX served no post $postId.');
+  final String html = fanboxPostBodyHtml(post);
+  return items.first.copyWith(content: html.isEmpty ? null : html);
+}
+
+/// Likes one FANBOX post (`post.likePost`, HAR 2026-12-11).
+/// Needs the shared session cookie plus the `csrfToken`
+/// the FANBOX home page embeds; both stay on fanbox.cc.
+Future<void> likeFanboxPost(
+  String postId, {
+  Dio? dio,
+  Map<String, String>? headers,
+}) async {
+  final String? cookie = pixivFamilyCookieHeader(headers, 'api.fanbox.cc');
+  if (cookie == null) {
+    throw const FormatException(
+      'Reconnect the Pixiv website session opening FANBOX '
+      'during the capture to like FANBOX posts.',
     );
   }
-  return items;
+  final Dio client = dio ?? Dio();
+  final Response page = await client.get(
+    'https://www.fanbox.cc/',
+    options: Options(
+      responseType: ResponseType.plain,
+      headers: {'Cookie': cookie},
+      validateStatus: (status) => status != null && status < 500,
+    ),
+  );
+  final String? csrf = RegExp(
+    r'"csrfToken":"([^"]+)"',
+  ).firstMatch(page.data?.toString() ?? '')?.group(1);
+  if (csrf == null) {
+    throw const FormatException(
+      'FANBOX session expired: reconnect the Pixiv website '
+      'session opening FANBOX during the capture.',
+    );
+  }
+  final Response response = await client.post(
+    'https://api.fanbox.cc/post.likePost',
+    data: jsonEncode({'postId': postId}),
+    options: Options(
+      responseType: ResponseType.plain,
+      headers: {
+        'Content-Type': 'application/json',
+        'Origin': 'https://www.fanbox.cc',
+        'Referer': 'https://www.fanbox.cc/',
+        'Cookie': cookie,
+        'x-csrf-token': csrf,
+      },
+      validateStatus: (status) => status != null && status < 500,
+    ),
+  );
+  if (response.statusCode != 200) {
+    throw FormatException('FANBOX like failed (HTTP ${response.statusCode}).');
+  }
 }

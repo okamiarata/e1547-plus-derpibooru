@@ -23,6 +23,271 @@ IconData feedItemKindIcon(FeedItemKind kind) => switch (kind) {
   FeedItemKind.audio => Icons.music_note,
 };
 
+/// Saved Pixiv-family headers for FANBOX (Okami 2026-12-11:
+/// FANBOX signs in with Pixiv; only FANBOXSESSID travels to
+/// fanbox.cc, filtered in the data layer).
+Future<Map<String, String>?> fanboxSessionHeaders(BuildContext context) async {
+  try {
+    Identity? identity;
+    for (final Identity e in await context.read<IdentityClient>().all()) {
+      if (!isPixivHost(e.host)) continue;
+      if (identity == null ||
+          (hasPixivFamilySession(e.headers, 'fanbox.cc') &&
+              !hasPixivFamilySession(identity.headers, 'fanbox.cc'))) {
+        identity = e;
+      }
+    }
+    return identity?.headers;
+  } on Object catch (_) {
+    return null;
+  }
+}
+
+/// "Search Creators and tags" (HAR 2026-12-11): returns the
+/// picked creator or tag feed URL, or null.
+Future<String?> showFanboxSearch(
+  BuildContext context, {
+  String initialQuery = '',
+}) async {
+  final Map<String, String>? headers = await fanboxSessionHeaders(context);
+  if (!context.mounted) return null;
+  final TextEditingController controller = TextEditingController(
+    text: initialQuery,
+  );
+  FanboxSearchResults? results;
+  String? error;
+  bool busy = false;
+  final String? picked = await showDialog<String>(
+    context: context,
+    builder: (dialogContext) => StatefulBuilder(
+      builder: (dialogContext, setDialogState) {
+        Future<void> run() async {
+          setDialogState(() {
+            busy = true;
+            error = null;
+          });
+          try {
+            results = await searchFanbox(controller.text, headers: headers);
+          } on Object catch (e) {
+            error = '$e';
+          }
+          if (dialogContext.mounted) setDialogState(() => busy = false);
+        }
+
+        return AlertDialog(
+          title: const Text('Search Creators and tags'),
+          content: SizedBox(
+            width: 480,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: controller,
+                  autofocus: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Creator or tag',
+                    prefixIcon: Icon(Icons.search),
+                  ),
+                  onSubmitted: (_) => run(),
+                ),
+                if (busy) const LinearProgressIndicator(),
+                if (error != null)
+                  Text(
+                    error!,
+                    style: TextStyle(
+                      color: Theme.of(dialogContext).colorScheme.error,
+                    ),
+                  ),
+                if (results != null)
+                  Flexible(
+                    child: ListView(
+                      shrinkWrap: true,
+                      children: [
+                        for (final FanboxCreator c in results!.creators)
+                          ListTile(
+                            leading: c.iconUrl == null
+                                ? const Icon(Icons.person)
+                                : CircleAvatar(
+                                    backgroundImage: NetworkImage(c.iconUrl!),
+                                  ),
+                            title: Text(c.name),
+                            subtitle: Text(
+                              '@${c.creatorId}${c.hasAdultContent ? ' · NSFW' : ''}',
+                            ),
+                            onTap: () => Navigator.of(
+                              dialogContext,
+                            ).pop(fanboxCreatorFeedUrl(c.creatorId)),
+                          ),
+                        for (final ({String tag, int count}) t in results!.tags)
+                          ListTile(
+                            leading: const Icon(Icons.tag),
+                            title: Text('#${t.tag}'),
+                            subtitle: Text('${t.count} posts'),
+                            onTap: () => Navigator.of(
+                              dialogContext,
+                            ).pop(fanboxTagFeedUrl(t.tag)),
+                          ),
+                        if (results!.creators.isEmpty && results!.tags.isEmpty)
+                          const ListTile(
+                            title: Text('No creators or tags found'),
+                          ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: busy ? null : run,
+              child: const Text('Search'),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+  controller.dispose();
+  return picked;
+}
+
+/// Creator profile with Posts / Plan / Shop sections (HAR
+/// 2026-12-11). Shop items are BOOTH links: tapping one
+/// opens it in Gallery, not the browser.
+class FanboxCreatorPage extends StatelessWidget {
+  const FanboxCreatorPage({
+    super.key,
+    required this.creatorId,
+    this.onSubscribe,
+  });
+  final String creatorId;
+  final Future<void> Function(String url, String title)? onSubscribe;
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<
+      ({FanboxCreatorProfile profile, List<FeedItem> posts})
+    >(
+      future: () async {
+        final Map<String, String>? headers = await fanboxSessionHeaders(
+          context,
+        );
+        final FanboxCreatorProfile profile = await fetchFanboxCreatorProfile(
+          creatorId,
+          headers: headers,
+        );
+        List<FeedItem> posts = const [];
+        try {
+          posts = await fetchFanboxFeed(
+            fanboxCreatorFeedUrl(creatorId),
+            headers: headers,
+          );
+        } on Object catch (_) {}
+        return (profile: profile, posts: posts);
+      }(),
+      builder: (context, snapshot) {
+        final FanboxCreator? creator = snapshot.data?.profile.creator;
+        return DefaultTabController(
+          length: 3,
+          child: Scaffold(
+            appBar: AppBar(
+              title: Text(creator?.name ?? '@$creatorId'),
+              actions: [
+                if (onSubscribe != null)
+                  IconButton(
+                    icon: const Icon(Icons.add),
+                    tooltip: 'Subscribe to creator',
+                    onPressed: () => onSubscribe!(
+                      fanboxCreatorFeedUrl(creatorId),
+                      '$fanboxFeedTitle @$creatorId',
+                    ),
+                  ),
+              ],
+              bottom: const TabBar(
+                tabs: [
+                  Tab(text: 'Posts'),
+                  Tab(text: 'Plan'),
+                  Tab(text: 'Shop'),
+                ],
+              ),
+            ),
+            body: snapshot.hasError
+                ? Center(child: Text('${snapshot.error}'))
+                : !snapshot.hasData
+                ? const Center(child: CircularProgressIndicator())
+                : TabBarView(
+                    children: [
+                      ListView(
+                        children: [
+                          if (creator!.coverImageUrl != null)
+                            Image.network(
+                              creator.coverImageUrl!,
+                              height: 160,
+                              fit: BoxFit.cover,
+                            ),
+                          if (creator.description.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.all(16),
+                              child: Text(creator.description),
+                            ),
+                          for (final FeedItem item in snapshot.data!.posts)
+                            FeedItemCard(item: item),
+                        ],
+                      ),
+                      ListView(
+                        children: [
+                          for (final FanboxPlan plan
+                              in snapshot.data!.profile.plans)
+                            ListTile(
+                              leading: plan.coverImageUrl == null
+                                  ? const Icon(Icons.volunteer_activism)
+                                  : Image.network(
+                                      plan.coverImageUrl!,
+                                      width: 64,
+                                      fit: BoxFit.cover,
+                                    ),
+                              title: Text('${plan.title} · ¥${plan.fee}/month'),
+                              subtitle: Text(plan.description),
+                            ),
+                          if (snapshot.data!.profile.plans.isEmpty)
+                            const ListTile(title: Text('No plans')),
+                        ],
+                      ),
+                      ListView(
+                        children: [
+                          for (final FanboxShopItem item
+                              in snapshot.data!.profile.shopItems)
+                            ListTile(
+                              leading: item.imageUrl == null
+                                  ? const Icon(Icons.shopping_bag)
+                                  : Image.network(
+                                      item.imageUrl!,
+                                      width: 64,
+                                      fit: BoxFit.cover,
+                                    ),
+                              title: Text(item.name),
+                              subtitle: Text(
+                                '${item.price}${item.adult ? ' · NSFW' : ''} · BOOTH',
+                              ),
+                              onTap: () => openInlineLink(context, item.url),
+                            ),
+                          if (snapshot.data!.profile.shopItems.isEmpty)
+                            const ListTile(title: Text('No BOOTH shop items')),
+                        ],
+                      ),
+                    ],
+                  ),
+          ),
+        );
+      },
+    );
+  }
+}
+
 /// One feed's fetch outcome: its items, or the readable error
 /// when the fetch failed (shown as a card, never a crash — one
 /// dead feed must not hide the others).
@@ -85,11 +350,12 @@ class FeedSourceFilter {
   /// [FeedSourceFilter.journals] and
   /// [FeedSourceFilter.stories]).
   static List<FeedSourceFilter> availableSources(
-    List<FeedSubscription> feeds,
-  ) => [
+    List<FeedSubscription> feeds, {
+    bool includeJournals = true,
+  }) => [
     const FeedSourceFilter.all(),
     for (final FeedSubscription feed in feeds) FeedSourceFilter.feed(feed),
-    const FeedSourceFilter.journals(),
+    if (includeJournals) const FeedSourceFilter.journals(),
   ];
 
   /// Whether a fetched feed belongs in this source: every feed
@@ -135,7 +401,12 @@ class FeedSourceFilter {
 /// ._visibleJournals] and [_FeedsPageState._visibleStories]):
 /// journals and stories carry their own feed category, picked
 /// when they are created, so a category chip hides the ones
-/// filed under another category.
+/// filed under another category. [fanboxOnly] is the FANBOX
+/// section (Okami 2026-12-11: complete enough for its own
+/// drawer entry below New Comics): the same page and the
+/// same per-profile creator feeds, narrowed to FANBOX
+/// subscriptions only — no journals, no tag posts, no other
+/// feeds — with its own add-creator field.
 class FeedsPage extends StatefulWidget {
   const FeedsPage({
     super.key,
@@ -144,6 +415,7 @@ class FeedsPage extends StatefulWidget {
     this.furAffinityFeedSource,
     this.tagSource,
     this.initialCategory,
+    this.fanboxOnly = false,
     this.readerContentBuilder,
   });
 
@@ -166,6 +438,10 @@ class FeedsPage extends StatefulWidget {
   final NewSubmissionsSource? tagSource;
 
   final FeedCategory? initialCategory;
+
+  /// The FANBOX section: only the subscribed FANBOX creator
+  /// feeds (see the class doc).
+  final bool fanboxOnly;
 
   /// Test seam: builds the reader's content area instead of the
   /// platform WebView. Forwarded to [FeedReaderPage].
@@ -283,15 +559,23 @@ class _FeedsPageState extends State<FeedsPage> {
   List<CharacterStory>? _storiesOverride;
 
   Future<_FeedsData> _load() async {
-    final List<FeedSubscription> feeds = await _repository.all();
+    final List<FeedSubscription> allFeeds = await _repository.all();
+    final List<FeedSubscription> feeds = widget.fanboxOnly
+        ? [
+            for (final FeedSubscription feed in allFeeds)
+              if (isFanboxFeedUrl(feed.url)) feed,
+          ]
+        : allFeeds;
     // Journals are one more feed source: every journal entry
     // (notes of type journal only — plain notes stay out of
     // the stream) joins the merged stream, newest first by
     // updated date (the same order the Journal page lists
     // them in).
-    final List<StudioNote> journals = (await _studioRepository.allNotes())
-        .where((note) => note.isJournal)
-        .toList();
+    final List<StudioNote> journals = widget.fanboxOnly
+        ? const []
+        : (await _studioRepository.allNotes())
+              .where((note) => note.isJournal)
+              .toList();
     // Stories/Fanfics/Characters do NOT appear in Feeds
     // (Okami 2026-12-08): they live in Fiction. Their data
     // and marks are untouched.
@@ -416,11 +700,26 @@ class _FeedsPageState extends State<FeedsPage> {
         }
         if (isFanboxFeedUrl(feed.url)) {
           try {
-            final List<FeedItem> items = await fetchFanboxFeed(feed.url);
+            final List<FeedItem> items = await fetchFanboxFeed(
+              feed.url,
+              headers: await fanboxSessionHeaders(context),
+            );
             return _FeedLoad(feed: feed, items: items);
           } on Object catch (error) {
             return _FeedLoad(feed: feed, error: '$error');
           }
+        }
+        if (feed.url.startsWith('booth://')) {
+          // BOOTH moved to Gallery (Okami 2026-12-11); a
+          // subscription from its brief feed round no longer
+          // loads here.
+          return _FeedLoad(
+            feed: feed,
+            error:
+                'BOOTH is a Gallery source now: add BOOTH in '
+                'Gallery sources and search user:<shop>. '
+                'This feed subscription can be removed.',
+          );
         }
         if (pixivFeedVariantForUrl(feed.url) != null) {
           final IdentityClient identityClient = context.read<IdentityClient>();
@@ -429,17 +728,38 @@ class _FeedsPageState extends State<FeedsPage> {
             Identity? identity;
             for (final Identity e in identities) {
               if (!isPixivHost(e.host)) continue;
-              if (identity == null ||
-                  (e.username != null && hasPixivSession(e.headers)) ||
-                  (identity.username == null && e.username != null)) {
-                identity = e;
-              }
+              // Prefer the identity carrying the saved
+              // session (username or not), then a named one:
+              // picking a guest identity first made every
+              // stacc card answer with a bot check although
+              // a session was saved (Okami 2026-12-11).
+              final bool better =
+                  identity == null ||
+                  (hasPixivSession(e.headers) &&
+                      !hasPixivSession(identity.headers)) ||
+                  (hasPixivSession(e.headers) ==
+                          hasPixivSession(identity.headers) &&
+                      identity.username == null &&
+                      e.username != null);
+              if (better) identity = e;
             }
-            final List<FeedItem> items = await fetchPixivFeed(
-              headers: identity?.headers,
-              variant: pixivFeedVariantForUrl(feed.url)!,
-            );
-            return _FeedLoad(feed: feed, items: items);
+            // Same transport as Gallery: the identity's own
+            // Dio (captured browser agent, dart:io adapter,
+            // transport-strip retry), not a bare Dio with
+            // only the Cookie header.
+            final Dio? dio = identity == null
+                ? null
+                : createDefaultDio(identity);
+            try {
+              final List<FeedItem> items = await fetchPixivFeed(
+                headers: identity?.headers,
+                dio: dio,
+                variant: pixivFeedVariantForUrl(feed.url)!,
+              );
+              return _FeedLoad(feed: feed, items: items);
+            } finally {
+              dio?.close();
+            }
           } on Object catch (error) {
             return _FeedLoad(feed: feed, error: '$error');
           }
@@ -509,7 +829,7 @@ class _FeedsPageState extends State<FeedsPage> {
     // of the subscribed tags whose add-to-feed toggle is ON, as
     // feed items under the virtual tag feed — merged into the
     // stream with the RSS items. OFF tags never reach this load.
-    final _FeedLoad? tagLoad = await _loadTagFeed();
+    final _FeedLoad? tagLoad = widget.fanboxOnly ? null : await _loadTagFeed();
     return _FeedsData(
       feeds: [...feeds, if (tagLoad != null) tagFeedSubscription()],
       loads: [...loads, if (tagLoad != null) tagLoad],
@@ -698,8 +1018,14 @@ class _FeedsPageState extends State<FeedsPage> {
     return Scaffold(
       appBar: TransparentAppBar(
         child: DefaultAppBar(
-          title: const Text('Feeds'),
+          title: Text(widget.fanboxOnly ? 'FANBOX' : 'Feeds'),
           actions: [
+            if (widget.fanboxOnly)
+              IconButton(
+                icon: const Icon(Icons.add),
+                tooltip: 'Add a FANBOX creator',
+                onPressed: _showAddFanboxCreator,
+              ),
             _sourceButton(),
             IconButton(
               icon: const Icon(Icons.refresh),
@@ -1075,12 +1401,15 @@ class _FeedsPageState extends State<FeedsPage> {
   /// keep applying on top, through each item's own category).
   /// Built from [FeedSourceFilter.availableSources].
   Future<void> _showSourceSheet() async {
-    final List<FeedSubscription> feeds = await _repository.all();
+    final List<FeedSubscription> feeds = [
+      for (final FeedSubscription feed in await _repository.all())
+        if (!widget.fanboxOnly || isFanboxFeedUrl(feed.url)) feed,
+    ];
     // The virtual tag-posts feed is not a persisted feed, so it
     // never appears above — offer it here when any tag has its
     // toggle ON, so the stream can be filtered to tag posts
     // (it is already part of the loaded stream, see [_load]).
-    if (await _tagSource.hasAddToFeedTags()) {
+    if (!widget.fanboxOnly && await _tagSource.hasAddToFeedTags()) {
       feeds.add(tagFeedSubscription());
     }
     feeds.sort(
@@ -1098,7 +1427,10 @@ class _FeedsPageState extends State<FeedsPage> {
               const GlobalContentSwitches(showCustomHosts: false),
               const Divider(),
               for (final FeedSourceFilter source
-                  in FeedSourceFilter.availableSources(feeds))
+                  in FeedSourceFilter.availableSources(
+                    feeds,
+                    includeJournals: !widget.fanboxOnly,
+                  ))
                 SourceMenuTile(
                   leading: source.kind == FeedSourceKind.journals
                       ? const Icon(Icons.book, size: 32)
@@ -1126,27 +1458,34 @@ class _FeedsPageState extends State<FeedsPage> {
               SourceMenuTile(
                 leading: const Icon(Icons.add, size: 32),
                 title: 'Add source',
-                subtitle: 'Add a feed source',
+                subtitle: widget.fanboxOnly
+                    ? 'Add a FANBOX creator'
+                    : 'Add a feed source',
                 onTap: () {
                   Navigator.of(sheetContext).pop();
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      fullscreenDialog: true,
-                      builder: (context) =>
-                          const FeedsManagePage(autoAdd: true),
-                    ),
-                  );
+                  if (widget.fanboxOnly) {
+                    _showAddFanboxCreator();
+                  } else {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        fullscreenDialog: true,
+                        builder: (context) =>
+                            const FeedsManagePage(autoAdd: true),
+                      ),
+                    );
+                  }
                 },
               ),
-              SourceMenuTile(
-                leading: const Icon(Icons.telegram, size: 32),
-                title: 'Telegram channels',
-                subtitle: 'Pick, add or remove Telegram channels',
-                onTap: () {
-                  Navigator.of(sheetContext).pop();
-                  _showTelegramSheet();
-                },
-              ),
+              if (!widget.fanboxOnly)
+                SourceMenuTile(
+                  leading: const Icon(Icons.telegram, size: 32),
+                  title: 'Telegram channels',
+                  subtitle: 'Pick, add or remove Telegram channels',
+                  onTap: () {
+                    Navigator.of(sheetContext).pop();
+                    _showTelegramSheet();
+                  },
+                ),
               SourceMenuTile(
                 leading: const Icon(Icons.rss_feed, size: 32),
                 title: 'Manage Feeds',
@@ -1185,6 +1524,186 @@ class _FeedsPageState extends State<FeedsPage> {
     );
   }
 
+  /// Adds one FANBOX creator to the FANBOX section: the same
+  /// per-profile subscription the Add-a-feed FANBOX card
+  /// creates (URL, `@creator` or bare creatorId), without
+  /// leaving the section. The repository version bump
+  /// refreshes this page's stream.
+  Future<void> _showAddFanboxCreator() async {
+    final TextEditingController controller = TextEditingController();
+    String? error;
+    final bool? added = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: const Text('Add a FANBOX creator'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'FANBOX is per profile: enter a creator URL '
+                '(fanbox.cc/@creator), @creator or creatorId. '
+                'Their public posts join this section; '
+                'supporters-only posts show only their public '
+                'title and cover.',
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: controller,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  labelText: 'Creator URL, @creator or creatorId',
+                ),
+                onSubmitted: (_) async {
+                  error = await _subscribeFanboxCreator(controller.text);
+                  if (error == null) {
+                    if (dialogContext.mounted) {
+                      Navigator.of(dialogContext).pop(true);
+                    }
+                  } else {
+                    setDialogState(() {});
+                  }
+                },
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                children: [
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.home),
+                    label: const Text('Home (followed)'),
+                    onPressed: () async {
+                      error = await _subscribeFanboxUrl(
+                        fanboxHomeFeedUrl,
+                        '$fanboxFeedTitle home',
+                      );
+                      if (error == null && dialogContext.mounted) {
+                        Navigator.of(dialogContext).pop(true);
+                      } else {
+                        setDialogState(() {});
+                      }
+                    },
+                  ),
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.search),
+                    label: const Text('Search Creators and tags'),
+                    onPressed: () async {
+                      final String? picked = await showFanboxSearch(
+                        dialogContext,
+                        initialQuery: controller.text,
+                      );
+                      if (picked == null) return;
+                      error = await _subscribeFanboxUrl(
+                        picked,
+                        fanboxFeedTag(picked) != null
+                            ? '$fanboxFeedTitle #${fanboxFeedTag(picked)}'
+                            : '$fanboxFeedTitle @${fanboxFeedCreatorId(picked)}',
+                      );
+                      if (error == null && dialogContext.mounted) {
+                        Navigator.of(dialogContext).pop(true);
+                      } else {
+                        setDialogState(() {});
+                      }
+                    },
+                  ),
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.person),
+                    label: const Text('View profile'),
+                    onPressed: () {
+                      final String? url = fanboxCreatorFeedUrlFromInput(
+                        controller.text,
+                      );
+                      final String? creatorId = url == null
+                          ? null
+                          : fanboxFeedCreatorId(url);
+                      if (creatorId == null) {
+                        error = 'Enter a creator to view their profile.';
+                        setDialogState(() {});
+                        return;
+                      }
+                      Navigator.of(dialogContext).push(
+                        MaterialPageRoute(
+                          builder: (_) => FanboxCreatorPage(
+                            creatorId: creatorId,
+                            onSubscribe: (u, t) async {
+                              await _subscribeFanboxUrl(u, t);
+                            },
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ),
+              if (error != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  error!,
+                  style: TextStyle(
+                    color: Theme.of(dialogContext).colorScheme.error,
+                  ),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                error = await _subscribeFanboxCreator(controller.text);
+                if (error == null) {
+                  if (dialogContext.mounted) {
+                    Navigator.of(dialogContext).pop(true);
+                  }
+                } else {
+                  setDialogState(() {});
+                }
+              },
+              child: const Text('Add'),
+            ),
+          ],
+        ),
+      ),
+    );
+    controller.dispose();
+    if (added == true && mounted) _refresh();
+  }
+
+  /// Subscribes the FANBOX creator [input] names; returns the
+  /// readable error, or null once subscribed.
+  Future<String?> _subscribeFanboxCreator(String input) async {
+    // BOOTH is a Gallery source (Okami 2026-12-11), not a
+    // FANBOX feed: a shop link here only points there.
+    if (parseBoothLink(input) != null) {
+      return 'BOOTH is in Gallery now: add BOOTH in Gallery '
+          'sources and search user:<shop> for this creator\'s '
+          'Shop items.';
+    }
+    final String? url = fanboxCreatorFeedUrlFromInput(input);
+    if (url == null) {
+      return 'Enter a FANBOX creator URL (fanbox.cc/@creator), '
+          '@creator or creatorId, or use Search Creators and tags.';
+    }
+    return _subscribeFanboxUrl(
+      url,
+      url == fanboxHomeFeedUrl
+          ? '$fanboxFeedTitle home'
+          : '$fanboxFeedTitle @${fanboxFeedCreatorId(url)}',
+    );
+  }
+
+  Future<String?> _subscribeFanboxUrl(String url, String title) async {
+    if (await _repository.hasUrl(url)) {
+      return 'Already subscribed.';
+    }
+    await _repository.insert(FeedSubscription(url: url, title: title));
+    return null;
+  }
+
   Widget _emptyState(BuildContext context) {
     return Center(
       child: Padding(
@@ -1192,30 +1711,41 @@ class _FeedsPageState extends State<FeedsPage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.rss_feed, size: 48),
+            Icon(
+              widget.fanboxOnly ? Icons.volunteer_activism : Icons.rss_feed,
+              size: 48,
+            ),
             const SizedBox(height: 16),
-            const Text(
-              'No feeds yet',
-              style: TextStyle(fontSize: 20),
+            Text(
+              widget.fanboxOnly ? 'No FANBOX creators yet' : 'No feeds yet',
+              style: const TextStyle(fontSize: 20),
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 8),
-            const Text(
-              'Subscribe to a news site, a YouTube channel, a '
-              'podcast or any RSS, Atom or JSON feed — a feed URL '
-              'from RSS-Bridge (rss-bridge.org) works too. New '
-              'items from your feeds will show up here.',
+            Text(
+              widget.fanboxOnly
+                  ? 'FANBOX is per profile: add a creator by URL, '
+                        '@creator or creatorId and their public '
+                        'posts will show up here.'
+                  : 'Subscribe to a news site, a YouTube channel, a '
+                        'podcast or any RSS, Atom or JSON feed — a feed URL '
+                        'from RSS-Bridge (rss-bridge.org) works too. New '
+                        'items from your feeds will show up here.',
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 16),
             FilledButton.icon(
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (context) => const FeedsManagePage(),
-                ),
-              ),
+              onPressed: widget.fanboxOnly
+                  ? _showAddFanboxCreator
+                  : () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (context) => const FeedsManagePage(),
+                      ),
+                    ),
               icon: const Icon(Icons.add),
-              label: const Text('Add a feed'),
+              label: Text(
+                widget.fanboxOnly ? 'Add a FANBOX creator' : 'Add a feed',
+              ),
             ),
           ],
         ),
@@ -1568,6 +2098,7 @@ class FeedItemCard extends StatefulWidget {
   final Future<PublicationLinkResolution> Function(
     String link, {
     String? furAffinityCookie,
+    String? tailspaceCookie,
   })?
   resolveLink;
 
@@ -1584,9 +2115,12 @@ class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
   /// resolves to the in-app gallery detail instead of the
   /// article reader — the standing post-link rule, resolved the
   /// same way the References grid resolves its links. A link
-  /// that is not a publication link, or one that fails to
-  /// resolve, falls back to the reader, which loads the URL
-  /// itself — never a silent tap.
+  /// that is not a publication link falls back to the reader,
+  /// which loads the URL itself — never a silent tap. A
+  /// Tailspace post/comic link never falls back to that
+  /// embedded browser: it resolves with the stored session
+  /// like Gallery, and a failure is shown, not webviewed
+  /// (phone evidence 2026-12-11).
   Future<void> _openReader() async {
     final FeedItem item = widget.item;
     // A Tailspace comic update shows one new page but links
@@ -1624,20 +2158,56 @@ class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
     final String openLink = openPool
         ? tailspaceComicLinkWithoutPage(item.link)
         : item.link;
+    final String? fanboxPostId = fanboxPostIdFromLink(openLink);
+    if (fanboxPostId != null) {
+      // FANBOX post: post.info body in the reader (paywall
+      // respected), never the embedded browser.
+      try {
+        final FeedItem full = await fetchFanboxPost(
+          fanboxPostId,
+          headers: mounted ? await fanboxSessionHeaders(context) : null,
+        );
+        if (!mounted) return;
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (context) => FeedReaderPage(
+              item: full,
+              contentBuilder: widget.readerContentBuilder,
+            ),
+          ),
+        );
+      } on Object catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text('$error')));
+        }
+      }
+      return;
+    }
     if (parseCharacterPublicationLink(openLink) != null) {
       // The stored FurAffinity session rides the resolution
       // when the tree provides the identities (a bare test
       // context has none — public posts resolve without it).
       String? furAffinityCookie;
+      String? tailspaceCookie;
       try {
         furAffinityCookie = await furAffinitySessionCookie(context);
       } on Object catch (_) {
         furAffinityCookie = null;
       }
+      try {
+        if (mounted) {
+          tailspaceCookie = await tailspaceSessionCookie(context);
+        }
+      } on Object catch (_) {
+        tailspaceCookie = null;
+      }
       final PublicationLinkResolution resolution =
           await (widget.resolveLink ?? resolvePublicationLink)(
             openLink,
             furAffinityCookie: furAffinityCookie,
+            tailspaceCookie: tailspaceCookie,
           );
       if (resolution is PublicationLinkResolved && mounted) {
         // Cross-source: detail/children/pool resolve with the
@@ -1693,6 +2263,28 @@ class _FeedItemCardState extends State<FeedItemCard> with _FeedMarkWatcher {
             clientOverride: override,
           );
         }
+        return;
+      }
+      if (parseBoothLink(openLink)?.kind == 'item') {
+        if (!mounted) return;
+        final String message = resolution is PublicationLinkFailed
+            ? resolution.message
+            : 'That BOOTH item could not be loaded.';
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(message)));
+        return;
+      }
+      if (parseTailspaceLink(openLink) != null) {
+        // Tailspace post/comic: Gallery viewer or an honest
+        // error — never the embedded browser reader.
+        if (!mounted) return;
+        final String message = resolution is PublicationLinkFailed
+            ? resolution.message
+            : 'That Tailspace post could not be loaded.';
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(message)));
         return;
       }
     }
@@ -2099,7 +2691,26 @@ class _FeedItemActionsState extends State<FeedItemActions>
             color: favorite ? Colors.pinkAccent : null,
           ),
           tooltip: favorite ? 'Remove from favorites' : 'Add to favorites',
-          onPressed: () => _setFields(favorite: !favorite),
+          onPressed: () async {
+            final String? fanboxPostId = fanboxPostIdFromLink(widget.item.link);
+            if (fanboxPostId != null && !favorite) {
+              // Existing heart = FANBOX like too (post.likePost).
+              try {
+                await likeFanboxPost(
+                  fanboxPostId,
+                  headers: await fanboxSessionHeaders(context),
+                );
+              } on Object catch (error) {
+                if (context.mounted) {
+                  ScaffoldMessenger.of(
+                    context,
+                  ).showSnackBar(SnackBar(content: Text('$error')));
+                }
+                return;
+              }
+            }
+            await _setFields(favorite: !favorite);
+          },
         ),
       ],
     );
@@ -2727,6 +3338,14 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
     // A Tailspace personal-feed link becomes its virtual feed
     // (Custom Host website session); other Tailspace links are
     // Gallery surfaces and answer honestly here.
+    if (parseBoothLink(url) != null) {
+      setState(
+        () => _error =
+            'BOOTH is a Gallery source now: add BOOTH in '
+            'Gallery sources and search user:<shop>.',
+      );
+      return;
+    }
     final String? fanboxUrl = fanboxFeedUrlFromInput(url);
     if (fanboxUrl != null) {
       await _subscribeVirtual(
@@ -2912,6 +3531,31 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
     );
   }
 
+  /// FANBOX is per profile (Okami 2026-12-11): its card
+  /// takes a creator URL, `@creator` or bare creatorId;
+  /// free text opens "Search Creators and tags"
+  /// (creator.search/tag.search, HAR 2026-12-11).
+  Future<void> _addFanbox() async {
+    String? url = fanboxCreatorFeedUrlFromInput(_resolverController.text);
+    if (url == null) {
+      url = await showFanboxSearch(
+        context,
+        initialQuery: _resolverController.text,
+      );
+      if (url == null || !mounted) return;
+    }
+    await _subscribeVirtual(
+      url,
+      _category,
+      nsfw: _nsfw,
+      title: url == fanboxHomeFeedUrl
+          ? '$fanboxFeedTitle home'
+          : fanboxFeedTag(url) != null
+          ? '$fanboxFeedTitle #${fanboxFeedTag(url)}'
+          : '$fanboxFeedTitle @${fanboxFeedCreatorId(url)}',
+    );
+  }
+
   /// The open resolver's input: resolve it to a feed URL, then
   /// subscribe with the resolver's preset category. An input
   /// that resolves to nothing shows an error instead.
@@ -2953,9 +3597,7 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
       _selectedResolver = resolver;
       _category = category;
       _error = null;
-      if (resolver != null) {
-        _resolverController.clear();
-      }
+      _resolverController.clear();
     });
   }
 
@@ -3557,10 +4199,11 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
                 icon: Icons.auto_stories,
                 title: fanboxFeedTitle,
                 description:
-                    'pixivFANBOX: paste a creator link '
-                    '(fanbox.cc/@creator) in Add a custom feed '
-                    'for their public posts. Supporters-only '
-                    'posts stay on FANBOX.',
+                    'pixivFANBOX is per profile: enter a '
+                    'creator URL (fanbox.cc/@creator), '
+                    '@creator or creatorId for their public '
+                    'posts, or search creators and tags. '
+                    'Supporters-only posts stay on FANBOX.',
                 note: 'Public creator posts — paywall respected',
                 selected: _selectedSource == 'fanbox',
                 onTap: _busy
@@ -3572,12 +4215,15 @@ class _AddFeedDialogState extends State<_AddFeedDialog> {
               ),
               if (_selectedSource == 'fanbox')
                 _sourceOptions(
-                  onAdd: () => _subscribeVirtual(
-                    fanboxHomeFeedUrl,
-                    _category,
-                    nsfw: _nsfw,
-                    title: fanboxFeedTitle,
+                  field: TextField(
+                    controller: _resolverController,
+                    decoration: const InputDecoration(
+                      labelText: 'Creator URL, @creator or creatorId',
+                      border: OutlineInputBorder(),
+                    ),
+                    onSubmitted: (_) => _addFanbox(),
                   ),
+                  onAdd: _addFanbox,
                 ),
             ],
           ),

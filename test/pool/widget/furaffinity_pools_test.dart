@@ -106,7 +106,7 @@ void main() {
     expect(find.textContaining('No pools found'), findsOneWidget);
     expect(find.textContaining('Scan complete'), findsOneWidget);
   });
-  testWidgets('folder favorite lists as a folder pool, no chain walk', (
+  testWidgets('folder favorite lists folder pool and prev/next chain pool', (
     tester,
   ) async {
     const FurAffinityFolder folder = FurAffinityFolder(
@@ -137,9 +137,14 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    // Both groupings are listed: the folder pool and the
+    // prev/next series pool (root page 6, titled from its
+    // description). Gating the chain on "no folders" hid the
+    // series pool (Okami, 2026-12-11).
     expect(find.text('The Season of Two Fleets'), findsOneWidget);
     expect(find.textContaining('Folder · 120 pages'), findsOneWidget);
-    expect(find.textContaining('1 pool found'), findsOneWidget);
+    expect(find.text('Chapter 120'), findsOneWidget);
+    expect(find.textContaining('2 pools found'), findsOneWidget);
   });
 
   testWidgets('folder pool reader shows chapters and grid toggle', (

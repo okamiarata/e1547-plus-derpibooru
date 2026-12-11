@@ -84,6 +84,7 @@ Dio createDefaultDio(
       isFursuitDbHost(identity.host) ||
       isReadOnlyCustomHostGalleryHost(identity.host) ||
       isWildDreamHost(identity.host) ||
+      isBoothHost(identity.host) ||
       isFListHost(identity.host) ||
       isSoFurryHost(identity.host)) {
     // A Bluesky identity never carries a Basic Authorization
@@ -159,6 +160,9 @@ Dio createDefaultDio(
       // (no like form), the Philomena failure above.
       isSoFurryHost(identity.host) ||
       isFListHost(identity.host) ||
+      // BOOTH may carry the shared Pixiv-family session cookie;
+      // Cronet would regenerate the header from its own store.
+      isBoothHost(identity.host) ||
       isFursuitDbHost(identity.host)) {
     dio.httpClientAdapter = IOHttpClientAdapter();
   } else {
@@ -271,6 +275,37 @@ Dio createDefaultDio(
           final String host = options.uri.host.toLowerCase();
           if (host != 'f-list.net' && host != 'www.f-list.net') {
             options.headers.remove(HttpHeaders.cookieHeader);
+          }
+          handler.next(options);
+        },
+      ),
+    );
+  }
+  if (isPixivHost(identity.host) || isBoothHost(identity.host)) {
+    // Pixiv family (Okami 2026-12-11): Pixiv, FANBOX,
+    // pixivision and BOOTH share one Pixiv sign-in, stored
+    // as one jar on the identity. Each service's session
+    // cookie only ever travels to its own host — PHPSESSID
+    // never to fanbox.cc/booth.pm, FANBOXSESSID never to
+    // pixiv.net, nothing to pixivision or image hosts.
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          // The transport-strip/guest retry sets its cookie
+          // explicitly; re-scoping from the stored jar would
+          // restore the very clearance it removed.
+          if (options.extra['pixivTransportRetry'] == true) {
+            handler.next(options);
+            return;
+          }
+          final String? scoped = pixivFamilyCookieHeader(
+            identity.headers,
+            options.uri.host,
+          );
+          if (scoped == null) {
+            options.headers.remove(HttpHeaders.cookieHeader);
+          } else {
+            options.headers[HttpHeaders.cookieHeader] = scoped;
           }
           handler.next(options);
         },
@@ -465,7 +500,21 @@ Dio createDefaultDio(
     // is never stripped.
     void persistPixivCookie(String cookie) {
       final Map<String, String> persisted = Map.of(identity.headers ?? {});
-      persisted[HttpHeaders.cookieHeader] = cookie;
+      // The request cookie is host-scoped now (family jar):
+      // merging it back must not drop the FANBOX/BOOTH
+      // session cookies it never carried.
+      final Map<String, String> jar = parseCookieHeader(
+        persisted[HttpHeaders.cookieHeader],
+      );
+      jar.removeWhere(
+        (name, value) =>
+            !pixivFamilySessionCookieNames.contains(name) ||
+            pixivSessionCookieNames.contains(name),
+      );
+      jar.addAll(parseCookieHeader(cookie));
+      persisted[HttpHeaders.cookieHeader] = jar.entries
+          .map((entry) => '${entry.key}=${entry.value}')
+          .join('; ');
       onHeadersChanged?.call(persisted);
     }
 
@@ -504,6 +553,7 @@ Dio createDefaultDio(
       String? stripped = cookieHeaderWithoutPixivTransport(current);
       bool guestFallback = false;
       if (stripped == null &&
+          options.extra['pixivNoGuestFallback'] != true &&
           options.method.toUpperCase() == 'GET' &&
           !options.uri.path.contains('bookmarks') &&
           options.uri.queryParameters['mode'] != 'r18' &&
@@ -548,6 +598,7 @@ Dio createDefaultDio(
         // untouched (phone 2026-12-09: saved session +
         // challenge-page immediately after saving).
         if (!guestFallback &&
+            options.extra['pixivNoGuestFallback'] != true &&
             options.method.toUpperCase() == 'GET' &&
             !options.uri.path.contains('bookmarks') &&
             options.uri.queryParameters['mode'] != 'r18') {

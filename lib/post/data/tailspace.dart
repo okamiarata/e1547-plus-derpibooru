@@ -47,6 +47,99 @@ void registerTailspaceCachedPost(Post post, {bool force = false}) {
   }
 }
 
+/// A Tailspace artist collection (folder), treated as a
+/// synthetic pool like a comic (Okami, 2026-12-11: the
+/// `collection=13` gallery of JedaySkayVoker, "My Little
+/// Pony · 3 of 568" on the post page). Identity is artist +
+/// collection id; the reader query is the already-verified
+/// `user:<artist> collection:<id>` artist-gallery read.
+class TailspaceCollectionPool {
+  const TailspaceCollectionPool({
+    required this.artist,
+    required this.collectionId,
+    required this.title,
+    this.count,
+    this.cover,
+  });
+
+  final String artist;
+  final int collectionId;
+  final String title;
+  final int? count;
+  final String? cover;
+
+  String get url => tailspaceArtistCollectionUrl(artist, collectionId);
+  String get poolKey => 'tailspace-collection:$artist:$collectionId';
+  bool get _genericTitle => title == 'Collection $collectionId';
+
+  TailspaceCollectionPool copyWith({
+    String? title,
+    int? count,
+    String? cover,
+  }) => TailspaceCollectionPool(
+    artist: artist,
+    collectionId: collectionId,
+    title: title ?? this.title,
+    count: count ?? this.count,
+    cover: cover ?? this.cover,
+  );
+
+  TailspaceCollectionPool mergedWith(TailspaceCollectionPool other) => copyWith(
+    title: _genericTitle && !other._genericTitle ? other.title : title,
+    count: other.count ?? count,
+    cover: other.cover ?? cover,
+  );
+}
+
+final Map<int, List<TailspaceCollectionPool>> _tailspaceCollectionsByPost = {};
+final Map<String, TailspaceCollectionPool> _tailspaceCollectionsDetected = {};
+
+/// Collections a fetched post belongs to (detail parse).
+List<TailspaceCollectionPool> tailspaceCollectionsForPost(int postId) =>
+    _tailspaceCollectionsByPost[postId] ?? const [];
+
+/// Every collection pool detected this run, deduped. The
+/// Pools page lists these next to the comics: a collection
+/// the detail detected must not be missing there.
+List<TailspaceCollectionPool> tailspaceDetectedCollectionPools() {
+  final List<TailspaceCollectionPool> pools =
+      _tailspaceCollectionsDetected.values.toList()..sort((a, b) {
+        final int byArtist = a.artist.toLowerCase().compareTo(
+          b.artist.toLowerCase(),
+        );
+        return byArtist != 0
+            ? byArtist
+            : a.title.toLowerCase().compareTo(b.title.toLowerCase());
+      });
+  return pools;
+}
+
+/// Records [pool] as detected, and for [postId] when the post
+/// is known to belong to it. Merges instead of replacing: a
+/// list row may know the cover while the detail knows the
+/// title/count.
+void registerTailspaceCollectionPool(
+  TailspaceCollectionPool pool, {
+  int? postId,
+}) {
+  final TailspaceCollectionPool? known =
+      _tailspaceCollectionsDetected[pool.poolKey];
+  final TailspaceCollectionPool merged = known == null
+      ? pool
+      : known.mergedWith(pool);
+  _tailspaceCollectionsDetected[pool.poolKey] = merged;
+  if (postId == null) return;
+  final Map<String, TailspaceCollectionPool> byKey = {
+    for (final TailspaceCollectionPool known
+        in _tailspaceCollectionsByPost[postId] ??
+            const <TailspaceCollectionPool>[])
+      known.poolKey: known,
+  };
+  final TailspaceCollectionPool? existing = byKey[pool.poolKey];
+  byKey[pool.poolKey] = existing == null ? merged : existing.mergedWith(merged);
+  _tailspaceCollectionsByPost[postId] = byKey.values.toList();
+}
+
 void _registerTailspaceAvatar(String? artist, String? avatar) {
   if (artist != null &&
       artist.isNotEmpty &&
@@ -137,6 +230,80 @@ String? tailspaceLikedPostsUrlFromHtml(
 
 String _clean(String? text) =>
     (text ?? '').replaceAll(RegExp(r'\s+'), ' ').trim();
+
+/// Collection pools linked from a served page
+/// (`/artist/<name>?tab=gallery&collection=<id>`), with the
+/// served title/count when the link text carries them
+/// ("My Little Pony 3 of 568" on a post page). Only links
+/// for [artist] count when given: a detail page also links
+/// other artists' galleries, and those are not this post's
+/// pools.
+List<TailspaceCollectionPool> _tailspaceCollectionsFromDocument(
+  Document doc, {
+  String? artist,
+  String? cover,
+}) {
+  final Map<String, TailspaceCollectionPool> byKey = {};
+  for (final Element anchor in doc.querySelectorAll('a[href]')) {
+    final String href = (anchor.attributes['href'] ?? '').trim();
+    if (!href.contains('collection=')) continue;
+    final Uri? uri = Uri.tryParse(
+      href.startsWith('http') ? href : '$tailspaceBaseUrl$href',
+    );
+    if (uri == null || !isTailspaceHost(uri.host)) continue;
+    final List<String> segments = uri.pathSegments
+        .where((segment) => segment.isNotEmpty)
+        .toList();
+    if (segments.length != 2 || segments[0] != 'artist') continue;
+    final int? collectionId = int.tryParse(
+      uri.queryParameters['collection'] ?? '',
+    );
+    if (collectionId == null || collectionId <= 0) continue;
+    final String owner = segments[1];
+    if (artist != null && owner.toLowerCase() != artist.toLowerCase()) {
+      continue;
+    }
+    String text = _clean(anchor.text);
+    if (text.isEmpty) text = _clean(anchor.parent?.text);
+    int? count;
+    final RegExpMatch? ofMatch = RegExp(
+      r'(\d+)\s+of\s+([\d,]+)',
+    ).firstMatch(text);
+    if (ofMatch != null) {
+      count = int.tryParse(ofMatch.group(2)!.replaceAll(',', ''));
+      text = text.replaceFirst(ofMatch.group(0)!, '').trim();
+    } else {
+      final RegExpMatch? countMatch = RegExp(
+        r'([\d,]+)\s+(?:posts|pages|items|works)\b',
+        caseSensitive: false,
+      ).firstMatch(text);
+      if (countMatch != null) {
+        count = int.tryParse(countMatch.group(1)!.replaceAll(',', ''));
+        text = text.replaceFirst(countMatch.group(0)!, '').trim();
+      }
+    }
+    // Link text can carry the artist name or a bare label;
+    // neither is a collection title.
+    if (text.toLowerCase() == owner.toLowerCase() ||
+        text.length > 80 ||
+        RegExp(
+          r'^(collection|folder|gallery)$',
+          caseSensitive: false,
+        ).hasMatch(text)) {
+      text = '';
+    }
+    final TailspaceCollectionPool pool = TailspaceCollectionPool(
+      artist: owner,
+      collectionId: collectionId,
+      title: text.isEmpty ? 'Collection $collectionId' : text,
+      count: count,
+      cover: cover,
+    );
+    final TailspaceCollectionPool? known = byKey[pool.poolKey];
+    byKey[pool.poolKey] = known == null ? pool : known.mergedWith(pool);
+  }
+  return byKey.values.toList();
+}
 
 int? _intFrom(String? text) {
   final String digits = (text ?? '').replaceAll(RegExp(r'[^0-9]'), '');
@@ -305,8 +472,10 @@ Element? _cardRoot(Element anchor) {
 
 /// Tailspace index (`/`): Featured, Recent posts, Popular
 /// this week, Recently updated and Picked for you in served
-/// section order. The index is finite; no pagination request
-/// was captured in the 2026-12-10 HAR, so none is invented.
+/// section order. The index itself is finite, so Home keeps
+/// scrolling into the paginated browse surfaces after it
+/// (phone evidence 2026-12-11: index-only Home stopped with
+/// "No more posts", where browse Home scrolled before).
 ({List<Post> posts, bool hasNextPage}) tailspaceHomePageFromHtml(
   String html, {
   String baseUrl = tailspaceBaseUrl,
@@ -331,7 +500,7 @@ Element? _cardRoot(Element anchor) {
     ..sort((a, b) => position(a).compareTo(position(b)));
   final Set<int> seen = {};
   merged.retainWhere((post) => seen.add(post.id));
-  return (posts: merged, hasNextPage: false);
+  return (posts: merged, hasNextPage: true);
 }
 
 Post? tailspacePostFromCard(
@@ -466,10 +635,79 @@ DateTime? _parseDate(Object? value) =>
 
 /// Every Post of a comic detail page: parent first, then one
 /// child per page in page order.
+/// Page tokens from a comic `.data` (Remix turbo-stream)
+/// payload: `pages` objects carry token/pageNumber/widthPx/
+/// heightPx/fileType. Some detail HTML serves no `-mini`
+/// page images at all (phone evidence 2026-12-11: a 4-page
+/// comic from Home), while its `.data` — the request the
+/// site itself makes opening the comic — carries every page.
+List<({String token, int pageNumber, int width, int height, String? fileType})>
+tailspaceComicPagesFromData(String dataText) {
+  try {
+    final Object? decoded = jsonDecode(dataText.split('\n').first);
+    if (decoded is! List) return const [];
+    final List<Object?> values = decoded;
+    Object? resolve(Object? value) =>
+        value is int && value >= 0 && value < values.length
+        ? values[value]
+        : value;
+    final int pagesKey = values.indexOf('pages');
+    if (pagesKey < 0) return const [];
+    for (final Object? candidate in values) {
+      if (candidate is! Map) continue;
+      final Object? pagesRef = candidate['_$pagesKey'];
+      final Object? pages = resolve(pagesRef);
+      if (pages is! List || pages.isEmpty) continue;
+      final List<
+        ({
+          String token,
+          int pageNumber,
+          int width,
+          int height,
+          String? fileType,
+        })
+      >
+      result = [];
+      for (final Object? pageRef in pages) {
+        final Object? page = resolve(pageRef);
+        if (page is! Map) continue;
+        final Map<String, Object?> fields = {};
+        for (final MapEntry<Object?, Object?> entry in page.entries) {
+          final String key = '${entry.key}';
+          if (!key.startsWith('_')) continue;
+          final Object? name = resolve(int.tryParse(key.substring(1)));
+          if (name is String) fields[name] = resolve(entry.value);
+        }
+        final String token = '${fields['token'] ?? ''}';
+        if (token.isEmpty) continue;
+        result.add((
+          token: token,
+          pageNumber: fields['pageNumber'] is int
+              ? fields['pageNumber']! as int
+              : result.length + 1,
+          width: fields['widthPx'] is int ? fields['widthPx']! as int : 0,
+          height: fields['heightPx'] is int ? fields['heightPx']! as int : 0,
+          fileType: fields['fileType'] is String
+              ? fields['fileType']! as String
+              : null,
+        ));
+      }
+      if (result.isNotEmpty) {
+        result.sort((a, b) => a.pageNumber.compareTo(b.pageNumber));
+        return result;
+      }
+    }
+  } on Object catch (e) {
+    _logger.debug('Unparseable Tailspace comic .data', {'error': e});
+  }
+  return const [];
+}
+
 List<Post> tailspaceComicPostsFromDetailHtml(
   String html, {
   Post? listPost,
   String baseUrl = tailspaceBaseUrl,
+  String? dataText,
 }) {
   final Document doc = parse(html);
   registerTailspaceTagLinks(doc);
@@ -613,6 +851,18 @@ List<Post> tailspaceComicPostsFromDetailHtml(
       pageMiniUrls[hash] = served.startsWith('//') ? 'https:$served' : served;
     }
   }
+  if (pageHashes.isEmpty && dataText != null) {
+    for (final page in tailspaceComicPagesFromData(dataText)) {
+      if (!seenHashes.add(page.token)) continue;
+      pageHashes.add(page.token);
+      pageMiniUrls[page.token] =
+          'https://pics.tailspace.com/comics/$comicId/'
+          '${page.token}-mini.webp';
+      if (page.width > 0 && page.height > 0) {
+        pageSizes[page.token] = (width: page.width, height: page.height);
+      }
+    }
+  }
   if (pageHashes.isEmpty) {
     // A detail page that states a page count but serves no
     // readable page images is a session/rating gate or a
@@ -738,6 +988,11 @@ Post tailspacePostFromDetailHtml(
 }) {
   final Document doc = parse(html);
   registerTailspaceTagLinks(doc);
+  for (final TailspaceCollectionPool pool in _tailspaceCollectionsFromDocument(
+    doc,
+  )) {
+    registerTailspaceCollectionPool(pool);
+  }
   final List<Post> posts = [];
   final Set<int> seen = {};
   for (final Element anchor in doc.querySelectorAll('a[href]')) {
@@ -819,6 +1074,164 @@ Post tailspacePostFromDetailHtml(
             'next page',
       );
   return (posts: posts, hasNextPage: hasNext);
+}
+
+/// Creator gallery pages 2+ (`/api/get-creator-posts-paginated
+/// ?slug=<artist>&page=N&section=gallery[&collectionId=<id>]`,
+/// HAR tailspace-open-folder 2026-12-11: 45 posts a page,
+/// `{success,error,data:{posts,hasNextPage}}`). This is the
+/// site's own infinite-scroll pagination, same class as the
+/// feed pagination already under the Tailspace-only `/api/`
+/// exception; without it a 568-post collection pool stopped
+/// at the first HTML page. Returns null on a non-JSON/login
+/// answer so the caller can end the list honestly.
+({List<Post> posts, bool hasNextPage})? tailspaceCreatorPostsFromPaginatedJson(
+  String payload, {
+  required String artist,
+  int? collectionId,
+}) {
+  Object? decoded;
+  try {
+    decoded = jsonDecode(payload);
+  } on Object {
+    return null;
+  }
+  if (decoded is! Map) return null;
+  final Object? data = decoded['data'];
+  if (data is! Map || data['posts'] is! List) return null;
+  final List<Post> posts = [];
+  for (final Object? raw in data['posts'] as List) {
+    if (raw is! Map) continue;
+    final int? postId = raw['id'] is num
+        ? (raw['id'] as num).toInt()
+        : int.tryParse('${raw['id'] ?? ''}');
+    if (postId == null || postId <= 0) continue;
+    final Object? creator = raw['creator'];
+    final String username =
+        (creator is Map ? '${creator['username'] ?? ''}' : '').trim().isEmpty
+        ? artist
+        : '${(creator as Map)['username']}'.trim();
+    String? preview;
+    String? file;
+    int width = 0;
+    int height = 0;
+    final Object? media = raw['media'];
+    if (media is List && media.isNotEmpty && media.first is Map) {
+      final Map first = media.first as Map;
+      final String token = '${first['token'] ?? ''}'.trim();
+      if (token.isNotEmpty) {
+        final String fileType = '${first['fileType'] ?? 'jpg'}'.trim();
+        preview = 'https://pics.tailspace.com/post-media/$token-mini.jpg';
+        file =
+            'https://pics.tailspace.com/post-media/$token.'
+            '${fileType.isEmpty ? 'jpg' : fileType}';
+        width = first['widthPx'] is num ? (first['widthPx'] as num).toInt() : 0;
+        height = first['heightPx'] is num
+            ? (first['heightPx'] as num).toInt()
+            : 0;
+      }
+    }
+    final String title = _clean('${raw['title'] ?? ''}');
+    final String body = tailspaceDescriptionText(raw['description']);
+    final List<String> tagNames = [
+      for (final Object? tag
+          in (raw['tags'] is List ? raw['tags'] as List : const []))
+        if (tag is String)
+          tag
+        else if (tag is Map && '${tag['name'] ?? ''}'.trim().isNotEmpty)
+          '${tag['name']}',
+    ];
+    final int synthetic = tailspacePostSyntheticId(postId);
+    final String url = tailspacePostUrl(username, postId);
+    registerTailspacePostUrl(synthetic, url);
+    if (collectionId != null) {
+      registerTailspaceCollectionPool(
+        TailspaceCollectionPool(
+          artist: artist,
+          collectionId: collectionId,
+          title: 'Collection $collectionId',
+          cover: preview,
+        ),
+        postId: synthetic,
+      );
+    }
+    posts.add(
+      _post(
+        id: synthetic,
+        file: file,
+        sample: preview,
+        preview: preview,
+        tags: _tags(
+          general: [file == null ? 'text_post' : 'tailspace_post', ...tagNames],
+          artist: username,
+        ),
+        uploaderName: username,
+        createdAt:
+            parseServedDate('${raw['releasedAt'] ?? ''}') ??
+            DateTime.fromMillisecondsSinceEpoch(0),
+        score: raw['likeCount'] is num ? (raw['likeCount'] as num).toInt() : 0,
+        favCount: raw['likeCount'] is num
+            ? (raw['likeCount'] as num).toInt()
+            : 0,
+        isFavorited: raw['yourLike'] == true,
+        commentCount: raw['commentCount'] is num
+            ? (raw['commentCount'] as num).toInt()
+            : 0,
+        rating: '${raw['rating'] ?? ''}' == 'explicit' ? Rating.e : Rating.q,
+        description: [
+          if (title.isNotEmpty) title,
+          if (body.isNotEmpty && body != title) body,
+        ].join('\n\n'),
+        sources: [url, tailspaceArtistUrl(username)],
+        relationships: const Relationships(
+          parentId: null,
+          hasChildren: false,
+          hasActiveChildren: null,
+          children: [],
+        ),
+        width: width,
+        height: height,
+      ),
+    );
+  }
+  return (posts: posts, hasNextPage: data['hasNextPage'] == true);
+}
+
+/// Reads one creator-gallery page 2+ through the site's own
+/// pagination endpoint (see
+/// [tailspaceCreatorPostsFromPaginatedJson]). Sequential,
+/// Tailspace host only; a failed page ends the list.
+Future<({List<Post> posts, bool hasNextPage})?> fetchTailspaceCreatorPostsPage(
+  Dio dio, {
+  required String artist,
+  required int page,
+  int? collectionId,
+  CancelToken? cancelToken,
+}) async {
+  try {
+    final Response response = await dio.get(
+      '$tailspaceBaseUrl/api/get-creator-posts-paginated',
+      queryParameters: {
+        'slug': artist,
+        'page': page,
+        'section': 'gallery',
+        if (collectionId != null) 'collectionId': collectionId,
+      },
+      cancelToken: cancelToken,
+      options: Options(
+        responseType: ResponseType.plain,
+        validateStatus: (status) => status != null && status < 500,
+      ),
+    );
+    if ((response.statusCode ?? 200) >= 400) return null;
+    return tailspaceCreatorPostsFromPaginatedJson(
+      '${response.data ?? ''}',
+      artist: artist,
+      collectionId: collectionId,
+    );
+  } on Object {
+    return null;
+  }
 }
 
 /// One Tailspace post detail (`/artist/<name>/post/<id>`):
@@ -945,6 +1358,18 @@ Post tailspacePostDetailFromHtml(
   final int synthetic = tailspacePostSyntheticId(postId);
   final String url = tailspacePostUrl(artist, postId);
   registerTailspacePostUrl(synthetic, url);
+  // Collections are pools too (Okami, 2026-12-11): the post
+  // page links its folder ("My Little Pony · 3 of 568" ->
+  // collection=13), and the detail Pools section reads this
+  // registry. Without it the Gallery detail showed only
+  // "tailspace post" and the artist, no Pools.
+  for (final TailspaceCollectionPool pool in _tailspaceCollectionsFromDocument(
+    doc,
+    artist: artist,
+    cover: media,
+  )) {
+    registerTailspaceCollectionPool(pool, postId: synthetic);
+  }
   return _post(
     id: synthetic,
     file: tailspaceFullMediaUrl(media),
@@ -1236,6 +1661,7 @@ Future<String> tailspaceHtmlGet(
   String url, {
   Map<String, dynamic>? queryParameters,
   CancelToken? cancelToken,
+  String? cookie,
 }) async {
   if (Uri.tryParse(url)?.path.startsWith('/api/') ?? false) {
     throw const TailspaceException(
@@ -1251,6 +1677,9 @@ Future<String> tailspaceHtmlGet(
       options: Options(
         responseType: ResponseType.plain,
         validateStatus: (status) => status != null && status < 500,
+        // Session cookie rides only on this Tailspace request,
+        // never on the shared client (other hosts resolve too).
+        headers: cookie == null ? null : {'Cookie': cookie},
       ),
     );
   } on DioException catch (e) {
@@ -1292,10 +1721,51 @@ TailspaceException _tailspaceStatusError(int status) => switch (status) {
   ),
 };
 
+/// The one comic-detail read shared by Gallery (post client)
+/// and Feeds/link resolution: detail HTML first, and only when
+/// it serves no page images, the comic's own `.data` (the
+/// request the site itself makes opening the comic) for the
+/// page tokens. Gallery and Feeds must never diverge here —
+/// pools loaded from Feeds but not Gallery (2026-12-11).
+Future<List<Post>> fetchTailspaceComicPosts(
+  Dio dio,
+  String url, {
+  Post? listPost,
+  CancelToken? cancelToken,
+  String? cookie,
+}) async {
+  final String html = await tailspaceHtmlGet(
+    dio,
+    url,
+    cancelToken: cancelToken,
+    cookie: cookie,
+  );
+  try {
+    return tailspaceComicPostsFromDetailHtml(html, listPost: listPost);
+  } on TailspaceException {
+    final Uri uri = Uri.parse(url);
+    final String dataUrl = uri
+        .replace(path: '${uri.path}.data', query: null, fragment: null)
+        .toString();
+    final String dataText = await tailspaceHtmlGet(
+      dio,
+      dataUrl,
+      cancelToken: cancelToken,
+      cookie: cookie,
+    );
+    return tailspaceComicPostsFromDetailHtml(
+      html,
+      listPost: listPost,
+      dataText: dataText,
+    );
+  }
+}
+
 Future<Post?> fetchTailspacePostByLink(
   Dio dio,
   String link, {
   CancelToken? cancelToken,
+  String? cookie,
 }) async {
   final TailspaceLink? parsed = parseTailspaceLink(link);
   if (parsed == null) return null;
@@ -1304,6 +1774,7 @@ Future<Post?> fetchTailspacePostByLink(
       dio,
       parsed.url,
       cancelToken: cancelToken,
+      cookie: cookie,
     );
     return tailspacePostDetailFromHtml(
       html,
@@ -1312,16 +1783,14 @@ Future<Post?> fetchTailspacePostByLink(
     );
   }
   if (parsed.kind != 'comic') return null;
-  final String html = await tailspaceHtmlGet(
+  final List<Post> posts = await fetchTailspaceComicPosts(
     dio,
     parsed.url,
     cancelToken: cancelToken,
+    cookie: cookie,
   );
   final String? pageHash = tailspaceComicPageHash(link);
-  if (pageHash == null) return tailspacePostFromDetailHtml(html);
-  // Comic-update feed link: resolve the exact updated page
-  // shown on the card, never the parent comic post.
-  final List<Post> posts = tailspaceComicPostsFromDetailHtml(html);
+  if (pageHash == null) return posts.first;
   for (final Post post in posts.skip(1)) {
     final bool matches = [post.file, post.sample, post.preview]
         .whereType<String>()

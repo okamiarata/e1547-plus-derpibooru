@@ -47,6 +47,7 @@ class CommentDisplay extends StatelessWidget {
         isFursuitDbHost(client.identity.host) ||
         isReadOnlyCustomHostGalleryHost(client.identity.host) ||
         isWildDreamHost(client.identity.host) ||
+        isBoothHost(client.identity.host) ||
         isSoFurryHost(client.identity.host) ||
         isPixivHost(client.identity.host) ||
         isYerfHost(client.identity.host) ||
@@ -102,6 +103,7 @@ class SliverPostCommentSection extends StatelessWidget {
         isFursuitDbHost(client.identity.host) ||
         isReadOnlyCustomHostGalleryHost(client.identity.host) ||
         isWildDreamHost(client.identity.host) ||
+        isBoothHost(client.identity.host) ||
         isSoFurryHost(client.identity.host) ||
         isYerfHost(client.identity.host) ||
         (isDeviantArtHost(client.identity.host) &&

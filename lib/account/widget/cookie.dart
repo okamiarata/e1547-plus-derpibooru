@@ -407,7 +407,7 @@ class _CookieCapturePageState extends State<CookieCapturePage> {
             cookies: byName,
             pageHtml: html,
           );
-        } else if (isPixivHost(host)) {
+        } else if (isPixivHost(host) || isBoothHost(host)) {
           ready = pixivCaptureSessionReady(cookies: byName, pageHtml: html);
         } else if (isRedditHost(host)) {
           if (!_redditOldRedirected &&
@@ -707,7 +707,7 @@ List<String> captureUrlsForHost(String host, {String? currentUrl}) {
   final String origin = originUri.scheme == 'http'
       ? originUri.replace(scheme: 'https').toString()
       : originUri.toString();
-  if (isPixivHost(host)) {
+  if (isPixivHost(host) || isBoothHost(host)) {
     // Login lives on accounts.pixiv.net, the session is read
     // on www.pixiv.net; harvest both or a signed-in capture
     // can still miss PHPSESSID. Order matters (later entries
@@ -715,7 +715,13 @@ List<String> captureUrlsForHost(String host, {String? currentUrl}) {
     // duplicate cookie minted for the login host (guest
     // PHPSESSID, its own cf_clearance) never overwrites the
     // www value Dio will actually send to www.pixiv.net.
-    return const ['https://accounts.pixiv.net', 'https://www.pixiv.net'];
+    // FANBOX, BOOTH and pixivision sign in with the same
+    // Pixiv account (Okami 2026-12-11), so their origins
+    // harvest into the same jar when the user opens them
+    // from Pixiv during this one capture — no separate
+    // login for any of them. scopeCaptureHarvest keeps
+    // only each service's own session cookie.
+    return pixivFamilyCaptureUrls;
   }
   final List<String> urls = [origin];
   if (isRedditHost(host)) {
@@ -797,10 +803,17 @@ List<Cookie> scopeCaptureHarvest(
     final bool isTarget = originHost == targetHost;
     for (final Cookie cookie in harvest.cookies) {
       if (!isTarget && isCloudflareCookie(cookie.name)) continue;
-      if (!isTarget &&
-          targetHost == 'www.pixiv.net' &&
-          cookie.name != 'PHPSESSID') {
-        continue;
+      if (!isTarget && targetHost == 'www.pixiv.net') {
+        // Pixiv-family origins contribute only their own
+        // session cookie (accounts: PHPSESSID, FANBOX:
+        // FANBOXSESSID, BOOTH: its plaza session;
+        // pixivision: none) — everything else they set
+        // belongs to that service, never to www reads.
+        if (!pixivFamilySessionCookieNamesForHost(
+          originHost,
+        ).contains(cookie.name)) {
+          continue;
+        }
       }
       scoped.add(cookie);
     }

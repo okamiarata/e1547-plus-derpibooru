@@ -69,6 +69,7 @@ Future<PublicationLinkResolution> resolvePublicationLink(
   String link, {
   Dio? dio,
   String? furAffinityCookie,
+  String? tailspaceCookie,
 }) async {
   final CharacterPublicationLink? parsed = parseCharacterPublicationLink(link);
   if (parsed == null) {
@@ -183,7 +184,11 @@ Future<PublicationLinkResolution> resolvePublicationLink(
           kind: 'fursuitdb',
         );
       case 'tailspace':
-        final Post? post = await fetchTailspacePostByLink(client, link);
+        final Post? post = await fetchTailspacePostByLink(
+          client,
+          link,
+          cookie: tailspaceCookie,
+        );
         if (post == null) {
           return const PublicationLinkFailed(
             'That Tailspace comic is unavailable.',
@@ -232,6 +237,16 @@ Future<PublicationLinkResolution> resolvePublicationLink(
           host: parsed.host,
           kind: 'sofurry',
         );
+      case 'booth':
+        final Post? post = await fetchBoothPostByLink(client, link);
+        if (post == null) {
+          return const PublicationLinkFailed('That BOOTH item is unavailable.');
+        }
+        return PublicationLinkResolved(
+          post: post,
+          host: parsed.host,
+          kind: 'booth',
+        );
       case 'reddit':
         final Post? post = await fetchRedditPostByLink(client, link);
         if (post == null) {
@@ -260,6 +275,8 @@ Future<PublicationLinkResolution> resolvePublicationLink(
   } on TailspaceException catch (e) {
     return PublicationLinkFailed(e.message);
   } on FurPicException catch (e) {
+    return PublicationLinkFailed(e.message);
+  } on BoothException catch (e) {
     return PublicationLinkFailed(e.message);
   } on WildDreamException catch (e) {
     return PublicationLinkFailed(e.message);
@@ -325,12 +342,14 @@ class PublicationLinkResolver {
   Future<PublicationLinkResolution> resolve(
     String link, {
     String? furAffinityCookie,
+    String? tailspaceCookie,
   }) {
     return _cache.putIfAbsent(
       link,
       () => resolvePublicationLink(
         link,
         furAffinityCookie: furAffinityCookie,
+        tailspaceCookie: tailspaceCookie,
         dio: _createDio?.call(),
       ),
     );

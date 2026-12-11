@@ -252,69 +252,85 @@ class _CharactersSourcesSheetState extends State<_CharactersSourcesSheet> {
               final bool connected = candidates.any(
                 (identity) => hasFListSession(identity.headers),
               );
-              return _sourceTile(
-                url: 'https://www.f-list.net',
-                title: 'F-List',
-                subtitle: connected
-                    ? 'Website session connected — search, '
-                          'created/updated feeds and bookmarks '
-                          'use it; import by public profile '
-                          'link too.'
-                    : 'Import by public profile link works '
-                          'guest; character search and '
-                          'bookmarks may require the website '
-                          'session.',
-                trailing: Wrap(
-                  children: [
-                    TextButton(
-                      onPressed: () => showFListSearchPage(context),
-                      child: const Text('Search'),
+              // The F-List actions do not fit as a ListTile
+              // trailing (Okami, 2026-12-11: Search/Created/
+              // Updated/Bookmarks/User/My characters overflowed
+              // and overlapped the icon). They get their own
+              // full-width row under the tile, horizontally
+              // scrollable with touch and mouse wheel like the
+              // chip rows elsewhere.
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _sourceTile(
+                    url: 'https://www.f-list.net',
+                    title: 'F-List',
+                    subtitle: connected
+                        ? 'Website session connected — search, '
+                              'created/updated feeds and bookmarks '
+                              'use it; import by public profile '
+                              'link too.'
+                        : 'Import by public profile link works '
+                              'guest; character search and '
+                              'bookmarks may require the website '
+                              'session.',
+                  ),
+                  HorizontalWheelScrollView(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Row(
+                      children: [
+                        TextButton(
+                          onPressed: () => showFListSearchPage(context),
+                          child: const Text('Search'),
+                        ),
+                        TextButton(
+                          onPressed: () => showFListCharacterFeedPage(
+                            context,
+                            FListCharacterFeed.created,
+                          ),
+                          child: const Text('Created'),
+                        ),
+                        TextButton(
+                          onPressed: () => showFListCharacterFeedPage(
+                            context,
+                            FListCharacterFeed.updated,
+                          ),
+                          child: const Text('Updated'),
+                        ),
+                        TextButton(
+                          onPressed: () => showFListCharacterFeedPage(
+                            context,
+                            FListCharacterFeed.bookmarks,
+                          ),
+                          child: const Text('Bookmarks'),
+                        ),
+                        TextButton(
+                          onPressed: () => showFListUserPage(context),
+                          child: const Text('User'),
+                        ),
+                        TextButton(
+                          onPressed: () => showFListMyCharactersPage(context),
+                          child: const Text('My characters'),
+                        ),
+                        TextButton(
+                          onPressed: () =>
+                              showCharacterProfileSyncDialog(context),
+                          child: const Text('Sync'),
+                        ),
+                        if (candidates.isEmpty)
+                          TextButton(
+                            onPressed: () => _addIdentity('f-list.net'),
+                            child: const Text('Add'),
+                          )
+                        else
+                          TextButton(
+                            onPressed: () => _editIdentity(candidates.first),
+                            child: const Text('Edit'),
+                          ),
+                      ],
                     ),
-                    TextButton(
-                      onPressed: () => showFListCharacterFeedPage(
-                        context,
-                        FListCharacterFeed.created,
-                      ),
-                      child: const Text('Created'),
-                    ),
-                    TextButton(
-                      onPressed: () => showFListCharacterFeedPage(
-                        context,
-                        FListCharacterFeed.updated,
-                      ),
-                      child: const Text('Updated'),
-                    ),
-                    TextButton(
-                      onPressed: () => showFListCharacterFeedPage(
-                        context,
-                        FListCharacterFeed.bookmarks,
-                      ),
-                      child: const Text('Bookmarks'),
-                    ),
-                    TextButton(
-                      onPressed: () => showFListUserPage(context),
-                      child: const Text('User'),
-                    ),
-                    TextButton(
-                      onPressed: () => showFListMyCharactersPage(context),
-                      child: const Text('My characters'),
-                    ),
-                    TextButton(
-                      onPressed: () => showCharacterProfileSyncDialog(context),
-                      child: const Text('Sync'),
-                    ),
-                    if (candidates.isEmpty)
-                      TextButton(
-                        onPressed: () => _addIdentity('f-list.net'),
-                        child: const Text('Add'),
-                      )
-                    else
-                      TextButton(
-                        onPressed: () => _editIdentity(candidates.first),
-                        child: const Text('Edit'),
-                      ),
-                  ],
-                ),
+                  ),
+                ],
               );
             },
           ),

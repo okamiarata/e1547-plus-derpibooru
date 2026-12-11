@@ -202,4 +202,26 @@ void main() {
     expect(body, isNot(contains('Menu')));
     expect(body, isNot(contains('Share')));
   });
+
+  test('pixivision article extraction keeps every work image', () {
+    final String intro = 'Intro paragraph about the featured works. ' * 4;
+    final String? body = extractPixivisionArticleHtml(
+      '''<html><body><header>pixivision menu</header><article><p>$intro</p><div><a href="https://www.pixiv.net/artworks/132505050"><img data-src="https://i.pximg.net/work1.jpg" src="data:image/gif;base64,placeholder"></a><p>Work one by Artist One</p></div><div style="background-image:url(https://i.pximg.net/work2.jpg)"><p>Work two by Artist Two</p></div><img srcset="https://i.pximg.net/work3.jpg 768w"><h2>Newest articles tagged Tamagotchi</h2><p>Related article that must go</p><div class="share-buttons">Share</div></article><footer>Footer</footer></body></html>''',
+      'https://www.pixivision.net/en/a/12310',
+    );
+    expect(body, contains('Intro paragraph'));
+    expect(body, contains('https://i.pximg.net/work1.jpg'));
+    expect(body, contains('https://i.pximg.net/work2.jpg'));
+    expect(body, contains('https://i.pximg.net/work3.jpg'));
+    expect(body, contains('artworks/132505050'));
+    expect(body, isNot(contains('Related article')));
+    expect(body, isNot(contains('pixivision menu')));
+    expect(
+      extractPixivisionArticleHtml(
+        '<article><p>Text</p></article>',
+        'https://example.com/a/1',
+      ),
+      isNull,
+    );
+  });
 }

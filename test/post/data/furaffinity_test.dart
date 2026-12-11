@@ -836,6 +836,68 @@ void main() {
       expect(parsed.post.file, contains('movie.mp4'));
     });
 
+    test('embed page without download opens as web video (HAR)', () {
+      final parsed = furAffinitySubmissionPage(
+        furAffinityParseHtml(
+          '<div id="submission_page" class="page-content-type-embed">'
+          '<div class="submission-area">'
+          '<iframe src="https://drive.google.com/file/d/abc/preview"></iframe>'
+          '</div></div>'
+          '<div class="submission-description-artist">'
+          '<a href="/user/someauthor/">SomeAuthor</a></div>'
+          '<a href="/fav/1007/?key=test">+Fav</a>'
+          '<div class="submission-description-text">Embedded</div>',
+        ),
+        id: 1007,
+        baseUrl: baseUrl,
+      );
+      expect(parsed.post.ext, 'html');
+      expect(parsed.post.file, contains('drive.google.com'));
+    });
+
+    test('parsed nav links: self PREV/FIRST still a sequence (HAR)', () {
+      final parsed = furAffinitySubmissionPage(
+        furAffinityParseHtml(
+          '<div class="submission-area submission-image">'
+          '<img id="submissionImg" '
+          'data-fullview-src="//d.furaffinity.net/art/anhes/1/cover.jpg">'
+          '</div>'
+          '<a href="//d.furaffinity.net/art/anhes/1/cover.jpg">Download</a>'
+          '<div class="submission-description-artist">'
+          '<a href="/user/anhes/">Anhes</a></div>'
+          '<a href="/fav/23519545/?key=test">+Fav</a>'
+          '<div class="submission-description-text">'
+          '<span class="parsed_nav_links">'
+          '<a href="/view/23519545">&lt;&lt;&lt; PREV</a> | '
+          '<a href="/view/23519545">FIRST</a> | '
+          '<a href="/view/23584270">NEXT &gt;&gt;&gt;</a></span>'
+          'Chapter cover.</div>'
+          '<a href="/gallery/anhes/folder/286861/2017/">'
+          '<strong>Art for years</strong> - <span>2017</span></a>',
+        ),
+        id: 23519545,
+        baseUrl: baseUrl,
+      );
+      expect(parsed.post.pools, [23519545]);
+      expect(parsed.post.relationships.parentId, isNull);
+      expect(parsed.post.relationships.children, [23584270]);
+      expect(
+        furAffinityFoldersForPost(23519545).single.title,
+        contains('2017'),
+      );
+    });
+
+    test('my-folders link title drops the (Folder) suffix (HAR)', () {
+      final folders = furAffinityFoldersFromDocument(
+        furAffinityParseHtml(
+          '<a href="/gallery/creepygamertip/folder/934697/Animalidad/">'
+          '<h3>Animalidad (Folder)</h3></a>',
+        ),
+        baseUrl: baseUrl,
+      );
+      expect(folders.single.title, 'Animalidad');
+    });
+
     test('commented submissions map fav and comment counts', () {
       final comments = furAffinitySubmissionPage(
         furAffinityParseHtml(loadFixture('view-comments.html')),

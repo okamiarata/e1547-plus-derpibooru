@@ -106,12 +106,78 @@ final Map<int, List<SoFurryFolderPool>> _soFurryFoldersByPost = {};
 List<SoFurryFolderPool> soFurryFoldersForPost(int postId) =>
     _soFurryFoldersByPost[postId] ?? const [];
 
-/// Records [folders] for [postId] (detail parser; tests).
+/// Records [folders] for [postId] (detail/list parsers; tests).
 void registerSoFurryFoldersForPost(
   int postId,
   List<SoFurryFolderPool> folders,
 ) {
-  _soFurryFoldersByPost[postId] = folders;
+  if (folders.isEmpty) return;
+  // Merge instead of replacing: a list row may know the cover
+  // while the detail knows the count/description (or the
+  // other way round), and neither read may erase the other.
+  final Map<String, SoFurryFolderPool> byKey = {
+    for (final SoFurryFolderPool folder
+        in _soFurryFoldersByPost[postId] ?? const <SoFurryFolderPool>[])
+      folder.poolKey: folder,
+  };
+  for (final SoFurryFolderPool folder in folders) {
+    final SoFurryFolderPool? known = byKey[folder.poolKey];
+    byKey[folder.poolKey] = known == null
+        ? folder
+        : known.copyWith(
+            title:
+                known.title == 'SoFurry folder' &&
+                    folder.title != 'SoFurry folder'
+                ? folder.title
+                : known.title,
+            count: folder.count ?? known.count,
+            cover: folder.cover ?? known.cover,
+            description: folder.description.isNotEmpty
+                ? folder.description
+                : known.description,
+          );
+  }
+  _soFurryFoldersByPost[postId] = byKey.values.toList();
+}
+
+/// Every folder pool detected so far in this run — from post
+/// details, likes/gallery list rows and artist pages —
+/// deduped by pool identity. The Pools page lists these next
+/// to the account's own folders: a pool the detail already
+/// detected (Okami, 2026-12-11: "Carnal Beast" on an
+/// undeadkitty13 post) must not be missing there behind a
+/// "No folders yet" that only counted own folders.
+List<SoFurryFolderPool> soFurryDetectedFolderPools() {
+  final Map<String, SoFurryFolderPool> byKey = {};
+  for (final List<SoFurryFolderPool> folders in _soFurryFoldersByPost.values) {
+    for (final SoFurryFolderPool folder in folders) {
+      final SoFurryFolderPool? known = byKey[folder.poolKey];
+      byKey[folder.poolKey] = known == null
+          ? folder
+          : known.copyWith(
+              title:
+                  known.title == 'SoFurry folder' &&
+                      folder.title != 'SoFurry folder'
+                  ? folder.title
+                  : known.title,
+              count: folder.count ?? known.count,
+              cover: folder.cover ?? known.cover,
+              description: folder.description.isNotEmpty
+                  ? folder.description
+                  : known.description,
+            );
+    }
+  }
+  final List<SoFurryFolderPool> pools = byKey.values.toList()
+    ..sort((a, b) {
+      final int byArtist = a.username.toLowerCase().compareTo(
+        b.username.toLowerCase(),
+      );
+      return byArtist != 0
+          ? byArtist
+          : a.title.toLowerCase().compareTo(b.title.toLowerCase());
+    });
+  return pools;
 }
 
 int? _intOrNull(Object? value) =>
@@ -1596,6 +1662,43 @@ String? soFurryAuthorHandle(Map<String, dynamic> item) {
 /// One parsed list item, or `null` when it cannot be parsed.
 /// The title rides in `description` until the detail fills in
 /// the body (the model has no title field).
+/// Folder pools a submission payload belongs to (the
+/// `folders [{id, name, prev, next}]` field), shared by the
+/// detail parser and list rows so a pool detected in either
+/// surface is the same pool everywhere. [coverFallback] is
+/// the row/detail thumbnail, used when the folder itself
+/// serves no cover.
+List<SoFurryFolderPool> soFurryFolderPoolsFromSubmission(
+  Map<String, dynamic> submission, {
+  required String? handle,
+  String? coverFallback,
+}) {
+  if (handle == null) return const [];
+  return [
+    for (final Object? item in _list(submission['folders']))
+      if (_map(item)['id'] != null)
+        SoFurryFolderPool(
+          id: _map(item)['id'].toString(),
+          username: handle,
+          title:
+              _string(_map(item)['name']) ??
+              _string(_map(item)['title']) ??
+              'SoFurry folder',
+          url: soFurryFolderUrl(handle, _map(item)['id'].toString()),
+          count: _intOrNull(
+            _map(item)['count'] ??
+                _map(item)['submissionCount'] ??
+                _map(item)['size'],
+          ),
+          cover:
+              _firstMediaUrl(_map(item), _coverKeys) ??
+              _firstMediaUrl(_map(item), _thumbKeys) ??
+              coverFallback,
+          description: _htmlToText(_string(_map(item)['description'])),
+        ),
+  ];
+}
+
 Post? soFurryPostFromItem(Map<String, dynamic> item) {
   try {
     final String? submissionId = item['id']?.toString().trim();
@@ -1650,6 +1753,16 @@ Post? soFurryPostFromItem(Map<String, dynamic> item) {
             : null);
     final Map<String, dynamic> meta = _map(first['meta']);
     registerSoFurryPostRef(SoFurryPostRef(submissionId: submissionId));
+    // A likes/gallery row that carries its folders detects
+    // the pool right there, without opening the detail.
+    registerSoFurryFoldersForPost(
+      soFurryPostId(submissionId),
+      soFurryFolderPoolsFromSubmission(
+        item,
+        handle: handle,
+        coverFallback: thumb,
+      ),
+    );
     _registerSoFurryAvatar(handle, author);
     _registerSoFurryAvatar(handle, {
       'avatarUrl': item['authorAvatar'] ?? item['author_avatar'],
@@ -1850,29 +1963,10 @@ List<Post> soFurryPostsFromDetail(
   final List<Map<String, dynamic>> files = [
     for (final Object? item in content) _map(item),
   ];
-  final List<Map<String, dynamic>> folders = [
-    for (final Object? item in _list(submission['folders'])) _map(item),
-  ];
-  final List<SoFurryFolderPool> folderPools = [
-    for (final Map<String, dynamic> folder in folders)
-      if (handle != null && folder['id'] != null)
-        SoFurryFolderPool(
-          id: folder['id'].toString(),
-          username: handle,
-          title:
-              _string(folder['name']) ??
-              _string(folder['title']) ??
-              'SoFurry folder',
-          url: soFurryFolderUrl(handle, folder['id'].toString()),
-          count: _intOrNull(
-            folder['count'] ?? folder['submissionCount'] ?? folder['size'],
-          ),
-          cover:
-              _firstMediaUrl(folder, _coverKeys) ??
-              _firstMediaUrl(folder, _thumbKeys),
-          description: _htmlToText(_string(folder['description'])),
-        ),
-  ];
+  final List<SoFurryFolderPool> folderPools = soFurryFolderPoolsFromSubmission(
+    submission,
+    handle: handle,
+  );
 
   String writingText(Map<String, dynamic> file) {
     for (final String key in const ['text', 'body', 'content', 'html']) {

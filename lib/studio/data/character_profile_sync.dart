@@ -1263,6 +1263,41 @@ bool fListSearchUrlAllowed(String url) {
       path.contains('search');
 }
 
+/// F-List is PHP: an empty associative array is served as
+/// `[]`, not `{}`, so fields like `properties` and `error`
+/// arrive as a List when empty (Okami, 2026-12-11: searching
+/// "stolas" died on casting that List to a Map). These
+/// helpers read either shape without a raw cast error.
+Map<dynamic, dynamic> _fListJsonMap(Object? value) =>
+    value is Map ? value : const {};
+
+List<dynamic> _fListJsonList(Object? value) => switch (value) {
+  List<dynamic> list => list,
+  Map<dynamic, dynamic> map => map.values.toList(),
+  _ => const [],
+};
+
+String _fListJsonText(Object? value) => switch (value) {
+  String text => text.trim(),
+  num number => '$number',
+  List<dynamic> list =>
+    list.map(_fListJsonText).where((part) => part.isNotEmpty).join(', '),
+  _ => '',
+};
+
+Object? _fListJsonDecode(Object? data, String what) {
+  if (data is! String) return data;
+  try {
+    return jsonDecode(data);
+  } on FormatException {
+    throw CharacterProfileSyncException(
+      'F-List $what answered with an unreadable response. '
+      'Reconnect the F-List website session in Characters '
+      'sources and try again.',
+    );
+  }
+}
+
 /// Parses one searchCharacters2.json response into contact
 /// rows. [offset] is the page offset just loaded; the next
 /// page (offset + 10) is offered while it is below the
@@ -1271,29 +1306,37 @@ FListSearchResultsPage parseFListSearchJson(
   Object? data, {
   required int offset,
 }) {
-  final Map<String, dynamic> json = data is String
-      ? (jsonDecode(data) as Map).cast<String, dynamic>()
-      : (data as Map).cast<String, dynamic>();
-  final String error = '${json['error'] ?? ''}'.trim();
+  final Object? decoded = _fListJsonDecode(data, 'search');
+  // A bare list is read as the listing itself; anything else
+  // unreadable is a readable error, never a raw cast.
+  final Map<dynamic, dynamic> json = decoded is List
+      ? {'listing': decoded}
+      : _fListJsonMap(decoded);
+  if (json.isEmpty && decoded is! Map && decoded is! List) {
+    throw const CharacterProfileSyncException(
+      'F-List search answered with an unreadable response. '
+      'Reconnect the F-List website session in Characters '
+      'sources and try again.',
+    );
+  }
+  final String error = _fListJsonText(json['error']);
   if (error.isNotEmpty) {
     throw CharacterProfileSyncException('F-List search failed: $error');
   }
-  final List<dynamic> listing = json['listing'] as List<dynamic>? ?? const [];
+  final List<dynamic> listing = _fListJsonList(json['listing']);
   final List<FListSearchResult> results = [];
   final Set<String> seen = {};
   for (final dynamic entry in listing) {
     if (entry is! Map) continue;
-    final String name = '${entry['name'] ?? ''}'.trim();
+    final String name = _fListJsonText(entry['name']);
     if (name.isEmpty || !seen.add(name.toLowerCase())) continue;
-    final Map<dynamic, dynamic> properties =
-        entry['properties'] as Map<dynamic, dynamic>? ?? const {};
+    final Map<dynamic, dynamic> properties = _fListJsonMap(entry['properties']);
+    final String species = _fListJsonText(properties['species']);
+    final String lastOnline = _fListJsonText(entry['last_online']);
     final List<String> subtitle = [
-      if ('${properties['species'] ?? ''}'.trim().isNotEmpty)
-        'Species: ${'${properties['species']}'.trim()}',
-      if (entry['last_online'] != null &&
-          '${entry['last_online']}'.trim().isNotEmpty &&
-          '${entry['last_online']}'.trim() != '0')
-        'Last Online: ${'${entry['last_online']}'.trim()}',
+      if (species.isNotEmpty) 'Species: $species',
+      if (lastOnline.isNotEmpty && lastOnline != '0')
+        'Last Online: $lastOnline',
     ];
     results.add(
       FListSearchResult(
@@ -1305,7 +1348,8 @@ FListSearchResultsPage parseFListSearchJson(
       ),
     );
   }
-  final int total = int.tryParse('${json['total'] ?? ''}') ?? results.length;
+  final int total =
+      int.tryParse(_fListJsonText(json['total'])) ?? results.length;
   final int nextOffset = offset + 10;
   return FListSearchResultsPage(
     results: results,
@@ -1403,6 +1447,12 @@ Future<FListSearchResultsPage> searchFListCharacters(
     rethrow;
   } on DioException catch (e) {
     throw CharacterProfileSyncException(_dioErrorMessage(e, query));
+  } on Object {
+    throw const CharacterProfileSyncException(
+      'F-List search answered with an unreadable response. '
+      'Reconnect the F-List website session in Characters '
+      'sources and try again.',
+    );
   }
 }
 
@@ -1462,14 +1512,16 @@ FListSearchResultsPage parseFListBookmarksJson(
   Object? data, {
   required int offset,
 }) {
-  final Object? decoded = data is String ? jsonDecode(data) : data;
-  if (decoded is! Map) {
+  final Object? decoded = _fListJsonDecode(data, 'bookmarks');
+  if (decoded is! Map && decoded is! List) {
     throw const CharacterProfileSyncException(
       'F-List bookmarks answered with an unreadable response.',
     );
   }
-  final Map<String, dynamic> json = decoded.cast<String, dynamic>();
-  final String error = '${json['error'] ?? ''}'.trim();
+  final Map<dynamic, dynamic> json = decoded is List
+      ? {'characters': decoded}
+      : _fListJsonMap(decoded);
+  final String error = _fListJsonText(json['error']);
   if (error.isNotEmpty) {
     final String lower = error.toLowerCase();
     if (lower.contains('log') ||
@@ -1483,13 +1535,12 @@ FListSearchResultsPage parseFListBookmarksJson(
     }
     throw CharacterProfileSyncException('F-List bookmarks failed: $error');
   }
-  final List<dynamic> characters =
-      json['characters'] as List<dynamic>? ?? const [];
+  final List<dynamic> characters = _fListJsonList(json['characters']);
   final List<FListSearchResult> results = [];
   final Set<String> seen = {};
   for (final dynamic entry in characters) {
     if (entry is! Map) continue;
-    final String name = '${entry['name'] ?? ''}'.trim();
+    final String name = _fListJsonText(entry['name']);
     if (name.isEmpty || !seen.add(name.toLowerCase())) continue;
     results.add(
       FListSearchResult(

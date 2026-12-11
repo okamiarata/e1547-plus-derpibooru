@@ -686,7 +686,11 @@ bool feedContentIsExcerpt(String? html, String itemLink) {
 }
 
 final RegExp _excerptAnchorPattern = RegExp(
-  r"""<a\b[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*>\s*(?:read\s+more|continue\s+reading|more)\s*(?:&hellip;|…|\.\.\.)?\s*</a>\s*(?:</p>\s*)?(?:</div>\s*)?$""",
+  // pixivision's RSS is an excerpt too (Okami 2026-12-11): the
+  // intro paragraphs end in a "View more" (もっと見る in the
+  // Japanese feed) anchor back to the article, and every work
+  // image lives only on the article page.
+  r"""<a\b[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*>\s*(?:read\s+more|continue\s+reading|view\s+more|more|もっと見る|続きを読む)\s*(?:&hellip;|…|\.\.\.)?\s*</a>\s*(?:</(?:p|div|span)>\s*)*$""",
   caseSensitive: false,
   dotAll: true,
 );

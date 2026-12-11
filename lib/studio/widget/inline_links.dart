@@ -123,6 +123,18 @@ Future<void> openInlineLink(
       pushResolvedPostDetail(context, resolution.post);
       return;
     }
+    if (parseBoothLink(trimmed)?.kind == 'item') {
+      // BOOTH item (e.g. linked from a FANBOX post): Gallery
+      // detail or an honest error; the browser is reached
+      // from Browse in the detail if the user likes it.
+      final String message = resolution is PublicationLinkFailed
+          ? resolution.message
+          : 'That BOOTH item could not be loaded.';
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(message)));
+      return;
+    }
     await launch(trimmed);
     return;
   }

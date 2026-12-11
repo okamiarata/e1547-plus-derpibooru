@@ -448,6 +448,23 @@ void main() {
       );
     });
 
+    test('pixivision View more body is an excerpt candidate', () {
+      const String link = 'https://www.pixivision.net/en/a/12310';
+      final String html =
+          '<p>${'Intro paragraph. ' * 20}</p>'
+          '<p><a href="$link">View more</a></p>';
+      expect(feedContentIsExcerpt(html, link), isTrue);
+      expect(stripFeedExcerptMarker(html, link), isNot(contains('View more')));
+      const String jaLink = 'https://www.pixivision.net/ja/a/12310';
+      expect(
+        feedContentIsExcerpt(
+          '<p>${'紹介文です。' * 40}</p><p><a href="$jaLink">もっと見る</a></p>',
+          jaLink,
+        ),
+        isTrue,
+      );
+    });
+
     test('Atom keeps the thumbnail as the image and no flash media URL', () {
       final FeedParseResult result = parseFeedXml(
         loadXml('atom-youtube.xml'),

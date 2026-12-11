@@ -1034,7 +1034,10 @@ List<FanficSearchResult> wildDreamArticleResultsFromHtml(String html) {
     ).firstMatch(anchor.attributes['href'] ?? '');
     if (match == null) continue;
     final String id = match.group(1)!;
-    String title = anchor.text.trim();
+    String title = anchor.attributes['title']?.trim() ?? '';
+    if (title.isEmpty) {
+      title = anchor.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    }
     if (title.isEmpty) {
       title = anchor.querySelector('img')?.attributes['alt']?.trim() ?? '';
     }
@@ -2969,22 +2972,49 @@ class FanficClient {
     String query,
     int page,
   ) async {
-    for (final String param in const ['search', 'query', 'q']) {
-      final String url =
-          'https://www.fimfiction.net/stories?$param='
-          '${Uri.encodeQueryComponent(query)}'
-          '${page > 1 ? '&page=$page' : ''}';
+    // Candidate search routes, most-documented first: the
+    // story list's own `q` (the form the site links today)
+    // and the classic `/search/?search=` page, then the
+    // other parameter spellings. A candidate the site
+    // ignores answers with the default story list, so a page
+    // is accepted only when it echoes the query, its results
+    // mention it, or its result set differs from the
+    // no-query baseline list (the FSE contract) — a tag
+    // search whose titles never repeat the term still
+    // counts, a silently ignored parameter never does.
+    final String pageSuffix = page > 1 ? '&page=$page' : '';
+    final String encoded = Uri.encodeQueryComponent(query);
+    final List<String> candidates = [
+      'https://www.fimfiction.net/stories?q=$encoded$pageSuffix',
+      'https://www.fimfiction.net/search/?search=$encoded$pageSuffix',
+      'https://www.fimfiction.net/stories?search=$encoded$pageSuffix',
+      'https://www.fimfiction.net/stories?query=$encoded$pageSuffix',
+    ];
+    final String? baselineHtml = await _fetchHtml(
+      'https://www.fimfiction.net/stories'
+      '${page > 1 ? '?page=$page' : ''}',
+    );
+    final Set<String> baselineIds = baselineHtml == null
+        ? const {}
+        : fimfictionSearchResultsFromHtml(
+            baselineHtml,
+          ).map((result) => result.externalId).toSet();
+    for (final String url in candidates) {
       final String? html = await _fetchHtml(url);
       if (html == null) continue;
       final List<FanficSearchResult> results = fimfictionSearchResultsFromHtml(
         html,
       );
-      // A candidate parameter the site ignores answers with
-      // the default story list: only accept a page that echoes
-      // the query or whose results actually mention it.
-      if (results.isNotEmpty &&
-          (fanficSearchPageEchoesQuery(html, query) ||
-              fanficResultsMentionQuery(results, query))) {
+      if (results.isEmpty) continue;
+      final Set<String> ids = results
+          .map((result) => result.externalId)
+          .toSet();
+      final bool differsFromBaseline =
+          baselineIds.isNotEmpty &&
+          (ids.length != baselineIds.length || !ids.containsAll(baselineIds));
+      if (fanficSearchPageEchoesQuery(html, query) ||
+          fanficResultsMentionQuery(results, query) ||
+          differsFromBaseline) {
         return (results: results, hasMore: results.length >= 20);
       }
     }
@@ -3005,23 +3035,55 @@ class FanficClient {
     // Literature + terms "twilight" (the website semantics),
     // not two free-text terms.
     final String terms = deviantArtLiteratureQuery(query);
+    // The two Reading routes Gallery itself searches:
+    // "<terms> literature" and "<terms> journal". The old
+    // fanfic walk searched bare "<terms>" for normal
+    // literature, so image deviations crowded the RSS pages
+    // and the text filter starved (Okami, 2026-12-11:
+    // signed in, yet "no literature in guest RSS").
+    final List<String> readingQueries = deviantArtReadingSearchQueries(
+      '$terms type:reading',
+    );
     final DeviantArtSessionStore? store = sessions.deviantArt;
-    if (store != null && store.hasSession) {
+    final bool signedIn = store != null && store.hasSession;
+    String? officialDiagnostic;
+    if (signedIn) {
       try {
         final DeviantArtApiClient api = DeviantArtApiClient(
           dio: _dio,
           store: store,
         );
-        final result = await api.browseLiterature(
-          query: terms,
-          offset: (page - 1) * 50,
-          limit: 50,
-        );
-        final List<FanficSearchResult> results = deviantArtSearchResultsFromApi(
-          result.results,
-        );
+        // Official literature search, popular first, then
+        // newest when popular answers empty (its `q`
+        // handling is known-flaky upstream). Either route
+        // failing is recorded, never silently re-labelled
+        // as a guest search.
+        final List<FanficSearchResult> results = [];
+        bool hasMore = false;
+        for (final bool newest in const [false, true]) {
+          if (results.isNotEmpty) break;
+          try {
+            final result = newest
+                ? await api.browseLiteratureNewest(
+                    query: terms,
+                    offset: (page - 1) * 50,
+                    limit: 50,
+                  )
+                : await api.browseLiterature(
+                    query: terms,
+                    offset: (page - 1) * 50,
+                    limit: 50,
+                  );
+            results.addAll(deviantArtSearchResultsFromApi(result.results));
+            hasMore = result.hasMore;
+          } on Object catch (error) {
+            officialDiagnostic =
+                '${newest ? 'newest' : 'popular'}='
+                '${_deviantArtRouteDiagnostic(error)}';
+          }
+        }
         // Journals are the second DeviantArt literature kind
-        // and browseLiterature cannot see them. Supplement
+        // and the category browse cannot see them. Supplement
         // with one journal-scoped RSS page, de-duplicated by
         // deviation id so normal literature never doubles.
         try {
@@ -3030,7 +3092,7 @@ class FanficClient {
             queryParameters: {
               'type': 'deviation',
               'q':
-                  'sort:time ${deviantArtSearchQuery('$terms journal').q} '
+                  'sort:time ${deviantArtSearchQuery(readingQueries[1]).q} '
                   'meta:all',
               'offset': (page - 1) * deviantArtRssPageSize,
             },
@@ -3048,18 +3110,18 @@ class FanficClient {
           // Literature results still stand on their own.
         }
         if (results.isNotEmpty) {
-          return (results: results, hasMore: result.hasMore);
+          return (results: results, hasMore: hasMore);
         }
-      } on Object {
-        // Fall through to guest RSS below.
       } finally {
         await sessions.flush?.call();
       }
     }
-    // Guest RSS has no category scope: walk several 60-item
-    // pages sequentially for normal literature and journals,
-    // keeping only text deviations and de-duplicating by id,
-    // until a useful page fills or RSS ends.
+    // RSS walk over the same two Reading routes Gallery
+    // uses, several 60-item pages sequentially, keeping
+    // only text deviations and de-duplicating by id, until
+    // a useful page fills or RSS ends. With a saved session
+    // this is a supplement to the official search above,
+    // never a reason to ask for sign-in again.
     final List<FanficSearchResult> results = [];
     final Set<String> seen = {};
     bool rawFull = false;
@@ -3068,14 +3130,16 @@ class FanficClient {
       final int variant = walk % 2;
       if (!variantFull[variant]) continue;
       final int offset = ((page - 1) * 5 + walk ~/ 2) * deviantArtRssPageSize;
-      final String variantTerms = variant == 0 ? terms : '$terms journal';
       final Response<String> response;
       try {
         response = await _dio.get<String>(
           '$deviantArtRssBase/rss.xml',
           queryParameters: {
             'type': 'deviation',
-            'q': 'sort:time ${deviantArtSearchQuery(variantTerms).q} meta:all',
+            'q':
+                'sort:time '
+                '${deviantArtSearchQuery(readingQueries[variant]).q} '
+                'meta:all',
             'offset': offset,
           },
           options: Options(responseType: ResponseType.plain),
@@ -3099,12 +3163,21 @@ class FanficClient {
       }
     }
     if (results.isEmpty) {
-      throw const FanficException(
-        'DeviantArt found no literature or journal deviations for that '
-        'search in the guest RSS pages it serves. The website '
-        'search is broader; sign in to DeviantArt in Gallery '
-        'for the official literature search, or '
-        'import by deviation link.',
+      throw FanficException(
+        signedIn
+            ? 'DeviantArt found no literature or journal '
+                  'deviations for that search with your saved '
+                  'Gallery session'
+                  '${officialDiagnostic == null ? '' : ' '
+                            '(official search: $officialDiagnostic)'}'
+                  '. Try other terms, or import by deviation '
+                  'link.'
+            : 'DeviantArt found no literature or journal '
+                  'deviations for that search in the guest RSS '
+                  'pages it serves. The website search is '
+                  'broader; sign in to DeviantArt in Gallery '
+                  'for the official literature search, or '
+                  'import by deviation link.',
       );
     }
     return (results: results, hasMore: rawFull);
@@ -3192,33 +3265,78 @@ class FanficClient {
     String query,
     int page,
   ) async {
-    // The articles zone has no verified global search route
-    // from the VM; try the ThinkPHP-shaped candidates in
-    // order and report honestly when none answers.
-    for (final String path in const [
-      '/Journal/index/index',
-      '/journal/index/index',
-      '/Art/index/index',
-    ]) {
+    // Article (journal) search candidates. The verified
+    // art route is `/Art/index/index?sort=newest&keyword=`,
+    // but articles live under `/journal/view/<id>`, so the
+    // list route is the journal module's index — with the
+    // same verbatim `keyword=` the site's tag clicks use,
+    // and without the art-only `sort=newest` first (it can
+    // make the journal controller answer its error page).
+    // The old candidates always sent `sort=newest` and
+    // ended on the art index, whose page can never carry
+    // journal anchors for the parser. A candidate the site
+    // ignores answers with the default article list, so
+    // acceptance mirrors Fimfiction/FSE: echo, mention, or
+    // a result set that differs from the no-keyword
+    // baseline. Pagination is unverified on WildDream
+    // (`?p=2` repeated page 1 for art), so page 2+ stays
+    // honestly empty instead of looping duplicates.
+    if (page > 1) {
+      return (results: const <FanficSearchResult>[], hasMore: false);
+    }
+    Future<List<FanficSearchResult>?> tryRoute(
+      String path,
+      Map<String, dynamic> params,
+    ) async {
       try {
         final String html = await wildDreamHtmlGet(
           _dio,
           path,
-          queryParameters: {
-            'sort': 'newest',
-            'keyword': query,
-            if (page > 1) 'p': page,
-          },
+          queryParameters: params,
         );
-        final List<FanficSearchResult> results =
-            wildDreamArticleResultsFromHtml(html);
-        if (results.isNotEmpty &&
-            (fanficSearchPageEchoesQuery(html, query) ||
-                fanficResultsMentionQuery(results, query))) {
-          return (results: results, hasMore: results.length >= 20);
-        }
+        return wildDreamArticleResultsFromHtml(html);
+      } on WildDreamException {
+        return null;
+      }
+    }
+
+    final List<FanficSearchResult> baseline =
+        await tryRoute('/journal/index', const {}) ?? const [];
+    final Set<String> baselineIds = baseline
+        .map((result) => result.externalId)
+        .toSet();
+    const List<(String, bool)> candidates = [
+      ('/journal/index', false),
+      ('/Journal/index', false),
+      ('/journal/index/index', false),
+      ('/Journal/index/index', false),
+      ('/journal/index', true),
+    ];
+    for (final (String path, bool withSort) in candidates) {
+      final Map<String, dynamic> params = {
+        if (withSort) 'sort': 'newest',
+        'keyword': query,
+      };
+      final String html;
+      try {
+        html = await wildDreamHtmlGet(_dio, path, queryParameters: params);
       } on WildDreamException {
         continue;
+      }
+      final List<FanficSearchResult> results = wildDreamArticleResultsFromHtml(
+        html,
+      );
+      if (results.isEmpty) continue;
+      final Set<String> ids = results
+          .map((result) => result.externalId)
+          .toSet();
+      final bool differsFromBaseline =
+          baselineIds.isNotEmpty &&
+          (ids.length != baselineIds.length || !ids.containsAll(baselineIds));
+      if (fanficSearchPageEchoesQuery(html, query) ||
+          fanficResultsMentionQuery(results, query) ||
+          differsFromBaseline) {
+        return (results: results, hasMore: false);
       }
     }
     throw const FanficException(
@@ -3418,12 +3536,22 @@ List<FanficSearchResult> fimfictionSearchResultsFromHtml(String html) {
     final RegExpMatch? match = RegExp(r'/story/(\d+)').firstMatch(href);
     if (match == null) continue;
     final String id = match.group(1)!;
-    final String title = anchor.text.trim();
+    // Card anchors can wrap the whole card (cover + title +
+    // author + stats) or carry the title only in `title=`;
+    // the plain anchor text alone dropped both shapes.
+    String title = anchor.attributes['title']?.trim() ?? '';
+    if (title.isEmpty) {
+      title = anchor.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    }
     if (title.isEmpty || title.length > 160) continue;
     final FanficSearchResult? existing = byId[id];
     if (existing != null && existing.title.length >= title.length) continue;
-    final dom.Element? card = anchor.parent;
-    final dom.Element? img = card?.querySelector('img');
+    dom.Element? card = anchor.parent;
+    dom.Element? img = card?.querySelector('img');
+    for (int depth = 0; img == null && card != null && depth < 3; depth++) {
+      card = card.parent;
+      img = card?.querySelector('img');
+    }
     byId[id] = FanficSearchResult(
       source: fimfictionSource,
       externalId: id,
@@ -3662,14 +3790,31 @@ List<FanficSearchResult> deviantArtSearchResultsFromRss(String rss) {
     final String? link = tag(item, 'link');
     final String? title = tag(item, 'title');
     if (link == null || title == null || title.isEmpty) continue;
-    final String category = (tag(item, 'media:category') ?? '').toLowerCase();
+    // The category can ride in the element text
+    // (`literature/fan-fiction`) or only in its `label`
+    // attribute, and a literature deviation's cover rides
+    // as `media:content medium="document"` — the same
+    // signals the Gallery RSS parser reads. Reading only
+    // the element text dropped served literature whose
+    // category lived in the label.
+    final String categoryLabel =
+        RegExp(
+          r'<media:category[^>]*\blabel="([^"]*)"',
+        ).firstMatch(item)?.group(1)?.toLowerCase() ??
+        '';
+    final String category =
+        '${tag(item, 'media:category') ?? ''} $categoryLabel'.toLowerCase();
     final String synopsis = _htmlToPlainText(tag(item, 'description'));
     final bool hasMediaContent = item.contains('<media:content');
+    final bool documentMedia = RegExp(
+      r'<media:content[^>]*\bmedium="document"',
+    ).hasMatch(item);
     final bool literature =
         category.contains('literature') ||
         category.contains('journal') ||
         link.contains('/journal/') ||
-        (category.isEmpty && !hasMediaContent && synopsis.length >= 30);
+        documentMedia ||
+        (category.trim().isEmpty && !hasMediaContent && synopsis.length >= 30);
     if (!literature) continue;
     final String? url = parseDeviantArtDeviationUrl(link);
     if (url == null) continue;

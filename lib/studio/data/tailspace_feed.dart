@@ -506,14 +506,17 @@ Future<List<FeedItem>> fetchTailspaceFeed({
         };
         bool hasMore = first.hasMore;
         // The site's own infinite scroll pages through
-        // `/api/get-feed-paginated?page=N` (BrowseFeedPage JS
-        // in the HAR); read sequentially and bounded, under
-        // the Tailspace-only `/api/` exception. A failed
-        // later page keeps the pages already loaded.
+        // `/api/get-feed-paginated?page=N` — no `.data`
+        // suffix, plain JSON `{success,error,data:{posts,
+        // hasNextPage}}` (HAR tailspace-open-feed
+        // 2026-12-11, pages 2 and 3); read sequentially and
+        // bounded, under the Tailspace-only `/api/`
+        // exception. A failed later page keeps the pages
+        // already loaded.
         for (int page = 2; hasMore && page <= 5; page++) {
           try {
             final Response next = await client.get(
-              '$tailspaceBaseUrl/api/get-feed-paginated.data',
+              '$tailspaceBaseUrl/api/get-feed-paginated',
               queryParameters: {'page': page, ...sfwQuery},
               options: options,
             );

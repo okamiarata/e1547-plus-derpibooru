@@ -321,8 +321,12 @@ void main() {
         Scaffold(
           body: FeedItemCard(
             item: item,
-            resolveLink: (String link, {String? furAffinityCookie}) async =>
-                PublicationLinkResolved(
+            resolveLink:
+                (
+                  String link, {
+                  String? furAffinityCookie,
+                  String? tailspaceCookie,
+                }) async => PublicationLinkResolved(
                   post: post,
                   host: 'derpibooru.org',
                   kind: 'philomena',
@@ -367,14 +371,19 @@ void main() {
         Scaffold(
           body: FeedItemCard(
             item: item,
-            resolveLink: (String link, {String? furAffinityCookie}) async {
-              resolvedLinks.add(link);
-              return PublicationLinkResolved(
-                post: post,
-                host: 'tailspace.com',
-                kind: 'tailspace',
-              );
-            },
+            resolveLink:
+                (
+                  String link, {
+                  String? furAffinityCookie,
+                  String? tailspaceCookie,
+                }) async {
+                  resolvedLinks.add(link);
+                  return PublicationLinkResolved(
+                    post: post,
+                    host: 'tailspace.com',
+                    kind: 'tailspace',
+                  );
+                },
           ),
         ),
       ),

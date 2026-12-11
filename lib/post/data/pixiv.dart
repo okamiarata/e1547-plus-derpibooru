@@ -52,12 +52,22 @@ String _extensionOf(String? url, String fallback) {
 /// Derives the master1200 sample URL from a Pixiv thumbnail URL
 /// (`.../c/250x250_80_a2/img-master/..._p0_square1200.jpg` →
 /// `.../c/600x1200_90/img-master/..._p0_master1200.jpg`).
-/// Returns the input unchanged when it does not look like a
-/// cropped master thumbnail.
+/// A work with a custom cover serves its thumbnail from
+/// `custom-thumb` instead (`.../custom-thumb/..._p0_custom1200.jpg`,
+/// HAR pixiv-user-bookmarks.har 2026-12-10): the custom-thumb
+/// path only serves `_custom1200`, so the sample must move to
+/// `img-master` with `_master1200` — rewriting only the
+/// filename left a `custom-thumb/..._master1200.jpg` URL that
+/// does not exist, which broke manga thumbnails in Favorites
+/// (Okami 2026-12-11, #153083792) and the same broken sample
+/// in the detail, while the Children pages (real
+/// `/pages` originals) still loaded. Returns the input
+/// unchanged when it does not look like a cropped master
+/// thumbnail.
 String pixivSampleUrl(String thumbUrl) {
   String url = thumbUrl;
   url = url.replaceFirst(
-    RegExp(r'/c/[^/]+/img-master/'),
+    RegExp(r'/c/[^/]+/(?:img-master|custom-thumb)/'),
     '/c/600x1200_90/img-master/',
   );
   url = url.replaceFirst('_square1200.', '_master1200.');
@@ -112,6 +122,67 @@ List<int> _childrenOf(int illustId, int pageCount) => [
   for (int page = 1; page < pageCount; page++) pixivPagePostId(illustId, page),
 ];
 
+/// Work types recorded by the Pixiv parsers (`illustType`: 0
+/// illustration, 1 manga, 2 ugoira), keyed by illust id. The
+/// Post model does not store it (adding a field needs
+/// build_runner codegen), and the pool presentation depends on
+/// it — a manga opens as a sliding reader, a multi-image
+/// illustration as an expandable grid with "Show all" (Okami
+/// 2026-12-11) — so the parsers record it whenever a payload
+/// serves it. Unknown (the HTML fallbacks serve no
+/// illustType) reads as illustration: the expandable grid
+/// shows every page either way, so nothing is lost.
+final Map<int, int> _pixivIllustTypes = {};
+
+void _pixivRecordIllustType(int id, int illustType) {
+  if (id > 0 && illustType >= 0 && illustType <= 2) {
+    _pixivIllustTypes[id] = illustType;
+  }
+}
+
+/// Recorded `illustType` for a Pixiv work, or null when no
+/// parsed payload served it.
+int? pixivIllustTypeOf(int illustId) => _pixivIllustTypes[illustId];
+
+/// Multi-page Pixiv works in a post list are pools (a manga or
+/// a multi-image illustration): the Pools search keeps only
+/// them, mirroring the Tailspace pools search, which keeps
+/// only comics.
+List<Post> pixivPoolPosts(List<Post> posts) => [
+  for (final Post post in posts)
+    if (post.relationships.children.isNotEmpty) post,
+];
+
+/// One detail + `/pages` fetch for a Pixiv work: the detail
+/// JSON, the pages list, and the work's `illustType`. Shared
+/// by the manga pool loader and the multi-image grid pool, so
+/// both read the same single load.
+Future<({Map<String, dynamic> detail, List<Object?> pages, int illustType})>
+pixivIllustDetailAndPages(
+  Dio dio,
+  int illustId, {
+  CancelToken? cancelToken,
+}) async {
+  final Map<String, dynamic> detail = await pixivAjaxGet(
+    dio,
+    '/ajax/illust/$illustId',
+    queryParameters: {'lang': 'en'},
+    cancelToken: cancelToken,
+  );
+  final Map<String, dynamic> pagesJson = await pixivAjaxGet(
+    dio,
+    '/ajax/illust/$illustId/pages',
+    queryParameters: {'lang': 'en'},
+    cancelToken: cancelToken,
+  );
+  final Object? body = pagesJson['body'];
+  return (
+    detail: detail,
+    pages: body is List ? body.cast<Object?>() : const [],
+    illustType: _int(_map(detail['body'])['illustType']),
+  );
+}
+
 /// Whether a list/detail payload says the viewer bookmarked it,
 /// and the bookmark id (needed to un-bookmark).
 ({bool bookmarked, int? bookmarkId}) pixivBookmarkState(
@@ -131,6 +202,7 @@ Post? pixivPostFromListItem(Object? value) {
   final Map<String, dynamic> item = _map(value);
   final int id = _int(item['id']);
   if (id <= 0) return null;
+  _pixivRecordIllustType(id, _int(item['illustType']));
   final String? thumb = _string(item['url']);
   final String? sample = thumb == null ? null : pixivSampleUrl(thumb);
   final int pageCount = _int(item['pageCount']);
@@ -324,6 +396,7 @@ List<Post> pixivPostsFromRanking(
     final Map<String, dynamic> item = _map(raw);
     final int id = _int(item['illust_id']);
     if (id <= 0) continue;
+    _pixivRecordIllustType(id, _int(item['illust_type']));
     final String? thumb = _string(item['url']);
     final String? sample = thumb == null ? null : pixivSampleUrl(thumb);
     final int pageCount = _int(item['illust_page_count']);
@@ -378,6 +451,7 @@ Post? pixivPostFromDetail(
   final Map<String, dynamic> body = _map(json['body']);
   final int id = _int(body['illustId'] ?? body['id']);
   if (id <= 0) return null;
+  _pixivRecordIllustType(id, _int(body['illustType']));
   final int pageCount = _int(body['pageCount']);
   final Map<String, dynamic> urls = _map(body['urls']);
   String? file = _string(urls['original']);
@@ -513,6 +587,29 @@ PartialUser? pixivPartialUserFromSearch(Object? value) {
     avatarId: null,
     avatarUrl: _string(user['profileImageUrl']) ?? _string(user['image']),
   );
+}
+
+/// Picks the numeric id of a Pixiv user-search response
+/// (`/ajax/search/users/<word>`, `body.users`) for a display
+/// name: the entry whose `userName` matches (case-insensitive)
+/// wins; when no entry carries a `userName`, the first result
+/// wins. Null when the search returned no users.
+int? pixivUserIdFromSearchResults(Object? json, String name) {
+  final Object? body = json is Map ? json['body'] : null;
+  final Object? users = body is Map ? body['users'] : null;
+  if (users is! List) return null;
+  final String wanted = name.trim().toLowerCase();
+  int? first;
+  for (final Object? raw in users) {
+    final Map<String, dynamic> user = _map(raw);
+    final int id = _int(user['userId']);
+    if (id <= 0) continue;
+    first ??= id;
+    if ((_string(user['userName']) ?? '').trim().toLowerCase() == wanted) {
+      return id;
+    }
+  }
+  return first;
 }
 
 /// Pixiv novel markup / HTML to plain text: `[chapter:…]`
@@ -683,6 +780,36 @@ List<Post> pixivNovelsFromSearch(Map<String, dynamic> json) {
   return [
     for (final Object? item in _list(novel['data']))
       if (pixivNovelFromListItem(item) case final Post post) post,
+  ];
+}
+
+/// Maps a novels ranking page to posts. The contract
+/// (`/ajax/ranking/novel?mode=daily|daily_r18&content=novel`,
+/// HAR pixiv-rankings-novel.har 2026-12-10) serves
+/// `body.display_a.rank_a`: 50 `{rank, id, title,
+/// create_date, user_id, user_name, profile_img, comment,
+/// restrict, x_restrict, is_original, language}` items with
+/// no cover and no tags — the snake_case keys are normalized
+/// to the NovelBrief shape first, so the tile is a book-icon
+/// card until the detail loads the real cover and body. The
+/// safe `mode=daily` variant is by analogy with the other
+/// three ranking categories (only the daily_r18 call was
+/// captured); the phone test must confirm it serves.
+List<Post> pixivNovelsFromRanking(Map<String, dynamic> json) {
+  final Map<String, dynamic> display = _map(_map(json['body'])['display_a']);
+  return [
+    for (final Object? raw in _list(display['rank_a']))
+      if (pixivNovelFromListItem({
+            'id': _map(raw)['id'],
+            'title': _map(raw)['title'],
+            'description': _map(raw)['comment'],
+            'userId': _map(raw)['user_id'],
+            'userName': _map(raw)['user_name'],
+            'createDate': _map(raw)['create_date'],
+            'xRestrict': _map(raw)['x_restrict'],
+          })
+          case final Post post)
+        post,
   ];
 }
 
@@ -884,6 +1011,11 @@ class PixivCollection {
     this.artistId,
     this.artistName,
     this.cover,
+    this.description,
+    this.tags = const [],
+    this.likeCount,
+    this.viewCount,
+    this.publishedAt,
   });
 
   final String id;
@@ -892,6 +1024,26 @@ class PixivCollection {
   final int? artistId;
   final String? artistName;
   final String? cover;
+
+  /// Collection caption as served (`userCollections.caption`;
+  /// the page's og:description in the HTML fallback).
+  final String? description;
+
+  /// Collection tags in served order, with the English gloss
+  /// Pixiv serves for each (`detail.tags` translation / the
+  /// `tagTranslation` map), as the site shows `#tag translation`.
+  final List<({String tag, String? translation})> tags;
+
+  /// Collection likes (bookmarks) and views, as served in
+  /// `userCollections` (`bookmarkCount` / `viewCount`). The
+  /// collection's own like/bookmark action has no verified
+  /// route, so these are counts only — no like button is added;
+  /// the works inside keep the existing post like.
+  final int? likeCount;
+  final int? viewCount;
+
+  /// Served `publishedDateTime`, as served.
+  final String? publishedAt;
 
   String get url => pixivCollectionUrl(id);
 }
@@ -1009,10 +1161,13 @@ PixivCollection? pixivCollectionFromHtml(String html, String collectionId) {
     artistId: artistId,
     artistName: artistId == null ? null : artistNames[artistId],
     cover: _metaContent(html, 'og:image') ?? thumbs[order.first],
+    // The public page serves no tags or counts; the caption
+    // comes from og:description when present.
+    description: _metaContent(html, 'og:description'),
   );
 }
 
-/// One entry of the Collections index (`/collection`).
+/// One entry of the Collections index (`/collections`).
 class PixivCollectionEntry {
   const PixivCollectionEntry({
     required this.id,
@@ -1143,7 +1298,11 @@ Future<PixivCollection> fetchPixivCollection(
 }
 
 /// Fetches the Collections index entries: `/ajax/top/collection`
-/// (HAR 2026-12-10) primary, `/collection` page fallback.
+/// (HAR 2026-12-10) primary, `/collections` page fallback —
+/// the "All collections" index Okami linked 2026-12-11
+/// (the `/collection` landing page shows the same index data;
+/// only `/collections` was given as the reference, so the
+/// fallback reads that URL).
 Future<List<PixivCollectionEntry>> fetchPixivCollections(
   Dio dio, {
   CancelToken? cancelToken,
@@ -1164,7 +1323,7 @@ Future<List<PixivCollectionEntry>> fetchPixivCollections(
   }
   final String html = await _pixivPageHtml(
     dio,
-    '/collection',
+    '/collections',
     cancelToken: cancelToken,
   );
   final List<PixivCollectionEntry> entries = pixivCollectionsFromHtml(html);
@@ -1400,8 +1559,11 @@ Future<String> fetchPixivLegacyHtml(
 
 /// Collection from `/ajax/collection/<id>` (HAR 2026-12-10):
 /// Work tiles in served order, hydrated from
-/// thumbnails.illust; title/artist/cover from
-/// thumbnails.collection. Null when no works are served.
+/// thumbnails.illust (and thumbnails.novel for novel tiles,
+/// merged back into tile order); title/caption/tags/likes/
+/// views/date from `data.userCollections[<id>]`, tag glosses
+/// from `data.detail.tags` (fallback `body.tagTranslation`).
+/// Null when no works are served.
 PixivCollection? pixivCollectionFromAjax(
   Map<String, dynamic> json,
   String collectionId,
@@ -1409,26 +1571,77 @@ PixivCollection? pixivCollectionFromAjax(
   final Map<String, dynamic> body = _map(json['body']);
   final Map<String, dynamic> data = _map(body['data']);
   final Map<String, dynamic> detail = _map(data['detail']);
-  final List<int> order = [
+  final List<({int id, String workType})> tiles = [
     for (final Object? tile in _list(detail['tiles']))
       if (_map(tile)['type'] == 'Work' && _int(_map(tile)['workId']) > 0)
-        _int(_map(tile)['workId']),
+        (
+          id: _int(_map(tile)['workId']),
+          workType: _string(_map(tile)['workType']) ?? 'illust',
+        ),
   ];
-  final List<Post> posts = pixivPostsFromThumbnails(json, orderIds: order);
+  final List<int> illustIds = [
+    for (final tile in tiles)
+      if (tile.workType != 'novel') tile.id,
+  ];
+  final List<int> novelIds = [
+    for (final tile in tiles)
+      if (tile.workType == 'novel') tile.id,
+  ];
+  final Map<int, Post> byRawId = {
+    for (final Post post in pixivPostsFromThumbnails(json, orderIds: illustIds))
+      post.id: post,
+    for (final Post post in pixivNovelsFromThumbnails(json, orderIds: novelIds))
+      if (pixivDecodeNovelPostId(post.id) case final int rawId) rawId: post,
+  };
+  final List<Post> posts = [
+    for (final tile in tiles)
+      if (byRawId[tile.id] case final Post post) post,
+  ];
   if (posts.isEmpty) return null;
   final Map<String, dynamic> thumbs = _map(body['thumbnails']);
   final List<Object?> collections = _list(thumbs['collection']);
   final Map<String, dynamic> meta = collections.isEmpty
       ? const {}
       : _map(collections.first);
-  final int artistId = _int(meta['userId']);
+  final Map<String, dynamic> entry = _map(
+    _map(data['userCollections'])[collectionId],
+  );
+  final Map<String, String> gloss = {};
+  for (final Object? item in _list(_map(detail['tags'])['tags'])) {
+    final Map<String, dynamic> tag = _map(item);
+    final String? name = _string(tag['tag']);
+    final String? en =
+        _string(_map(tag['translation'])['en']) ??
+        _string(_map(_map(body['tagTranslation'])[name ?? ''])['en']);
+    if (name != null && en != null && en.isNotEmpty) gloss[name] = en;
+  }
+  final int artistId = _int(entry['userId']) > 0
+      ? _int(entry['userId'])
+      : _int(meta['userId']);
   return PixivCollection(
     id: collectionId,
-    title: _string(meta['title']) ?? 'Pixiv collection $collectionId',
+    title:
+        _string(entry['title']) ??
+        _string(meta['title']) ??
+        'Pixiv collection $collectionId',
     posts: posts,
     artistId: artistId > 0 ? artistId : null,
-    artistName: _string(meta['userName']),
-    cover: _string(meta['thumbnailImageUrl']) ?? posts.first.preview,
+    artistName: _string(entry['userName']) ?? _string(meta['userName']),
+    cover:
+        _string(entry['thumbnailImageUrl']) ??
+        _string(meta['thumbnailImageUrl']) ??
+        posts.first.preview,
+    description: _string(entry['caption']),
+    tags: [
+      for (final Object? raw in _list(entry['tags']))
+        if (_string(raw) case final String name)
+          (tag: name, translation: gloss[name]),
+    ],
+    likeCount: entry['bookmarkCount'] is num
+        ? _int(entry['bookmarkCount'])
+        : null,
+    viewCount: entry['viewCount'] is num ? _int(entry['viewCount']) : null,
+    publishedAt: _string(entry['publishedDateTime']),
   );
 }
 

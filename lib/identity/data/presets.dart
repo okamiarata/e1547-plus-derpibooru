@@ -93,6 +93,10 @@ class SourcePreset {
   /// import plus Gallery image search; optional website
   /// session, no API key).
   bool get isFList => isFListHost(host);
+
+  /// Whether the site is BOOTH (read-only, guest-only shop
+  /// listings/search/detail; no account, no sign-in).
+  bool get isBooth => isBoothHost(host);
 }
 
 /// The sites offered in the picker, in picker order.
@@ -175,6 +179,11 @@ const List<SourcePreset> sourcePresets = [
   // F-List: Characters search/feeds/import and Gallery image
   // search over character profiles; optional website session.
   SourcePreset(name: 'F-List', host: 'https://www.f-list.net'),
+  // BOOTH is a Gallery source (Okami 2026-12-11), read-only
+  // and guest-only: item listing/search, creator shops and
+  // item detail as grid posts, price in yen, buying manual
+  // on BOOTH. FANBOX creators sell their Shop items here.
+  SourcePreset(name: 'BOOTH', host: 'https://booth.pm'),
 ];
 
 /// The preset for [host] (a full URL or a bare hostname), or `null`

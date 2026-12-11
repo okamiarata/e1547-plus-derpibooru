@@ -49,6 +49,7 @@ class LikeDisplay extends StatelessWidget {
         !isFursuitDbHost(host) &&
         !isReadOnlyCustomHostGalleryHost(host) &&
         !isWildDreamHost(host) &&
+        !isBoothHost(host) &&
         !isSoFurryHost(host) &&
         !isFListHost(host);
 
@@ -263,12 +264,14 @@ class FavoriteButton extends StatelessWidget {
                     !(isFurAffinityHost(client.identity.host) ||
                         isDeviantArtHost(client.identity.host) ||
                         isSoFurryHost(client.identity.host) ||
-                        isTailspaceHost(client.identity.host))
+                        isTailspaceHost(client.identity.host) ||
+                        isBoothHost(client.identity.host))
                     ? ''
                     : switch (error) {
                         UnsupportedError(:final message) =>
                           message?.toString() ?? '',
                         DeviantArtException(:final message) => message,
+                        BoothException(:final message) => message,
                         FormatException(:final message) => message,
                         DioException(:final message) => message ?? '',
                         _ => '',
@@ -298,6 +301,7 @@ class FavoriteButton extends StatelessWidget {
                   !isFursuitDbHost(client.identity.host) &&
                   !isReadOnlyCustomHostGalleryHost(client.identity.host) &&
                   !isWildDreamHost(client.identity.host) &&
+                  !isBoothHost(client.identity.host) &&
                   !isSoFurryHost(client.identity.host)) {
                 // upvote is best-effort once the favorite succeeded
                 await client.posts.useVote(id: post.id).mutate((

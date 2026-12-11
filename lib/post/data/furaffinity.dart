@@ -77,7 +77,12 @@ final RegExp _furAffinityFolderPattern = RegExp(
 );
 
 String _furAffinityFolderTitle(String? text, String? slug) {
-  String title = (text ?? '').trim().replaceAll(RegExp(r'\s+'), ' ');
+  String title = (text ?? '')
+      .trim()
+      .replaceAll(RegExp(r'\s+'), ' ')
+      // The my-folders page labels links "Animalidad (Folder)"
+      // (HAR 2026-12-11); the suffix is chrome, not the title.
+      .replaceAll(RegExp(r'\s*\(Folder\)$'), '');
   final String slugTitle = (slug ?? '')
       .replaceAll(RegExp(r'[-_]+'), ' ')
       .trim();
@@ -134,7 +139,7 @@ List<FurAffinityFolder> furAffinityFoldersFromDocument(
   Document doc, {
   required String baseUrl,
 }) {
-  final Map<int, FurAffinityFolder> folders = {};
+  final Map<String, FurAffinityFolder> folders = {};
   for (final Element link in doc.querySelectorAll('a[href*="/folder/"]')) {
     final String href = link.attributes['href'] ?? '';
     final int? count = int.tryParse(
@@ -149,7 +154,9 @@ List<FurAffinityFolder> furAffinityFoldersFromDocument(
       count: count,
       baseUrl: baseUrl,
     );
-    if (folder != null) folders.putIfAbsent(folder.id, () => folder);
+    if (folder != null) {
+      folders.putIfAbsent(folder.poolKey, () => folder);
+    }
   }
   return folders.values.toList();
 }
@@ -528,6 +535,10 @@ furAffinitySearchPageInfo(Document doc) {
     _ when pageClasses.contains('page-content-type-text') => 'text',
     _ when pageClasses.contains('page-content-type-video') => 'video',
     _ when pageClasses.contains('page-content-type-flash') => 'flash',
+    // HAR 2026-12-11 open-video: embedded-video submissions
+    // are page-content-type-embed with no download at all;
+    // unrecognized, they threw "no file URL".
+    _ when pageClasses.contains('page-content-type-embed') => 'embed',
     _ => null,
   };
   final bool isImage = pageContentType == 'image';
@@ -579,6 +590,7 @@ furAffinitySearchPageInfo(Document doc) {
   // are the evidence.
   final bool isVideo =
       pageContentType == 'video' ||
+      pageContentType == 'embed' ||
       (pageContentType == null &&
           (doc.querySelector('div.submission-area.submission-video') != null ||
               video != null ||
@@ -762,24 +774,39 @@ furAffinitySearchPageInfo(Document doc) {
   int? prevId;
   int? nextId;
   int? firstId;
-  for (final Element a
-      in descriptionNode?.querySelectorAll('a[href]') ?? const <Element>[]) {
+  bool navSequence = false;
+  // HAR 2026-12-11 first-next-prev: the site renders the
+  // author's nav as span.parsed_nav_links with
+  // "<<< PREV | FIRST | NEXT >>>", and on the first page
+  // PREV/FIRST link to the submission itself. A self link
+  // still proves the sequence (pool root = this post); it
+  // just is not a parent. Scan the nav span first, then the
+  // whole description for hand-written prev/next links.
+  final List<Element> navLinks = [
+    ...doc.querySelectorAll('.parsed_nav_links a[href]'),
+    ...descriptionNode?.querySelectorAll('a[href]') ?? const <Element>[],
+  ];
+  for (final Element a in navLinks) {
     final String href = a.attributes['href'] ?? '';
     final int? linked = int.tryParse(
       RegExp(r'/view/(\d+)').firstMatch(href)?.group(1) ?? '',
     );
-    if (linked == null || linked == id) continue;
+    if (linked == null) continue;
     final String label = a.text.trim().toLowerCase();
     if (label.contains('prev') || label.contains('previous')) {
-      prevId ??= linked;
+      navSequence = true;
+      if (linked != id) prevId ??= linked;
     } else if (label.contains('next')) {
-      nextId ??= linked;
+      navSequence = true;
+      if (linked != id) nextId ??= linked;
     } else if (label.contains('first') || label.contains('start')) {
+      navSequence = true;
       firstId ??= linked;
     }
   }
   final int poolRoot = firstId ?? prevId ?? id;
-  final bool inSequence = prevId != null || nextId != null || firstId != null;
+  final bool inSequence =
+      navSequence || prevId != null || nextId != null || firstId != null;
 
   registerFurAffinityFoldersForPost(
     id,

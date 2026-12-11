@@ -83,30 +83,40 @@ final List<RouterDrawerDestination> rootDestintations = [
     group: _drawerSearchGroup,
     visible: _visibleInViewer,
   ),
+  // Pixiv "Followed" (/following, Okami 2026-12-10):
+  // newest works from followed users only
+  // (/ajax/follow_latest/illust|novel). It takes the place
+  // Hot R-18 used to have in this drawer (Okami
+  // 2026-12-11): there is no separate Hot R-18 entry here
+  // — the R-18 popular section lives in its own Pixiv R-18
+  // source, and the general Hot now combines the daily and
+  // daily R-18 rankings itself when NSFW is on (see the
+  // Pixiv ranking read). The `popular.php?mode=r18` link
+  // still resolves in-app to the R-18 ranking for that
+  // source. Followed is a separate section from
+  // Home, which is Discovery; it needs sign-in, and the
+  // client says so honestly for guests. In the R-18 source
+  // it reads the r18 variant, only while NSFW is on.
   NamedRouterDrawerDestination(
-    path: '/hot-r18',
-    name: 'Hot R-18',
-    icon: const Icon(Icons.whatshot),
-    // Pixiv's exclusive NSFW popular section
-    // (popular.php?mode=r18, Okami 2026-12-10), a phone-
-    // browser-only page read as mobile: only while the
-    // active identity is Pixiv and NSFW is on.
-    builder: (context) => const PostsPage(
-      params: PostParams(tags: 'order:rank pixiv:popular-r18'),
-    ),
+    path: '/newest-followed',
+    name: 'Followed',
+    icon: const Icon(Icons.people),
+    builder: (context) =>
+        const PostsPage(params: PostParams(tags: 'pixiv:newest-followed')),
     unique: true,
     group: _drawerSearchGroup,
     visible: (context) =>
         _visibleInViewer(context) &&
         isPixivHost(context.watch<IdentityClient>().identity.host) &&
-        !isPixivR18Host(context.watch<IdentityClient>().identity.host) &&
-        !context.watch<Settings>().hideNsfwPublished.value,
+        (!isPixivR18Host(context.watch<IdentityClient>().identity.host) ||
+            !context.watch<Settings>().hideNsfwPublished.value),
   ),
-  // Mobile R-18 tabs beside Popular (the Pixiv R-18 home):
-  // R-18 New / Following / Rankings (Okami 2026-12-10,
-  // phone-browser view; the page 404s on desktop). Rankings
-  // reuses the daily R-18 ranking contract; New/Following
-  // surface an honest mobile-HAR error until captured.
+  // Mobile R-18 tabs beside Popular (the R-18 source's
+  // Hot): R-18 New / Following / Rankings (Okami
+  // 2026-12-10, phone-browser view; the page 404s on
+  // desktop). Rankings reuses the daily R-18 ranking
+  // contract; New/Following surface an honest mobile-HAR
+  // error until captured.
   for (final (String, String, IconData, String) tab in [
     ('/r18-new', 'R-18 New', Icons.fiber_new, 'pixiv:r18-new'),
     ('/r18-following', 'Following', Icons.people, 'pixiv:r18-following'),
@@ -124,13 +134,13 @@ final List<RouterDrawerDestination> rootDestintations = [
           isPixivR18Host(context.watch<IdentityClient>().identity.host) &&
           !context.watch<Settings>().hideNsfwPublished.value,
     ),
-  // Pixiv "Newest by users" (/new_illust.php, HAR
-  // 2026-12-10): everyone's newest works. Distinct from
-  // Home, which is newest from followed users. In the
-  // R-18 source it reads the r18=true variant.
+  // Pixiv "New" (/new_illust.php, HAR 2026-12-10):
+  // everyone's newest works. Distinct from Followed below,
+  // and from Home (Discovery). In the R-18 source it reads
+  // the r18=true variant.
   NamedRouterDrawerDestination(
     path: '/newest-by-users',
-    name: 'Newest by users',
+    name: 'New',
     icon: const Icon(Icons.fiber_new),
     builder: (context) =>
         const PostsPage(params: PostParams(tags: 'pixiv:newest-by-users')),
@@ -233,6 +243,19 @@ final List<RouterDrawerDestination> rootDestintations = [
     name: 'New Comics',
     icon: const Icon(Icons.auto_stories),
     builder: (context) => const NewComicsPage(),
+    unique: true,
+    group: _drawerFollowsGroup,
+    visible: _visibleInFeeds,
+  ),
+  NamedRouterDrawerDestination(
+    path: '/feeds/fanbox',
+    name: 'FANBOX',
+    icon: const Icon(Icons.volunteer_activism),
+    // FANBOX's own section (Okami 2026-12-11: complete
+    // enough for its own menu entry, below New Comics):
+    // the Feeds page narrowed to the subscribed FANBOX
+    // creator profiles — same per-profile feed, same Cards.
+    builder: (context) => const FeedsPage(fanboxOnly: true),
     unique: true,
     group: _drawerFollowsGroup,
     visible: _visibleInFeeds,

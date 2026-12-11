@@ -172,7 +172,9 @@ class IdentityPage extends StatelessWidget {
                       identity: editedIdentity,
                     ),
                   ),
-                if (editedIdentity != null && isPixivHost(editedIdentity.host))
+                if (editedIdentity != null &&
+                    (isPixivHost(editedIdentity.host) ||
+                        isBoothHost(editedIdentity.host)))
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 24),
                     child: PixivWebSessionSection(identity: editedIdentity),

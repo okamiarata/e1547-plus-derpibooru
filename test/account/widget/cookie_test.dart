@@ -32,9 +32,14 @@ void main() {
       ]);
     });
 
-    test('Pixiv harvests accounts first so www cookies win', () {
+    test('Pixiv harvests the family, www last so its cookies win', () {
+      // FANBOX, BOOTH and pixivision sign in with Pixiv
+      // (Okami 2026-12-11): one capture, one shared jar.
       expect(captureUrlsForHost('https://www.pixiv.net'), [
         'https://accounts.pixiv.net',
+        'https://www.fanbox.cc',
+        'https://booth.pm',
+        'https://www.pixivision.net',
         'https://www.pixiv.net',
       ]);
       expect(
@@ -42,7 +47,11 @@ void main() {
           'https://pixiv.net',
           currentUrl: 'https://accounts.pixiv.net/login',
         ),
-        ['https://accounts.pixiv.net', 'https://www.pixiv.net'],
+        captureUrlsForHost('https://www.pixiv.net'),
+      );
+      expect(
+        captureUrlsForHost('https://booth.pm'),
+        captureUrlsForHost('https://www.pixiv.net'),
       );
     });
 

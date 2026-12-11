@@ -63,7 +63,10 @@ PixivFeedVariant? pixivFeedVariantForUrl(String url) {
 /// magazine. It serves a public RSS 2.0 feed per section
 /// (verified shape: `/en/t/<tag>/rss` channels with article
 /// items linking `/en/a/<id>`); the Japanese home feed is
-/// the same `/rss` suffix on `/ja/`. No session needed;
+/// the same `/rss` suffix on `/ja/`. pixivision signs in
+/// with the Pixiv account like FANBOX/BOOTH (Okami
+/// 2026-12-11), but its RSS/articles are public, so no
+/// cookie is sent and no separate login is ever asked;
 /// items are article Cards, and Pixiv artwork links inside
 /// an article resolve in the app like any Pixiv link.
 const String pixivisionFeedUrl = 'https://www.pixivision.net/ja/rss';
@@ -275,12 +278,29 @@ List<FeedItem> pixivFeedItemsFromJson(
 /// Fetches one stacc variant with the saved session: page
 /// shell for unify_token/tt/max_sid, then the activity JSON.
 /// Tokens are transient and never stored or reported.
+///
+/// Transport matches Gallery (Okami 2026-12-11: every variant
+/// card said "bot check, sign in" although a session was
+/// saved): the caller passes the identity's own Dio
+/// (`createDefaultDio` — captured browser agent, dart:io
+/// adapter, transport-strip retry), and this fetch adds the
+/// same browser-shaped headers the Gallery interceptor adds.
+/// A challenged signed read retries once without the
+/// Cloudflare transport cookies (a clearance minted on
+/// accounts.pixiv.net replayed to www answers with a fresh
+/// check); the public Everyone variant may then fall back to
+/// a real guest, while the personal variants never do —
+/// guest has no Following/Mine activity to serve. With a
+/// session saved the error says to refresh it, never to sign
+/// in as if there were none.
 Future<List<FeedItem>> fetchPixivFeed({
   required Map<String, String>? headers,
   Dio? dio,
   PixivFeedVariant variant = _allVariant,
 }) async {
-  if (!hasPixivSession(headers)) {
+  final bool signed = hasPixivSession(headers);
+  final bool guestOk = variant.id == 'everyone';
+  if (!signed && !guestOk) {
     throw const PixivException(
       'Sign in to Pixiv first: the Pixiv feed (stacc) is '
       'personal and needs your saved website session.',
@@ -288,7 +308,13 @@ Future<List<FeedItem>> fetchPixivFeed({
   }
   final Dio client = dio ?? Dio();
   final String? cookie = headers?['Cookie'] ?? headers?['cookie'];
-  Future<Response> get(String url) async {
+  final String? browserAgent = philomenaBrowserUserAgent(headers);
+  bool challenged(Response response) =>
+      response.statusCode == 403 ||
+      isPixivChallengeHtml(response.data?.toString() ?? '');
+
+  Future<Response> get(String url, {String? cookieOverride}) async {
+    final bool ajax = url.contains('.json');
     try {
       return await client.get(
         url,
@@ -296,7 +322,20 @@ Future<List<FeedItem>> fetchPixivFeed({
           responseType: ResponseType.plain,
           headers: {
             'Referer': '$pixivBaseUrl/',
-            if (cookie != null && cookie.isNotEmpty) 'Cookie': cookie,
+            'Accept-Language': 'en-US,en;q=0.9',
+            if (ajax) 'Accept': 'application/json',
+            'sec-fetch-dest': ajax ? 'empty' : 'document',
+            'sec-fetch-mode': ajax ? 'cors' : 'navigate',
+            'sec-fetch-site': ajax ? 'same-origin' : 'none',
+            if (!ajax) 'Upgrade-Insecure-Requests': '1',
+            if (browserAgent != null) 'User-Agent': browserAgent,
+            if ((cookieOverride ?? cookie)?.isNotEmpty ?? false)
+              'Cookie': cookieOverride ?? cookie,
+          },
+          extra: {
+            // Personal stacc has no guest equivalent; only
+            // Everyone may use the interceptor's guest retry.
+            if (!guestOk) 'pixivNoGuestFallback': true,
           },
           validateStatus: (status) => status != null && status < 500,
         ),
@@ -304,8 +343,8 @@ Future<List<FeedItem>> fetchPixivFeed({
     } on DioException catch (e) {
       final int? status = e.response?.statusCode;
       if (status == 403) {
-        throw const PixivChallengeException(
-          pixivChallengeHelp,
+        throw PixivChallengeException(
+          signed ? pixivChallengeWithSessionHelp : pixivChallengeHelp,
           'http-403',
           403,
         );
@@ -318,15 +357,36 @@ Future<List<FeedItem>> fetchPixivFeed({
     }
   }
 
-  final Response page = await get('$pixivBaseUrl${variant.path}?mode=unify');
-  final String html = page.data?.toString() ?? '';
-  if (isPixivChallengeHtml(html) || page.statusCode == 403) {
+  Future<Response> getWithFallback(String url) async {
+    Response response = await get(url);
+    if (!challenged(response)) return response;
+    // Strip-and-retry, like Gallery: only the transport
+    // cookies go, the session cookie stays.
+    final String? stripped = cookieHeaderWithoutPixivTransport(cookie);
+    if (stripped != null && stripped.isNotEmpty) {
+      response = await get(url, cookieOverride: stripped);
+      if (!challenged(response)) return response;
+    }
+    if (guestOk && signed) {
+      // Everyone is public: a real guest (no captured
+      // cookies at all) passes where the signed transport
+      // is challenged. The stored session is untouched.
+      response = await get(url, cookieOverride: '');
+      if (!challenged(response)) return response;
+    }
     throw PixivChallengeException(
-      pixivChallengeHelp,
-      isPixivChallengeHtml(html) ? 'challenge-page' : 'http-403',
-      page.statusCode,
+      signed ? pixivChallengeWithSessionHelp : pixivChallengeHelp,
+      isPixivChallengeHtml(response.data?.toString() ?? '')
+          ? 'challenge-page'
+          : 'http-403',
+      response.statusCode,
     );
   }
+
+  final Response page = await getWithFallback(
+    '$pixivBaseUrl${variant.path}?mode=unify',
+  );
+  final String html = page.data?.toString() ?? '';
   final String? token = RegExp(
     r'unify_token["'
     "'"
@@ -349,15 +409,19 @@ Future<List<FeedItem>> fetchPixivFeed({
   if (token == null || tt == null || sid == null) {
     final List<FeedItem> items = pixivFeedItemsFromHtml(html);
     if (items.isNotEmpty) return items;
-    throw const PixivException(
-      'Pixiv feed (stacc) served no activity with the saved '
-      'session. Refresh the Pixiv website session and try again.',
+    throw PixivException(
+      signed
+          ? 'Pixiv feed (stacc) served no activity with the '
+                'saved session. Refresh the Pixiv website '
+                'session and try again.'
+          : 'Pixiv feed (stacc) served no public activity. '
+                'Sign in to Pixiv for the personal feed.',
     );
   }
   final String activityPath = variant.path == '/stacc'
       ? '/stacc/my/home/all/activity'
       : variant.path;
-  final Response response = await get(
+  final Response response = await getWithFallback(
     '$pixivBaseUrl$activityPath/$sid/.json'
     '?mode=unify&unify_token=${Uri.encodeQueryComponent(token)}'
     '&tt=${Uri.encodeQueryComponent(tt)}',
@@ -373,9 +437,13 @@ Future<List<FeedItem>> fetchPixivFeed({
     // Combine old and new: keep the HTML parse as fallback.
     final List<FeedItem> htmlItems = pixivFeedItemsFromHtml(html);
     if (htmlItems.isNotEmpty) return htmlItems;
-    throw const PixivException(
-      'Pixiv feed (stacc) served no activity with the saved '
-      'session. Refresh the Pixiv website session and try again.',
+    throw PixivException(
+      signed
+          ? 'Pixiv feed (stacc) served no activity with the '
+                'saved session. Refresh the Pixiv website '
+                'session and try again.'
+          : 'Pixiv feed (stacc) served no public activity. '
+                'Sign in to Pixiv for the personal feed.',
     );
   }
   return items;

@@ -1,5 +1,6 @@
 export 'action.dart';
 export 'anthroart.dart';
+export 'booth.dart';
 export 'avatar.dart';
 export 'bluesky.dart';
 export 'content_marks.dart';

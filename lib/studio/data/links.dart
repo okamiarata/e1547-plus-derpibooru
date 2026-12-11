@@ -1,6 +1,7 @@
 import 'package:e1547/post/data/post.dart';
 import 'package:e1547/shared/data/anthroart.dart';
 import 'package:e1547/shared/data/bluesky.dart';
+import 'package:e1547/shared/data/booth.dart';
 import 'package:e1547/shared/data/custom_hosts.dart';
 import 'package:e1547/shared/data/danbooru.dart';
 import 'package:e1547/shared/data/deviantart.dart';
@@ -59,6 +60,7 @@ String uploaderSearchTag(String host, String username) =>
         isFurPicHost(host) ||
         isCustomHostGalleryHost(host) ||
         isWildDreamHost(host) ||
+        isBoothHost(host) ||
         isSoFurryHost(host) ||
         isDeviantArtHost(host) ||
         isTwitterHost(host) ||
@@ -143,6 +145,13 @@ String uploaderSearchTag(String host, String username) =>
       postId: registerTailspaceComicLink(url),
       url: tailspace.url,
     );
+  }
+  if (tailspace != null &&
+      tailspace.kind == 'post' &&
+      tailspace.postId != null) {
+    final int synthetic = tailspacePostSyntheticId(tailspace.postId!);
+    registerTailspacePostUrl(synthetic, tailspace.url);
+    return (host: 'tailspace.com', postId: synthetic, url: tailspace.url);
   }
   final FurPicLink? furPic = parseFurPicLink(url);
   if (furPic != null) {
@@ -451,6 +460,9 @@ String postPageUrl({required Post post, required String host}) {
   }
   if (isWildDreamHost(host)) {
     return wildDreamPostUrl(post.id);
+  }
+  if (isBoothHost(host)) {
+    return boothItemUrl(post.id);
   }
   if (isTwitterHost(host)) {
     for (final String source in post.sources) {

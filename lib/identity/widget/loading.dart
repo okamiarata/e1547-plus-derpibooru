@@ -89,7 +89,8 @@ class _LoginLoadingDialogState extends State<LoginLoadingDialog> {
       if (isAnthroArtHost(host) ||
           isFursuitDbHost(host) ||
           isFurPicHost(host) ||
-          isWildDreamHost(host)) {
+          isWildDreamHost(host) ||
+          isBoothHost(host)) {
         // Guest-only sources: no username, no API key, and no
         // stale auth header carried over from another source.
         username = null;

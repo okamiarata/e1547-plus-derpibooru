@@ -36,7 +36,14 @@ class UserLoadingPage extends StatelessWidget {
           user: const UserGhost(),
           summary: id == null ? null : users.partialUserCache.get(id),
         ),
-        onError: Text('Failed to load user\n${state.error ?? ''}'),
+        // Never the raw error (DioException 404 and friends):
+        // the adapter's readable message, or a plain retry.
+        onError: Text(
+          state.error is UnsupportedError
+              ? 'Failed to load user\n'
+                    '${(state.error! as UnsupportedError).message}'
+              : 'Failed to load user. Try again.',
+        ),
         onRetry: query.invalidate,
         onEmpty: const Text('User not found'),
         child: (context) => UserPage(user: state.data!),

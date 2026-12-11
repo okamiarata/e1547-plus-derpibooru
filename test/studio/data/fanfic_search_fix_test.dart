@@ -406,6 +406,153 @@ void main() {
       }
     });
   });
+  group('story search routes (Okami 2026-12-11)', () {
+    DeviantArtSessionStore daStore() => DeviantArtSessionStore(
+      headers: {
+        deviantArtUsernameHeader: 'OkamiArata',
+        deviantArtAccessTokenHeader: 'test-access',
+        deviantArtRefreshTokenHeader: 'test-refresh',
+        deviantArtExpiresAtHeader: DateTime.now()
+            .add(const Duration(hours: 1))
+            .toUtc()
+            .toIso8601String(),
+      },
+    );
+
+    test('DA signed: popular empty falls to newest literature', () async {
+      final _FakeAdapter adapter = _FakeAdapter((options) {
+        final String path = options.uri.path;
+        if (path.endsWith('/browse/popular')) {
+          return _json({'results': <Object?>[], 'has_more': false});
+        }
+        if (path.endsWith('/browse/newest')) {
+          expect(options.uri.queryParameters['q'], 'twilight');
+          expect(options.uri.queryParameters['category_path'], 'literature');
+          return _json({
+            'results': [
+              {
+                'deviationid': 'uuid-7',
+                'url': 'https://www.deviantart.com/author/art/Tale-7',
+                'title': 'Twilight Tale',
+                'category_path': 'literature/fan-fiction',
+                'author': {'username': 'author'},
+              },
+            ],
+            'has_more': false,
+          });
+        }
+        return _html('<rss><channel></channel></rss>');
+      });
+      final FanficClient client = FanficClient(
+        dio: _dio(adapter),
+        sessions: FanficSessions(deviantArt: daStore()),
+      );
+      final FanficSearchPage page = await client.search(
+        'twilight',
+        sources: {deviantArtSource},
+      );
+      expect(page.errors, isEmpty);
+      expect(page.results.single.externalId, '7');
+    });
+
+    test('DA signed empty never asks to sign in again', () async {
+      final _FakeAdapter adapter = _FakeAdapter((options) {
+        if (options.uri.path.contains('/browse/')) {
+          return _json({'results': <Object?>[], 'has_more': false});
+        }
+        return _html('<rss><channel></channel></rss>');
+      });
+      final FanficClient client = FanficClient(
+        dio: _dio(adapter),
+        sessions: FanficSessions(deviantArt: daStore()),
+      );
+      final FanficSearchPage page = await client.search(
+        'twilight',
+        sources: {deviantArtSource},
+      );
+      expect(page.results, isEmpty);
+      expect(page.errors[deviantArtSource], contains('saved'));
+      expect(page.errors[deviantArtSource], isNot(contains('sign in')));
+      // The RSS walk uses the Gallery Reading routes.
+      final List<String> rssQueries = adapter.requests
+          .where((r) => r.uri.path.endsWith('/rss.xml'))
+          .map((r) => r.uri.queryParameters['q'] ?? '')
+          .toList();
+      expect(rssQueries.any((q) => q.contains('twilight literature')), isTrue);
+      expect(rssQueries.any((q) => q.contains('twilight journal')), isTrue);
+    });
+
+    test('DA RSS category label / document medium count', () {
+      const String rss =
+          '<rss><channel>'
+          '<item><title>Label Tale</title>'
+          '<link>https://www.deviantart.com/author/art/Tale-11</link>'
+          '<description>short</description>'
+          '<media:category label="Literature"></media:category>'
+          '<media:content url="https://x/cover.jpg" medium="image"/>'
+          '</item>'
+          '<item><title>Document Tale</title>'
+          '<link>https://www.deviantart.com/author/art/Tale-12</link>'
+          '<description>short</description>'
+          '<media:content url="https://x/doc" medium="document"/>'
+          '</item>'
+          '</channel></rss>';
+      expect(deviantArtSearchResultsFromRss(rss).map((r) => r.externalId), [
+        '11',
+        '12',
+      ]);
+    });
+
+    test('Fimfiction q route accepted by baseline difference', () async {
+      String page(List<int> ids) =>
+          '<html><body>'
+          '${ids.map((id) => '<div class="card"><img src="https://x/$id.jpg"><a href="/story/$id/slug-$id" title="Story $id"></a></div>').join()}'
+          '</body></html>';
+      final _FakeAdapter adapter = _FakeAdapter((options) {
+        if (options.uri.queryParameters['q'] == 'twilight') {
+          return _html(page([10, 11]));
+        }
+        return _html(page([1, 2, 3]));
+      });
+      final FanficClient client = FanficClient(dio: _dio(adapter));
+      final FanficSearchPage result = await client.search(
+        'twilight',
+        sources: {fimfictionSource},
+      );
+      expect(result.errors, isEmpty);
+      expect(result.results.map((r) => r.externalId), ['10', '11']);
+      expect(result.results.first.title, 'Story 10');
+      expect(result.results.first.coverUrl, 'https://x/10.jpg');
+    });
+
+    test('WildDream journal index keyword, no art sort first', () async {
+      String page(List<int> ids) =>
+          '<html><head><title>WildDream</title></head><body>'
+          '${ids.map((id) => '<a href="/journal/view/$id" title="Article $id"></a>').join()}'
+          '</body></html>';
+      final _FakeAdapter adapter = _FakeAdapter((options) {
+        if (options.uri.queryParameters['keyword'] == 'twilight') {
+          return _html(page([526, 527]));
+        }
+        return _html(page([1, 2]));
+      });
+      final FanficClient client = FanficClient(dio: _dio(adapter));
+      final FanficSearchPage result = await client.search(
+        'twilight',
+        sources: {wildDreamSource},
+      );
+      expect(result.errors, isEmpty);
+      expect(result.results.map((r) => r.externalId), ['526', '527']);
+      final List<RequestOptions> keywordRequests = adapter.requests
+          .where((r) => r.uri.queryParameters.containsKey('keyword'))
+          .toList();
+      expect(keywordRequests.first.uri.path, '/journal/index');
+      expect(
+        keywordRequests.first.uri.queryParameters.containsKey('sort'),
+        isFalse,
+      );
+    });
+  });
 }
 
 Dio _dio(_FakeAdapter adapter) => Dio()..httpClientAdapter = adapter;
