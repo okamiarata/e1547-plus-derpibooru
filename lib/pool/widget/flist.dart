@@ -29,7 +29,10 @@ typedef FListCharacterPoolLoader =
 /// filtered pools already loaded), offset-paged with
 /// Load more / infinite scroll like the index.
 class FListPoolsPage extends StatefulWidget {
-  const FListPoolsPage({super.key, this.loader});
+  const FListPoolsPage({super.key, this.loader, this.initialQuery = ''});
+
+  /// Linked pool search (§128) opens already searching.
+  final String initialQuery;
 
   final FListPoolsLoader? loader;
 
@@ -55,7 +58,10 @@ class _FListPoolsPageState extends State<FListPoolsPage> {
   int _page = 0;
   int _generation = 0;
   CancelToken? _cancelToken;
-  String _query = '';
+  late String _query = widget.initialQuery;
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initialQuery,
+  );
   Timer? _searchDebounce;
 
   @override
@@ -68,6 +74,7 @@ class _FListPoolsPageState extends State<FListPoolsPage> {
   void dispose() {
     _generation++;
     _searchDebounce?.cancel();
+    _controller.dispose();
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     _cancelToken?.cancel('F-List pools closed.');
@@ -199,6 +206,7 @@ class _FListPoolsPageState extends State<FListPoolsPage> {
         Padding(
           padding: defaultActionListPadding,
           child: TextField(
+            controller: _controller,
             decoration: const InputDecoration(
               prefixIcon: Icon(Icons.search),
               hintText: 'Search characters',

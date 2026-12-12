@@ -259,6 +259,72 @@ void main() {
     expect(find.byType(RawImage), findsWidgets);
   });
 
+  testWidgets('pool reader file size on a FurAffinity list post loads '
+      'the @600 thumb instead of a black page (§121)', (tester) async {
+    final Uint8List png = await pngOf(tester);
+    // List shape: file null, sample == preview == @200 thumb.
+    const String thumb = 'https://t.furaffinity.net/62865920@200-1.jpg';
+    const String detail = 'https://t.furaffinity.net/62865920@600-1.jpg';
+    final SelectiveImageCacheManager images = SelectiveImageCacheManager(
+      png,
+      const {},
+    );
+
+    await tester.pumpWidget(
+      Provider<BaseCacheManager>.value(
+        value: images,
+        child: MaterialApp(
+          home: RawPostImageWidget(
+            post: samplePost(sample: thumb, preview: thumb),
+            size: PostImageSize.file,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    await tester.pump();
+    expect(images.requested, contains(detail));
+    expect(find.byType(RawImage), findsWidgets);
+    expect(find.byIcon(Icons.warning_amber_outlined), findsNothing);
+  });
+
+  testWidgets('reader @600 thumb that will not load falls back to the '
+      'served thumb (§121)', (tester) async {
+    final Uint8List png = await pngOf(tester);
+    const String thumb = 'https://t.furaffinity.net/62865921@200-1.jpg';
+    const String detail = 'https://t.furaffinity.net/62865921@600-1.jpg';
+    final SelectiveImageCacheManager images = SelectiveImageCacheManager(png, {
+      detail,
+    });
+
+    await tester.pumpWidget(
+      Provider<BaseCacheManager>.value(
+        value: images,
+        child: MaterialApp(
+          home: RawPostImageWidget(
+            post: samplePost(sample: thumb, preview: thumb),
+            size: PostImageSize.file,
+          ),
+        ),
+      ),
+    );
+    for (int i = 0; i < 8; i++) {
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+    }
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(images.requested, contains(thumb));
+    expect(find.byIcon(Icons.warning_amber_outlined), findsNothing);
+    expect(find.byType(RawImage), findsWidgets);
+  });
+
   testWidgets('shows no image for a post without files', (tester) async {
     await tester.pumpWidget(
       Provider<BaseCacheManager>.value(

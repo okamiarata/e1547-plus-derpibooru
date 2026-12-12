@@ -585,6 +585,9 @@ void main() {
             allOf(
               contains('www.wilddream.net: HTTP 403'),
               contains('static.zjuapa.com: HTTP 403'),
+              // No duplicated "did not answer" (Okami,
+              // 2026-12-12).
+              isNot(contains('did not answer. WildDream')),
             ),
           ),
         ),

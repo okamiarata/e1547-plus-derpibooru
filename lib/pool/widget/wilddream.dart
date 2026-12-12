@@ -18,7 +18,14 @@ typedef WildDreamFolderCoverLoader =
 /// tapping a folder opens its pages as a gallery search
 /// (`user:<name> folder:<id>`), artist name opens uploads.
 class WildDreamPoolsPage extends StatefulWidget {
-  const WildDreamPoolsPage({super.key, this.loader, this.coverLoader});
+  const WildDreamPoolsPage({
+    super.key,
+    this.loader,
+    this.coverLoader,
+    this.initialQuery = '',
+  });
+
+  final String initialQuery;
 
   final WildDreamPoolsLoader? loader;
   final WildDreamFolderCoverLoader? coverLoader;
@@ -31,10 +38,14 @@ class _WildDreamPoolsPageState extends State<WildDreamPoolsPage> {
   Client? _client;
   Future<List<WildDreamComicFolder>>? _future;
   CancelToken? _cancelToken;
-  String _query = '';
+  late String _query = widget.initialQuery;
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initialQuery,
+  );
 
   @override
   void dispose() {
+    _controller.dispose();
     _cancelToken?.cancel('WildDream pools closed.');
     super.dispose();
   }
@@ -74,6 +85,7 @@ class _WildDreamPoolsPageState extends State<WildDreamPoolsPage> {
         Padding(
           padding: defaultActionListPadding,
           child: TextField(
+            controller: _controller,
             decoration: const InputDecoration(
               prefixIcon: Icon(Icons.search),
               hintText: 'Search comic folders',

@@ -93,22 +93,20 @@ class _PoolPostsViewState extends State<PoolPostsView> {
               controller: _controller,
               itemCount: posts.length,
               onPageChanged: (i) => setState(() => _index = i),
-              itemBuilder: (context, i) => Center(
-                child: SingleChildScrollView(
-                  child: PostComicTile(
-                    post: posts[i],
-                    onTap: () => widget.onTapPost(i),
-                  ),
+              itemBuilder: (context, i) => LateralComicPage(
+                pageKey: posts[i].id,
+                child: PostComicTile(
+                  post: posts[i],
+                  onTap: () => widget.onTapPost(i),
                 ),
               ),
             ),
             Positioned(
               right: 12,
               bottom: 12,
-              child: Chip(
-                label: Text(
-                  '${_index.clamp(0, posts.length - 1) + 1} / ${posts.length}',
-                ),
+              child: LateralPageCounter(
+                index: _index.clamp(0, posts.length - 1),
+                count: posts.length,
               ),
             ),
           ],

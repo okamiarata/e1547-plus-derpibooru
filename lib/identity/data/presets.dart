@@ -204,10 +204,8 @@ SourcePreset? sourcePresetForHost(String host) {
   return null;
 }
 
-/// AI sources hidden when the global AI switch is off. Only
-/// blep.art and Tantabus are AI automatically (Okami
-/// 2026-12-12 §108); any other source is AI only when the
-/// user marks it manually.
+/// Default state of the AI checkbox (§119): on only for
+/// blep.art and Tantabus; the user can switch it either way.
 bool isAiSourceHost(String host) =>
     const {'blep.art', 'tantabus.ai'}.contains(_bareHost(host));
 
@@ -333,19 +331,29 @@ String _bareHost(String host) {
 SourceCategory sourceCategoryForHost(String host) =>
     _sourceCategoriesByHost[_bareHost(host)] ?? SourceCategory.general;
 
-/// Sources exclusively NSFW, marked automatically (Okami
-/// 2026-12-12 §108): F-List entirely and Pixiv R-18. Sources
-/// with safe + NSFW (e621, Aryion, yiff.life, …) are Mixed
-/// and show NSFW only when the user marks them manually.
+/// Default state of the NSFW checkbox (§119): on only for
+/// the exclusively-NSFW sources, F-List entirely and Pixiv
+/// R-18; the user can switch it either way.
 bool isNsfwClassifiedSourceHost(String host) =>
     isPixivR18Host(host) || _bareHost(host) == 'f-list.net';
 
+/// Effective NSFW checkbox for a source: the user's explicit
+/// override when set, otherwise the source default.
+bool sourceNsfwChecked(String host) =>
+    ContentMarks.instance.sourceMarkOverride(host, ai: false) ??
+    isNsfwClassifiedSourceHost(host);
+
+/// Effective AI checkbox for a source: the user's explicit
+/// override when set, otherwise the source default.
+bool sourceAiChecked(String host) =>
+    ContentMarks.instance.sourceMarkOverride(host, ai: true) ??
+    isAiSourceHost(host);
+
 /// Hidden from every source list while the global NSFW
-/// switch is off (§111): exclusively-NSFW sources (F-List,
-/// Pixiv R-18) and sources the user marked NSFW manually.
-/// Accounts/subscriptions are kept, only hidden.
-bool sourceHiddenWhenNsfwOff(String host, {bool manualNsfw = false}) =>
-    isNsfwClassifiedSourceHost(host) || manualNsfw;
+/// switch is off (§111): sources whose NSFW checkbox is on,
+/// by default or by the user's hand. Accounts/subscriptions
+/// are kept, only hidden.
+bool sourceHiddenWhenNsfwOff(String host) => sourceNsfwChecked(host);
 
 /// Identities grouped category → host → accounts, categories in
 /// [SourceCategory] order, hosts and accounts alphabetical.
@@ -382,44 +390,24 @@ Map<SourceCategory, Map<String, List<Identity>>> groupIdentitiesByCategory(
   return ordered;
 }
 
-/// Marks shown under a source name (Okami 2026-12-12 §108):
-/// `NSFW` for exclusively-NSFW sources (F-List, Pixiv R-18)
-/// or a manual user mark, `AI` for blep.art/Tantabus or a
-/// manual user mark, both when both apply; null otherwise.
-String? sourceMarksLabel(
-  String host, {
-  bool manualNsfw = false,
-  bool manualAi = false,
-}) {
-  final List<String> marks = [
-    if (isNsfwClassifiedSourceHost(host) || manualNsfw) 'NSFW',
-    if (isAiSourceHost(host) || manualAi) 'AI',
-  ];
-  return marks.isEmpty ? null : marks.join(' · ');
+/// Classification label under a source name (Okami
+/// 2026-12-12 §119), from its two checkboxes: neither on
+/// reads `Mixed`, only NSFW `NSFW · Mixed`, only AI
+/// `AI · Mixed`, and both on `NSFW · AI` with no Mixed.
+/// [nsfw]/[ai] override the effective checkbox state, for
+/// previews and tests.
+String sourceMarksLabel(String host, {bool? nsfw, bool? ai}) {
+  final bool nsfwOn = nsfw ?? sourceNsfwChecked(host);
+  final bool aiOn = ai ?? sourceAiChecked(host);
+  return switch ((nsfwOn, aiOn)) {
+    (true, true) => 'NSFW · AI',
+    (true, false) => 'NSFW · Mixed',
+    (false, true) => 'AI · Mixed',
+    (false, false) => 'Mixed',
+  };
 }
 
-/// Default content classification shown when adding a source
-/// (Okami 2026-12-12 §108): NSFW only F-List/Pixiv R-18, AI
-/// only blep.art/Tantabus (plus manual user marks), and
-/// Mixed for everything else — safe + NSFW, artworks and
-/// sometimes AI. There is no Safe class.
-String sourceDefaultClassLabel(
-  String host, {
-  bool manualNsfw = false,
-  bool manualAi = false,
-}) {
-  final String? marks = sourceMarksLabel(
-    host,
-    manualNsfw: manualNsfw,
-    manualAi: manualAi,
-  );
-  // Automatic exclusive/AI marks stand alone; a manual mark on
-  // a Mixed source keeps that classification visible.
-  if (marks != null &&
-      (isNsfwClassifiedSourceHost(host) || isAiSourceHost(host))) {
-    return marks;
-  }
-  // Everything else is Mixed (Okami 2026-12-12 §108): safe +
-  // NSFW, artworks and sometimes AI. No Safe class.
-  return marks == null ? 'Mixed' : '$marks · Mixed';
-}
+/// Same label as [sourceMarksLabel], named for the
+/// Add-source surfaces that show it before adding.
+String sourceDefaultClassLabel(String host, {bool? nsfw, bool? ai}) =>
+    sourceMarksLabel(host, nsfw: nsfw, ai: ai);

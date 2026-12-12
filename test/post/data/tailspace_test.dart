@@ -960,6 +960,48 @@ void main() {
         post.sources.first,
         'https://tailspace.com/artist/Jackaloo/post/4913',
       );
+      // §120: detail sample is the full file, preview the
+      // mini thumbnail; the viewer shows the sample.
+      expect(post.file, 'https://pics.tailspace.com/post-media/abc.jpg');
+      expect(post.sample, post.file);
+      expect(
+        post.preview,
+        'https://pics.tailspace.com/post-media/abc-mini.jpg',
+      );
+      expect(isTailspacePartialPost(post), isFalse);
+    });
+    test('post detail prefers full file over related minis (§120)', () {
+      // HAR tailspace-open-post: related `-mini` thumbs sit
+      // beside the post's own full `<token>.jpg`.
+      final post = tailspacePostDetailFromHtml(
+        '<html><body><h1>Main</h1>'
+        '<img src="https://pics.tailspace.com/post-media/rel-mini.jpg">'
+        '<img src="https://pics.tailspace.com/post-media/main.jpg">'
+        '</body></html>',
+        artist: 'Jackaloo',
+        postId: 4914,
+      );
+      expect(post.file, 'https://pics.tailspace.com/post-media/main.jpg');
+      expect(post.sample, post.file);
+      expect(
+        post.preview,
+        'https://pics.tailspace.com/post-media/main-mini.jpg',
+      );
+    });
+    test('list post with date and mini sample stays partial (§120)', () {
+      final page = tailspacePostsPageFromHtml(
+        '<html><body><a href="/artist/Jackaloo/post/4915">'
+        '<img src="https://pics.tailspace.com/post-media/abc-mini.jpg">'
+        'Title <time datetime="2026-12-01T00:00:00Z"></time></a>'
+        '</body></html>',
+      );
+      final post = page.posts.single;
+      // Grid keeps the thumbnail…
+      expect(post.sample, 'https://pics.tailspace.com/post-media/abc-mini.jpg');
+      expect(post.file, 'https://pics.tailspace.com/post-media/abc.jpg');
+      // …but opening it must read the detail, not reuse the
+      // mini as if complete.
+      expect(isTailspacePartialPost(post), isTrue);
     });
     test('post detail detects its collection as a pool', () {
       // Okami, 2026-12-11: the Gallery detail showed only
@@ -1028,6 +1070,7 @@ void main() {
       expect(post.rating, Rating.e);
       expect(post.isFavorited, isTrue);
       expect(post.description, contains('Body'));
+      expect(isTailspacePartialPost(post), isTrue);
       expect(tailspaceCollectionsForPost(post.id).single.collectionId, 13);
       expect(
         tailspaceCreatorPostsFromPaginatedJson(

@@ -405,14 +405,15 @@ class _CreatorHomePageState extends State<CreatorHomePage> {
                               ),
                             ),
                           ),
-                          _SummaryCard(
-                            icon: Icons.visibility_off_outlined,
-                            label: 'NSFW',
-                            count: ContentMarks.instance
-                                .markedElements()
-                                .length,
-                            onTap: () => openNsfwSection(context, 'Creator'),
-                          ),
+                          if (!hideNsfw)
+                            _SummaryCard(
+                              icon: Icons.visibility_off_outlined,
+                              label: 'NSFW',
+                              count: ContentMarks.instance
+                                  .markedElements()
+                                  .length,
+                              onTap: () => openNsfwSection(context, 'Creator'),
+                            ),
                           _SummaryCard(
                             icon: Icons.inventory_2,
                             label: 'Materials',

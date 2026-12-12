@@ -156,18 +156,26 @@ fListProfileEnrichmentFromHtml(String html) {
       }
     }
   }
+  // §131: one pass over the info labels. The old
+  // per-field scan walked every span.taglabel (and its
+  // parent's full text) up to four times per profile.
+  final Map<String, String> infoTags = {};
+  for (final Element label in doc.querySelectorAll('span.taglabel')) {
+    final String name = label.text
+        .trim()
+        .replaceAll(RegExp(r':\s*$'), '')
+        .toLowerCase();
+    if (name.isEmpty || infoTags.containsKey(name)) continue;
+    final String parentText = label.parent?.text.trim() ?? '';
+    final String value = parentText
+        .replaceFirst(RegExp(r'^[^:]*:\s*'), '')
+        .trim();
+    if (value.isNotEmpty) infoTags[name] = value;
+  }
   String infoTag(List<String> keys) {
-    for (final Element label in doc.querySelectorAll('span.taglabel')) {
-      final String name = label.text
-          .trim()
-          .replaceAll(RegExp(r':\s*$'), '')
-          .toLowerCase();
-      if (!keys.contains(name)) continue;
-      final String parentText = label.parent?.text.trim() ?? '';
-      final String value = parentText
-          .replaceFirst(RegExp(r'^[^:]*:\s*'), '')
-          .trim();
-      if (value.isNotEmpty) return value;
+    for (final String key in keys) {
+      final String? value = infoTags[key];
+      if (value != null && value.isNotEmpty) return value;
     }
     return '';
   }

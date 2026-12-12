@@ -83,3 +83,56 @@ class ComicViewModeMenuButton extends StatelessWidget {
     );
   }
 }
+
+/// One sideways-reading page (Okami, 2026-12-12): a very
+/// long page must not lose its top. Each page owns its
+/// vertical scroll (never the shared primary controller,
+/// whose offset leaked from the previous page and cropped
+/// the top), starts at the top, centers short pages, and
+/// scrolls vertically inside the page without losing the
+/// lateral swipe between pages. [pageKey] identifies the
+/// page so a new page never inherits the old offset.
+class LateralComicPage extends StatelessWidget {
+  const LateralComicPage({
+    super.key,
+    required this.pageKey,
+    required this.child,
+  });
+
+  final Object pageKey;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) => SingleChildScrollView(
+      key: ValueKey(pageKey),
+      primary: false,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(minHeight: constraints.maxHeight),
+        child: Center(child: child),
+      ),
+    ),
+  );
+}
+
+/// The sideways page counter, translucent so it never hides
+/// the page under it.
+class LateralPageCounter extends StatelessWidget {
+  const LateralPageCounter({
+    super.key,
+    required this.index,
+    required this.count,
+  });
+
+  final int index;
+  final int count;
+
+  @override
+  Widget build(BuildContext context) => Chip(
+    visualDensity: VisualDensity.compact,
+    backgroundColor: Theme.of(
+      context,
+    ).colorScheme.surface.withValues(alpha: 0.75),
+    label: Text('${index + 1} / $count'),
+  );
+}

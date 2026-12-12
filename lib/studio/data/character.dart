@@ -323,7 +323,11 @@ class CharacterBookAttachment {
 /// One item linked to a character (§115): a wiki, file,
 /// post, pool or comic. [kind] is one of those names,
 /// [ref] the lore-entry id / file path / post or pool URL /
-/// comic id, [title] its display name. Creator works link
+/// comic id, [title] its display name. A post/pool linked
+/// by searching (§127) keeps the character tag in [ref]
+/// plus the chosen Gallery [source] host and [identityId],
+/// so reopening searches that exact source; a pasted link
+/// keeps its own host in [source]. Creator works link
 /// through `StudioWork.characterId` instead.
 @immutable
 class CharacterLinkedItem {
@@ -331,6 +335,8 @@ class CharacterLinkedItem {
     required this.kind,
     required this.ref,
     this.title = '',
+    this.source = '',
+    this.identityId,
   });
 
   factory CharacterLinkedItem.fromJson(Map<String, dynamic> json) =>
@@ -338,20 +344,45 @@ class CharacterLinkedItem {
         kind: json['kind'] as String? ?? '',
         ref: json['ref'] as String? ?? '',
         title: json['title'] as String? ?? '',
+        source: json['source'] as String? ?? '',
+        identityId: json['identity_id'] as int?,
       );
 
   final String kind;
   final String ref;
   final String title;
 
-  Map<String, dynamic> toJson() => {'kind': kind, 'ref': ref, 'title': title};
+  /// Gallery host this post/pool belongs to (§127): the
+  /// source chosen for a linked search, or the pasted
+  /// link's own host. Empty for files/comics and for items
+  /// linked before §127.
+  final String source;
+
+  /// Identity chosen for a linked search (§127), when the
+  /// exact account matters; reopening falls back to any
+  /// identity on [source].
+  final int? identityId;
+
+  bool get isSearch => source.isNotEmpty && !ref.startsWith('http');
+
+  Map<String, dynamic> toJson() => {
+    'kind': kind,
+    'ref': ref,
+    'title': title,
+    'source': source,
+    'identity_id': identityId,
+  };
 
   @override
   bool operator ==(Object other) =>
-      other is CharacterLinkedItem && other.kind == kind && other.ref == ref;
+      other is CharacterLinkedItem &&
+      other.kind == kind &&
+      other.ref == ref &&
+      other.source == source &&
+      other.identityId == identityId;
 
   @override
-  int get hashCode => Object.hash(kind, ref);
+  int get hashCode => Object.hash(kind, ref, source, identityId);
 }
 
 List<CharacterLinkedItem> _linkedItemsFromRow(Object? raw) {

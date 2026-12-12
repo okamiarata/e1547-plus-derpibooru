@@ -31,6 +31,56 @@ LoreEntry loreEntryFromWikiArticle(WikiArticle article) {
   );
 }
 
+/// Title for a pasted wiki link: the last meaningful path
+/// segment (or the `title`/`term` query), underscores as spaces.
+String wikiTitleFromUrl(String url) {
+  final Uri? uri = Uri.tryParse(url.trim());
+  if (uri == null) return url.trim();
+  final String? queryTitle =
+      uri.queryParameters['title'] ?? uri.queryParameters['term'];
+  final List<String> segments = uri.pathSegments
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  final String raw = (queryTitle != null && queryTitle.isNotEmpty)
+      ? queryTitle
+      : (segments.isEmpty ? uri.host : segments.last);
+  return Uri.decodeComponent(raw).replaceAll('_', ' ').trim();
+}
+
+/// The known wiki (Feeds or Gallery) a pasted link belongs to,
+/// matched by host, or null for an unknown wiki.
+WikiSite? wikiSiteForUrl(String url, Iterable<WikiSite> sites) {
+  final String? host = Uri.tryParse(url.trim())?.host.toLowerCase();
+  if (host == null || host.isEmpty) return null;
+  for (final WikiSite site in sites) {
+    final Set<String> hosts = {
+      if (site.sourceHost != null) site.sourceHost!.toLowerCase(),
+      Uri.tryParse(site.articleUrl)?.host.toLowerCase() ?? '',
+      Uri.tryParse(site.apiUrl)?.host.toLowerCase() ?? '',
+    }..remove('');
+    if (hosts.contains(host)) return site;
+  }
+  return null;
+}
+
+/// Import a new wiki entry by searching the Feeds/Gallery
+/// wikis or pasting a wiki link (Okami 2026-12-12 §122);
+/// returns the entry plus its NSFW mark, not yet saved.
+Future<(LoreEntry, bool)?> showWikiImportDialog(
+  BuildContext context, {
+  String initialQuery = '',
+}) => showDialog<(LoreEntry, bool)>(
+  context: context,
+  builder: (context) => _WikiImportDialog(initialQuery: initialQuery),
+);
+
+/// Add a link to an external wiki (title + URL), not yet saved.
+Future<(LoreEntry, bool)?> showWikiLinkDialog(BuildContext context) =>
+    showDialog<(LoreEntry, bool)>(
+      context: context,
+      builder: (context) => const _AddLoreLinkDialog(),
+    );
+
 /// The Lore / Wiki section (round 25): lore about characters,
 /// places and more, written with the same text/block engine as
 /// Journals ([BlockEditor]).
@@ -131,10 +181,7 @@ class _LoreWikiPageState extends State<LoreWikiPage> {
   }
 
   Future<void> _importFromWiki() async {
-    final (LoreEntry, bool)? imported = await showDialog<(LoreEntry, bool)>(
-      context: context,
-      builder: (context) => const _WikiImportDialog(),
-    );
+    final (LoreEntry, bool)? imported = await showWikiImportDialog(context);
     if (imported == null || !mounted) return;
     final int id = await _repository.insertLoreEntry(imported.$1);
     if (mounted) {
@@ -159,10 +206,7 @@ class _LoreWikiPageState extends State<LoreWikiPage> {
   }
 
   Future<void> _addLink() async {
-    final (LoreEntry, bool)? entry = await showDialog<(LoreEntry, bool)>(
-      context: context,
-      builder: (context) => const _AddLoreLinkDialog(),
-    );
+    final (LoreEntry, bool)? entry = await showWikiLinkDialog(context);
     if (entry == null || !mounted) return;
     final int id = await _repository.insertLoreEntry(entry.$1);
     if (mounted) {
@@ -941,7 +985,10 @@ class _LoreCharacterPickerDialogState
 /// EN/ES, MLP Wiki): pick a wiki, search, pick a result. The
 /// search itself is [WikiClient] — the same one Feeds uses.
 class _WikiImportDialog extends StatefulWidget {
-  const _WikiImportDialog();
+  const _WikiImportDialog({this.initialQuery = ''});
+
+  /// Prefilled search (the character name from Link wiki).
+  final String initialQuery;
 
   @override
   State<_WikiImportDialog> createState() => _WikiImportDialogState();
@@ -956,7 +1003,11 @@ class _WikiImportDialogState extends State<_WikiImportDialog> {
 
   bool _importing = false;
 
-  final TextEditingController _searchController = TextEditingController();
+  late final TextEditingController _searchController = TextEditingController(
+    text: widget.initialQuery,
+  );
+
+  final TextEditingController _linkController = TextEditingController();
 
   List<WikiSearchResult> _results = const [];
 
@@ -988,6 +1039,7 @@ class _WikiImportDialogState extends State<_WikiImportDialog> {
   @override
   void dispose() {
     _searchController.dispose();
+    _linkController.dispose();
     super.dispose();
   }
 
@@ -1009,6 +1061,51 @@ class _WikiImportDialogState extends State<_WikiImportDialog> {
       // losing the pick entirely.
       Navigator.of(context).pop((loreEntryFromWikiResult(result), _nsfw));
     }
+  }
+
+  /// Paste a wiki link: a known Feeds/Gallery wiki imports
+  /// its article; an unknown wiki still imports as a link
+  /// entry, never losing the paste.
+  Future<void> _importFromLink() async {
+    final String url = _linkController.text.trim();
+    final Uri? uri = Uri.tryParse(url);
+    if (uri == null || !uri.hasScheme || !uri.hasAuthority) {
+      setState(() => _error = 'Paste a wiki link (https://…).');
+      return;
+    }
+    setState(() {
+      _importing = true;
+      _error = null;
+    });
+    final WikiSite? site = wikiSiteForUrl(url, [
+      ...builtInWikiSites,
+      ..._customWikis,
+    ]);
+    if (site != null) {
+      try {
+        final WikiArticle? article = await fetchWikiArticleForSite(
+          site,
+          wikiTitleFromUrl(url),
+          wikiClient: _client,
+        );
+        if (!mounted) return;
+        if (article != null) {
+          Navigator.of(context).pop((loreEntryFromWikiArticle(article), _nsfw));
+          return;
+        }
+      } on Object catch (_) {
+        // Falls through to the link entry below.
+      }
+    }
+    if (!mounted) return;
+    Navigator.of(context).pop((
+      LoreEntry(
+        title: wikiTitleFromUrl(url),
+        source: LoreSource.link,
+        sourceUrl: url,
+      ),
+      _nsfw,
+    ));
   }
 
   Future<void> _search() async {
@@ -1089,6 +1186,23 @@ class _WikiImportDialogState extends State<_WikiImportDialog> {
               onPressed: _searching ? null : _search,
               icon: const Icon(Icons.search),
               label: Text(_searching ? 'Searching…' : 'Search'),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _linkController,
+              decoration: const InputDecoration(
+                prefixIcon: Icon(Icons.link),
+                hintText: 'Or paste a wiki link',
+                border: OutlineInputBorder(),
+              ),
+              keyboardType: TextInputType.url,
+              onSubmitted: (_) => _importFromLink(),
+            ),
+            const SizedBox(height: 8),
+            FilledButton.tonalIcon(
+              onPressed: _importing ? null : _importFromLink,
+              icon: const Icon(Icons.download),
+              label: const Text('Import from link'),
             ),
             if (_error != null) ...[
               const SizedBox(height: 12),

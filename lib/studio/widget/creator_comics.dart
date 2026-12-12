@@ -1797,13 +1797,16 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
           onPageChanged: (i) => setState(() => _lateralIndex = i),
           itemBuilder: (context, i) => InkWell(
             onTap: () => _openReader(context, i),
-            child: Center(child: _readerPageImage(pages[i])),
+            child: LateralComicPage(
+              pageKey: i,
+              child: _readerPageImage(pages[i]),
+            ),
           ),
         ),
         Positioned(
           right: 12,
           bottom: 12,
-          child: Chip(label: Text('${index + 1} / ${pages.length}')),
+          child: LateralPageCounter(index: index, count: pages.length),
         ),
       ],
     );

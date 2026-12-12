@@ -8,6 +8,7 @@ import 'package:e1547/post/post.dart';
 import 'package:e1547/traits/traits.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:notified_preferences/notified_preferences.dart';
 
 /// §104 (Okami 2026-12-12: "flist tarda mucho en cargar
 /// ahora"): a Favorites page is 50 bookmarked characters
@@ -17,6 +18,68 @@ import 'package:flutter_test/flutter_test.dart';
 /// reads while the rest verify in the background, with
 /// no thumbnail painting unverified (§85).
 void main() {
+  test('persisted profile cache paints without profile reads (§131)', () async {
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    SharedPreferences.setMockInitialValues({
+      'flist.profileCache.v1': jsonEncode({
+        for (int i = 0; i < 6; i++)
+          'https://www.f-list.net/c/Perf131%20Char%20$i/': {
+            't': now,
+            'k': ['anal_sex'],
+            'p': <String>[],
+            'g': 'Male',
+            's': 'Bisexual',
+            'd': 'Cached wolf $i.',
+          },
+      }),
+    });
+    int profileRequests = 0;
+    final _Adapter adapter = _Adapter((options) async {
+      final String path = options.uri.path;
+      if (path.endsWith('getBookmarks.json')) {
+        return _json({
+          'error': '',
+          'characters': [
+            for (int i = 0; i < 6; i++)
+              {'character_id': '${9100 + i}', 'name': 'Perf131 Char $i'},
+          ],
+        });
+      }
+      if (path.startsWith('/c/')) profileRequests++;
+      return _html('not found', status: 404);
+    });
+    final Dio dio = Dio()..httpClientAdapter = adapter;
+    const Identity identity = Identity(
+      id: 1,
+      host: 'www.f-list.net',
+      username: 'okamiarata',
+      headers: {'Cookie': 'session=abc'},
+    );
+    final PostClient client = PostClient(
+      dio: dio,
+      pools: PoolClient(dio: dio, identity: identity),
+      traits: ValueNotifier(
+        const Traits(
+          id: 1,
+          userId: null,
+          denylist: [],
+          homeTags: '',
+          avatar: null,
+          perPage: null,
+        ),
+      ),
+      identity: identity,
+    );
+    final List<Post> first = await client.page(
+      page: 1,
+      query: {'tags': 'fav:okamiarata'},
+    );
+    expect(first, hasLength(6));
+    expect(profileRequests, 0);
+    expect(first.first.tags['general'], contains('anal_sex'));
+    expect(first.first.description, 'Cached wolf 0.');
+  });
+
   test(
     'Favorites first chunk paints without awaiting all 50 profiles',
     () async {
@@ -41,7 +104,7 @@ void main() {
           final int index = int.parse(name.split(' ').last);
           // Only the first chunk answers; the rest of the
           // raw page stays in flight behind the gate.
-          if (index >= 12) await gate.future;
+          if (index >= 6) await gate.future;
           final String kink = index == 3 ? 'Underage Characters' : 'Anal Sex';
           return _html(
             '<table><tr><td id="Character_FetishlistYes">'
@@ -79,7 +142,7 @@ void main() {
       final List<Post> first = await client
           .page(page: 1, query: {'tags': 'fav:okamiarata'})
           .timeout(const Duration(seconds: 10));
-      expect(first, hasLength(12));
+      expect(first, hasLength(6));
       // The prohibited character is verified and tagged
       // before painting, so the §85 PostFilter drops it.
       expect(
@@ -94,7 +157,7 @@ void main() {
 
       gate.complete();
       final List<Post> rest = [];
-      for (int page = 2; page <= 5; page++) {
+      for (int page = 2; rest.length < 44; page++) {
         rest.addAll(
           await client.page(page: page, query: {'tags': 'fav:okamiarata'}),
         );
@@ -110,6 +173,66 @@ void main() {
       expect(profileRequests, 50);
     },
   );
+
+  test('detail enriches tags/description from profile (§125)', () async {
+    bool fullProfile = false;
+    final _Adapter adapter = _Adapter((options) async {
+      final String path = options.uri.path;
+      if (path.endsWith('getBookmarks.json')) {
+        return _json({
+          'error': '',
+          'characters': [
+            {'character_id': '777', 'name': 'Legoshi - Wolf'},
+          ],
+        });
+      }
+      if (path.startsWith('/c/')) {
+        if (!fullProfile) return _html('<html><body>bare</body></html>');
+        return _html(
+          '<div><span class="taglabel">Gender:</span> Male</div>'
+          '<div><span class="taglabel">Orientation:</span> Bisexual</div>'
+          '<div id="tabs-1"><div class="FormattedBlock">A wolf.</div></div>'
+          '<table><tr><td id="Character_FetishlistYes">'
+          '<a class="Character_Fetish">Anal Sex</a>'
+          '</td></tr></table>',
+        );
+      }
+      return _html('not found', status: 404);
+    });
+    final Dio dio = Dio()..httpClientAdapter = adapter;
+    const Identity identity = Identity(
+      id: 1,
+      host: 'www.f-list.net',
+      username: 'okamiarata',
+      headers: {'Cookie': 'session=abc'},
+    );
+    final PostClient client = PostClient(
+      dio: dio,
+      pools: PoolClient(dio: dio, identity: identity),
+      traits: ValueNotifier(
+        const Traits(
+          id: 1,
+          userId: null,
+          denylist: [],
+          homeTags: '',
+          avatar: null,
+          perPage: null,
+        ),
+      ),
+      identity: identity,
+    );
+    final List<Post> page = await client.page(
+      page: 1,
+      query: {'tags': 'fav:okamiarata'},
+    );
+    expect(page.single.tags['general'] ?? const [], isEmpty);
+    fullProfile = true;
+    final Post detail = await client.get(id: page.single.id);
+    expect(detail.tags['general'], contains('anal_sex'));
+    expect(detail.tags['gender'], contains('male'));
+    expect(detail.tags['sexuality'], contains('bisexual'));
+    expect(detail.description, contains('A wolf.'));
+  });
 
   test('WildDream uploads and comic folders get the reader menu (§105)', () {
     expect(

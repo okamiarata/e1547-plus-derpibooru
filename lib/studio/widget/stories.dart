@@ -331,79 +331,84 @@ class _StoriesPageState extends State<StoriesPage> {
                       onChanged: (value) => setState(() => _query = value),
                     ),
                     const SizedBox(height: 8),
-                    HorizontalWheelScrollView(
-                      child: Row(
-                        children: [
-                          for (final _StorySourceFilter filter
-                              in _StorySourceFilter.values) ...[
-                            if (filter != _StorySourceFilter.all)
-                              const SizedBox(width: 8),
-                            ChoiceChip(
-                              label: Text(switch (filter) {
-                                _StorySourceFilter.all => 'All',
-                                _StorySourceFilter.local => 'Local',
-                                _StorySourceFilter.imported => 'Imported',
-                              }),
-                              selected: _sourceFilter == filter,
-                              onSelected: (_) =>
-                                  setState(() => _sourceFilter = filter),
-                            ),
+                    ListenableBuilder(
+                      listenable: nsfwHiddenSwitch,
+                      builder: (context, _) => HorizontalWheelScrollView(
+                        child: Row(
+                          children: [
+                            for (final _StorySourceFilter filter
+                                in _StorySourceFilter.values) ...[
+                              if (filter != _StorySourceFilter.all)
+                                const SizedBox(width: 8),
+                              ChoiceChip(
+                                label: Text(switch (filter) {
+                                  _StorySourceFilter.all => 'All',
+                                  _StorySourceFilter.local => 'Local',
+                                  _StorySourceFilter.imported => 'Imported',
+                                }),
+                                selected: _sourceFilter == filter,
+                                onSelected: (_) =>
+                                    setState(() => _sourceFilter = filter),
+                              ),
+                            ],
+                            const SizedBox(width: 16),
+                            for (final _StoryStatusFilter filter
+                                in _StoryStatusFilter.values) ...[
+                              if (filter != _StoryStatusFilter.all)
+                                const SizedBox(width: 8),
+                              ChoiceChip(
+                                label: Text(switch (filter) {
+                                  _StoryStatusFilter.all => 'All',
+                                  _StoryStatusFilter.finished => 'Finished',
+                                  _StoryStatusFilter.unfinished => 'Unfinished',
+                                }),
+                                selected: _statusFilter == filter,
+                                onSelected: (_) =>
+                                    setState(() => _statusFilter = filter),
+                              ),
+                            ],
+                            const SizedBox(width: 16),
+                            for (final _StoryRatingFilter filter
+                                in _StoryRatingFilter.values)
+                              if (!nsfwHiddenSwitch.value ||
+                                  filter != _StoryRatingFilter.nsfw) ...[
+                                if (filter != _StoryRatingFilter.all)
+                                  const SizedBox(width: 8),
+                                ChoiceChip(
+                                  label: Text(switch (filter) {
+                                    _StoryRatingFilter.all => 'All',
+                                    _StoryRatingFilter.sfw => 'SFW',
+                                    _StoryRatingFilter.nsfw => 'NSFW',
+                                  }),
+                                  selected: _ratingFilter == filter,
+                                  onSelected: (_) async {
+                                    if (filter == _StoryRatingFilter.nsfw &&
+                                        !await passNsfwGate(context)) {
+                                      return;
+                                    }
+                                    setState(() => _ratingFilter = filter);
+                                  },
+                                ),
+                              ],
+                            const SizedBox(width: 16),
+                            for (final _StoryMarkFilter filter
+                                in _StoryMarkFilter.values) ...[
+                              if (filter != _StoryMarkFilter.all)
+                                const SizedBox(width: 8),
+                              ChoiceChip(
+                                label: Text(switch (filter) {
+                                  _StoryMarkFilter.all => 'All',
+                                  _StoryMarkFilter.favorites => 'Favorites',
+                                  _StoryMarkFilter.read => 'Read',
+                                  _StoryMarkFilter.watchLater => 'Watch Later',
+                                }),
+                                selected: _markFilter == filter,
+                                onSelected: (_) =>
+                                    setState(() => _markFilter = filter),
+                              ),
+                            ],
                           ],
-                          const SizedBox(width: 16),
-                          for (final _StoryStatusFilter filter
-                              in _StoryStatusFilter.values) ...[
-                            if (filter != _StoryStatusFilter.all)
-                              const SizedBox(width: 8),
-                            ChoiceChip(
-                              label: Text(switch (filter) {
-                                _StoryStatusFilter.all => 'All',
-                                _StoryStatusFilter.finished => 'Finished',
-                                _StoryStatusFilter.unfinished => 'Unfinished',
-                              }),
-                              selected: _statusFilter == filter,
-                              onSelected: (_) =>
-                                  setState(() => _statusFilter = filter),
-                            ),
-                          ],
-                          const SizedBox(width: 16),
-                          for (final _StoryRatingFilter filter
-                              in _StoryRatingFilter.values) ...[
-                            if (filter != _StoryRatingFilter.all)
-                              const SizedBox(width: 8),
-                            ChoiceChip(
-                              label: Text(switch (filter) {
-                                _StoryRatingFilter.all => 'All',
-                                _StoryRatingFilter.sfw => 'SFW',
-                                _StoryRatingFilter.nsfw => 'NSFW',
-                              }),
-                              selected: _ratingFilter == filter,
-                              onSelected: (_) async {
-                                if (filter == _StoryRatingFilter.nsfw &&
-                                    !await passNsfwGate(context)) {
-                                  return;
-                                }
-                                setState(() => _ratingFilter = filter);
-                              },
-                            ),
-                          ],
-                          const SizedBox(width: 16),
-                          for (final _StoryMarkFilter filter
-                              in _StoryMarkFilter.values) ...[
-                            if (filter != _StoryMarkFilter.all)
-                              const SizedBox(width: 8),
-                            ChoiceChip(
-                              label: Text(switch (filter) {
-                                _StoryMarkFilter.all => 'All',
-                                _StoryMarkFilter.favorites => 'Favorites',
-                                _StoryMarkFilter.read => 'Read',
-                                _StoryMarkFilter.watchLater => 'Watch Later',
-                              }),
-                              selected: _markFilter == filter,
-                              onSelected: (_) =>
-                                  setState(() => _markFilter = filter),
-                            ),
-                          ],
-                        ],
+                        ),
                       ),
                     ),
                     const SizedBox(height: 8),

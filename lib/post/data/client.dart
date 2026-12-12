@@ -1,4 +1,4 @@
-import 'dart:async' show Completer, unawaited;
+import 'dart:async' show Completer, Timer, unawaited;
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -13,6 +13,7 @@ import 'package:e1547/shared/shared.dart';
 import 'package:e1547/traits/traits.dart';
 import 'package:flutter/foundation.dart';
 import 'package:html/dom.dart';
+import 'package:notified_preferences/notified_preferences.dart';
 
 /// Test hook for the hidden-WebView FurAffinity document read:
 /// returns the page HTML for [url] on [host].
@@ -224,11 +225,92 @@ class PostClient {
   /// one request, not two (§104).
   static final Map<String, Future<void>> _fListKinkProfileLoads = {};
 
+  /// §131 (Okami 2026-12-12: F-List Gallery still slow):
+  /// the profile cache was memory-only, so every app
+  /// start re-read a full profile HTML page per character
+  /// before the first Gallery tile could paint. Public
+  /// profile fields now persist locally for [_fListCacheTtl]
+  /// (never session state); a stale entry re-reads, so a
+  /// character that gains a prohibited kink is caught on
+  /// the next refresh after the TTL.
+  static const Duration _fListCacheTtl = Duration(hours: 12);
+  static final Map<String, int> _fListKinkCacheStamps = {};
+  static Future<void>? _fListPersistedCacheLoad;
+  static Timer? _fListPersistTimer;
+
+  static Future<void> _fListLoadPersistedCache() {
+    return _fListPersistedCacheLoad ??= () async {
+      try {
+        final SharedPreferences prefs = await SharedPreferences.getInstance();
+        final String? raw = prefs.getString('flist.profileCache.v1');
+        if (raw == null) return;
+        final Object? decoded = jsonDecode(raw);
+        if (decoded is! Map) return;
+        final int now = DateTime.now().millisecondsSinceEpoch;
+        decoded.forEach((Object? url, Object? entry) {
+          if (url is! String || entry is! Map) return;
+          final int stamp = (entry['t'] as num?)?.toInt() ?? 0;
+          if (now - stamp > _fListCacheTtl.inMilliseconds) return;
+          if (_fListKinkTagsCache.containsKey(url)) return;
+          List<String> strings(Object? value) => [
+            for (final Object? item in (value as List? ?? const []))
+              if (item is String) item,
+          ];
+          _fListKinkTagsCache[url] = (
+            kinkTags: strings(entry['k']),
+            prohibitedTags: strings(entry['p']),
+            gender: '${entry['g'] ?? ''}',
+            sexuality: '${entry['s'] ?? ''}',
+            description: '${entry['d'] ?? ''}',
+          );
+          _fListKinkCacheStamps[url] = stamp;
+        });
+      } on Object {
+        // A broken local cache never blocks Gallery.
+      }
+    }();
+  }
+
+  static void _fListSchedulePersistCache() {
+    _fListPersistTimer?.cancel();
+    _fListPersistTimer = Timer(const Duration(seconds: 2), () async {
+      try {
+        // Bound the stored cache: newest 400 profiles.
+        final List<String> urls = _fListKinkTagsCache.keys.toList()
+          ..sort(
+            (a, b) => (_fListKinkCacheStamps[b] ?? 0).compareTo(
+              _fListKinkCacheStamps[a] ?? 0,
+            ),
+          );
+        final SharedPreferences prefs = await SharedPreferences.getInstance();
+        await prefs.setString(
+          'flist.profileCache.v1',
+          jsonEncode({
+            for (final String url in urls.take(400))
+              url: {
+                't': _fListKinkCacheStamps[url] ?? 0,
+                'k': _fListKinkTagsCache[url]!.kinkTags,
+                'p': _fListKinkTagsCache[url]!.prohibitedTags,
+                'g': _fListKinkTagsCache[url]!.gender,
+                's': _fListKinkTagsCache[url]!.sexuality,
+                'd': _fListKinkTagsCache[url]!.description.length > 2000
+                    ? _fListKinkTagsCache[url]!.description.substring(0, 2000)
+                    : _fListKinkTagsCache[url]!.description,
+              },
+          }),
+        );
+      } on Object {
+        // In-memory cache still applies this run.
+      }
+    });
+  }
+
   /// Bounded concurrency for profile reads across all
   /// surfaces (§104): at most one chunk wave in flight,
   /// however many pages ask at once.
   static int _fListProfileReadsInFlight = 0;
-  static final List<Completer<void>> _fListProfileReadWaiters = [];
+  static final List<({Completer<void> waiter, bool priority})>
+  _fListProfileReadWaiters = [];
 
   /// Verified-but-not-yet-returned list posts per search
   /// (§104): a raw page (50 bookmarks, 50 browser thumbs)
@@ -1472,7 +1554,7 @@ class PostClient {
         // "like" on an already-bookmarked character looked
         // lost). Read it fresh from the profile, best
         // effort: failure keeps the cached post.
-        if (hasFListSession(identity.headers) && cached.sources.isNotEmpty) {
+        if (cached.sources.isNotEmpty) {
           try {
             final String? cookie = customHostCookieHeader(identity.headers);
             final Response<dynamic> profile = await dio.get<dynamic>(
@@ -1507,11 +1589,46 @@ class PostClient {
             final bool? bookmarked = fListBookmarkActionFromProfileHtml(
               '${profile.data ?? ''}',
             ).isBookmarked;
-            if (bookmarked != null && bookmarked != cached.isFavorited) {
-              final Post updated = cached.copyWith(isFavorited: bookmarked);
-              _fListPosts[id] = updated;
-              return updated;
-            }
+            // §125: the profile read must also enrich the
+            // detail — description, every kink as a tag and
+            // gender/sexuality. It used to update only the
+            // bookmark and discard the rest, so a post that
+            // reached the detail unenriched (pool posts,
+            // background chunk, failed list read) showed
+            // only Artist/Character forever.
+            final enrichment = fListProfileEnrichmentFromHtml(
+              '${profile.data ?? ''}',
+            );
+            final String gender = customHostNormalizeTag(enrichment.gender);
+            final String sexuality = customHostNormalizeTag(
+              enrichment.sexuality,
+            );
+            List<String> merged(String category, List<String> add) => [
+              ...?cached.tags[category],
+              for (final String tag in add)
+                if (!(cached.tags[category] ?? const []).contains(tag)) tag,
+            ];
+            final Post updated = cached.copyWith(
+              isFavorited: bookmarked ?? cached.isFavorited,
+              description:
+                  (cached.description.trim().isEmpty ||
+                          cached.description.trim().endsWith(
+                            'profile image',
+                          )) &&
+                      enrichment.description.isNotEmpty
+                  ? enrichment.description
+                  : cached.description,
+              tags: {
+                ...cached.tags,
+                if (enrichment.kinkTags.isNotEmpty)
+                  'general': merged('general', enrichment.kinkTags),
+                if (gender.isNotEmpty) 'gender': merged('gender', [gender]),
+                if (sexuality.isNotEmpty)
+                  'sexuality': merged('sexuality', [sexuality]),
+              },
+            );
+            _fListPosts[id] = updated;
+            return updated;
           } on UnsupportedError {
             rethrow;
           } on Object {
@@ -5349,7 +5466,11 @@ class PostClient {
       for (final Post post in posts)
         if (post.sources.isNotEmpty) post.sources.first,
     };
-    await _fListLoadKinkProfiles(profiles, cancelToken: cancelToken);
+    await _fListLoadKinkProfiles(
+      profiles,
+      cancelToken: cancelToken,
+      priority: true,
+    );
     return [
       for (final Post post in posts)
         if (post.sources.isNotEmpty &&
@@ -5384,7 +5505,8 @@ class PostClient {
             ];
             return post.copyWith(
               description:
-                  post.description.trim().isEmpty &&
+                  (post.description.trim().isEmpty ||
+                          post.description.trim().endsWith('profile image')) &&
                       entry.description.isNotEmpty
                   ? entry.description
                   : post.description,
@@ -5413,6 +5535,12 @@ class PostClient {
   /// the §85 check still runs before a post is returned.
   static const int _fListVerifyChunkProfiles = 12;
 
+  /// §131: profiles verified before the first paint. A
+  /// phone grid shows ~6 tiles, so awaiting 12 full
+  /// profile pages doubled the first-paint wait for tiles
+  /// below the fold; the rest verify in the background.
+  static const int _fListFirstChunkProfiles = 6;
+
   /// Splits [posts] into the first chunk (posts of the
   /// first [_fListVerifyChunkProfiles] distinct character
   /// profiles, in order) and the pending rest.
@@ -5424,7 +5552,7 @@ class PostClient {
       final String? profile = post.sources.firstOrNull;
       if (profile == null || profiles.contains(profile)) {
         (rest.isEmpty ? chunk : rest).add(post);
-      } else if (profiles.length < _fListVerifyChunkProfiles) {
+      } else if (profiles.length < _fListFirstChunkProfiles) {
         profiles.add(profile);
         chunk.add(post);
       } else {
@@ -5476,7 +5604,9 @@ class PostClient {
   Future<void> _fListLoadKinkProfiles(
     Set<String> profiles, {
     CancelToken? cancelToken,
+    bool priority = false,
   }) async {
+    await _fListLoadPersistedCache();
     final List<String> queue = [
       for (final String profile in profiles)
         if (!_fListKinkTagsCache.containsKey(profile) &&
@@ -5486,7 +5616,21 @@ class PostClient {
     Future<void> loadOne(String profile) async {
       if (_fListProfileReadsInFlight >= _fListVerifyChunkProfiles) {
         final Completer<void> waiter = Completer<void>();
-        _fListProfileReadWaiters.add(waiter);
+        // §131: a first-paint chunk jumps ahead of
+        // background verification queued by an earlier
+        // page/surface, or it waits on ~38 profiles it
+        // does not show.
+        if (priority) {
+          final int at = _fListProfileReadWaiters.indexWhere(
+            (entry) => !entry.priority,
+          );
+          _fListProfileReadWaiters.insert(
+            at < 0 ? _fListProfileReadWaiters.length : at,
+            (waiter: waiter, priority: true),
+          );
+        } else {
+          _fListProfileReadWaiters.add((waiter: waiter, priority: false));
+        }
         await waiter.future;
       } else {
         _fListProfileReadsInFlight++;
@@ -5510,6 +5654,8 @@ class PostClient {
           for (final String tag in enrichment.acceptedKinkTags)
             if (hasMinorSignal(tag)) tag,
         ];
+        _fListKinkCacheStamps[profile] = DateTime.now().millisecondsSinceEpoch;
+        _fListSchedulePersistCache();
         _fListKinkTagsCache[profile] = (
           kinkTags: enrichment.kinkTags,
           prohibitedTags: prohibited
@@ -5527,7 +5673,7 @@ class PostClient {
         _fListKinkTagsCache.remove(profile);
       } finally {
         if (_fListProfileReadWaiters.isNotEmpty) {
-          _fListProfileReadWaiters.removeAt(0).complete();
+          _fListProfileReadWaiters.removeAt(0).waiter.complete();
         } else {
           _fListProfileReadsInFlight--;
         }
@@ -5858,9 +6004,11 @@ class PostClient {
     CancelToken? cancelToken,
   }) async {
     if (pools.isEmpty) return pools;
-    await _fListLoadKinkProfiles({
-      for (final FListCharacterPool pool in pools) pool.url,
-    }, cancelToken: cancelToken);
+    await _fListLoadKinkProfiles(
+      {for (final FListCharacterPool pool in pools) pool.url},
+      cancelToken: cancelToken,
+      priority: true,
+    );
     return [
       for (final FListCharacterPool pool in pools)
         if ((_fListKinkTagsCache[pool.url]?.prohibitedTags ?? const []).isEmpty)
@@ -5910,10 +6058,10 @@ class PostClient {
     }
     if (_fListPendingPools.isNotEmpty) {
       final List<FListCharacterPool> chunk = _fListPendingPools
-          .take(_fListVerifyChunkProfiles)
+          .take(_fListFirstChunkProfiles)
           .toList();
       _fListPendingPools = _fListPendingPools
-          .skip(_fListVerifyChunkProfiles)
+          .skip(_fListFirstChunkProfiles)
           .toList();
       if (_fListPendingPools.isNotEmpty) {
         unawaited(
@@ -5990,9 +6138,9 @@ class PostClient {
     _fListPoolsRawHasMore = hasMore;
     final List<FListCharacterPool> all = pools.values.toList();
     final List<FListCharacterPool> chunk = all
-        .take(_fListVerifyChunkProfiles)
+        .take(_fListFirstChunkProfiles)
         .toList();
-    _fListPendingPools = all.skip(_fListVerifyChunkProfiles).toList();
+    _fListPendingPools = all.skip(_fListFirstChunkProfiles).toList();
     if (_fListPendingPools.isNotEmpty) {
       unawaited(
         _fListLoadKinkProfiles({
@@ -6129,12 +6277,19 @@ class PostClient {
       );
       // Cover and first image are the profile image
       // (Okami, 2026-12-11), then the linked images.
-      final List<Post> posts = fListCharacterPoolPostsWithProfile(
-        fListCharacterPoolPosts(
-          fListGalleryPostsFromImages(images.data),
-          pool.name,
+      // §125: pool posts carry the profile enrichment too
+      // (the prohibited check above already cached it);
+      // unenriched they overwrote the enriched cache and
+      // their detail showed no tags/description.
+      final List<Post> posts = await _fListEnrichKinks(
+        fListCharacterPoolPostsWithProfile(
+          fListCharacterPoolPosts(
+            fListGalleryPostsFromImages(images.data),
+            pool.name,
+          ),
+          resolved,
         ),
-        resolved,
+        cancelToken: cancelToken,
       );
       for (final Post post in posts) {
         _fListPosts[post.id] = post;

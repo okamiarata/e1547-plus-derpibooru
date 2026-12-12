@@ -281,11 +281,29 @@ class _RawPostImageWidgetState extends State<RawPostImageWidget> {
 
   static String? _baseUrlFor(PostSummary post, PostImageSize size) =>
       switch (size) {
-        PostImageSize.preview => post.preview,
-        PostImageSize.sample => post.sample,
-        PostImageSize.file => post.file,
-      } ??
-      post.file;
+        PostImageSize.preview => post.preview ?? post.sample ?? post.file,
+        PostImageSize.sample => post.sample ?? post.file ?? post.preview,
+        // A FurAffinity list post has no file URL, only its
+        // thumb as sample/preview: the pool reader asks for
+        // the file size and used to get no URL at all, a
+        // black page while the grid (sample size) showed the
+        // thumb fine (Okami 2026-12-12 §121). The same thumb
+        // at the detail size @600 stands in, with the served
+        // thumb sizes as fallbacks below.
+        PostImageSize.file =>
+          post.file ??
+              _furAffinityDetailThumb(post.sample ?? post.preview) ??
+              post.sample ??
+              post.preview,
+      };
+
+  static String? _furAffinityDetailThumb(String? url) {
+    if (url == null) return null;
+    final RegExpMatch? match = RegExp(
+      r'^(https://t\.furaffinity\.net/\d+)@\d+(-\d+\.[a-zA-Z]+(?:\?.*)?)$',
+    ).firstMatch(url);
+    return match == null ? null : '${match.group(1)}@600${match.group(2)}';
+  }
 
   String? get _baseUrl => _baseUrlFor(widget.post, widget.size);
 

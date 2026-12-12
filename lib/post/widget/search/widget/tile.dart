@@ -98,6 +98,10 @@ class PostImageTile extends StatelessWidget {
     }
     return Card(
       clipBehavior: Clip.antiAlias,
+      // Reader pages: no card surface behind the contained
+      // image, so no grey box under a long page.
+      color: rectangular ? Colors.transparent : null,
+      elevation: rectangular ? 0 : null,
       shape: rectangular ? const RoundedRectangleBorder() : null,
       child: SelectionItemOverlay(
         item: post,
@@ -416,8 +420,12 @@ class _PostComicTileState extends State<PostComicTile> {
     }
   }, onError: (_, _) {});
 
+  // Probe the file the tile actually displays: a sample or
+  // preview with a different aspect (cropped mini) sized the
+  // box taller than the contained image and left a grey
+  // band under a long page (Okami, 2026-12-12).
   String? get _probeUrl =>
-      widget.post.sample ?? widget.post.preview ?? widget.post.file;
+      widget.post.file ?? widget.post.sample ?? widget.post.preview;
 
   @override
   void didChangeDependencies() {

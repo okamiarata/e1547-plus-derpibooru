@@ -169,10 +169,29 @@ void registerTailspaceTagLinks(Document doc) {
 /// false "No posts". A detail parent proven to have no pages
 /// (`hasActiveChildren == false`) is complete.
 bool isTailspacePartialPost(Post post) {
-  if (tailspaceDecodeChildPostId(post.id) != null) return false;
+  // Post ids sit above the child offset, so test them first:
+  // a synthetic post id also decodes as a comic child.
   if (isTailspacePostId(post.id)) {
-    return post.createdAt.millisecondsSinceEpoch == 0;
+    // A list post carries the `-mini` thumb as its sample
+    // (grid thumbnail) and often a real date; treating the
+    // date as proof of a detail read left the detail viewer
+    // showing that mini at low resolution (Okami 2026-12-12
+    // §120). Only a detail read, whose sample is the full
+    // file, completes an image post.
+    final bool imagePost =
+        post.file != null &&
+        const {
+          'jpg',
+          'jpeg',
+          'png',
+          'webp',
+          'avif',
+          'gif',
+        }.contains(post.ext.toLowerCase());
+    return post.createdAt.millisecondsSinceEpoch == 0 ||
+        (imagePost && post.sample != post.file);
   }
+  if (tailspaceDecodeChildPostId(post.id) != null) return false;
   if (post.relationships.children.isNotEmpty) return false;
   return post.createdAt.millisecondsSinceEpoch == 0 ||
       post.relationships.hasChildren ||
@@ -337,6 +356,16 @@ String? tailspaceFullMediaUrl(String? miniUrl) {
         (_) => '.jpg',
       )
       .replaceFirst('-mini.', '.');
+}
+
+/// Thumbnail (`-mini.jpg`) URL for a full Tailspace image,
+/// the form list cards and creator pagination serve.
+String? tailspaceMiniMediaUrl(String? fullUrl) {
+  if (fullUrl == null || fullUrl.contains('-mini.')) return fullUrl;
+  return fullUrl.replaceFirstMapped(
+    RegExp(r'\.(?:jpg|jpeg|png|webp|avif|gif)(?=$|[?#])', caseSensitive: false),
+    (_) => '-mini.jpg',
+  );
 }
 
 Map<String, List<String>> _tags({
@@ -1264,19 +1293,37 @@ Post tailspacePostDetailFromHtml(
   if (body.isEmpty) {
     body = _clean(doc.querySelector('article')?.text ?? doc.body?.text);
   }
-  String? media;
-  final Object? image = json?['image'];
-  if (image is String && image.contains('post-media')) media = image;
-  if (media == null) {
-    for (final Element img in doc.querySelectorAll('img[src]')) {
-      final String src = (img.attributes['src'] ?? '').trim();
-      if (src.contains('pics.tailspace.com/post-media/')) {
-        media = src;
-        break;
-      }
-    }
-  }
+  // The detail page serves the full file for the post
+  // itself and `-mini` thumbs for related posts (HAR
+  // tailspace-open-post: one `<token>.jpg` beside related
+  // `<token>-mini.jpg`s), so prefer a non-mini candidate
+  // over document order; a lone mini still derives its
+  // full file below.
+  final List<String> mediaCandidates = [
+    if (json?['image'] is String &&
+        (json!['image'] as String).contains('post-media'))
+      json['image'] as String,
+    if (meta('og:image').contains('post-media')) meta('og:image'),
+    for (final String src in _imageUrls(doc.body!))
+      if (src.contains('pics.tailspace.com/post-media/'))
+        src.startsWith('//') ? 'https:$src' : src,
+  ];
+  String? media = mediaCandidates
+      .where((url) => !url.contains('-mini.'))
+      .firstOrNull;
+  media ??= mediaCandidates.firstOrNull;
   media ??= listPost?.preview;
+  final String? fullMedia = tailspaceFullMediaUrl(media);
+  final bool imageMedia =
+      fullMedia != null &&
+      const {
+        'jpg',
+        'jpeg',
+        'png',
+        'webp',
+        'avif',
+        'gif',
+      }.contains(_extensionOf(fullMedia));
   for (final Element img in doc.querySelectorAll('img[src]')) {
     final String src = img.attributes['src'] ?? '';
     if (src.contains('pics.tailspace.com/profile-photos/')) {
@@ -1366,15 +1413,17 @@ Post tailspacePostDetailFromHtml(
   for (final TailspaceCollectionPool pool in _tailspaceCollectionsFromDocument(
     doc,
     artist: artist,
-    cover: media,
+    cover: tailspaceMiniMediaUrl(media),
   )) {
     registerTailspaceCollectionPool(pool, postId: synthetic);
   }
   return _post(
     id: synthetic,
-    file: tailspaceFullMediaUrl(media),
-    sample: media,
-    preview: media,
+    file: fullMedia,
+    // Detail sample is the full file (the viewer shows the
+    // sample); preview keeps the mini thumbnail (§120).
+    sample: imageMedia ? fullMedia : media,
+    preview: imageMedia ? tailspaceMiniMediaUrl(media) : media,
     tags: _tags(
       general: [
         media == null ? 'text_post' : 'tailspace_post',

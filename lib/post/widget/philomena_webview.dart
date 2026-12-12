@@ -41,11 +41,17 @@ class PhilomenaWebViewHost extends StatelessWidget {
     // Characters/Feeds also mount it: fanfic HTML (Fimfiction
     // tags/chapter text/search) reads through the same hidden
     // WebView document reader when plain HTTP is refused.
+    // Pixiv-family hosts too: the BOOTH wish-list (§95) and
+    // Pixiv feed (§90) WebView fallbacks read through this
+    // hidden browser, and in Gallery (viewer mode) it never
+    // mounted for BOOTH, so the fallback threw unmounted and
+    // Favorites kept the Dio 401 (phone 2026-12-12).
     final bool sourceHost =
         isPhilomenaHost(host) ||
         isFurAffinityHost(host) ||
         isFursuitDbHost(host) ||
-        isRedditHost(host);
+        isRedditHost(host) ||
+        isPixivFamilyHost(host);
     return ValueListenableBuilder<DrawerMode>(
       valueListenable: context.read<Settings>().drawerMode,
       builder: (context, mode, _) {

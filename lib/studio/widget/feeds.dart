@@ -30,10 +30,24 @@ Future<Map<String, String>?> fanboxSessionHeaders(BuildContext context) async {
   try {
     Identity? identity;
     for (final Identity e in await context.read<IdentityClient>().all()) {
-      if (!isPixivHost(e.host) && !isBoothHost(e.host)) continue;
+      // The FANBOX identity itself counts (§109 gave it its
+      // own username; §123: reading only Pixiv/BOOTH let a
+      // guest Pixiv identity shadow the saved FANBOX session,
+      // so Follows kept asking for a sign-in).
+      if (!isPixivHost(e.host) &&
+          !isBoothHost(e.host) &&
+          !isFanboxHost(e.host)) {
+        continue;
+      }
+      final bool eSession = hasPixivFamilySession(e.headers, 'fanbox.cc');
+      final bool curSession =
+          identity != null &&
+          hasPixivFamilySession(identity.headers, 'fanbox.cc');
       if (identity == null ||
-          (hasPixivFamilySession(e.headers, 'fanbox.cc') &&
-              !hasPixivFamilySession(identity.headers, 'fanbox.cc'))) {
+          (eSession && !curSession) ||
+          (eSession == curSession &&
+              identity.username == null &&
+              e.username != null)) {
         identity = e;
       }
     }
@@ -51,7 +65,8 @@ Future<void> reconnectFanboxSession(BuildContext context) async {
   final List<Identity> identities = await context.read<IdentityClient>().all();
   Identity? target;
   for (final Identity e in identities) {
-    if ((isPixivHost(e.host) || isBoothHost(e.host)) && e.username != null) {
+    if ((isPixivHost(e.host) || isBoothHost(e.host) || isFanboxHost(e.host)) &&
+        e.username != null) {
       target = e;
       break;
     }
@@ -2215,16 +2230,18 @@ class _FeedsPageState extends State<FeedsPage> {
                                   icon: const Icon(Icons.download, size: 18),
                                   label: const Text('Saved'),
                                 ),
-                                const SizedBox(width: 8),
-                                OutlinedButton.icon(
-                                  onPressed: () =>
-                                      openNsfwSection(context, 'Feeds'),
-                                  icon: const Icon(
-                                    Icons.visibility_off_outlined,
-                                    size: 18,
+                                if (!nsfwHiddenSwitch.value) ...[
+                                  const SizedBox(width: 8),
+                                  OutlinedButton.icon(
+                                    onPressed: () =>
+                                        openNsfwSection(context, 'Feeds'),
+                                    icon: const Icon(
+                                      Icons.visibility_off_outlined,
+                                      size: 18,
+                                    ),
+                                    label: const Text('NSFW'),
                                   ),
-                                  label: const Text('NSFW'),
-                                ),
+                                ],
                               ],
                             ),
                           ),

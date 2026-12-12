@@ -254,4 +254,28 @@ void main() {
     expect(saved.source, LoreSource.link);
     expect(saved.sourceUrl, 'https://example.fandom.com/wiki/Linked');
   });
+  test('pasted wiki link title and site (§122)', () {
+    expect(
+      wikiTitleFromUrl('https://en.wikifur.com/wiki/Club_Yiff'),
+      'Club Yiff',
+    );
+    expect(
+      wikiTitleFromUrl('https://example.fandom.com/wiki/Legoshi'),
+      'Legoshi',
+    );
+    expect(
+      wikiSiteForUrl(
+        'https://e621.net/wiki_pages/legoshi',
+        builtInWikiSites,
+      )?.id,
+      'e621-wiki',
+    );
+    expect(
+      wikiSiteForUrl(
+        'https://example.fandom.com/wiki/Legoshi',
+        builtInWikiSites,
+      ),
+      isNull,
+    );
+  });
 }

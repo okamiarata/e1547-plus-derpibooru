@@ -3568,6 +3568,28 @@ void main() {
         fetchFanboxFollowing(dio: rejected, headers: headers),
         throwsA(isA<FanboxException>()),
       );
+      // §123: Dio rejected but the hidden WebView is signed
+      // in on FANBOX itself: follows read through it with
+      // the same parser; a guest WebView keeps the error.
+      final WebsiteDocumentReader? previousReader = websiteDocumentReader;
+      addTearDown(() => websiteDocumentReader = previousReader);
+      websiteDocumentReader = ({required host, required url}) async =>
+          url == 'https://www.fanbox.cc/'
+          ? '<meta content="{&quot;isLoggedIn&quot;:true}">'
+          : '<pre>{"body":{"creators":[{"creatorId":"wv",'
+                '"user":{"userId":"7","name":"WV"},'
+                '"isFollowed":true}]}}</pre>';
+      final List<FanboxCreator> viaWebView = await fetchFanboxFollowing(
+        dio: rejected,
+        headers: headers,
+      );
+      expect(viaWebView.single.creatorId, 'wv');
+      websiteDocumentReader = ({required host, required url}) async =>
+          '<meta content="{&quot;isLoggedIn&quot;:false}">';
+      await expectLater(
+        fetchFanboxFollowing(dio: rejected, headers: headers),
+        throwsA(isA<FanboxException>()),
+      );
     });
 
     test('fanbox HAR: home/search/profile/post/like', () async {

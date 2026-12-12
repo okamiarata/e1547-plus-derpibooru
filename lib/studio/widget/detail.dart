@@ -1,8 +1,9 @@
 import 'package:e1547/app/app.dart';
-import 'package:e1547/client/client.dart';
+import 'package:e1547/identity/identity.dart';
+import 'package:e1547/pool/pool.dart';
+import 'package:e1547/post/post.dart';
 import 'package:e1547/settings/settings.dart';
 import 'package:e1547/shared/shared.dart';
-import 'package:e1547/post/post.dart';
 import 'package:e1547/studio/studio.dart';
 import 'package:e1547/tag/tag.dart';
 import 'package:file_picker/file_picker.dart';
@@ -261,649 +262,724 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
     // the name below it, then the type/category chip — then
     // the sections. The image pager below still shows every
     // image; the avatar is the main one.
-    return LimitedWidthLayout.builder(
-      builder: (context) => ListView(
-        padding: LimitedWidthLayout.of(
-          context,
-        ).padding.add(defaultActionListPadding),
-        children: [
-          const SizedBox(height: 16),
-          Center(
-            child: ClipOval(
-              child: SizedBox(
-                width: 100,
-                height: 100,
-                child: mainImage == null
-                    ? ColoredBox(
-                        color: Theme.of(
-                          context,
-                        ).colorScheme.surfaceContainerHighest,
-                        child: const Icon(Icons.pets, size: 48),
-                      )
-                    : CharacterImageView(
-                        repository: _repository,
-                        image: mainImage,
-                        interactive: true,
-                      ),
-              ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.only(top: 16),
-            child: Text(
-              character.name,
-              style: Theme.of(context).textTheme.titleLarge,
-              textAlign: TextAlign.center,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            alignment: WrapAlignment.center,
-            spacing: 8,
-            runSpacing: 8,
+    return ValueListenableBuilder<bool>(
+      valueListenable: context.read<Settings>().hideNsfwPublished,
+      builder: (context, hideNsfw, _) {
+        // NSFW off: no NSFW column at all, and a character
+        // left on that column falls back to Profile.
+        final String column = hideNsfw && _column == 'nsfw'
+            ? 'profile'
+            : _column;
+        return LimitedWidthLayout.builder(
+          builder: (context) => ListView(
+            padding: LimitedWidthLayout.of(
+              context,
+            ).padding.add(defaultActionListPadding),
             children: [
-              Chip(label: Text(character.type.label)),
-              if (character.franchise != null &&
-                  character.franchise!.isNotEmpty)
-                Chip(label: Text(character.franchise!)),
-              if (character.sourceKind != null &&
-                  character.sourceKind!.isNotEmpty)
-                Chip(label: Text(character.sourceKind!)),
-              if (character.species.isNotEmpty)
-                Chip(label: Text(character.species)),
-              if (character.pronouns.isNotEmpty)
-                Chip(label: Text(character.pronouns)),
-              if (character.type == CharacterType.roleplay &&
-                  character.roleplaySystem.isNotEmpty)
-                Chip(label: Text('System: ${character.roleplaySystem}')),
-            ],
-          ),
-          if (character.nicknames.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Wrap(
-              alignment: WrapAlignment.center,
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final String nickname in character.nicknames)
-                  Chip(
-                    avatar: const Icon(Icons.alternate_email, size: 16),
-                    label: Text(nickname),
-                  ),
-              ],
-            ),
-          ],
-          const SizedBox(height: 16),
-          if (character.images.isNotEmpty) ...[
-            SizedBox(
-              height: 320,
-              child: PageView.builder(
-                itemCount: character.images.length,
-                onPageChanged: (index) => setState(() => _imagePage = index),
-                itemBuilder: (context, index) => ClipRRect(
-                  borderRadius: BorderRadius.circular(12),
-                  child: CharacterImageView(
-                    repository: _repository,
-                    image: character.images[index],
-                    interactive: true,
+              const SizedBox(height: 16),
+              Center(
+                child: ClipOval(
+                  child: SizedBox(
+                    width: 100,
+                    height: 100,
+                    child: mainImage == null
+                        ? ColoredBox(
+                            color: Theme.of(
+                              context,
+                            ).colorScheme.surfaceContainerHighest,
+                            child: const Icon(Icons.pets, size: 48),
+                          )
+                        : CharacterImageView(
+                            repository: _repository,
+                            image: mainImage,
+                            interactive: true,
+                          ),
                   ),
                 ),
               ),
-            ),
-            if (character.images.length > 1) ...[
+              Padding(
+                padding: const EdgeInsets.only(top: 16),
+                child: Text(
+                  character.name,
+                  style: Theme.of(context).textTheme.titleLarge,
+                  textAlign: TextAlign.center,
+                ),
+              ),
               const SizedBox(height: 8),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
+              Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 8,
+                runSpacing: 8,
                 children: [
-                  for (int i = 0; i < character.images.length; i++)
+                  Chip(label: Text(character.type.label)),
+                  if (character.franchise != null &&
+                      character.franchise!.isNotEmpty)
+                    Chip(label: Text(character.franchise!)),
+                  if (character.sourceKind != null &&
+                      character.sourceKind!.isNotEmpty)
+                    Chip(label: Text(character.sourceKind!)),
+                  if (character.species.isNotEmpty)
+                    Chip(label: Text(character.species)),
+                  if (character.pronouns.isNotEmpty)
+                    Chip(label: Text(character.pronouns)),
+                  if (character.type == CharacterType.roleplay &&
+                      character.roleplaySystem.isNotEmpty)
+                    Chip(label: Text('System: ${character.roleplaySystem}')),
+                ],
+              ),
+              if (character.nicknames.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final String nickname in character.nicknames)
+                      Chip(
+                        avatar: const Icon(Icons.alternate_email, size: 16),
+                        label: Text(nickname),
+                      ),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 16),
+              if (character.images.isNotEmpty) ...[
+                SizedBox(
+                  height: 320,
+                  child: PageView.builder(
+                    itemCount: character.images.length,
+                    onPageChanged: (index) =>
+                        setState(() => _imagePage = index),
+                    itemBuilder: (context, index) => ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: CharacterImageView(
+                        repository: _repository,
+                        image: character.images[index],
+                        interactive: true,
+                      ),
+                    ),
+                  ),
+                ),
+                if (character.images.length > 1) ...[
+                  const SizedBox(height: 8),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      for (int i = 0; i < character.images.length; i++)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 3),
+                          child: Icon(
+                            Icons.circle,
+                            size: 8,
+                            color: i == _imagePage
+                                ? Theme.of(context).colorScheme.primary
+                                : Theme.of(context).colorScheme.outline,
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 16),
+              ],
+              // With the global NSFW switch off the NSFW column
+              // button does not appear at all (Okami 2026-12-12);
+              // Profile/Roleplay stay, and turning NSFW back on
+              // brings the button back.
+              if (character.roleplayEnabled ||
+                  (character.isNsfw && !hideNsfw)) ...[
+                const SizedBox(height: 16),
+                SegmentedButton<String>(
+                  segments: [
+                    const ButtonSegment(
+                      value: 'profile',
+                      icon: Icon(Icons.person),
+                      label: Text('Profile'),
+                    ),
+                    if (character.roleplayEnabled)
+                      const ButtonSegment(
+                        value: 'roleplay',
+                        icon: Icon(Icons.casino),
+                        label: Text('Roleplay'),
+                      ),
+                    if (character.isNsfw && !hideNsfw)
+                      const ButtonSegment(
+                        value: 'nsfw',
+                        icon: Icon(Icons.lock),
+                        label: Text('NSFW'),
+                      ),
+                  ],
+                  selected: {column},
+                  onSelectionChanged: (selection) =>
+                      setState(() => _column = selection.single),
+                ),
+              ],
+              if (column == 'profile') ...[
+                if (character.isAdoptOrFandomSpecies) ...[
+                  const SizedBox(height: 16),
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const Text(
+                            'Adopt / Fandom Species',
+                            style: TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                          if (character.creatorArtist.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            Text('Creator artist: ${character.creatorArtist}'),
+                          ],
+                          if (character.creatorArtistUrl.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            OutlinedButton.icon(
+                              onPressed: () =>
+                                  launch(character.creatorArtistUrl),
+                              icon: const Icon(Icons.open_in_new),
+                              label: const Text('Creator artist link'),
+                            ),
+                          ],
+                          if (character.speciesUrl.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            OutlinedButton.icon(
+                              onPressed: () => launch(character.speciesUrl),
+                              icon: const Icon(Icons.open_in_new),
+                              label: const Text('Species link'),
+                            ),
+                          ],
+                          if (character.adoptTerms.isNotEmpty) ...[
+                            const SizedBox(height: 12),
+                            const Text(
+                              'Terms of use',
+                              style: TextStyle(fontWeight: FontWeight.bold),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(character.adoptTerms),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+                if (character.referenceSheet != null) ...[
+                  const SizedBox(height: 16),
+                  const Text(
+                    'Reference Sheet',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 8),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: CharacterImageView(
+                      repository: _repository,
+                      image: character.referenceSheet!,
+                      interactive: true,
+                    ),
+                  ),
+                ],
+                if (character.tags.isNotEmpty) ...[
+                  const Text(
+                    'Tags',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final String tag in character.tags)
+                        if (character.tagSource != null &&
+                            character.tagSource != 'manual')
+                          ActionChip(
+                            label: Text(tag.replaceAll('_', ' ')),
+                            tooltip:
+                                'Search ${tag.replaceAll('_', ' ')} on '
+                                '${character.tagSource}',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () => _openTagSearch(character, tag),
+                          )
+                        else
+                          Chip(
+                            label: Text(tag.replaceAll('_', ' ')),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                    ],
+                  ),
+                  if (character.tagSource != null)
                     Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 3),
-                      child: Icon(
-                        Icons.circle,
-                        size: 8,
-                        color: i == _imagePage
-                            ? Theme.of(context).colorScheme.primary
-                            : Theme.of(context).colorScheme.outline,
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        character.tagSource == 'manual'
+                            ? 'Tags added by hand.'
+                            : 'Tags from ${character.tagSource}'
+                                  '${character.tagUpdated != null ? ' — synced ${character.tagUpdated!.toLocal().toString().split('.').first}' : ''}. '
+                                  'Tap a tag to search it in the gallery.',
+                        style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ),
                 ],
-              ),
-            ],
-            const SizedBox(height: 16),
-          ],
-          if (character.roleplayEnabled || character.isNsfw) ...[
-            const SizedBox(height: 16),
-            SegmentedButton<String>(
-              segments: [
-                const ButtonSegment(
-                  value: 'profile',
-                  icon: Icon(Icons.person),
-                  label: Text('Profile'),
-                ),
-                if (character.roleplayEnabled)
-                  const ButtonSegment(
-                    value: 'roleplay',
-                    icon: Icon(Icons.casino),
-                    label: Text('Roleplay'),
-                  ),
-                if (character.isNsfw)
-                  const ButtonSegment(
-                    value: 'nsfw',
-                    icon: Icon(Icons.lock),
-                    label: Text('NSFW'),
-                  ),
-              ],
-              selected: {_column},
-              onSelectionChanged: (selection) =>
-                  setState(() => _column = selection.single),
-            ),
-          ],
-          if (_column == 'profile') ...[
-            if (character.isAdoptOrFandomSpecies) ...[
-              const SizedBox(height: 16),
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      const Text(
-                        'Adopt / Fandom Species',
+                if (character.description.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  _section('Description', character.description),
+                ],
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Relationships',
                         style: TextStyle(fontWeight: FontWeight.bold),
                       ),
-                      if (character.creatorArtist.isNotEmpty) ...[
-                        const SizedBox(height: 8),
-                        Text('Creator artist: ${character.creatorArtist}'),
-                      ],
-                      if (character.creatorArtistUrl.isNotEmpty) ...[
-                        const SizedBox(height: 8),
-                        OutlinedButton.icon(
-                          onPressed: () => launch(character.creatorArtistUrl),
-                          icon: const Icon(Icons.open_in_new),
-                          label: const Text('Creator artist link'),
-                        ),
-                      ],
-                      if (character.speciesUrl.isNotEmpty) ...[
-                        const SizedBox(height: 8),
-                        OutlinedButton.icon(
-                          onPressed: () => launch(character.speciesUrl),
-                          icon: const Icon(Icons.open_in_new),
-                          label: const Text('Species link'),
-                        ),
-                      ],
-                      if (character.adoptTerms.isNotEmpty) ...[
-                        const SizedBox(height: 12),
-                        const Text(
-                          'Terms of use',
-                          style: TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(character.adoptTerms),
-                      ],
-                    ],
-                  ),
+                    ),
+                    FilledButton.tonalIcon(
+                      onPressed: () => _addRelationship(character),
+                      icon: const Icon(Icons.add),
+                      label: const Text('Add relationship'),
+                    ),
+                  ],
                 ),
-              ),
-            ],
-            if (character.referenceSheet != null) ...[
-              const SizedBox(height: 16),
-              const Text(
-                'Reference Sheet',
-                style: TextStyle(fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 8),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: CharacterImageView(
-                  repository: _repository,
-                  image: character.referenceSheet!,
-                  interactive: true,
-                ),
-              ),
-            ],
-            if (character.tags.isNotEmpty) ...[
-              const Text('Tags', style: TextStyle(fontWeight: FontWeight.bold)),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final String tag in character.tags)
-                    if (character.tagSource != null &&
-                        character.tagSource != 'manual')
-                      ActionChip(
-                        label: Text(tag.replaceAll('_', ' ')),
-                        tooltip:
-                            'Search ${tag.replaceAll('_', ' ')} on '
-                            '${character.tagSource}',
-                        visualDensity: VisualDensity.compact,
-                        onPressed: () => _openTagSearch(character, tag),
-                      )
-                    else
-                      Chip(
-                        label: Text(tag.replaceAll('_', ' ')),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                ],
-              ),
-              if (character.tagSource != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Text(
-                    character.tagSource == 'manual'
-                        ? 'Tags added by hand.'
-                        : 'Tags from ${character.tagSource}'
-                              '${character.tagUpdated != null ? ' — synced ${character.tagUpdated!.toLocal().toString().split('.').first}' : ''}. '
-                              'Tap a tag to search it in the gallery.',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ),
-            ],
-            if (character.description.isNotEmpty) ...[
-              const SizedBox(height: 16),
-              _section('Description', character.description),
-            ],
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                const Expanded(
-                  child: Text(
-                    'Relationships',
-                    style: TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                ),
-                FilledButton.tonalIcon(
-                  onPressed: () => _addRelationship(character),
-                  icon: const Icon(Icons.add),
-                  label: const Text('Add relationship'),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            FutureBuilder<List<(StudioCharacter, String)>>(
-              future: _relationshipsFuture,
-              builder: (context, snapshot) {
-                if (snapshot.connectionState == ConnectionState.waiting) {
-                  return const LinearProgressIndicator();
-                }
-                final List<(StudioCharacter, String)> related =
-                    snapshot.data ?? const [];
-                if (related.isEmpty) {
-                  return const Text('No relationships yet.');
-                }
-                return Column(
-                  children: [
-                    for (final (StudioCharacter, String) entry in related)
-                      Card(
-                        child: ListTile(
-                          leading: entry.$1.mainImage == null
-                              ? const Icon(Icons.pets)
-                              : ClipRRect(
-                                  borderRadius: BorderRadius.circular(8),
-                                  child: CharacterImageView(
-                                    repository: _repository,
-                                    image: entry.$1.mainImage!,
-                                    width: 48,
-                                    height: 48,
+                const SizedBox(height: 8),
+                FutureBuilder<List<(StudioCharacter, String)>>(
+                  future: _relationshipsFuture,
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState == ConnectionState.waiting) {
+                      return const LinearProgressIndicator();
+                    }
+                    final List<(StudioCharacter, String)> related =
+                        snapshot.data ?? const [];
+                    if (related.isEmpty) {
+                      return const Text('No relationships yet.');
+                    }
+                    return Column(
+                      children: [
+                        for (final (StudioCharacter, String) entry in related)
+                          Card(
+                            child: ListTile(
+                              leading: entry.$1.mainImage == null
+                                  ? const Icon(Icons.pets)
+                                  : ClipRRect(
+                                      borderRadius: BorderRadius.circular(8),
+                                      child: CharacterImageView(
+                                        repository: _repository,
+                                        image: entry.$1.mainImage!,
+                                        width: 48,
+                                        height: 48,
+                                      ),
+                                    ),
+                              title: Text(entry.$1.name),
+                              subtitle: Text(entry.$2),
+                              trailing: IconButton(
+                                icon: const Icon(Icons.close),
+                                tooltip: 'Remove relationship',
+                                onPressed: () =>
+                                    _removeRelationship(character, entry.$1),
+                              ),
+                              onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (context) => CharacterDetailPage(
+                                    characterId: entry.$1.id!,
                                   ),
                                 ),
-                          title: Text(entry.$1.name),
-                          subtitle: Text(entry.$2),
-                          trailing: IconButton(
-                            icon: const Icon(Icons.close),
-                            tooltip: 'Remove relationship',
-                            onPressed: () =>
-                                _removeRelationship(character, entry.$1),
-                          ),
-                          onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (context) => CharacterDetailPage(
-                                characterId: entry.$1.id!,
                               ),
                             ),
                           ),
-                        ),
-                      ),
-                  ],
-                );
-              },
-            ),
-            _richSection('Stories', character.stories),
-            _richSection('Lore', character.lore),
-            _richSection('Wishes', character.wishes),
-            _richSection('Values', character.values),
-            _richSection('Skills', character.skills),
-            _richSection('Gender identity', character.genderIdentity),
-            _richSection('Sexuality', character.sexuality),
-            if (character.tagLink != null && character.tagLink!.isNotEmpty) ...[
-              const SizedBox(height: 16),
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      const Text(
-                        'Linked publication',
-                        style: TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(character.tagLink!, overflow: TextOverflow.ellipsis),
-                      if (_syncMessage != null) ...[
-                        const SizedBox(height: 8),
-                        Text(_syncMessage!),
                       ],
-                      const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          FilledButton.tonalIcon(
-                            onPressed: () => launch(character.tagLink!),
-                            icon: const Icon(Icons.open_in_new),
-                            label: const Text('View'),
-                          ),
-                          const SizedBox(width: 8),
-                          FilledButton.tonalIcon(
-                            onPressed: _syncing
-                                ? null
-                                : () => _resync(character),
-                            icon: const Icon(Icons.sync),
-                            label: Text(
-                              _syncing ? 'Syncing…' : 'Sync tags again',
-                            ),
-                          ),
-                        ],
+                    );
+                  },
+                ),
+                _richSection('Stories', character.stories),
+                _richSection('Lore', character.lore),
+                _richSection('Wishes', character.wishes),
+                _richSection('Values', character.values),
+                _richSection('Skills', character.skills),
+                if (character.genderIdentity.trim().isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  const Text(
+                    'Gender identity',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 4),
+                  Wrap(
+                    children: [
+                      TagCard(
+                        tag: customHostNormalizeTag(character.genderIdentity),
+                        label: character.genderIdentity.trim(),
+                        category: TagCategory.gender.name,
+                        searchTag:
+                            'gender:${customHostNormalizeTag(character.genderIdentity)}',
+                        aboutOnTap: true,
                       ),
                     ],
                   ),
-                ),
-              ),
-            ],
-            const SizedBox(height: 16),
-            _characterStoriesSection(character),
-            const SizedBox(height: 16),
-            _linkedSection(character),
-          ],
-          if (_column == 'roleplay' && character.roleplayEnabled) ...[
-            const SizedBox(height: 16),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const Text(
-                      'Roleplay',
-                      style: TextStyle(fontWeight: FontWeight.bold),
+                ],
+                if (character.sexuality.trim().isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  const Text(
+                    'Sexuality',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 4),
+                  Wrap(
+                    children: [
+                      TagCard(
+                        tag: customHostNormalizeTag(character.sexuality),
+                        label: character.sexuality.trim(),
+                        category: TagCategory.sexuality.name,
+                        searchTag:
+                            'sexuality:${customHostNormalizeTag(character.sexuality)}',
+                        aboutOnTap: true,
+                      ),
+                    ],
+                  ),
+                ],
+                if (character.tagLink != null &&
+                    character.tagLink!.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const Text(
+                            'Linked publication',
+                            style: TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            character.tagLink!,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          if (_syncMessage != null) ...[
+                            const SizedBox(height: 8),
+                            Text(_syncMessage!),
+                          ],
+                          const SizedBox(height: 12),
+                          Row(
+                            children: [
+                              FilledButton.tonalIcon(
+                                onPressed: () => launch(character.tagLink!),
+                                icon: const Icon(Icons.open_in_new),
+                                label: const Text('View'),
+                              ),
+                              const SizedBox(width: 8),
+                              FilledButton.tonalIcon(
+                                onPressed: _syncing
+                                    ? null
+                                    : () => _resync(character),
+                                icon: const Icon(Icons.sync),
+                                label: Text(
+                                  _syncing ? 'Syncing…' : 'Sync tags again',
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
                     ),
-                    if (character.roleplaySystem.isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      Text('System: ${character.roleplaySystem}'),
-                    ],
-                    if (character.roleplayCurrency.isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      Text('Currency / money: ${character.roleplayCurrency}'),
-                    ],
-                    if (character.roleplaySkills.isNotEmpty) ...[
-                      const SizedBox(height: 12),
-                      const Text(
-                        'Skills',
-                        style: TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                      for (final RoleplaySkill skill
-                          in character.roleplaySkills) ...[
-                        const SizedBox(height: 8),
-                        Text(
-                          skill.dice.isEmpty
-                              ? skill.name
-                              : '${skill.name} (${skill.dice})',
-                          style: const TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                        if (skill.description.isNotEmpty)
-                          Text(skill.description),
-                        if (skill.use.isNotEmpty) Text('Use: ${skill.use}'),
-                      ],
-                    ],
-                    if (character.roleplayEnemies.isNotEmpty) ...[
-                      const SizedBox(height: 12),
-                      const Text(
-                        'Enemies',
-                        style: TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                      Text(character.roleplayEnemies),
-                    ],
-                    if (character.roleplayAllies.isNotEmpty) ...[
-                      const SizedBox(height: 12),
-                      const Text(
-                        'Allies',
-                        style: TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                      Text(character.roleplayAllies),
-                    ],
-                    if (character.roleplayMissions.isNotEmpty) ...[
-                      const SizedBox(height: 12),
-                      const Text(
-                        'Missions',
-                        style: TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                      Text(character.roleplayMissions),
-                    ],
-                    if (character.roleplayBlocks.isNotEmpty) ...[
-                      const SizedBox(height: 12),
-                      BlockListView(
-                        blocks: character.roleplayBlocks,
-                        shrinkWrap: true,
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-          ],
-          if (_column == 'profile' && character.appearance.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            _section('Appearance', character.appearance),
-          ],
-          if (_column == 'profile' && character.historyTimeline.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            _section('History / timeline', character.historyTimeline),
-          ],
-          if (_column == 'profile' && character.personality.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            _section('Personality', character.personality),
-          ],
-          if (_column == 'profile' && character.likesDislikes.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            _section('Likes / dislikes', character.likesDislikes),
-          ],
-          if (_column == 'profile' && character.inventory.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            _section('Inventory', character.inventory),
-          ],
-          if (_column == 'profile' && character.voice.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            _section('Voice', character.voice),
-          ],
-          if (_column == 'profile' && character.creditsLinks.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            _section('Credits / gallery links', character.creditsLinks),
-          ],
-          if (_column == 'nsfw' && character.isNsfw)
-            ValueListenableBuilder<bool>(
-              valueListenable: context.read<Settings>().hideNsfwPublished,
-              builder: (context, hideNsfw, _) {
-                if (hideNsfw) return const SizedBox.shrink();
-                return Card(
-                  margin: const EdgeInsets.only(top: 16),
+                  ),
+                ],
+                const SizedBox(height: 16),
+                _characterStoriesSection(character),
+                const SizedBox(height: 16),
+                _linkedSection(character),
+              ],
+              if (column == 'roleplay' && character.roleplayEnabled) ...[
+                const SizedBox(height: 16),
+                Card(
                   child: Padding(
                     padding: const EdgeInsets.all(16),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         const Text(
-                          'NSFW',
+                          'Roleplay',
                           style: TextStyle(fontWeight: FontWeight.bold),
                         ),
-                        const SizedBox(height: 8),
-                        FilledButton.icon(
-                          onPressed: () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (context) => KinkCompatibilityPage(
-                                character: character,
-                                repository: _repository,
+                        if (character.roleplaySystem.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          Text('System: ${character.roleplaySystem}'),
+                        ],
+                        if (character.roleplayCurrency.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            'Currency / money: ${character.roleplayCurrency}',
+                          ),
+                        ],
+                        if (character.roleplaySkills.isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          const Text(
+                            'Skills',
+                            style: TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                          for (final RoleplaySkill skill
+                              in character.roleplaySkills) ...[
+                            const SizedBox(height: 8),
+                            Text(
+                              skill.dice.isEmpty
+                                  ? skill.name
+                                  : '${skill.name} (${skill.dice})',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
                               ),
                             ),
-                          ),
-                          icon: const Icon(Icons.favorite),
-                          label: const Text('Kink compatibility'),
-                        ),
-                        if (character.nsfwFetishes.isNotEmpty)
-                          _KinkTagGroups(
-                            groups: parseKinkGroups(character.nsfwFetishes),
-                          ),
-                        if (character.nsfwGenitals.isNotEmpty) ...[
+                            if (skill.description.isNotEmpty)
+                              Text(skill.description),
+                            if (skill.use.isNotEmpty) Text('Use: ${skill.use}'),
+                          ],
+                        ],
+                        if (character.roleplayEnemies.isNotEmpty) ...[
                           const SizedBox(height: 12),
                           const Text(
-                            'Genitals',
+                            'Enemies',
                             style: TextStyle(fontWeight: FontWeight.bold),
                           ),
-                          Text(character.nsfwGenitals),
+                          Text(character.roleplayEnemies),
                         ],
-                        if (character.nsfwLewdSkills.isNotEmpty) ...[
+                        if (character.roleplayAllies.isNotEmpty) ...[
                           const SizedBox(height: 12),
                           const Text(
-                            'Lewd skills',
+                            'Allies',
                             style: TextStyle(fontWeight: FontWeight.bold),
                           ),
-                          Text(character.nsfwLewdSkills),
+                          Text(character.roleplayAllies),
                         ],
-                        if (character.nsfwAllowed.isNotEmpty)
-                          _KinkTagGroups(
-                            groups: {
-                              'Allowed': parseKinkNames(character.nsfwAllowed),
-                            },
+                        if (character.roleplayMissions.isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          const Text(
+                            'Missions',
+                            style: TextStyle(fontWeight: FontWeight.bold),
                           ),
-                        if (character.nsfwNotAllowed.isNotEmpty)
-                          _KinkTagGroups(
-                            groups: {
-                              'Not allowed': parseKinkNames(
-                                character.nsfwNotAllowed,
-                              ),
-                            },
-                          ),
-                        if (character.nsfwBlocks.isNotEmpty) ...[
+                          Text(character.roleplayMissions),
+                        ],
+                        if (character.roleplayBlocks.isNotEmpty) ...[
                           const SizedBox(height: 12),
                           BlockListView(
-                            blocks: character.nsfwBlocks,
+                            blocks: character.roleplayBlocks,
                             shrinkWrap: true,
                           ),
                         ],
                       ],
                     ),
                   ),
-                );
-              },
-            ),
-          if (_column == 'profile') ...[
-            if (character.infoBlocks.isNotEmpty) ...[
-              const SizedBox(height: 16),
-              const Text(
-                'Extra information',
-                style: TextStyle(fontWeight: FontWeight.bold),
-              ),
-              BlockListView(blocks: character.infoBlocks, shrinkWrap: true),
-            ],
-            const SizedBox(height: 16),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const Text(
-                      'Books (EPUB / PDF)',
-                      style: TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                    const SizedBox(height: 4),
-                    const Text(
-                      'EPUB imports its content into lore; PDF is '
-                      'only attached and opens in the external viewer.',
-                    ),
-                    for (final CharacterBookAttachment book
-                        in character.bookAttachments) ...[
-                      const SizedBox(height: 8),
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading: Icon(
-                          book.isPdf ? Icons.picture_as_pdf : Icons.book,
-                        ),
-                        title: Text(
-                          book.title.isEmpty ? book.file : book.title,
-                        ),
-                        subtitle: Text(book.kind.toUpperCase()),
-                        trailing: IconButton(
-                          icon: const Icon(Icons.open_in_new),
-                          tooltip: book.isPdf ? 'Open PDF' : 'Open EPUB file',
-                          onPressed: () => openStoredBook(context, book.file),
+                ),
+              ],
+              if (column == 'profile' && character.appearance.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                _section('Appearance', character.appearance),
+              ],
+              if (column == 'profile' &&
+                  character.historyTimeline.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                _section('History / timeline', character.historyTimeline),
+              ],
+              if (column == 'profile' && character.personality.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                _section('Personality', character.personality),
+              ],
+              if (column == 'profile' &&
+                  character.likesDislikes.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                _section('Likes / dislikes', character.likesDislikes),
+              ],
+              if (column == 'profile' && character.inventory.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                _section('Inventory', character.inventory),
+              ],
+              if (column == 'profile' && character.voice.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                _section('Voice', character.voice),
+              ],
+              if (column == 'profile' && character.creditsLinks.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                _section('Credits / gallery links', character.creditsLinks),
+              ],
+              if (column == 'nsfw' && character.isNsfw)
+                ValueListenableBuilder<bool>(
+                  valueListenable: context.read<Settings>().hideNsfwPublished,
+                  builder: (context, hideNsfw, _) {
+                    if (hideNsfw) return const SizedBox.shrink();
+                    return Card(
+                      margin: const EdgeInsets.only(top: 16),
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            const Text(
+                              'NSFW',
+                              style: TextStyle(fontWeight: FontWeight.bold),
+                            ),
+                            const SizedBox(height: 8),
+                            FilledButton.icon(
+                              onPressed: () => Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (context) => KinkCompatibilityPage(
+                                    character: character,
+                                    repository: _repository,
+                                  ),
+                                ),
+                              ),
+                              icon: const Icon(Icons.favorite),
+                              label: const Text('Kink compatibility'),
+                            ),
+                            if (character.nsfwFetishes.isNotEmpty)
+                              _KinkTagGroups(
+                                groups: parseKinkGroups(character.nsfwFetishes),
+                              ),
+                            if (character.nsfwGenitals.isNotEmpty) ...[
+                              const SizedBox(height: 12),
+                              const Text(
+                                'Genitals',
+                                style: TextStyle(fontWeight: FontWeight.bold),
+                              ),
+                              Text(character.nsfwGenitals),
+                            ],
+                            if (character.nsfwLewdSkills.isNotEmpty) ...[
+                              const SizedBox(height: 12),
+                              const Text(
+                                'Lewd skills',
+                                style: TextStyle(fontWeight: FontWeight.bold),
+                              ),
+                              Text(character.nsfwLewdSkills),
+                            ],
+                            if (character.nsfwAllowed.isNotEmpty)
+                              _KinkTagGroups(
+                                groups: {
+                                  'Allowed': parseKinkNames(
+                                    character.nsfwAllowed,
+                                  ),
+                                },
+                              ),
+                            if (character.nsfwNotAllowed.isNotEmpty)
+                              _KinkTagGroups(
+                                groups: {
+                                  'Not allowed': parseKinkNames(
+                                    character.nsfwNotAllowed,
+                                  ),
+                                },
+                              ),
+                            if (character.nsfwBlocks.isNotEmpty) ...[
+                              const SizedBox(height: 12),
+                              BlockListView(
+                                blocks: character.nsfwBlocks,
+                                shrinkWrap: true,
+                              ),
+                            ],
+                          ],
                         ),
                       ),
-                    ],
-                    const SizedBox(height: 12),
-                    FilledButton.tonalIcon(
-                      onPressed: () async {
-                        final bool done = await attachBookToCharacter(
-                          context,
-                          character,
-                        );
-                        if (done && mounted) _refresh();
-                      },
-                      icon: const Icon(Icons.book),
-                      label: const Text('Import EPUB / PDF'),
-                    ),
-                  ],
+                    );
+                  },
                 ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const Text(
-                      'Profile sync',
-                      style: TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                    const SizedBox(height: 4),
-                    const Text(
-                      'Import safe profile fields from an F-List profile '
-                      'link, a public D&D Beyond sheet or a shared Kiln sheet — '
-                      'preview first.',
-                    ),
-                    if (_syncMessage != null) ...[
-                      const SizedBox(height: 8),
-                      Text(_syncMessage!),
-                    ],
-                    const SizedBox(height: 12),
-                    Row(
+              if (column == 'profile') ...[
+                if (character.infoBlocks.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  const Text(
+                    'Extra information',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  BlockListView(blocks: character.infoBlocks, shrinkWrap: true),
+                ],
+                const SizedBox(height: 16),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+                        const Text(
+                          'Books (EPUB / PDF)',
+                          style: TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        const SizedBox(height: 4),
+                        const Text(
+                          'EPUB imports its content into lore; PDF is '
+                          'only attached and opens in the external viewer.',
+                        ),
+                        for (final CharacterBookAttachment book
+                            in character.bookAttachments) ...[
+                          const SizedBox(height: 8),
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: Icon(
+                              book.isPdf ? Icons.picture_as_pdf : Icons.book,
+                            ),
+                            title: Text(
+                              book.title.isEmpty ? book.file : book.title,
+                            ),
+                            subtitle: Text(book.kind.toUpperCase()),
+                            trailing: IconButton(
+                              icon: const Icon(Icons.open_in_new),
+                              tooltip: book.isPdf
+                                  ? 'Open PDF'
+                                  : 'Open EPUB file',
+                              onPressed: () =>
+                                  openStoredBook(context, book.file),
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 12),
                         FilledButton.tonalIcon(
-                          onPressed: _syncing
-                              ? null
-                              : () => _syncProfile(character),
-                          icon: const Icon(Icons.sync),
-                          label: Text(_syncing ? 'Syncing…' : 'Sync profile'),
+                          onPressed: () async {
+                            final bool done = await attachBookToCharacter(
+                              context,
+                              character,
+                            );
+                            if (done && mounted) _refresh();
+                          },
+                          icon: const Icon(Icons.book),
+                          label: const Text('Import EPUB / PDF'),
                         ),
                       ],
                     ),
-                  ],
+                  ),
                 ),
-              ),
-            ),
-          ],
-          const SizedBox(height: 16),
-        ],
-      ),
+                const SizedBox(height: 16),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const Text(
+                          'Profile sync',
+                          style: TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        const SizedBox(height: 4),
+                        const Text(
+                          'Import safe profile fields from an F-List profile '
+                          'link, a public D&D Beyond sheet or a shared Kiln sheet — '
+                          'preview first.',
+                        ),
+                        if (_syncMessage != null) ...[
+                          const SizedBox(height: 8),
+                          Text(_syncMessage!),
+                        ],
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            FilledButton.tonalIcon(
+                              onPressed: _syncing
+                                  ? null
+                                  : () => _syncProfile(character),
+                              icon: const Icon(Icons.sync),
+                              label: Text(
+                                _syncing ? 'Syncing…' : 'Sync profile',
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 16),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -1025,7 +1101,9 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
                       _ => Icons.image,
                     },
                     item.title.isEmpty ? item.ref : item.title,
-                    item.kind,
+                    item.source.isEmpty
+                        ? item.kind
+                        : '${item.kind} · ${linkToDisplay(item.source)}',
                     () => _openLinked(item),
                   ),
               ],
@@ -1036,7 +1114,31 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
     );
   }
 
-  void _openLinked(CharacterLinkedItem item) {
+  String _hostKey(String value) => value
+      .toLowerCase()
+      .replaceFirst(RegExp(r'^https?://'), '')
+      .replaceFirst(RegExp(r'^www\.'), '')
+      .split('/')
+      .first;
+
+  /// Identity for a linked post/pool (§127): the exact
+  /// account chosen for the search, else any identity on
+  /// the item's source host (pasted link's own host).
+  Future<Identity?> _identityForLinked(CharacterLinkedItem item) async {
+    final IdentityClient identities = context.read<IdentityClient>();
+    if (item.identityId != null) {
+      final Identity? exact = await identities.getOrNull(item.identityId!);
+      if (exact != null) return exact;
+    }
+    if (item.source.isEmpty) return null;
+    final String wanted = _hostKey(item.source);
+    for (final Identity identity in await identities.all()) {
+      if (_hostKey(identity.host) == wanted) return identity;
+    }
+    return null;
+  }
+
+  Future<void> _openLinked(CharacterLinkedItem item) async {
     switch (item.kind) {
       case 'file':
         openStoredBook(context, item.ref);
@@ -1045,10 +1147,47 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
           MaterialPageRoute(builder: (context) => const CreatorComicsPage()),
         );
       default:
-        // Post/pool link opens in the Gallery viewer route.
+        // Linked search / pasted link (§127): select its
+        // exact source first, then search there. Items
+        // linked before §127 keep the old active-source
+        // search.
+        final Identity? identity = await _identityForLinked(item);
+        if (!mounted) return;
+        if (identity == null) {
+          if (item.source.isNotEmpty) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  'That source (${linkToDisplay(item.source)}) is '
+                  'not configured anymore. Add it in Accounts to '
+                  'open this link.',
+                ),
+              ),
+            );
+            return;
+          }
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (context) => item.kind == 'pool' && item.isSearch
+                  ? PoolsPage(search: PoolParams(name: item.ref))
+                  : PostsPage(params: PostParams(tags: item.ref)),
+            ),
+          );
+          return;
+        }
+        await context.read<IdentityClient>().activate(identity.id);
+        if (!mounted) return;
         Navigator.of(context).push(
           MaterialPageRoute(
-            builder: (context) => PostsPage(params: PostParams(tags: item.ref)),
+            builder: (context) => TagGallerySearchPage(
+              identity: identity,
+              tag: item.ref,
+              rawQuery: !item.isSearch,
+              // Linked pool search (§128) goes to the
+              // source's Pools search, not normal search;
+              // a pasted pool link keeps its exact source.
+              pools: item.kind == 'pool' && item.isSearch,
+            ),
           ),
         );
     }
@@ -1075,7 +1214,7 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
             ('wiki', Icons.menu_book, 'Wiki (existing, create or import)'),
             ('file', Icons.attach_file, 'File (attach)'),
             ('post', Icons.image, 'Post (paste link or search by tag)'),
-            ('pool', Icons.collections, 'Pool (paste link)'),
+            ('pool', Icons.collections, 'Pool (paste link or search by tag)'),
             ('comic', Icons.auto_stories, 'Comic (Creator / Fiction)'),
             ('work', Icons.work, 'Creator work'),
           ])
@@ -1119,6 +1258,20 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
                 title: const Text('Create wiki entry'),
                 onTap: () => Navigator.of(context).pop('create'),
               ),
+              ListTile(
+                leading: const Icon(Icons.download),
+                title: const Text('Import new wiki'),
+                subtitle: const Text(
+                  'Search the Feeds / Gallery wikis or paste a link',
+                ),
+                onTap: () => Navigator.of(context).pop('import'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.link),
+                title: const Text('Add wiki link'),
+                subtitle: const Text('Title and URL of an external wiki'),
+                onTap: () => Navigator.of(context).pop('link'),
+              ),
               const Divider(),
               for (final LoreEntry entry in entries)
                 ListTile(
@@ -1133,16 +1286,48 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
       ),
     );
     if (picked == null || !mounted) return;
+    LoreEntry? entry;
     if (picked == 'create') {
+      final Set<int?> before = entries.map((e) => e.id).toSet();
       await Navigator.of(context).push(
         MaterialPageRoute(builder: (context) => const LoreEntryEditorPage()),
       );
-      return;
+      if (!mounted) return;
+      entry = (await _studioRepository.allLoreEntries())
+          .where((e) => !before.contains(e.id))
+          .firstOrNull;
+      if (entry == null) return;
+    } else if (picked == 'import' || picked == 'link') {
+      // Import a new wiki (Okami 2026-12-12 §122): search the
+      // Feeds/Gallery wikis or paste a link; the imported
+      // entry is linked here, reusing an already-imported
+      // entry with the same source URL instead of duplicating.
+      final (LoreEntry, bool)? imported = picked == 'import'
+          ? await showWikiImportDialog(context, initialQuery: character.name)
+          : await showWikiLinkDialog(context);
+      if (imported == null || !mounted) return;
+      entry = entries
+          .where(
+            (e) =>
+                (imported.$1.sourceUrl?.isNotEmpty ?? false) &&
+                e.sourceUrl == imported.$1.sourceUrl,
+          )
+          .firstOrNull;
+      if (entry == null) {
+        final int id = await _studioRepository.insertLoreEntry(imported.$1);
+        await ContentMarks.instance.setElementNsfw('lore:$id', imported.$2);
+        await _studioRepository.setFeedMarkFields(
+          'lore:$id',
+          nsfw: imported.$2,
+          title: imported.$1.title,
+        );
+        entry = await _studioRepository.getLoreEntry(id);
+      }
+      if (entry == null || !mounted) return;
+    } else {
+      entry = await _studioRepository.getLoreEntry(picked as int);
+      if (entry == null) return;
     }
-    final LoreEntry? entry = await _studioRepository.getLoreEntry(
-      picked as int,
-    );
-    if (entry == null) return;
     final LoreLinkedEntity entity = LoreLinkedEntity(
       type: 'character',
       id: character.id,
@@ -1214,48 +1399,90 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
     );
     if (link == null || link.isEmpty || !mounted) return;
     if (link == 'search') {
+      // Linked search (§127): choose the Gallery source
+      // first (same selector as §126, F-List first); the
+      // linked search belongs to that source and opens
+      // there with it selected.
+      final Identity? identity = await pickGallerySourceIdentity(
+        context,
+        title: kind == 'pool'
+            ? 'Search pools in Gallery'
+            : 'Search posts in Gallery',
+        // Linked pool (§128): only sources with a pool
+        // search; post keeps every Gallery source (§127).
+        poolsOnly: kind == 'pool',
+      );
+      if (identity == null || !mounted) return;
       final String tag = character.tags.isNotEmpty
           ? character.tags.first
           : customHostNormalizeTag(character.name);
-      await Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (context) => PostsPage(params: PostParams(tags: tag)),
-        ),
+      final CharacterLinkedItem item = CharacterLinkedItem(
+        kind: kind,
+        ref: tag,
+        title: '$tag · ${linkToDisplay(identity.host)}',
+        source: identity.host,
+        identityId: identity.id,
       );
+      await _saveLinked(character, item);
+      if (!mounted) return;
+      await _openLinked(item);
       return;
     }
+    // Pasted link keeps its exact source (§127).
+    final Uri? uri = Uri.tryParse(link);
     await _saveLinked(
       character,
-      CharacterLinkedItem(kind: kind, ref: link, title: link),
+      CharacterLinkedItem(
+        kind: kind,
+        ref: link,
+        title: link,
+        source: (uri?.host.isNotEmpty ?? false) ? uri!.host : '',
+      ),
     );
   }
 
   Future<void> _linkComic(StudioCharacter character) async {
     final List<CreatorComic> comics = await CreatorComicsStore.all();
     if (!mounted) return;
+    String query = '';
     final String? picked = await showDialog<String>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Link comic'),
-        content: SizedBox(
-          width: double.maxFinite,
-          child: ListView(
-            shrinkWrap: true,
-            children: [
-              ListTile(
-                leading: const Icon(Icons.create),
-                title: const Text('Create / import comic'),
-                onTap: () => Navigator.of(context).pop('create'),
-              ),
-              const Divider(),
-              for (final CreatorComic comic in comics)
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Link comic'),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: ListView(
+              shrinkWrap: true,
+              children: [
                 ListTile(
-                  leading: const Icon(Icons.auto_stories),
-                  title: Text(comic.title),
-                  subtitle: Text(comic.scope),
-                  onTap: () => Navigator.of(context).pop(comic.id),
+                  leading: const Icon(Icons.create),
+                  title: const Text('Create / import comic'),
+                  onTap: () => Navigator.of(context).pop('create'),
                 ),
-            ],
+                TextField(
+                  decoration: const InputDecoration(
+                    prefixIcon: Icon(Icons.search),
+                    hintText: 'Search comics',
+                    border: OutlineInputBorder(),
+                  ),
+                  onChanged: (value) =>
+                      setDialogState(() => query = value.trim().toLowerCase()),
+                ),
+                const Divider(),
+                for (final CreatorComic comic in comics.where(
+                  (comic) =>
+                      query.isEmpty ||
+                      comic.title.toLowerCase().contains(query),
+                ))
+                  ListTile(
+                    leading: const Icon(Icons.auto_stories),
+                    title: Text(comic.title),
+                    subtitle: Text(comic.scope),
+                    onTap: () => Navigator.of(context).pop(comic.id),
+                  ),
+              ],
+            ),
           ),
         ),
       ),
@@ -1285,24 +1512,43 @@ class _CharacterDetailPageState extends State<CharacterDetailPage> {
         title: const Text('Link Creator work'),
         content: SizedBox(
           width: double.maxFinite,
-          child: works.isEmpty
-              ? const Text('No Creator works yet.')
-              : ListView(
-                  shrinkWrap: true,
-                  children: [
-                    for (final StudioWork work in works)
-                      ListTile(
-                        leading: const Icon(Icons.work),
-                        title: Text(work.title),
-                        subtitle: Text(work.kind.label),
-                        onTap: () => Navigator.of(context).pop(work.id),
-                      ),
-                  ],
-                ),
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.create),
+                title: const Text('Create Creator work'),
+                subtitle: const Text('Linked to this character'),
+                onTap: () => Navigator.of(context).pop(-1),
+              ),
+              const Divider(),
+              if (works.isEmpty)
+                const ListTile(title: Text('No Creator works yet.'))
+              else
+                for (final StudioWork work in works)
+                  ListTile(
+                    leading: const Icon(Icons.work),
+                    title: Text(work.title),
+                    subtitle: Text(work.kind.label),
+                    onTap: () => Navigator.of(context).pop(work.id),
+                  ),
+            ],
+          ),
         ),
       ),
     );
-    if (picked == null) return;
+    if (picked == null || !mounted) return;
+    if (picked == -1) {
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (context) => WorkEditorPage(
+            work: StudioWork(title: '', characterId: character.id),
+          ),
+        ),
+      );
+      _refresh();
+      return;
+    }
     final StudioWork work = works.firstWhere((w) => w.id == picked);
     if (work.characterId != character.id) {
       await _studioRepository.updateWork(
@@ -1508,13 +1754,6 @@ class _KinkTagGroups extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    String host = '';
-    try {
-      host = context.read<Client?>()?.identity.host ?? '';
-    } on Object catch (_) {
-      host = '';
-    }
-    final bool isFList = isFListHost(host);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1530,10 +1769,11 @@ class _KinkTagGroups extends StatelessWidget {
                     tag: customHostNormalizeTag(kink),
                     label: kink,
                     category: TagCategory.general.name,
-                    searchTag: isFList
-                        ? 'custom_fetish:($kink)'
-                        : customHostNormalizeTag(kink),
-                    aboutOnTap: isFList,
+                    // About always (§126): Block/Subscribe
+                    // plus Search in Gallery, which adapts
+                    // the kink per chosen source.
+                    searchTag: 'custom_fetish:($kink)',
+                    aboutOnTap: true,
                   ),
               ],
             ),

@@ -279,16 +279,20 @@ class UserClient {
           'Could not load shop $name on BOOTH: not a shop name.',
         );
       }
-      final String html = await boothHtmlGet(
+      final bool own =
+          identity.username != null && identity.username!.toLowerCase() == shop;
+      final User? user = await boothShopUser(
         dio,
-        boothShopItemsUrl(shop),
+        shop: shop,
+        own: own,
         cancelToken: cancelToken,
       );
-      final User? user = boothUserFromShopHtml(html, shop: shop);
       if (user == null) {
         throw UnsupportedError(
           'Could not load shop $name on BOOTH: the shop does '
-          'not exist or has no items.',
+          'not exist or has no items. If it is your account, '
+          'reconnect the BOOTH website session (its own link '
+          'in Edit account) and try again.',
         );
       }
       return user;

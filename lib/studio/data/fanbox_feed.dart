@@ -273,6 +273,56 @@ Future<Object?> _fanboxGet(
   }
 }
 
+/// Signed FANBOX JSON through the hidden WebView (§123):
+/// Dio stayed rejected on the phone even with the saved
+/// session (§100 fixed the save check, Follows still asked
+/// for a sign-in), while the WebView cookie store holds the
+/// captured FANBOX session live — the BOOTH §95 / Pixiv
+/// feed §90 pattern. Reads the FANBOX home first (its
+/// `isLoggedIn` marker proves the WebView is signed in on
+/// FANBOX itself), then the API document, parsed with the
+/// same parsers. Nothing auto-saves; a guest WebView
+/// returns null and the honest sign-in error stands.
+Future<Object?> _fanboxWebViewJson(String path) async {
+  final WebsiteDocumentReader? reader = websiteDocumentReader;
+  if (reader == null) return null;
+  try {
+    final String home = await reader(
+      host: 'www.fanbox.cc',
+      url: 'https://www.fanbox.cc/',
+    );
+    if (!RegExp(r'isLoggedIn(?:&quot;|\\"|")?\s*[:=]\s*true').hasMatch(home)) {
+      return null;
+    }
+    final String document = await reader(
+      host: 'api.fanbox.cc',
+      url: 'https://api.fanbox.cc$path',
+    );
+    return fanboxJsonFromDocument(document);
+  } on Object {
+    return null;
+  }
+}
+
+/// JSON rendered as a browser document, or null.
+Object? fanboxJsonFromDocument(String document) {
+  String text = document
+      .replaceAll(RegExp(r'<[^>]+>'), '')
+      .replaceAll('&quot;', '"')
+      .replaceAll('&amp;', '&')
+      .replaceAll('&#39;', "'")
+      .trim();
+  final int start = text.indexOf('{');
+  final int end = text.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+  text = text.substring(start, end + 1);
+  try {
+    return jsonDecode(text);
+  } on FormatException {
+    return null;
+  }
+}
+
 /// Fetches one FANBOX virtual feed: a creator's posts, a
 /// tag's posts (`post.listTagged`), or the followed home
 /// (`post.listHome`, following its `nextUrl` once; HAR
@@ -343,17 +393,29 @@ Future<List<FeedItem>> _fetchFanboxFeed(
         'working meanwhile.',
       );
     }
-    Object? payload = await _fanboxGet(
-      client,
-      '/post.listHome',
-      query: {'limit': 10},
-      cookie: cookie,
-      headers: headers,
-    );
-    final List<FeedItem> items = fanboxFeedItemsFromJson(
-      payload,
-      creatorId: '',
-    );
+    Object? payload;
+    try {
+      payload = await _fanboxGet(
+        client,
+        '/post.listHome',
+        query: {'limit': 10},
+        cookie: cookie,
+        headers: headers,
+      );
+    } on FanboxException {
+      payload = await _fanboxWebViewJson('/post.listHome?limit=10');
+      if (payload == null) rethrow;
+    }
+    List<FeedItem> items = fanboxFeedItemsFromJson(payload, creatorId: '');
+    if (items.isEmpty) {
+      final Object? webPayload = await _fanboxWebViewJson(
+        '/post.listHome?limit=10',
+      );
+      if (webPayload != null) {
+        payload = webPayload;
+        items = fanboxFeedItemsFromJson(payload, creatorId: '');
+      }
+    }
     // One nextUrl page more, deduped by link.
     final Object? body = payload is Map ? payload['body'] : null;
     final String nextUrl = body is Map ? _string(body['nextUrl']) : '';
@@ -533,18 +595,31 @@ Future<List<FanboxCreator>> fetchFanboxFollowing({
       'sign-in: $fanboxSignInHelp',
     );
   }
-  final Object? payload = await _fanboxGet(
-    dio ?? Dio(),
-    '/creator.listFollowing',
-    cookie: cookie,
-    headers: headers,
-  );
+  Object? payload;
+  try {
+    payload = await _fanboxGet(
+      dio ?? Dio(),
+      '/creator.listFollowing',
+      cookie: cookie,
+      headers: headers,
+    );
+  } on FanboxException {
+    payload = await _fanboxWebViewJson('/creator.listFollowing');
+    if (payload == null) rethrow;
+  }
   // HAR shape is body.creators; anything else (error body,
   // guest shell) is a rejected session, never a silent
   // empty follows list (phone 2026-12-11: search and
   // recommended loaded, follows/new did not).
   final Object? body = payload is Map ? payload['body'] : null;
   if (body is! Map || body['creators'] is! List) {
+    final Object? webPayload = await _fanboxWebViewJson(
+      '/creator.listFollowing',
+    );
+    final Object? webBody = webPayload is Map ? webPayload['body'] : null;
+    if (webBody is Map && webBody['creators'] is List) {
+      return _fanboxCreatorsFromPayload(webPayload);
+    }
     throw const FanboxException(
       'FANBOX did not recognize the saved session for your '
       'follows: $fanboxSignInHelp',

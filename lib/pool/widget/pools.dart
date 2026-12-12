@@ -88,11 +88,13 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
           actions: [ContextDrawerButton()],
         ),
         drawer: const RouterDrawer(),
-        body: LimitedWidthLayout(child: const YerfPoolsPage()),
+        body: LimitedWidthLayout(
+          child: YerfPoolsPage(initialQuery: widget.search?.name ?? ''),
+        ),
       );
     }
     if (isTailspaceHost(client.host)) {
-      return const TailspacePoolsPage();
+      return TailspacePoolsPage(initialQuery: widget.search?.name ?? '');
     }
     if (isPixivHost(client.host)) {
       // Pixiv Collections are synthetic pools: the Pools page
@@ -103,7 +105,9 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
           actions: [ContextDrawerButton()],
         ),
         drawer: const RouterDrawer(),
-        body: LimitedWidthLayout(child: const PixivCollectionsPage()),
+        body: LimitedWidthLayout(
+          child: PixivCollectionsPage(initialQuery: widget.search?.name ?? ''),
+        ),
       );
     }
     if (isFurAffinityHost(client.host)) {
@@ -133,7 +137,9 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
           actions: [ContextDrawerButton()],
         ),
         drawer: const RouterDrawer(),
-        body: LimitedWidthLayout(child: const WildDreamPoolsPage()),
+        body: LimitedWidthLayout(
+          child: WildDreamPoolsPage(initialQuery: widget.search?.name ?? ''),
+        ),
       );
     }
     if (isFListHost(client.host)) {
@@ -146,7 +152,9 @@ class _PoolsPageState extends State<PoolsPage> with RouterDrawerEntryWidget {
           actions: [ContextDrawerButton()],
         ),
         drawer: const RouterDrawer(),
-        body: LimitedWidthLayout(child: const FListPoolsPage()),
+        body: LimitedWidthLayout(
+          child: FListPoolsPage(initialQuery: widget.search?.name ?? ''),
+        ),
       );
     }
     if (isSoFurryHost(client.host)) {

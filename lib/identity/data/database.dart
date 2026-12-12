@@ -155,17 +155,35 @@ class IdentityRepository extends DatabaseAccessor<GeneratedDatabase>
       return item;
     }
     final List<Identity> all = await select(identitiesTable).get();
-    for (final Identity other in all) {
-      if (!_isPixivFamilyIdentityHost(other.host) ||
-          !hasPixivFamilySession(other.headers, other.host)) {
-        continue;
-      }
+    // Prefer a sibling whose jar actually holds THIS host's
+    // session: a Pixiv-only jar has no BOOTH plaza cookie and
+    // inheriting it left BOOTH reading as guest (401).
+    final List<Identity> siblings = [
+      ...all.where(
+        (other) =>
+            _isPixivFamilyIdentityHost(other.host) &&
+            hasPixivFamilySession(other.headers, item.host),
+      ),
+      ...all.where(
+        (other) =>
+            _isPixivFamilyIdentityHost(other.host) &&
+            hasPixivFamilySession(other.headers, other.host),
+      ),
+    ];
+    for (final Identity other in siblings) {
       final Map<String, String> headers = Map.of(item.headers ?? const {});
       final String? cookie = other.headers?.entries
           .where((entry) => entry.key.toLowerCase() == 'cookie')
           .map((entry) => entry.value)
           .firstOrNull;
-      if (cookie != null) headers['Cookie'] = cookie;
+      final String? merged = mergePixivFamilyCookieHeaders(
+        headers.entries
+            .where((entry) => entry.key.toLowerCase() == 'cookie')
+            .map((entry) => entry.value)
+            .firstOrNull,
+        cookie,
+      );
+      if (merged != null) headers['Cookie'] = merged;
       return IdentityRequest(
         host: item.host,
         username:
@@ -194,8 +212,19 @@ class IdentityRepository extends DatabaseAccessor<GeneratedDatabase>
         continue;
       }
       final Map<String, String> headers = Map.of(other.headers ?? const {});
+      final String? existing = headers.entries
+          .where((entry) => entry.key.toLowerCase() == 'cookie')
+          .map((entry) => entry.value)
+          .firstOrNull;
       headers.removeWhere((key, value) => key.toLowerCase() == 'cookie');
-      if (cookie != null) headers['Cookie'] = cookie;
+      // Merge, never overwrite: a Pixiv-only reconnect jar
+      // carries no BOOTH/FANBOX cookie and verbatim sync
+      // wiped their sessions (§124). A null jar is sign-out
+      // and still clears every sibling.
+      final String? merged = cookie == null
+          ? null
+          : mergePixivFamilyCookieHeaders(existing, cookie);
+      if (merged != null) headers['Cookie'] = merged;
       await (update(identitiesTable)..where((tbl) => tbl.id.equals(other.id)))
           .write(other.copyWith(headers: headers).toInsertable());
     }
@@ -214,9 +243,19 @@ class IdentityRepository extends DatabaseAccessor<GeneratedDatabase>
     for (final Identity other in all) {
       if (other.id != item.id &&
           _isPixivFamilyIdentityHost(other.host) &&
-          hasPixivFamilySession(other.headers, other.host)) {
+          hasPixivFamilySession(other.headers, item.host)) {
         sibling = other;
         break;
+      }
+    }
+    if (sibling == null) {
+      for (final Identity other in all) {
+        if (other.id != item.id &&
+            _isPixivFamilyIdentityHost(other.host) &&
+            hasPixivFamilySession(other.headers, other.host)) {
+          sibling = other;
+          break;
+        }
       }
     }
     // Username healing (§109): a BOOTH/FANBOX identity saved
@@ -253,8 +292,13 @@ class IdentityRepository extends DatabaseAccessor<GeneratedDatabase>
           .firstOrNull;
       if (cookie == null && username == item.username) return item;
       if (cookie != null) {
+        final String? existing = headers.entries
+            .where((entry) => entry.key.toLowerCase() == 'cookie')
+            .map((entry) => entry.value)
+            .firstOrNull;
         headers.removeWhere((key, value) => key.toLowerCase() == 'cookie');
-        headers['Cookie'] = cookie;
+        final String? merged = mergePixivFamilyCookieHeaders(existing, cookie);
+        if (merged != null) headers['Cookie'] = merged;
       }
     }
     final Identity healed = item.copyWith(username: username, headers: headers);

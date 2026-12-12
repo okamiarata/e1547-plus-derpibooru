@@ -230,12 +230,14 @@ class ContentMarks {
   Future<void> toggleElementNsfw(String key) =>
       setElementNsfw(key, !isElementNsfw(key));
 
-  /// Manual NSFW/AI mark on a whole source (Okami 2026-12-12
-  /// §108): only exclusively-NSFW sources (F-List, Pixiv R-18)
-  /// and AI sources (blep.art, Tantabus) are marked
-  /// automatically; any other source shows the mark only when
-  /// the user marks it here. Keyed by host, keeping a path
-  /// suffix so Pixiv general and Pixiv R-18 stay distinct.
+  /// The two source checkboxes (Okami 2026-12-12 §119):
+  /// every source has an NSFW box and an AI box. Defaults
+  /// live with the source classification (NSFW on for
+  /// F-List/Pixiv R-18, AI on for blep.art/Tantabus, neither
+  /// elsewhere); here only the user's explicit override is
+  /// stored, so either box can be switched on or off against
+  /// its default. Keyed by host, keeping a path suffix so
+  /// Pixiv general and Pixiv R-18 stay distinct.
   static String sourceMarkKey(String host, {required bool ai}) {
     final Uri? uri = Uri.tryParse(host.trim().toLowerCase());
     String path = uri?.path ?? '';
@@ -244,11 +246,37 @@ class ContentMarks {
     return '${ai ? 'source-ai' : 'source'}:${_hostKey(host)}$path';
   }
 
-  bool isSourceMarked(String host, {required bool ai}) =>
-      isElementNsfw(sourceMarkKey(host, ai: ai));
+  /// Explicit-off override key, the counterpart of
+  /// [sourceMarkKey] for unchecking a default-on box.
+  static String sourceUnmarkKey(String host, {required bool ai}) {
+    final String key = sourceMarkKey(host, ai: ai);
+    final int split = key.indexOf(':');
+    return '${key.substring(0, split)}-off${key.substring(split)}';
+  }
 
-  Future<void> toggleSourceMark(String host, {required bool ai}) =>
-      toggleElementNsfw(sourceMarkKey(host, ai: ai));
+  /// The user's explicit checkbox state for a source, or
+  /// null when the source default applies.
+  bool? sourceMarkOverride(String host, {required bool ai}) {
+    if (isElementNsfw(sourceMarkKey(host, ai: ai))) return true;
+    if (isElementNsfw(sourceUnmarkKey(host, ai: ai))) return false;
+    return null;
+  }
+
+  Future<void> setSourceMark(
+    String host, {
+    required bool ai,
+    required bool marked,
+  }) async {
+    if (marked) {
+      _nsfwElements.add(sourceMarkKey(host, ai: ai));
+      _nsfwElements.remove(sourceUnmarkKey(host, ai: ai));
+    } else {
+      _nsfwElements.remove(sourceMarkKey(host, ai: ai));
+      _nsfwElements.add(sourceUnmarkKey(host, ai: ai));
+    }
+    version.value++;
+    await _save();
+  }
 
   /// Whether a post's tags/artist carry a mark of [ai] kind on
   /// [host].

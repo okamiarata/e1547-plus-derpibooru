@@ -341,22 +341,11 @@ Future<void> showAddSourceSheet(BuildContext context) {
   final List<SourcePreset> presets = sourcePresets
       .where(
         (preset) =>
-            (settings.aiEnabled.value ||
-                (!isAiSourceHost(preset.host) &&
-                    !ContentMarks.instance.isSourceMarked(
-                      preset.host,
-                      ai: true,
-                    ))) &&
-            // Exclusively-NSFW (F-List, Pixiv R-18) and
-            // manually NSFW-marked sources only appear while
-            // NSFW is on (§108/§111).
-            (!sourceHiddenWhenNsfwOff(
-                  preset.host,
-                  manualNsfw: ContentMarks.instance.isSourceMarked(
-                    preset.host,
-                    ai: false,
-                  ),
-                ) ||
+            (settings.aiEnabled.value || !sourceAiChecked(preset.host)) &&
+            // Sources with the NSFW checkbox on (default or
+            // by hand) only appear while NSFW is on
+            // (§111/§119).
+            (!sourceHiddenWhenNsfwOff(preset.host) ||
                 !settings.hideNsfwPublished.value),
       )
       .toList();
@@ -391,17 +380,7 @@ Future<void> showAddSourceSheet(BuildContext context) {
                       overflow: TextOverflow.ellipsis,
                     ),
                     Text(
-                      sourceDefaultClassLabel(
-                        preset.host,
-                        manualNsfw: ContentMarks.instance.isSourceMarked(
-                          preset.host,
-                          ai: false,
-                        ),
-                        manualAi: ContentMarks.instance.isSourceMarked(
-                          preset.host,
-                          ai: true,
-                        ),
-                      ),
+                      sourceDefaultClassLabel(preset.host),
                       style: Theme.of(sheetContext).textTheme.labelSmall
                           ?.copyWith(
                             color: Theme.of(sheetContext).colorScheme.primary,
@@ -539,19 +518,8 @@ class IdentitySwitcherSheet extends StatelessWidget {
     final List<Identity> visible = identities
         .where(
           (identity) =>
-              (settings.aiEnabled.value ||
-                  (!isAiSourceHost(identity.host) &&
-                      !ContentMarks.instance.isSourceMarked(
-                        identity.host,
-                        ai: true,
-                      ))) &&
-              (!sourceHiddenWhenNsfwOff(
-                    identity.host,
-                    manualNsfw: ContentMarks.instance.isSourceMarked(
-                      identity.host,
-                      ai: false,
-                    ),
-                  ) ||
+              (settings.aiEnabled.value || !sourceAiChecked(identity.host)) &&
+              (!sourceHiddenWhenNsfwOff(identity.host) ||
                   !settings.hideNsfwPublished.value),
         )
         .toList();
@@ -604,17 +572,7 @@ class IdentitySwitcherSheet extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
           ),
           Text(
-            sourceDefaultClassLabel(
-              identity.host,
-              manualNsfw: ContentMarks.instance.isSourceMarked(
-                identity.host,
-                ai: false,
-              ),
-              manualAi: ContentMarks.instance.isSourceMarked(
-                identity.host,
-                ai: true,
-              ),
-            ),
+            sourceDefaultClassLabel(identity.host),
             style: Theme.of(context).textTheme.labelSmall?.copyWith(
               color: Theme.of(context).colorScheme.primary,
               fontWeight: FontWeight.bold,

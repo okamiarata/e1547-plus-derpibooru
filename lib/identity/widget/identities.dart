@@ -45,40 +45,27 @@ class IdentitiesPage extends StatelessWidget {
                       ),
                     ),
                   ),
-                  // Manual source marks (§108): automatic NSFW is
-                  // only F-List/Pixiv R-18 and automatic AI only
-                  // blep.art/Tantabus; anything else is marked
-                  // here by the user.
-                  if (!isNsfwClassifiedSourceHost(identity.host))
-                    PopupMenuTile(
-                      title:
-                          ContentMarks.instance.isSourceMarked(
-                            identity.host,
-                            ai: false,
-                          )
-                          ? 'Unmark source NSFW'
-                          : 'Mark source NSFW',
-                      icon: Icons.explicit,
-                      value: () => ContentMarks.instance.toggleSourceMark(
-                        identity.host,
-                        ai: false,
-                      ),
+                  // The two source checkboxes (§119): NSFW
+                  // and AI, defaults by source, either one
+                  // switchable by hand.
+                  CheckedPopupMenuItem<VoidCallback>(
+                    checked: sourceNsfwChecked(identity.host),
+                    value: () => ContentMarks.instance.setSourceMark(
+                      identity.host,
+                      ai: false,
+                      marked: !sourceNsfwChecked(identity.host),
                     ),
-                  if (!isAiSourceHost(identity.host))
-                    PopupMenuTile(
-                      title:
-                          ContentMarks.instance.isSourceMarked(
-                            identity.host,
-                            ai: true,
-                          )
-                          ? 'Unmark source AI'
-                          : 'Mark source AI',
-                      icon: Icons.smart_toy,
-                      value: () => ContentMarks.instance.toggleSourceMark(
-                        identity.host,
-                        ai: true,
-                      ),
+                    child: const Text('NSFW'),
+                  ),
+                  CheckedPopupMenuItem<VoidCallback>(
+                    checked: sourceAiChecked(identity.host),
+                    value: () => ContentMarks.instance.setSourceMark(
+                      identity.host,
+                      ai: true,
+                      marked: !sourceAiChecked(identity.host),
                     ),
+                    child: const Text('AI'),
+                  ),
                   PopupMenuTile(
                     title: 'Remove',
                     icon: Icons.delete,
@@ -197,89 +184,72 @@ class AccountsCategoryList extends StatelessWidget {
 
   final List<Identity> identities;
 
-  /// Global NSFW switch off (§111): exclusively-NSFW and
-  /// manually NSFW-marked sources are hidden here too.
-  /// Accounts are kept; they reappear with NSFW on.
+  /// Global NSFW switch off (§111): sources with the NSFW
+  /// checkbox on are hidden here too. Accounts are kept;
+  /// they reappear with NSFW on.
   final bool hideNsfwSources;
   final Widget Function(BuildContext context, Identity identity) tileBuilder;
 
   @override
   Widget build(BuildContext context) {
-    final List<Identity> visible = hideNsfwSources
-        ? identities
-              .where(
-                (identity) => !sourceHiddenWhenNsfwOff(
-                  identity.host,
-                  manualNsfw: ContentMarks.instance.isSourceMarked(
-                    identity.host,
-                    ai: false,
-                  ),
-                ),
-              )
-              .toList()
-        : identities;
-    final grouped = groupIdentitiesByCategory(visible);
     return ValueListenableBuilder<int>(
       valueListenable: ContentMarks.instance.version,
-      builder: (context, _, _) => Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-            child: Text(
-              'Accounts',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-          ),
-          for (final MapEntry(key: category, value: hosts)
-              in grouped.entries) ...[
+      builder: (context, _, _) {
+        final List<Identity> visible = hideNsfwSources
+            ? identities
+                  .where((identity) => !sourceHiddenWhenNsfwOff(identity.host))
+                  .toList()
+            : identities;
+        final grouped = groupIdentitiesByCategory(visible);
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 20, 16, 2),
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
               child: Text(
-                category.label,
-                style: Theme.of(context).textTheme.titleMedium,
+                'Accounts',
+                style: Theme.of(context).textTheme.titleLarge,
               ),
             ),
-            for (final MapEntry(key: host, value: group) in hosts.entries) ...[
+            for (final MapEntry(key: category, value: hosts)
+                in grouped.entries) ...[
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      linkToDisplay(host),
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                        color: Theme.of(context).colorScheme.primary,
-                      ),
-                    ),
-                    if (sourceMarksLabel(
-                          host,
-                          manualNsfw: ContentMarks.instance.isSourceMarked(
-                            host,
-                            ai: false,
-                          ),
-                          manualAi: ContentMarks.instance.isSourceMarked(
-                            host,
-                            ai: true,
-                          ),
-                        )
-                        case final String marks)
+                padding: const EdgeInsets.fromLTRB(16, 20, 16, 2),
+                child: Text(
+                  category.label,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
+              for (final MapEntry(key: host, value: group)
+                  in hosts.entries) ...[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
                       Text(
-                        marks,
+                        linkToDisplay(host),
+                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                          color: Theme.of(context).colorScheme.primary,
+                        ),
+                      ),
+                      Text(
+                        sourceMarksLabel(host),
                         style: Theme.of(context).textTheme.labelSmall?.copyWith(
                           color: Theme.of(context).colorScheme.primary,
                           fontWeight: FontWeight.bold,
                         ),
                       ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-              for (final identity in group) tileBuilder(context, identity),
+                for (final identity in group) tileBuilder(context, identity),
+              ],
             ],
           ],
-        ],
-      ),
+        );
+      },
     );
   }
 }

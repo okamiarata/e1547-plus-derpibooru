@@ -1518,13 +1518,7 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
                 // sync reports its source the same way.
                 for (final SourcePreset preset in sourcePresets.where(
                   (preset) =>
-                      !sourceHiddenWhenNsfwOff(
-                        preset.host,
-                        manualNsfw: ContentMarks.instance.isSourceMarked(
-                          preset.host,
-                          ai: false,
-                        ),
-                      ) ||
+                      !sourceHiddenWhenNsfwOff(preset.host) ||
                       !context.read<Settings>().hideNsfwPublished.value,
                 ))
                   DropdownMenuItem(

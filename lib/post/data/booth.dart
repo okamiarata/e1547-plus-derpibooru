@@ -912,6 +912,72 @@ User? boothUserFromShopHtml(String html, {required String shop}) {
   );
 }
 
+/// Shop profile with the §95 WebView fallback, and the
+/// signed-in user's own profile even without a shop: the
+/// BOOTH username (§109) is the Pixiv account name, which
+/// may have no shop/items, and opening it answered
+/// "Failed to load user" (phone 2026-12-12). [own] returns
+/// a readable own-account profile instead of an error.
+Future<User?> boothShopUser(
+  Dio dio, {
+  required String shop,
+  bool own = false,
+  CancelToken? cancelToken,
+}) async {
+  try {
+    final String html = await boothHtmlGet(
+      dio,
+      boothShopItemsUrl(shop),
+      cancelToken: cancelToken,
+    );
+    final User? user = boothUserFromShopHtml(html, shop: shop);
+    if (user != null) return user;
+  } on Object {
+    // Fall through to the WebView / own profile below.
+  }
+  final WebsiteDocumentReader? reader = websiteDocumentReader;
+  if (reader != null) {
+    try {
+      final String html = await reader(
+        host: '$shop.booth.pm',
+        url: boothShopItemsUrl(shop),
+      );
+      final User? user = boothUserFromShopHtml(html, shop: shop);
+      if (user != null) return user;
+    } on Object {
+      // Honest error / own profile below.
+    }
+  }
+  if (!own) return null;
+  return User(
+    id: 0,
+    name: shop,
+    avatarId: null,
+    about: UserAbout(
+      bio: 'BOOTH account\n${boothShopUrl(shop)}',
+      comission: null,
+    ),
+    stats: const UserStats(
+      createdAt: null,
+      levelString: 'BOOTH account',
+      favoriteCount: null,
+      postUpdateCount: null,
+      postUploadCount: null,
+      forumPostCount: null,
+      commentCount: null,
+      poolUpdateCount: null,
+      artistUpdateCount: null,
+      wikiUpdateCount: null,
+      noteUpdateCount: null,
+      uploadKarma: null,
+      uploadSlots: null,
+      positiveFeedbackCount: null,
+      neutralFeedbackCount: null,
+      negativeFeedbackCount: null,
+    ),
+  );
+}
+
 bool isBoothPartialPost(Post post) =>
     post.createdAt.millisecondsSinceEpoch == 0 && post.width == 0;
 

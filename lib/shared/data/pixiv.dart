@@ -361,6 +361,24 @@ Map<String, String> _parseCookieHeader(String? header) {
   return result;
 }
 
+/// Union of two family jars, [incoming] winning per cookie
+/// name; empty incoming values never erase a stored cookie.
+/// A Pixiv-only reconnect harvests no BOOTH/FANBOX cookie,
+/// and propagating that jar verbatim wiped the BOOTH plaza
+/// session off the BOOTH identity (phone 2026-12-12:
+/// Favorites 401 right after §95/§109). Each service's own
+/// session survives a sibling's reconnect.
+String? mergePixivFamilyCookieHeaders(String? existing, String? incoming) {
+  final Map<String, String> jar = _parseCookieHeader(existing);
+  for (final MapEntry<String, String> entry in _parseCookieHeader(
+    incoming,
+  ).entries) {
+    if (entry.value.isNotEmpty) jar[entry.key] = entry.value;
+  }
+  if (jar.isEmpty) return null;
+  return jar.entries.map((entry) => '${entry.key}=${entry.value}').join('; ');
+}
+
 String? _storedCookieHeader(Map<String, String>? headers) {
   if (headers == null) return null;
   for (final MapEntry<String, String> entry in headers.entries) {

@@ -576,7 +576,11 @@ final List<RouterDrawerDestination> rootDestintations = [
     builder: (context) => const NsfwSectionPage(mode: 'Feeds'),
     unique: true,
     group: _drawerFeedsGroup,
-    visible: _visibleInFeeds,
+    // NSFW off: the NSFW section entry does not appear
+    // (Okami 2026-12-12 §130).
+    visible: (context) =>
+        _visibleInFeeds(context) &&
+        !context.watch<Settings>().hideNsfwPublished.value,
   ),
   NamedRouterDrawerDestination(
     path: '/feeds/news',

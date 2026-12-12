@@ -871,7 +871,7 @@ Future<String> wildDreamHtmlGet(
   }
   throw WildDreamException(
     'WildDream did not answer (${failures.join('; ')}). '
-    '$wildDreamUnavailableHelp',
+    'Check your connection and try again.',
     statusCode: lastStatus,
   );
 }
@@ -916,7 +916,8 @@ Future<void> wildDreamSetFavorite(
       if (e.type == DioExceptionType.cancel) rethrow;
       throw WildDreamException(
         'WildDream did not answer the favorite toggle '
-        '(${e.message ?? e.type.name}). $wildDreamUnavailableHelp',
+        '(${e.message ?? e.type.name}). '
+        'Check your connection and try again.',
         statusCode: e.response?.statusCode,
       );
     }

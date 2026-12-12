@@ -81,4 +81,38 @@ void main() {
     expect(find.text('Sexual details text.'), findsOneWidget);
     expect(find.text('RP preferences text.'), findsNothing);
   });
+
+  // Okami 2026-12-12 §130: NSFW off hides the NSFW column
+  // button entirely; Profile/Roleplay stay.
+  testWidgets('NSFW off hides the NSFW column button', (tester) async {
+    tester.view.physicalSize = const Size(800, 3200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(() => env.settings.hideNsfwPublished.value = false);
+    await tester.pumpWidget(
+      env.app(
+        CharacterDetailPage(characterId: characterId),
+        providers: [
+          Provider<AppStorage>.value(value: storage),
+          ChangeNotifierProvider<RouterDrawerController>.value(
+            value: RouterDrawerController(destinations: const []),
+          ),
+        ],
+      ),
+    );
+    await env.settle(tester, animating: true);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('NSFW'), findsOneWidget);
+
+    env.settings.hideNsfwPublished.value = true;
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('NSFW'), findsNothing);
+    expect(find.text('Profile'), findsOneWidget);
+    expect(find.text('Roleplay'), findsOneWidget);
+    expect(find.text('Profile text.'), findsOneWidget);
+
+    env.settings.hideNsfwPublished.value = false;
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('NSFW'), findsOneWidget);
+  });
 }

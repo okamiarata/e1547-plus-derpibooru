@@ -9,6 +9,15 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart' as urls;
 
+/// Whether a post-list error paints its banner: only when
+/// there is no content on screen to show instead (Okami,
+/// 2026-12-12). A background leg failing over loaded posts
+/// stays silent; pull-to-refresh notes a failed refresh.
+bool postListShowsErrorBanner({
+  required bool hasPosts,
+  required Object? error,
+}) => !hasPosts && error != null;
+
 class PostList extends StatelessWidget {
   const PostList({super.key, this.displayType});
 
@@ -16,131 +25,152 @@ class PostList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => PostPageQueryBuilder(
-    builder: (context, state, query) => PullToRefresh.noted(
-      onRefresh: () async {
-        final List<int>? before = query.state.data?.pages.firstOrNull;
-        await query.invalidate();
-        if (query.state.isError) return const RefreshNote('Failed to refresh');
-        if (before != null &&
-            listEquals(before, query.state.data?.pages.firstOrNull)) {
-          return const RefreshNote('Up to date');
-        }
-        return null;
-      },
-      child: CustomScrollView(
-        primary: true,
-        slivers: [
-          // A FurAffinity load that failed on a Cloudflare challenge
-          // is not a plain fetch failure: the stored clearance is
-          // stale, and only a fresh browser sign-in mints a new
-          // one. Offer it here, in place, instead of the bare
-          // "Failed to load posts" below.
-          if (state.error is BlueskyGuestSearchException ||
-              state.error is BlueskySessionExpiredException)
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                child: _BlueskySignInBanner(
-                  expired: state.error is BlueskySessionExpiredException,
-                  onSignedIn: () => query.invalidate(),
+    builder: (context, state, query) {
+      // A background leg failing (next page, refresh, one
+      // host of a fallback pair) must not paint an error
+      // banner over posts already on screen (Okami,
+      // 2026-12-12: WildDream Favorites loaded fine under a
+      // "did not answer" banner). Error banners show only
+      // when there is no content to show; pull-to-refresh
+      // already notes a failed refresh.
+      final bool hasPosts =
+          state.data?.pages.any((page) => page.isNotEmpty) ?? false;
+      final bool showErrorBanner = postListShowsErrorBanner(
+        hasPosts: hasPosts,
+        error: state.error,
+      );
+      return PullToRefresh.noted(
+        onRefresh: () async {
+          final List<int>? before = query.state.data?.pages.firstOrNull;
+          await query.invalidate();
+          if (query.state.isError)
+            return const RefreshNote('Failed to refresh');
+          if (before != null &&
+              listEquals(before, query.state.data?.pages.firstOrNull)) {
+            return const RefreshNote('Up to date');
+          }
+          return null;
+        },
+        child: CustomScrollView(
+          primary: true,
+          slivers: [
+            // A FurAffinity load that failed on a Cloudflare challenge
+            // is not a plain fetch failure: the stored clearance is
+            // stale, and only a fresh browser sign-in mints a new
+            // one. Offer it here, in place, instead of the bare
+            // "Failed to load posts" below.
+            if (showErrorBanner &&
+                (state.error is BlueskyGuestSearchException ||
+                    state.error is BlueskySessionExpiredException))
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                  child: _BlueskySignInBanner(
+                    expired: state.error is BlueskySessionExpiredException,
+                    onSignedIn: () => query.invalidate(),
+                  ),
                 ),
               ),
-            ),
-          if (state.error is FurAffinityChallengeException ||
-              state.error is PixivChallengeException)
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                child: _FurAffinityChallengeBanner(
-                  pixiv: state.error is PixivChallengeException,
-                  diagnostic: state.error is PixivChallengeException
-                      ? (state.error! as PixivChallengeException).diagnostic
-                      : null,
-                  onSignedIn: () => query.invalidate(),
+            if (showErrorBanner &&
+                (state.error is FurAffinityChallengeException ||
+                    state.error is PixivChallengeException))
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                  child: _FurAffinityChallengeBanner(
+                    pixiv: state.error is PixivChallengeException,
+                    diagnostic: state.error is PixivChallengeException
+                        ? (state.error! as PixivChallengeException).diagnostic
+                        : null,
+                    onSignedIn: () => query.invalidate(),
+                  ),
                 ),
               ),
-            ),
-          if (state.error is TwitterNitterFailoverException &&
-              (state.error! as TwitterNitterFailoverException)
-                  .challengedInstances
-                  .isNotEmpty &&
-              !philomenaDesktopWebView)
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                child: _NitterChallengeBanner(
-                  instance: (state.error! as TwitterNitterFailoverException)
-                      .challengedInstances
-                      .first,
-                  onResolved: () => query.invalidate(),
+            if (showErrorBanner &&
+                state.error is TwitterNitterFailoverException &&
+                (state.error! as TwitterNitterFailoverException)
+                    .challengedInstances
+                    .isNotEmpty &&
+                !philomenaDesktopWebView)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                  child: _NitterChallengeBanner(
+                    instance: (state.error! as TwitterNitterFailoverException)
+                        .challengedInstances
+                        .first,
+                    onResolved: () => query.invalidate(),
+                  ),
                 ),
               ),
-            ),
-          if (state.error is BoothException &&
-              isBoothHost(context.read<IdentityClient>().identity.host))
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                child: Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Text(_readablePostError(state.error)!),
-                        const SizedBox(height: 12),
-                        FilledButton.icon(
-                          onPressed: () async {
-                            final Identity identity = context
-                                .read<IdentityClient>()
-                                .identity;
-                            await Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (context) =>
-                                    hostSessionCapturePage(context, identity),
-                              ),
-                            );
-                            await query.invalidate();
-                          },
-                          icon: const Icon(Icons.add),
-                          label: const Text('Reconnect BOOTH session'),
-                        ),
-                      ],
+            if (showErrorBanner &&
+                state.error is BoothException &&
+                isBoothHost(context.read<IdentityClient>().identity.host))
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                  child: Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(_readablePostError(state.error)!),
+                          const SizedBox(height: 12),
+                          FilledButton.icon(
+                            onPressed: () async {
+                              final Identity identity = context
+                                  .read<IdentityClient>()
+                                  .identity;
+                              await Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (context) =>
+                                      hostSessionCapturePage(context, identity),
+                                ),
+                              );
+                              await query.invalidate();
+                            },
+                            icon: const Icon(Icons.add),
+                            label: const Text('Reconnect BOOTH session'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              )
+            else if (showErrorBanner &&
+                state.error is CustomHostException &&
+                isFurTrackHost(context.read<IdentityClient>().identity.host))
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                  child: _FurTrackActionBanner(
+                    message: _readablePostError(state.error)!,
+                    onChanged: () => query.invalidate(),
+                  ),
+                ),
+              )
+            else if (showErrorBanner && _readablePostError(state.error) != null)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                  child: Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Text(_readablePostError(state.error)!),
                     ),
                   ),
                 ),
               ),
-            )
-          else if (state.error is CustomHostException &&
-              isFurTrackHost(context.read<IdentityClient>().identity.host))
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                child: _FurTrackActionBanner(
-                  message: _readablePostError(state.error)!,
-                  onChanged: () => query.invalidate(),
-                ),
-              ),
-            )
-          else if (_readablePostError(state.error) != null)
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                child: Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Text(_readablePostError(state.error)!),
-                  ),
-                ),
-              ),
+            SliverPadding(
+              padding: defaultActionListPadding,
+              sliver: SliverPostList(displayType: displayType),
             ),
-          SliverPadding(
-            padding: defaultActionListPadding,
-            sliver: SliverPostList(displayType: displayType),
-          ),
-        ],
-      ),
-    ),
+          ],
+        ),
+      );
+    },
   );
 }
 
@@ -652,16 +682,15 @@ class _PostLateralReaderState extends State<_PostLateralReader> {
               widget.fetchNextPage();
             }
           },
-          itemBuilder: (context, i) => Center(
-            child: SingleChildScrollView(
-              child: PostComicTile(post: widget.posts[i]),
-            ),
+          itemBuilder: (context, i) => LateralComicPage(
+            pageKey: widget.posts[i].id,
+            child: PostComicTile(post: widget.posts[i]),
           ),
         ),
         Positioned(
           right: 12,
           bottom: 12,
-          child: Chip(label: Text('${index + 1} / ${widget.posts.length}')),
+          child: LateralPageCounter(index: index, count: widget.posts.length),
         ),
       ],
     );

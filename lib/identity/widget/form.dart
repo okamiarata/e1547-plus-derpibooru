@@ -797,13 +797,7 @@ class _SourcePresetPicker extends StatelessWidget {
             items: [
               for (final SourcePreset preset in sourcePresets.where(
                 (preset) =>
-                    !sourceHiddenWhenNsfwOff(
-                      preset.host,
-                      manualNsfw: ContentMarks.instance.isSourceMarked(
-                        preset.host,
-                        ai: false,
-                      ),
-                    ) ||
+                    !sourceHiddenWhenNsfwOff(preset.host) ||
                     !context.read<Settings>().hideNsfwPublished.value,
               ))
                 DropdownMenuItem<Object>(
@@ -811,7 +805,7 @@ class _SourcePresetPicker extends StatelessWidget {
                   child: Text(
                     '${preset.name} · '
                     '${sourceCategoryForHost(preset.host).label} · '
-                    '${sourceDefaultClassLabel(preset.host, manualNsfw: ContentMarks.instance.isSourceMarked(preset.host, ai: false), manualAi: ContentMarks.instance.isSourceMarked(preset.host, ai: true))}',
+                    '${sourceDefaultClassLabel(preset.host)}',
                   ),
                 ),
               const DropdownMenuItem<Object>(

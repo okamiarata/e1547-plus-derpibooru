@@ -9,6 +9,7 @@ import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/data/tag_sync.dart';
 import 'package:e1547/traits/traits.dart';
+import 'package:e1547/user/user.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -483,6 +484,53 @@ void main() {
     final List<Post> posts = await boothWishListPosts(dio, page: 1);
     expect(posts.single.id, 222);
     expect(posts.single.isFavorited, isTrue);
+  });
+
+  test('Pixiv-only reconnect does not wipe BOOTH session (§124)', () async {
+    final AppDatabase db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final IdentityRepository repo = IdentityRepository(db);
+    final Identity booth = await repo.add(
+      const IdentityRequest(
+        host: 'https://booth.pm',
+        username: 'okamiarata',
+        headers: {'Cookie': '_plaza_session_nktz7u=z; FANBOXSESSID=y'},
+      ),
+    );
+    final Identity pixiv = await repo.add(
+      const IdentityRequest(
+        host: 'https://www.pixiv.net',
+        username: 'okamiarata',
+        headers: {'Cookie': 'PHPSESSID=1_x'},
+      ),
+    );
+    // Reconnect Pixiv alone: its jar has no BOOTH cookie.
+    await repo.replace(pixiv.copyWith(headers: {'Cookie': 'PHPSESSID=1_new'}));
+    final Identity healed = await repo.healPixivFamilySession(booth);
+    expect(hasPixivFamilySession(healed.headers, 'booth.pm'), isTrue);
+    expect(
+      pixivFamilyCookieHeader(healed.headers, 'booth.pm'),
+      contains('_plaza_session_nktz7u=z'),
+    );
+    expect(
+      mergePixivFamilyCookieHeaders('_plaza_session_nktz7u=z', 'PHPSESSID=p'),
+      contains('_plaza_session_nktz7u=z'),
+    );
+  });
+
+  test('own BOOTH profile without shop still loads (§124)', () async {
+    final _FakeAdapter adapter = _FakeAdapter([
+      ((options) => true, (_) => _html('not found', status: 404)),
+    ]);
+    final Dio dio = Dio(BaseOptions(baseUrl: 'https://booth.pm'))
+      ..httpClientAdapter = adapter;
+    final WebsiteDocumentReader? previous = websiteDocumentReader;
+    websiteDocumentReader = null;
+    addTearDown(() => websiteDocumentReader = previous);
+    final User? own = await boothShopUser(dio, shop: 'okamiarata', own: true);
+    expect(own?.name, 'okamiarata');
+    expect(own?.stats?.levelString, 'BOOTH account');
+    expect(await boothShopUser(dio, shop: 'okamiarata'), isNull);
   });
 
   test('multi-image item is a pool of its images', () {

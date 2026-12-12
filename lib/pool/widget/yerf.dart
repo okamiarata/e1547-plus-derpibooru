@@ -13,7 +13,9 @@ import 'package:flutter/material.dart';
 /// page 1 — the artist index serves neither, and reading
 /// 600 galleries up front would hammer the archive.
 class YerfPoolsPage extends StatefulWidget {
-  const YerfPoolsPage({super.key});
+  const YerfPoolsPage({super.key, this.initialQuery = ''});
+
+  final String initialQuery;
 
   @override
   State<YerfPoolsPage> createState() => _YerfPoolsPageState();
@@ -23,10 +25,14 @@ class _YerfPoolsPageState extends State<YerfPoolsPage> {
   Client? _client;
   Future<List<YerfArtist>>? _future;
   CancelToken? _cancelToken;
-  String _query = '';
+  late String _query = widget.initialQuery;
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initialQuery,
+  );
 
   @override
   void dispose() {
+    _controller.dispose();
     _cancelToken?.cancel('Yerf pools closed.');
     super.dispose();
   }
@@ -58,6 +64,7 @@ class _YerfPoolsPageState extends State<YerfPoolsPage> {
         Padding(
           padding: defaultActionListPadding,
           child: TextField(
+            controller: _controller,
             decoration: const InputDecoration(
               prefixIcon: Icon(Icons.search),
               hintText: 'Search artists',
