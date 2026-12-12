@@ -257,6 +257,12 @@ Future<JournalBlock?> _pickBlockOfType(
     case JournalBlockType.comic:
       final CreatorComic? comic = await _showComicPickerDialog(context);
       return comic == null ? null : JournalBlock.comic(comic.id, comic.scope);
+    case JournalBlockType.material:
+    case JournalBlockType.template:
+    case JournalBlockType.work:
+    case JournalBlockType.manual:
+      final int? id = await _showCreatorItemPickerDialog(context, type);
+      return id == null ? null : JournalBlock.creatorItem(type, id);
     case JournalBlockType.video:
       return _showAddVideoDialog(context);
     case JournalBlockType.music:
@@ -282,6 +288,10 @@ IconData _blockIcon(JournalBlockType type) => switch (type) {
   JournalBlockType.context => Icons.menu_book,
   JournalBlockType.folder => Icons.folder_outlined,
   JournalBlockType.comic => Icons.auto_stories,
+  JournalBlockType.material => Icons.inventory_2_outlined,
+  JournalBlockType.template => Icons.description_outlined,
+  JournalBlockType.work => Icons.assignment_outlined,
+  JournalBlockType.manual => Icons.palette_outlined,
   JournalBlockType.video => Icons.videocam,
   JournalBlockType.music => Icons.music_note,
   JournalBlockType.link => Icons.link,
@@ -450,39 +460,99 @@ class _BlockRow extends StatelessWidget {
           onChanged: onBlockChanged,
         );
       case JournalBlockType.character:
-        return _LinkedBlockEditor(
+        return _CoverLinkedBlockEditor(
           label: 'Character',
           icon: Icons.person,
           block: block,
           enabled: enabled,
           titleFuture: _characterName(context, block.characterId),
+          coverFuture: _characterCover(context, block.characterId),
+          onCaptionChanged: onCaptionChanged,
+          onPreviewTap: block.characterId == null
+              ? null
+              : () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) =>
+                        CharacterDetailPage(characterId: block.characterId!),
+                  ),
+                ),
         );
       case JournalBlockType.post:
-        return _LinkedBlockEditor(
+        return _CoverLinkedBlockEditor(
           label: 'Post',
           icon: Icons.photo,
           block: block,
           enabled: enabled,
-          titleFuture: Future.value(block.postUrl ?? ''),
+          titleFuture: Future.value(
+            linkHost(block.postUrl ?? '').isEmpty
+                ? (block.postUrl ?? '')
+                : linkHost(block.postUrl ?? ''),
+          ),
+          coverFuture: Future.value(
+            (block.postUrl ?? '').isEmpty
+                ? null
+                : CoverImage(
+                    image: NoteImage.post(block.postUrl!),
+                    interactive: false,
+                  ),
+          ),
+          onCaptionChanged: onCaptionChanged,
+          onPreviewTap: (block.postUrl ?? '').isEmpty
+              ? null
+              : () => openInlineLink(context, block.postUrl!),
         );
       case JournalBlockType.reference:
-        return _LinkedBlockEditor(
+        return _CoverLinkedBlockEditor(
           label: 'Reference',
           icon: Icons.bookmark,
           block: block,
           enabled: enabled,
           titleFuture: _referenceTitle(context, block.referenceId),
+          coverFuture: _referenceCover(context, block.referenceId),
+          onCaptionChanged: onCaptionChanged,
+          onPreviewTap: block.referenceId == null
+              ? null
+              : () async {
+                  final StudioReference? reference = await _repoOf(
+                    context,
+                  ).getReference(block.referenceId!);
+                  if (reference == null || !context.mounted) return;
+                  await Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => ReferenceViewerPage(reference: reference),
+                    ),
+                  );
+                },
         );
       case JournalBlockType.folder:
-        return _LinkedBlockEditor(
+        return _CoverLinkedBlockEditor(
           label: 'Folder',
           icon: Icons.folder_outlined,
           block: block,
           enabled: enabled,
           titleFuture: _folderTitle(block.folderId),
+          coverFuture: _folderCover(block.folderId),
+          onCaptionChanged: onCaptionChanged,
+          onPreviewTap: block.folderId == null
+              ? null
+              : () async {
+                  final SectionFolder? folder = await SectionFoldersStore.byId(
+                    block.folderId!,
+                  );
+                  if (folder == null || !context.mounted) return;
+                  await Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => SectionFoldersPage(
+                        section: folder.section,
+                        label: folder.title,
+                        parentId: folder.id,
+                      ),
+                    ),
+                  );
+                },
         );
       case JournalBlockType.comic:
-        return _LinkedBlockEditor(
+        return _CoverLinkedBlockEditor(
           label: block.comicScope == 'fiction'
               ? 'Comic — Fiction'
               : 'Comic — Creator',
@@ -490,14 +560,53 @@ class _BlockRow extends StatelessWidget {
           block: block,
           enabled: enabled,
           titleFuture: _comicTitle(block.comicId),
+          coverFuture: _comicCover(block.comicId),
+          onCaptionChanged: onCaptionChanged,
+          onPreviewTap: block.comicId == null
+              ? null
+              : () async {
+                  final CreatorComic? comic = (await CreatorComicsStore.all())
+                      .where((candidate) => candidate.id == block.comicId)
+                      .firstOrNull;
+                  if (comic == null || !context.mounted) return;
+                  await Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => CreatorComicReaderPage(comic: comic),
+                    ),
+                  );
+                },
+        );
+      case JournalBlockType.material:
+      case JournalBlockType.template:
+      case JournalBlockType.work:
+      case JournalBlockType.manual:
+        return _CoverLinkedBlockEditor(
+          label: block.type.label,
+          icon: _blockIcon(block.type),
+          block: block,
+          enabled: enabled,
+          titleFuture: _creatorItemTitle(context, block),
+          coverFuture: _creatorItemCover(context, block),
+          onCaptionChanged: onCaptionChanged,
+          onPreviewTap: () => _openCreatorItem(context, block),
         );
       case JournalBlockType.context:
-        return _LinkedBlockEditor(
+        return _CoverLinkedBlockEditor(
           label: 'Context — Lore / Wiki',
           icon: Icons.menu_book,
           block: block,
           enabled: enabled,
           titleFuture: _loreTitle(context, block.loreEntryId),
+          coverFuture: _loreCover(context, block.loreEntryId),
+          onCaptionChanged: onCaptionChanged,
+          onPreviewTap: block.loreEntryId == null
+              ? null
+              : () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) =>
+                        LoreEntryDetailPage(entryId: block.loreEntryId!),
+                  ),
+                ),
         );
       case JournalBlockType.video:
         return _VideoBlockEditor(
@@ -513,11 +622,10 @@ class _BlockRow extends StatelessWidget {
           music: true,
         );
       case JournalBlockType.file:
-        return ListTile(
-          leading: const Icon(Icons.attach_file),
-          title: Text(block.fileTitle),
-          subtitle: const Text('Attached file'),
-          contentPadding: EdgeInsets.zero,
+        return _FileBlockEditor(
+          block: block,
+          enabled: enabled,
+          onCaptionChanged: onCaptionChanged,
         );
       case JournalBlockType.link:
         return _LinkBlockEditor(
@@ -636,7 +744,7 @@ class _ImageBlockEditorState extends State<_ImageBlockEditor> {
 /// The editor view of an image-grid block: how many images
 /// it holds, small previews, and an Edit button that reopens
 /// the grid dialog with the current images.
-class _GridBlockEditor extends StatelessWidget {
+class _GridBlockEditor extends StatefulWidget {
   const _GridBlockEditor({
     required this.block,
     required this.enabled,
@@ -650,8 +758,26 @@ class _GridBlockEditor extends StatelessWidget {
   final ValueChanged<JournalBlock> onChanged;
 
   @override
+  State<_GridBlockEditor> createState() => _GridBlockEditorState();
+}
+
+class _GridBlockEditorState extends State<_GridBlockEditor> {
+  late final TextEditingController _captionController = TextEditingController(
+    text: widget.block.blockCaption ?? '',
+  );
+
+  @override
+  void dispose() {
+    _captionController.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final List<JournalBlock> images = block.gridImages;
+    final JournalBlock block = widget.block;
+    final bool enabled = widget.enabled;
+    final ValueChanged<JournalBlock> onChanged = widget.onChanged;
+    final List<JournalBlock> images = block.gridElements;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -661,7 +787,7 @@ class _GridBlockEditor extends StatelessWidget {
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                'Image grid — ${images.length} image${images.length == 1 ? '' : 's'}',
+                'Grid — ${images.length} element${images.length == 1 ? '' : 's'}',
                 style: Theme.of(context).textTheme.titleSmall,
               ),
             ),
@@ -672,7 +798,14 @@ class _GridBlockEditor extends StatelessWidget {
                         context,
                         initial: images,
                       );
-                      if (updated != null) onChanged(updated);
+                      if (updated != null) {
+                        onChanged(
+                          JournalBlock.grid(
+                            updated.gridElements,
+                            caption: block.blockCaption,
+                          ),
+                        );
+                      }
                     }
                   : null,
               icon: const Icon(Icons.edit),
@@ -696,12 +829,40 @@ class _GridBlockEditor extends StatelessWidget {
                   child: Card(
                     clipBehavior: Clip.antiAlias,
                     margin: EdgeInsets.zero,
-                    child: _ImageBlockPreview(block: image),
+                    child: image.type == JournalBlockType.image
+                        ? _ImageBlockPreview(block: image)
+                        : Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(_blockIcon(image.type)),
+                              Text(
+                                image.blockCaption ?? image.type.label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ],
+                          ),
                   ),
                 ),
             ],
           ),
         ],
+        const SizedBox(height: 8),
+        TextField(
+          controller: _captionController,
+          decoration: const InputDecoration(
+            labelText: 'Caption (optional)',
+            border: OutlineInputBorder(),
+          ),
+          enabled: enabled,
+          onChanged: (value) => onChanged(
+            JournalBlock.grid(
+              images,
+              caption: value.trim().isEmpty ? null : value.trim(),
+            ),
+          ),
+        ),
       ],
     );
   }
@@ -740,11 +901,16 @@ class _LinkBlockEditorState extends State<_LinkBlockEditor> {
   late final TextEditingController _descriptionController =
       TextEditingController(text: widget.block.linkDescription ?? '');
 
+  late final TextEditingController _captionController = TextEditingController(
+    text: widget.block.blockCaption ?? '',
+  );
+
   @override
   void dispose() {
     _urlController.dispose();
     _titleController.dispose();
     _descriptionController.dispose();
+    _captionController.dispose();
     super.dispose();
   }
 
@@ -757,6 +923,9 @@ class _LinkBlockEditorState extends State<_LinkBlockEditor> {
         url: url,
         title: title.isEmpty ? null : title,
         description: description.isEmpty ? null : description,
+        caption: _captionController.text.trim().isEmpty
+            ? null
+            : _captionController.text.trim(),
       ),
     );
   }
@@ -777,6 +946,45 @@ class _LinkBlockEditorState extends State<_LinkBlockEditor> {
             ),
           ],
         ),
+        // Real preview (§166): the site's favicon + host, like
+        // the card when reading; tap opens the link.
+        if (_urlController.text.trim().isNotEmpty) ...[
+          const SizedBox(height: 8),
+          InkWell(
+            onTap: () => openInlineLink(context, _urlController.text.trim()),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 48,
+                  height: 48,
+                  child:
+                      usefulPageFaviconUrl(_urlController.text.trim()) == null
+                      ? const Icon(Icons.link, size: 40)
+                      : CachedNetworkImage(
+                          imageUrl: usefulPageFaviconUrl(
+                            _urlController.text.trim(),
+                          )!,
+                          cacheManager: context.read<BaseCacheManager>(),
+                          fit: BoxFit.contain,
+                          errorWidget: (context, url, error) =>
+                              const Icon(Icons.link, size: 40),
+                        ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    linkHost(_urlController.text.trim()).isEmpty
+                        ? _urlController.text.trim()
+                        : linkHost(_urlController.text.trim()),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                const Icon(Icons.open_in_new, size: 18),
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: 8),
         TextField(
           controller: _urlController,
@@ -786,7 +994,10 @@ class _LinkBlockEditorState extends State<_LinkBlockEditor> {
           ),
           keyboardType: TextInputType.url,
           enabled: widget.enabled,
-          onChanged: (_) => _emit(),
+          onChanged: (_) {
+            setState(() {});
+            _emit();
+          },
         ),
         const SizedBox(height: 8),
         TextField(
@@ -806,6 +1017,16 @@ class _LinkBlockEditorState extends State<_LinkBlockEditor> {
             border: OutlineInputBorder(),
           ),
           maxLines: 2,
+          enabled: widget.enabled,
+          onChanged: (_) => _emit(),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _captionController,
+          decoration: const InputDecoration(
+            labelText: 'Caption (optional)',
+            border: OutlineInputBorder(),
+          ),
           enabled: widget.enabled,
           onChanged: (_) => _emit(),
         ),
@@ -929,6 +1150,7 @@ class _TableBlockEditor extends StatelessWidget {
       JournalBlock.table(
         rows,
         hasHeader: hasHeader ?? block.tableHasHeader,
+        caption: block.blockCaption,
         cellSpans: cellSpans,
         cellBlocks: [
           for (int r = 0; r < rows.length; r++)
@@ -1080,6 +1302,25 @@ class _TableBlockEditor extends StatelessWidget {
             ],
           ),
         ),
+        const SizedBox(height: 8),
+        TextFormField(
+          key: const ValueKey('table-caption'),
+          initialValue: block.blockCaption ?? '',
+          decoration: const InputDecoration(
+            labelText: 'Caption (optional)',
+            border: OutlineInputBorder(),
+          ),
+          enabled: enabled,
+          onChanged: (value) => onChanged(
+            JournalBlock.table(
+              rows,
+              hasHeader: block.tableHasHeader,
+              caption: value.trim().isEmpty ? null : value.trim(),
+              cellSpans: block.tableCellSpans,
+              cellBlocks: block.tableCellBlocks,
+            ),
+          ),
+        ),
         const SizedBox(height: 4),
         Wrap(
           spacing: 8,
@@ -1135,6 +1376,10 @@ class _TableCellElements extends StatelessWidget {
     JournalBlockType.context,
     JournalBlockType.folder,
     JournalBlockType.comic,
+    JournalBlockType.material,
+    JournalBlockType.template,
+    JournalBlockType.work,
+    JournalBlockType.manual,
     JournalBlockType.link,
     JournalBlockType.video,
     JournalBlockType.music,
@@ -1154,6 +1399,10 @@ class _TableCellElements extends StatelessWidget {
       JournalBlockType.context => _loreTitle(context, element.loreEntryId),
       JournalBlockType.folder => _folderTitle(element.folderId),
       JournalBlockType.comic => _comicTitle(element.comicId),
+      JournalBlockType.material ||
+      JournalBlockType.template ||
+      JournalBlockType.work ||
+      JournalBlockType.manual => _creatorItemTitle(context, element),
       JournalBlockType.image => Future.value(_blockFileName(element)),
       JournalBlockType.post => Future.value(element.postUrl ?? 'Post'),
       JournalBlockType.link => Future.value(
@@ -1285,7 +1534,7 @@ class _ImageBlockPreview extends StatelessWidget {
         media = FutureBuilder<File?>(
           future: StudioRepository(
             database: context.read<AppStorage>().sqlite,
-          ).localNotesFile(value),
+          ).localBlockImageFile(value),
           builder: (context, snapshot) {
             if (snapshot.connectionState == ConnectionState.waiting) {
               return const Center(child: HexagonalLoadingIndicator());
@@ -1771,54 +2020,441 @@ class _AddVideoDialogState extends State<_AddVideoDialog> {
   }
 }
 
-/// The editor view of a linked block (character, post,
-/// reference, context): the linked item's title, resolved
-/// lazily.
-class _LinkedBlockEditor extends StatelessWidget {
-  const _LinkedBlockEditor({
+/// Editor view of a folder / comic / Creator-item block
+/// (§164): its cover large like an image block (not just an
+/// icon + title), plus an editable caption.
+class _CoverLinkedBlockEditor extends StatefulWidget {
+  const _CoverLinkedBlockEditor({
     required this.label,
     required this.icon,
     required this.block,
     required this.enabled,
     required this.titleFuture,
+    required this.coverFuture,
+    required this.onCaptionChanged,
+    this.onPreviewTap,
   });
 
   final String label;
-
   final IconData icon;
-
   final JournalBlock block;
-
   final bool enabled;
-
   final Future<String> titleFuture;
+  final Future<Widget?> coverFuture;
+  final ValueChanged<String> onCaptionChanged;
+
+  /// Opens the linked element itself (§166), like tapping its
+  /// card when reading.
+  final VoidCallback? onPreviewTap;
+
+  @override
+  State<_CoverLinkedBlockEditor> createState() =>
+      _CoverLinkedBlockEditorState();
+}
+
+class _CoverLinkedBlockEditorState extends State<_CoverLinkedBlockEditor> {
+  late final TextEditingController _captionController = TextEditingController(
+    text: widget.block.blockCaption ?? '',
+  );
+
+  @override
+  void dispose() {
+    _captionController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<String>(
-      future: titleFuture,
-      builder: (context, snapshot) {
-        return Row(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
           children: [
-            Icon(icon),
+            Icon(widget.icon),
             const SizedBox(width: 8),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(label, style: Theme.of(context).textTheme.titleSmall),
                   Text(
-                    snapshot.data ?? '…',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
+                    widget.label,
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  FutureBuilder<String>(
+                    future: widget.titleFuture,
+                    builder: (context, snapshot) => Text(
+                      snapshot.data ?? '…',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                 ],
               ),
             ),
           ],
-        );
-      },
+        ),
+        FutureBuilder<Widget?>(
+          future: widget.coverFuture,
+          builder: (context, snapshot) {
+            final Widget? cover = snapshot.data;
+            if (cover == null) return const SizedBox.shrink();
+            return Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: AspectRatio(
+                aspectRatio: 16 / 9,
+                child: widget.onPreviewTap == null
+                    ? cover
+                    : InkWell(onTap: widget.onPreviewTap, child: cover),
+              ),
+            );
+          },
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _captionController,
+          decoration: const InputDecoration(
+            labelText: 'Caption (optional)',
+            border: OutlineInputBorder(),
+          ),
+          enabled: widget.enabled,
+          onChanged: widget.onCaptionChanged,
+        ),
+      ],
     );
+  }
+}
+
+/// Real preview covers for the linked blocks that used to show
+/// only an icon + title in the editor (§166).
+Future<Widget?> _characterCover(BuildContext context, int? id) async {
+  if (id == null) return null;
+  final CharacterRepository repository = CharacterRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+  final StudioCharacter? character = await repository.get(id);
+  final CharacterImage? image = character?.images.firstOrNull;
+  return image == null
+      ? null
+      : CharacterImageView(repository: repository, image: image);
+}
+
+Future<Widget?> _referenceCover(BuildContext context, int? id) async {
+  if (id == null) return null;
+  final StudioRepository repository = _repoOf(context);
+  final StudioReference? reference = await repository.getReference(id);
+  if (reference == null || reference.path.trim().isEmpty) return null;
+  switch (reference.kind) {
+    case StudioReferenceKind.file:
+      final File? file = await repository.localReferenceFile(reference.path);
+      return file == null ? null : Image.file(file, fit: BoxFit.cover);
+    case StudioReferenceKind.url:
+      return CoverImage(
+        image: NoteImage.url(reference.path),
+        interactive: false,
+      );
+    case StudioReferenceKind.link:
+    case StudioReferenceKind.video:
+      if (parseCharacterPublicationLink(reference.path) != null) {
+        return CoverImage(
+          image: NoteImage.post(reference.path),
+          interactive: false,
+        );
+      }
+      final String? thumb = reference.thumbnailPath;
+      return thumb == null || thumb.isEmpty
+          ? null
+          : CoverImage(image: NoteImage.url(thumb), interactive: false);
+  }
+}
+
+Future<Widget?> _loreCover(BuildContext context, int? id) async {
+  if (id == null) return null;
+  final LoreEntry? entry = await _repoOf(context).getLoreEntry(id);
+  final String? url = entry?.coverImageUrl;
+  return url == null
+      ? null
+      : CoverImage(image: NoteImage.url(url), interactive: false);
+}
+
+/// Opens a Creator-item block's element (§166), the same
+/// destinations as its card when reading.
+Future<void> _openCreatorItem(BuildContext context, JournalBlock block) async {
+  final int? id = block.creatorItemId;
+  if (id == null) return;
+  final StudioRepository repository = _repoOf(context);
+  switch (block.type) {
+    case JournalBlockType.material:
+      final StudioMaterial? material = await repository.getMaterial(id);
+      if (material == null || !context.mounted) return;
+      await showMaterialEditDialog(context, material: material);
+    case JournalBlockType.template:
+      await Navigator.of(
+        context,
+      ).push(MaterialPageRoute(builder: (_) => const CustomRequestsPage()));
+    case JournalBlockType.work:
+      await Navigator.of(
+        context,
+      ).push(MaterialPageRoute(builder: (_) => WorkDetailPage(workId: id)));
+    case JournalBlockType.manual:
+      final ManualPublishedWork? manual = await repository.getManualPublished(
+        id,
+      );
+      if (manual == null || !context.mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) =>
+              ManualWorkViewerPage(entry: manual, repository: repository),
+        ),
+      );
+    default:
+      return;
+  }
+}
+
+/// Editor view of an attached-file block (§166): preview row
+/// (tap opens it externally, like reading) plus caption.
+class _FileBlockEditor extends StatefulWidget {
+  const _FileBlockEditor({
+    required this.block,
+    required this.enabled,
+    required this.onCaptionChanged,
+  });
+
+  final JournalBlock block;
+  final bool enabled;
+  final ValueChanged<String> onCaptionChanged;
+
+  @override
+  State<_FileBlockEditor> createState() => _FileBlockEditorState();
+}
+
+class _FileBlockEditorState extends State<_FileBlockEditor> {
+  late final TextEditingController _captionController = TextEditingController(
+    text: widget.block.blockCaption ?? '',
+  );
+
+  @override
+  void dispose() {
+    _captionController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ListTile(
+          leading: const Icon(Icons.attach_file),
+          title: Text(widget.block.fileTitle),
+          subtitle: const Text('Attached file — opens externally'),
+          contentPadding: EdgeInsets.zero,
+          onTap: () => openStoredBook(context, widget.block.fileStoredName),
+        ),
+        TextField(
+          controller: _captionController,
+          decoration: const InputDecoration(
+            labelText: 'Caption (optional)',
+            border: OutlineInputBorder(),
+          ),
+          enabled: widget.enabled,
+          onChanged: widget.onCaptionChanged,
+        ),
+      ],
+    );
+  }
+}
+
+Future<Widget?> _folderCover(String? id) async {
+  if (id == null) return null;
+  final SectionFolder? folder = await SectionFoldersStore.byId(id);
+  final NoteImage? cover = folder?.cover;
+  return cover == null ? null : CoverImage(image: cover, interactive: false);
+}
+
+Future<Widget?> _comicCover(String? id) async {
+  if (id == null) return null;
+  final CreatorComic? comic = (await CreatorComicsStore.all())
+      .where((candidate) => candidate.id == id)
+      .firstOrNull;
+  final NoteImage? cover = comic?.cover;
+  return cover == null ? null : CoverImage(image: cover, interactive: false);
+}
+
+StudioRepository _repoOf(BuildContext context) =>
+    StudioRepository(database: context.read<AppStorage>().sqlite);
+
+/// Title of a Creator-item block (§164), naming its category.
+Future<String> _creatorItemTitle(
+  BuildContext context,
+  JournalBlock block,
+) async {
+  final int? id = block.creatorItemId;
+  if (id == null) return block.type.label;
+  final StudioRepository repository = _repoOf(context);
+  return switch (block.type) {
+    JournalBlockType.material => () async {
+      final StudioMaterial? material = await repository.getMaterial(id);
+      if (material == null) return 'Material';
+      return material.category.isEmpty
+          ? material.name
+          : '${material.category}: ${material.name}';
+    }(),
+    JournalBlockType.template => () async {
+      final StudioTemplate? template = await repository.getTemplate(id);
+      return template?.name ?? 'Custom Template';
+    }(),
+    JournalBlockType.work => () async {
+      final StudioWork? work = await repository.getWork(id);
+      return work == null
+          ? 'Request / Project'
+          : '${work.kind.label}: ${work.title}';
+    }(),
+    JournalBlockType.manual => () async {
+      final ManualPublishedWork? manual = await repository.getManualPublished(
+        id,
+      );
+      return manual == null
+          ? 'Published work'
+          : '${manual.kind.label}: ${manual.title}';
+    }(),
+    _ => Future.value(block.type.label),
+  };
+}
+
+/// Cover of a Creator-item block (§164): material/template main
+/// image, published-work cover/thumbnail/post/local file;
+/// requests/projects have no cover image.
+Future<Widget?> _creatorItemCover(
+  BuildContext context,
+  JournalBlock block,
+) async {
+  final int? id = block.creatorItemId;
+  if (id == null) return null;
+  final StudioRepository repository = _repoOf(context);
+  switch (block.type) {
+    case JournalBlockType.material:
+      final StudioMaterial? material = await repository.getMaterial(id);
+      final CharacterImage? image = material?.mainImage;
+      return image == null
+          ? null
+          : MaterialImageView(image: image, repository: repository);
+    case JournalBlockType.template:
+      final StudioTemplate? template = await repository.getTemplate(id);
+      final CharacterImage? image = template?.mainImage;
+      return image == null
+          ? null
+          : TemplateImageView(image: image, repository: repository);
+    case JournalBlockType.manual:
+      final ManualPublishedWork? manual = await repository.getManualPublished(
+        id,
+      );
+      if (manual == null) return null;
+      if (manual.cover != null) {
+        return CoverImage(image: manual.cover!, interactive: false);
+      }
+      if (manual.thumbnailUrl != null && manual.thumbnailUrl!.isNotEmpty) {
+        return CoverImage(
+          image: NoteImage.url(manual.thumbnailUrl!),
+          interactive: false,
+        );
+      }
+      if (manual.url.isNotEmpty) {
+        return CoverImage(
+          image: NoteImage.post(manual.url),
+          interactive: false,
+        );
+      }
+      if (manual.localFile != null) {
+        final File? file = await repository.localManualFile(manual.localFile!);
+        return file == null ? null : Image.file(file, fit: BoxFit.cover);
+      }
+      return null;
+    default:
+      return null;
+  }
+}
+
+/// Picks a Creator item for a §164 block: materials, custom
+/// templates, requests/projects, or published works (artworks,
+/// commissions, YCH, fan art, art trades, custom categories).
+Future<int?> _showCreatorItemPickerDialog(
+  BuildContext context,
+  JournalBlockType type,
+) async {
+  final StudioRepository repository = _repoOf(context);
+  switch (type) {
+    case JournalBlockType.material:
+      final List<StudioMaterial> items = await repository.allMaterials();
+      if (!context.mounted) return null;
+      return showDialog<int>(
+        context: context,
+        builder: (context) => _PickerDialog<StudioMaterial>(
+          title: 'Pick a material',
+          items: items,
+          label: (item) => item.name,
+          subtitle: (item) => item.category,
+          leading: (item) => item.mainImage == null
+              ? const Icon(Icons.inventory_2_outlined)
+              : SizedBox(
+                  width: 48,
+                  height: 48,
+                  child: MaterialImageView(
+                    image: item.mainImage!,
+                    repository: repository,
+                  ),
+                ),
+        ),
+      );
+    case JournalBlockType.template:
+      final List<StudioTemplate> items = await repository.allTemplates();
+      if (!context.mounted) return null;
+      return showDialog<int>(
+        context: context,
+        builder: (context) => _PickerDialog<StudioTemplate>(
+          title: 'Pick a custom template',
+          items: items,
+          label: (item) => item.name,
+          subtitle: (item) => item.type.label,
+          leading: (item) => item.mainImage == null
+              ? const Icon(Icons.description_outlined)
+              : SizedBox(
+                  width: 48,
+                  height: 48,
+                  child: TemplateImageView(
+                    image: item.mainImage!,
+                    repository: repository,
+                  ),
+                ),
+        ),
+      );
+    case JournalBlockType.work:
+      final List<StudioWork> items = await repository.allWorks();
+      if (!context.mounted) return null;
+      return showDialog<int>(
+        context: context,
+        builder: (context) => _PickerDialog<StudioWork>(
+          title: 'Pick a request or project',
+          items: items,
+          label: (item) => item.title,
+          subtitle: (item) => '${item.kind.label} · ${item.status.label}',
+        ),
+      );
+    case JournalBlockType.manual:
+      final List<ManualPublishedWork> items = await repository
+          .allManualPublished();
+      if (!context.mounted) return null;
+      return showDialog<int>(
+        context: context,
+        builder: (context) => _PickerDialog<ManualPublishedWork>(
+          title: 'Pick a published work',
+          items: items,
+          label: (item) => item.title,
+          subtitle: (item) => item.kind.label,
+        ),
+      );
+    default:
+      return null;
   }
 }
 
@@ -2743,7 +3379,7 @@ class _AddGridDialogState extends State<_AddGridDialog> {
 typedef GridImportCandidate = ({
   String group,
   String label,
-  JournalBlock image,
+  JournalBlock element,
 });
 
 JournalBlock _gridImage(NoteImage image, String caption) =>
@@ -2756,7 +3392,8 @@ NoteImage? _manualImage(ManualPublishedWork manual) {
   final String url = manual.url.trim();
   if (url.isEmpty) {
     final String? thumb = manual.thumbnailUrl;
-    return thumb == null || thumb.isEmpty ? null : NoteImage.url(thumb);
+    if (thumb != null && thumb.isNotEmpty) return NoteImage.url(thumb);
+    return manual.cover;
   }
   return parseCharacterPublicationLink(url) != null
       ? NoteImage.post(url)
@@ -2797,16 +3434,46 @@ Future<List<GridImportCandidate>> gridImportCandidates(
     candidates.add((
       group: 'Creator · ${manual.kind.label}',
       label: manual.title,
-      image: _gridImage(image, manual.title),
+      // A published post enters the grid as a post element
+      // (§166); a local work as its image.
+      element: image.kind == 'post'
+          ? JournalBlock.post(image.value, caption: manual.title)
+          : _gridImage(image, manual.title),
+    ));
+  }
+  for (final StudioMaterial material in materials) {
+    if (material.id == null) continue;
+    candidates.add((
+      group: 'Materials',
+      label: '${material.name} (material)',
+      element: JournalBlock.creatorItem(
+        JournalBlockType.material,
+        material.id!,
+        caption: material.name,
+      ),
+    ));
+  }
+  for (final StudioCharacter character in characterList) {
+    if (character.id == null) continue;
+    candidates.add((
+      group: 'Characters',
+      label: '${character.name} (character)',
+      element: JournalBlock.character(character.id!, caption: character.name),
     ));
   }
   for (final CreatorComic comic in comics) {
     final String scope = comic.scope == 'fiction' ? 'Fiction' : 'Creator';
+    final String group = 'Comic · ${comic.title} ($scope)';
+    candidates.add((
+      group: group,
+      label: '${comic.title} (comic)',
+      element: JournalBlock.comic(comic.id, comic.scope, caption: comic.title),
+    ));
     if (comic.cover != null) {
       candidates.add((
-        group: 'Comics · $scope',
+        group: group,
         label: '${comic.title} (cover)',
-        image: _gridImage(comic.cover!, comic.title),
+        element: _gridImage(comic.cover!, comic.title),
       ));
     }
     List<CreatorComicPage> chapterPages(CreatorComicChapter chapter) => [
@@ -2823,9 +3490,9 @@ Future<List<GridImportCandidate>> gridImportCandidates(
       final NoteImage? image = pages[i].image;
       if (image == null) continue;
       candidates.add((
-        group: 'Comics · $scope',
+        group: group,
         label: '${comic.title} · page ${i + 1}',
-        image: _gridImage(image, '${comic.title} · page ${i + 1}'),
+        element: _gridImage(image, '${comic.title} · page ${i + 1}'),
       ));
     }
   }
@@ -2840,6 +3507,9 @@ Future<List<GridImportCandidate>> gridImportCandidates(
             .where((entry) => '${entry.id}' == itemId)
             .firstOrNull;
         if (reference == null || reference.path.trim().isEmpty) return null;
+        if (reference.kind == StudioReferenceKind.file) {
+          return NoteImage.file(reference.path);
+        }
         return parseCharacterPublicationLink(reference.path) != null
             ? NoteImage.post(reference.path)
             : NoteImage.url(reference.path);
@@ -2892,22 +3562,71 @@ Future<List<GridImportCandidate>> gridImportCandidates(
     }
   }
 
+  JournalBlock? folderItemElement(SectionFolder folder, String itemId) {
+    switch (folder.section) {
+      case 'comics-creator':
+      case 'comics-fiction':
+        final CreatorComic? comic = comics
+            .where((entry) => entry.id == itemId)
+            .firstOrNull;
+        return comic == null
+            ? null
+            : JournalBlock.comic(comic.id, comic.scope, caption: comic.title);
+      case 'characters':
+        final StudioCharacter? character = characterList
+            .where((entry) => '${entry.id}' == itemId)
+            .firstOrNull;
+        return character?.id == null
+            ? null
+            : JournalBlock.character(character!.id!, caption: character.name);
+      case 'materials':
+        final StudioMaterial? material = materials
+            .where((entry) => '${entry.id}' == itemId)
+            .firstOrNull;
+        return material?.id == null
+            ? null
+            : JournalBlock.creatorItem(
+                JournalBlockType.material,
+                material!.id!,
+                caption: material.name,
+              );
+      default:
+        return null;
+    }
+  }
+
   for (final SectionFolder folder in folders) {
     final String group = 'Folder · ${folder.section}: ${folder.title}';
+    candidates.add((
+      group: group,
+      label: '${folder.title} (folder)',
+      element: JournalBlock.folder(
+        folder.id,
+        folder.section,
+        caption: folder.title,
+      ),
+    ));
     if (folder.cover != null) {
       candidates.add((
         group: group,
         label: '${folder.title} (folder cover)',
-        image: _gridImage(folder.cover!, folder.title),
+        element: _gridImage(folder.cover!, folder.title),
       ));
     }
     for (final String itemId in folder.itemIds) {
+      final JournalBlock? element = folderItemElement(folder, itemId);
+      if (element != null) {
+        candidates.add((group: group, label: 'Item $itemId', element: element));
+        continue;
+      }
       final NoteImage? image = folderItemImage(folder, itemId);
       if (image == null) continue;
       candidates.add((
         group: group,
         label: 'Item $itemId',
-        image: _gridImage(image, folder.title),
+        element: image.kind == 'post'
+            ? JournalBlock.post(image.value, caption: folder.title)
+            : _gridImage(image, folder.title),
       ));
     }
   }
@@ -2929,10 +3648,46 @@ Future<List<JournalBlock>?> showGridImportDialog(BuildContext context) async {
     );
     return null;
   }
-  return showDialog<List<JournalBlock>>(
+  final List<JournalBlock>? selected = await showDialog<List<JournalBlock>>(
     context: context,
     builder: (context) => _GridImportDialog(candidates: candidates),
   );
+  if (selected == null || !context.mounted) return selected;
+  // A Creator element's local file lives in its own section's
+  // folder (studio_manual/, studio_references/, …), while a
+  // grid image block resolves in studio_notes/ (§165): copy it
+  // over on import so the grid shows and opens, and keeps
+  // working if the original element is deleted.
+  final StudioRepository repository = StudioRepository(
+    database: context.read<AppStorage>().sqlite,
+  );
+  final List<JournalBlock> imported = [];
+  for (final JournalBlock block in selected) {
+    if (block.type == JournalBlockType.image &&
+        block.imageKind == 'file' &&
+        await repository.localNotesFile(block.imageValue) == null) {
+      final File? source = await repository.localBlockImageFile(
+        block.imageValue,
+      );
+      if (source != null) {
+        final String stored = await repository.storeLocalNotesFile(
+          source,
+          block.imageValue,
+        );
+        imported.add(
+          JournalBlock.image(
+            kind: 'file',
+            value: stored,
+            caption: block.imageCaption,
+            captionSpans: block.imageCaptionSpans,
+          ),
+        );
+        continue;
+      }
+    }
+    imported.add(block);
+  }
+  return imported;
 }
 
 class _GridImportDialog extends StatefulWidget {
@@ -2959,7 +3714,10 @@ class _GridImportDialogState extends State<_GridImportDialog> {
                 .contains(query))
           i,
     ];
-    String? lastGroup;
+    final Map<String, List<int>> groups = {};
+    for (final int index in visible) {
+      groups.putIfAbsent(widget.candidates[index].group, () => []).add(index);
+    }
     return AlertDialog(
       title: const Text('Import from Creator, Comics or Folders'),
       content: SizedBox(
@@ -2982,34 +3740,34 @@ class _GridImportDialogState extends State<_GridImportDialog> {
                       padding: EdgeInsets.all(16),
                       child: Text('Nothing matches.'),
                     )
+                  // Every group — each comic and each folder
+                  // included — starts rolled up (§166) and
+                  // unrolls on tap; searching unrolls matches.
                   : ListView(
                       shrinkWrap: true,
                       children: [
-                        for (final int index in visible) ...[
-                          if (widget.candidates[index].group != lastGroup)
-                            Padding(
-                              padding: const EdgeInsets.only(
-                                top: 12,
-                                bottom: 4,
-                              ),
-                              child: Text(
-                                lastGroup = widget.candidates[index].group,
-                                style: Theme.of(context).textTheme.titleSmall,
-                              ),
-                            ),
-                          CheckboxListTile(
-                            value: _selected.contains(index),
-                            title: Text(widget.candidates[index].label),
-                            subtitle: Text(widget.candidates[index].group),
-                            onChanged: (checked) => setState(() {
-                              if (checked ?? false) {
-                                _selected.add(index);
-                              } else {
-                                _selected.remove(index);
-                              }
-                            }),
+                        for (final MapEntry<String, List<int>> group
+                            in groups.entries)
+                          ExpansionTile(
+                            key: ValueKey('grid-group-${group.key}-$query'),
+                            initiallyExpanded: query.isNotEmpty,
+                            title: Text(group.key),
+                            subtitle: Text('${group.value.length} items'),
+                            children: [
+                              for (final int index in group.value)
+                                CheckboxListTile(
+                                  value: _selected.contains(index),
+                                  title: Text(widget.candidates[index].label),
+                                  onChanged: (checked) => setState(() {
+                                    if (checked ?? false) {
+                                      _selected.add(index);
+                                    } else {
+                                      _selected.remove(index);
+                                    }
+                                  }),
+                                ),
+                            ],
                           ),
-                        ],
                       ],
                     ),
             ),
@@ -3026,7 +3784,7 @@ class _GridImportDialogState extends State<_GridImportDialog> {
               ? null
               : () => Navigator.of(context).pop([
                   for (final int index in _selected.toList()..sort())
-                    widget.candidates[index].image,
+                    widget.candidates[index].element,
                 ]),
           child: Text('Import ${_selected.length}'),
         ),

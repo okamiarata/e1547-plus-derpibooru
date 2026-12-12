@@ -831,7 +831,11 @@ class _CharacterEditorPageState extends State<CharacterEditorPage> {
             SegmentedButton<CharacterType>(
               segments: [
                 for (final CharacterType type in CharacterType.values)
-                  ButtonSegment(value: type, label: Text(type.label)),
+                  ButtonSegment(
+                    value: type,
+                    icon: CharacterTypeIcon(type),
+                    label: Text(type.label),
+                  ),
               ],
               selected: {_type},
               onSelectionChanged: _saving

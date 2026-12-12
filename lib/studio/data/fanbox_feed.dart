@@ -361,7 +361,14 @@ Future<List<FeedItem>> fetchFanboxFeed(
   String url, {
   Dio? dio,
   Map<String, String>? headers,
-}) => _fanboxGate(() => _fetchFanboxFeed(url, dio: dio, headers: headers));
+}) =>
+    // §156 (phone 2026-12-12): only the signed home queues
+    // behind the family gate; creator/tag feeds are guest
+    // reads and must not wait behind Follows/New WebView
+    // fallbacks (Recommended/search sat blank meanwhile).
+    url == fanboxHomeFeedUrl
+    ? _fanboxGate(() => _fetchFanboxFeed(url, dio: dio, headers: headers))
+    : _fetchFanboxFeed(url, dio: dio, headers: headers);
 
 Future<List<FeedItem>> _fetchFanboxFeed(
   String url, {
@@ -559,7 +566,9 @@ Future<FanboxSearchResults> searchFanbox(
   String query, {
   Dio? dio,
   Map<String, String>? headers,
-}) => _fanboxGate(() => _searchFanbox(query, dio: dio, headers: headers));
+}) =>
+    // §156: guest search, no family-gate queue (see above).
+    _searchFanbox(query, dio: dio, headers: headers);
 
 Future<FanboxSearchResults> _searchFanbox(
   String query, {
@@ -676,7 +685,8 @@ Future<List<FanboxCreator>> fetchFanboxFollowing({
 Future<List<FanboxCreator>> fetchFanboxRecommended({
   Dio? dio,
   Map<String, String>? headers,
-}) => _fanboxGate(() async {
+}) async {
+  // §156: guest read, no family-gate queue (see above).
   final String? cookie = pixivFamilyCookieHeader(headers, 'api.fanbox.cc');
   final Object? payload = await _fanboxGet(
     dio ?? Dio(),
@@ -685,7 +695,7 @@ Future<List<FanboxCreator>> fetchFanboxRecommended({
     headers: headers,
   );
   return _fanboxCreatorsFromPayload(payload);
-});
+}
 
 /// A creator's Plan tab entry (`plan.listCreator`).
 class FanboxPlan {
@@ -1047,7 +1057,8 @@ Future<List<FeedItem>> searchFanboxPosts(
   String query, {
   Dio? dio,
   Map<String, String>? headers,
-}) => _fanboxGate(() async {
+}) async {
+  // §156: guest post search, no family-gate queue.
   final String? cookie = pixivFamilyCookieHeader(headers, 'api.fanbox.cc');
   final Dio client = dio ?? Dio();
   final String q = query.trim();
@@ -1094,4 +1105,4 @@ Future<List<FeedItem>> searchFanboxPosts(
         (b.published ?? DateTime(0)).compareTo(a.published ?? DateTime(0)),
   );
   return items;
-});
+}

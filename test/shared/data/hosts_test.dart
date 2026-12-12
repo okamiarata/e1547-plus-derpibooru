@@ -28,6 +28,25 @@ void main() {
     // BOOTH showed the generic globe (Okami, 2026-12-12 §146).
     expect(getFaviconHost('https://booth.pm/'), 'booth.pm');
     expect(getFaviconHost('https://shop.booth.pm/'), 'booth.pm');
+    // Linked wiki showed the generic globe (Okami, 2026-12-12
+    // §163): built-in wikis resolve to their real favicon.
+    expect(
+      getFaviconHost('https://mlp.fandom.com/wiki/Twilight_Sparkle'),
+      'fandom.com',
+    );
+    for (final String host in [
+      'wikipedia.org',
+      'equestripedia.org',
+      'urbandictionary.com',
+      'getfursu.it',
+    ]) {
+      expect(getFaviconHost('https://en.$host/wiki/X'), host);
+      expect(
+        File('assets/icon/favicons/$host.png').existsSync(),
+        isTrue,
+        reason: host,
+      );
+    }
     // Agreed Custom Hosts resolve to bundled favicons too
     // (Tailspace showed the generic globe, 2026-12-08),
     // without becoming presets.

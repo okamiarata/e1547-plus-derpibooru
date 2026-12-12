@@ -306,4 +306,108 @@ void main() {
     await tester.pumpAndSettle();
     expect(picked, ComicViewMode.vertical);
   });
+
+  test('§160 comics default to Ongoing; Finished/Unknown persist', () {
+    const CreatorComic comic = CreatorComic(id: 'c1', title: 'C');
+    expect(comic.publicationStatus, ComicPublicationStatus.ongoing);
+    expect(
+      CreatorComic.fromJson(comic.toJson()).publicationStatus,
+      ComicPublicationStatus.ongoing,
+    );
+    final CreatorComic finished = comic.copyWith(
+      publicationStatus: ComicPublicationStatus.finished,
+    );
+    expect(
+      CreatorComic.fromJson(finished.toJson()).publicationStatus,
+      ComicPublicationStatus.finished,
+    );
+    final CreatorComic unknown = comic.copyWith(
+      publicationStatus: ComicPublicationStatus.unknown,
+    );
+    expect(
+      CreatorComic.fromJson(unknown.toJson()).publicationStatus,
+      ComicPublicationStatus.unknown,
+    );
+    // Legacy JSON without the field lands in Ongoing.
+    final Map<String, dynamic> legacy = comic.toJson()
+      ..remove('publicationStatus');
+    expect(
+      CreatorComic.fromJson(legacy).publicationStatus,
+      ComicPublicationStatus.ongoing,
+    );
+  });
+
+  test('§161 check for updates appends only new pool pages', () {
+    CreatorComicPage page(int id) =>
+        CreatorComicPage(title: 'Post $id', host: 'e621.net', sourcePostId: id);
+    final CreatorComic comic = CreatorComic(
+      id: 'pool:e621.net:42',
+      title: 'Pool comic',
+      sourceKey: 'pool:e621.net:42',
+      pages: [page(1), page(2)],
+      chapters: [
+        const CreatorComicChapter(
+          id: 'chapter:pool:derpibooru.org:comic:foo',
+          title: 'Chapter pool',
+          pages: [
+            const CreatorComicPage(
+              title: 'Post 9',
+              host: 'derpibooru.org',
+              sourcePostId: 9,
+            ),
+          ],
+        ),
+      ],
+    );
+    final List<ComicUpdateSource> sources = comicUpdateSources(comic);
+    expect(sources.length, 2);
+    expect(sources.first.host, 'e621.net');
+    expect(sources.first.poolKey, '42');
+    expect(sources.first.chapterId, isNull);
+    expect(sources.last.poolKey, 'comic:foo');
+    expect(sources.last.chapterId, 'chapter:pool:derpibooru.org:comic:foo');
+    // Manual comics have nothing to check.
+    expect(
+      comicUpdateSources(const CreatorComic(id: 'm', title: 'Manual')),
+      isEmpty,
+    );
+    // New pages only: existing (root or chapter) and repeats
+    // inside the incoming batch never duplicate.
+    final List<CreatorComicPage> fresh = newComicUpdatePages(comic, [
+      page(2),
+      page(3),
+      page(3),
+      page(4),
+    ]);
+    expect(fresh.map((p) => p.sourcePostId), [3, 4]);
+    final CreatorComic updated = applyComicUpdate(comic, pages: fresh);
+    expect(updated.pages.map((p) => p.sourcePostId), [1, 2, 3, 4]);
+    // Chapter update appends into that chapter only.
+    final CreatorComic chapterUpdated = applyComicUpdate(
+      comic,
+      chapterId: sources.last.chapterId,
+      pages: const [
+        CreatorComicPage(
+          title: 'Post 9',
+          host: 'derpibooru.org',
+          sourcePostId: 9,
+        ),
+        CreatorComicPage(
+          title: 'Post 10',
+          host: 'derpibooru.org',
+          sourcePostId: 10,
+        ),
+      ],
+    );
+    expect(chapterUpdated.pages.length, 2);
+    expect(chapterUpdated.chapters.single.pages.map((p) => p.sourcePostId), [
+      9,
+      10,
+    ]);
+    // Re-applying the same update is a no-op.
+    expect(
+      applyComicUpdate(updated, pages: fresh).pageCount,
+      updated.pageCount,
+    );
+  });
 }

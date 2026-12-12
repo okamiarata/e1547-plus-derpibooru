@@ -398,6 +398,7 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
   bool _postScopeGeneral = true;
   bool _loading = true;
   bool _searching = false;
+  int _searchGeneration = 0;
   final Set<String> _followedIds = {};
   final Set<String> _subscribedIds = {};
 
@@ -436,6 +437,19 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
       ..clear()
       ..addAll(subscribed.map((c) => c.creatorId));
     if (mounted) setState(() {});
+    // §156: Recommended is a guest read; start it now instead
+    // of after the signed Follows/New attempts, which can
+    // each spend their WebView fallback first (phone
+    // 2026-12-12: Recommended sat blank, Follows/New absent).
+    final Future<void> recommendedLoad = () async {
+      try {
+        _recommended = await fetchFanboxRecommended(headers: headers);
+        _recommendedError = null;
+      } on Object catch (e) {
+        _recommendedError = '$e';
+      }
+      if (mounted) setState(() {});
+    }();
     try {
       _following = await fetchFanboxFollowing(headers: headers);
       _followedIds
@@ -477,16 +491,14 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
       _newError = _newPosts.isEmpty ? '$e' : null;
     }
     if (mounted) setState(() {});
-    try {
-      _recommended = await fetchFanboxRecommended(headers: headers);
-      _recommendedError = null;
-    } on Object catch (e) {
-      _recommendedError = '$e';
-    }
+    await recommendedLoad;
     if (mounted) setState(() => _loading = false);
   }
 
   Future<void> _search() async {
+    // §156: a slower earlier search (General) must never
+    // overwrite a newer one (Feed/Users switch).
+    final int generation = ++_searchGeneration;
     final String query = _searchController.text.trim();
     if (query.isEmpty) {
       setState(() {
@@ -514,23 +526,29 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
         _results = null;
       } else if (_searchPosts) {
         // General scope: all of FANBOX, followed or not.
-        _postResults = await searchFanboxPosts(
+        final List<FeedItem> found = await searchFanboxPosts(
           query,
           headers: await fanboxSessionHeaders(context),
         );
+        if (generation != _searchGeneration) return;
+        _postResults = found;
         _results = null;
       } else {
-        _results = await searchFanbox(
+        final FanboxSearchResults found = await searchFanbox(
           query,
           headers: await fanboxSessionHeaders(context),
         );
+        if (generation != _searchGeneration) return;
+        _results = found;
         _postResults = null;
       }
     } on Object catch (e) {
+      if (generation != _searchGeneration) return;
       _searchError = '$e';
       _results = null;
       _postResults = null;
     }
+    if (generation != _searchGeneration) return;
     if (mounted) setState(() => _searching = false);
   }
 
@@ -771,7 +789,18 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
         ],
       );
 
+  Widget _loadingTile(String label) => ListTile(
+    leading: const SizedBox(
+      width: 20,
+      height: 20,
+      child: CircularProgressIndicator(strokeWidth: 2),
+    ),
+    title: Text(label),
+  );
+
   List<Widget> _followsChildren() => [
+    if (_loading && _following.isEmpty && _followingError == null)
+      _loadingTile('Loading your FANBOX follows…'),
     if (_followingError != null)
       _errorTile('Your FANBOX follows could not load', _followingError!),
     for (final FanboxCreator c in _following) _followTile(c),
@@ -798,6 +827,8 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
   ];
 
   List<Widget> _newChildren() => [
+    if (_loading && _newPosts.isEmpty && _newError == null)
+      _loadingTile('Loading new FANBOX posts…'),
     if (_newError != null)
       _errorTile('New FANBOX posts could not load', _newError!),
     for (final FeedItem item in _newPosts)
@@ -810,6 +841,8 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
   ];
 
   List<Widget> _recommendedChildren() => [
+    if (_loading && _recommended.isEmpty && _recommendedError == null)
+      _loadingTile('Loading recommended users…'),
     if (_recommendedError != null)
       ListTile(
         leading: const Icon(Icons.warning_amber),
@@ -851,6 +884,8 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
                       icon: const Icon(Icons.close),
                       tooltip: 'Clear search',
                       onPressed: () => setState(() {
+                        _searchGeneration++;
+                        _searching = false;
                         _searchController.clear();
                         _results = null;
                         _postResults = null;
@@ -881,12 +916,20 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
                   ),
                 ],
                 selected: {_searchPosts},
-                onSelectionChanged: (selection) => setState(() {
-                  _searchPosts = selection.single;
-                  _results = null;
-                  _postResults = null;
-                  _searchError = null;
-                }),
+                onSelectionChanged: (selection) {
+                  setState(() {
+                    _searchPosts = selection.single;
+                    _results = null;
+                    _postResults = null;
+                    _searchError = null;
+                  });
+                  // §156 (phone 2026-12-12): switching Users ->
+                  // Posts with a query already typed runs that
+                  // search as posts; clearing the user results
+                  // alone dropped the body back to the Follows
+                  // tab, so post search looked broken.
+                  if (_searchController.text.trim().isNotEmpty) _search();
+                },
               ),
               if (_searchPosts)
                 SegmentedButton<bool>(
@@ -895,26 +938,45 @@ class FanboxHomeBodyState extends State<FanboxHomeBody> {
                     ButtonSegment(value: true, label: Text('General')),
                   ],
                   selected: {_postScopeGeneral},
-                  onSelectionChanged: (selection) => setState(() {
-                    _postScopeGeneral = selection.single;
-                    _postResults = null;
-                    _searchError = null;
-                  }),
+                  onSelectionChanged: (selection) {
+                    setState(() {
+                      _postScopeGeneral = selection.single;
+                      _postResults = null;
+                      _searchError = null;
+                    });
+                    // §156: same for Feed <-> General.
+                    if (_searchController.text.trim().isNotEmpty) _search();
+                  },
                 ),
             ],
           ),
         ),
         if (_loading || _searching) const LinearProgressIndicator(),
-        if (_searchError != null)
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Text(
-              _searchError!,
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
-            ),
-          ),
         Expanded(
-          child: _postResults != null
+          child: _searching && _postResults == null && _results == null
+              ? const Center(child: CircularProgressIndicator())
+              : _searchError != null && _postResults == null && _results == null
+              ? ListView(
+                  children: [
+                    ListTile(
+                      leading: const Icon(Icons.warning_amber),
+                      title: Text(
+                        _searchPosts
+                            ? 'FANBOX post search could not load'
+                            : 'FANBOX search could not load',
+                      ),
+                      subtitle: Text(_searchError!),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: FilledButton(
+                        onPressed: _search,
+                        child: const Text('Try again'),
+                      ),
+                    ),
+                  ],
+                )
+              : _postResults != null
               ? ListView(
                   children: [
                     for (final FeedItem item in _postResults!)

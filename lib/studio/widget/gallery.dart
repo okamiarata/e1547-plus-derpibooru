@@ -289,7 +289,7 @@ class _CharactersPageState extends State<CharactersPage> {
                                 (
                                   value: type,
                                   label: type.label,
-                                  icon: Icons.pets,
+                                  icon: characterTypeIcon(type),
                                 ),
                             ],
                             selected: _typeFilter,

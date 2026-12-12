@@ -767,6 +767,16 @@ void main() {
         tester,
         () => find.byTooltip('Organize item').evaluate().isNotEmpty,
       );
+      // §154: the ⋮ below must be visibly white on its dark
+      // ground, not the default icon color that vanished
+      // against the caption on the phone.
+      final Icon organizeIcon = tester.widget<Icon>(
+        find.descendant(
+          of: find.byTooltip('Organize item'),
+          matching: find.byIcon(Icons.more_vert),
+        ),
+      );
+      expect(organizeIcon.color, Colors.white);
       await tester.tap(find.byTooltip('Organize item'));
       await tester.pumpAndSettle();
       expect(find.text('Creator details / category'), findsOneWidget);

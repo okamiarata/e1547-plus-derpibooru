@@ -4,17 +4,20 @@ import 'dart:io';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:e1547/app/app.dart';
 import 'package:e1547/client/client.dart';
+import 'package:e1547/identity/identity.dart';
 import 'package:e1547/post/post.dart';
 import 'package:e1547/shared/shared.dart';
 import 'package:e1547/studio/data/links.dart';
 import 'package:e1547/studio/data/manual_published.dart';
 import 'package:e1547/studio/data/note.dart';
 import 'package:e1547/studio/data/studio_repository.dart';
+import 'package:e1547/studio/widget/category_segmented.dart';
 import 'package:e1547/studio/widget/cover_image.dart';
 import 'package:e1547/studio/widget/manual_editor.dart';
 import 'package:e1547/studio/widget/materials.dart'
     show studioImagePickerExtensions;
 import 'package:e1547/studio/widget/section_folders.dart';
+import 'package:e1547/traits/traits.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
@@ -267,6 +270,26 @@ class CreatorComicChapter {
       );
 }
 
+/// Publication status of a comic (§160, Okami 2026-12-12):
+/// Ongoing (still publishing, the default — comics land in
+/// the updates/Ongoing category), Finished (marked by hand),
+/// and Unknown (Fiction only: not finished, but it is not
+/// known whether it will keep updating).
+enum ComicPublicationStatus {
+  ongoing('Ongoing'),
+  finished('Finished'),
+  unknown('Unknown');
+
+  const ComicPublicationStatus(this.label);
+  final String label;
+
+  static ComicPublicationStatus fromName(String? name) =>
+      ComicPublicationStatus.values.firstWhere(
+        (status) => status.name == name,
+        orElse: () => ComicPublicationStatus.ongoing,
+      );
+}
+
 class CreatorComic {
   const CreatorComic({
     required this.id,
@@ -285,6 +308,7 @@ class CreatorComic {
     this.liked = false,
     this.watchLater = false,
     this.read = false,
+    this.publicationStatus = ComicPublicationStatus.ongoing,
   });
   final String id;
   final String title;
@@ -305,6 +329,7 @@ class CreatorComic {
   final bool liked;
   final bool watchLater;
   final bool read;
+  final ComicPublicationStatus publicationStatus;
 
   NoteImage? get cover => coverFileName != null
       ? NoteImage.file(coverFileName!)
@@ -335,6 +360,7 @@ class CreatorComic {
     bool? liked,
     bool? watchLater,
     bool? read,
+    ComicPublicationStatus? publicationStatus,
   }) => CreatorComic(
     id: id,
     title: title ?? this.title,
@@ -356,6 +382,7 @@ class CreatorComic {
     liked: liked ?? this.liked,
     watchLater: watchLater ?? this.watchLater,
     read: read ?? this.read,
+    publicationStatus: publicationStatus ?? this.publicationStatus,
   );
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -374,6 +401,7 @@ class CreatorComic {
     'liked': liked,
     'watchLater': watchLater,
     'read': read,
+    'publicationStatus': publicationStatus.name,
   };
   factory CreatorComic.fromJson(Map<String, dynamic> j) => CreatorComic(
     id: '${j['id']}',
@@ -400,6 +428,9 @@ class CreatorComic {
     liked: j['liked'] == true,
     watchLater: j['watchLater'] == true,
     read: j['read'] == true,
+    publicationStatus: ComicPublicationStatus.fromName(
+      j['publicationStatus'] as String?,
+    ),
   );
 }
 
@@ -530,6 +561,360 @@ CreatorComic mergeCreatorComicImport(
     coverUrl:
         existing.coverUrl ?? incoming.coverUrl ?? pages.firstOrNull?.previewUrl,
     nsfw: existing.nsfw || incoming.nsfw,
+  );
+}
+
+/// §161 (Okami 2026-12-12): Check for updates on a comic
+/// imported from a pool. The origin is the persisted
+/// `pool:<host>:<poolKey>` sourceKey (root comic) or a
+/// `chapter:pool:<host>:<poolKey>` chapter id (pool sent into
+/// an existing comic as a chapter).
+({String host, String poolKey})? parseComicPoolSource(String? key) {
+  if (key == null) return null;
+  final RegExpMatch? match = RegExp(r'^pool:([^:]+):(.+)$').firstMatch(key);
+  if (match == null) return null;
+  return (host: match.group(1)!, poolKey: match.group(2)!);
+}
+
+typedef ComicUpdateSource = ({
+  String host,
+  String poolKey,
+  String? chapterId,
+  String title,
+});
+
+/// Every checkable pool origin of [comic]: its own sourceKey
+/// plus each chapter imported from a pool.
+List<ComicUpdateSource> comicUpdateSources(CreatorComic comic) {
+  final List<ComicUpdateSource> sources = [];
+  final ({String host, String poolKey})? root = parseComicPoolSource(
+    comic.sourceKey ?? comic.id,
+  );
+  if (root != null) {
+    sources.add((
+      host: root.host,
+      poolKey: root.poolKey,
+      chapterId: null,
+      title: comic.title,
+    ));
+  }
+  void walk(List<CreatorComicChapter> chapters) {
+    for (final CreatorComicChapter chapter in chapters) {
+      final String id = chapter.id;
+      final ({String host, String poolKey})? source = id.startsWith('chapter:')
+          ? parseComicPoolSource(id.substring(8))
+          : null;
+      if (source != null) {
+        sources.add((
+          host: source.host,
+          poolKey: source.poolKey,
+          chapterId: chapter.id,
+          title: chapter.title,
+        ));
+      }
+      walk(chapter.children);
+    }
+  }
+
+  walk(comic.chapters);
+  return sources;
+}
+
+Set<String> _allComicPageKeys(CreatorComic comic) {
+  final Set<String> keys = {for (final p in comic.pages) _comicPageKey(p)};
+  void walk(List<CreatorComicChapter> chapters) {
+    for (final CreatorComicChapter chapter in chapters) {
+      keys.addAll(chapter.pages.map(_comicPageKey));
+      walk(chapter.children);
+    }
+  }
+
+  walk(comic.chapters);
+  return keys;
+}
+
+/// Pages in [incoming] the comic does not have yet (root or
+/// any chapter), deduped within [incoming] too.
+List<CreatorComicPage> newComicUpdatePages(
+  CreatorComic comic,
+  List<CreatorComicPage> incoming,
+) {
+  final Set<String> seen = _allComicPageKeys(comic);
+  return [
+    for (final CreatorComicPage page in incoming)
+      if (seen.add(_comicPageKey(page))) page,
+  ];
+}
+
+/// Appends [pages] (already filtered to new ones) to the
+/// comic root or to chapter [chapterId]; order and existing
+/// pages never move, nothing duplicates.
+CreatorComic applyComicUpdate(
+  CreatorComic comic, {
+  String? chapterId,
+  required List<CreatorComicPage> pages,
+  bool nsfw = false,
+}) {
+  final List<CreatorComicPage> fresh = newComicUpdatePages(comic, pages);
+  if (fresh.isEmpty) return comic;
+  if (chapterId == null) {
+    return comic.copyWith(
+      pages: [...comic.pages, ...fresh],
+      nsfw: comic.nsfw || nsfw,
+    );
+  }
+  return comic.copyWith(
+    chapters: updateCreatorChapter(
+      comic.chapters,
+      chapterId,
+      (chapter) => chapter.copyWith(
+        pages: [...chapter.pages, ...fresh],
+        nsfw: chapter.nsfw || nsfw,
+      ),
+    ),
+    nsfw: comic.nsfw || nsfw,
+  );
+}
+
+/// Fetches every page of a pool/comic/series tag (reading
+/// order). Capped at 1000 posts. Shared by Send to Comics
+/// (pool About) and Check for updates (§161).
+Future<List<Post>> fetchPoolTagPosts(Client client, String tag) async {
+  final List<Post> all = [];
+  final String order = tag.startsWith('pool:') ? 'order:pool' : 'order:id';
+  for (int page = 1; page <= 10; page++) {
+    final List<Post> batch = await client.posts.page(
+      page: page,
+      limit: 100,
+      query: {'tags': '$tag $order'},
+    );
+    all.addAll(batch);
+    if (batch.length < 100) break;
+  }
+  return all;
+}
+
+/// Current pages of the origin pool [poolKey] on [client],
+/// mirroring the Send to Comics import branches so an update
+/// reads the pool exactly the way it was imported.
+Future<List<CreatorComicPage>> fetchComicPoolPages(
+  Client client, {
+  required String host,
+  required String poolKey,
+  required String title,
+}) async {
+  List<Post> posts = const [];
+  final int? numericId = int.tryParse(poolKey);
+  if (numericId != null) {
+    final pool = await client.pools.get(id: numericId);
+    posts = await client.posts.byIds(ids: pool.postIds);
+    final Map<int, Post> byId = {for (final Post p in posts) p.id: p};
+    return [
+      for (final int id in pool.postIds)
+        if (byId[id] != null)
+          creatorComicPageFromPost(byId[id]!, host: host)
+        else
+          CreatorComicPage(title: 'Post $id', host: host, sourcePostId: id),
+    ];
+  }
+  if (poolKey.startsWith('comic:') ||
+      poolKey.startsWith('series:') ||
+      poolKey.startsWith('pool:')) {
+    posts = await fetchPoolTagPosts(client, poolKey);
+  } else if (poolKey.startsWith('tailspace:') ||
+      poolKey.startsWith('parent:')) {
+    final int id = int.tryParse(poolKey.split(':').last) ?? 0;
+    posts = await client.posts.byIds(ids: [id]);
+  } else if (poolKey.startsWith('sf-folder:')) {
+    final List<String> parts = poolKey.split(':');
+    if (parts.length >= 3) {
+      final SoFurryFolderPool? folder = parseSoFurryFolderUrl(
+        'https://sofurry.com/u/${parts[1]}/gallery?folder=${parts[2]}',
+        title: title,
+      );
+      if (folder != null) {
+        posts = (await client.posts.soFurryFolderPool(folder: folder)).posts;
+      }
+    }
+  } else if (poolKey.startsWith('fa-folder:')) {
+    final List<String> parts = poolKey.split(':');
+    if (parts.length >= 3) {
+      final FurAffinityFolder? folder = parseFurAffinityFolderUrl(
+        'https://www.furaffinity.net/gallery/${parts[1]}/folder/${parts[2]}/',
+        title: title,
+      );
+      if (folder != null) {
+        posts = (await client.posts.furAffinityFolderPool(
+          folder: folder,
+        )).posts;
+      }
+    }
+  } else if (poolKey.startsWith('yerf-artist:')) {
+    final YerfArtistPool? pool = yerfArtistPoolFromKey(poolKey, title: title);
+    if (pool != null) {
+      posts = (await client.posts.yerfArtistPool(pool: pool)).posts;
+    }
+  } else if (poolKey.startsWith('flist-character:')) {
+    final FListCharacterPool? pool = fListCharacterPoolFromKey(
+      poolKey,
+      title: title,
+    );
+    if (pool != null) {
+      posts = (await client.posts.fListCharacterPool(pool: pool)).posts;
+    }
+  }
+  if (posts.isEmpty) {
+    throw StateError('the original pool returned no pages');
+  }
+  return [
+    for (final Post post in posts) creatorComicPageFromPost(post, host: host),
+  ];
+}
+
+/// The client for the saved identity on [host] (the active
+/// one when it already is that source), so updates read the
+/// pool with its own session, never the selected source's.
+Future<Client?> _clientForComicHost(BuildContext context, String host) async {
+  final Client? active = context.read<Client?>();
+  String bare(String h) {
+    final String parsed = Uri.tryParse(h)?.host ?? h;
+    return parsed.startsWith('www.') ? parsed.substring(4) : parsed;
+  }
+
+  if (active != null && bare(active.identity.host) == bare(host)) {
+    return active;
+  }
+  final List<Identity> all = await context.read<IdentityClient>().all();
+  Identity? match;
+  for (final Identity e in all) {
+    if (bare(e.host) != bare(host)) continue;
+    if (match == null || (e.username != null && match.username == null)) {
+      match = e;
+    }
+  }
+  if (match == null || !context.mounted) return null;
+  return context.read<ClientFactory>().create(
+    ClientConfig(
+      identity: match,
+      traits: context.read<TraitsClient>().notifier,
+      storage: context.read<AppStorage>(),
+    ),
+  );
+}
+
+/// §161: Check for updates — re-reads each origin pool, and
+/// when it gained pages, offers Update to append only the
+/// new pages/chapter pages, without duplicating existing
+/// ones. No new pages and failures are said honestly.
+Future<void> checkComicForUpdates(
+  BuildContext context,
+  CreatorComic comic, {
+  void Function(CreatorComic updated)? onUpdated,
+}) async {
+  final List<ComicUpdateSource> sources = comicUpdateSources(comic);
+  final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
+  if (sources.isEmpty) {
+    messenger.showSnackBar(
+      const SnackBar(content: Text('This comic was not imported from a pool')),
+    );
+    return;
+  }
+  showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (context) => const AlertDialog(
+      content: Row(
+        children: [
+          CircularProgressIndicator(),
+          SizedBox(width: 16),
+          Expanded(child: Text('Checking for updates…')),
+        ],
+      ),
+    ),
+  );
+  CreatorComic current = comic;
+  final List<({ComicUpdateSource source, List<CreatorComicPage> pages})> found =
+      [];
+  final List<String> errors = [];
+  for (final ComicUpdateSource source in sources) {
+    try {
+      final Client? client = context.mounted
+          ? await _clientForComicHost(context, source.host)
+          : null;
+      if (client == null) {
+        throw StateError(
+          'no saved source for ${source.host}; add or select it first',
+        );
+      }
+      final List<CreatorComicPage> pages = await fetchComicPoolPages(
+        client,
+        host: source.host,
+        poolKey: source.poolKey,
+        title: source.title,
+      );
+      final List<CreatorComicPage> fresh = newComicUpdatePages(current, pages);
+      if (fresh.isNotEmpty) {
+        found.add((source: source, pages: fresh));
+        current = applyComicUpdate(
+          current,
+          chapterId: source.chapterId,
+          pages: fresh,
+        );
+      }
+    } on Object catch (error) {
+      errors.add('${source.title}: $error');
+    }
+  }
+  if (!context.mounted) return;
+  Navigator.of(context, rootNavigator: true).pop();
+  if (found.isEmpty) {
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          errors.isEmpty
+              ? 'No new pages — this comic is up to date'
+              : 'Could not check for updates: ${errors.join('; ')}',
+        ),
+      ),
+    );
+    return;
+  }
+  final int total = found.fold(0, (sum, e) => sum + e.pages.length);
+  final bool? update = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('Updates found'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('$total new page${total == 1 ? '' : 's'} in the original pool:'),
+          const SizedBox(height: 8),
+          for (final entry in found)
+            Text('• ${entry.source.title}: +${entry.pages.length}'),
+          if (errors.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text('Could not check: ${errors.join('; ')}'),
+          ],
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('Later'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, true),
+          child: const Text('Update'),
+        ),
+      ],
+    ),
+  );
+  if (update != true) return;
+  await CreatorComicsStore.update(current);
+  onUpdated?.call(current);
+  messenger.showSnackBar(
+    SnackBar(content: Text('Added $total new page${total == 1 ? '' : 's'}')),
   );
 }
 
@@ -1077,6 +1462,9 @@ class CreatorComicsPage extends StatefulWidget {
 class _CreatorComicsPageState extends State<CreatorComicsPage> {
   String _markFilter = 'all';
 
+  /// §160: comics open on Ongoing (the updates category).
+  ComicPublicationStatus? _statusFilter = ComicPublicationStatus.ongoing;
+
   @override
   void initState() {
     super.initState();
@@ -1125,11 +1513,39 @@ class _CreatorComicsPageState extends State<CreatorComicsPage> {
                         'watchLater' => c.watchLater,
                         'read' => c.read,
                         _ => true,
-                      },
+                      } &&
+                      (_statusFilter == null ||
+                          c.publicationStatus == _statusFilter),
                 )
                 .toList();
             return Column(
               children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                  child: CategorySegmentedButton<ComicPublicationStatus?>(
+                    segments: [
+                      (value: null, label: 'All', icon: Icons.select_all),
+                      (
+                        value: ComicPublicationStatus.ongoing,
+                        label: 'Ongoing',
+                        icon: Icons.autorenew,
+                      ),
+                      (
+                        value: ComicPublicationStatus.finished,
+                        label: 'Finished',
+                        icon: Icons.check_circle_outline,
+                      ),
+                      if (widget.scope == 'fiction')
+                        (
+                          value: ComicPublicationStatus.unknown,
+                          label: 'Unknown',
+                          icon: Icons.help_outline,
+                        ),
+                    ],
+                    selected: _statusFilter,
+                    onChanged: (value) => setState(() => _statusFilter = value),
+                  ),
+                ),
                 SectionFoldersStrip(
                   section: 'comics-${widget.scope}',
                   label: widget.scope == 'fiction'
@@ -1161,7 +1577,17 @@ class _CreatorComicsPageState extends State<CreatorComicsPage> {
                   ),
                 Expanded(
                   child: comics.isEmpty
-                      ? const Center(child: Text('No comics yet'))
+                      ? Center(
+                          child: Text(switch (_statusFilter) {
+                            ComicPublicationStatus.ongoing =>
+                              'No ongoing comics',
+                            ComicPublicationStatus.finished =>
+                              'No finished comics',
+                            ComicPublicationStatus.unknown =>
+                              'No comics with unknown status',
+                            null => 'No comics yet',
+                          }),
+                        )
                       : GridView.builder(
                           padding: const EdgeInsets.all(12),
                           gridDelegate:
@@ -1212,11 +1638,65 @@ class _CreatorComicsPageState extends State<CreatorComicsPage> {
                                             '${comic.ai ? ' · AI' : ''}',
                                       ),
                                     ),
-                                    if (widget.scope == 'fiction')
-                                      Row(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.end,
-                                        children: [
+                                    Row(
+                                      mainAxisAlignment: MainAxisAlignment.end,
+                                      children: [
+                                        PopupMenuButton<String>(
+                                          icon: const Icon(Icons.more_vert),
+                                          tooltip: 'Comic options',
+                                          onSelected: (value) {
+                                            if (value == 'check-updates') {
+                                              checkComicForUpdates(
+                                                context,
+                                                comic,
+                                              );
+                                              return;
+                                            }
+                                            CreatorComicsStore.update(
+                                              comic.copyWith(
+                                                publicationStatus:
+                                                    ComicPublicationStatus.fromName(
+                                                      value,
+                                                    ),
+                                              ),
+                                            );
+                                          },
+                                          itemBuilder: (context) => [
+                                            if (comicUpdateSources(
+                                              comic,
+                                            ).isNotEmpty)
+                                              const PopupMenuItem<String>(
+                                                value: 'check-updates',
+                                                child: ListTile(
+                                                  leading: Icon(Icons.update),
+                                                  title: Text(
+                                                    'Check for updates',
+                                                  ),
+                                                ),
+                                              ),
+                                            for (final ComicPublicationStatus
+                                                status
+                                                in [
+                                                  ComicPublicationStatus
+                                                      .ongoing,
+                                                  ComicPublicationStatus
+                                                      .finished,
+                                                  if (widget.scope == 'fiction')
+                                                    ComicPublicationStatus
+                                                        .unknown,
+                                                ])
+                                              CheckedPopupMenuItem<String>(
+                                                value: status.name,
+                                                checked:
+                                                    status ==
+                                                    comic.publicationStatus,
+                                                child: Text(
+                                                  'Mark as ${status.label}',
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                        if (widget.scope == 'fiction') ...[
                                           IconButton(
                                             icon: Icon(
                                               comic.liked
@@ -1261,7 +1741,8 @@ class _CreatorComicsPageState extends State<CreatorComicsPage> {
                                                 ),
                                           ),
                                         ],
-                                      ),
+                                      ],
+                                    ),
                                   ],
                                 ),
                               ),
@@ -1661,6 +2142,16 @@ class _CreatorComicReaderPageState extends State<CreatorComicReaderPage> {
                 onPressed: () => setState(() => _chapterId = _parentOf()),
               ),
         actions: [
+          if (comicUpdateSources(_comic).isNotEmpty)
+            IconButton(
+              icon: const Icon(Icons.update),
+              tooltip: 'Check for updates',
+              onPressed: () => checkComicForUpdates(
+                context,
+                _comic,
+                onUpdated: (updated) => setState(() => _comic = updated),
+              ),
+            ),
           ComicViewModeMenuButton(
             mode: _viewMode,
             enabled: pages.isNotEmpty,

@@ -470,11 +470,28 @@ void main() {
       await pumpPage(tester);
 
       expect(find.text('My Wiki'), findsNothing);
+      // §162: the picker is a source-style button showing the
+      // selected wiki's icon (All wikis = select_all), not a
+      // generic 'Wikis' button.
+      expect(find.byIcon(Icons.select_all), findsOneWidget);
+      expect(find.byTooltip('All wikis'), findsOneWidget);
       // §152: wikis live in the sources-style mini menu beside
       // the search bar, not a chip bar.
-      await tester.tap(find.widgetWithText(OutlinedButton, 'Wikis'));
+      await tester.tap(find.byTooltip('All wikis'));
       await pumpPage(tester);
-      expect(find.text('All wikis'), findsOneWidget);
+      expect(find.text('All wikis'), findsWidgets);
+      // §162: picking a wiki puts its icon/name on the button.
+      await tester.tap(find.text('WikiFur (English)'));
+      await pumpPage(tester);
+      expect(find.byTooltip('WikiFur (English)'), findsOneWidget);
+      expect(find.byIcon(Icons.select_all), findsNothing);
+      await tester.tap(find.byTooltip('WikiFur (English)'));
+      await pumpPage(tester);
+      await tester.tap(find.text('All wikis').last);
+      await pumpPage(tester);
+      expect(find.byTooltip('All wikis'), findsOneWidget);
+      await tester.tap(find.byTooltip('All wikis'));
+      await pumpPage(tester);
       await tester.scrollUntilVisible(
         find.text('Manage wikis'),
         200,
@@ -519,7 +536,7 @@ void main() {
       await pumpPage(tester);
       // No chip bar: the added wiki shows in the mini menu.
       expect(find.text('My Wiki'), findsNothing);
-      await tester.tap(find.widgetWithText(OutlinedButton, 'Wikis'));
+      await tester.tap(find.byTooltip('All wikis'));
       await pumpPage(tester);
       await tester.scrollUntilVisible(
         find.text('My Wiki'),
@@ -538,7 +555,7 @@ void main() {
       await pumpPage(tester);
       await tester.tap(find.text('Done'));
       await pumpPage(tester);
-      await tester.tap(find.widgetWithText(OutlinedButton, 'Wikis'));
+      await tester.tap(find.byTooltip('All wikis'));
       await pumpPage(tester);
       expect(find.text('My Wiki'), findsNothing);
     });

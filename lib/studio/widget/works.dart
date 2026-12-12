@@ -13,6 +13,16 @@ import 'package:e1547/upload/upload.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 
+/// One icon per work status (§159, Okami 2026-12-12: every
+/// Requests category had the same assignment icon).
+IconData studioWorkStatusIcon(StudioWorkStatus status) => switch (status) {
+  StudioWorkStatus.pending => Icons.schedule,
+  StudioWorkStatus.inProgress => Icons.construction,
+  StudioWorkStatus.done => Icons.check_circle_outline,
+  StudioWorkStatus.delivered => Icons.local_shipping_outlined,
+  StudioWorkStatus.published => Icons.publish,
+};
+
 /// The Requests page (commission requests, art trades and personal
 /// works) and the Projects page (personal projects) share this
 /// page: one list of [StudioWork] filtered by [kinds].
@@ -297,7 +307,7 @@ class _WorksPageState extends State<WorksPage> {
                                 (
                                   value: status,
                                   label: status.label,
-                                  icon: Icons.assignment_outlined,
+                                  icon: studioWorkStatusIcon(status),
                                 ),
                             ],
                             selected: _statusFilter,

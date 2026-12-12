@@ -246,6 +246,7 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
                       // mainstream (round 25) — no special case.
                       for (final CharacterType type in CharacterType.values)
                         _TypeCountChip(
+                          type: type,
                           label: type.label,
                           count: characters
                               .where((character) => character.type == type)
@@ -359,14 +360,22 @@ class _CharactersHomePageState extends State<CharactersHomePage> {
 }
 
 class _TypeCountChip extends StatelessWidget {
-  const _TypeCountChip({required this.label, required this.count});
+  const _TypeCountChip({
+    required this.type,
+    required this.label,
+    required this.count,
+  });
 
+  final CharacterType type;
   final String label;
   final int count;
 
   @override
   Widget build(BuildContext context) {
-    return Chip(label: Text('$label • $count'));
+    return Chip(
+      avatar: CharacterTypeIcon(type, size: 18),
+      label: Text('$label • $count'),
+    );
   }
 }
 

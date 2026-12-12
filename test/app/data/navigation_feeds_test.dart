@@ -407,6 +407,14 @@ void main() {
     expect(route?.settings.name, '/timeline');
   });
 
+  test('Materials sits below Submit, above the general block (§155)', () {
+    final List<String?> paths = [
+      for (final destination in rootDestintations) destination.path,
+    ];
+    expect(paths.indexOf('/materials'), paths.indexOf('/upload') + 1);
+    expect(paths.indexOf('/materials'), lessThan(paths.indexOf('/history')));
+  });
+
   testWidgets('FANBOX sits below New Comics and opens its section', (
     tester,
   ) async {

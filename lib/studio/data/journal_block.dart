@@ -44,10 +44,16 @@ import 'package:flutter/foundation.dart';
 /// - `reference`: `{'reference_id': int}` — a studio reference.
 /// - `context`: `{'lore_entry_id': int}` — a Lore/Wiki entry
 ///   this text refers to.
-/// - `folder`: `{'folder_id': String, 'section': String}` — a
-///   section folder (§142).
-/// - `comic`: `{'comic_id': String, 'scope': String}` — a
-///   Creator (`creator`) or Fiction (`fiction`) comic (§142).
+/// - `folder`: `{'folder_id': String, 'section': String,
+///   'caption': String?}` — a section folder (§142, caption §164).
+/// - `comic`: `{'comic_id': String, 'scope': String,
+///   'caption': String?}` — a Creator (`creator`) or Fiction
+///   (`fiction`) comic (§142, caption §164).
+/// - `material` / `template` / `work` / `manual`:
+///   `{'item_id': int, 'caption': String?}` — a Creator item
+///   (§164): a material, a custom template, a request/project
+///   work, or a published work (artwork / commission / YCH /
+///   fan art / art trade / custom category).
 /// - `link`: `{'url': String, 'title': String?,
 ///   'description': String?}` — a link rendered as a card, not
 ///   bare text; `title` and `description` are the user's own
@@ -70,6 +76,10 @@ enum JournalBlockType {
   context('Context'),
   folder('Folder'),
   comic('Comic'),
+  material('Material'),
+  template('Custom Template'),
+  work('Request / Project'),
+  manual('Published work'),
   link('Link'),
   video('Video'),
   music('Music'),
@@ -85,6 +95,16 @@ enum JournalBlockType {
         orElse: () => JournalBlockType.text,
       );
 }
+
+/// The element types a grid can hold (§166).
+const Set<JournalBlockType> gridElementTypes = {
+  JournalBlockType.image,
+  JournalBlockType.post,
+  JournalBlockType.material,
+  JournalBlockType.folder,
+  JournalBlockType.comic,
+  JournalBlockType.character,
+};
 
 /// One run of text inside a text, heading, table-cell or
 /// caption payload. [url] is present only for a hyperlink; the
@@ -215,19 +235,26 @@ class JournalBlock {
     },
   );
 
-  /// An image grid: [images] are image blocks — only their
-  /// payloads are stored, each with the same shape as an image
-  /// block (`kind`, `value`, `caption`). Non-image blocks are
-  /// dropped, never stored.
-  factory JournalBlock.grid(List<JournalBlock> images) => JournalBlock(
-    type: JournalBlockType.grid,
-    data: {
-      'images': images
-          .where((block) => block.type == JournalBlockType.image)
-          .map((block) => block.data)
-          .toList(),
-    },
-  );
+  /// A grid (§143 images; §166 mixed elements): images, posts,
+  /// materials, folders, comics and characters, each stored as
+  /// its block payload plus its type. Entries saved before
+  /// §166 have no type and read back as images.
+  factory JournalBlock.grid(List<JournalBlock> elements, {String? caption}) =>
+      JournalBlock(
+        type: JournalBlockType.grid,
+        data: {
+          if (caption != null && caption.isNotEmpty) 'caption': caption,
+          'images': elements
+              .where((block) => gridElementTypes.contains(block.type))
+              .map(
+                (block) => <String, dynamic>{
+                  'type': block.type.name,
+                  ...block.data,
+                },
+              )
+              .toList(),
+        },
+      );
 
   /// A table: [rows] are the cell texts, row by row; the first
   /// row is the header when [hasHeader] is true (a wiki table
@@ -236,6 +263,7 @@ class JournalBlock {
   factory JournalBlock.table(
     List<List<String>> rows, {
     bool hasHeader = true,
+    String? caption,
     List<List<List<JournalTextSpan>>>? cellSpans,
     List<List<List<JournalBlock>>>? cellBlocks,
   }) {
@@ -252,6 +280,7 @@ class JournalBlock {
       data: {
         'rows': rows,
         'hasHeader': hasHeader,
+        if (caption != null && caption.isNotEmpty) 'caption': caption,
         if (hasLinkedCells)
           'cellSpans': [
             for (final List<List<JournalTextSpan>> row in cellSpans)
@@ -282,37 +311,81 @@ class JournalBlock {
   }
 
   /// A character from the gallery.
-  factory JournalBlock.character(int characterId) => JournalBlock(
-    type: JournalBlockType.character,
-    data: {'character_id': characterId},
-  );
+  factory JournalBlock.character(int characterId, {String? caption}) =>
+      JournalBlock(
+        type: JournalBlockType.character,
+        data: {
+          'character_id': characterId,
+          if (caption != null && caption.isNotEmpty) 'caption': caption,
+        },
+      );
 
   /// A gallery post link.
-  factory JournalBlock.post(String url) =>
-      JournalBlock(type: JournalBlockType.post, data: {'url': url});
+  factory JournalBlock.post(String url, {String? caption}) => JournalBlock(
+    type: JournalBlockType.post,
+    data: {
+      'url': url,
+      if (caption != null && caption.isNotEmpty) 'caption': caption,
+    },
+  );
 
   /// A studio reference.
-  factory JournalBlock.reference(int referenceId) => JournalBlock(
-    type: JournalBlockType.reference,
-    data: {'reference_id': referenceId},
-  );
+  factory JournalBlock.reference(int referenceId, {String? caption}) =>
+      JournalBlock(
+        type: JournalBlockType.reference,
+        data: {
+          'reference_id': referenceId,
+          if (caption != null && caption.isNotEmpty) 'caption': caption,
+        },
+      );
 
   /// A Lore/Wiki entry this text refers to.
-  factory JournalBlock.context(int loreEntryId) => JournalBlock(
-    type: JournalBlockType.context,
-    data: {'lore_entry_id': loreEntryId},
-  );
+  factory JournalBlock.context(int loreEntryId, {String? caption}) =>
+      JournalBlock(
+        type: JournalBlockType.context,
+        data: {
+          'lore_entry_id': loreEntryId,
+          if (caption != null && caption.isNotEmpty) 'caption': caption,
+        },
+      );
 
-  factory JournalBlock.folder(String folderId, String section) => JournalBlock(
+  factory JournalBlock.folder(
+    String folderId,
+    String section, {
+    String? caption,
+  }) => JournalBlock(
     type: JournalBlockType.folder,
-    data: {'folder_id': folderId, 'section': section},
+    data: {
+      'folder_id': folderId,
+      'section': section,
+      if (caption != null && caption.isNotEmpty) 'caption': caption,
+    },
   );
 
   /// A Creator or Fiction comic (§142): [scope] is `'creator'`
   /// or `'fiction'`, the same scope the Comics pages use.
-  factory JournalBlock.comic(String comicId, String scope) => JournalBlock(
-    type: JournalBlockType.comic,
-    data: {'comic_id': comicId, 'scope': scope},
+  factory JournalBlock.comic(String comicId, String scope, {String? caption}) =>
+      JournalBlock(
+        type: JournalBlockType.comic,
+        data: {
+          'comic_id': comicId,
+          'scope': scope,
+          if (caption != null && caption.isNotEmpty) 'caption': caption,
+        },
+      );
+
+  /// A Creator item (§164): [type] is material / template /
+  /// work / manual, [itemId] its row id.
+  factory JournalBlock.creatorItem(
+    JournalBlockType type,
+    int itemId, {
+    String? caption,
+  }) => JournalBlock(
+    type: type,
+    data: {
+      'item_id': itemId,
+      if (caption != null && caption.isNotEmpty) 'caption': caption,
+    },
   );
 
   /// A link rendered as a card: [url] is the link, [title] and
@@ -322,12 +395,14 @@ class JournalBlock {
     required String url,
     String? title,
     String? description,
+    String? caption,
   }) => JournalBlock(
     type: JournalBlockType.link,
     data: {
       'url': url,
       if (title != null) 'title': title,
       if (description != null) 'description': description,
+      if (caption != null && caption.isNotEmpty) 'caption': caption,
     },
   );
 
@@ -397,9 +472,14 @@ class JournalBlock {
   factory JournalBlock.file({
     required String title,
     required String storedName,
+    String? caption,
   }) => JournalBlock(
     type: JournalBlockType.file,
-    data: {'title': title, 'stored_name': storedName},
+    data: {
+      'title': title,
+      'stored_name': storedName,
+      if (caption != null && caption.isNotEmpty) 'caption': caption,
+    },
   );
 
   factory JournalBlock.fromJson(Map<String, dynamic> json) => JournalBlock(
@@ -537,16 +617,24 @@ class JournalBlock {
   int? get imageHeight => (data['height'] as num?)?.toInt();
   String? get imageReferer => data['referer'] as String?;
 
-  /// The images of a grid block, as image blocks (malformed
-  /// entries are skipped, never thrown on).
-  List<JournalBlock> get gridImages {
+  /// Every element of a grid block (§166), each with its own
+  /// type; pre-§166 entries have no type and are images.
+  List<JournalBlock> get gridElements {
     final Object? raw = data['images'];
     if (raw is! List) return const [];
-    return raw
-        .whereType<Map<String, dynamic>>()
-        .map((entry) => JournalBlock(type: JournalBlockType.image, data: entry))
-        .toList();
+    return raw.whereType<Map<String, dynamic>>().map((entry) {
+      final JournalBlockType type = JournalBlockType.values.firstWhere(
+        (candidate) => candidate.name == entry['type'],
+        orElse: () => JournalBlockType.image,
+      );
+      return JournalBlock(type: type, data: entry);
+    }).toList();
   }
+
+  /// Only the image elements of a grid block.
+  List<JournalBlock> get gridImages => gridElements
+      .where((block) => block.type == JournalBlockType.image)
+      .toList();
 
   String get fileTitle => data['title'] as String? ?? 'File';
   String get fileStoredName => data['stored_name'] as String? ?? '';
@@ -591,6 +679,14 @@ class JournalBlock {
   String? get folderSection => data['section'] as String?;
   String? get comicId => data['comic_id'] as String?;
   String? get comicScope => data['scope'] as String?;
+
+  /// Row id of a Creator-item block (material / template /
+  /// work / manual, §164).
+  int? get creatorItemId => (data['item_id'] as num?)?.toInt();
+
+  /// Caption of a linked-element block (§164 folder / comic /
+  /// Creator item; §166 every other linked type).
+  String? get blockCaption => data['caption'] as String?;
 
   /// The URL of a link block, if any.
   String? get linkUrl => data['url'] as String?;

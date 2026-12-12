@@ -152,25 +152,6 @@ class PoolActions extends StatelessWidget {
   }
 }
 
-/// Fetches every page of a pool/comic/series tag (reading
-/// order) for Send to Comics when the About opened before
-/// pages loaded. Capped at 1000 posts with the caller told
-/// through the returned length vs. pool count.
-Future<List<Post>> fetchPoolTagPosts(Client client, String tag) async {
-  final List<Post> all = [];
-  final String order = tag.startsWith('pool:') ? 'order:pool' : 'order:id';
-  for (int page = 1; page <= 10; page++) {
-    final List<Post> batch = await client.posts.page(
-      page: page,
-      limit: 100,
-      query: {'tags': '$tag $order'},
-    );
-    all.addAll(batch);
-    if (batch.length < 100) break;
-  }
-  return all;
-}
-
 /// Sends a whole pool (already-loaded [posts]) to Creator
 /// Comics with media/metadata per page.
 Future<bool> sendPostsToComics({

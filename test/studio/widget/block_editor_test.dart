@@ -476,10 +476,28 @@ void main() {
       await pumpUntil(tester, () => candidates.isNotEmpty);
       final List<String> groups = candidates.map((c) => c.group).toList();
       expect(groups.any((group) => group.startsWith('Creator ·')), isTrue);
-      expect(groups, contains('Comics · Creator'));
+      expect(groups, contains('Comic · Grid Comic 143 (Creator)'));
       expect(groups, contains('Folder · artworks: Grid Folder 143'));
       expect(
         candidates.any((c) => c.label == 'Grid Comic 143 · page 1'),
+        isTrue,
+      );
+      // §166: the comic and the folder themselves are
+      // importable elements, not only their images.
+      expect(
+        candidates.any(
+          (c) =>
+              c.element.type == JournalBlockType.comic &&
+              c.element.comicId == 'grid-comic-143',
+        ),
+        isTrue,
+      );
+      expect(
+        candidates.any(
+          (c) =>
+              c.element.type == JournalBlockType.folder &&
+              c.element.folderId == 'grid-folder-143',
+        ),
         isTrue,
       );
     });

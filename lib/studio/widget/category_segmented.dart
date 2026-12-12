@@ -1,4 +1,5 @@
 import 'package:e1547/shared/shared.dart';
+import 'package:e1547/studio/widget/character_type_icon.dart';
 import 'package:flutter/material.dart';
 
 /// One option of a [CategorySegmentedButton].
@@ -32,7 +33,9 @@ class CategorySegmentedButton<T> extends StatelessWidget {
         for (final CategorySegment<T> segment in segments)
           ButtonSegment<T>(
             value: segment.value,
-            icon: segment.icon == null ? null : Icon(segment.icon),
+            icon: segment.icon == null
+                ? null
+                : CharacterGlyphIcon(segment.icon!),
             label: Text(segment.label),
           ),
       ],

@@ -1240,10 +1240,14 @@ void main() {
         tester,
         () => find.byTooltip('Organize item').evaluate().isNotEmpty,
       );
-      // Sort chips live above the grid: check/tap them before
-      // scrolling down to the tile (the sliver unbuilds).
+      // §158: Sort is a top-bar dropdown like the reading
+      // button; the medium categories are the segmented row.
+      expect(find.byTooltip('Sort'), findsOneWidget);
+      expect(find.text('All media'), findsOneWidget);
+      expect(find.text('Sort: Date'), findsNothing);
+      await tester.tap(find.byTooltip('Sort'));
+      await env.settle(tester, animating: true);
       expect(find.text('Sort: Date'), findsOneWidget);
-      expect(find.text('Sort: Name'), findsOneWidget);
       await tester.tap(find.text('Sort: Name'));
       await env.settle(tester, animating: true);
       await tester.scrollUntilVisible(
@@ -1254,6 +1258,16 @@ void main() {
       await env.settle(tester, animating: true);
       // Caption below like a manual work: name, source, date.
       expect(find.textContaining('e926.net · '), findsWidgets);
+      // §154: source tile ⋮ below, visibly white like Comics.
+      final Icon sourceOrganizeIcon = tester.widget<Icon>(
+        find
+            .descendant(
+              of: find.byTooltip('Organize item').first,
+              matching: find.byIcon(Icons.more_vert),
+            )
+            .first,
+      );
+      expect(sourceOrganizeIcon.color, Colors.white);
       await tester.scrollUntilVisible(
         find.byTooltip('Organize item').first,
         200,

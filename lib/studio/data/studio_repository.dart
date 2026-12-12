@@ -1331,6 +1331,34 @@ class StudioRepository {
     return file.existsSync() ? file : null;
   }
 
+  /// The local file behind an image block / cover [fileName]
+  /// (§165): the notes folder first, then the other studio
+  /// folders a grid import can point at (manual works,
+  /// references, materials, templates, characters) — an image
+  /// imported from Creator keeps its original file name, which
+  /// lives in that section's folder, not in `studio_notes/`.
+  Future<File?> localBlockImageFile(String fileName) async {
+    final File? notes = await localNotesFile(fileName);
+    if (notes != null) return notes;
+    for (final Future<File?> Function(String) lookup in [
+      localManualFile,
+      localReferenceFile,
+      localMaterialFile,
+      localTemplateFile,
+    ]) {
+      final File? file = await lookup(fileName);
+      if (file != null) return file;
+    }
+    final File character = File(
+      p.join(
+        (await getApplicationSupportDirectory()).path,
+        'characters',
+        fileName,
+      ),
+    );
+    return character.existsSync() ? character : null;
+  }
+
   /// Deletes a local notes file; never throws (a missing file is
   /// already gone).
   Future<void> deleteLocalNotesFile(String fileName) async {

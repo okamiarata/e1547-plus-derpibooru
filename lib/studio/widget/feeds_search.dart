@@ -77,6 +77,11 @@ class _FeedsSearchPageState extends State<FeedsSearchPage>
 
   final GlobalKey<_WikiTabState> _wikiTabKey = GlobalKey<_WikiTabState>();
 
+  /// The wiki selected in the Wikis tab (null = All wikis),
+  /// mirrored here so the picker button beside the search bar
+  /// shows its icon like the source button (§162).
+  WikiSite? _selectedWiki;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -146,15 +151,17 @@ class _FeedsSearchPageState extends State<FeedsSearchPage>
                       },
                     ),
                   ),
-                  // §152: the wiki picker is a sources-style
-                  // button beside the search bar, not the giant
-                  // chip bar under it.
+                  // §152/§162: the wiki picker is a button like
+                  // the source button at the top — the selected
+                  // wiki's own icon (All wikis = select_all)
+                  // with a chevron, so the selection is visible
+                  // — beside the search bar, not the giant chip
+                  // bar under it.
                   if (_tabs.index == FeedsSearchTab.wikis.index) ...[
                     const SizedBox(width: 8),
-                    OutlinedButton.icon(
-                      icon: const Icon(Icons.menu_book_outlined),
-                      label: const Text('Wikis'),
-                      onPressed: () => _wikiTabKey.currentState?.showWikiMenu(),
+                    _WikiSwitcherButton(
+                      wiki: _selectedWiki,
+                      onTap: () => _wikiTabKey.currentState?.showWikiMenu(),
                     ),
                   ],
                 ],
@@ -169,12 +176,68 @@ class _FeedsSearchPageState extends State<FeedsSearchPage>
                     key: _wikiTabKey,
                     query: _query,
                     client: widget.wikiClient,
+                    onSelectionChanged: (wiki) {
+                      if (mounted && wiki != _selectedWiki) {
+                        setState(() => _selectedWiki = wiki);
+                      }
+                    },
                   ),
                   FanficsTab(query: _query, client: widget.fanficClient),
                 ],
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// §162: the wiki picker as a source-style button (like the
+/// source button at the top of Gallery): the selected wiki's
+/// favicon — or the All icon for All wikis — with a chevron;
+/// wide screens also name it, narrow keeps icon-only with the
+/// name as tooltip.
+class _WikiSwitcherButton extends StatelessWidget {
+  const _WikiSwitcherButton({required this.wiki, required this.onTap});
+
+  final WikiSite? wiki;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool showLabel =
+        Theme.of(context).isDesktop || MediaQuery.sizeOf(context).width >= 600;
+    final String label = wiki?.name ?? 'All wikis';
+    return Tooltip(
+      message: label,
+      child: InkWell(
+        borderRadius: const BorderRadius.all(Radius.circular(4)),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (wiki == null)
+                const Icon(Icons.select_all, size: 26)
+              else
+                SiteFavicon(url: wiki!.articleUrl, size: 26),
+              if (showLabel) ...[
+                const SizedBox(width: 8),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 240),
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+              const SizedBox(width: 2),
+              const Dimmed(child: Icon(Icons.keyboard_arrow_down, size: 18)),
+            ],
+          ),
         ),
       ),
     );
@@ -345,11 +408,20 @@ class _FeedItemsTabState extends State<_FeedItemsTab> {
 }
 
 class _WikiTab extends StatefulWidget {
-  const _WikiTab({super.key, required this.query, this.client});
+  const _WikiTab({
+    super.key,
+    required this.query,
+    this.client,
+    this.onSelectionChanged,
+  });
 
   final String query;
 
   final WikiClient? client;
+
+  /// Reports the selected wiki (null = All wikis) so the
+  /// picker button can show its icon (§162).
+  final void Function(WikiSite? wiki)? onSelectionChanged;
 
   @override
   State<_WikiTab> createState() => _WikiTabState();
@@ -415,7 +487,10 @@ class _WikiTabState extends State<_WikiTab> {
     setState(() {
       _customWikis = customs.map((wiki) => wiki.asSite).toList();
       // A deleted custom wiki stops being the selection.
-      if (_wiki != null && !_allWikis.contains(_wiki)) _wiki = null;
+      if (_wiki != null && !_allWikis.contains(_wiki)) {
+        _wiki = null;
+        widget.onSelectionChanged?.call(null);
+      }
     });
   }
 
@@ -517,6 +592,7 @@ class _WikiTabState extends State<_WikiTab> {
             onTap: () {
               Navigator.of(sheetContext).pop();
               setState(() => _wiki = null);
+              widget.onSelectionChanged?.call(null);
               _search();
             },
           ),
@@ -529,6 +605,7 @@ class _WikiTabState extends State<_WikiTab> {
               onTap: () {
                 Navigator.of(sheetContext).pop();
                 setState(() => _wiki = wiki);
+                widget.onSelectionChanged?.call(wiki);
                 _search();
               },
             ),

@@ -245,6 +245,26 @@ class CharacterProfileSyncResult {
       personality: personality.isNotEmpty ? personality : null,
       inventory: inventory.isNotEmpty ? inventory : null,
       profileSource: source,
+      // Importing an F-List character auto-links its image
+      // pool (§166): the pool search for the character name on
+      // f-list.net, deduped against existing links.
+      linkedItems: source == 'f-list.net'
+          ? [
+              ...existing.linkedItems,
+              if (!existing.linkedItems.any(
+                (item) =>
+                    item.kind == 'pool' &&
+                    item.source == 'f-list.net' &&
+                    item.ref.toLowerCase() == name.toLowerCase(),
+              ))
+                CharacterLinkedItem(
+                  kind: 'pool',
+                  ref: name,
+                  title: '$name · f-list.net',
+                  source: 'f-list.net',
+                ),
+            ]
+          : null,
     );
   }
 }

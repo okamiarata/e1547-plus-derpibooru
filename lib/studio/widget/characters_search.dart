@@ -93,7 +93,11 @@ class _CharactersSearchPageState extends State<CharactersSearchPage> {
                     segments: [
                       (value: null, label: 'All', icon: Icons.select_all),
                       for (final CharacterType type in CharacterType.values)
-                        (value: type, label: type.label, icon: Icons.pets),
+                        (
+                          value: type,
+                          label: type.label,
+                          icon: characterTypeIcon(type),
+                        ),
                     ],
                     selected: _typeFilter,
                     onChanged: (value) => setState(() => _typeFilter = value),

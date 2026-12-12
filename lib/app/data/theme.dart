@@ -627,14 +627,21 @@ extension M2ThemeData on ThemeData {
 
   static ThemeData prepareTheme(ThemeData theme) => theme.copyWith(
     extensions: [AppStyle.from(theme)],
-    // §150: secondary chip rows (tags and the like) keep their
-    // chips, with the selected one in the theme accent color.
+    // §150/§154: secondary chip rows (tags and the like) keep
+    // their chips, with the selected one in the theme accent
+    // color and its label/checkmark in a contrasting color,
+    // like the primary segmented button above them. The base
+    // secondaryLabelStyle is null, so seed it instead of
+    // copyWith-ing null (which left the label light on yellow),
+    // and derive the foreground from the accent's luminance:
+    // onPrimary is white even for light accents.
     chipTheme: theme.chipTheme.copyWith(
       selectedColor: theme.colorScheme.primary,
-      checkmarkColor: theme.colorScheme.onPrimary,
-      secondaryLabelStyle: theme.chipTheme.secondaryLabelStyle?.copyWith(
-        color: theme.colorScheme.onPrimary,
-      ),
+      checkmarkColor: _onAccent(theme.colorScheme.primary),
+      secondaryLabelStyle:
+          (theme.chipTheme.secondaryLabelStyle ?? const TextStyle()).copyWith(
+            color: _onAccent(theme.colorScheme.primary),
+          ),
     ),
     applyElevationOverlayColor: false,
     appBarTheme: theme.appBarTheme.copyWith(
@@ -674,6 +681,14 @@ extension M2ThemeData on ThemeData {
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
     ),
   );
+
+  /// Foreground that stays readable on [accent]: dark text on
+  /// light accents (the default yellow), light text on dark
+  /// ones (Narinder red).
+  static Color _onAccent(Color accent) =>
+      ThemeData.estimateBrightnessForColor(accent) == Brightness.light
+      ? Colors.black
+      : Colors.white;
 }
 
 class AndroidStretchScrollBehaviour extends ScrollBehavior {

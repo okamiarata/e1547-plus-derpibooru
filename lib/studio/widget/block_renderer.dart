@@ -461,53 +461,82 @@ class _BlockDisplay extends StatelessWidget {
           ),
         ),
       ),
-      JournalBlockType.table => _TableBlock(
-        block: block,
-        linkResolver: linkResolver,
+      JournalBlockType.table => _withBlockCaption(
+        context,
+        block,
+        _TableBlock(block: block, linkResolver: linkResolver),
       ),
       JournalBlockType.image => const SizedBox.shrink(),
-      JournalBlockType.grid => _BlockImageGrid(
-        blocks: block.gridImages,
-        linkResolver: linkResolver,
+      JournalBlockType.grid => _withBlockCaption(
+        context,
+        block,
+        _BlockImageGrid(blocks: block.gridElements, linkResolver: linkResolver),
       ),
-      JournalBlockType.character => _CharacterBlockTile(
-        characterId: block.characterId,
+      JournalBlockType.character => _withBlockCaption(
+        context,
+        block,
+        _CharacterBlockTile(characterId: block.characterId),
       ),
-      JournalBlockType.post => _PostBlockTile(
-        url: block.postUrl ?? '',
-        linkResolver: linkResolver,
+      JournalBlockType.post => _withBlockCaption(
+        context,
+        block,
+        _PostBlockTile(url: block.postUrl ?? '', linkResolver: linkResolver),
       ),
-      JournalBlockType.reference => _ReferenceBlockTile(
-        referenceId: block.referenceId,
-        linkResolver: linkResolver,
+      JournalBlockType.reference => _withBlockCaption(
+        context,
+        block,
+        _ReferenceBlockTile(
+          referenceId: block.referenceId,
+          linkResolver: linkResolver,
+        ),
       ),
-      JournalBlockType.context => _ContextBlockTile(
-        loreEntryId: block.loreEntryId,
+      JournalBlockType.context => _withBlockCaption(
+        context,
+        block,
+        _ContextBlockTile(loreEntryId: block.loreEntryId),
       ),
-      JournalBlockType.folder => _FolderBlockTile(
-        folderId: block.folderId,
-        section: block.folderSection,
+      JournalBlockType.folder => _withBlockCaption(
+        context,
+        block,
+        _FolderBlockTile(
+          folderId: block.folderId,
+          section: block.folderSection,
+        ),
       ),
-      JournalBlockType.comic => _ComicBlockTile(
-        comicId: block.comicId,
-        scope: block.comicScope,
+      JournalBlockType.comic => _withBlockCaption(
+        context,
+        block,
+        _ComicBlockTile(comicId: block.comicId, scope: block.comicScope),
+      ),
+      JournalBlockType.material ||
+      JournalBlockType.template ||
+      JournalBlockType.work ||
+      JournalBlockType.manual => _withBlockCaption(
+        context,
+        block,
+        _CreatorItemBlockTile(block: block),
       ),
       JournalBlockType.video || JournalBlockType.music => _VideoBlock(
         block: block,
         linkResolver: linkResolver,
       ),
-      JournalBlockType.file => Card(
-        child: ListTile(
-          leading: const Icon(Icons.attach_file),
-          title: Text(block.fileTitle),
-          subtitle: const Text('Attached file — opens externally'),
-          trailing: const Icon(Icons.open_in_new),
-          onTap: () => openStoredBook(context, block.fileStoredName),
+      JournalBlockType.file => _withBlockCaption(
+        context,
+        block,
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.attach_file),
+            title: Text(block.fileTitle),
+            subtitle: const Text('Attached file — opens externally'),
+            trailing: const Icon(Icons.open_in_new),
+            onTap: () => openStoredBook(context, block.fileStoredName),
+          ),
         ),
       ),
-      JournalBlockType.link => _LinkBlockCard(
-        block: block,
-        linkResolver: linkResolver,
+      JournalBlockType.link => _withBlockCaption(
+        context,
+        block,
+        _LinkBlockCard(block: block, linkResolver: linkResolver),
       ),
     };
   }
@@ -624,8 +653,31 @@ class _BlockImageGrid extends StatelessWidget {
         crossAxisSpacing: 4,
       ),
       itemCount: blocks.length,
-      itemBuilder: (context, index) =>
-          _BlockImageTile(block: blocks[index], linkResolver: linkResolver),
+      // Mixed elements (§166): each in its native presentation
+      // — image/post tile, character contact, folder/comic/
+      // material poster — all opening their element.
+      itemBuilder: (context, index) {
+        final JournalBlock element = blocks[index];
+        return switch (element.type) {
+          JournalBlockType.post => _PostBlockTile(
+            url: element.postUrl ?? '',
+            linkResolver: linkResolver,
+          ),
+          JournalBlockType.character => _CharacterBlockTile(
+            characterId: element.characterId,
+          ),
+          JournalBlockType.folder => _FolderBlockTile(
+            folderId: element.folderId,
+            section: element.folderSection,
+          ),
+          JournalBlockType.comic => _ComicBlockTile(
+            comicId: element.comicId,
+            scope: element.comicScope,
+          ),
+          JournalBlockType.material => _CreatorItemBlockTile(block: element),
+          _ => _BlockImageTile(block: element, linkResolver: linkResolver),
+        };
+      },
     );
   }
 }
@@ -828,7 +880,7 @@ class _ResolvedLargePostTileState extends State<_ResolvedLargePostTile> {
 /// A local-file image block, large: the file from the notes
 /// folder at its own aspect, tap opens it full-screen — or the
 /// placeholder when it is gone.
-class _LargeLocalFileImage extends StatelessWidget {
+class _LargeLocalFileImage extends StatefulWidget {
   const _LargeLocalFileImage({
     required this.fileName,
     this.caption,
@@ -845,14 +897,21 @@ class _LargeLocalFileImage extends StatelessWidget {
   final PublicationLinkResolver? linkResolver;
 
   @override
+  State<_LargeLocalFileImage> createState() => _LargeLocalFileImageState();
+}
+
+class _LargeLocalFileImageState extends State<_LargeLocalFileImage> {
+  late final Future<File?> _future = StudioRepository(
+    database: context.read<AppStorage>().sqlite,
+  ).localBlockImageFile(widget.fileName);
+
+  @override
   Widget build(BuildContext context) {
-    // A local copy so the null check below promotes: the field
-    // itself does not promote inside the builder closure.
-    final String? caption = this.caption;
+    final String? caption = widget.caption;
+    final List<JournalTextSpan> captionSpans = widget.captionSpans;
+    final PublicationLinkResolver? linkResolver = widget.linkResolver;
     return FutureBuilder<File?>(
-      future: StudioRepository(
-        database: context.read<AppStorage>().sqlite,
-      ).localNotesFile(fileName),
+      future: _future,
       builder: (context, snapshot) {
         final File? file = snapshot.data;
         if (file == null) {
@@ -1070,7 +1129,7 @@ class _BlockImageTile extends StatelessWidget {
 
 /// A local-file image block: the file from the notes folder,
 /// or the placeholder when it is gone.
-class _LocalFileImageTile extends StatelessWidget {
+class _LocalFileImageTile extends StatefulWidget {
   const _LocalFileImageTile({
     required this.fileName,
     this.caption,
@@ -1087,11 +1146,21 @@ class _LocalFileImageTile extends StatelessWidget {
   final PublicationLinkResolver? linkResolver;
 
   @override
+  State<_LocalFileImageTile> createState() => _LocalFileImageTileState();
+}
+
+class _LocalFileImageTileState extends State<_LocalFileImageTile> {
+  late final Future<File?> _future = StudioRepository(
+    database: context.read<AppStorage>().sqlite,
+  ).localBlockImageFile(widget.fileName);
+
+  @override
   Widget build(BuildContext context) {
+    final String? caption = widget.caption;
+    final List<JournalTextSpan> captionSpans = widget.captionSpans;
+    final PublicationLinkResolver? linkResolver = widget.linkResolver;
     return FutureBuilder<File?>(
-      future: StudioRepository(
-        database: context.read<AppStorage>().sqlite,
-      ).localNotesFile(fileName),
+      future: _future,
       builder: (context, snapshot) {
         final File? file = snapshot.data;
         return InkWell(
@@ -1172,14 +1241,17 @@ class _CharacterBlockTile extends StatelessWidget {
                   if (image == null)
                     const CircleAvatar(child: Icon(Icons.person))
                   else
-                    CircleAvatar(
-                      backgroundImage: image.isLocal
-                          ? null
-                          : CachedNetworkImageProvider(
-                              image.path,
-                              cacheManager: context.read<BaseCacheManager>(),
-                            ),
-                      child: image.isLocal ? const Icon(Icons.person) : null,
+                    ClipOval(
+                      child: SizedBox(
+                        width: 48,
+                        height: 48,
+                        child: CharacterImageView(
+                          repository: CharacterRepository(
+                            database: context.read<AppStorage>().sqlite,
+                          ),
+                          image: image,
+                        ),
+                      ),
                     ),
                   const SizedBox(width: 12),
                   Expanded(
@@ -1695,6 +1767,78 @@ class _ReferenceFileTile extends StatelessWidget {
 
 /// A context block: a compact card opening the Lore/Wiki
 /// entry.
+
+/// Native poster presentation (§166): the same grid-tile
+/// shape comics, folders and Creator items have in their own
+/// sections — cover filling the tile, folder badge, title and
+/// counts below — never a generic list row.
+Widget _posterBlockCard({
+  required Widget? cover,
+  required IconData fallbackIcon,
+  required String title,
+  required String subtitle,
+  required VoidCallback? onTap,
+  bool folderBadge = false,
+}) {
+  return Align(
+    alignment: Alignment.centerLeft,
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 220),
+      child: Card(
+        clipBehavior: Clip.antiAlias,
+        margin: EdgeInsets.zero,
+        child: InkWell(
+          onTap: onTap,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AspectRatio(
+                aspectRatio: 0.9,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (cover == null)
+                      Center(child: Icon(fallbackIcon, size: 64))
+                    else
+                      cover,
+                    if (folderBadge)
+                      const Positioned(
+                        top: 0,
+                        right: 0,
+                        child: MediaKindBadge(kind: MediaKind.folder),
+                      ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.all(8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    Text(
+                      subtitle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 class _FolderBlockTile extends StatelessWidget {
   const _FolderBlockTile({required this.folderId, required this.section});
   final String? folderId;
@@ -1715,38 +1859,27 @@ class _FolderBlockTile extends StatelessWidget {
             ),
           );
         }
-        return Card(
-          color: Theme.of(context).colorScheme.secondaryContainer,
-          child: InkWell(
-            onTap: folder == null
-                ? null
-                : () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => SectionFoldersPage(
-                        section: folder.section,
-                        label: folder.title,
-                        parentId: folder.id,
-                      ),
+        return _posterBlockCard(
+          cover: folder?.cover == null
+              ? null
+              : CoverImage(image: folder!.cover!, interactive: false),
+          fallbackIcon: Icons.folder_outlined,
+          title: folder?.title ?? 'Folder',
+          subtitle:
+              'Folder · ${folder?.section ?? section ?? ''} · '
+              '${folder?.itemIds.length ?? 0} items',
+          folderBadge: true,
+          onTap: folder == null
+              ? null
+              : () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => SectionFoldersPage(
+                      section: folder.section,
+                      label: folder.title,
+                      parentId: folder.id,
                     ),
                   ),
-            child: ListTile(
-              leading: folder?.cover == null
-                  ? const Icon(Icons.folder_outlined)
-                  : SizedBox(
-                      width: 56,
-                      height: 56,
-                      child: CoverImage(
-                        image: folder!.cover!,
-                        interactive: false,
-                      ),
-                    ),
-              title: Text(folder?.title ?? 'Folder'),
-              subtitle: Text(
-                'Folder · ${folder?.section ?? section ?? ''} · '
-                '${folder?.itemIds.length ?? 0} items',
-              ),
-            ),
-          ),
+                ),
         );
       },
     );
@@ -1778,38 +1911,207 @@ class _ComicBlockTile extends StatelessWidget {
             ),
           );
         }
-        return Card(
-          color: Theme.of(context).colorScheme.secondaryContainer,
-          child: InkWell(
-            onTap: comic == null
-                ? null
-                : () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => CreatorComicReaderPage(comic: comic),
-                    ),
+        return _posterBlockCard(
+          cover: comic?.cover == null
+              ? null
+              : CoverImage(image: comic!.cover!, interactive: false),
+          fallbackIcon: Icons.auto_stories,
+          title: comic?.title ?? 'Comic',
+          subtitle:
+              'Comic · '
+              '${(comic?.scope ?? scope) == 'fiction' ? 'Fiction' : 'Creator'}'
+              ' · ${comic?.pageCount ?? 0} pages',
+          folderBadge: true,
+          onTap: comic == null
+              ? null
+              : () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => CreatorComicReaderPage(comic: comic),
                   ),
-            child: ListTile(
-              leading: comic?.cover == null
-                  ? const Icon(Icons.auto_stories)
-                  : SizedBox(
-                      width: 56,
-                      height: 56,
-                      child: CoverImage(
-                        image: comic!.cover!,
-                        interactive: false,
-                      ),
-                    ),
-              title: Text(comic?.title ?? 'Comic'),
-              subtitle: Text(
-                'Comic · '
-                '${(comic?.scope ?? scope) == 'fiction' ? 'Fiction' : 'Creator'}'
-                ' · ${comic?.pageCount ?? 0} pages',
-              ),
-            ),
-          ),
+                ),
         );
       },
     );
+  }
+}
+
+/// Caption under a folder / comic / Creator-item block (§164),
+/// like an image caption.
+Widget _withBlockCaption(
+  BuildContext context,
+  JournalBlock block,
+  Widget child,
+) {
+  final String? caption = block.blockCaption;
+  if (caption == null || caption.isEmpty) return child;
+  return Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      child,
+      Padding(
+        padding: const EdgeInsets.only(top: 4, left: 4, right: 4),
+        child: Text(caption, style: Theme.of(context).textTheme.bodyMedium),
+      ),
+    ],
+  );
+}
+
+/// A Creator-item block (§164): material, custom template,
+/// request/project or published work as a card with its cover;
+/// tap opens the item (material editor, work detail, published
+/// post link).
+class _CreatorItemBlockTile extends StatelessWidget {
+  const _CreatorItemBlockTile({required this.block});
+
+  final JournalBlock block;
+
+  @override
+  Widget build(BuildContext context) {
+    final int? id = block.creatorItemId;
+    if (id == null) return const SizedBox.shrink();
+    final StudioRepository repository = StudioRepository(
+      database: context.read<AppStorage>().sqlite,
+    );
+    return FutureBuilder<
+      ({String title, String subtitle, Widget? cover, VoidCallback? onTap})
+    >(
+      future: _resolve(context, repository, id),
+      builder: (context, snapshot) {
+        final data = snapshot.data;
+        return _posterBlockCard(
+          cover: data?.cover,
+          fallbackIcon: switch (block.type) {
+            JournalBlockType.material => Icons.inventory_2_outlined,
+            JournalBlockType.template => Icons.description_outlined,
+            JournalBlockType.work => Icons.assignment_outlined,
+            _ => Icons.palette_outlined,
+          },
+          title: data?.title ?? block.type.label,
+          subtitle: data?.subtitle ?? block.type.label,
+          onTap: data?.onTap,
+        );
+      },
+    );
+  }
+
+  Future<({String title, String subtitle, Widget? cover, VoidCallback? onTap})>
+  _resolve(BuildContext context, StudioRepository repository, int id) async {
+    switch (block.type) {
+      case JournalBlockType.material:
+        final StudioMaterial? material = await repository.getMaterial(id);
+        if (material == null) {
+          return (
+            title: 'Material',
+            subtitle: 'Material',
+            cover: null,
+            onTap: null,
+          );
+        }
+        return (
+          title: material.name,
+          subtitle: material.category.isEmpty
+              ? 'Material'
+              : 'Material · ${material.category}',
+          cover: material.mainImage == null
+              ? null
+              : MaterialImageView(
+                  image: material.mainImage!,
+                  repository: repository,
+                ),
+          onTap: () => showMaterialEditDialog(context, material: material),
+        );
+      case JournalBlockType.template:
+        final StudioTemplate? template = await repository.getTemplate(id);
+        if (template == null) {
+          return (
+            title: 'Custom Template',
+            subtitle: 'Custom Template',
+            cover: null,
+            onTap: null,
+          );
+        }
+        return (
+          title: template.name,
+          subtitle: 'Custom Template · ${template.type.label}',
+          cover: template.mainImage == null
+              ? null
+              : TemplateImageView(
+                  image: template.mainImage!,
+                  repository: repository,
+                ),
+          onTap: () => Navigator.of(
+            context,
+          ).push(MaterialPageRoute(builder: (_) => const CustomRequestsPage())),
+        );
+      case JournalBlockType.work:
+        final StudioWork? work = await repository.getWork(id);
+        if (work == null) {
+          return (
+            title: 'Request / Project',
+            subtitle: 'Request / Project',
+            cover: null,
+            onTap: null,
+          );
+        }
+        return (
+          title: work.title,
+          subtitle: '${work.kind.label} · ${work.status.label}',
+          cover: null,
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => WorkDetailPage(workId: work.id!)),
+          ),
+        );
+      case JournalBlockType.manual:
+        final ManualPublishedWork? manual = await repository.getManualPublished(
+          id,
+        );
+        if (manual == null) {
+          return (
+            title: 'Published work',
+            subtitle: 'Published work',
+            cover: null,
+            onTap: null,
+          );
+        }
+        Widget? cover;
+        if (manual.cover != null) {
+          cover = CoverImage(image: manual.cover!, interactive: false);
+        } else if (manual.thumbnailUrl != null &&
+            manual.thumbnailUrl!.isNotEmpty) {
+          cover = CoverImage(
+            image: NoteImage.url(manual.thumbnailUrl!),
+            interactive: false,
+          );
+        } else if (manual.url.isNotEmpty) {
+          cover = CoverImage(
+            image: NoteImage.post(manual.url),
+            interactive: false,
+          );
+        } else if (manual.localFile != null) {
+          final File? file = await repository.localManualFile(
+            manual.localFile!,
+          );
+          if (file != null) cover = Image.file(file, fit: BoxFit.cover);
+        }
+        return (
+          title: manual.title,
+          subtitle: manual.kind.label,
+          cover: cover,
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) =>
+                  ManualWorkViewerPage(entry: manual, repository: repository),
+            ),
+          ),
+        );
+      default:
+        return (
+          title: block.type.label,
+          subtitle: block.type.label,
+          cover: null,
+          onTap: null,
+        );
+    }
   }
 }
 
@@ -1827,42 +2129,29 @@ class _ContextBlockTile extends StatelessWidget {
       ).getLoreEntry(loreEntryId!),
       builder: (context, snapshot) {
         final LoreEntry? entry = snapshot.data;
-        return Card(
-          color: Theme.of(context).colorScheme.secondaryContainer,
-          child: InkWell(
-            onTap: entry == null
-                ? null
-                : () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (context) =>
-                          LoreEntryDetailPage(entryId: entry.id!),
-                    ),
-                  ),
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Row(
-                children: [
-                  const Icon(Icons.menu_book),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          entry?.title ?? 'Lore entry',
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                        if (entry != null)
-                          Text(
-                            'Lore / Wiki • ${entry.source.label}',
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
+        if (entry == null) {
+          return const Card(
+            child: ListTile(
+              leading: Icon(Icons.menu_book),
+              title: Text('Lore / Wiki'),
+            ),
+          );
+        }
+        // Native wiki Card (§166), the same one Feeds Wikis and
+        // Gallery Wiki/Tags use — cover, wiki name, title,
+        // excerpt, like/+ — never a generic list row.
+        return WikiArticleCard(
+          title: entry.title,
+          wikiName: entry.sourceUrl == null
+              ? 'Lore / Wiki · ${entry.source.label}'
+              : linkHost(entry.sourceUrl!),
+          url: entry.sourceUrl ?? '',
+          summary: entry.plainText,
+          imageUrl: entry.coverImageUrl,
+          showActions: entry.sourceUrl != null,
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (context) => LoreEntryDetailPage(entryId: entry.id!),
             ),
           ),
         );

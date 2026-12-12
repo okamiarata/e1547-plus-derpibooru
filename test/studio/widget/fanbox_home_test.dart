@@ -64,5 +64,27 @@ void main() {
     expect(find.text('Kaboozy').hitTestable(), findsOneWidget);
     // Tab, column title and the creator's own chip.
     expect(find.text('Subscribed'), findsNWidgets(3));
+    // Flush the guest Recommended read's timers (§156 it
+    // starts immediately, not behind Follows/New).
+    await tester.pump(const Duration(seconds: 60));
+  });
+
+  testWidgets('switching to Posts with a query searches posts, '
+      'never drops back to Follows (§156)', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(home: Scaffold(body: FanboxHomeBody())),
+    );
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), 'furry');
+    await tester.tap(find.text('Posts'));
+    await tester.pump();
+    // Feed scope filters the followed feed locally, so the
+    // result area is deterministic without a session.
+    await tester.tap(find.text('Feed'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('No posts in your feed match'), findsOneWidget);
+    expect(find.text('Manage follows'), findsNothing);
+    await tester.pump(const Duration(seconds: 60));
   });
 }

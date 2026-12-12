@@ -1401,7 +1401,7 @@ class _LinkedContentChip extends StatelessWidget {
 
   final NoteLink link;
 
-  Future<({String label, VoidCallback? onTap})> _resolve(
+  Future<({String label, VoidCallback? onTap, Widget? avatar})> _resolve(
     BuildContext context,
   ) async {
     final AppStorage storage = context.read<AppStorage>();
@@ -1415,6 +1415,7 @@ class _LinkedContentChip extends StatelessWidget {
             : await repository.getWork(link.targetId!);
         return (
           label: work == null ? 'Work' : '${work.kind.label}: ${work.title}',
+          avatar: null,
           onTap: work == null
               ? null
               : () => Navigator.of(context).push(
@@ -1429,6 +1430,7 @@ class _LinkedContentChip extends StatelessWidget {
             : await repository.getManualPublished(link.targetId!);
         return (
           label: manual?.title ?? 'Manual work',
+          avatar: null,
           onTap: manual == null
               ? null
               : () => Navigator.of(context).push(
@@ -1448,6 +1450,7 @@ class _LinkedContentChip extends StatelessWidget {
               ).get(link.targetId!);
         return (
           label: character?.name ?? 'Character',
+          avatar: null,
           onTap: character == null
               ? null
               : () => Navigator.of(context).push(
@@ -1465,6 +1468,7 @@ class _LinkedContentChip extends StatelessWidget {
               ).get(link.targetId!);
         return (
           label: contact?.name ?? 'Contact',
+          avatar: null,
           onTap: contact == null
               ? null
               : () => Navigator.of(context).push(
@@ -1480,6 +1484,7 @@ class _LinkedContentChip extends StatelessWidget {
             : await repository.getReference(link.targetId!);
         return (
           label: reference?.title ?? 'Reference',
+          avatar: null,
           onTap: reference == null
               ? null
               : () => Navigator.of(context).push(
@@ -1495,6 +1500,9 @@ class _LinkedContentChip extends StatelessWidget {
             : await repository.getLoreEntry(link.targetId!);
         return (
           label: entry?.title ?? 'Lore entry',
+          avatar: entry?.sourceUrl == null || entry!.sourceUrl!.isEmpty
+              ? null
+              : _wikiLinkIcon(entry.sourceUrl!),
           onTap: entry == null
               ? null
               : () => Navigator.of(context).push(
@@ -1518,6 +1526,7 @@ class _LinkedContentChip extends StatelessWidget {
               : 'Comic · '
                     '${comic.scope == 'fiction' ? 'Fiction' : 'Creator'}: '
                     '${comic.title}',
+          avatar: null,
           onTap: comic == null || comicHidden
               ? null
               : () => Navigator.of(context).push(
@@ -1538,6 +1547,7 @@ class _LinkedContentChip extends StatelessWidget {
               : folderHidden
               ? 'NSFW folder hidden'
               : 'Folder · ${folder.section}: ${folder.title}',
+          avatar: null,
           onTap: folder == null || folderHidden
               ? null
               : () => Navigator.of(context).push(
@@ -1564,6 +1574,7 @@ class _LinkedContentChip extends StatelessWidget {
               : storyHidden
               ? 'NSFW story hidden'
               : '${story.kind.label}: ${story.title}',
+          avatar: null,
           onTap: story == null || storyHidden
               ? null
               : () => Navigator.of(context).push(
@@ -1578,6 +1589,7 @@ class _LinkedContentChip extends StatelessWidget {
             : await repository.getMaterial(link.targetId!);
         return (
           label: material == null ? 'Material' : 'Material: ${material.name}',
+          avatar: null,
           onTap: material == null
               ? null
               : () => showMaterialEditDialog(context, material: material),
@@ -1588,6 +1600,9 @@ class _LinkedContentChip extends StatelessWidget {
             : await repository.getLoreEntry(link.targetId!);
         return (
           label: wiki == null ? 'Wiki' : 'Wiki: ${wiki.title}',
+          // The real icon of that wiki (Okami, 2026-12-12
+          // §163), not the generic globe.
+          avatar: _wikiLinkIcon(wiki?.sourceUrl ?? link.targetLink),
           onTap: wiki == null
               ? null
               : () => Navigator.of(context).push(
@@ -1604,6 +1619,7 @@ class _LinkedContentChip extends StatelessWidget {
             : await repository.getNote(link.targetId!);
         return (
           label: note?.title ?? 'Note',
+          avatar: null,
           onTap: note == null
               ? null
               : () => Navigator.of(context).push(
@@ -1620,6 +1636,7 @@ class _LinkedContentChip extends StatelessWidget {
         final String host = linkHost(link.targetLink ?? '');
         return (
           label: host.isNotEmpty ? host : link.targetType,
+          avatar: null,
           onTap: link.targetLink == null
               ? null
               : () => openInlineLink(context, link.targetLink!),
@@ -1629,17 +1646,44 @@ class _LinkedContentChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<({String label, VoidCallback? onTap})>(
+    return FutureBuilder<({String label, VoidCallback? onTap, Widget? avatar})>(
       future: _resolve(context),
       builder: (context, snapshot) {
-        final ({String label, VoidCallback? onTap}) resolved =
-            snapshot.data ?? (label: link.targetType, onTap: null);
+        final ({String label, VoidCallback? onTap, Widget? avatar}) resolved =
+            snapshot.data ??
+            (label: link.targetType, onTap: null, avatar: null);
         return ActionChip(
-          avatar: Icon(_linkIcon(link.targetType), size: 18),
+          avatar: resolved.avatar ?? Icon(_linkIcon(link.targetType), size: 18),
           label: Text(resolved.label),
           onPressed: resolved.onTap,
         );
       },
+    );
+  }
+
+  /// The real icon of the wiki a link points to: the bundled
+  /// favicon when there is one (Fandom, Wikipedia…), else the
+  /// site's own favicon (WikiFur, custom wikis), else a book —
+  /// never the generic globe (Okami, 2026-12-12 §163).
+  Widget _wikiLinkIcon(String? url) {
+    if (url == null || url.isEmpty) {
+      return const Icon(Icons.menu_book, size: 18);
+    }
+    if (getFaviconHost(url) != null) {
+      return SiteFavicon(url: url, size: 18);
+    }
+    final String? host = Uri.tryParse(url)?.host.toLowerCase();
+    if (host == null || host.isEmpty) {
+      return const Icon(Icons.menu_book, size: 18);
+    }
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(4),
+      child: Image.network(
+        'https://$host/favicon.ico',
+        width: 18,
+        height: 18,
+        errorBuilder: (context, _, _) => const Icon(Icons.menu_book, size: 18),
+      ),
     );
   }
 
@@ -1654,7 +1698,7 @@ class _LinkedContentChip extends StatelessWidget {
     'folder' => Icons.folder_outlined,
     'story' => Icons.book,
     'material' => Icons.inventory_2_outlined,
-    'wiki' => Icons.language,
+    'wiki' => Icons.menu_book,
     'note' || 'journal' => Icons.note,
     'feed' => Icons.article,
     'image' => Icons.image,

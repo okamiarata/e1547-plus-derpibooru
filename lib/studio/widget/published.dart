@@ -111,6 +111,44 @@ String publishedWorksSearchTags({
 /// sources list them), or by name A–Z.
 enum PublishedSort { date, name }
 
+/// Sort by date or name as a dropdown on a top-bar button
+/// (§158, Okami 2026-12-12), like the reading-mode book
+/// button — not a segmented row above the categories. The
+/// active order is checked.
+class PublishedSortMenuButton extends StatelessWidget {
+  const PublishedSortMenuButton({
+    super.key,
+    required this.sort,
+    required this.onChanged,
+  });
+
+  final PublishedSort sort;
+  final ValueChanged<PublishedSort> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return PopupMenuButton<PublishedSort>(
+      tooltip: 'Sort',
+      icon: const Icon(Icons.sort),
+      initialValue: sort,
+      onSelected: onChanged,
+      itemBuilder: (context) => [
+        for (final (PublishedSort value, String label, IconData icon) in const [
+          (PublishedSort.date, 'Sort: Date', Icons.calendar_month),
+          (PublishedSort.name, 'Sort: Name', Icons.sort_by_alpha),
+        ])
+          CheckedPopupMenuItem<PublishedSort>(
+            value: value,
+            checked: value == sort,
+            child: Row(
+              children: [Icon(icon), const SizedBox(width: 12), Text(label)],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
 /// The work name shown on a source tile (§148), like a
 /// manual work's title: the first line of its description,
 /// or the `Post #id on host` fallback.
@@ -587,6 +625,10 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
       appBar: DefaultAppBar(
         title: Text(title),
         actions: [
+          PublishedSortMenuButton(
+            sort: _sort,
+            onChanged: (value) => setState(() => _sort = value),
+          ),
           if (widget.kind != null)
             SectionFoldersButton(
               section: publishedFolderSection(widget.kind!),
@@ -683,46 +725,32 @@ class _PublishedWorksPageState extends State<PublishedWorksPage> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              CategorySegmentedButton<PublishedSort>(
-                                segments: const [
+                              // Medium categories are the primary
+                              // row (§158): segmented style like
+                              // the other category rows, now that
+                              // Sort lives in the top bar.
+                              CategorySegmentedButton<StudioMedium?>(
+                                segments: [
                                   (
-                                    value: PublishedSort.date,
-                                    label: 'Sort: Date',
-                                    icon: Icons.calendar_month,
+                                    value: null,
+                                    label: 'All media',
+                                    icon: Icons.select_all,
                                   ),
-                                  (
-                                    value: PublishedSort.name,
-                                    label: 'Sort: Name',
-                                    icon: Icons.sort_by_alpha,
-                                  ),
-                                ],
-                                selected: _sort,
-                                onChanged: (value) =>
-                                    setState(() => _sort = value),
-                              ),
-                              const SizedBox(height: 8),
-                              HorizontalWheelScrollView(
-                                child: Row(
-                                  children: [
-                                    ChoiceChip(
-                                      label: const Text('All media'),
-                                      selected: _mediumFilter == null,
-                                      onSelected: (_) =>
-                                          setState(() => _mediumFilter = null),
+                                  for (final StudioMedium medium
+                                      in StudioMedium.values)
+                                    (
+                                      value: medium,
+                                      label: medium.label,
+                                      icon: switch (medium) {
+                                        StudioMedium.digital => Icons.devices,
+                                        StudioMedium.traditional => Icons.brush,
+                                        StudioMedium.mixed => Icons.layers,
+                                      },
                                     ),
-                                    for (final StudioMedium medium
-                                        in StudioMedium.values) ...[
-                                      const SizedBox(width: 8),
-                                      ChoiceChip(
-                                        label: Text(medium.label),
-                                        selected: _mediumFilter == medium,
-                                        onSelected: (_) => setState(
-                                          () => _mediumFilter = medium,
-                                        ),
-                                      ),
-                                    ],
-                                  ],
-                                ),
+                                ],
+                                selected: _mediumFilter,
+                                onChanged: (value) =>
+                                    setState(() => _mediumFilter = value),
                               ),
                             ],
                           ),
@@ -2419,72 +2447,84 @@ class _ManualPublishedTileState extends State<ManualPublishedTile> {
           Positioned(
             right: 0,
             bottom: 0,
-            child: PopupMenuButton<String>(
-              tooltip: 'Organize item',
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-              onSelected: (value) async {
-                switch (value) {
-                  case 'details':
-                    await _edit();
-                  case 'rename':
-                    if (!context.mounted) return;
-                    final ({bool saved, String? title})? renamed =
-                        await showPublishedRenameDialog(
-                          context,
-                          current: entry.title,
+            // §154: explicit white ⋮ on a dark ground, like the
+            // source tile — the default icon color vanished
+            // against the caption on Okami's phone (Artworks
+            // Manual OwO, 2026-12-12: "No tienen los 3
+            // puntitos").
+            child: Material(
+              color: Colors.black54,
+              child: PopupMenuButton<String>(
+                tooltip: 'Organize item',
+                icon: const Icon(Icons.more_vert, color: Colors.white),
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                onSelected: (value) async {
+                  switch (value) {
+                    case 'details':
+                      await _edit();
+                    case 'rename':
+                      if (!context.mounted) return;
+                      final ({bool saved, String? title})? renamed =
+                          await showPublishedRenameDialog(
+                            context,
+                            current: entry.title,
+                          );
+                      if (renamed != null &&
+                          renamed.saved &&
+                          (renamed.title?.trim().isNotEmpty ?? false)) {
+                        await widget.repository.updateManualPublished(
+                          entry.copyWith(title: renamed.title!.trim()),
                         );
-                    if (renamed != null &&
-                        renamed.saved &&
-                        (renamed.title?.trim().isNotEmpty ?? false)) {
-                      await widget.repository.updateManualPublished(
-                        entry.copyWith(title: renamed.title!.trim()),
+                      }
+                    case 'up':
+                      await SectionFoldersStore.moveItemInFolder(
+                        folderId: _folderId!,
+                        itemId: '${entry.id}',
+                        delta: -1,
                       );
-                    }
-                  case 'up':
-                    await SectionFoldersStore.moveItemInFolder(
-                      folderId: _folderId!,
-                      itemId: '${entry.id}',
-                      delta: -1,
-                    );
-                  case 'down':
-                    await SectionFoldersStore.moveItemInFolder(
-                      folderId: _folderId!,
-                      itemId: '${entry.id}',
-                      delta: 1,
-                    );
-                  case 'move':
-                    if (!context.mounted) return;
-                    await moveSectionItemToFolder(
-                      context,
-                      section: publishedFolderSection(entry.kind),
-                      label: entry.kind.label,
-                      itemId: '${entry.id}',
-                    );
-                  case 'remove':
-                    await removeSectionItemFromFolder(
-                      section: publishedFolderSection(entry.kind),
-                      itemId: '${entry.id}',
-                    );
-                }
-              },
-              itemBuilder: (context) => [
-                const PopupMenuItem(
-                  value: 'details',
-                  child: Text('Creator details / category'),
-                ),
-                const PopupMenuItem(value: 'rename', child: Text('Rename')),
-                if (_folderId != null) ...[
-                  const PopupMenuItem(value: 'up', child: Text('Move up')),
-                  const PopupMenuItem(value: 'down', child: Text('Move down')),
-                ],
-                const PopupMenuItem(value: 'move', child: Text('Move to…')),
-                if (_folderId != null)
+                    case 'down':
+                      await SectionFoldersStore.moveItemInFolder(
+                        folderId: _folderId!,
+                        itemId: '${entry.id}',
+                        delta: 1,
+                      );
+                    case 'move':
+                      if (!context.mounted) return;
+                      await moveSectionItemToFolder(
+                        context,
+                        section: publishedFolderSection(entry.kind),
+                        label: entry.kind.label,
+                        itemId: '${entry.id}',
+                      );
+                    case 'remove':
+                      await removeSectionItemFromFolder(
+                        section: publishedFolderSection(entry.kind),
+                        itemId: '${entry.id}',
+                      );
+                  }
+                },
+                itemBuilder: (context) => [
                   const PopupMenuItem(
-                    value: 'remove',
-                    child: Text('Remove from folder'),
+                    value: 'details',
+                    child: Text('Creator details / category'),
                   ),
-              ],
+                  const PopupMenuItem(value: 'rename', child: Text('Rename')),
+                  if (_folderId != null) ...[
+                    const PopupMenuItem(value: 'up', child: Text('Move up')),
+                    const PopupMenuItem(
+                      value: 'down',
+                      child: Text('Move down'),
+                    ),
+                  ],
+                  const PopupMenuItem(value: 'move', child: Text('Move to…')),
+                  if (_folderId != null)
+                    const PopupMenuItem(
+                      value: 'remove',
+                      child: Text('Remove from folder'),
+                    ),
+                ],
+              ),
             ),
           ),
         Positioned(

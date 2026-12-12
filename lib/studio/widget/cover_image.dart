@@ -84,7 +84,7 @@ class _CoverImageState extends State<CoverImage> {
     _localFile = widget.image.isFile
         ? StudioRepository(
             database: context.read<AppStorage>().sqlite,
-          ).localNotesFile(widget.image.value)
+          ).localBlockImageFile(widget.image.value)
         : null;
   }
 

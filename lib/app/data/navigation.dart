@@ -463,6 +463,18 @@ final List<RouterDrawerDestination> rootDestintations = [
     group: _drawerCreatorGroup,
     visible: _visibleInCreator,
   ),
+  NamedRouterDrawerDestination(
+    path: '/materials',
+    name: 'Materials',
+    icon: const Icon(Icons.inventory_2),
+    // §155 (Okami 2026-12-12): Materials is a creator-only
+    // category, so it sits right below Submit in the Creator
+    // group — the bottom block below it holds only the general
+    // categories shared by all modes.
+    visible: _visibleInCreator,
+    builder: (context) => const MaterialsPage(),
+    group: _drawerCreatorGroup,
+  ),
   // Characters section replaced by one section per type
   // (Okami, 2026-12-07); existing data keeps its types.
   NamedRouterDrawerDestination(
@@ -486,7 +498,7 @@ final List<RouterDrawerDestination> rootDestintations = [
   NamedRouterDrawerDestination(
     path: '/characters/roleplay',
     name: 'Roleplay Characters',
-    icon: const Icon(Icons.theater_comedy),
+    icon: const CharacterTypeIcon(CharacterType.roleplay),
     builder: (context) =>
         const CharactersPage(section: CharacterSection.roleplay),
     group: _drawerCharactersGroup,
@@ -760,24 +772,12 @@ final List<RouterDrawerDestination> rootDestintations = [
     group: _drawerSettingsGroup,
   ),
   NamedRouterDrawerDestination(
-    path: '/materials',
-    name: 'Materials',
-    icon: const Icon(Icons.inventory_2),
-    // The materials library (round 24) is a creator tool: the
-    // artist's physical materials, for stock control and for
-    // traditional Custom Templates. It is visible only in creator
-    // mode — in the other modes it has no use (2026-12-04).
-    visible: _visibleInCreator,
-    builder: (context) => const MaterialsPage(),
-    group: _drawerSettingsGroup,
-  ),
-  NamedRouterDrawerDestination(
     path: '/useful-pages',
     name: 'Useful Pages',
     icon: const Icon(Icons.bookmark_add),
     // The user's own saved links (round 24): a local list in
     // every mode, just above Settings and About — the bottom
-    // block is shared by all modes, like Tasks and Materials.
+    // block is shared by all modes, like Tasks.
     builder: (context) => const UsefulPagesPage(),
     group: _drawerSettingsGroup,
   ),
